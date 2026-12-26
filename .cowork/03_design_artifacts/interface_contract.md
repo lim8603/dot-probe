@@ -500,6 +500,7 @@ enum OrderState {
 | `charge.target_soc` | 0 – 1 · `low_soc` 보다 큼 | 0.9 | 충전을 끝내고 충전기를 놓는 충전량 |
 | `charge.release_for_work_soc` | 0 – 1 | 0.8 | 일할 로봇이 없을 때 충전 중 로봇을 그 일에 풀어 줄 최소 충전량(TASK-215 S12) |
 | `work.when_done` | `wait_node` · `stay` | `wait_node` | 일을 마친 로봇이 그 모델이 쓸 수 있는 대기 노드로 가는가(ADR-104) |
+| `traffic.release_nodes` | 1 – 10 | 3 | 막는 것이 없을 때 로봇에게 길을 몇 노드 앞까지 내주는가. 멈추는 거리가 더 길면 그만큼 내준다. 키우면 다른 로봇이 쓸 노드를 더 잡고, 이미 내준 길에 들어선 로봇은 그림자와 로봇의 스캐너만이 막는다(ADR-103 D2) |
 | `traffic.reroute_after_s` | 정수 초 ≥ 0 | 0 | 길을 막고 비킬 수 없는 로봇을 돌아가기 전에 기다리는 시간(ADR-103) |
 | `traffic.laden` | `gives_way` · `holds` | `gives_way` | 짐을 든 로봇도 마주 본 상대에게 양보하는가(ADR-103) |
 | `traffic.give_way_to` | `wait_node` · `free_node` | `free_node` | 양보 · 비켜 세우기에 빈 대기 노드가 없을 때 다른 로봇의 길 밖 일반 노드로 물러나는가(ADR-103 D5) |

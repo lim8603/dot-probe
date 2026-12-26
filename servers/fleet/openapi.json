@@ -4202,6 +4202,7 @@
             "default": {
               "give_way_to": "free_node",
               "laden": "gives_way",
+              "release_nodes": 3,
               "reroute_after_s": 0,
               "speed_cap": "off"
             }
@@ -5393,7 +5394,7 @@
       },
       "Traffic": {
         "type": "object",
-        "description": "`traffic`: how robots in each other's way are settled. See ADR-103.",
+        "description": "`traffic`: how far robots are let drive, and how robots in each other's way are\nsettled. See ADR-103.",
         "properties": {
           "give_way_to": {
             "oneOf": [
@@ -5412,6 +5413,14 @@
               }
             ],
             "default": "gives_way"
+          },
+          "release_nodes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many route nodes from the one it drives to next a robot is let drive to\nwhere nothing holds it, at the least (1 – 10): a robot whose way to stop is\nlonger is let drive that far. More of them keep more nodes from the other\nrobots, and of a way already let on only the drive shadow and the robot itself\nkeep it off one that comes to stand there.",
+            "default": 3,
+            "maximum": 10,
+            "minimum": 1
           },
           "reroute_after_s": {
             "type": "integer",
