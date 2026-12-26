@@ -516,3 +516,29 @@ async fn the_roster_carries_what_each_robots_model_sets() {
         json!({ "start_up": { "first_pose_timeout_ms": 60_000 } })
     );
 }
+
+/// A heading deviation without a distance is no limit: the fleet hands a model's limits over
+/// only when it has both, so no departure angle can be too wide for it. It is judged by the
+/// save that adds the distance.
+#[tokio::test]
+async fn a_heading_deviation_is_judged_once_its_distance_makes_it_a_limit() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (id, mut body) = model(&fx, "heading-only", 1).await;
+    let uri = format!("/api/v1/robot-models/{id}");
+    body["path_deviation_mm"] = Value::Null;
+    let (status, row) = send(&fx.app, "PUT", &uri, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{row}");
+    let wide = json!({ "precise_drive": { "depart_urad": 87_266 } });
+    let (status, answer) = save(&fx, id, &wide).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    body["path_deviation_mm"] = json!(500);
+    let (status, row) = send(&fx.app, "PUT", &uri, Some(body)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{row}");
+    assert_eq!(
+        row["reason_code"],
+        "robot_model.heading_deviation_within_departure"
+    );
+}
