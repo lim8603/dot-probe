@@ -73,6 +73,7 @@ import CheckMenuItem from '../../components/CheckMenuItem';
 import type { LiveDriveLimits } from './driveLimitsLive';
 import type { HeldMission } from './heldApi';
 import type { AlarmLive, Robot, ZoneLive } from './fleetTypes';
+import type { StopAnswer } from './estop';
 import { doorHolders, doorLeftOpen, isDoor } from './doors';
 import { formatElapsed } from './alarmText';
 import type { RobotSettingsLive } from '../master/robotSettingsTypes';
@@ -156,7 +157,8 @@ export interface FleetMapProps {
   wallNowMs?: number | null;
   /** Stops one robot at once; hidden when omitted. */
   onEmergencyStop?: (robotId: string) => Promise<void>;
-  emergencyStopBlocked?: (robotId: string) => string | undefined;
+  emergencyStopBlocked?: string;
+  stopAnswerOf?: (robotId: string) => StopAnswer | 'unseen';
   /** Starts placing a robot's stored initial pose, which only the screen draws; hidden when omitted. */
   onStartSeeding?: (robotId: string) => void;
   onClearSeed?: () => void;
@@ -438,6 +440,7 @@ export default function FleetMap({
   wallNowMs = null,
   onEmergencyStop,
   emergencyStopBlocked,
+  stopAnswerOf,
   onStartSeeding,
   onClearSeed,
   seedBusy = false,
@@ -1106,7 +1109,8 @@ export default function FleetMap({
               sendPoseBlockedReason={sendPoseBlocked?.(selectedRobot.robotId)}
               wallNowMs={wallNowMs}
               onEmergencyStop={onEmergencyStop ? () => onEmergencyStop(selectedRobot.robotId) : undefined}
-              emergencyStopBlockedReason={emergencyStopBlocked?.(selectedRobot.robotId)}
+              emergencyStopBlockedReason={emergencyStopBlocked}
+              stopAnswer={stopAnswerOf?.(selectedRobot.robotId)}
               onStartSeeding={onStartSeeding ? () => onStartSeeding(selectedRobot.robotId) : undefined}
               onClearSeed={onClearSeed}
               hasSeed={hasSeed}

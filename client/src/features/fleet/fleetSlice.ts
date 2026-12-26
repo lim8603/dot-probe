@@ -946,13 +946,15 @@ export function severityOfGrade(grade: string | null | undefined): Severity {
   return 'info';
 }
 
+/** Alarm lane events that tell of an end: an alarm cleared, an emergency stop let go of or resumed. */
+const ENDS: ReadonlySet<string> = new Set(['AlarmCleared', 'EstopReleased', 'EstopResumed']);
+
 /**
- * Whether an event counts as an alarm: an Alarm lane event other than `AlarmCleared`. A clear closes
- * an alarm (ADR-054) and stays in the lane as history, but the badge, the strip and the severity counts
- * leave it out.
+ * Whether an event counts as an alarm: an Alarm lane event that does not tell of an end (ADR-054).
+ * An end stays in the lane as history, but the badge, the strip and the severity counts leave it out.
  */
 export function isRaisedAlarm(event: FleetEvent): boolean {
-  return event.category === 'Alarm' && event.kind !== 'AlarmCleared';
+  return event.category === 'Alarm' && !ENDS.has(event.kind);
 }
 
 /**

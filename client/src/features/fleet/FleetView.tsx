@@ -90,7 +90,7 @@ import {
 } from './fleetRunApi';
 import { notTakingOf, streamBehindOf, type StreamBehind } from './fleetRunState';
 import EstopStatus from './EstopStatus';
-import { estopStage, releaseStop, resumeAll, stopOf, stopRobot } from './estop';
+import { estopStage, releaseStops, resumeAll, stopAnswer, stopRobot, unansweredRobots } from './estop';
 import { sendRobotPose } from './poseRequest';
 import { fetchRobotSettings } from './robotSettingsLive';
 import { servedElsewhere } from './servingGate';
@@ -1180,12 +1180,23 @@ export default function FleetView() {
     [inRewind, displayRobots, t],
   );
   const stopOneRobot = useCallback(async (robotId: string) => stopRobot(robotId, commandToken()), [commandToken]);
-  const stopBlocked = useCallback(
-    (robotId: string) =>
-      inRewind ? t('estopStatus.rewindBlocked') : stopOf(estop, robotId) ? t('estopStatus.alreadyStopped') : undefined,
-    [inRewind, estop, t],
+  // The stops kept from the last frame are not those of now while no frame comes: they may have been
+  // released and the robots be driving.
+  const silentMs = useFleetSilence();
+  const estopStale = connectionStatus !== 'connected' || silentMs !== null;
+  const stopAnswerOf = useCallback(
+    (robotId: string) => {
+      if (estopStale) return 'unseen';
+      const robot = robots.find((r) => r.robotId === robotId);
+      return robot ? stopAnswer(estop, robot, liveAlarms, wallTimeMs) : 'none';
+    },
+    [estopStale, estop, robots, liveAlarms, wallTimeMs],
   );
-  const releaseEstop = useCallback(async (stopId?: string) => releaseStop(commandToken(), stopId), [commandToken]);
+  const unanswered = useMemo(
+    () => (estopStale ? [] : unansweredRobots(estop, robots, liveAlarms, wallTimeMs)),
+    [estopStale, estop, robots, liveAlarms, wallTimeMs],
+  );
+  const releaseEstop = useCallback(async (stopIds: string[]) => releaseStops(commandToken(), stopIds), [commandToken]);
   const resumeEveryRobot = useCallback(async () => resumeAll(commandToken()), [commandToken]);
 
   const handleClearSeed = useCallback(() => {
@@ -1379,7 +1390,6 @@ export default function FleetView() {
   // that is always there stops being read. Anything short of that keeps the line. A fleet quiet on an
   // open socket comes before what its REST reads said: those reads stopped answering with it.
   const liveName = live?.name ?? '';
-  const silentMs = useFleetSilence();
   const silentS = silentMs === null ? null : Math.floor(silentMs / 1000);
   const connection = useMemo(() => {
     if (switching) return { dot: CONN_DOT.connecting, text: t('live.switching', { name: liveName }) };
@@ -1504,6 +1514,8 @@ export default function FleetView() {
             {!elsewhere && !inRewind && estopStage(estop) !== null && (
               <EstopStatus
                 estop={estop}
+                stale={estopStale}
+                unanswered={unanswered}
                 nowMs={wallTimeMs ?? 0}
                 robotName={(robotId) => robotName(robotId) ?? robotId.slice(0, 8)}
                 onSelectRobot={(robotId) => pickRobotOnMap([robotId])}
@@ -1621,7 +1633,8 @@ export default function FleetView() {
             sendPoseBlocked={sendPoseBlocked}
             wallNowMs={inRewind ? null : wallTimeMs}
             onEmergencyStop={live ? stopOneRobot : undefined}
-            emergencyStopBlocked={stopBlocked}
+            emergencyStopBlocked={inRewind ? t('estopStatus.rewindBlocked') : undefined}
+            stopAnswerOf={stopAnswerOf}
             onStartSeeding={startSeeding}
             onClearSeed={handleClearSeed}
             seedBusy={seedStore.saving !== null}
