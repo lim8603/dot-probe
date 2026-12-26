@@ -518,13 +518,14 @@ impl Bench {
     /// it.
     fn told_why(&self, order: &UnderWay<'_>) -> Vec<String> {
         let run = self.run.as_ref().expect("a fleet runs");
+        let lists = |value: &str, name: &str| value.split(", ").any(|one| one == name);
         let naming = |name: &str| -> Vec<String> {
             let alarms = run.fleet.active_alarms();
             // A battery that reads wrong keeps nobody from anything, and the robots of the
             // bench charge faster than any charger does.
             alarms
                 .filter(|a| a.code.to_string() != CHARGE_SOC_JUMP_CODE)
-                .filter(|a| a.source == name || a.params.values().any(|v| v == name))
+                .filter(|a| a.source == name || a.params.values().any(|v| lists(v, name)))
                 .map(|a| match a.params.get("variant") {
                     Some(variant) => format!("{} {variant}", a.code),
                     None => a.code.to_string(),
