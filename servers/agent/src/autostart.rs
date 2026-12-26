@@ -180,6 +180,8 @@ pub trait Launcher {
         &self,
         package_name: &str,
     ) -> impl std::future::Future<Output = Result<(), String>> + Send;
+    /// The program's turn is over: it was started, failed to, or is left alone.
+    fn turn_over(&self, _package_name: &str) {}
     /// Whether it is ready.
     fn readiness(&self, package_name: &str) -> impl std::future::Future<Output = Readiness> + Send;
 }
@@ -228,9 +230,11 @@ async fn turn<L: Launcher + Sync>(
     bound: Duration,
 ) -> Outcome {
     if !launcher.wanted(package_name, occasion) {
+        launcher.turn_over(package_name);
         return Outcome::Skipped("its start options no longer ask for it".to_owned());
     }
     if let Some(why) = launcher.already_running(package_name).await {
+        launcher.turn_over(package_name);
         if wait_ready(launcher, package_name, bound).await == Waited::TimedOut {
             tracing::warn!(
                 %package_name,
@@ -240,7 +244,9 @@ async fn turn<L: Launcher + Sync>(
         }
         return Outcome::Skipped(why);
     }
-    if let Err(e) = launcher.start(package_name).await {
+    let started = launcher.start(package_name).await;
+    launcher.turn_over(package_name);
+    if let Err(e) = started {
         return Outcome::Failed(e);
     }
     match wait_ready(launcher, package_name, bound).await {

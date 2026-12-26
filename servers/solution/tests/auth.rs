@@ -936,3 +936,33 @@ async fn saved_sign_in_settings_stand_over_the_hosts() {
     }
     pool.close().await;
 }
+
+/// Who changed a setting, and from what to what, is on record.
+#[tokio::test]
+async fn a_setting_that_is_saved_leaves_a_trail() {
+    let Some((Fixture { pool, .. }, _db)) = common::scratch_fixture().await else {
+        return;
+    };
+    let app = common::router_with_auth(pool.clone(), host_sign_in());
+    let admin = common::auth_token().await;
+    for value in [3, 7] {
+        let status = set(&app, &admin, "auth.max_failed_logins", json!(value)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let trail: Vec<Value> = sqlx::query_scalar(
+        "SELECT detail FROM audit_log
+          WHERE action = 'setting.set' AND target_type = 'setting' AND user_id IS NOT NULL
+          ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("trail");
+    assert_eq!(
+        trail,
+        [
+            json!({ "key": "auth.max_failed_logins", "before": null, "after": 3 }),
+            json!({ "key": "auth.max_failed_logins", "before": 3, "after": 7 }),
+        ]
+    );
+    pool.close().await;
+}

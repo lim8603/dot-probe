@@ -593,6 +593,13 @@ export interface components {
         };
         /** @description Operation the screen sends. */
         ControlRequest: {
+            /**
+             * @description With `Start`: the fleets, by install, that the caller has seen stopped at their hosts,
+             *     where no agent answers for them. Each is one a 409 `fleet_pair.other_unknown` named in
+             *     `other_install` with `confirmable` = `true`. It is put on record with the caller's name,
+             *     and does not count against an agent that says the fleet runs.
+             */
+            confirmed_stopped?: string[];
             /** @description `Start`, `Stop` or `Restart`. */
             verb: string;
         };
@@ -1294,6 +1301,11 @@ export interface components {
          *     was fixed.
          */
         InstallRequest: {
+            /**
+             * @description The fleets, by install, that the caller has seen stopped at their hosts, as with
+             *     `ControlRequest`. Taken only for one that is no longer a pair with the fleet installed.
+             */
+            confirmed_stopped?: string[];
             /**
              * Format: uuid
              * @description Family to install.

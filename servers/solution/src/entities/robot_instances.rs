@@ -1086,16 +1086,23 @@ async fn delete(
     }
     // The assignments have no FK behind them (they are JSON). A save of one locks its
     // robots, so it has either committed by now or waits for this delete and is refused.
-    let assigned: Vec<String> = sqlx::query_scalar(
-        "SELECT name FROM solutions
+    // Every solution that names the robot is held, whatever it stands at: a start or a
+    // promotion under way locks nothing but its row, and is waited for or waits.
+    let naming: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT name, lifecycle = 'live' OR state LIKE 'Running%' OR state = 'Stopping'
+           FROM solutions
           WHERE robot_assignments @> $1
-            AND (lifecycle = 'live' OR state LIKE 'Running%' OR state = 'Stopping')
-          ORDER BY name
+          ORDER BY id
           FOR SHARE",
     )
     .bind(serde_json::json!([{ "instances": [id] }]))
     .fetch_all(&mut *tx)
     .await?;
+    let mut assigned: Vec<String> = naming
+        .into_iter()
+        .filter_map(|(name, in_use)| in_use.then_some(name))
+        .collect();
+    assigned.sort_unstable();
     if !assigned.is_empty() {
         let names = assigned.join(", ");
         return Err(ApiError::coded(

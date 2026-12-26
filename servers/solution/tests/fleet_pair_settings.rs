@@ -20,6 +20,7 @@ use probe_proto::fleetsignal as witness_pb;
 use probe_proto::fleetsignal::fleet_witness_service_client::FleetWitnessServiceClient;
 use probe_proto::fleetsignal::fleet_witness_service_server::FleetWitnessServiceServer;
 use probe_solution_server::fleet_witness::FleetWitness;
+use probe_solution_server::solution_fleets;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tonic::{Request, Response, Status};
@@ -42,6 +43,12 @@ struct FakeAgent {
     program: Arc<Mutex<Option<agent_pb::ManagedSoftware>>>,
     /// An install waits while this is held.
     gate: Arc<tokio::sync::Mutex<()>>,
+    /// A download to it waits while this is held.
+    staging: Arc<tokio::sync::Mutex<()>>,
+    /// The downloads asked for.
+    stages: Arc<Mutex<usize>>,
+    /// It ends an install without saying how.
+    unheard: Arc<Mutex<bool>>,
 }
 
 impl FakeAgent {
@@ -75,6 +82,8 @@ impl AgentControlService for FakeAgent {
         &self,
         _: Request<agent_pb::StageCommand>,
     ) -> Result<Response<Self::StageStream>, Status> {
+        *self.stages.lock().unwrap() += 1;
+        let _open = self.staging.lock().await;
         Ok(Response::new(Box::pin(tokio_stream::iter(Vec::new()))))
     }
     async fn install(
@@ -83,6 +92,9 @@ impl AgentControlService for FakeAgent {
     ) -> Result<Response<Self::InstallStream>, Status> {
         self.installs.lock().unwrap().push(request.into_inner());
         let _open = self.gate.lock().await;
+        if *self.unheard.lock().unwrap() {
+            return Ok(Response::new(Box::pin(tokio_stream::iter(Vec::new()))));
+        }
         let state = if *self.fails.lock().unwrap() {
             agent_pb::InstallState::InstallFailed
         } else {
@@ -196,6 +208,9 @@ async fn spawn_agent(package: &str) -> (FakeAgent, String) {
         fails: Arc::default(),
         program: Arc::default(),
         gate: Arc::default(),
+        staging: Arc::default(),
+        stages: Arc::default(),
+        unheard: Arc::default(),
     };
     fake.sees(agent_pb::SoftwareState::SoftwareRunning);
     let service = AgentControlServiceServer::new(fake.clone());
@@ -294,7 +309,10 @@ async fn fleet_on_a_host(pool: &PgPool, agents: Uuid, package: Uuid, fleet: Uuid
 }
 
 async fn paired() -> Option<Paired> {
-    let fx = fixture().await?;
+    Some(paired_in(fixture().await?).await)
+}
+
+async fn paired_in(fx: Fixture) -> Paired {
     let agents = family(&fx.pool, "agent").await;
     let agents = build(&fx.pool, agents, "1.0.0").await;
     let package = family(&fx.pool, "fleet").await;
@@ -314,13 +332,13 @@ async fn paired() -> Option<Paired> {
     .fetch_one(&fx.pool)
     .await
     .expect("pair");
-    Some(Paired {
+    Paired {
         fx,
         package,
         main,
         backup,
         pair,
-    })
+    }
 }
 
 fn settings(ha: &str, ha_db: &str, lease_ttl_secs: u32) -> Value {
@@ -331,11 +349,16 @@ impl Paired {
     /// A pair both of whose fleets run on `settings`, given from the console.
     async fn on(settings: Value) -> Option<Self> {
         let pair = paired().await?;
-        assert_eq!(pair.save(settings).await.0, StatusCode::OK);
-        pair.backup.stop();
-        pair.install(&pair.main, pair.package).await;
-        pair.install(&pair.backup, pair.package).await;
+        pair.set(settings).await;
         Some(pair)
+    }
+
+    /// Saves `settings` and installs them on both.
+    async fn set(&self, settings: Value) {
+        assert_eq!(self.save(settings).await.0, StatusCode::OK);
+        self.backup.stop();
+        self.install(&self.main, self.package).await;
+        self.install(&self.backup, self.package).await;
     }
 
     async fn unpair(&self) {
@@ -547,6 +570,8 @@ async fn a_fleet_that_left_its_pair_is_set_to_run_alone_again() {
         );
         let command = pair.install(host, pair.package).await;
         assert!(command.instance_overrides.is_empty());
+        // The two were on one database.
+        host.stop();
     }
 }
 
@@ -935,4 +960,551 @@ async fn settings_no_fleet_starts_on_are_not_saved() {
     let (status, body) = send(&pair.fx.app, "PUT", &uri, Some(body)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["reason_code"], "fleet_pair.no_installs", "{body}");
+}
+
+/// The main's host held the lease last, and the backup was set to drive without it since:
+/// the main does not take it back, whether the lease lapsed or was given up. A backup that
+/// may be on either of two settings that both have it wait does not keep the main from it.
+#[tokio::test]
+async fn the_last_holder_does_not_take_the_lease_back_beside_a_host_set_to_drive_without_it() {
+    for ha_db in ["replicated", "shared"] {
+        let Some(pair) = Paired::on(settings("builtin", "replicated", 10)).await else {
+            return;
+        };
+        let mut lease = Lease::of(&pair).await;
+        assert_eq!(lease.claim(&pair.main, Uuid::new_v4()).await, "");
+
+        let longer = settings("builtin", "replicated", 20);
+        assert_eq!(pair.save(longer).await.0, StatusCode::OK);
+        pair.main.stop();
+        *pair.backup.agent.unheard.lock().unwrap() = true;
+        let (status, body) = pair.ask(pair.backup.install, pair.package).await;
+        assert_eq!(status, StatusCode::CONFLICT, "nobody heard its end: {body}");
+        assert_eq!(pair.read().await["backup_awaits_install"], true);
+        lease.lapse().await;
+        assert_eq!(
+            lease.claim(&pair.main, Uuid::new_v4()).await,
+            "",
+            "the backup waits here on the old settings and on the new"
+        );
+        *pair.backup.agent.unheard.lock().unwrap() = false;
+
+        let ha = if ha_db == "shared" { "builtin" } else { "off" };
+        let away = settings(ha, ha_db, 20);
+        assert_eq!(pair.save(away).await.0, StatusCode::OK);
+        pair.main.stop();
+        pair.install(&pair.backup, pair.package).await;
+        lease.lapse().await;
+        assert_eq!(
+            lease.claim(&pair.main, Uuid::new_v4()).await,
+            SET_DIFFERENTLY,
+            "{ha} {ha_db}"
+        );
+    }
+}
+
+/// A third fleet install of the same family, on a host of its own.
+async fn third_host(pair: &Paired) -> Host {
+    let agents = family(&pair.fx.pool, "agent").await;
+    let agents = build(&pair.fx.pool, agents, "1.0.0").await;
+    let v1: Uuid = sqlx::query_scalar(
+        "SELECT a.id FROM sw_release_artifacts a JOIN sw_releases r ON r.id = a.release_id
+          WHERE r.package_id = $1 AND r.version = '1.0.0'",
+    )
+    .bind(pair.package)
+    .fetch_one(&pair.fx.pool)
+    .await
+    .unwrap();
+    fleet_on_a_host(&pair.fx.pool, agents, pair.package, v1).await
+}
+
+/// A fleet still on the settings of a pair that is no more is judged against its partner
+/// there also once that one has joined another pair, and the other way round.
+#[tokio::test]
+async fn a_partner_that_joined_another_pair_is_still_judged() {
+    let Some(old) = Paired::on(settings("builtin", "shared", 10)).await else {
+        return;
+    };
+    old.unpair().await;
+    let third = third_host(&old).await;
+    third.stop();
+    old.backup.stop();
+    let next: Uuid = sqlx::query_scalar(
+        "INSERT INTO fleet_pairs (name, main_host, backup_host, main_install_id, backup_install_id,
+                                  ha, ha_db, lease_ttl_secs)
+         SELECT $1, m.host_name, b.host_name, m.id, b.id, 'builtin', 'replicated', 10
+           FROM sw_instances m, sw_instances b WHERE m.id = $2 AND b.id = $3
+         RETURNING id",
+    )
+    .bind(name("pair"))
+    .bind(old.main.install)
+    .bind(third.install)
+    .fetch_one(&old.fx.pool)
+    .await
+    .unwrap();
+    let command = old.install(&old.main, old.package).await;
+    assert_eq!(
+        command.instance_overrides["FLEET_PAIR_ID"],
+        next.to_string()
+    );
+
+    for verb in ["Start", "Restart"] {
+        let (status, body) = old.control(&old.backup, verb).await;
+        refused(status, &body, RUNNING);
+    }
+    let (status, body) = old.ask(old.backup.install, old.package).await;
+    refused(status, &body, RUNNING);
+
+    old.main.stop();
+    let (status, body) = old.control(&old.backup, "Start").await;
+    assert_eq!(status, StatusCode::OK, "nothing else runs: {body}");
+    let (status, body) = old.control(&old.main, "Start").await;
+    refused(status, &body, RUNNING);
+}
+
+/// Two fleets that shared a database still do once they are no pair: each told to run alone,
+/// they are not started together. Two that kept a database each are.
+#[tokio::test]
+async fn two_fleets_that_shared_a_database_do_not_run_together_once_parted() {
+    for (ha_db, together) in [("shared", false), ("replicated", true)] {
+        let Some(pair) = Paired::on(settings("builtin", ha_db, 10)).await else {
+            return;
+        };
+        pair.unpair().await;
+        pair.backup.stop();
+        pair.install(&pair.main, pair.package).await;
+        let (status, body) = pair.ask(pair.backup.install, pair.package).await;
+        if together {
+            assert_eq!(status, StatusCode::OK, "{body}");
+        } else {
+            refused(status, &body, RUNNING);
+            assert_eq!(body["reason_params"]["former"], "true", "{body}");
+            pair.main.stop();
+            pair.install(&pair.backup, pair.package).await;
+            pair.backup.stop();
+            let (status, body) = pair.control(&pair.main, "Start").await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+        let (status, body) = pair.control(&pair.backup, "Start").await;
+        if together {
+            assert_eq!(status, StatusCode::OK, "{body}");
+        } else {
+            refused(status, &body, RUNNING);
+        }
+    }
+}
+
+impl Paired {
+    /// Asks for `verb` on `host`, saying that the fleets of `stopped` were seen stopped.
+    async fn control_saying(
+        &self,
+        host: &Host,
+        verb: &str,
+        stopped: &[&Host],
+    ) -> (StatusCode, Value) {
+        let stopped: Vec<Uuid> = stopped.iter().map(|h| h.install).collect();
+        let uri = format!("/api/v1/sw-instances/{}/control", host.install);
+        let body = json!({ "verb": verb, "confirmed_stopped": stopped });
+        send(&self.fx.app, "POST", &uri, Some(body)).await
+    }
+
+    async fn install_saying(&self, host: &Host, stopped: &[&Host]) -> (StatusCode, Value) {
+        let stopped: Vec<Uuid> = stopped.iter().map(|h| h.install).collect();
+        let uri = format!("/api/v1/sw-instances/{}/install", host.install);
+        let body = json!({
+            "package_id": self.package, "version": "2.0.0", "confirmed_stopped": stopped
+        });
+        send(&self.fx.app, "POST", &uri, Some(body)).await
+    }
+
+    /// What was put on record of a person's word on `host`.
+    async fn said(&self, host: &Host) -> Vec<Value> {
+        sqlx::query_scalar(
+            "SELECT detail FROM audit_log
+              WHERE target_type = 'sw_instance' AND target_id = $1 AND user_id IS NOT NULL
+                AND action = 'sw_instance.other_seen_stopped' ORDER BY id",
+        )
+        .bind(host.install)
+        .fetch_all(&self.fx.pool)
+        .await
+        .unwrap()
+    }
+}
+
+/// With automatic failover off nothing takes over from a host that is gone. A person who has
+/// seen its fleet stopped starts the other one, and that is on record. It is asked for first,
+/// holds for a start alone, and does not outweigh an agent that says the fleet runs.
+#[tokio::test]
+async fn a_person_who_saw_a_silent_partner_stopped_starts_the_fleet_that_is_left() {
+    let Some(pair) = Paired::on(settings("builtin", "shared", 10)).await else {
+        return;
+    };
+    assert_eq!(
+        pair.save(settings("off", "shared", 10)).await.0,
+        StatusCode::OK
+    );
+    pair.backup.stop();
+    pair.install(&pair.main, pair.package).await;
+    pair.main.stop();
+    pair.install(&pair.backup, pair.package).await;
+    // The main drove, and its host is gone.
+    pair.backup.stop();
+    pair.main.agent.silent();
+
+    let (status, body) = pair.control(&pair.backup, "Start").await;
+    refused(status, &body, UNKNOWN);
+    assert_eq!(body["reason_params"]["confirmable"], "true", "{body}");
+    assert_eq!(
+        body["reason_params"]["other_install"],
+        pair.main.install.to_string()
+    );
+    let (status, body) = pair
+        .control_saying(&pair.backup, "Start", &[&pair.backup])
+        .await;
+    refused(status, &body, UNKNOWN);
+    let (status, body) = pair
+        .control_saying(&pair.backup, "Restart", &[&pair.main])
+        .await;
+    refused(status, &body, UNKNOWN);
+    assert_eq!(body["reason_params"]["confirmable"], "false", "{body}");
+    let (status, body) = pair.install_saying(&pair.backup, &[&pair.main]).await;
+    refused(status, &body, UNKNOWN);
+    assert_eq!(body["reason_params"]["confirmable"], "false", "{body}");
+    pair.main
+        .agent
+        .sees(agent_pb::SoftwareState::SoftwareRunning);
+    let (status, body) = pair
+        .control_saying(&pair.backup, "Start", &[&pair.main])
+        .await;
+    refused(status, &body, RUNNING);
+    assert!(pair.said(&pair.backup).await.is_empty(), "nothing started");
+
+    pair.main.agent.silent();
+    let (status, body) = pair
+        .control_saying(&pair.backup, "Start", &[&pair.main])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let said = pair.said(&pair.backup).await;
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0]["action"], "start");
+    assert_eq!(said[0]["other_install"], pair.main.install.to_string());
+    assert!(said[0]["other"].is_string(), "the host by name: {said:?}");
+}
+
+/// A pair with automatic failover on is not started on a person's word while its settings
+/// are changing: it is parted first.
+#[tokio::test]
+async fn a_pair_that_fails_over_on_its_own_takes_nobodys_word() {
+    let Some(pair) = Paired::on(settings("builtin", "shared", 10)).await else {
+        return;
+    };
+    assert_eq!(
+        pair.save(settings("builtin", "replicated", 10)).await.0,
+        StatusCode::OK
+    );
+    pair.backup.stop();
+    pair.install(&pair.main, pair.package).await;
+    pair.main.stop();
+    pair.backup.agent.silent();
+    let (status, body) = pair
+        .control_saying(&pair.main, "Start", &[&pair.backup])
+        .await;
+    refused(status, &body, UNKNOWN);
+    assert_eq!(body["reason_params"]["confirmable"], "false", "{body}");
+
+    pair.unpair().await;
+    let (status, body) = pair
+        .control_saying(&pair.main, "Start", &[&pair.backup])
+        .await;
+    assert_eq!(status, StatusCode::OK, "no pair any more: {body}");
+}
+
+/// The fleet left after its pair was undone because the other host is gone is set to run
+/// alone, once a person has said that the other one is stopped.
+#[tokio::test]
+async fn a_fleet_whose_partner_is_gone_is_set_to_run_alone_on_a_persons_word() {
+    let Some(pair) = Paired::on(settings("builtin", "shared", 10)).await else {
+        return;
+    };
+    pair.unpair().await;
+    pair.main.agent.silent();
+    let (status, body) = pair.ask(pair.backup.install, pair.package).await;
+    refused(status, &body, UNKNOWN);
+    assert_eq!(body["reason_params"]["confirmable"], "true", "{body}");
+    assert_eq!(body["reason_params"]["former"], "true", "{body}");
+    pair.backup.agent.installs.lock().unwrap().clear();
+    let (status, body) = pair.install_saying(&pair.backup, &[&pair.main]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let command = pair.backup.agent.installs.lock().unwrap().pop().unwrap();
+    assert_eq!(command.instance_overrides["FLEET_HA"], "off");
+    let said = pair.said(&pair.backup).await;
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0]["action"], "install");
+
+    pair.backup.stop();
+    let (status, body) = pair
+        .control_saying(&pair.backup, "Start", &[&pair.main])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// While a build is still on its way to a host, the settings its fleet has are known: only
+/// from the install itself on may they be either.
+#[tokio::test]
+async fn settings_are_not_in_doubt_before_the_install_is_asked_for() {
+    let Some(pair) = Paired::on(settings("builtin", "shared", 10)).await else {
+        return;
+    };
+    assert_eq!(
+        pair.save(settings("builtin", "shared", 20)).await.0,
+        StatusCode::OK
+    );
+    let staging = pair.main.agent.staging.clone().lock_owned().await;
+    let staged = pair.main.agent.stages.clone();
+    let before = *staged.lock().unwrap();
+    let install = pair.ask(pair.main.install, pair.package);
+    let meanwhile = async {
+        while *staged.lock().unwrap() == before {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let read = pair.read().await;
+        drop(staging);
+        read
+    };
+    let ((status, body), read) = tokio::join!(install, meanwhile);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(read["main_sent"], settings("builtin", "shared", 10));
+}
+
+/// Redundancy turned off in the solution and on again makes the pair both hosts were set
+/// for: its number and its settings go on, so neither fleet asks for the lease of a pair
+/// nobody knows.
+#[tokio::test]
+async fn a_pair_made_again_goes_on_as_the_one_its_hosts_know() {
+    // Of its own, as undoing pairs nobody names undoes those of the other tests too.
+    let Some((fx, _db)) = common::scratch_fixture().await else {
+        return;
+    };
+    let mut pair = paired_in(fx).await;
+    pair.set(settings("builtin", "replicated", 10)).await;
+    let mut lease = Lease::of(&pair).await;
+    let epoch = Uuid::new_v4();
+    assert_eq!(lease.claim(&pair.main, epoch).await, "");
+    // Longer than the first lease of a new pair waits for its main.
+    lease.main_stays_silent().await;
+    let witness = lease.client;
+    sqlx::query("UPDATE fleet_pairs SET holder_epoch = NULL WHERE id = $1")
+        .bind(pair.pair)
+        .execute(&pair.fx.pool)
+        .await
+        .unwrap();
+
+    let mut tx = pair.fx.pool.begin().await.unwrap();
+    // No solution of this fixture names the two, so the pair goes.
+    solution_fleets::prune(&mut tx).await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM fleet_pairs WHERE id = $1")
+        .bind(pair.pair)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "undone");
+    let (main, backup) = (pair.main.install, pair.backup.install);
+    // The other way round this time.
+    solution_fleets::settle(&mut tx, Uuid::new_v4(), Some(backup), Some(main))
+        .await
+        .unwrap();
+    let made: Uuid = sqlx::query_scalar("SELECT id FROM fleet_pairs WHERE main_install_id = $1")
+        .bind(backup)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let old = pair.pair;
+    pair.pair = made;
+    let read = pair.read().await;
+    assert_eq!(made, old, "the number both hosts were given");
+    assert_eq!(read["settings"], settings("builtin", "replicated", 10));
+    assert_eq!(read["main_awaits_install"], false);
+    assert_eq!(read["backup_awaits_install"], false);
+    let mut lease = Lease {
+        pair: &pair,
+        client: witness,
+    };
+    assert_eq!(
+        lease.claim(&pair.main, Uuid::new_v4()).await,
+        "waiting_for_main",
+        "the backup of the pair made again"
+    );
+    assert_eq!(lease.claim(&pair.backup, Uuid::new_v4()).await, "");
+}
+
+/// What each action on one fleet comes to, by how the two are set and by what the other
+/// one's agent says: nothing that lets both drive, and always a way to have one of them run.
+///
+/// `ok`, `running` and `unknown` as the refusals have it, `word` = unknown, and it goes on
+/// once a person says that the other one is stopped.
+#[tokio::test]
+async fn what_an_action_on_one_fleet_comes_to_beside_the_other() {
+    /// The two are a pair on `on` settings, or on ones the main was given and the backup not.
+    const PAIR: [(&str, &str, [[&str; 3]; 3]); 3] = [
+        // An action on the main (start, restart, install), beside a backup that runs, is
+        // stopped, is silent.
+        ("builtin", "builtin", [["ok"; 3]; 3]),
+        (
+            "off",
+            "off",
+            [
+                ["running", "ok", "word"],
+                ["running", "ok", "unknown"],
+                ["running", "ok", "unknown"],
+            ],
+        ),
+        (
+            "builtin",
+            "off",
+            [
+                ["running", "ok", "word"],
+                ["running", "ok", "unknown"],
+                ["running", "ok", "unknown"],
+            ],
+        ),
+    ];
+    for ha_db in ["shared", "replicated"] {
+        for (before, now, expected) in PAIR {
+            let Some(pair) = paired().await else {
+                return;
+            };
+            // Both on `before`, then the main on `now`.
+            pair.save(settings(before, ha_db, 10)).await;
+            pair.backup.stop();
+            pair.install(&pair.main, pair.package).await;
+            pair.main.stop();
+            pair.install(&pair.backup, pair.package).await;
+            pair.save(settings(now, ha_db, 10)).await;
+            pair.backup.stop();
+            pair.install(&pair.main, pair.package).await;
+            let got = pair.outcomes().await;
+            assert_eq!(got, expected, "a pair, {before} then {now}, {ha_db}");
+        }
+        // No pair any more: both still on its settings; the main told that it runs alone;
+        // both told. An install tells it, so it is asked of a pair of its own.
+        let apart: [[&str; 3]; 3] = if ha_db == "shared" {
+            [
+                ["running", "ok", "word"],
+                ["running", "ok", "unknown"],
+                ["running", "ok", "word"],
+            ]
+        } else {
+            [["ok"; 3]; 3]
+        };
+        let half = [
+            ["running", "ok", "word"],
+            ["running", "ok", "unknown"],
+            ["running", "ok", "word"],
+        ];
+        let still = [["ok"; 3], ["ok"; 3], ["running", "ok", "word"]];
+        for (told, expected) in [(0, still), (1, half), (2, apart)] {
+            let Some(pair) = Paired::on(settings("builtin", ha_db, 10)).await else {
+                return;
+            };
+            pair.unpair().await;
+            for host in [&pair.main, &pair.backup].into_iter().take(told) {
+                pair.main.stop();
+                pair.backup.stop();
+                pair.install(host, pair.package).await;
+            }
+            let got = pair.outcomes().await;
+            assert_eq!(got, expected, "parted, {told} told, {ha_db}");
+        }
+    }
+}
+
+impl Paired {
+    /// What a start, a restart and an install of the main come to beside a backup that runs,
+    /// is stopped and is silent, nothing being left of one for the next.
+    async fn outcomes(&self) -> [[&'static str; 3]; 3] {
+        let record = async || -> Option<Value> {
+            sqlx::query_scalar("SELECT fleet_pair_sent FROM sw_instances WHERE id = $1")
+                .bind(self.main.install)
+                .fetch_one(&self.fx.pool)
+                .await
+                .unwrap()
+        };
+        let held = record().await;
+        let mut table = [[""; 3]; 3];
+        for (action, row) in ["Start", "Restart", "Install"].into_iter().zip(&mut table) {
+            for (other, cell) in ["runs", "stopped", "silent"].into_iter().zip(row) {
+                match other {
+                    "runs" => self
+                        .backup
+                        .agent
+                        .sees(agent_pb::SoftwareState::SoftwareRunning),
+                    "stopped" => self.backup.stop(),
+                    _ => self.backup.agent.silent(),
+                }
+                let ask = async |stopped: &[&Host]| {
+                    if action == "Install" {
+                        self.install_saying(&self.main, stopped).await
+                    } else {
+                        self.control_saying(&self.main, action, stopped).await
+                    }
+                };
+                let (status, body) = ask(&[]).await;
+                let (said, _) = ask(&[&self.backup]).await;
+                let confirmable = body["reason_params"]["confirmable"] == "true";
+                assert_eq!(
+                    said == StatusCode::OK,
+                    status == StatusCode::OK || confirmable,
+                    "{action} beside one that {other}: {body}"
+                );
+                *cell = match body["reason_code"].as_str() {
+                    None => "ok",
+                    Some(RUNNING) => "running",
+                    Some(UNKNOWN) if confirmable => "word",
+                    Some(UNKNOWN) => "unknown",
+                    Some(_) => panic!("{body}"),
+                };
+                sqlx::query("UPDATE sw_instances SET fleet_pair_sent = $2 WHERE id = $1")
+                    .bind(self.main.install)
+                    .bind(&held)
+                    .execute(&self.fx.pool)
+                    .await
+                    .unwrap();
+            }
+        }
+        table
+    }
+}
+
+/// While a pair that was set on its hosts is given its settings from here for the first time,
+/// one host after the other, the active one takes its lease back when it starts again: of the
+/// other nothing is known that would have it drive.
+#[tokio::test]
+async fn the_active_fleet_goes_on_while_the_other_host_still_awaits_its_first_settings() {
+    let Some(pair) = paired().await else {
+        return;
+    };
+    let mut lease = Lease::of(&pair).await;
+    assert_eq!(lease.claim(&pair.main, Uuid::new_v4()).await, "");
+    assert_eq!(
+        pair.save(settings("builtin", "replicated", 10)).await.0,
+        StatusCode::OK
+    );
+    pair.backup.stop();
+    pair.install(&pair.main, pair.package).await;
+    lease.lapse().await;
+    assert_eq!(lease.claim(&pair.main, Uuid::new_v4()).await, "");
+    lease.lapse().await;
+    assert_eq!(
+        lease.claim(&pair.backup, Uuid::new_v4()).await,
+        "",
+        "the main waits here"
+    );
+    lease.lapse().await;
+    assert_eq!(
+        lease.claim(&pair.main, Uuid::new_v4()).await,
+        SET_DIFFERENTLY,
+        "it does not pass to the main from one nobody knows the settings of"
+    );
 }

@@ -442,3 +442,123 @@ async fn configure_sets_the_start_options_and_a_command_without_them_keeps_them(
         .into_inner();
     assert_eq!(status.managed[0].autostart, Some(options));
 }
+
+/// A program that has just died, not yet looked at by the watch, is not reported as one that
+/// stays down either.
+#[tokio::test]
+async fn a_program_that_has_just_died_is_reported_as_one_to_be_started_again() {
+    let agent = agent(entry("p", 50, 1, RestartPolicy::OnFailure));
+    assert!(
+        control(&agent, pb::ControlVerb::ControlStart)
+            .await
+            .accepted
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let row = agent.managed_snapshot().await.remove(0);
+    assert_eq!(row.state(), pb::SoftwareState::SoftwareStopped);
+    assert_eq!(row.busy_with, "a restart");
+}
+
+/// Between the stop and the start of a restart the program is not reported as stopped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_on_request_is_never_reported_as_a_stop() {
+    let agent = std::sync::Arc::new(agent(entry("p", 60_000, 0, RestartPolicy::Off)));
+    assert!(
+        control(&agent, pb::ControlVerb::ControlStart)
+            .await
+            .accepted
+    );
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watchers: Vec<_> = (0..4)
+        .map(|_| {
+            let (agent, done) = (agent.clone(), done.clone());
+            tokio::spawn(async move {
+                let mut down = 0;
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    let row = agent.managed_snapshot().await.remove(0);
+                    if row.state() != pb::SoftwareState::SoftwareRunning && row.busy_with.is_empty()
+                    {
+                        down += 1;
+                    }
+                }
+                down
+            })
+        })
+        .collect();
+    for _ in 0..10 {
+        let ack = control(&agent, pb::ControlVerb::ControlRestart).await;
+        assert!(ack.accepted, "{}", ack.error_message);
+    }
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut down = 0;
+    for watcher in watchers {
+        down += watcher.await.expect("watcher");
+    }
+    let _ = agent.supervisor().stop("p").await;
+    assert_eq!(down, 0, "reports of a program that stays down");
+}
+
+/// The same host after its agent, or the host itself, was started again.
+fn agent_started_again(entry: ManagedEntry, data_dir: &Path) -> AgentControl {
+    let registry = Registry::from_entries(vec![entry], Path::new("test")).expect("registry");
+    AgentControl::new(
+        AgentIdentity::new(Uuid::new_v4(), "test-host".to_owned(), 47412),
+        Supervisor::new(registry, data_dir),
+    )
+}
+
+/// After the host was started again a program that does not run is reported stopped, whether
+/// it ran before (its record is there, its process is not) or a person had stopped it.
+#[tokio::test]
+async fn a_program_that_does_not_run_after_a_boot_is_reported_stopped() {
+    let data_dir = std::env::temp_dir().join(format!("probe-agent-boot-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&data_dir).expect("data dir");
+    let mut ran = entry("p", 50, 1, RestartPolicy::OnFailure);
+    // Nobody answers there: this program opens no lower axis.
+    ran.peer_port = 1;
+    let before = agent_started_again(ran.clone(), &data_dir);
+    before.supervisor().start("p").await.expect("start");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(before.supervisor().persisted_pid("p").is_some());
+    drop(before);
+
+    let agent = agent_started_again(ran.clone(), &data_dir);
+    let row = agent.managed_snapshot().await.remove(0);
+    assert_eq!(row.state(), pb::SoftwareState::SoftwareStopped, "it ran");
+
+    std::fs::remove_file(data_dir.join("running-pids.json")).expect("record");
+    let agent = agent_started_again(ran.clone(), &data_dir);
+    let row = agent.managed_snapshot().await.remove(0);
+    assert_eq!(row.state(), pb::SoftwareState::SoftwareStopped, "stopped");
+    let ack = control(&agent, pb::ControlVerb::ControlStop).await;
+    assert!(ack.accepted, "nothing to stop: {}", ack.error_message);
+
+    // What cannot be told is not called stopped.
+    std::fs::write(data_dir.join("running-pids.json"), "{").expect("damaged");
+    let agent = agent_started_again(ran, &data_dir);
+    let row = agent.managed_snapshot().await.remove(0);
+    assert_eq!(row.state(), pb::SoftwareState::SoftwareUnreachable);
+}
+
+/// A program whose turn in the start sequence is still to come is not reported as one that
+/// stays down, until a person stops it.
+#[tokio::test]
+async fn a_program_about_to_be_started_on_its_own_is_not_reported_as_one_that_stays_down() {
+    let mut late = entry("p", 60_000, 0, RestartPolicy::Off);
+    late.peer_port = 1;
+    late.autostart.enabled = true;
+    late.autostart.start_delay_secs = 60;
+    let data_dir = std::env::temp_dir().join(format!("probe-agent-late-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&data_dir).expect("data dir");
+    let agent = std::sync::Arc::new(agent_started_again(late, &data_dir));
+    probe_agent_server::control::spawn_autostart(
+        agent.clone(),
+        probe_agent_server::autostart::Occasion::HostBoot,
+    );
+    let row = agent.managed_snapshot().await.remove(0);
+    assert_eq!(row.busy_with, "a start");
+    assert!(control(&agent, pb::ControlVerb::ControlStop).await.accepted);
+    let row = agent.managed_snapshot().await.remove(0);
+    assert_eq!(row.state(), pb::SoftwareState::SoftwareStopped);
+    assert_eq!(row.busy_with, "", "a stop takes the start back");
+}

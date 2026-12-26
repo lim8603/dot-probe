@@ -325,7 +325,8 @@ message ManagedSoftware {
   // from an agent that predates them, which Solution reads as "not known", not as all off.
   AutostartOptions autostart = 7;
   // The work the agent is doing on this package right now ("an install", "a rollback", "a run"),
-  // or "a restart" for one that died and is about to be started again; empty when none. The
+  // "a restart" for one that is about to be started again, after it died or on request, or "a
+  // start" for one whose turn after a boot is still to come; empty when none. The
   // work goes on after its caller disconnects, so a caller that lost the stream learns here
   // whether it has ended.
   string busy_with = 8;
@@ -350,9 +351,9 @@ enum SoftwareState {
   SOFTWARE_STATE_UNSPECIFIED = 0;
   SOFTWARE_RUNNING = 1;
   SOFTWARE_STOPPED = 2;
-  // The agent cannot see the process: the agent is unreachable, or it never started
-  // this software and holds neither a handle nor a process record. Does not mean the
-  // software is not running.
+  // Nobody can tell: the agent is unreachable, or it did not start this software, has no
+  // lower axis of it to ask and holds no process record. Does not mean the software is not
+  // running.
   SOFTWARE_UNREACHABLE = 3;
   // The process is alive in the OS but does not answer `Alive`. Happens when the agent
   // lost its handle by restarting and recovered the process from the OS process list.
@@ -423,9 +424,10 @@ message InstallCommand {
   SafetyBasis safety_basis = 5;
   // Values laid over the ones the program would otherwise get — those `instance_config`
   // carries, or the ones the host already has — so a caller sets what it owns and leaves
-  // the rest as it is. The agent's ledger then holds the whole of what it applied. When
-  // this map changes a value, the version that is already current is not refused: it is
-  // started again on the new values, from the files it runs on. An install that fails goes
+  // the rest as it is. The agent's ledger then holds the whole of what it applied. With
+  // this map the version that is already current is not refused: it is started again on the
+  // values, from the files it runs on, or left as it is when it runs on them already. An
+  // install that fails goes
   // back to the values from before, and leaves a program it found stopped as it was. An
   // agent that predates the field ignores it.
   map<string, string> instance_overrides = 6;

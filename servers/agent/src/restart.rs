@@ -80,6 +80,12 @@ impl Ended {
             _ => Self::Failed,
         }
     }
+
+    /// Whether a program that ended so is started again under `policy`, a crash loop aside.
+    #[must_use]
+    pub fn is_started_again(self, policy: RestartPolicy) -> bool {
+        self == Self::SystemReset || (self != Self::Clean && policy != RestartPolicy::Off)
+    }
 }
 
 /// What a death calls for.
@@ -111,13 +117,10 @@ impl RestartBook {
         policy: RestartPolicy,
         now: Instant,
     ) -> Verdict {
-        if ended == Ended::SystemReset {
-            return Verdict::Respawn(FIRST_BACKOFF);
-        }
-        if ended == Ended::Clean || policy == RestartPolicy::Off {
+        if !ended.is_started_again(policy) {
             return Verdict::Leave;
         }
-        if ended == Ended::Respawn {
+        if matches!(ended, Ended::SystemReset | Ended::Respawn) {
             return Verdict::Respawn(FIRST_BACKOFF);
         }
         let recent = self.recent.entry(package.to_owned()).or_default();
