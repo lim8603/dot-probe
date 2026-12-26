@@ -1,3 +1,4 @@
+import HintLabel from './HintLabel';
 import PickField from './PickField';
 
 /**
@@ -16,6 +17,7 @@ export default function PickOrTypeField({
   testId,
   chooseText,
   labelOf,
+  hint,
 }: {
   label: string;
   value: string;
@@ -24,10 +26,12 @@ export default function PickOrTypeField({
   placeholder?: string;
   disabled?: boolean;
   testId?: string;
-  /** For a required field: the faint "choose" prompt the empty field shows. */
+  /** What the empty field shows faintly: a "choose" prompt where it is required, or what empty stands for. */
   chooseText?: string;
   /** The words a value reads as, listed or not; the value itself where none. */
   labelOf?: (value: string) => string;
+  /** What the field is for, behind the mark beside its label. */
+  hint?: string;
 }) {
   return (
     <PickField
@@ -37,7 +41,7 @@ export default function PickOrTypeField({
       options={options.map((option) => ({ id: option, label: labelOf?.(option) ?? option }))}
       unlistedLabel={labelOf}
       name={label}
-      label={label}
+      label={hint ? <HintLabel label={label} hint={hint} /> : label}
       placeholder={chooseText ?? placeholder}
       disabled={disabled}
       testId={testId}

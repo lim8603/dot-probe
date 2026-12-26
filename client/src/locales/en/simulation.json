@@ -38,7 +38,14 @@
     "inFlight": "{{count}} in flight",
     "unreachable": "Unreachable {{count}}",
     "orphaned": "{{count}} orders lost to a fleet restart",
-    "unreachableHint": "Not rejected by the fleet: the request never reached it"
+    "unreachableHint": "Not rejected by the fleet: the request never reached it",
+    "diversion": {
+      "cancel_refused": "Cancel refused",
+      "destination_changed": "Destination changed",
+      "destination_refused": "Destination change refused",
+      "destination_unanswered": "Destination change unanswered",
+      "other": "other"
+    }
   },
   "schedules": {
     "defaultJobName": "Default scenario",
@@ -106,7 +113,9 @@
       "unreachable": "Unreachable",
       "orphaned": "Lost to restart"
     },
-    "sameName": "{{count}} reservations share this name, so their publications show together: the log names a reservation only by its name"
+    "sameName": "{{count}} reservations share this name, so their publications show together: the log names a reservation only by its name",
+    "cancelRefused": "Cancel refused: {{why}}",
+    "divertedTo": "New destination {{place}}"
   },
   "result": {
     "received": "Received",
@@ -178,7 +187,17 @@
     "seed": "Random seed",
     "seedHint": "Where the random numbers behind the jitter and the canceled orders start. The same seed and reservations publish at the same intervals and cancel the same orders.",
     "seedInvalid": "Enter a whole number, 0 or more",
-    "noJob": "Add a reservation first"
+    "noJob": "Add a reservation first",
+    "cancelDestination": "Destination after a refusal",
+    "cancelDestinationHint": "When the fleet refuses a cancel because a robot has the payload, it is asked to take the payload here. Empty = the origin of that order.",
+    "toOrigin": "The order's origin",
+    "firstFiring": "First order",
+    "firstFiringHint": "When each reservation publishes its first order after a start or a reset. The next order of a reservation already running does not change.",
+    "firingOwn": "Simulator's own setting",
+    "firing": {
+      "one_period_out": "After one period",
+      "spread": "Spread over the first period"
+    }
   },
   "steps": {
     "title": "Steps",
@@ -230,5 +249,19 @@
       "withdrawal_refused": "The fleet refused to cancel the order: {{reason}}",
       "fleet_unreachable": "The fleet could not be reached, so the order was not cancelled — check that it is running"
     }
+  },
+  "cancelRefusal": {
+    "payload_aboard": "payload on the robot",
+    "payload_may_be_aboard": "payload may be on the robot"
+  },
+  "destinationRefusal": {
+    "unknown_order": "order unknown to the fleet",
+    "ended": "order already ended",
+    "not_taken_in": "not taken in yet",
+    "unavailable": "place unavailable",
+    "no_route": "no route",
+    "handover_started": "already being put down",
+    "not_confirmed_aboard": "payload not confirmed",
+    "not_one_drop": "not a single drop"
   }
 }

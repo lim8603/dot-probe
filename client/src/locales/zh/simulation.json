@@ -38,7 +38,14 @@
     "inFlight": "进行中 {{count}} 条",
     "unreachable": "未送达 {{count}} 条",
     "orphaned": "因管控重启丢失的订单 {{count}} 条",
-    "unreachableHint": "不是调度拒绝，而是请求未送达"
+    "unreachableHint": "不是调度拒绝，而是请求未送达",
+    "diversion": {
+      "cancel_refused": "取消被拒绝",
+      "destination_changed": "目的地已更改",
+      "destination_refused": "更改目的地被拒绝",
+      "destination_unanswered": "更改目的地无答复",
+      "other": "其他"
+    }
   },
   "schedules": {
     "defaultJobName": "默认场景",
@@ -106,7 +113,9 @@
       "unreachable": "未送达",
       "orphaned": "因重启丢失"
     },
-    "sameName": "有 {{count}} 个同名预约，其发布记录一并显示：发布记录只用名称标识预约"
+    "sameName": "有 {{count}} 个同名预约，其发布记录一并显示：发布记录只用名称标识预约",
+    "cancelRefused": "取消被拒绝：{{why}}",
+    "divertedTo": "新目的地 {{place}}"
   },
   "result": {
     "received": "已接收",
@@ -178,7 +187,17 @@
     "seed": "随机种子",
     "seedHint": "生成预约偏差和抽取取消订单的随机数起始值。种子和预约相同时，按相同的间隔发布，并取消相同的订单。",
     "seedInvalid": "请输入 0 以上的整数",
-    "noJob": "添加一条预约后即可编辑"
+    "noJob": "添加一条预约后即可编辑",
+    "cancelDestination": "取消被拒绝时的去处",
+    "cancelDestinationHint": "运载物已在机器人上而管控拒绝取消时，请求管控把该运载物送到这里。留空为该订单的出发地。",
+    "toOrigin": "订单的出发地",
+    "firstFiring": "首次发布",
+    "firstFiringHint": "启动或重置后，每个预约何时发布第一个订单。已在运行的预约的下一次发布不变。",
+    "firingOwn": "模拟器默认",
+    "firing": {
+      "one_period_out": "一个周期之后",
+      "spread": "在首个周期内均匀分布"
+    }
   },
   "steps": {
     "title": "作业步骤",
@@ -230,5 +249,19 @@
       "withdrawal_refused": "管控拒绝取消订单：{{reason}}",
       "fleet_unreachable": "无法连接管控，订单未取消 — 请确认管控正在运行"
     }
+  },
+  "cancelRefusal": {
+    "payload_aboard": "运载物在机器人上",
+    "payload_may_be_aboard": "运载物可能在机器人上"
+  },
+  "destinationRefusal": {
+    "unknown_order": "管控中没有该订单",
+    "ended": "订单已结束",
+    "not_taken_in": "尚未受理",
+    "unavailable": "位置不可用",
+    "no_route": "无路径",
+    "handover_started": "正在卸下",
+    "not_confirmed_aboard": "运载物未确认",
+    "not_one_drop": "卸货处不是一个"
   }
 }
