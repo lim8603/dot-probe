@@ -399,12 +399,16 @@ async fn a_fleet_is_handed_the_declared_payloads_and_each_models_drive_facts() {
     .unwrap();
 
     // The catalog holds the declared payload only, its tag written out, and
-    // carries its exposure limit: the fleet reads the limit from it alone.
-    sqlx::query("UPDATE payloads SET max_exposure_secs = 120 WHERE id = $1::uuid")
-        .bind(declared["id"].as_str().unwrap())
-        .execute(&fx.pool)
-        .await
-        .unwrap();
+    // carries its exposure limit and what becomes of a withdrawal while it is aboard:
+    // the fleet reads them from it alone.
+    sqlx::query(
+        "UPDATE payloads SET max_exposure_secs = 120, on_cancel = 'accept_hold'
+          WHERE id = $1::uuid",
+    )
+    .bind(declared["id"].as_str().unwrap())
+    .execute(&fx.pool)
+    .await
+    .unwrap();
     let catalog = probe_solution_server::fleet_drive::payload_catalog(&fx.pool, solution)
         .await
         .unwrap();
@@ -413,6 +417,7 @@ async fn a_fleet_is_handed_the_declared_payloads_and_each_models_drive_facts() {
     assert_eq!(drum.name, declared_name);
     assert_eq!(drum.weight_kg, Some(80.0));
     assert_eq!(drum.max_exposure_secs, Some(120));
+    assert_eq!(drum.on_cancel, "accept_hold");
     let pinned = drum.pinned.as_ref().unwrap();
     assert_eq!(pinned.limits.unwrap().accel_mps2, Some(0.5));
     assert_eq!(pinned.limits.unwrap().speed_mps, None);

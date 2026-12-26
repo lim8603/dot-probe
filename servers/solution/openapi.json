@@ -3826,6 +3826,17 @@
           "name": {
             "type": "string"
           },
+          "on_cancel": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LadenCancel",
+                "description": "What the fleet does when the upstream withdraws an order while a payload of\nthis type is, or may be, aboard a robot. `null` = as the solution policy's\n`payload_hold.on_cancel` says. See ADR-035."
+              }
+            ]
+          },
           "solution_count": {
             "type": "integer",
             "format": "int64",
@@ -8180,6 +8191,17 @@
           },
           "name": {
             "type": "string"
+          },
+          "on_cancel": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LadenCancel",
+                "description": "What the fleet does when the upstream withdraws an order while a payload of\nthis type is, or may be, aboard a robot: stands above the solution policy's\n`payload_hold.on_cancel`. `null` or omitted = by that policy."
+              }
+            ]
           },
           "tag_ids": {
             "type": "array",

@@ -8,6 +8,7 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
+use probe_fleet_interface::policy::LadenCancel;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::prelude::FromRow;
@@ -123,6 +124,11 @@ pub struct Payload {
     /// order is judged overdue. `None` = no limit. The fleet reads it from the
     /// payload catalog of the solutions that declare the type.
     pub max_exposure_secs: Option<i32>,
+    /// What the fleet does when the upstream withdraws an order while a payload of
+    /// this type is, or may be, aboard a robot. `null` = as the solution policy's
+    /// `payload_hold.on_cancel` says. See ADR-035.
+    #[schema(value_type = Option<LadenCancel>)]
+    pub on_cancel: Option<String>,
     /// Seeded generic payload type (ADR-069): undeletable, never the target of a
     /// swap from a real type. Two are seeded — one instance-tracked, one not.
     pub is_system: bool,
@@ -167,6 +173,11 @@ pub struct UpsertPayload {
     /// Maximum exposure time (seconds), or `None`/omitted for no limit.
     #[serde(default)]
     pub max_exposure_secs: Option<i32>,
+    /// What the fleet does when the upstream withdraws an order while a payload of
+    /// this type is, or may be, aboard a robot: stands above the solution policy's
+    /// `payload_hold.on_cancel`. `null` or omitted = by that policy.
+    #[serde(default)]
+    pub on_cancel: Option<LadenCancel>,
 }
 
 /// `/payloads` CRUD routes.
@@ -299,8 +310,8 @@ async fn create(
         "INSERT INTO payloads
             (name, weight_kg, volume_m3, material, handling_notes, instance_tracking,
              max_exposure_secs, length_mm, width_mm, height_mm, handling, label_rule,
-             cog_height_mm, drive_limits)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+             cog_height_mm, drive_limits, on_cancel)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
          RETURNING id",
     )
     .bind(&body.name)
@@ -317,6 +328,7 @@ async fn create(
     .bind(body.label_rule.map(LabelRuleKind::as_str))
     .bind(body.cog_height_mm)
     .bind(&drive_limits)
+    .bind(body.on_cancel.map(LadenCancel::as_str))
     .fetch_one(&mut *tx)
     .await?;
     set_tags(&mut tx, id, &body.tag_ids).await?;
@@ -368,7 +380,7 @@ async fn update(
             name = $2, weight_kg = $3, volume_m3 = $4, material = $5,
             handling_notes = $6, instance_tracking = $7, max_exposure_secs = $8,
             length_mm = $10, width_mm = $11, height_mm = $12, handling = $13, label_rule = $14,
-            cog_height_mm = $15, drive_limits = $16,
+            cog_height_mm = $15, drive_limits = $16, on_cancel = $17,
             updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING id",
@@ -389,6 +401,7 @@ async fn update(
     .bind(body.label_rule.map(LabelRuleKind::as_str))
     .bind(body.cog_height_mm)
     .bind(&drive_limits)
+    .bind(body.on_cancel.map(LadenCancel::as_str))
     .fetch_optional(&mut *tx)
     .await?;
     if updated.is_none() {

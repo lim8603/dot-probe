@@ -1801,6 +1801,7 @@ export interface components {
              */
             max_exposure_secs?: number | null;
             name: string;
+            on_cancel?: null | components["schemas"]["LadenCancel"];
             /**
              * Format: int64
              * @description Solutions declaring this type (`solutions.payload_ids`) — JSON, no
@@ -4026,6 +4027,7 @@ export interface components {
              */
             max_exposure_secs?: number | null;
             name: string;
+            on_cancel?: null | components["schemas"]["LadenCancel"];
             /** @description Omitted = no tags. */
             tag_ids?: string[];
             /** Format: double */
