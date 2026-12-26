@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use probe_fleet_interface::handover::{InitRobot, RobotAnnounce, SyncRobot};
 use probe_fleet_interface::{
     AdapterAck, AdapterError, Capabilities, DispatchReceipt, FleetInterfacePort, Interrupt,
-    RobotStateUpdated, RobotTaskEvent, TaskSpec, capability,
+    PoseGiven, PoseReceipt, RobotStateUpdated, RobotTaskEvent, TaskSpec, capability,
 };
 use probe_fleet_interface_vda5050::link::{Now, Out, RobotLink};
 use probe_vda_robot::catalogue::factsheet;
@@ -58,6 +58,8 @@ pub(super) struct VdaSpec {
     pub(super) cancels_at_node: bool,
     /// What it goes into as a person takes it over.
     pub(super) taken_over: TakenOver,
+    /// More lines of its roster entry.
+    pub(super) more: &'static str,
 }
 
 impl VdaSpec {
@@ -72,6 +74,7 @@ impl VdaSpec {
             charge: 100.0,
             cancels_at_node: false,
             taken_over: TakenOver::Manual,
+            more: "",
         }
     }
 }
@@ -133,6 +136,11 @@ struct Body {
     moved_at: f64,
     /// It was driven off its last node on `MANUAL`, and has had no order since.
     left_its_node: bool,
+    /// Where it stands until it first knows where it is (m): lost, it does not drive, and
+    /// says no place of its own.
+    starts_at: (f64, f64),
+    /// The places it was given, by the ids they came under.
+    places_given: Vec<String>,
     /// The last state that got to a fleet.
     heard: Value,
     log: Arc<Log>,
@@ -157,8 +165,8 @@ impl VdaRobot {
              maps = [{{ id = \"{MAP}\", version = \"1\" }}]\n\
              maximum_speed = 2.0\nacceleration = 2.0\nmaximum_angular_speed = 3.0\n\
              start_charge = {charge:.1}\ncharge_per_second = {CHARGES}\n\
-             cancels_at_node = {}\n",
-            spec.cancels_at_node
+             cancels_at_node = {}\n{}\n",
+            spec.cancels_at_node, spec.more
         );
         let mut roster = Roster::parse(&roster, std::path::Path::new(".")).expect("a roster");
         Self {
@@ -184,6 +192,8 @@ impl VdaRobot {
                 driven_to: None,
                 moved_at: 0.0,
                 left_its_node: false,
+                starts_at: (x, y),
+                places_given: Vec::new(),
                 heard: Value::Null,
                 log: Arc::clone(log),
             })),
@@ -198,6 +208,11 @@ impl VdaRobot {
     /// The last state a fleet got from it; null before the first.
     pub(super) fn heard(&self) -> Value {
         self.body().heard.clone()
+    }
+
+    /// How many places it was given, each counted once however often it was told.
+    pub(super) fn places_given(&self) -> usize {
+        self.body().places_given.len()
     }
 
     /// Loses its place on the map: it goes on saying all but its position.
@@ -491,7 +506,12 @@ impl Body {
 
     fn standing(&mut self) -> (f64, f64) {
         let at = self.state().mobile_robot_position;
-        (at.x + self.strayed.0, at.y + self.strayed.1)
+        let (x, y) = if at.localized {
+            (at.x, at.y)
+        } else {
+            self.starts_at
+        };
+        (x + self.strayed.0, y + self.strayed.1)
     }
 
     fn state(&mut self) -> State {
@@ -655,6 +675,11 @@ impl Body {
                     "is asked {} {}",
                     action["actionType"], action["actionId"]
                 ));
+                let id = action["actionId"].to_string();
+                if action["actionType"] == "initializePosition" && !self.places_given.contains(&id)
+                {
+                    self.places_given.push(id);
+                }
             }
             self.robot.on_instant_actions(&message.payload);
         }
@@ -779,6 +804,15 @@ impl FleetInterfacePort for VdaPort {
 
     fn interrupt(&mut self, interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
         self.at_link(|link, now| link.interrupt(interrupt, now))
+    }
+
+    fn takes_pose(&self) -> Option<bool> {
+        let takes = self.at_link(|link, _| (link.takes_pose(), Vec::new()));
+        Some(takes.unwrap_or(false))
+    }
+
+    fn send_pose(&mut self, given: &PoseGiven) -> Result<PoseReceipt, AdapterError> {
+        self.at_link(|link, now| link.send_pose(given, now))?
     }
 
     fn subscribe_state(&self) -> Receiver<RobotStateUpdated> {

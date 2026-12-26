@@ -320,6 +320,17 @@ pub enum ServerCommand {
         /// The failures in a row it had, or why not.
         reply: oneshot::Sender<Result<u32, crate::runtime::ReleaseBreakerError>>,
     },
+    /// A person says where a robot stands. See ADR-011.
+    SendPose {
+        /// The robot.
+        robot_id: Uuid,
+        /// x and y (m) and heading (rad), on the map of the layout in force.
+        place: (f64, f64, f64),
+        /// Who says so.
+        by: crate::fleet_core::PoseSender,
+        /// The request's id, or why there is none.
+        reply: oneshot::Sender<Result<Uuid, crate::runtime::SendPoseError>>,
+    },
     /// A person saw a door closed on site (ADR-102).
     ConfirmDoorClosed {
         /// The door's placement id.
@@ -1133,6 +1144,7 @@ pub(crate) fn build_update(
                         by: r.by.clone(),
                     }
                 }))
+                .with_pose_request(runtime.pose_request_of(snapshot.robot_id))
         })
         .collect();
 
@@ -1510,6 +1522,24 @@ fn answer_robot_read(runtime: &FleetRuntime, command: ServerCommand) {
     }
 }
 
+/// What a person does to one robot: releases it, or says where it stands.
+async fn apply_robot_act(runtime: &mut FleetRuntime, command: ServerCommand) {
+    match command {
+        ServerCommand::ReleaseBreaker { robot_id, reply } => {
+            let _ = reply.send(runtime.release_breaker(robot_id).await);
+        }
+        ServerCommand::SendPose {
+            robot_id,
+            place,
+            by,
+            reply,
+        } => {
+            let _ = reply.send(runtime.send_pose(robot_id, place, by));
+        }
+        _ => {}
+    }
+}
+
 /// Register the sessions a roster connected, all in this tick.
 fn register_robots(
     runtime: &mut FleetRuntime,
@@ -1711,8 +1741,8 @@ async fn apply_command(
         | ServerCommand::ConfirmDoorClosed { .. }) => {
             apply_settle_command(runtime, command, outbox);
         }
-        ServerCommand::ReleaseBreaker { robot_id, reply } => {
-            let _ = reply.send(runtime.release_breaker(robot_id).await);
+        command @ (ServerCommand::ReleaseBreaker { .. } | ServerCommand::SendPose { .. }) => {
+            apply_robot_act(runtime, command).await;
         }
         command @ (ServerCommand::UnconnectedChannels { .. }
         | ServerCommand::DriveLimits { .. }) => answer_robot_read(runtime, command),
@@ -4687,6 +4717,10 @@ pub fn ws_router(
             post(release_breaker_handler).options(orders_preflight),
         )
         .route(
+            "/robots/{id}/pose",
+            post(send_pose_handler).options(orders_preflight),
+        )
+        .route(
             "/missions/{id}/redirect",
             post(redirect_held_handler).options(orders_preflight),
         )
@@ -5398,6 +5432,62 @@ async fn release_breaker_handler(
             StatusCode::CONFLICT,
             ErrorBody::coded(codes::BREAKER_NOT_TRIPPED, e.to_string()),
         ),
+        Err(_) => not_answering("fleet loop is not running"),
+    }
+}
+
+/// `POST /robots/{id}/pose` — a person says where a robot stands, and the fleet passes it
+/// on: whether to take it is the robot's to decide. Any access token, as releasing the
+/// robot's breaker. Answered at once with the request's id; what the robot says to it rides
+/// its frame (`pose_request`) and goes into the operations history. See ADR-011.
+async fn send_pose_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(robot_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+    body: Result<axum::Json<crate::wire::SendRobotPose>, axum::extract::rejection::JsonRejection>,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => return token_refused(e),
+    };
+    let place = match body {
+        Ok(axum::Json(place)) => (place.x, place.y, place.theta),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
+    };
+    let by = crate::fleet_core::PoseSender {
+        sub: claims.sub.to_string(),
+        role: claims.role,
+    };
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::SendPose {
+            robot_id,
+            place,
+            by,
+            reply: tx,
+        })
+        .await
+        .is_err()
+    {
+        return not_answering("fleet loop is not running");
+    }
+    match rx.await {
+        Ok(Ok(request_id)) => with_cors(
+            (
+                StatusCode::ACCEPTED,
+                axum::Json(crate::wire::RobotPoseSent { request_id }),
+            )
+                .into_response(),
+        ),
+        Ok(Err(e @ crate::runtime::SendPoseError::UnknownRobot)) => refuse(
+            StatusCode::NOT_FOUND,
+            ErrorBody::coded(codes::UNKNOWN_ROBOT, e.to_string()),
+        ),
+        Ok(Err(e @ crate::runtime::SendPoseError::NoLayout)) => {
+            refuse(StatusCode::CONFLICT, ErrorBody::new(e.to_string()))
+        }
         Err(_) => not_answering("fleet loop is not running"),
     }
 }

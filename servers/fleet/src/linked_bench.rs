@@ -74,6 +74,7 @@ mod scenes_giving_way;
 mod scenes_misplaced;
 mod scenes_ours;
 mod scenes_places;
+mod scenes_set_pose;
 mod scenes_strays;
 mod scenes_unanswered;
 mod scenes_withdrawn;

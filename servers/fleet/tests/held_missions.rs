@@ -15,12 +15,16 @@ use uuid::Uuid;
 
 use probe_fleet_server::fleet_core::PayloadBusy;
 use probe_fleet_server::payload_hold::{EndReason, HoldError, PayloadPlace, Settlement};
-use probe_fleet_server::runtime::{HeldAct, ReleaseBreakerError, SettlePayloadError};
+use probe_fleet_server::runtime::{
+    HeldAct, ReleaseBreakerError, SendPoseError, SettlePayloadError,
+};
 use probe_fleet_server::serve::{ReplaySources, ServerCommand, ws_router};
 use probe_fleet_server::wire::{HeldMission, PayloadPlaceWire};
 use probe_fleet_server::ws_auth::WsAuth;
 
 use common::auth::{SECRET, token_as};
+
+const POSE_REQUEST: Uuid = Uuid::from_u128(0x5E17);
 
 /// The orders the stand-in tick knows: one held after a failure, one held after
 /// the upstream withdrew it.
@@ -193,7 +197,7 @@ fn payload_answer(robot_id: Uuid, failed: Uuid, robot: Uuid) -> Result<(), Settl
 /// whose breaker holds nothing back, and any other id is no robot of this fleet.
 fn answer_robot_act(command: ServerCommand, failed: Uuid, robot: Uuid) {
     let ServerCommand::ReleaseBreaker { robot_id, reply } = command else {
-        return answer_drive_limits(command, failed, robot);
+        return answer_pose(command, failed, robot);
     };
     let _ = reply.send(if robot_id == failed {
         Ok(3)
@@ -201,6 +205,32 @@ fn answer_robot_act(command: ServerCommand, failed: Uuid, robot: Uuid) {
         Err(ReleaseBreakerError::NotTripped)
     } else {
         Err(ReleaseBreakerError::UnknownRobot)
+    });
+}
+
+/// The stand-in's answer to a place sent a robot: `robot` is sent it, by an operator,
+/// under the request id [`POSE_REQUEST`]; `failed` stands in for one of a fleet with no
+/// layout, and any other id is no robot of this fleet. Other commands go to
+/// [`answer_drive_limits`].
+fn answer_pose(command: ServerCommand, failed: Uuid, robot: Uuid) {
+    let ServerCommand::SendPose {
+        robot_id,
+        place,
+        by,
+        reply,
+    } = command
+    else {
+        return answer_drive_limits(command, failed, robot);
+    };
+    assert_eq!(place, (1.5, -2.0, 0.25));
+    assert_eq!(by.role, "Operator");
+    assert!(Uuid::parse_str(&by.sub).is_ok(), "{by:?}");
+    let _ = reply.send(if robot_id == robot {
+        Ok(POSE_REQUEST)
+    } else if robot_id == failed {
+        Err(SendPoseError::NoLayout)
+    } else {
+        Err(SendPoseError::UnknownRobot)
     });
 }
 
@@ -288,6 +318,7 @@ async fn every_path_needs_an_access_token() {
         ("POST", format!("/missions/{failed}/redirect")),
         ("POST", format!("/robots/{}/payload", known.robot)),
         ("POST", format!("/robots/{}/breaker/release", known.robot)),
+        ("POST", format!("/robots/{}/pose", known.robot)),
         ("GET", format!("/robots/{}/drive-limits", known.robot)),
     ] {
         let (status, _) = call(port, method, &path, "{}", None).await;
@@ -449,6 +480,45 @@ async fn a_person_releases_a_tripped_robots_breaker() {
     let stranger = format!("/robots/{}/breaker/release", Uuid::new_v4());
     let (status, _) = call(port, "POST", &stranger, "", Some(&token)).await;
     assert_eq!(status, 404);
+}
+
+/// A person says where a robot stands: the fleet answers the request's id at once. All
+/// three values are needed, as numbers. A token that is not an access token sends nothing.
+#[tokio::test]
+async fn a_person_sends_a_robot_where_it_stands() {
+    let (port, known) = serve().await;
+    let token = token_as("Operator");
+    let place = r#"{"x":1.5,"y":-2.0,"theta":0.25}"#;
+    let path = format!("/robots/{}/pose", known.robot);
+    let (status, body) = call(port, "POST", &path, place, Some(&token)).await;
+    assert_eq!(status, 202, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(
+        json,
+        serde_json::json!({"request_id": POSE_REQUEST.to_string()})
+    );
+
+    for bad in [
+        "",
+        "{}",
+        r#"{"x":1.5,"y":-2.0}"#,
+        r#"{"x":"1.5","y":-2.0,"theta":0.25}"#,
+        r#"{"x":null,"y":-2.0,"theta":0.25}"#,
+        r#"{"x":NaN,"y":-2.0,"theta":0.25}"#,
+        r#"{"x":1e999,"y":-2.0,"theta":0.25}"#,
+    ] {
+        let (status, _) = call(port, "POST", &path, bad, Some(&token)).await;
+        assert_eq!(status, 400, "{bad}");
+    }
+
+    let no_layout = format!("/robots/{}/pose", known.failed);
+    let (status, _) = call(port, "POST", &no_layout, place, Some(&token)).await;
+    assert_eq!(status, 409);
+    let stranger = format!("/robots/{}/pose", Uuid::new_v4());
+    let (status, _) = call(port, "POST", &stranger, place, Some(&token)).await;
+    assert_eq!(status, 404);
+    let (status, _) = call(port, "POST", &path, place, Some("not a token")).await;
+    assert_eq!(status, 401);
 }
 
 /// The console reads the limits a robot reports it drives by, each axis with

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2) and `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
     "license": {
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
@@ -2140,6 +2140,97 @@
         }
       }
     },
+    "/robots/{id}/pose": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /robots/{id}/pose` — a person says where the robot stands, on the map of the\nlayout in force. The fleet passes it on and answers at once; whether to take it is the\nrobot's to decide (ADR-011). What the robot says rides its frame (`pose_request`) and\ngoes into the operations history (`RobotPoseSent`, `RobotPoseAnswered`). A robot is sent\none place at a time: another takes the place of the one before. A robot that takes none,\nor is not heard, is sent nothing, and its frame says so at once (`refused` with\n`pose_not_supported`, or `no_answer`). Any access token.",
+        "operationId": "send_pose_doc",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The robot's fleet id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendRobotPose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "On its way to the robot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RobotPoseSent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body: x, y and theta are all needed, as numbers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such robot in this fleet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The fleet has no layout yet, so there is no map the place would be in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/status": {
       "get": {
         "tags": [],
@@ -3441,7 +3532,7 @@
               "object",
               "null"
             ],
-            "description": "Values the code is filled with; `None` when it has none.",
+            "description": "Values the code, or an event with no code the kind, is filled with; `None` when it\nhas none.",
             "additionalProperties": {
               "type": "string"
             },
@@ -4644,6 +4735,115 @@
         },
         "additionalProperties": false
       },
+      "PoseBlock": {
+        "type": "string",
+        "description": "Why a robot cannot be told where it stands.",
+        "enum": [
+          "pose_not_supported",
+          "offline"
+        ]
+      },
+      "PoseRequestLive": {
+        "type": "object",
+        "description": "A place a person sent a robot, and what the robot said to it. Times are Unix ms by the\nclock of the frame's `wall_time_ms`.",
+        "required": [
+          "request_id",
+          "x",
+          "y",
+          "theta",
+          "by",
+          "sent_ms",
+          "state"
+        ],
+        "properties": {
+          "answered_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the robot took or refused it; `None` until then, and where it never answered.",
+            "minimum": 0
+          },
+          "by": {
+            "type": "string",
+            "description": "User id of who sent it."
+          },
+          "off_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How far the place is from where the robot measures itself, mm; with\n`pose_too_far`, where the robot says it.",
+            "minimum": 0
+          },
+          "off_mrad": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How far its heading is from the robot's, mrad; likewise.",
+            "minimum": 0
+          },
+          "refusal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the robot refused: `pose_too_far`, `pose_other_map`, `pose_while_driving`,\n`pose_not_supported` or `pose_invalid`. `None` where it did not, or says it only in\n`robot_text`."
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "As `POST /robots/{id}/pose` answered it."
+          },
+          "robot_text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the robot wrote as it refused, in its own words."
+          },
+          "sent_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was sent.",
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/PoseRequestState",
+            "description": "Where it stands."
+          },
+          "theta": {
+            "type": "number",
+            "format": "double",
+            "description": "rad."
+          },
+          "x": {
+            "type": "number",
+            "format": "double",
+            "description": "m."
+          },
+          "y": {
+            "type": "number",
+            "format": "double",
+            "description": "m."
+          }
+        }
+      },
+      "PoseRequestState": {
+        "type": "string",
+        "description": "Where a sent place stands.",
+        "enum": [
+          "sent",
+          "working",
+          "taken",
+          "refused",
+          "no_answer"
+        ]
+      },
       "PrioritySetBy": {
         "type": "string",
         "description": "Who set the urgency an order has now.",
@@ -5259,6 +5459,28 @@
             ],
             "description": "Whether the fleet remembers a payload aboard this robot between orders\n(ADR-035): a robot so remembered takes only work pinned to it and does\nnot leave for a charger.\n\nThe fleet's memory, which a person can settle, kept apart from\n[`load`](Self::load), the robot's own sensor: the console shows both\nbecause a disagreement between them is what a person settles. `None` on\nrewind frames recorded before this field existed."
           },
+          "pose_blocked": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PoseBlock",
+                "description": "Why the robot cannot be sent a place now; `None` where it can. That it is driving\nis not among them: the robot refuses then."
+              }
+            ]
+          },
+          "pose_request": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PoseRequestLive",
+                "description": "The place a person last sent the robot (`POST /robots/{id}/pose`) and how that\nwent; `None` where none was sent since the fleet started. See ADR-011."
+              }
+            ]
+          },
           "redirect": {
             "oneOf": [
               {
@@ -5354,6 +5576,20 @@
           }
         }
       },
+      "RobotPoseSent": {
+        "type": "object",
+        "description": "Answer to `POST /robots/{id}/pose`: the request the robot's frame follows from now on.",
+        "required": [
+          "request_id"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The request."
+          }
+        }
+      },
       "RobotStatus": {
         "type": "string",
         "description": "What a robot is doing, as the console roster groups it.\n\nThe console names four operator-facing states (ready, working, charging,\nfault); [`Offline`](RobotStatus::Offline) is the fifth the fleet actually\ndistinguishes — a robot that is not communicating has not \"failed\", and\nfolding it into ready or fault would misreport a dead session.\n[`Starting`](RobotStatus::Starting) is the same kind of distinction: a robot\nstill starting up is neither ready for work nor failed.\n\n**The operating mode is not in here.** Folding it in (mode outranking fault\noutranking activity) collapses two facts the operator needs at once: a robot\nsomeone holds *while it carries a task* would lose the word for what it is\ndoing. The console draws them as two marks instead (a band and a tag for the\nmode, the chip for this value), so precedence is carried by placement. The\nmode itself rides the frame as [`RobotLive::mode`].",
@@ -5417,6 +5653,32 @@
               "$ref": "#/components/schemas/CheckStepLive"
             },
             "description": "In the order the robot runs them; a step the robot's model does not run\nis not listed."
+          }
+        }
+      },
+      "SendRobotPose": {
+        "type": "object",
+        "description": "`POST /robots/{id}/pose` body: where a person says the robot stands, on the map of the\nlayout in force.",
+        "required": [
+          "x",
+          "y",
+          "theta"
+        ],
+        "properties": {
+          "theta": {
+            "type": "number",
+            "format": "double",
+            "description": "rad."
+          },
+          "x": {
+            "type": "number",
+            "format": "double",
+            "description": "m."
+          },
+          "y": {
+            "type": "number",
+            "format": "double",
+            "description": "m."
           }
         }
       },
