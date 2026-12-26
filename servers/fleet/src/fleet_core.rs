@@ -2468,6 +2468,9 @@ pub struct FleetCore {
     /// Those of them that are the robot's own word, not believed yet: nothing else is known
     /// of where it is.
     places_unsure: HashSet<Uuid>,
+    /// Where each robot that is not believed, and is known elsewhere, says it is: it may be
+    /// at either, and the next run is to keep the others from both.
+    places_said: HashMap<Uuid, (f64, f64)>,
     /// See [`set_new_place_after`](Self::set_new_place_after).
     new_place_after: std::time::Duration,
     /// The robots heard driving a way as the latest tick began: the way is kept for the

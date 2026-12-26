@@ -7,6 +7,7 @@ use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
 use probe_world::RouteGraph;
+use serde_json::json;
 
 use super::dispatch::Unsent;
 use super::restart_state::LAST_PLACE;
@@ -19,7 +20,7 @@ use super::{
     RobotInput, RouteRelease, TaskBinding, TaskSpec, Uuid, WaitKind,
 };
 use crate::clock;
-use crate::place_check::{NEW_PLACE_AFTER, PlaceCheck, Placing, Said};
+use crate::place_check::{NEW_PLACE_AFTER, PlaceCheck, PlaceDoubt, Placing, Said};
 
 /// A robot that is heard, says the origin and that it is not localized, and stood at
 /// `was` by its last localized report.
@@ -480,6 +481,129 @@ fn a_place_at_the_robots_word_alone_is_kept_as_that() {
     let mut core = core_with_world();
     core.restore(through_the_ledger(&before, &[]));
     assert_eq!(known(&core), (Some(at), Some(at)), "believed, read back");
+}
+
+/// The robot, known at `was` or by its way alone, says it is at `at` and is not believed.
+fn doubted(robot: Uuid, was: Option<(f64, f64)>, at: (f64, f64)) -> RobotInput {
+    RobotInput {
+        placing: Placing {
+            unsure: Some(at),
+            stands: was,
+            settling: true,
+            ..Placing::default()
+        },
+        ..lost(robot, was)
+    }
+}
+
+/// The row that tells the next run where `robot` may stand.
+fn whole_row_of(core: &FleetCore, robot: Uuid) -> serde_json::Value {
+    let mut rows = core.fleet_state_rows().into_iter();
+    let row = rows.find(|row| row.robot_id == robot && row.kind == LAST_PLACE);
+    row.map_or(serde_json::Value::Null, |row| row.body)
+}
+
+/// A run started anew from what `before` leaves behind.
+fn started_anew(before: &FleetCore) -> FleetCore {
+    let mut core = core_with_world();
+    core.restore(through_the_ledger(before, &[]));
+    core
+}
+
+/// A robot that is not believed may be where it says as well as where it was known. The next
+/// run is told of both, however long the robot is not heard, and of the latest place it said.
+/// Its word wavers no more than its place does, and no person is to see to it for that.
+#[test]
+fn where_a_robot_says_it_is_goes_to_the_next_run_beside_where_it_was() {
+    let robot = Uuid::new_v4();
+    let was = (0.0, 0.0);
+    let mut core = core_with_world();
+    core.keep_places(&[input(robot, was.0, was.1, true)]);
+    let place = |x: f64| json!({"x": 0.0, "y": 0.0, "said": [x, 0.0]});
+    for (says, kept) in [(5.0, 5.0), (10.0, 10.0), (10.03, 10.0), (9.97, 10.0)] {
+        core.keep_places(&[doubted(robot, Some(was), (says, 0.0))]);
+        assert_eq!(whole_row_of(&core, robot), place(kept), "says {says}");
+    }
+    let unheard = RobotInput {
+        heard: false,
+        ..lost(robot, Some(was))
+    };
+    for run in 0..3 {
+        core = started_anew(&core);
+        core.begin_tick(std::slice::from_ref(&unheard));
+        assert_eq!(whole_row_of(&core, robot), place(10.0), "run {run}");
+        assert_eq!(core.known_of(robot).place, Some(was));
+        assert_eq!(core.known_of(robot).doubt, None);
+    }
+}
+
+/// Of a robot that drives, or drove, its way is kept, and no place it has left. Where it says
+/// it is off that way is kept all the same, as its word alone.
+#[test]
+fn where_a_robot_says_it_is_goes_to_the_next_run_beside_its_way() {
+    let at = (10.0, 5.0);
+    for was in [None, Some((2.0, 0.0))] {
+        let robot = Uuid::new_v4();
+        let mut core = core_with_world();
+        let way = ["A", "M"].map(str::to_owned).to_vec();
+        core.take_route(robot, Uuid::new_v4(), way, (0.0, 0.0));
+        let mut drives = doubted(robot, was, at);
+        drives.drive.speed = 1.0;
+        core.keep_places(&[drives]);
+        let word = json!({"x": 10.0, "y": 5.0, "unsure": true, "said": [10.0, 5.0]});
+        assert_eq!(whole_row_of(&core, robot), word, "known at {was:?}");
+        let core = started_anew(&core);
+        assert_eq!(whole_row_of(&core, robot), word, "read back");
+        assert_eq!(core.place_kept(robot), None, "it is no place it stood at");
+        assert_eq!(core.known_of(robot).place, None);
+        assert!(!core.known_of(robot).way.is_empty());
+    }
+}
+
+/// Where a robot said it was is kept no longer once it is heard to be believed, or to say
+/// nothing the fleet doubts, once people took it off the roster, or once a person has seen
+/// to where it is. A tick with nothing of the robot takes nothing away.
+#[test]
+fn where_a_robot_said_it_was_goes_once_that_is_settled() {
+    let robot = Uuid::new_v4();
+    let was = (0.0, 0.0);
+    let mut before = core_with_world();
+    before.keep_places(&[input(robot, was.0, was.1, true)]);
+    before.keep_places(&[doubted(robot, Some(was), (10.0, 0.0))]);
+    let said = |core: &FleetCore| !whole_row_of(core, robot)["said"].is_null();
+
+    let mut core = started_anew(&before);
+    core.keep_places(&[]);
+    core.keep_places(&[doubted(robot, Some(was), (10.0, 0.0))]);
+    assert!(said(&core));
+    assert!(!core.trust_place(robot), "no person is waited for");
+    assert!(said(&core), "nor has one seen to it");
+    core.keep_places(&[input(robot, 10.0, 0.0, true)]);
+    assert!(!said(&core), "believed there");
+
+    let mut core = started_anew(&before);
+    core.keep_places(&[lost(robot, Some(was))]);
+    assert!(!said(&core), "heard, and nothing it says is doubted");
+
+    let mut core = started_anew(&before);
+    core.robot_taken_off(robot, 0);
+    assert!(!said(&core), "taken off the roster");
+
+    let mut waits = doubted(robot, Some(was), (10.0, 0.0));
+    waits.placing.doubt = Some(PlaceDoubt {
+        variant: "jumped",
+        from: was,
+        to: (10.0, 0.0),
+        times: 3,
+        lasting: true,
+    });
+    before.keep_places(&[waits]);
+    let mut core = started_anew(&before);
+    assert!(said(&core));
+    assert!(core.trust_place(robot));
+    assert!(said(&core), "not heard since a person saw to it");
+    core.keep_places(&[input(robot, 10.0, 0.0, true)]);
+    assert!(!said(&core), "heard, and believed there");
 }
 
 /// A ledger reached late: a place an earlier run believed stands over the robot's word of

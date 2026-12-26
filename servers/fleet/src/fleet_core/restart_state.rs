@@ -64,6 +64,12 @@ struct LastPlace {
     /// any, and nothing a later word of the robot is measured by.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     unsure: bool,
+    /// Where the robot said it was (m) while the fleet did not believe that and knew it
+    /// elsewhere: it may be there as well as where it was known to be. With
+    /// [`unsure`](Self::unsure), the row gives this place alone, as `x` and `y` too for a
+    /// fleet that does not know this field: what the robot was known by is its way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    said: Option<(f64, f64)>,
 }
 
 /// The kind of row holding what the fleet remembers of a robot's last
@@ -325,14 +331,11 @@ impl FleetCore {
             .ways_driven()
             .into_iter()
             .filter_map(|(robot, way)| row(robot, UNHEARD_WAY, &way));
-        let places = self
-            .places_kept
-            .iter()
-            .filter(|(robot, _)| !self.driving_on.contains(robot))
-            .filter_map(|(robot, &(x, y))| {
-                let unsure = self.places_unsure.contains(robot);
-                row(*robot, LAST_PLACE, &LastPlace { x, y, unsure })
-            });
+        let robots = self.places_kept.keys().chain(self.places_said.keys());
+        let robots: BTreeSet<Uuid> = robots.copied().collect();
+        let places = robots
+            .into_iter()
+            .filter_map(|robot| row(robot, LAST_PLACE, &self.last_place_of(robot)?));
         let charges = self
             .charge_memories()
             .into_iter()
@@ -369,8 +372,25 @@ impl FleetCore {
         rows
     }
 
-    /// Notes where each robot in `inputs` is known to stand ([`RobotInput::place`]), and
-    /// which of them drive a way.
+    /// Where `robot` may stand should the fleet end now, beside the way kept for it.
+    fn last_place_of(&self, robot: Uuid) -> Option<LastPlace> {
+        let said = self.places_said.get(&robot).copied();
+        let stood = self.places_kept.get(&robot);
+        if let Some(&(x, y)) = stood.filter(|_| !self.driving_on.contains(&robot)) {
+            let unsure = self.places_unsure.contains(&robot);
+            return Some(LastPlace { x, y, unsure, said });
+        }
+        let (x, y) = said?;
+        Some(LastPlace {
+            x,
+            y,
+            unsure: true,
+            said,
+        })
+    }
+
+    /// Notes where each robot in `inputs` is known to stand ([`RobotInput::place`]), where
+    /// one that is not believed says it is, and which of them drive a way.
     ///
     /// The place is kept as it was first read until the robot has moved off it by more
     /// than [`NODE_AT_SLACK_M`]: a robot that stands still says a little else in each
@@ -393,6 +413,7 @@ impl FleetCore {
         });
         for input in inputs {
             self.keep_doubt(input);
+            self.keep_said(input);
             let Some((x, y)) = input.place() else {
                 continue;
             };
@@ -406,6 +427,22 @@ impl FleetCore {
             if (x - kept.0).hypot(y - kept.1) > NODE_AT_SLACK_M {
                 *kept = (x, y);
             }
+        }
+    }
+
+    /// Notes where `input`'s robot says it is while it is not believed and is known
+    /// elsewhere. Only the latest such place is kept from the others in this run, so only
+    /// that one is kept for the next. One read back stands until the robot is heard.
+    fn keep_said(&mut self, input: &RobotInput) {
+        let robot = input.robot_id;
+        let said = input.placing.unsure;
+        if let Some((x, y)) = said.filter(|_| input.place() != said) {
+            let kept = self.places_said.entry(robot).or_insert((x, y));
+            if (x - kept.0).hypot(y - kept.1) > NODE_AT_SLACK_M {
+                *kept = (x, y);
+            }
+        } else if input.heard {
+            self.places_said.remove(&robot);
         }
     }
 
@@ -425,6 +462,9 @@ impl FleetCore {
     }
 
     /// A person has seen to where `robot` says it is. Returns whether it waited for that.
+    ///
+    /// The others are kept from where it said it was until it is heard, as in a run that
+    /// did not end: what the person saw to is whether its word counts, not where it stands.
     pub fn trust_place(&mut self, robot: Uuid) -> bool {
         self.place_doubts_untold.remove(&robot);
         self.place_doubts.remove(&robot).is_some()
@@ -436,6 +476,14 @@ impl FleetCore {
     #[must_use]
     pub fn place_kept(&self, robot: Uuid) -> Option<(f64, f64)> {
         self.places_kept.get(&robot).copied()
+    }
+
+    /// Where `robot` last said it was, not believed and known elsewhere: what
+    /// [`Placing::unsure`](crate::place_check::Placing::unsure) is for a robot this run has
+    /// no place from yet.
+    #[must_use]
+    pub fn place_said(&self, robot: Uuid) -> Option<(f64, f64)> {
+        self.places_said.get(&robot).copied()
     }
 
     /// Where `robot` was when the fleet last knew: the place it stood at, and the way it
@@ -768,7 +816,13 @@ impl FleetCore {
                 // Kept until the robot says where it is, however long that takes: with
                 // no restart, its place would be kept as long.
                 LAST_PLACE => match serde_json::from_value::<LastPlace>(row.body) {
-                    Ok(LastPlace { x, y, unsure }) => {
+                    Ok(LastPlace { x, y, unsure, said }) => {
+                        if let Some(said) = said {
+                            self.places_said.entry(robot).or_insert(said);
+                            if unsure {
+                                continue;
+                            }
+                        }
                         if !self.places_kept.contains_key(&robot) {
                             self.places_kept.insert(robot, (x, y));
                             if unsure {
