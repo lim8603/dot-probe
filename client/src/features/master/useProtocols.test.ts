@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { stubPagedServer } from '../../api/pagedServerStub';
 import {
+  EMPTY_PROTOCOL_BODY,
+  bodyToSave,
+  canWaitForPerson,
   cloneBody,
   cycleBranchCell,
   cycleEquipmentCell,
@@ -69,11 +72,35 @@ describe('mapSignalNames', () => {
 });
 
 describe('cloneBody', () => {
+  it('copies every field, one this console does not know as well, so a save gives none of them back changed', () => {
+    const body = { ...forkedBody(), taken_over: 'wait' as const, pause_limit_s: 90, newer: { kept: ['as', 'is'] } };
+    expect(cloneBody(body)).toEqual(body);
+  });
+
   it('copies expect_off so editing the copy leaves the template alone', () => {
     const template = forkedBody();
     const copy = cloneBody(template);
     copy.branches?.[0].stages[0].expect_off?.push('X');
     expect(template.branches?.[0].stages[0].expect_off).toEqual(['MAT']);
+  });
+});
+
+describe('taken over by a person', () => {
+  const stage = { name: 's', output: [], expect: [], timeout_s: 10 };
+  const shared = { ...EMPTY_PROTOCOL_BODY, stages: [{ ...stage, action: 'transfer' as const }], taken_over: 'wait' as const };
+
+  it('can be waited for where signals are traded and a stage, shared or of a branch, moves the payload', () => {
+    expect(canWaitForPerson('RF', shared)).toBe(true);
+    expect(canWaitForPerson('NONE', shared)).toBe(false);
+    expect(canWaitForPerson('RF', { ...shared, stages: [{ ...stage, action: 'pass' }] })).toBe(false);
+    const branched = { ...shared, stages: [stage], branches: [{ key: 'b', name: 'b', when: ['L_REQ'], stages: shared.stages }] };
+    expect(canWaitForPerson('IR', branched)).toBe(true);
+  });
+
+  it('is saved as chosen, and left out where the server would refuse it', () => {
+    expect(bodyToSave('RF', shared)).toBe(shared);
+    expect(bodyToSave('NONE', shared)).not.toHaveProperty('taken_over');
+    expect(bodyToSave('NONE', shared).stages).toEqual(shared.stages);
   });
 });
 

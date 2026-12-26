@@ -775,6 +775,17 @@
     "outdatedHint": "Fixed below the latest v{{latest}} — change it from the solution detail"
   },
   "protocols": {
+    "takenOver": {
+      "label": "When a person switches to manual during a transfer",
+      "error": {
+        "name": "End as an error",
+        "then": "The equipment is told of an error and the transfer ends. A person has to clear the payload and reset."
+      },
+      "wait": {
+        "name": "Wait",
+        "then": "The robot's transfer device stops and its signals stay as they are, without telling the equipment. The transfer goes on if a person finishes it by hand and switches back to automatic within the stage's timeout. Late, half done or not done at all, it ends as an error."
+      }
+    },
     "branch": {
       "shared": "Shared opening",
       "title": "Branch · {{name}}",
