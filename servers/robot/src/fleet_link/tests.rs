@@ -26,6 +26,9 @@ use super::{
 };
 use crate::boot::Boot;
 
+/// A robot moved by hand on its task.
+mod hand_moved;
+
 const ROBOT: Uuid = Uuid::from_u128(0x5eed);
 const WALL_MS: i64 = 1_760_000_000_000;
 const MISSION: &str = "00000000-0000-0000-0000-00000000aaaa";
