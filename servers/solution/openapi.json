@@ -4919,7 +4919,7 @@
       },
       "SetSetting": {
         "type": "object",
-        "description": "Body of `PUT /settings/{key}`.\n\n`value` must match the key's shape: a non-blank serial prefix of at most 40\ncharacters (stored trimmed), a ratio between 0 and 1, or whole milliseconds\nbetween 1 and an hour.",
+        "description": "Body of `PUT /settings/{key}`.\n\n`value` must match the key's shape: a non-blank serial prefix of at most 40\ncharacters (stored trimmed), a ratio between 0 and 1, whole milliseconds\nbetween 1 and an hour, or for an `auth.*` key a whole number within the `range`\nthe setting is listed with. A saved `auth.*` value stands over the host's from\nthe next sign-in or refresh; tokens already issued keep the lifetime they have.",
         "required": [
           "value"
         ],
@@ -4929,18 +4929,31 @@
       },
       "Setting": {
         "type": "object",
-        "description": "One stored setting; `updated_by` is the account that last wrote it, `null` for a seeded value.",
+        "description": "One setting; `updated_by` is the account that last wrote it, `null` for a seeded value.\n\nAn `auth.*` key nobody saved is listed too, with the value the server's host\ngave it: both `updated_by` and `updated_at` are `null` then.",
         "required": [
           "key",
-          "value",
-          "updated_at"
+          "value"
         ],
         "properties": {
           "key": {
             "type": "string"
           },
+          "range": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SettingRange",
+                "description": "The accepted range and default of an `auth.*` key; `null` for the others."
+              }
+            ]
+          },
           "updated_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "updated_by": {
@@ -4951,6 +4964,32 @@
             "format": "uuid"
           },
           "value": {}
+        }
+      },
+      "SettingRange": {
+        "type": "object",
+        "description": "The accepted range of a whole-number setting, and what the server runs with\nwhen neither its host nor an administrator set one.",
+        "required": [
+          "min",
+          "max",
+          "default"
+        ],
+        "properties": {
+          "default": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The value when none was set."
+          },
+          "max": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Largest accepted value."
+          },
+          "min": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Smallest accepted value."
+          }
         }
       },
       "SheetEquipment": {

@@ -81,6 +81,7 @@ use crate::entities::{
         crate::entities::robot_instances::PartReplacement,
         crate::entities::robot_instances::BaselineRequest,
         settings::Setting,
+        settings::SettingRange,
         settings::SetSetting,
         fleet_pairs::FleetPair,
         fleet_pairs::PairUser,

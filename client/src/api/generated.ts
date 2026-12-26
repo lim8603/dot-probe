@@ -2455,20 +2455,49 @@ export interface components {
          * @description Body of `PUT /settings/{key}`.
          *
          *     `value` must match the key's shape: a non-blank serial prefix of at most 40
-         *     characters (stored trimmed), a ratio between 0 and 1, or whole milliseconds
-         *     between 1 and an hour.
+         *     characters (stored trimmed), a ratio between 0 and 1, whole milliseconds
+         *     between 1 and an hour, or for an `auth.*` key a whole number within the `range`
+         *     the setting is listed with. A saved `auth.*` value stands over the host's from
+         *     the next sign-in or refresh; tokens already issued keep the lifetime they have.
          */
         SetSetting: {
             value: unknown;
         };
-        /** @description One stored setting; `updated_by` is the account that last wrote it, `null` for a seeded value. */
+        /**
+         * @description One setting; `updated_by` is the account that last wrote it, `null` for a seeded value.
+         *
+         *     An `auth.*` key nobody saved is listed too, with the value the server's host
+         *     gave it: both `updated_by` and `updated_at` are `null` then.
+         */
         Setting: {
             key: string;
+            range?: null | components["schemas"]["SettingRange"];
             /** Format: date-time */
-            updated_at: string;
+            updated_at?: string | null;
             /** Format: uuid */
             updated_by?: string | null;
             value: unknown;
+        };
+        /**
+         * @description The accepted range of a whole-number setting, and what the server runs with
+         *     when neither its host nor an administrator set one.
+         */
+        SettingRange: {
+            /**
+             * Format: int64
+             * @description The value when none was set.
+             */
+            default: number;
+            /**
+             * Format: int64
+             * @description Largest accepted value.
+             */
+            max: number;
+            /**
+             * Format: int64
+             * @description Smallest accepted value.
+             */
+            min: number;
         };
         /** @description An equipment placement of the solution's overlay. */
         SheetEquipment: {

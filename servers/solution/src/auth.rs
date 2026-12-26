@@ -29,6 +29,7 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::config::AuthConfig;
+use crate::entities::settings::auth_in_force;
 use crate::error::{ApiError, ApiResult};
 use crate::message_codes as codes;
 
@@ -827,7 +828,8 @@ async fn login(
         // A failed attempt against a real account is part of that account's
         // history (the login lane of the user history view). An unknown username has
         // no account to attribute it to and is not recorded.
-        let locked = failures >= state.auth.max_failed_logins;
+        let policy = auth_in_force(&state.pool, &state.auth).await?;
+        let locked = failures >= policy.max_failed_logins;
         crate::entities::audit::record(
             &state.pool,
             row.id,
@@ -844,7 +846,7 @@ async fn login(
 
         if locked {
             // Threshold reached — lock and reset the counter for the next window.
-            let until = Utc::now() + chrono::Duration::seconds(state.auth.lock_duration_secs);
+            let until = Utc::now() + chrono::Duration::seconds(policy.lock_duration_secs);
             sqlx::query(
                 "UPDATE users SET failed_login_count = 0, locked_until = $2, updated_at = now()
                  WHERE id = $1",
@@ -882,7 +884,8 @@ async fn login(
     )
     .await?;
 
-    let mut tokens = issue_tokens(&state.auth, row.id, &row.role)?;
+    let config = auth_in_force(&state.pool, &state.auth).await?;
+    let mut tokens = issue_tokens(&config, row.id, &row.role)?;
     tokens.language = row.language;
     Ok(Json(tokens))
 }
@@ -930,7 +933,8 @@ async fn refresh(
         ));
     }
 
-    Ok(Json(issue_tokens(&state.auth, claims.sub, &role)?))
+    let config = auth_in_force(&state.pool, &state.auth).await?;
+    Ok(Json(issue_tokens(&config, claims.sub, &role)?))
 }
 
 /// `POST /api/v1/auth/logout` — stateless: the client discards its tokens.
