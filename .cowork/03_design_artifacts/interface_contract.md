@@ -571,8 +571,9 @@ enum OrderState {
 | `stateRequest` | 2 초 동안 `state` 가 없을 때. 로봇의 `minimumStateInterval` 보다 자주 청하지 않는다 |
 | `factsheetRequest` | factsheet 가 없을 때 |
 | `clearInstantActions` | 로봇의 즉시 동작 목록에서 끝난 것을 지울 때 |
+| `initializePosition` | 사람이 콘솔에서 로봇의 자리를 찍었을 때(§4.9). factsheet 의 `INSTANT` 동작에 있는 로봇에만 보낸다 |
 
-표준의 다른 즉시 동작(초기 위치 · 로그 · 종료 · 인증서 교체 · 지도 받기와 켜기)은 보내지 않는다.
+표준의 다른 즉시 동작(로그 · 종료 · 인증서 교체 · 지도 받기와 켜기)은 보내지 않는다.
 
 #### 4.4.3 state
 
@@ -618,6 +619,7 @@ enum OrderState {
 | `Interrupt::CancelTask` | `cancelOrder` · 충전이면 `stopCharging` | 10 초 안에 끝나지 않으면 알람 |
 | `Interrupt::Pause` · `Resume` | `startPause` · `stopPause` | 사람이 건 정지는 풀지 않는다 |
 | `Interrupt::EmergencyStop` | `startPause` | 표준에는 관제가 거는 비상정지가 없다. 화면과 알람은 「일시 정지로 세움」이라고 말하고, 해제는 로봇에서 사람이 한다 |
+| `FleetInterfacePort::send_pose` | `initializePosition` | §4.9 |
 | `Interrupt::SpeedCap` | 없음 | 받지 않는 로봇이라고 알린다. 링크의 속도 제한은 엣지의 `maximumSpeed` 로 나간다 |
 | 로봇의 인계(`RobotAnnounce`) | `connection` + `factsheet` | 관제의 인계는 어댑터가 대신 받는다 |
 | `RobotStateUpdated` · `RobotTaskEvent` | `state` | §4.4.3 |
@@ -743,6 +745,25 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | 계약 6 이하 로봇 + 새 관제 | **상한을 받지 않는다** — 관제는 보내지 않고(지금처럼 base 끝에 섬), 보내더라도 로봇은 모르는 종류로 거절한다(`"unknown interrupt kind"`) |
 | 계약 7 로봇 + 옛 관제(받는 범위 `2..=6`) | 계약 밖이라 일을 받지 않는다(`contract_unsupported`) |
 | VDA5050 로봇 | 보내지 않는다(§4.5). 링크의 속도 제한만 엣지 `maximumSpeed` 로 나간다 |
+
+### 4.9 초기 위치 보내기 (ADR-011)
+
+사람이 콘솔에서 찍은 자리를 관제가 로봇에 전한다. **받을지는 로봇이 정한다.** 「받음」은 자리를 찾았다는 뜻이 아니다: 찾았는지는 `localized` 가 말한다. 콘솔 쪽 = §5.3.6 · 정한 까닭 = [S0 계약](design_notes/TASK-268_271_S0_contract.md) §1.
+
+| | conduit | VDA5050 |
+|---|---|---|
+| 보냄 | `InterruptKind::SET_POSE = 8` · `pose_x_m`(10) · `pose_y_m`(11) · `pose_theta_rad`(12) · `pose_map`(13) | `initializePosition` 의 `x` · `y` · `theta`(-π – π) · `mapId` · `lastNodeId`. `lastNodeId` = 찍은 자리가 도착 반경 안에 드는 노드(여럿이면 가까운 것) · 없으면 빈 글 |
+| 다시 보냄 | 안 함(QoS 1) | 로봇이 즉시 동작 목록에 올릴 때까지 2 초마다 같은 `actionId` 로, 10 초까지(QoS 0) |
+| 받음 | `InterruptAck.accepted` | 동작 상태 `FINISHED` |
+| 거절 | `reason` = 코드 · `pose_off_mm`(4) · `pose_off_mrad`(5) | `FAILED`. 까닭 = `errorReferences` 의 `actionId` 가 이 동작인 오류의 `errorDescription`(없으면 `errorType`). 코드는 없다 |
+| 진행 중 | 없음 | 목록에 올랐고 끝나지 않은 동안 |
+| 지원하지 않음 | 물어봐야 안다. 다섯 코드가 아닌 까닭으로 거절하면 이 명령을 모르는 옛 로봇이다(`pose_not_supported` + 로봇의 글) | factsheet 의 `INSTANT` 동작에 없음. factsheet 가 아직 없을 때도 같다. 보내지 않는다 |
+
+거절 코드 = `pose_too_far` · `pose_other_map` · `pose_while_driving` · `pose_not_supported` · `pose_invalid`.
+
+- 로봇마다 진행 중인 요청은 하나다. 새로 보내면 앞의 것은 다시 보내지 않고 그 답도 버린다.
+- `localized = false` 인 동안의 자리로는 노드를 잡거나 놓지 않는다(ADR-103 D11). 우리 로봇은 받은 자리를 곧바로 상태에 싣는다.
+- 관제를 다시 켜면 진행 중이던 요청은 잊고 다시 보내지 않는다.
 
 ---
 
@@ -965,6 +986,27 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 
 `/config/network` 와 `/config/comms` 의 위 칸, `/config/retention` 의 `order_retention_days` 는 빼고 보내면 그대로다.
 
+#### 5.3.6 초기 위치 보내기
+
+`POST /robots/{id}/pose` · 본문 `{ x, y, theta }`(m · rad · 지금 켠 배치의 지도) · 로그인한 누구나(회로 차단 해제와 같음). 답은 바로 `202 { request_id }` 이고, 로봇의 답은 프레임(§6.3.1 `pose_request`)으로 온다.
+
+| 답 | 언제 |
+|---|---|
+| `400` | 세 값 가운데 빠진 것이 있거나 수가 아님 |
+| `404` `fleet.unknown_robot` | 없는 로봇 |
+| `409`(코드 없음) | 켠 배치가 없어 지도를 정할 수 없음 |
+
+보낼 수 없는 로봇(`pose_blocked`)에도 `202` 로 답하고 보내지 않는다. 요청은 바로 끝난다: 지원하지 않음 = `refused` + `pose_not_supported` · 연결 끊김 = `no_answer`.
+
+운영 이력(`/timeline/list` 의 줄 · `category` = `Robot`):
+
+| `kind` | `params` |
+|---|---|
+| `RobotPoseSent` | `request_id` · `by` · `role` · `x` · `y`(m) · `theta`(rad) |
+| `RobotPoseAnswered` | `request_id` · `state`(`taken` · `refused` · `no_answer`) · `refusal` · `off_mm` · `off_mrad`. 로봇이 적은 글은 `detail` |
+
+새 요청이 대신한 요청과 관제를 다시 켜 잊은 요청에는 `RobotPoseAnswered` 가 없다.
+
 ---
 
 ## 6. WebSocket 계약 (클라이언트 ↔ 서버)
@@ -1078,6 +1120,15 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 > 로봇만 판정해 `robot_payload_mismatch` 알람(`params.variant` = `unexpected` ·
 > `missing`)으로 세우고, 콘솔은 그 알람을 읽는다(일하는 로봇의 센서는 단계보다
 > 앞서 읽는다). 되감기의 옛 프레임에는 두 칸이 없다.
+>
+> **`pose_request` · `pose_blocked`(ADR-011)** — 사람이 이 로봇에 마지막으로 보낸 자리와
+> 로봇의 답(§5.3.6). `state` = `sent`(답을 기다림) · `working`(로봇이 잡는 중 · VDA5050
+> 만) · `taken` · `refused` · `no_answer`(보낸 때부터 10 초 · `working` 이면 60 초).
+> `sent_ms` · `answered_ms` 는 관제의 벽시계이고, `answered_ms` 는 로봇이 답한 때라
+> `no_answer` 에는 없다. `refusal` · `off_mm` · `off_mrad` · `robot_text` 는 거절의
+> 까닭이다. 관제를 다시 켜면 없어진다. `pose_blocked` = 지금 보낼 수 없는 까닭 하나
+> (`pose_not_supported` · `offline`) · `null` = 보낼 수 있음. 달리는 중인지는 로봇이
+> 판정하므로 여기 없다.
 
 #### 6.3.2 솔루션 관리 서버 WebSocket 채널
 
