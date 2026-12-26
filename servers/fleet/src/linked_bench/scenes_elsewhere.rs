@@ -312,3 +312,37 @@ async fn a_fleet_lost_as_it_sends_the_robot_there_leaves_it_going() {
         }
     }
 }
+
+/// The ledger is slow to write the change. Until it holds that the robot is not told to turn off:
+/// were the fleet lost then, the next would send the payload to the old place.
+#[tokio::test(start_paused = true)]
+async fn a_robot_is_not_turned_off_before_the_change_is_written() {
+    let log = Log::new();
+    let spec = OurSpec {
+        id: Uuid::new_v4(),
+        serial: "OUR-01",
+        at: (-5.0, 0.0),
+        lag: Duration::from_millis(100),
+        dials: Dials::BeforeThePort,
+    };
+    let ours = OurRobot::new(&spec, &log);
+    let robot: Arc<dyn BenchRobot> = Arc::new(ours.clone());
+    let mut bench = Bench::new(longer_line(), vec![Arc::clone(&robot)], log);
+    bench.start_fleet().await;
+    bench.submit(HostOrder::new("T-1", "M", "D", "pallet"));
+    bench
+        .until(PATIENCE, "the payload is on its way", |_| {
+            robot.standing().0 > 2.0
+        })
+        .await;
+    // Longer than it drives to where it may turn off.
+    bench.ledger.lag = Duration::from_secs(19);
+    sends(&mut bench, "S");
+    while bench.ledger.destination_of("T-1").as_deref() != Some("S") {
+        assert_eq!(ours.cancels_taken(), 0, "nothing holds the change yet");
+        bench.tick().await;
+    }
+    bench.ledger.lag = Duration::ZERO;
+    let state = ends_at(&mut bench, &robot, WAITS_AT, None).await;
+    assert_eq!(state, HostOrderState::Completed);
+}

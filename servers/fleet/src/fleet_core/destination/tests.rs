@@ -1291,6 +1291,26 @@ fn a_pick_ended_after_the_order_went_on_is_not_done_again() {
     completes_at(&mut run, "P-DST");
 }
 
+/// Where a ledger is to hold the change first, the robot drives on until it does: handed over is
+/// not written, and written before that is not the change.
+#[test]
+fn a_robot_turns_off_once_the_ledger_holds_the_change() {
+    let mut run = run();
+    run.until(NAVIGATE, 2);
+    let order = ask(&mut run, "P-ALT", "r-1").expect("taken").order;
+    run.core.turn_once_written(order);
+    let holds = |_| true;
+    run.core.note_turns_written(holds);
+    assert_eq!(cancels(&run.tick()), 0, "it was not handed over");
+    run.core.note_turns_handed_over();
+    run.core.note_turns_written(|id| id != order);
+    assert_eq!(cancels(&run.tick()), 0, "it is not written");
+    run.core.note_turns_written(holds);
+    assert_eq!(cancels(&run.tick()), 1);
+    completes_at(&mut run, "P-ALT");
+    assert!(run.core.turns_unwritten.is_empty());
+}
+
 /// The solution stops at once, and its robots are to stand: an order held for the upstream takes
 /// the new place and stands as well. It goes on by the upstream's word once the fleet serves
 /// again.

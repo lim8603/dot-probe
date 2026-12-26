@@ -534,6 +534,32 @@ impl FleetCore {
         self.sent_unanswered(task.id().as_uuid()).is_some()
     }
 
+    /// Has the robots with `order`'s payload drive on until the ledger holds where that goes
+    /// now ([`Self::note_turns_written`]). Turned off before, a fleet that ends then leaves
+    /// one that no record sends there, and an upstream with no answer.
+    pub fn turn_once_written(&mut self, order: Uuid) {
+        let missions = self.orders.missions_of(OrderId::from_uuid(order)).iter();
+        let turning = missions.filter(|m| self.to_turn.contains(m));
+        self.turns_unwritten.extend(turning.map(|m| (*m, false)));
+    }
+
+    /// Notes that the orders as they are now are handed to the ledger.
+    pub fn note_turns_handed_over(&mut self) {
+        for handed_over in self.turns_unwritten.values_mut() {
+            *handed_over = true;
+        }
+    }
+
+    /// Notes which orders the ledger holds as they were last handed over.
+    pub fn note_turns_written(&mut self, holds: impl Fn(Uuid) -> bool) {
+        let mut turns = std::mem::take(&mut self.turns_unwritten);
+        turns.retain(|mission, handed_over| {
+            let order = self.order_of_mission(mission.as_uuid());
+            self.to_turn.contains(mission) && !(*handed_over && order.is_none_or(&holds))
+        });
+        self.turns_unwritten = turns;
+    }
+
     /// Turns each robot whose payload is to go elsewhere than it drives ([`Self::to_turn`])
     /// off that drive, which then goes out again to where the payload goes now. Returns the
     /// cancels to deliver.
@@ -554,6 +580,9 @@ impl FleetCore {
             let over = self.live_of(&[mission]).is_empty() || self.withdrawn.contains_key(&mission);
             if over || self.aim(mission) {
                 self.to_turn.remove(&mission);
+                continue;
+            }
+            if self.turns_unwritten.contains_key(&mission) {
                 continue;
             }
             let drive = self.delivery_of(mission).and_then(|d| d.drive);

@@ -135,6 +135,11 @@ pub trait DispatchGate: Send {
         false
     }
 
+    /// Whether the ledger holds `order` as it was last handed over.
+    fn holds(&self, _order: Uuid) -> bool {
+        self.keeps_up()
+    }
+
     /// The orders among `stamps` whose rows [`settle`](Self::settle) is to be
     /// handed: every one, unless the gate remembers the stamp each order was
     /// last handed over under and asks only for those that moved.
@@ -2479,8 +2484,9 @@ impl FleetRuntime {
         self.core.change_priority(order, to, by, request)
     }
 
-    /// Change where an order takes its payload. A circuit breaker that tripped stands: the
-    /// upstream is not the person who has seen to the robot. See [`FleetCore::change_destination`].
+    /// Change where an order takes its payload. A robot on its way with it turns off once the
+    /// ledger holds the change, and a circuit breaker that tripped stands: the upstream is
+    /// not the person who has seen to the robot. See [`FleetCore::change_destination`].
     ///
     /// # Errors
     /// See [`crate::fleet_core::DestinationRefusal`].
@@ -2492,7 +2498,9 @@ impl FleetRuntime {
     ) -> Result<crate::fleet_core::DestinationChange, crate::fleet_core::DestinationRefusal> {
         self.tell_awaited_answers();
         let inputs = self.robot_states();
-        self.core.change_destination(order, to, request, &inputs)
+        let change = self.core.change_destination(order, to, request, &inputs)?;
+        self.core.turn_once_written(change.order);
+        Ok(change)
     }
 
     /// Tell the core which dispatches robots have yet to answer.
@@ -4338,6 +4346,7 @@ impl FleetRuntime {
         } else {
             self.core.order_ledger_rows_of(&inputs, &wanted)
         };
+        self.core.note_turns_handed_over();
         crate::fleet_core::LedgerOffer {
             stamps,
             rows,
@@ -4607,6 +4616,7 @@ impl FleetRuntime {
         self.tell_awaited_answers();
         self.judge_stops(&inputs);
         self.let_go_unserved();
+        self.tell_turns_written(ledger.as_deref());
         let decision = self.core.begin_tick(&inputs);
         lap.end(Phase::Core);
         self.settle_world_swap();
@@ -4678,6 +4688,17 @@ impl FleetRuntime {
             allocations: decision.allocations,
             dispatched,
             missions_completed,
+        }
+    }
+
+    /// Tells the core which orders sent elsewhere the ledger holds by now; every one where
+    /// there is no ledger to hold them.
+    fn tell_turns_written<G: DispatchGate>(&mut self, ledger: Option<&G>) {
+        if let Some(ledger) = ledger {
+            self.core.note_turns_written(|order| ledger.holds(order));
+        } else {
+            self.core.note_turns_handed_over();
+            self.core.note_turns_written(|_| true);
         }
     }
 

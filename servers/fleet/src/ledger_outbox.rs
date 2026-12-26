@@ -481,6 +481,16 @@ impl OutboxHandle {
         committed.tick >= self.ticks && committed.refused.is_empty()
     }
 
+    /// Whether the ledger holds `order` as it was last handed over, however far behind it is
+    /// with the rest. An order never handed over it does not hold.
+    #[must_use]
+    pub fn holds(&self, order: Uuid) -> bool {
+        let committed = self.marks.borrow();
+        let sent = self.sent.get(&order);
+        sent.is_some_and(|sent| sent.tick <= committed.tick)
+            && !committed.refused.orders.contains(&order)
+    }
+
     /// [`offer`](Self::offer) `rows`, then wait up to `within` for the ledger
     /// to hold them. Returns what it does not hold: the orders and the robots'
     /// records whose content changed after the last tick it wrote, and those it
@@ -523,6 +533,10 @@ impl crate::runtime::DispatchGate for OutboxHandle {
 
     fn ledger_down(&self) -> bool {
         OutboxHandle::ledger_down(self)
+    }
+
+    fn holds(&self, order: Uuid) -> bool {
+        OutboxHandle::holds(self, order)
     }
 
     fn wants(&self, stamps: &[(Uuid, LedgerStamp)]) -> HashSet<Uuid> {
@@ -1557,6 +1571,27 @@ mod tests {
             .settle_stamped(stamped(&[(order, 2)], vec![]), Duration::ZERO)
             .await;
         assert!(unwritten.orders.is_empty(), "{unwritten:?}");
+    }
+
+    /// The ledger holds an order once the tick its row last changed in is written, and not
+    /// where it refuses that row. One it was never handed it does not hold.
+    #[tokio::test]
+    async fn an_order_is_held_once_its_last_row_is_written() {
+        let (mut outbox, _sent, marks) = handle();
+        let (order, other) = (Uuid::new_v4(), Uuid::new_v4());
+        assert!(!outbox.holds(order));
+        outbox.offer(vec![row(order, "a")]);
+        assert!(!outbox.holds(order));
+        mark(&marks, 1, Refused::default());
+        assert!(outbox.holds(order));
+        outbox.offer(vec![row(order, "a"), row(other, "a")]);
+        assert!(outbox.holds(order) && !outbox.holds(other));
+        let refused = Refused {
+            orders: HashSet::from([order]),
+            ..Refused::default()
+        };
+        mark(&marks, 2, refused);
+        assert!(!outbox.holds(order) && outbox.holds(other));
     }
 
     /// An order handed over with no stamp, and one that was let go and is held

@@ -2517,3 +2517,73 @@ async fn a_refused_orders_id_taken_again_is_not_told_as_ended() {
         .await
         .unwrap();
 }
+
+/// A change of an order is refused at once while the ledger takes no writes: nothing of it
+/// reaches the fleet, which could not keep it. So is a request named by more than the ledger
+/// keeps of a name, a withdrawal's as well.
+#[tokio::test]
+async fn a_change_the_ledger_could_not_keep_never_reaches_the_fleet() {
+    use probe_proto::order::{
+        CancelOrderRequest, ChangeOrderDestinationRequest, ChangeOrderPriorityRequest,
+        OrderPriority,
+    };
+
+    let pool = PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(200))
+        .connect_lazy("postgresql://probe:probe@127.0.0.1:1/probe_fleet_test")
+        .unwrap();
+    let ledger = Ledger::from_pool(pool);
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (commands, mut heard) = tokio::sync::mpsc::channel(4);
+    let grpc = OrderGrpc::new(host.clone(), Intake::Ledger(ledger.clone())).with_commands(commands);
+    let envelope = |message_id: &str| {
+        let message_id = message_id.to_owned();
+        Some(MessageEnvelope {
+            message_id,
+            ..MessageEnvelope::default()
+        })
+    };
+    let destination = |message_id: &str| {
+        Request::new(ChangeOrderDestinationRequest {
+            envelope: envelope(message_id),
+            external_id: "O-1".to_owned(),
+            destination: "M".to_owned(),
+        })
+    };
+    let priority = |message_id: &str| {
+        Request::new(ChangeOrderPriorityRequest {
+            envelope: envelope(message_id),
+            external_id: "O-1".to_owned(),
+            priority: Some(OrderPriority::Urgent.into()),
+        })
+    };
+    let cancel = |message_id: &str| {
+        Request::new(CancelOrderRequest {
+            envelope: envelope(message_id),
+            external_id: "O-1".to_owned(),
+        })
+    };
+    let at_once = Duration::from_secs(1);
+    let long = "m".repeat(65);
+    for (message, down, code) in [
+        ("m-1", true, tonic::Code::Unavailable),
+        (&*long, false, tonic::Code::InvalidArgument),
+    ] {
+        ledger.health().writer_failing(down);
+        let answer = tokio::time::timeout(at_once, async {
+            [
+                grpc.change_order_destination(destination(message))
+                    .await
+                    .map(drop),
+                grpc.change_order_priority(priority(message))
+                    .await
+                    .map(drop),
+                grpc.cancel_order(cancel(message)).await.map(drop),
+            ]
+        });
+        for answer in answer.await.expect("answered at once") {
+            assert_eq!(answer.expect_err("refused").code(), code);
+        }
+        assert!(heard.try_recv().is_err(), "nothing went to the fleet");
+    }
+}
