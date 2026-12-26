@@ -108,6 +108,9 @@ class Bundle(unittest.TestCase):
         self.assertEqual([u["ports"][0]["protocol"]["medium"] for u in bundle["equipment"]], ["NONE", "IR", "NONE", "IR"])
         self.assertEqual([t["name"] for t in bundle["equipment_types"]], ["chg", "ctr", "chg-open"])
         self.assertEqual(bundle["equipment_types"][2]["body"], {"name": "chg-open", "kind": "Charger"})
+        tool.open_chargers(bundle, ["CHG-2"], switched=True)
+        self.assertEqual((bundle["equipment"][1]["equipment_type"], bundle["equipment"][1]["ports"][0]["protocol"]),
+                         ("chg-switched", None))
         for wrong in ("CTR-1", "CHG-9"):
             with self.assertRaisesRegex(ValueError, wrong):
                 tool.open_chargers(bundle, [wrong])

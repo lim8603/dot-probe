@@ -253,7 +253,7 @@ fn started(runtime: &tokio::runtime::Runtime, process: &RobotProcess) {
             .await
         })
         .expect("the runtime started up")
-        .unwrap();
+        .unwrap_or_else(|_| panic!("the robot stopped: {:?}", process.liveness().why_stopped()));
 }
 
 /// As [`robot_on`], with the runtime not yet told to initialize: still starting

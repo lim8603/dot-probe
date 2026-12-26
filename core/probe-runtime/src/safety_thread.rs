@@ -3026,7 +3026,7 @@ pub fn spawn(config: SafetyThreadConfig, shutdown: ShutdownSignal) -> SafetyThre
                 // Shutdown before the verdict: a device thread that finds the verdict
                 // finds the process stopping too, and the contactor bank's leaves its
                 // request alone.
-                shutdown_panic.trigger();
+                shutdown_panic.trigger_for("SafetyThread panicked".to_owned());
                 inputs_panic.demand_full_stop();
                 tracing::error!(
                     "SafetyThread panicked — raised SAFETY_LOOP_STOPPED and triggered shutdown"

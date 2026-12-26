@@ -3,7 +3,7 @@
 Two steps, with the seed brought into Solution between them:
 
     python deploy/drills/vda_mix.py bundle <seed folder> <new folder> --robots 20 [--seed 1] \\
-        [--open-chargers EL-CHG-01,EL-CHG-02]
+        [--open-chargers EL-CHG-01,EL-CHG-02] [--switched-chargers EL-CHG-03]
     python deploy/seed_reference.py <new folder> --promote ...
     python deploy/drills/vda_mix.py rosters <new folder>/roster.toml --map <map id> \\
         --sim <robot-sim roster> --vda <vda-robot roster> [--behaviours all] [--person-after 120] \\
@@ -17,7 +17,9 @@ waits wherever the model may. The robots taken are drawn with
 at the same places: Solution keeps the originals, and the seed's own folder brings them
 back. The solution keeps its name, so the mixed one takes the place of the live one when
 promoted. A robot without a signal module charges only where the charger asks for no
-signal: `--open-chargers` makes the ones named so, as units of a type of their own.
+signal: `--open-chargers` makes the ones named so, as units of a type of their own. The
+robot charges at those by itself, and the fleet switches nothing. `--switched-chargers`
+makes the ones named chargers without a protocol, which the fleet switches on and off.
 
 `rosters` splits the roster that `seed_reference.py` wrote: the site's robots go to
 robot-sim (`run-local-stack.ps1 -Conduit -Roster`), the others to `vda-robot-serve`.
@@ -134,25 +136,26 @@ def mixed(bundle: dict, overlay: dict, taken: int, seed: int) -> list[str]:
     return serials
 
 
-def open_chargers(bundle: dict, names: list[str]) -> None:
-    """Has the chargers `names` of `bundle` ask for no signal, in place.
+def open_chargers(bundle: dict, names: list[str], switched: bool = False) -> None:
+    """Has the chargers `names` of `bundle` ask for no signal, in place; `switched`, their
+    ports carry no protocol at all, and the fleet switches them.
 
     Solution finds a unit by its tag and its type, so one that was there with a signal
-    would be taken for it: each is of a new type, `<type>-open`."""
+    would be taken for it: each is of a new type, `<type>-open` or `<type>-switched`."""
     units = {u["name"]: u for u in bundle["equipment"]}
     types = {t["name"]: t for t in bundle["equipment_types"]}
     for name in names:
         unit = units.get(name)
         if not unit or types[unit["equipment_type"]]["body"]["kind"] != "Charger":
             raise ValueError(f"the seed has no charger {name}")
-        kind = unit["equipment_type"] + "-open"
+        kind = unit["equipment_type"] + ("-switched" if switched else "-open")
         if kind not in types:
             types[kind] = json.loads(json.dumps(types[unit["equipment_type"]]))
             types[kind]["name"] = types[kind]["body"]["name"] = kind
             bundle["equipment_types"].append(types[kind])
         unit["equipment_type"] = kind
         for port in unit["ports"]:
-            port["protocol"] = dict(NO_SIGNAL)
+            port["protocol"] = None if switched else dict(NO_SIGNAL)
 
 
 def entries(text: str) -> tuple[str, list[tuple[str, str]]]:
@@ -254,7 +257,11 @@ def make_bundle(args) -> None:
     bundle = json.loads((args.folder / "bundle.json").read_text(encoding="utf-8"))
     overlay = json.loads((args.folder / bundle["overlay"]).read_text(encoding="utf-8"))
     serials = mixed(bundle, overlay, args.robots, args.seed)
-    open_chargers(bundle, [n for n in args.open_chargers.split(",") if n])
+    opened, switched = ([n for n in names.split(",") if n] for names in (args.open_chargers, args.switched_chargers))
+    if both := set(opened) & set(switched):
+        raise ValueError(f"{', '.join(sorted(both))}: open or switched, not both")
+    open_chargers(bundle, opened)
+    open_chargers(bundle, switched, switched=True)
     args.out.mkdir(parents=True)
     # The roster is written anew when the seed goes in.
     for file in args.folder.iterdir():
@@ -291,6 +298,7 @@ def main() -> int:
     one.add_argument("--robots", type=int, required=True, help="how many to turn")
     one.add_argument("--seed", type=int, default=1, help="draws which")
     one.add_argument("--open-chargers", default="", help="the chargers that ask a robot for no signal, by tag")
+    one.add_argument("--switched-chargers", default="", help="the chargers the fleet switches on and off, by tag")
     one.set_defaults(run=make_bundle)
     two = steps.add_parser("rosters", help="the two rosters of a seed that has gone in")
     two.add_argument("roster", type=pathlib.Path)
