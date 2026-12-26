@@ -187,7 +187,9 @@ fn cancels(decision: &TickDecision) -> usize {
 fn drives_to(sent: &[DispatchIntent]) -> Vec<&str> {
     let drives = sent.iter().filter(|d| d.spec.task_type == NAVIGATE);
     let targets = drives.filter_map(|d| d.spec.target.as_ref());
-    targets.map(|t| t.place()).collect()
+    targets
+        .map(probe_fleet_interface::TaskBinding::place)
+        .collect()
 }
 
 /// The fleet goes down and another is started from what it wrote.

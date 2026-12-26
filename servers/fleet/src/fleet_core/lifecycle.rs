@@ -4,7 +4,7 @@
 use super::withdrawals::cancels_of;
 use super::{
     BundleRef, CancelKind, EndReason, Ending, FleetCore, FleetPersistSnapshot, HashMap, HashSet,
-    HeldOnStop, HeldOutcome, HostOrder, Interrupt, InterruptIntent, LayoutBundle, Mission,
+    HeldOnStop, HeldOutcome, Hold, HostOrder, Interrupt, InterruptIntent, LayoutBundle, Mission,
     MissionId, OrderId, OrderSource, Port, ProbeEvent, ProcessOutcome, ReclaimOutcome,
     RecoveryPolicy, ReservedWorld, RobotInput, RobotTaskEvent, RouteGraph, SOFTWARE_UPDATE,
     SwapBlockers, Task, TaskState, TaskView, UnclaimedWork, UnstartedOnStop, Uuid, WorldContext,
@@ -106,18 +106,7 @@ impl FleetCore {
             self.mission_robot.insert(mission, robot);
             self.named_missions.insert(mission);
         }
-        // A held mission stays held and its robot locked; it is not restored work
-        // for a robot to reclaim.
-        for (mission, hold) in holds {
-            // A quarantined mission may hold no robot.
-            if !hold.robot.is_nil() {
-                self.mission_robot.insert(mission, hold.robot);
-                if hold.withdrawn {
-                    self.await_word_of(hold.robot);
-                }
-            }
-            self.held.insert(mission, hold);
-        }
+        self.restore_holds(holds);
         self.redirects.extend(redirects);
         self.to_wait.extend(to_wait);
         self.to_turn.extend(to_turn);
@@ -143,6 +132,21 @@ impl FleetCore {
         self.restore_fleet_state(fleet_state);
         self.received_before_restart = received_order;
         self.put_in_order_received();
+    }
+
+    /// Takes back the held missions: each stays held and its robot locked; it is not restored
+    /// work for a robot to reclaim.
+    fn restore_holds(&mut self, holds: impl IntoIterator<Item = (MissionId, Hold)>) {
+        for (mission, hold) in holds {
+            // A quarantined mission may hold no robot.
+            if !hold.robot.is_nil() {
+                self.mission_robot.insert(mission, hold.robot);
+                if hold.withdrawn {
+                    self.await_word_of(hold.robot);
+                }
+            }
+            self.held.insert(mission, hold);
+        }
     }
 
     /// Takes back which robots carry a payload and which are known to be empty. A ledger

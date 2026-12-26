@@ -133,7 +133,8 @@ impl FleetCore {
     /// Settles the work taken away and the held work by what this tick's reports say of it,
     /// and ends the orders the upstream withdrew that nothing is left to wait for. A held
     /// robot's load is read first: it says where the payload of an order ending now is.
-    /// Last the robots that go on turn to where their payloads are to go now. Returns the interrupts to deliver.
+    /// Last the robots that go on turn to where their payloads are to go now. Returns the
+    /// interrupts to deliver.
     fn settle_work_taken_away(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut interrupts = self.settle_withdrawals(inputs);
         self.learn_load_of_holds(inputs);
@@ -305,14 +306,12 @@ impl FleetCore {
             if mission.state() != MissionState::Running
                 || self.held.contains_key(&mission.id())
                 || self.withdrawn.contains_key(&mission.id()) && !Self::is_done(mission)
+                // It came where the payload was to go first, and goes on from there.
+                || self.to_turn.contains(&mission.id()) && mission.is_completable()
             {
                 continue;
             }
             if self.missions[i].is_completable() {
-                if self.to_turn.contains(&self.missions[i].id()) {
-                    // It came where the payload was to go first, and goes on from there.
-                    continue;
-                }
                 if self.redirects.contains_key(&self.missions[i].id()) {
                     arrived.push(self.missions[i].id());
                     continue;
