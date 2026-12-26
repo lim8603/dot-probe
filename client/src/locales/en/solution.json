@@ -1789,6 +1789,15 @@
               "inherit": "Hand to the next solution",
               "wait": "Wait until they end"
             }
+          },
+          "on_cancel": {
+            "label": "Cancelling an order already loaded",
+            "hint": "The answer when the upstream cancels an order whose payload is, or may be, aboard. An order not yet loaded is cancelled whatever this says",
+            "values": {
+              "refuse_continue": "Refuse and drive on to its destination",
+              "refuse_wait": "Refuse and stand until a new destination comes",
+              "accept_hold": "Accept and hold until a place is chosen"
+            }
           }
         }
       },
