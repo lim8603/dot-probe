@@ -593,12 +593,9 @@ fn a_rejoin_waits_for_the_person_who_released_the_robot_to_step_away() {
         core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
         held(&mut core, &at);
 
-        let let_go = if what == "stray" {
-            core.let_stray_go(robot)
-        } else {
-            core.trust_place(robot)
-        };
-        assert!(let_go, "{what}");
+        assert!(core.is_stray(robot) || core.is_doubted(robot), "{what}");
+        core.released_by_person(robot);
+        assert!(!core.is_stray(robot) && !core.is_doubted(robot), "{what}");
         at.placing.doubt = None;
         at.localized = true;
         held(&mut core, &at);

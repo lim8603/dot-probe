@@ -3208,8 +3208,7 @@ impl FleetRuntime {
         if !took {
             return Err(ReleaseBreakerError::NotTaken);
         }
-        self.core.trust_place(robot);
-        self.core.let_stray_go(robot);
+        self.core.released_by_person(robot);
         Ok(Released { failures, held_for })
     }
 
@@ -8291,6 +8290,37 @@ mod tests {
             tokio::task::yield_now().await;
         }
         assert!(!doubted(&runtime));
+    }
+
+    /// Whoever releases a robot may still stand by it, whatever they released it from, and
+    /// also where no tick has read yet that its place is doubted: it is not brought back onto
+    /// the network at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_released_robot_stays_a_while_whatever_it_was_released_from() {
+        for why in ["breaker", "place_doubted"] {
+            let robot = Uuid::new_v4();
+            let mut runtime = runtime();
+            let adapter = StubAdapter::new(StubAdapterConfig::new(robot, nav_caps(), 7));
+            let mut session = RobotSession::new(Box::new(adapter));
+            if why == "breaker" {
+                runtime.threshold = 0;
+            } else {
+                session.was_on(doubted_known(), Duration::from_mins(1));
+            }
+            runtime.register_robot(session);
+            for _ in 0..200 {
+                tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS)).await;
+                runtime.tick().await;
+            }
+            assert!(runtime.core.rejoin_settled(robot), "{why}: long automatic");
+            // The doubt as the last tick left it, before it was one for a person.
+            runtime.core.trust_place(robot);
+
+            let released = runtime.release_breaker(robot).await.expect("it is held");
+            assert_eq!(released.held_for, [why]);
+            assert!(!runtime.core.rejoin_settled(robot), "{why}");
+            runtime.shutdown().await;
+        }
     }
 
     /// A robot whose session takes nothing is not released: whoever asked is told, and what

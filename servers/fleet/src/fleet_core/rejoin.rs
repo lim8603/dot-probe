@@ -362,17 +362,20 @@ impl FleetCore {
 
     /// Whether `robot`'s key has been on automatic long enough
     /// ([`REJOIN_AFTER_AUTO_MS`]) for the fleet to bring it back onto the network, and as
-    /// long has passed since a person last released it ([`Self::note_released`]).
-    pub(super) fn rejoin_settled(&self, robot: Uuid) -> bool {
+    /// long has passed since a person last released it ([`Self::released_by_person`]).
+    pub(crate) fn rejoin_settled(&self, robot: Uuid) -> bool {
         let now = self.clock.sim_time_ms();
         let settled = |since: &u64| now.saturating_sub(*since) >= REJOIN_AFTER_AUTO_MS;
         self.automatic_since.get(&robot).is_some_and(settled)
             && self.released_at.get(&robot).is_none_or(settled)
     }
 
-    /// Takes in that a person let go of `robot` just now from what kept it standing until
-    /// one had seen to it: they may still be by it. See ADR-107.
-    pub(super) fn note_released(&mut self, robot: Uuid) {
+    /// A person let go of `robot` just now from all that kept it standing until one had seen
+    /// to it: its place is taken at its word again, and it may be given work.
+    /// Whatever it was, they may still be by it. See ADR-107.
+    pub fn released_by_person(&mut self, robot: Uuid) {
+        self.trust_place(robot);
+        self.let_stray_go(robot);
         self.released_at.insert(robot, self.clock.sim_time_ms());
     }
 
