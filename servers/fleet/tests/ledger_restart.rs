@@ -57,11 +57,11 @@ async fn clean_ledger() -> Option<(String, PgPool)> {
         .execute(&pool)
         .await
         .expect("drop runs dated ahead");
-    // A saved claim window would replace the one a test's fleet is given.
-    sqlx::query("DELETE FROM ledger.fleet_settings WHERE key = 'comms'")
+    // Saved settings would replace the ones a test's fleet is given.
+    sqlx::query("DELETE FROM ledger.fleet_settings")
         .execute(&pool)
         .await
-        .expect("drop the saved comms settings");
+        .expect("drop the saved settings");
     Some((url, pool))
 }
 
@@ -2103,10 +2103,11 @@ async fn the_fleet_state_is_written_with_its_tick_and_read_back() {
     assert_eq!(stored().await, None, "deleted once no longer held");
 }
 
-/// Fleet B, given a one-second claim window by its host, restores on a ledger
-/// that holds a longer one saved from the console: the robot of the order under
-/// way never comes back, and its order still waits long after that second.
-async fn a_boot_waits_by_the_saved_claim_window(late: bool) {
+/// Fleet B, given a one-second claim window and room for one order by its host,
+/// restores on a ledger that holds more of both saved from the console: the robot
+/// of the order under way never comes back, and its order still waits long after
+/// that second, and the order no tick had taken in is taken beside it.
+async fn a_boot_goes_by_the_saved_claim_window_and_order_guard(late: bool) {
     let _serial = SERIAL.lock().await;
     let Some((_, pool)) = clean_ledger().await else {
         return;
@@ -2122,6 +2123,11 @@ async fn a_boot_waits_by_the_saved_claim_window(late: bool) {
         .execute(&pool)
         .await
         .unwrap();
+    sqlx::query("INSERT INTO ledger.fleet_settings (key, value) VALUES ('intake', $1)")
+        .bind(serde_json::json!({ "max_live_orders": 50 }))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let mut host_b = QueuedHost::new("order-sim", HostSystem::Simulator);
     let (open, gate) = watch::channel(None);
@@ -2133,6 +2139,7 @@ async fn a_boot_waits_by_the_saved_claim_window(late: bool) {
     let mut rt_b = runtime(8.0);
     rt_b.set_host(Box::new(port_b));
     rt_b.set_claim_window_ms(1_000);
+    rt_b.set_max_live_orders(1);
     if !late {
         ledger_restore::restore_at_boot(&ledger, &mut rt_b, &mut host_b)
             .await
@@ -2179,18 +2186,18 @@ async fn a_boot_waits_by_the_saved_claim_window(late: bool) {
     })
     .await;
     drop(handle_b);
-    sqlx::query("DELETE FROM ledger.fleet_settings WHERE key = 'comms'")
+    sqlx::query("DELETE FROM ledger.fleet_settings")
         .execute(&pool)
         .await
         .unwrap();
 }
 
 #[tokio::test]
-async fn a_fleet_booting_with_a_saved_claim_window_waits_by_it() {
-    a_boot_waits_by_the_saved_claim_window(false).await;
+async fn a_fleet_booting_with_saved_settings_goes_by_them_from_its_first_tick() {
+    a_boot_goes_by_the_saved_claim_window_and_order_guard(false).await;
 }
 
 #[tokio::test]
-async fn a_fleet_reaching_its_ledger_late_waits_by_the_saved_claim_window() {
-    a_boot_waits_by_the_saved_claim_window(true).await;
+async fn a_fleet_reaching_its_ledger_late_goes_by_the_saved_settings() {
+    a_boot_goes_by_the_saved_claim_window_and_order_guard(true).await;
 }

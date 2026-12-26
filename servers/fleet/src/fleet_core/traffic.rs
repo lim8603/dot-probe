@@ -631,6 +631,7 @@ impl FleetCore {
                     progress,
                     &current,
                     holds,
+                    self.site.release_nodes,
                 );
                 occupancy.extend(step.holds());
                 turns.push(TrafficTurn::Release(step));

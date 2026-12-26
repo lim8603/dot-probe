@@ -1,5 +1,5 @@
 import type { SessionRequestInit } from '../../api/sessionFetch';
-import type { ClockToleranceSettings, ClockToleranceSettingsUpdate, CommsSettings, CommsUpdate, DriveStallSettings, DriveStallSettingsUpdate, FleetEvent, LayoutRolloutSettings, LayoutRolloutSettingsUpdate, RetentionSettings, RetentionUpdate, SwUpdateSettings, SwUpdateSettingsUpdate, TimelineList, TimelineRow, TimelineThroughput } from './fleetTypes';
+import type { FleetConfig, FleetConfigPart, FleetConfigUpdate, FleetEvent, TimelineList, TimelineRow, TimelineThroughput } from './fleetTypes';
 import { fleetRequest } from './fleetRest';
 
 /**
@@ -129,186 +129,38 @@ export function newestFirst(events: readonly FleetEvent[], wallOffsetMs: number 
 }
 
 /**
- * `GET /config/retention`: both retention windows (history days, recording hours) and their
- * read-only bounds. See ADR-056.
+ * `GET /config/{part}`: one part of the fleet's settings, with the accepted ranges. Any signed-in
+ * role reads it.
  *
- * @throws On a non-2xx status (503 = recording not configured; the caller closes the dialog).
- */
-export async function getRetention(base: string, token: string): Promise<RetentionSettings> {
-  const response = await fleetRequest('/config/retention', token, {}, base);
-  return (await response.json()) as RetentionSettings;
-}
-
-/**
- * `PUT /config/retention`: saves both retention values (Administrator and above); applied and
- * persisted immediately without a restart. Returns the updated settings.
- *
- * @throws With the status code on failure (403 = not permitted, 400 = below 1,
- *   503 = recording not configured, 500 = save failed).
- */
-export async function putRetention(
-  base: string,
-  token: string,
-  body: RetentionUpdate,
-): Promise<RetentionSettings> {
-  const response = await fleetRequest('/config/retention', token, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  }, base);
-  return (await response.json()) as RetentionSettings;
-}
-
-/**
- * `GET /config/comms`: how long a robot may stay silent before it reads as offline, with the
- * accepted range.
- *
- * @throws On a non-2xx status.
- */
-export async function getComms(base: string, token: string): Promise<CommsSettings> {
-  const response = await fleetRequest('/config/comms', token, {}, base);
-  return (await response.json()) as CommsSettings;
-}
-
-/**
- * `PUT /config/comms`: saves the offline threshold (Administrator and above). The fleet saves it
- * to its database first, then applies it without a restart. Returns the updated settings.
- *
- * @throws With the status code on failure (403 = not permitted, 400 = out of range,
- *   503 = the fleet database is not reached, 500 = save failed).
- */
-export async function putComms(base: string, token: string, body: CommsUpdate): Promise<CommsSettings> {
-  const response = await fleetRequest('/config/comms', token, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  }, base);
-  return (await response.json()) as CommsSettings;
-}
-
-/**
- * `GET /config/sw-update`: how long a robot held for a software update may wait for an outcome,
- * with the accepted range. Any signed-in role reads it.
- *
- * @throws With the status on failure; a refused connection has none.
- */
-export async function getSwUpdate(base: string, token: string): Promise<SwUpdateSettings> {
-  const response = await fleetRequest('/config/sw-update', token, {}, base);
-  return (await response.json()) as SwUpdateSettings;
-}
-
-/**
- * `PUT /config/sw-update`: saves the limit (Administrator and above). The fleet saves it to its
- * database first, then judges by it from the next tick. Returns the updated settings.
- *
- * @throws With the status code on failure (403 = not permitted, 400 = out of range,
- *   503 = the fleet database is not reached).
- */
-export async function putSwUpdate(
-  base: string,
-  token: string,
-  body: SwUpdateSettingsUpdate,
-): Promise<SwUpdateSettings> {
-  const response = await fleetRequest('/config/sw-update', token, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  }, base);
-  return (await response.json()) as SwUpdateSettings;
-}
-
-/**
- * `GET /config/drive-stall`: how long a robot holding a move may make no progress before the fleet
- * raises an alarm, with the accepted range. Any signed-in role reads it.
- *
- * @throws With the status on failure; a refused connection has none.
- */
-export async function getDriveStall(base: string, token: string): Promise<DriveStallSettings> {
-  const response = await fleetRequest('/config/drive-stall', token, {}, base);
-  return (await response.json()) as DriveStallSettings;
-}
-
-/**
- * `PUT /config/drive-stall`: saves the limit (Administrator and above). The fleet saves it to its
- * database first, then judges by it from the next tick. Returns the updated settings.
- *
- * @throws With the status code on failure (403 = not permitted, 400 = out of range,
- *   503 = the fleet database is not reached).
- */
-export async function putDriveStall(
-  base: string,
-  token: string,
-  body: DriveStallSettingsUpdate,
-): Promise<DriveStallSettings> {
-  const response = await fleetRequest('/config/drive-stall', token, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  }, base);
-  return (await response.json()) as DriveStallSettings;
-}
-
-/**
- * `GET /config/clock-tolerance`: how far a robot's clock may stand from the fleet's before the fleet
- * warns, and before it gives the robot no new work, with the accepted range. Any signed-in role
- * reads it.
- *
- * @throws With the status on failure (404 from a fleet older than the setting); a refused
+ * @throws With the status on failure (503 from `retention` = the fleet records nothing); a refused
  *   connection has none.
  */
-export async function getClockTolerance(base: string, token: string): Promise<ClockToleranceSettings> {
-  const response = await fleetRequest('/config/clock-tolerance', token, {}, base);
-  return (await response.json()) as ClockToleranceSettings;
+export async function getFleetConfig<P extends FleetConfigPart>(
+  base: string,
+  token: string,
+  part: P,
+): Promise<FleetConfig[P]> {
+  const response = await fleetRequest(`/config/${part}`, token, {}, base);
+  return (await response.json()) as FleetConfig[P];
 }
 
 /**
- * `PUT /config/clock-tolerance`: saves both thresholds (Administrator and above). Returns the
- * updated settings.
+ * `PUT /config/{part}`: saves one part (Administrator and above). The fleet saves it to its database
+ * and goes by it without a restart. Returns the updated part.
  *
- * @throws With the status code on failure (403 = not permitted, 400 = out of range or the warning
- *   past the error, 503 = the fleet database is not reached).
+ * @throws With the status code on failure (403 = not permitted, 400 = out of range, 503 = the fleet
+ *   database is not reached, 500 = save failed).
  */
-export async function putClockTolerance(
+export async function putFleetConfig<P extends FleetConfigPart>(
   base: string,
   token: string,
-  body: ClockToleranceSettingsUpdate,
-): Promise<ClockToleranceSettings> {
-  const response = await fleetRequest('/config/clock-tolerance', token, {
+  part: P,
+  body: FleetConfigUpdate[P],
+): Promise<FleetConfig[P]> {
+  const response = await fleetRequest(`/config/${part}`, token, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   }, base);
-  return (await response.json()) as ClockToleranceSettings;
-}
-
-/**
- * `GET /config/layout-rollout`: how the robots fetch a reserved world's layout (how long a swap waits
- * for them, how many fetch at once), with the accepted ranges. Any signed-in role reads it.
- *
- * @throws With the status on failure (404 from a fleet older than the setting); a refused
- *   connection has none.
- */
-export async function getLayoutRollout(base: string, token: string): Promise<LayoutRolloutSettings> {
-  const response = await fleetRequest('/config/layout-rollout', token, {}, base);
-  return (await response.json()) as LayoutRolloutSettings;
-}
-
-/**
- * `PUT /config/layout-rollout`: saves both values together (Administrator and above); the next
- * reserved world fetches by them. Returns the updated settings.
- *
- * @throws With the status code on failure (403 = not permitted, 400 = out of range,
- *   503 = the fleet database is not reached).
- */
-export async function putLayoutRollout(
-  base: string,
-  token: string,
-  body: LayoutRolloutSettingsUpdate,
-): Promise<LayoutRolloutSettings> {
-  const response = await fleetRequest('/config/layout-rollout', token, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  }, base);
-  return (await response.json()) as LayoutRolloutSettings;
+  return (await response.json()) as FleetConfig[P];
 }

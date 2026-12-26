@@ -489,10 +489,20 @@ async fn copy_token_users(shared_url: &str, scratch: &PgPool) {
 }
 
 fn app_on(pool: PgPool, ota: OtaConfig) -> Router {
+    app_with(pool, ota, AuthConfig::for_tests())
+}
+
+/// The app on `pool` as a host gives it `auth`; the test tokens are good on it
+/// only with the test secret.
+pub fn router_with_auth(pool: PgPool, auth: AuthConfig) -> Router {
+    app_with(pool, OtaConfig::for_tests(std::env::temp_dir()), auth)
+}
+
+fn app_with(pool: PgPool, ota: OtaConfig, auth: AuthConfig) -> Router {
     build_router(AppState {
         pool,
         ota,
-        auth: AuthConfig::for_tests(),
+        auth,
         maps: MapConfig::for_tests(map_storage_root()),
         agents: probe_solution_server::entities::agent_discovery::CandidateStore::new(),
     })

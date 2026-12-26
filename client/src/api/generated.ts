@@ -1698,6 +1698,7 @@ export interface components {
              * @default {
              *       "give_way_to": "free_node",
              *       "laden": "gives_way",
+             *       "release_nodes": 3,
              *       "reroute_after_s": 0,
              *       "speed_cap": "off"
              *     }
@@ -2352,13 +2353,16 @@ export interface components {
              */
             port?: number | null;
             /**
-             * @description Where to send the query. A broadcast does not cross subnets (ADR-047), so on routed sites
-             *     the operator lists the target subnets here.
+             * @description IPv4 addresses to send the query to, each a host or the broadcast address of a subnet.
+             *     Neither a host name nor a subnet in CIDR form is accepted. A broadcast to
+             *     255.255.255.255 does not cross subnets (ADR-047), so on routed sites the operator lists
+             *     the addresses in the other subnets here.
              */
             targets?: string[] | null;
             /**
              * Format: int64
-             * @description Window for collecting answers, in milliseconds.
+             * @description Window for collecting answers, in milliseconds, from 100 to 30000. The request stays open
+             *     that long.
              */
             window_ms?: number | null;
         };
@@ -2455,20 +2459,49 @@ export interface components {
          * @description Body of `PUT /settings/{key}`.
          *
          *     `value` must match the key's shape: a non-blank serial prefix of at most 40
-         *     characters (stored trimmed), a ratio between 0 and 1, or whole milliseconds
-         *     between 1 and an hour.
+         *     characters (stored trimmed), a ratio between 0 and 1, whole milliseconds
+         *     between 1 and an hour, or for an `auth.*` key a whole number within the `range`
+         *     the setting is listed with. A saved `auth.*` value stands over the host's from
+         *     the next sign-in or refresh; tokens already issued keep the lifetime they have.
          */
         SetSetting: {
             value: unknown;
         };
-        /** @description One stored setting; `updated_by` is the account that last wrote it, `null` for a seeded value. */
+        /**
+         * @description One setting; `updated_by` is the account that last wrote it, `null` for a seeded value.
+         *
+         *     An `auth.*` key nobody saved is listed too, with the value the server's host
+         *     gave it: both `updated_by` and `updated_at` are `null` then.
+         */
         Setting: {
             key: string;
+            range?: null | components["schemas"]["SettingRange"];
             /** Format: date-time */
-            updated_at: string;
+            updated_at?: string | null;
             /** Format: uuid */
             updated_by?: string | null;
             value: unknown;
+        };
+        /**
+         * @description The accepted range of a whole-number setting, and what the server runs with
+         *     when neither its host nor an administrator set one.
+         */
+        SettingRange: {
+            /**
+             * Format: int64
+             * @description The value when none was set.
+             */
+            default: number;
+            /**
+             * Format: int64
+             * @description Largest accepted value.
+             */
+            max: number;
+            /**
+             * Format: int64
+             * @description Smallest accepted value.
+             */
+            min: number;
         };
         /** @description An equipment placement of the solution's overlay. */
         SheetEquipment: {
@@ -3336,12 +3369,25 @@ export interface components {
          * @enum {string}
          */
         TargetNaming: "id" | "auto";
-        /** @description `traffic`: how robots in each other's way are settled. See ADR-103. */
+        /**
+         * @description `traffic`: how far robots are let drive, and how robots in each other's way are
+         *     settled. See ADR-103.
+         */
         Traffic: {
             /** @default free_node */
             give_way_to: components["schemas"]["GiveWayTo"];
             /** @default gives_way */
             laden: components["schemas"]["LadenYield"];
+            /**
+             * Format: int32
+             * @description How many route nodes from the one it drives to next a robot is let drive to
+             *     where nothing holds it, at the least (1 – 10): a robot whose way to stop is
+             *     longer is let drive that far. More of them keep more nodes from the other
+             *     robots, and of a way already let on only the drive shadow and the robot itself
+             *     keep it off one that comes to stand there.
+             * @default 3
+             */
+            release_nodes: number;
             /**
              * Format: int64
              * @description How long (whole seconds) a robot waits for one that stands in its way

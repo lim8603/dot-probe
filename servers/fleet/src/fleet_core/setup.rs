@@ -276,6 +276,16 @@ impl FleetCore {
         self.park_limit_m = limit_m;
     }
 
+    /// The off-graph default (m) and factor, and the park limit (m).
+    #[cfg(test)]
+    pub(crate) fn network_limits(&self) -> (f64, f64, f64) {
+        (
+            self.off_graph_default_m,
+            self.off_graph_factor,
+            self.park_limit_m,
+        )
+    }
+
     /// How a robot of each drive grade spends time on a route: what dispatches
     /// are routed by and how soon a robot is estimated to reach its work. Holds
     /// for the world in force and every world put in after. See ADR-109.

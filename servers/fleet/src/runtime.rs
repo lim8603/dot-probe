@@ -52,9 +52,12 @@ use crate::clock;
 use crate::comms_config::CommsConfig;
 use crate::estop_latch::{EstopLatch, LatchCause};
 use crate::fleet_core::{FleetCore, ProcessOutcome, RobotInput, TickReport, UpdateReadySignal};
+use crate::intake_config::IntakeConfig;
 use crate::layout_rollout::{LayoutRollout, RobotLayouts, RolloutPlan};
 use crate::layout_rollout_config::LayoutRolloutConfig;
 use crate::mission::Mission;
+use crate::network_config::NetworkConfig;
+use crate::order_retention_config::OrderRetentionConfig;
 use crate::place_check::{Known, Stretch};
 use crate::robot_handover::{InitIntent, SettingsNotice, SettingsTracker};
 use crate::session::RobotSession;
@@ -754,6 +757,8 @@ impl RobotActor {
             let way = self.way_rx.borrow_and_update().clone();
             self.session.is_let_drive(way);
         }
+        self.session
+            .set_new_place_after(self.comms.new_place_wait());
         let events = self.session.reconcile();
         self.session
             .judge_silence(clock::now(), self.comms.offline_after());
@@ -918,9 +923,15 @@ pub struct FleetRuntime {
     /// down, which stay small however much the core holds.
     core: Box<FleetCore>,
     handles: Vec<RobotActorHandle>,
-    /// The live-order guard the site set; `None` sizes it to the robots
-    /// registered ([`crate::fleet_core::default_max_live_orders`]).
-    max_live_orders: Option<usize>,
+    /// How many live orders are held before new ones are refused, which the REST
+    /// surface writes and every tick applies.
+    intake_config: Arc<IntakeConfig>,
+    /// How far robots may stand from the route network, which the REST surface
+    /// writes and every tick applies.
+    network_config: Arc<NetworkConfig>,
+    /// How long the order ledger keeps a finished order, which the REST surface
+    /// writes and the ledger reads.
+    order_retention: Arc<OrderRetentionConfig>,
     events_tx: mpsc::Sender<(Uuid, RobotTaskEvent)>,
     events_rx: mpsc::Receiver<(Uuid, RobotTaskEvent)>,
     undelivered_tx: mpsc::UnboundedSender<(Uuid, Interrupt)>,
@@ -1506,7 +1517,9 @@ impl FleetRuntime {
         Self {
             core: Box::new(FleetCore::new(scheduler, planner, traffic)),
             handles: Vec::new(),
-            max_live_orders: None,
+            intake_config: Arc::default(),
+            network_config: Arc::default(),
+            order_retention: Arc::default(),
             events_tx,
             events_rx,
             undelivered_tx,
@@ -2144,8 +2157,14 @@ impl FleetRuntime {
     /// A ledger reached once the solution is in service brings back work and ways of robots
     /// its roster may not name: they are let go as [`Self::begin_service`] lets them go.
     pub fn restore(&mut self, snapshot: crate::persist::FleetPersistSnapshot) {
+        let settings = snapshot.settings;
         self.comms
-            .apply_saved_restart_claim(snapshot.restart_claim_secs);
+            .apply_saved_restart_claim(settings.restart_claim_secs);
+        self.comms
+            .apply_saved_new_place_wait(settings.new_place_wait_secs);
+        self.intake_config.apply_saved(settings.intake);
+        self.network_config.apply_saved(settings.network);
+        self.apply_live_limits();
         self.core.restore(snapshot);
         self.tell_where_known();
         if self.stop.is_none() && self.serving.is_some() {
@@ -2193,9 +2212,22 @@ impl FleetRuntime {
         }
     }
 
-    /// See [`FleetCore::set_new_place_after`]. For the robots registered from now on.
+    /// The new-place wait this run starts with (see
+    /// [`FleetCore::set_new_place_after`]). One saved from the console replaces it.
     pub fn set_new_place_after(&mut self, after: Duration) {
+        self.comms.set_new_place_wait(after);
         self.core.set_new_place_after(after);
+    }
+
+    /// Hands the core the settings that may have changed since the last tick.
+    fn apply_live_limits(&mut self) {
+        self.core.set_new_place_after(self.comms.new_place_wait());
+        self.intake_config.note_robots(self.handles.len());
+        self.core.set_max_live_orders(self.intake_config.limit());
+        let network = self.network_config.limits();
+        self.core
+            .set_off_graph_tolerance(network.off_graph_tolerance_m, network.off_graph_size_factor);
+        self.core.set_park_limit_m(network.world_swap_park_limit_m);
     }
 
     /// Settle by hand an order the ledger kept but this fleet could not read.
@@ -3279,10 +3311,13 @@ impl FleetRuntime {
         }
     }
 
-    /// How far an idle robot may be moved before a reserved swap. See
+    /// How far an idle robot may be moved before a reserved swap, as the host set
+    /// it. See
     /// [`FleetCore::set_park_limit_m`](crate::fleet_core::FleetCore::set_park_limit_m).
+    /// One saved from the console replaces it.
     pub fn set_park_limit_m(&mut self, limit_m: f64) {
-        self.core.set_park_limit_m(limit_m);
+        self.network_config.set_host_park_limit(limit_m);
+        self.apply_live_limits();
     }
 
     /// How a robot of each drive grade spends time on a route. See
@@ -3297,10 +3332,12 @@ impl FleetRuntime {
         self.core.set_busy_weights(weights);
     }
 
-    /// How far a robot may stand from the route network. See
+    /// How far a robot may stand from the route network, as the host set it. See
     /// [`FleetCore::set_off_graph_tolerance`](crate::fleet_core::FleetCore::set_off_graph_tolerance).
+    /// A value saved from the console replaces its own.
     pub fn set_off_graph_tolerance(&mut self, default_m: f64, factor: f64) {
-        self.core.set_off_graph_tolerance(default_m, factor);
+        self.network_config.set_host_off_graph(default_m, factor);
+        self.apply_live_limits();
     }
 
     /// The claim window this run starts with (see
@@ -3311,11 +3348,13 @@ impl FleetRuntime {
         self.core.set_claim_window_ms(window_ms);
     }
 
-    /// Size the live-order intake guard (`FLEET_MAX_LIVE_ORDERS`). Without it
-    /// the guard follows the robots registered.
+    /// Size the live-order intake guard as the host set it. Without it the guard
+    /// follows the robots registered; a choice saved from the console replaces
+    /// either.
     pub fn set_max_live_orders(&mut self, limit: usize) {
-        self.max_live_orders = Some(limit);
-        self.core.set_max_live_orders(limit);
+        self.intake_config
+            .set_host(u64::try_from(limit).unwrap_or(u64::MAX));
+        self.apply_live_limits();
     }
 
     /// Set the energy-policy `SoC` thresholds (charge at/below `low_soc`, stop at
@@ -3437,12 +3476,7 @@ impl FleetRuntime {
             join,
             comms: Arc::clone(&self.comms),
         });
-        if self.max_live_orders.is_none() {
-            self.core
-                .set_max_live_orders(crate::fleet_core::default_max_live_orders(
-                    self.handles.len(),
-                ));
-        }
+        self.apply_live_limits();
         robot_id
     }
 
@@ -3491,6 +3525,25 @@ impl FleetRuntime {
         &self,
     ) -> Arc<crate::clock_tolerance_config::ClockToleranceConfig> {
         Arc::clone(&self.clock_tolerance)
+    }
+
+    /// The live-order guard every tick applies; the REST surface writes it.
+    #[must_use]
+    pub fn intake_config(&self) -> Arc<IntakeConfig> {
+        Arc::clone(&self.intake_config)
+    }
+
+    /// The live network limits every tick applies; the REST surface writes them.
+    #[must_use]
+    pub fn network_config(&self) -> Arc<NetworkConfig> {
+        Arc::clone(&self.network_config)
+    }
+
+    /// How long the order ledger keeps a finished order; the REST surface writes
+    /// it, and the ledger given it reads it.
+    #[must_use]
+    pub fn order_retention_config(&self) -> Arc<OrderRetentionConfig> {
+        Arc::clone(&self.order_retention)
     }
 
     /// The live layout rollout every tick applies; the REST surface writes it.
@@ -4128,6 +4181,7 @@ impl FleetRuntime {
         );
         self.core
             .set_restart_claim_window_ms(self.comms.restart_claim_ms());
+        self.apply_live_limits();
         let lap = Lap::start(self.tick_times.as_ref());
         self.tell_awaited_answers();
         let decision = self.core.begin_tick(&inputs);
@@ -7607,6 +7661,41 @@ mod tests {
         set.set_max_live_orders(50);
         register(&mut set, 101);
         assert_eq!(set.core.max_live_orders(), 50);
+    }
+
+    /// The limits an administrator sets while the fleet runs are the ones the next
+    /// tick judges by, over the host's.
+    #[tokio::test]
+    async fn the_limits_set_while_running_are_what_the_tick_judges_by() {
+        use crate::intake_config::StoredIntake;
+        use crate::network_config::StoredNetwork;
+
+        let mut runtime = runtime();
+        runtime.set_max_live_orders(500);
+        runtime.set_off_graph_tolerance(0.7, 1.2);
+        runtime.set_park_limit_m(5.0);
+        runtime.tick().await;
+        assert_eq!(runtime.core.max_live_orders(), 500);
+        assert_eq!(runtime.core.network_limits(), (0.7, 1.2, 5.0));
+
+        runtime
+            .intake_config()
+            .apply(StoredIntake {
+                max_live_orders: Some(10),
+            })
+            .unwrap();
+        runtime
+            .network_config()
+            .apply(StoredNetwork {
+                off_graph_size_factor: Some(2.0),
+                off_graph_tolerance_m: None,
+                world_swap_park_limit_m: Some(30.0),
+            })
+            .unwrap();
+        runtime.tick().await;
+        assert_eq!(runtime.core.max_live_orders(), 10);
+        assert_eq!(runtime.core.network_limits(), (0.7, 2.0, 30.0));
+        runtime.shutdown().await;
     }
 
     /// Settling a held mission clears the robot's circuit breaker, as resuming

@@ -164,7 +164,7 @@ message ErrorDetail {
 | | WebSocket: 핸드셰이크의 `Sec-WebSocket-Protocol` 에 `bearer.<jwt>` 항목 (ADR-029, 구현 완료) — 브라우저는 커스텀 헤더를 못 싣고, 쿼리스트링은 액세스 로그에 남는다 |
 | | gRPC: `authorization` metadata |
 | 토큰 발급 | 솔루션 관리 서버 `/api/v1/auth/login` |
-| 만료 | Access Token **15분**(`AUTH_ACCESS_TTL_SECS` 기본 900), Refresh Token 7일 (설정 가능) |
+| 만료 | Access Token **15분**, Refresh Token 7일 — 콘솔에서 바꾼다(`auth.access_ttl_secs` · `auth.refresh_ttl_secs` · §5.2.11) |
 | 역할 | Developer / Administrator / Manager / Operator |
 
 ---
@@ -500,6 +500,7 @@ enum OrderState {
 | `charge.target_soc` | 0 – 1 · `low_soc` 보다 큼 | 0.9 | 충전을 끝내고 충전기를 놓는 충전량 |
 | `charge.release_for_work_soc` | 0 – 1 | 0.8 | 일할 로봇이 없을 때 충전 중 로봇을 그 일에 풀어 줄 최소 충전량(TASK-215 S12) |
 | `work.when_done` | `wait_node` · `stay` | `wait_node` | 일을 마친 로봇이 그 모델이 쓸 수 있는 대기 노드로 가는가(ADR-104) |
+| `traffic.release_nodes` | 1 – 10 | 3 | 막는 것이 없을 때 로봇에게 길을 몇 노드 앞까지 내주는가. 멈추는 거리가 더 길면 그만큼 내준다. 키우면 다른 로봇이 쓸 노드를 더 잡고, 이미 내준 길에 들어선 로봇은 그림자와 로봇의 스캐너만이 막는다(ADR-103 D2) |
 | `traffic.reroute_after_s` | 정수 초 ≥ 0 | 0 | 길을 막고 비킬 수 없는 로봇을 돌아가기 전에 기다리는 시간(ADR-103) |
 | `traffic.laden` | `gives_way` · `holds` | `gives_way` | 짐을 든 로봇도 마주 본 상대에게 양보하는가(ADR-103) |
 | `traffic.give_way_to` | `wait_node` · `free_node` | `free_node` | 양보 · 비켜 세우기에 빈 대기 노드가 없을 때 다른 로봇의 길 밖 일반 노드로 물러나는가(ADR-103 D5) |
@@ -890,6 +891,21 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | POST | `/api/v1/agents/deploy` | OTA 배포 실행 |
 | GET | `/api/v1/agents/{id}/deploy-history` | 배포 이력 조회 |
 
+#### 5.2.11 서버 설정
+
+`GET /api/v1/settings` · `GET` / `PUT /api/v1/settings/{key}`(본문 `{ "value": … }`). 읽기 = 로그인한 누구나 · 바꾸기 = 관리자 이상 · 모양이나 범위가 틀리면 `422`. 바꾼 사람과 때는 `updated_by` · `updated_at` 에 남는다.
+
+로그인 설정(`auth.*`)은 아무도 저장하지 않았어도 목록에 나온다: 값 = 그 서버의 환경 변수(없으면 기본값) · `updated_at` = `null`. 이 키들만 `range`(`min` · `max` · `default`)를 준다. **저장한 값이 환경 변수를 이기고**, 다음 로그인이나 갱신부터 쓰인다. 환경 변수는 범위 검사를 받지 않는다.
+
+| 키 | 뜻 | 범위 · 기본 | 환경 변수 |
+|---|---|---|---|
+| `auth.max_failed_logins` | 잇따라 틀리면 계정을 잠그는 횟수(BR-SOL-06). 잠금은 끌 수 없다 | 3 – 20 번 · 5 | `AUTH_MAX_FAILED_LOGINS` |
+| `auth.lock_duration_secs` | 잠긴 시간. 이미 잠긴 계정은 잠길 때의 시각에 풀린다 | 60 – 86400 초 · 900 | `AUTH_LOCK_DURATION_SECS` |
+| `auth.access_ttl_secs` | 접속 토큰 수명. 역할 변경과 계정 삭제는 다음 갱신에 듣는다 | 300 – 3600 초 · 900 | `AUTH_ACCESS_TTL_SECS` |
+| `auth.refresh_ttl_secs` | 갱신 토큰 수명 = 콘솔을 쓰지 않아도 로그인이 남는 시간. 하한 = 접속 토큰 상한의 두 배라 쓰는 중인 콘솔이 끊기지 않는다 | 7200 – 2592000 초(30 일) · 604800(7 일) | `AUTH_REFRESH_TTL_SECS` |
+
+이미 나간 토큰은 받을 때의 수명을 지킨다. 그래서 줄여도 저장한 사람이 바로 끊기지 않고, 길게 나간 갱신 토큰도 그 자리에서 짧아지지 않는다.
+
 ### 5.3 관제 서버 REST API
 
 클라이언트의 **관제 뷰 + 분석 뷰**가 호출하는 엔드포인트. 솔루션이 Running 상태일 때만 유효 (BR-CLI-01).
@@ -930,6 +946,24 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | GET | `/api/v1/fleet/traffic-incidents` | 교통 인시던트 목록 |
 | GET | `/api/v1/fleet/resource-leases` | 자원 점유 목록 |
 | GET | `/api/v1/fleet/energy-schedules` | 충전 스케줄 목록 |
+
+#### 5.3.5 관제 설정
+
+`GET` · `PUT /config/*`. 읽기 = 로그인한 누구나 · 바꾸기 = 관리자 이상. 저장이 먼저다: 관제 DB(`ledger.fleet_settings`)에 남기지 못하면(`500` `fleet.setting_not_saved` · 아직 못 닿으면 `503`) 바뀌지 않는다. 이중화의 대기가 넘겨받아도, 관제를 다시 켜도 저장한 값으로 돈다. 범위 밖은 `400`. 응답은 값마다 `min_` · `max_` · `default_` 를 함께 준다.
+
+환경 변수가 있는 설정은 **저장한 값이 환경 변수를 이긴다.** 환경 변수는 저장한 값이 없을 때의 값이고 범위 검사를 받지 않는다(그래서 `GET` 의 지금 값은 범위 밖일 수 있다). 저장되는 것은 관리자가 고른 값뿐이라, 다른 칸을 저장해도 환경 변수의 값이 굳지 않는다.
+
+| 경로 | 키 | 뜻 | 범위 · 기본 | 환경 변수 | 듣는 때 |
+|---|---|---|---|---|---|
+| `/config/retention` | `order_retention_days` | 끝난 주문을 원장에 두는 날수. 끝나지 않은 주문과 마지막 상태를 상위가 아직 받지 못한 주문은 지우지 않는다. 하한 7 일 = 주문을 지우면 그 외부 id 가 풀려, 오래 끊겼던 상위의 재전송을 새 주문으로 받게 된다 | 7 – 3650 일 · 90 | `FLEET_LEDGER_RETENTION_DAYS` | 상태 조회는 바로 · 삭제는 다음 청소(한 시간마다) |
+| `/config/intake` | `max_live_orders` | 살아 있는 주문이 이만큼이면 새 주문을 거절(`QUEUE_OVERFLOW`). `null` = 로봇 수를 따름(두 배 · 최소 200). 낮춰도 받은 주문은 그대로 두고 새 접수만 막는다. 빼고 보내면 거절(`null` 도 고른 값이다). `applied_max_live_orders` = 지금 쓰는 수 | 10 – 5000 · `null` | `FLEET_MAX_LIVE_ORDERS` | 다음 틱 |
+| `/config/network` | `off_graph_size_factor` | 길에서 벗어났다고 볼 거리 = 모델의 긴 변 × 이 값. 벗어난 로봇은 새 일을 받지 않는다. 상한 = 멀리 선 로봇을 길 위로 보면 가까운 노드까지 바닥을 가로지른다 | 0.5 – 3.0 배 · 1.5 | `FLEET_OFF_GRAPH_SIZE_FACTOR` | 다음 틱 |
+| 〃 | `off_graph_tolerance_m` | 크기를 모르는 모델의 같은 거리 | 0.3 – 3.0 m · 1.0 | `FLEET_OFF_GRAPH_TOLERANCE_M` | 다음 틱 |
+| 〃 | `world_swap_park_limit_m` | 레이아웃 교체 앞에 쉬는 로봇을 새 길로 옮길 최대 거리(지금 길의 길이) | 1 – 100 m · 10 | `FLEET_WORLD_SWAP_PARK_LIMIT_M` | 다음 틱 |
+| `/config/comms` | `new_place_wait_secs` | 처음 보는 자리를 믿기까지 듣는 시간(ADR-103). 그동안 일을 받지 않는다 | 30 – 600 초 · 60 | `FLEET_NEW_PLACE_WAIT_S` | 로봇의 다음 보고 · 기다리는 중인 로봇도 |
+| 〃 | `restart_claim_secs` | 다시 켜진 관제가 들리지 않는 로봇을 기다리는 시간(ADR-051) | 30 – 1800 초 · 120 | `FLEET_RECOVERY_CLAIM_S` | 다음 틱 · 도는 기다림도 |
+
+`/config/network` 와 `/config/comms` 의 위 칸, `/config/retention` 의 `order_retention_days` 는 빼고 보내면 그대로다.
 
 ---
 

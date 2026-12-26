@@ -12,7 +12,21 @@ use std::time::Duration;
 use anyhow::Context as _;
 use ed25519_dalek::VerifyingKey;
 
+/// Access-token lifetime when neither the host nor an administrator set one, in
+/// seconds: 15 minutes.
+pub const DEFAULT_ACCESS_TTL_SECS: i64 = 900;
+/// The same for a refresh token: 7 days.
+pub const DEFAULT_REFRESH_TTL_SECS: i64 = 604_800;
+/// Consecutive failed logins that lock an account when none was set.
+pub const DEFAULT_MAX_FAILED_LOGINS: i32 = 5;
+/// How long an account stays locked when none was set, in seconds: 15 minutes.
+pub const DEFAULT_LOCK_DURATION_SECS: i64 = 900;
+
 /// Runtime configuration for authentication.
+///
+/// The lifetimes and the lock policy are what the host gave the server. A value
+/// saved from the console stands over the host's: read them through
+/// [`auth_in_force`](crate::entities::settings::auth_in_force).
 ///
 /// Backs JWT issuance/verification (`interface_contract` §5.2.1) and the
 /// account-lock policy (BR-SOL-06): after [`AuthConfig::max_failed_logins`]
@@ -46,7 +60,8 @@ impl AuthConfig {
     /// `JWT_SECRET` (required, ≥ 32 bytes) signs tokens. Optional overrides:
     /// `AUTH_ACCESS_TTL_SECS` (default 900 = 15 min), `AUTH_REFRESH_TTL_SECS`
     /// (default 604800 = 7 days), `AUTH_MAX_FAILED_LOGINS` (default 5),
-    /// `AUTH_LOCK_DURATION_SECS` (default 900),
+    /// `AUTH_LOCK_DURATION_SECS` (default 900) — each until one is saved from the
+    /// console, and not held to the console's range —
     /// `AUTH_TRUSTED_PROXY_CIDRS` (comma-separated CIDRs or bare IPs whose
     /// `X-Forwarded-For` is honored; default empty = header ignored).
     ///
@@ -64,12 +79,12 @@ impl AuthConfig {
         );
         Ok(Self {
             secret: secret.into_bytes(),
-            access_ttl_secs: env_i64("AUTH_ACCESS_TTL_SECS", 900)?,
-            refresh_ttl_secs: env_i64("AUTH_REFRESH_TTL_SECS", 604_800)?,
-            max_failed_logins: env_i64("AUTH_MAX_FAILED_LOGINS", 5)?
+            access_ttl_secs: env_i64("AUTH_ACCESS_TTL_SECS", DEFAULT_ACCESS_TTL_SECS)?,
+            refresh_ttl_secs: env_i64("AUTH_REFRESH_TTL_SECS", DEFAULT_REFRESH_TTL_SECS)?,
+            max_failed_logins: env_i64("AUTH_MAX_FAILED_LOGINS", DEFAULT_MAX_FAILED_LOGINS.into())?
                 .try_into()
                 .context("AUTH_MAX_FAILED_LOGINS out of range")?,
-            lock_duration_secs: env_i64("AUTH_LOCK_DURATION_SECS", 900)?,
+            lock_duration_secs: env_i64("AUTH_LOCK_DURATION_SECS", DEFAULT_LOCK_DURATION_SECS)?,
             trusted_proxies: parse_trusted_proxies(
                 &std::env::var("AUTH_TRUSTED_PROXY_CIDRS").unwrap_or_default(),
             )?,
@@ -82,10 +97,10 @@ impl AuthConfig {
     pub fn for_tests() -> Self {
         Self {
             secret: b"test-secret-please-do-not-use-in-prod".to_vec(),
-            access_ttl_secs: 900,
-            refresh_ttl_secs: 604_800,
-            max_failed_logins: 5,
-            lock_duration_secs: 900,
+            access_ttl_secs: DEFAULT_ACCESS_TTL_SECS,
+            refresh_ttl_secs: DEFAULT_REFRESH_TTL_SECS,
+            max_failed_logins: DEFAULT_MAX_FAILED_LOGINS,
+            lock_duration_secs: DEFAULT_LOCK_DURATION_SECS,
             trusted_proxies: Vec::new(),
         }
     }

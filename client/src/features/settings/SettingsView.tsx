@@ -36,6 +36,7 @@ import {
 } from './settingsDraft';
 import ClockSettings from './ClockSettings';
 import HostClockTable from './HostClockTable';
+import LoginSettings from './LoginSettings';
 import { unitAdornment } from '../../components/master/withUnit';
 import { RIGHT_INPUT } from '../../components/master/fieldStyles';
 import { fs, size } from '../../theme/tokens';
@@ -46,7 +47,7 @@ const PREFIX_FIELDS: Array<{ kind: BatchKind; key: string }> = [
   { kind: 'payload', key: SETTING_KEYS.batchPrefixPayload },
 ];
 
-/** Width of the category list, as Master set it: categories stack, so a new one never widens it. */
+/** Width of the category list: categories stack, so a new one never widens it. */
 const CATEGORY_LIST_PX = 188;
 
 /**
@@ -59,10 +60,10 @@ const FIELD_GRID_SX = { display: 'grid', gridTemplateColumns: { xs: '1fr', md: '
  * Solution server-wide settings.
  *
  * The same frame as master data: a header (title and help), then a category list on the left
- * ("General" and "Time sync", picked one kept in the address) and the picked category on the right
- * with one save bar under it. Both categories edit one draft, so moving between them keeps what was
- * typed and one save sends whatever changed in either. The bar speaks only when save is held by
- * what was typed, naming the other category when the field is there. The time sync entry counts the
+ * (the picked one kept in the address) and the picked category on the right with one save bar under
+ * it. The categories edit one draft, so moving between them keeps what was typed and one save sends
+ * whatever changed in any. The bar speaks only when save is held by what was typed, naming the
+ * other category when the field is there. The time sync entry counts the
  * hosts at warning or error, with an icon beside the number, so the count is seen from General too.
  * Below administrator the screen is read-only: a banner, locked fields and a locked save.
  *
@@ -77,7 +78,7 @@ export default function SettingsView() {
   const settings = useSettings();
   const hostClocks = useHostClocks();
   const [search, setSearch] = useSearchParams();
-  const category: SettingsCategory = search.get('tab') === 'clock' ? 'clock' : 'general';
+  const category: SettingsCategory = SETTINGS_CATEGORIES.find((key) => key === search.get('tab')) ?? 'general';
   const [base, setBase] = useState<SettingsDraft | null>(null);
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -96,7 +97,7 @@ export default function SettingsView() {
   }, [settings.loading, settings.values, hostClocks.clocks, hostClocks.error]);
 
   const changes = useMemo(() => (draft && base ? changesOf(draft, base) : []), [draft, base]);
-  const blockers = useMemo(() => (draft && base ? blockersOf(draft, base) : []), [draft, base]);
+  const blockers = useMemo(() => (draft && base ? blockersOf(draft, base, settings.ranges) : []), [draft, base, settings.ranges]);
   const badge = clockBadge(hostClocks.clocks?.hosts ?? []);
   const patch = (next: Partial<SettingsDraft>) => setDraft((d) => (d ? { ...d, ...next } : d));
   const locked = !canWrite || !draft;
@@ -301,6 +302,9 @@ export default function SettingsView() {
                     </Box>
                   </Box>
                 </>
+              )}
+              {draft && category === 'login' && (
+                <LoginSettings draft={draft} base={base} ranges={settings.ranges} onChange={patch} readOnly={locked} />
               )}
               {draft && category === 'clock' && <ClockSettings draft={draft} onChange={patch} readOnly={locked} />}
               {draft && category === 'clock' && (

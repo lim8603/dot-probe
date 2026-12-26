@@ -3450,6 +3450,47 @@ const COMMS = {
   min_restart_claim_secs: 30,
   max_restart_claim_secs: 1800,
   default_restart_claim_secs: 120,
+  new_place_wait_secs: 60,
+  min_new_place_wait_secs: 30,
+  max_new_place_wait_secs: 600,
+  default_new_place_wait_secs: 60,
+};
+
+/** `GET /config/retention` at the fleet's defaults. */
+const RETENTION = {
+  ops_history_retention_days: 30,
+  rewind_retention_hours: 24,
+  order_retention_days: 90,
+  min_order_retention_days: 7,
+  max_order_retention_days: 3650,
+  default_order_retention_days: 90,
+  boundary_kind: 'calendar-day',
+  boundary_utc_offset_minutes: 540,
+};
+
+/** `GET /config/intake` on a fleet that follows its robots. */
+const INTAKE = {
+  max_live_orders: null,
+  applied_max_live_orders: 200,
+  default_max_live_orders: 200,
+  min_max_live_orders: 10,
+  max_max_live_orders: 5000,
+};
+
+/** `GET /config/network` at the fleet's defaults. */
+const NETWORK = {
+  off_graph_size_factor: 1.5,
+  min_off_graph_size_factor: 0.5,
+  max_off_graph_size_factor: 3,
+  default_off_graph_size_factor: 1.5,
+  off_graph_tolerance_m: 1,
+  min_off_graph_tolerance_m: 0.3,
+  max_off_graph_tolerance_m: 3,
+  default_off_graph_tolerance_m: 1,
+  world_swap_park_limit_m: 10,
+  min_world_swap_park_limit_m: 1,
+  max_world_swap_park_limit_m: 100,
+  default_world_swap_park_limit_m: 10,
 };
 
 /** `GET /config/layout-rollout` at the fleet's defaults. */
@@ -3494,12 +3535,9 @@ const CLOCK_TOLERANCE = {
  */
 async function routeFleetConfig(page: Page) {
   const reads: Record<string, unknown> = {
-    retention: {
-      ops_history_retention_days: 30,
-      rewind_retention_hours: 24,
-      boundary_kind: 'calendar-day',
-      boundary_utc_offset_minutes: 540,
-    },
+    retention: RETENTION,
+    intake: INTAKE,
+    network: NETWORK,
     comms: COMMS,
     'sw-update': SW_UPDATE,
     'drive-stall': DRIVE_STALL,
@@ -3546,23 +3584,9 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
     if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
     if (req.method() === 'PUT') {
       retentionPut = req.postDataJSON() as Record<string, number>;
-      return route.fulfill(
-        settingsReply({
-          ops_history_retention_days: retentionPut.ops_history_retention_days,
-          rewind_retention_hours: retentionPut.rewind_retention_hours,
-          boundary_kind: 'calendar-day',
-          boundary_utc_offset_minutes: 540,
-        }),
-      );
+      return route.fulfill(settingsReply({ ...RETENTION, ...retentionPut }));
     }
-    return route.fulfill(
-      settingsReply({
-        ops_history_retention_days: 30,
-        rewind_retention_hours: 24,
-        boundary_kind: 'calendar-day',
-        boundary_utc_offset_minutes: 540,
-      }),
-    );
+    return route.fulfill(settingsReply(RETENTION));
   });
   await page.route('**/config/comms', (route) => {
     const req = route.request();
@@ -3607,6 +3631,8 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
   await offline.fill('20');
   await swUpdate.fill('45');
   await page.getByRole('button', { name: ko.fleetSettings.save }).click();
+  // A shorter history deletes what is older, so the save asks first.
+  await page.getByRole('button', { name: ko.fleetSettings.shrink.save }).click();
   await expect(page.locator('[data-settings-applied]')).toBeVisible();
   expect(retentionPut).toEqual({ ops_history_retention_days: 7, rewind_retention_hours: 24 });
   // The danger threshold was left alone, so the PUT leaves it out and the fleet keeps it.
@@ -3653,6 +3679,108 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
   await expect(page.locator('[data-settings-applied]')).toBeVisible();
   expect(rolloutPut).toEqual({ take_limit_s: 120, fetches_at_once: 4 });
   await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
+});
+
+/**
+ * The settings that used to be the fleet's environment only. Every part is answered by a store that
+ * keeps what was put, so a value is proven kept by opening the dialog again.
+ */
+test('monitor view - fleet settings keep each value that was an environment variable, and leave the rest', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+  await routeFleetConfig(page);
+  const store: Record<string, Record<string, unknown>> = { retention: RETENTION, intake: INTAKE, network: NETWORK, comms: COMMS };
+  const puts: Array<[string, unknown]> = [];
+  for (const part of Object.keys(store)) {
+    await page.route(`**/config/${part}`, (route) => {
+      const req = route.request();
+      if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
+      if (req.method() === 'PUT') {
+        const body = req.postDataJSON() as Record<string, unknown>;
+        puts.push([part, body]);
+        store[part] = { ...store[part], ...body };
+      }
+      return route.fulfill(settingsReply(store[part]));
+    });
+  }
+  await page.goto('/fleet');
+  const field = (key: string) => page.locator(`[data-settings-field="${key}"]`);
+  const dialog = page.getByRole('dialog', { name: ko.fleetSettings.title });
+  const save = page.getByRole('button', { name: ko.fleetSettings.save, exact: true });
+  const open = async () => {
+    await page.locator('[data-fleet-settings]').click();
+    await expect(field('offline')).toBeVisible();
+  };
+  await open();
+  // All of it shows without scrolling, which is why the dialog has two columns.
+  const content = page.locator('.MuiDialogContent-root');
+  expect(await content.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
+
+  // Empty means the guard follows the robots: the field shows what that gives now.
+  await expect(field('maxLiveOrders')).toHaveValue('');
+  await expect(field('maxLiveOrders')).toHaveAttribute('placeholder', ko.fleetSettings.auto.replace('{{value}}', '200'));
+
+  const cases: Array<[string, string, string, Record<string, unknown>]> = [
+    ['orderRetention', '120', 'retention', { ops_history_retention_days: 30, rewind_retention_hours: 24, order_retention_days: 120 }],
+    ['maxLiveOrders', '400', 'intake', { max_live_orders: 400 }],
+    ['offGraphFactor', '1.2', 'network', { off_graph_size_factor: 1.2 }],
+    ['offGraphDistance', '0.8', 'network', { off_graph_tolerance_m: 0.8 }],
+    ['worldSwapPark', '25', 'network', { world_swap_park_limit_m: 25 }],
+    ['newPlaceWait', '90', 'comms', { offline_after_secs: 10, new_place_wait_secs: 90 }],
+  ];
+  for (const [key, value, part, body] of cases) {
+    puts.length = 0;
+    await field(key).fill(value);
+    await save.click();
+    await expect(page.locator('[data-settings-applied]')).toBeVisible();
+    // Its own part alone, and in it no other value that a save would fix in place of the host's.
+    expect(puts).toEqual([[part, body]]);
+    await expect(save).toBeDisabled();
+  }
+
+  await page.getByRole('button', { name: ko.fleetSettings.cancel, exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await open();
+  for (const [key, value] of cases) await expect(field(key)).toHaveValue(value);
+  await expect(field('restartClaim')).toHaveValue('120');
+
+  // Emptied again, the guard goes back to following the robots, and that is sent as a choice.
+  puts.length = 0;
+  await field('maxLiveOrders').fill('');
+  await save.click();
+  await expect(page.locator('[data-settings-applied]')).toBeVisible();
+  expect(puts).toEqual([['intake', { max_live_orders: null }]]);
+});
+
+test('monitor view - shortening how long the fleet keeps records asks first, and cancel sends nothing', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+  await routeFleetConfig(page);
+  const puts: unknown[] = [];
+  await page.route('**/config/retention', (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
+    if (req.method() !== 'PUT') return route.fulfill(settingsReply(RETENTION));
+    puts.push(req.postDataJSON());
+    return route.fulfill(settingsReply({ ...RETENTION, ...(req.postDataJSON() as object) }));
+  });
+  await page.goto('/fleet');
+  await page.locator('[data-fleet-settings]').click();
+  const orders = page.locator('[data-settings-field="orderRetention"]');
+  await orders.fill('30');
+  await page.locator('[data-settings-field="rec"]').fill('48');
+  await page.getByRole('button', { name: ko.fleetSettings.save, exact: true }).click();
+
+  // Only the shortened period is named; the lengthened one deletes nothing.
+  const shrink = page.locator('[data-settings-shrink]');
+  await expect(shrink).toHaveText(`${ko.fleetSettings.orderRetention.label}90일 → 30일`);
+  await page.getByRole('button', { name: ko.fleetSettings.cancel }).last().click();
+  await expect(shrink).toHaveCount(0);
+  expect(puts).toEqual([]);
+  await expect(orders).toHaveValue('30');
+
+  await page.getByRole('button', { name: ko.fleetSettings.save, exact: true }).click();
+  await page.getByRole('button', { name: ko.fleetSettings.shrink.save }).click();
+  await expect(page.locator('[data-settings-applied]')).toBeVisible();
+  expect(puts).toEqual([{ ops_history_retention_days: 30, rewind_retention_hours: 48, order_retention_days: 30 }]);
 });
 
 test('monitor view - fleet settings without recording still set the offline threshold', async ({ page }) => {

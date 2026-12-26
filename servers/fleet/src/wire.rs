@@ -1686,6 +1686,19 @@ pub struct RetentionSettings {
     pub ops_history_retention_days: u64,
     /// Hours the mcap rewind recording is kept (how far back a scrub can go).
     pub rewind_retention_hours: u64,
+    /// Days the order ledger keeps a finished order. A shorter period deletes the
+    /// orders past it at the next hourly sweep, and they are answered as unknown
+    /// at once; an unfinished order is never deleted, nor one whose final status
+    /// the upstream was never sent. Outside the accepted range only when the host
+    /// set it so (`FLEET_LEDGER_RETENTION_DAYS`).
+    pub order_retention_days: u32,
+    /// Shortest accepted order retention, in days.
+    pub min_order_retention_days: u32,
+    /// Longest accepted order retention, in days.
+    pub max_order_retention_days: u32,
+    /// The order retention of a fleet whose host and administrator set none, in
+    /// days.
+    pub default_order_retention_days: u32,
     /// Always `calendar-day`: the daily boundary is fixed to a calendar day and
     /// is not adjustable; shown so the operator knows when "today" resets.
     pub boundary_kind: String,
@@ -1696,20 +1709,26 @@ pub struct RetentionSettings {
 }
 
 /// `PUT /config/retention` request body — the two adjustable retention windows
-/// (ADR-056). Both must be at least 1 of their unit; the boundary is fixed
-/// and therefore not part of the request.
+/// (ADR-056), at least 1 of their unit each, and the order retention. The
+/// boundary is fixed and therefore not part of the request.
 #[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
 pub struct RetentionUpdate {
     /// New ops-history retention in days (≥ 1).
     pub ops_history_retention_days: u64,
     /// New rewind-recording retention in hours (≥ 1).
     pub rewind_retention_hours: u64,
+    /// New order retention in days, within the range the `GET` reports. A value
+    /// given here also replaces the one the host set, at later starts too. Left
+    /// out, the period stays as it is.
+    #[serde(default)]
+    pub order_retention_days: Option<u32>,
 }
 
 /// `GET /config/comms` response (also what a successful `PUT` echoes): how long
-/// a robot may stay silent before it reads as offline, and how long one may stay
-/// silent holding work before its alarm turns Danger, and how long a restarted
-/// fleet waits for a robot it has not heard, with the accepted ranges.
+/// a robot may stay silent before it reads as offline, how long one may stay
+/// silent holding work before its alarm turns Danger, how long a restarted fleet
+/// waits for a robot it has not heard, and how long a robot is heard before a
+/// place nothing speaks for is believed, with the accepted ranges.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct CommsSettings {
     /// Seconds without a report before a robot reads as offline.
@@ -1745,6 +1764,19 @@ pub struct CommsSettings {
     /// The claim window of a fleet whose host and administrator set none, in
     /// seconds.
     pub default_restart_claim_secs: u64,
+    /// The new-place wait in seconds: how long a robot is heard before the fleet
+    /// believes where it says it is, when that is not where the fleet last knew
+    /// it to be (a robot new to the fleet, or one moved while it was off). It
+    /// takes no work meanwhile. Outside the accepted range only when the host
+    /// set it so (`FLEET_NEW_PLACE_WAIT_S`).
+    pub new_place_wait_secs: u64,
+    /// Shortest accepted new-place wait, in seconds.
+    pub min_new_place_wait_secs: u64,
+    /// Longest accepted new-place wait, in seconds.
+    pub max_new_place_wait_secs: u64,
+    /// The new-place wait of a fleet whose host and administrator set none, in
+    /// seconds.
+    pub default_new_place_wait_secs: u64,
 }
 
 /// `PUT /config/comms` request body.
@@ -1761,6 +1793,106 @@ pub struct CommsUpdate {
     /// the host set, at later starts too. Left out, the window stays as it is.
     #[serde(default)]
     pub restart_claim_secs: Option<u64>,
+    /// New new-place wait in seconds, within the range the `GET` reports; robots
+    /// waiting now go by it. A value given here also replaces the one the host
+    /// set, at later starts too. Left out, the wait stays as it is.
+    #[serde(default)]
+    pub new_place_wait_secs: Option<u64>,
+}
+
+/// `GET /config/intake` response (also what a successful `PUT` echoes): how many
+/// live orders the fleet holds before it refuses new ones, with the accepted
+/// range.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct IntakeSettings {
+    /// Live orders before a new one is refused (`QUEUE_OVERFLOW`); `null` = the
+    /// guard follows the robots. Outside the accepted range only when the host
+    /// set it so (`FLEET_MAX_LIVE_ORDERS`).
+    #[schema(required = true)]
+    pub max_live_orders: Option<u64>,
+    /// The guard in force: the number set, or what following the robots gives
+    /// now.
+    pub applied_max_live_orders: u64,
+    /// What following the robots gives now: twice the robots registered, at
+    /// least 200. The guard of a fleet whose host and administrator set none.
+    pub default_max_live_orders: u64,
+    /// Fewest accepted.
+    pub min_max_live_orders: u64,
+    /// Most accepted.
+    pub max_max_live_orders: u64,
+}
+
+/// `PUT /config/intake` request body.
+#[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
+pub struct IntakeSettingsUpdate {
+    /// New guard within the range the `GET` reports, or `null` to follow the
+    /// robots; either also replaces the number the host set, at later starts too.
+    /// Orders the fleet holds stay, however low the guard: only new ones are
+    /// refused until fewer are left. Must be given.
+    #[serde(deserialize_with = "given")]
+    #[schema(required = true)]
+    pub max_live_orders: Option<u64>,
+}
+
+/// Reads a nullable field that may not be left out: `null` is a choice there,
+/// and serde would otherwise take a body without the field as one.
+fn given<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    serde::Deserialize::deserialize(deserializer)
+}
+
+/// `GET /config/network` response (also what a successful `PUT` echoes): how far
+/// a robot may stand from the route network, and how far an idle one may be
+/// moved before a world swap, with the accepted ranges. A value is outside its
+/// range only when the host set it so.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct NetworkSettings {
+    /// How far a robot may stand from the route network, as times its model's
+    /// longer side. Farther, it raises `off_graph` and is given no work.
+    pub off_graph_size_factor: f64,
+    /// Smallest accepted factor.
+    pub min_off_graph_size_factor: f64,
+    /// Largest accepted factor.
+    pub max_off_graph_size_factor: f64,
+    /// The factor of a fleet whose host and administrator set none.
+    pub default_off_graph_size_factor: f64,
+    /// The same distance for a robot whose model has no size, m.
+    pub off_graph_tolerance_m: f64,
+    /// Smallest accepted distance, m.
+    pub min_off_graph_tolerance_m: f64,
+    /// Largest accepted distance, m.
+    pub max_off_graph_tolerance_m: f64,
+    /// The distance of a fleet whose host and administrator set none, m.
+    pub default_off_graph_tolerance_m: f64,
+    /// How far along the current routes an idle robot may be moved onto a
+    /// reserved world's network before the swap, m. A robot farther away stays
+    /// where it is and does not hold the swap.
+    pub world_swap_park_limit_m: f64,
+    /// Shortest accepted park limit, m.
+    pub min_world_swap_park_limit_m: f64,
+    /// Longest accepted park limit, m.
+    pub max_world_swap_park_limit_m: f64,
+    /// The park limit of a fleet whose host and administrator set none, m.
+    pub default_world_swap_park_limit_m: f64,
+}
+
+/// `PUT /config/network` request body: each value within the range the `GET`
+/// reports. A value given here also replaces the one the host set, at later
+/// starts too; one left out stays as it is.
+#[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
+pub struct NetworkSettingsUpdate {
+    /// New factor on the model's longer side.
+    #[serde(default)]
+    pub off_graph_size_factor: Option<f64>,
+    /// New distance for a robot whose model has no size, m.
+    #[serde(default)]
+    pub off_graph_tolerance_m: Option<f64>,
+    /// New park limit, m of route.
+    #[serde(default)]
+    pub world_swap_park_limit_m: Option<f64>,
 }
 
 /// `GET /config/sw-update` response (also what a successful `PUT` echoes): how

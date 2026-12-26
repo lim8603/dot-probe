@@ -459,7 +459,9 @@
       "solution_forceStop": "소프트웨어 강제 종료",
       "fleet_override": "관제 객체 끄기 · 켜기",
       "fleet_changePriority": "주문 우선순위 바꾸기",
-      "fleet_configRetention": "관제 보존 설정",
+      "fleet_configRetention": "관제 기록 보관 설정",
+      "fleet_configIntake": "관제 주문 접수 한도 설정",
+      "fleet_configNetwork": "관제 길 이탈 · 교체 전 이동 거리 설정",
       "fleet_configComms": "관제 통신 끊김 판정 설정",
       "fleet_configSwUpdate": "관제 소프트웨어 업데이트 결과 시한 설정",
       "fleet_configDriveStall": "관제 주행 정지 감시 시간 설정",
@@ -992,7 +994,8 @@
       "ratio": "충전기 비율은 0 – 100 사이의 숫자여야 합니다",
       "ntpEmpty": "외부 NTP 를 쓰려면 주소를 하나 이상 넣으세요",
       "tolerance": "허용 오차는 1 – 3,600,000 ms 사이 정수여야 합니다",
-      "toleranceOrder": "경고 문턱이 오류 문턱보다 작아야 합니다"
+      "toleranceOrder": "경고 문턱이 오류 문턱보다 작아야 합니다",
+      "login": "로그인 설정이 허용 범위를 벗어났습니다"
     },
     "batchPrefix": {
       "title": "일괄 추가 접두어 기본값",
@@ -1006,6 +1009,33 @@
       "unit": "%",
       "invalid": "0 ~ 100 사이의 숫자여야 합니다"
     },
+    "login": {
+      "lock": "로그인 잠금",
+      "session": "로그인 유지",
+      "maxFailedLogins": {
+        "label": "잠그는 실패 횟수",
+        "hint": "이만큼 이어서 틀리면 계정을 잠급니다"
+      },
+      "lockDuration": {
+        "label": "잠금 시간",
+        "hint": "잠긴 계정은 이 시간이 지나면 풀립니다. 이미 잠긴 계정은 그대로입니다"
+      },
+      "accessTtl": {
+        "label": "로그인 확인 간격",
+        "hint": "이 간격으로 로그인을 다시 확인합니다. 바꾼 권한과 잠근 계정은 늦어도 이 시간 안에 적용됩니다"
+      },
+      "refreshTtl": {
+        "label": "로그인 유지 시간",
+        "hint": "콘솔을 이 시간 넘게 쓰지 않으면 다시 로그인해야 합니다. 이미 로그인한 사람은 다음 확인 때부터 적용됩니다"
+      },
+      "unit": {
+        "times": "번",
+        "minutes": "분",
+        "hours": "시간"
+      },
+      "range": "기본값 {{default}}{{unit}} · {{min}}부터 {{max}}까지",
+      "invalid": "{{min}}부터 {{max}}까지의 정수여야 합니다"
+    },
     "preview": "예: {{sample}}",
     "save": "저장",
     "saved": "설정을 저장했습니다.",
@@ -1013,6 +1043,7 @@
     "category": {
       "label": "설정 분류",
       "general": "일반",
+      "login": "로그인",
       "clock": "시간 동기화",
       "badge": {
         "warn": "경고 호스트 {{count}}대",
@@ -1674,6 +1705,10 @@
               "wait_node": "대기 노드만"
             }
           },
+          "release_nodes": {
+            "label": "미리 내주는 길",
+            "hint": "막는 것이 없을 때 로봇이 향하는 노드부터 몇 노드까지 길을 미리 내줄지 정합니다. 서는 데 더 긴 거리가 필요한 로봇에는 그만큼 내줍니다. 늘리면 덜 멈추지만, 다른 로봇이 쓸 수 없는 노드가 많아집니다"
+          },
           "reroute_after_s": {
             "label": "막힌 길 우회",
             "hint": "길을 막고 선 로봇을 비켜 세울 수 없을 때, 이 시간만큼 기다린 뒤 돌아가는 길로 보냅니다. 0 = 바로"
@@ -1760,14 +1795,16 @@
       "default": "기본값 {{value}}",
       "unit": {
         "percent": "%",
-        "seconds": "초"
+        "seconds": "초",
+        "nodes": "노드"
       },
       "invalid": {
         "range": "0 – 100 % 사이여야 합니다",
         "aboveStart": "충전 시작보다 높아야 합니다",
         "belowTarget": "충전 종료보다 낮아야 합니다",
         "raiseSeconds": "1 – 86400 사이의 정수여야 합니다",
-        "wholeSeconds": "0 이상의 정수여야 합니다"
+        "wholeSeconds": "0 이상의 정수여야 합니다",
+        "releaseNodes": "1 – 10 사이의 정수여야 합니다"
       },
       "applied": "관제 적용 값: {{value}}",
       "boot": "이번 기동 때 판정: {{value}} — {{from}}에 따름",
@@ -3379,8 +3416,8 @@
             "body": "관리자(administrator)만 편집한다. 그 아래 역할은 값만 본다."
           },
           "s4": {
-            "title": "관제 보존 값과 다르다",
-            "body": "이력 · 녹화 보존은 관제(fleet)마다 다른 값이라 되감기 바의 「보존 설정」에 있다. 이 페이지는 솔루션 서버 전역 값만 든다."
+            "title": "관제 보관 값과 다르다",
+            "body": "이력 · 녹화 · 주문의 보관 기간은 관제마다 다른 값이라 되감기 바의 「관제 설정」에 있다. 이 페이지는 솔루션 서버 전역 값만 든다."
           },
           "s5": {
             "title": "승격 게이트 비율",

@@ -328,6 +328,64 @@ async fn a_finished_order_is_answered_within_retention_only() {
     assert_eq!(answer.report.order_id, new_id);
 }
 
+/// A period saved from the console stands over the host's shorter one before the
+/// first sweep, so a restart deletes nothing the site chose to keep. A shorter one
+/// is answered by at once and swept by next, and takes no unfinished order.
+#[tokio::test]
+async fn the_sweep_goes_by_the_saved_period_as_it_is_then() {
+    let Some(pool) = ledger().await else {
+        return;
+    };
+    let _one_at_a_time = SWEEP.lock().await;
+    let save = async |value: serde_json::Value| {
+        sqlx::query(
+            "INSERT INTO ledger.fleet_settings (key, value) VALUES ('retention', $1) \
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        )
+        .bind(value)
+        .execute(&pool)
+        .await
+        .unwrap();
+    };
+    save(serde_json::json!({
+        "ops_history_retention_days": 30,
+        "rewind_retention_hours": 24,
+        "order_retention_days": 365,
+    }))
+    .await;
+    let ledger = Ledger::from_pool(pool.clone()).with_retention_days(90);
+    let clone = ledger.clone();
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let ext = external_id(PREFIX);
+    let finished = finished_order(&pool, &ext, 100, true).await;
+    let unfinished = recorded(&ledger, &external_id(PREFIX)).await;
+    sqlx::query(
+        "UPDATE ledger.orders SET received_at = now() - make_interval(days => 400) \
+          WHERE order_id = $1",
+    )
+    .bind(unfinished)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    ledger_restore::load(&ledger, "simulator").await.unwrap();
+    ledger_retention::prune(&clone, &host).await.unwrap();
+    assert!(exists(&pool, finished).await.0, "kept for a year");
+    let known = ledger_restore::status_of(&clone, "simulator", &ext).await;
+    assert!(known.unwrap().is_some());
+
+    ledger.retention().apply(95).unwrap();
+    let known = ledger_restore::status_of(&clone, "simulator", &ext).await;
+    assert!(known.unwrap().is_none(), "answered by the new period");
+    ledger_retention::prune(&clone, &host).await.unwrap();
+    assert!(!exists(&pool, finished).await.0, "swept by it");
+    assert!(exists(&pool, unfinished).await.0);
+    sqlx::query("DELETE FROM ledger.fleet_settings WHERE key = 'retention'")
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
 /// The ledger vouches for its orders only back to where its retention
 /// reaches, so a tally over twice that window is not read as two whole
 /// periods; with a longer retention it reaches back past its oldest order.

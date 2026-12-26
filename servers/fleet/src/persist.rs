@@ -101,10 +101,25 @@ pub struct FleetPersistSnapshot {
     /// What the fleet had decided about its robots that no robot report brings
     /// back. Filled in like [`withdrawals`](Self::withdrawals).
     pub fleet_state: Vec<FleetStateRow>,
-    /// The claim window saved from the console, so the restored work waits by it
-    /// from the start: the other saved settings are read only after a restore.
-    /// Filled in like [`withdrawals`](Self::withdrawals).
+    /// The saved settings the restored work goes by. Filled in like
+    /// [`withdrawals`](Self::withdrawals).
+    pub settings: SettingsAtRestore,
+}
+
+/// The settings saved from the console that a restart applies with the work it
+/// brings back, ahead of the first tick: the others are read only after a
+/// restore, by when work was judged by what the host gave the run. `None` =
+/// never saved.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SettingsAtRestore {
+    /// How long restored work waits for its robot.
     pub restart_claim_secs: Option<u64>,
+    /// How long a robot is heard before a place nothing speaks for is believed.
+    pub new_place_wait_secs: Option<u64>,
+    /// The live-order guard, which orders no tick took in yet still meet.
+    pub intake: Option<crate::intake_config::StoredIntake>,
+    /// How far a robot may stand from the route network.
+    pub network: Option<crate::network_config::StoredNetwork>,
 }
 
 /// One thing the fleet decided about a robot that the robot cannot say back

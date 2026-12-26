@@ -291,6 +291,12 @@ impl PlaceCheck {
         true
     }
 
+    /// How long the robot is heard before it is believed where nothing known speaks
+    /// for its place. A robot that waits now goes by it from its next report.
+    pub fn set_new_place_after(&mut self, after: Duration) {
+        self.new_place_after = after;
+    }
+
     /// The robot is let drive `way` from now on, or no way.
     pub fn is_let_drive(&mut self, way: Vec<Stretch>) {
         self.way = way;

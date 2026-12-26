@@ -1088,7 +1088,9 @@ impl FleetCore {
             .zip(self.world.as_ref())
             .map(|(input, world)| {
                 let shadows = self.shadows();
-                let release = world.first_release(input, from, &spec, waypoints, &holds, shadows);
+                let nodes = self.site.release_nodes;
+                let release =
+                    world.first_release(input, from, &spec, waypoints, &holds, shadows, nodes);
                 let first = usize::from(spec.starts_on_link);
                 let let_on: Vec<Place> = self
                     .way_onto(input, waypoints, first)

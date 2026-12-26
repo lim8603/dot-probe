@@ -286,11 +286,22 @@ pub struct Work {
     pub when_done: WorkDone,
 }
 
-/// `traffic`: how robots in each other's way are settled. See ADR-103.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The most route nodes [`Traffic::release_nodes`] may name.
+pub const MAX_RELEASE_NODES: u32 = 10;
+
+/// `traffic`: how far robots are let drive, and how robots in each other's way are
+/// settled. See ADR-103.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Traffic {
+    /// How many route nodes from the one it drives to next a robot is let drive to
+    /// where nothing holds it, at the least (1 – 10): a robot whose way to stop is
+    /// longer is let drive that far. More of them keep more nodes from the other
+    /// robots, and of a way already let on only the drive shadow and the robot itself
+    /// keep it off one that comes to stand there.
+    #[cfg_attr(feature = "openapi", schema(minimum = 1, maximum = 10, default = 3))]
+    pub release_nodes: u32,
     /// How long (whole seconds) a robot waits for one that stands in its way
     /// with no way on and cannot be moved aside before it is sent round that
     /// robot: 0 = at once.
@@ -301,6 +312,18 @@ pub struct Traffic {
     pub give_way_to: GiveWayTo,
     /// See [`SpeedCapMode`].
     pub speed_cap: SpeedCapMode,
+}
+
+impl Default for Traffic {
+    fn default() -> Self {
+        Self {
+            release_nodes: 3,
+            reroute_after_s: 0,
+            laden: LadenYield::default(),
+            give_way_to: GiveWayTo::default(),
+            speed_cap: SpeedCapMode::default(),
+        }
+    }
 }
 
 /// `orders`: how orders waiting for a robot are ranked.
@@ -400,7 +423,13 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("work", &["when_done"]),
     (
         "traffic",
-        &["reroute_after_s", "laden", "give_way_to", "speed_cap"],
+        &[
+            "release_nodes",
+            "reroute_after_s",
+            "laden",
+            "give_way_to",
+            "speed_cap",
+        ],
     ),
     ("orders", &["waiting", "raise_after_s"]),
     ("stop", &["unstarted"]),
@@ -512,6 +541,15 @@ impl PolicyDocument {
                 ),
             });
         }
+        if !(1..=MAX_RELEASE_NODES).contains(&self.traffic.release_nodes) {
+            return Err(PolicyError::OutOfRange {
+                key: "traffic.release_nodes".to_owned(),
+                why: format!(
+                    "must be between 1 and {MAX_RELEASE_NODES}, got {}",
+                    self.traffic.release_nodes
+                ),
+            });
+        }
         if !(1..=MAX_RAISE_AFTER_S).contains(&self.orders.raise_after_s) {
             return Err(PolicyError::OutOfRange {
                 key: "orders.raise_after_s".to_owned(),
@@ -566,7 +604,7 @@ mod tests {
         "charge": {"when_done": "stay", "low_soc": 0.2, "target_soc": 0.95, "release_for_work_soc": 0.7,
                    "release_for_urgent": "high", "release_for_urgent_soc": 0.4},
         "work": {"when_done": "stay"},
-        "traffic": {"reroute_after_s": 10, "laden": "holds", "give_way_to": "wait_node", "speed_cap": "on"},
+        "traffic": {"release_nodes": 5, "reroute_after_s": 10, "laden": "holds", "give_way_to": "wait_node", "speed_cap": "on"},
         "orders": {"waiting": "raise", "raise_after_s": 600},
         "stop": {"unstarted": "hold"},
         "restart": {"quarantine": "off"}
@@ -582,6 +620,7 @@ mod tests {
         assert_eq!(defaults.stop.unstarted, UnstartedOnStop::Cancel);
         assert_eq!(defaults.restart.quarantine, Quarantine::On);
         assert_eq!(defaults.traffic.speed_cap, SpeedCapMode::Off);
+        assert_eq!(defaults.traffic.release_nodes, 3);
         assert_eq!(PolicyDocument::parse_strict("").unwrap(), defaults);
         assert_eq!(PolicyDocument::parse_strict(" {} ").unwrap(), defaults);
         assert_eq!(
@@ -619,6 +658,7 @@ mod tests {
                     when_done: WorkDone::Stay,
                 },
                 traffic: Traffic {
+                    release_nodes: 5,
                     reroute_after_s: 10,
                     laden: LadenYield::Holds,
                     give_way_to: GiveWayTo::WaitNode,
@@ -676,6 +716,8 @@ mod tests {
             r#"{"charge": {"release_for_work_soc": 2}}"#,
             r#"{"charge": {"low_soc": 0.9, "target_soc": 0.8}}"#,
             r#"{"work": {"when_done": "home"}}"#,
+            r#"{"traffic": {"release_nodes": 0}}"#,
+            r#"{"traffic": {"release_nodes": 11}}"#,
             r#"{"traffic": {"reroute_after_s": -1}}"#,
             r#"{"traffic": {"reroute_after_s": 2.5}}"#,
             r#"{"traffic": {"laden": "never"}}"#,

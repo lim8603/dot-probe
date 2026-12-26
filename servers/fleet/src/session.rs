@@ -224,6 +224,11 @@ impl RobotSession {
         }
     }
 
+    /// See [`PlaceCheck::set_new_place_after`].
+    pub fn set_new_place_after(&mut self, after: Duration) {
+        self.place_check.set_new_place_after(after);
+    }
+
     /// The robot is let drive `way` from now on (see [`PlaceCheck::is_let_drive`]).
     pub fn is_let_drive(&mut self, way: Vec<Stretch>) {
         self.place_check.is_let_drive(way);

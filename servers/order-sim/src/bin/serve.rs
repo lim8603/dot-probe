@@ -94,7 +94,8 @@ struct Runtime {
     schedules: ScheduleSet,
     journal: Journal,
     rate: f64,
-    cancel_rate: f64,
+    /// Which of the publications are withdrawn again, and when.
+    injector: CancelInjector,
     /// Sim ms, accumulated rather than read off a start instant — that is what makes
     /// stopping possible. Against a fixed origin a stopped run keeps aging, and resuming
     /// would fire every rule that came due while it was held: an operator who paused
@@ -119,7 +120,7 @@ impl SnapshotSource for Runtime {
         SimSnapshot {
             running: self.running,
             rate: self.rate,
-            cancel_rate: self.cancel_rate,
+            cancel_rate: self.injector.rate(),
             elapsed_ms: self.elapsed_ms,
             wall_time_ms: wall_time_ms(),
             schedules: self.schedules.views(self.elapsed_ms),
@@ -158,6 +159,7 @@ impl Runtime {
             Control::Reset => {
                 self.elapsed_ms = 0;
                 self.schedules.reset(self.seed);
+                self.injector.reset(self.seed);
                 self.journal = Journal::new(JOURNAL_CAP);
             }
         }
@@ -168,7 +170,8 @@ impl Runtime {
     ///
     /// The new set is rebased to the clock as it stands, so nothing bursts and nothing
     /// already published is touched: the journal, its pending set and the elapsed clock
-    /// all carry on. `None` = the solution deactivated its scenario — the rules clear and
+    /// all carry on, and so does every rule the edit left alone. A new seed counts from
+    /// the next draw on, for the cancels too. `None` = the solution deactivated its scenario — the rules clear and
     /// the simulator idles, explicitly.
     fn apply_sync(
         &mut self,
@@ -178,10 +181,16 @@ impl Runtime {
     ) -> usize {
         let count = if let Some((mut set, rate, cancel_rate, seed)) = snapshot {
             set.rebase(self.elapsed_ms);
+            if self.config_source == ConfigSource::Sync {
+                set.carry_on(&self.schedules, self.elapsed_ms);
+            }
             let count = set.schedules().len();
             self.schedules = set;
             self.rate = rate;
-            self.cancel_rate = cancel_rate;
+            self.injector.set_rate(cancel_rate);
+            if self.seed != seed {
+                self.injector.reseed(seed);
+            }
             self.seed = seed;
             count
         } else {
@@ -597,8 +606,6 @@ async fn submit_one(
     external_id: &str,
     name: &str,
     due: &DueOrder,
-    elapsed_ms: u64,
-    injector: &mut CancelInjector,
 ) -> Outcome {
     match client.submit_order(submit_request(external_id, due)).await {
         Ok(response) => {
@@ -608,7 +615,6 @@ async fn submit_one(
                     "publish {external_id}: {name} — {} → {}",
                     due.origin, due.destination
                 );
-                injector.consider(external_id, elapsed_ms);
                 Outcome::Accepted {
                     order_id: body.order_id,
                     state: OrderProgress::Received,
@@ -948,12 +954,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 
     let seed = seed()?;
-    let mut injector = CancelInjector::new(cancel_rate, CANCEL_SPAN_MS, seed);
     let runtime = Arc::new(Mutex::new(Runtime {
         schedules,
         journal: Journal::new(JOURNAL_CAP),
         rate,
-        cancel_rate,
+        injector: CancelInjector::new(cancel_rate, CANCEL_SPAN_MS, seed),
         elapsed_ms: 0,
         // Booting is not starting (ADR-070). The process being up and the simulation
         // running are different facts, and starting is the solution's job — `apply_sync`
@@ -1014,14 +1019,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 continue;
             }
             // The multiplier lives on the runtime, not in a startup variable — a synced
-            // scenario's rate takes effect on the very next tick (ADR-043). Same for the
-            // injection dial below.
+            // scenario's rate takes effect on the very next tick (ADR-043).
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let delta_ms = (wall * rt.rate * 1_000.0) as u64;
             rt.elapsed_ms = rt.elapsed_ms.saturating_add(delta_ms);
-            if (injector.rate() - rt.cancel_rate).abs() > f64::EPSILON {
-                injector.set_rate(rt.cancel_rate);
-            }
             let elapsed_ms = rt.elapsed_ms;
             let due = rt
                 .schedules
@@ -1035,17 +1036,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         for (name, due) in due {
             published += 1;
             let external_id = probe_order_sim_server::external_id(&run, published);
-            let outcome = submit_one(
-                &mut client,
-                &url,
-                &external_id,
-                &name,
-                &due,
-                elapsed_ms,
-                &mut injector,
-            )
-            .await;
-            lock(&runtime).journal.record(Publication {
+            let outcome = submit_one(&mut client, &url, &external_id, &name, &due).await;
+            let mut rt = lock(&runtime);
+            if matches!(outcome, Outcome::Accepted { .. }) {
+                rt.injector.consider(&external_id, elapsed_ms);
+            }
+            rt.journal.record(Publication {
                 external_id,
                 schedule: name,
                 origin: due.origin,
@@ -1062,7 +1058,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
         // Withdrawals are checked on every tick: a cancel that waited would reach the fleet
         // late, and the whole point of the injection is to hit a specific moment.
-        for external_id in injector.due(elapsed_ms) {
+        let withdrawn = lock(&runtime).injector.due(elapsed_ms);
+        for external_id in withdrawn {
             match withdrawer.withdraw(&external_id).await {
                 Ok(true) => println!("cancel {external_id}"),
                 // A withdrawal the fleet declined must not be reported as one it took.
@@ -1425,7 +1422,7 @@ mod tests {
             schedules: ScheduleSet::empty(1),
             journal: Journal::new(JOURNAL_CAP),
             rate: 1.0,
-            cancel_rate: 0.0,
+            injector: CancelInjector::new(0.0, CANCEL_SPAN_MS, 1),
             elapsed_ms: 0,
             running: false,
             seed: 1,
@@ -1502,6 +1499,83 @@ mod tests {
             rt.schedules.schedules().is_empty(),
             "the rules are gone, not paused"
         );
+    }
+
+    /// Saving one reservation of a running scenario pushes all of them again. The rules
+    /// it did not change go on: a limit is not counted from zero again, and the next
+    /// order comes when it was going to.
+    #[test]
+    fn an_edit_to_one_reservation_leaves_the_others_where_they_were() {
+        let mut snapshot = hourly_snapshot();
+        for (name, limit) in [("third", Some(1)), ("paused", None)] {
+            snapshot
+                .reservations
+                .push(probe_proto::ordersim::ReservationRule {
+                    name: name.to_owned(),
+                    limit,
+                    paused: name == "paused",
+                    ..snapshot.reservations[0].clone()
+                });
+        }
+        let sync = |rt: &mut Runtime, snapshot: &SimulationSnapshot, hash: &str| {
+            let prepared = scenario(snapshot, FirstFiring::OnePeriodOut).expect("valid");
+            rt.apply_sync(Some(prepared), "sol-1".to_owned(), hash.to_owned());
+        };
+        let mut rt = waiting();
+        sync(&mut rt, &snapshot, "hash-1");
+        rt.elapsed_ms = 3_600_000;
+        assert_eq!(rt.schedules.due(rt.elapsed_ms).len(), 3);
+        rt.elapsed_ms += 600_000;
+
+        snapshot.reservations[1].period_secs = 60;
+        snapshot.reservations[3].paused = false;
+        sync(&mut rt, &snapshot, "hash-2");
+        let now: Vec<_> = rt
+            .schedules
+            .views(rt.elapsed_ms)
+            .into_iter()
+            .map(|v| (v.name, v.published, v.next_due_in_ms))
+            .collect();
+        assert_eq!(
+            now,
+            [
+                ("first".to_owned(), 1, Some(3_000_000)),
+                ("second".to_owned(), 1, Some(60_000)),
+                ("third".to_owned(), 1, None),
+                ("paused".to_owned(), 0, Some(3_600_000)),
+            ]
+        );
+
+        rt.apply_sync(None, "sol-1".to_owned(), "hash-none".to_owned());
+        sync(&mut rt, &snapshot, "hash-2");
+        assert_eq!(
+            rt.schedules.published(),
+            [0; 4],
+            "a scenario started again counts from zero"
+        );
+    }
+
+    /// Which orders are withdrawn follows the scenario's seed, so two runs of one
+    /// scenario withdraw the same ones.
+    #[test]
+    fn the_scenarios_seed_and_a_reset_reach_the_cancel_draw() {
+        fn drawn(injector: &mut CancelInjector) -> Vec<String> {
+            for i in 0..40 {
+                injector.consider(&format!("o-{i}"), 0);
+            }
+            injector.due(u64::MAX)
+        }
+        let expected = drawn(&mut CancelInjector::new(0.5, CANCEL_SPAN_MS, 42));
+        let mut rt = waiting();
+        let mut snapshot = hourly_snapshot();
+        snapshot.cancel_rate = 0.5;
+        let prepared = scenario(&snapshot, FirstFiring::OnePeriodOut).expect("valid");
+        rt.apply_sync(Some(prepared), "sol-1".to_owned(), "hash-1".to_owned());
+        assert_eq!(drawn(&mut rt.injector), expected);
+
+        rt.injector.consider("of the run before", 3_600_000);
+        rt.control(Control::Reset);
+        assert_eq!(drawn(&mut rt.injector), expected, "a reset run draws alike");
     }
 
     /// The development path (`dev-schedule` file) must be resumable too — whoever

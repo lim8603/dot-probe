@@ -17,7 +17,7 @@ pub use probe_fleet_interface::policy::{
 
 /// The site's options the fleet core acts on at every tick, read out of the
 /// document's sections into one place.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SitePolicy {
     /// The lowest evidence accepted that a held payload is still aboard (ADR-035).
     pub min_grade: EvidenceGrade,
@@ -31,6 +31,9 @@ pub struct SitePolicy {
     pub charge_done: ChargeDone,
     /// See [`WorkDone`]. `when_done` of the document's `work` object.
     pub work_done: WorkDone,
+    /// How many route nodes ahead a robot is let drive at the least. `release_nodes`
+    /// of the document's `traffic` object. See ADR-103.
+    pub release_nodes: usize,
     /// How long (ms) a robot waits for one that stands in its way with no way
     /// on and cannot be moved aside before it is sent round that robot: 0 =
     /// at once, the robot standing having nothing to move it. A site whose
@@ -50,6 +53,13 @@ pub struct SitePolicy {
     pub raise_after_ms: Option<u64>,
 }
 
+/// What a document that sets nothing says, so each default has one place.
+impl Default for SitePolicy {
+    fn default() -> Self {
+        Self::from(&PolicyDocument::default())
+    }
+}
+
 impl From<&PolicyDocument> for SitePolicy {
     fn from(doc: &PolicyDocument) -> Self {
         Self {
@@ -59,6 +69,7 @@ impl From<&PolicyDocument> for SitePolicy {
             order_targets: doc.order_targets,
             charge_done: doc.charge.when_done,
             work_done: doc.work.when_done,
+            release_nodes: usize::try_from(doc.traffic.release_nodes).unwrap_or(usize::MAX),
             reroute_after_ms: doc.traffic.reroute_after_s.saturating_mul(1_000),
             laden_yield: doc.traffic.laden,
             give_way_to: doc.traffic.give_way_to,
@@ -138,12 +149,14 @@ mod tests {
             order_targets: TargetNaming::Auto,
             charge_done: ChargeDone::WaitNode,
             work_done: WorkDone::WaitNode,
+            release_nodes: 3,
             reroute_after_ms: 0,
             laden_yield: LadenYield::GivesWay,
             give_way_to: GiveWayTo::FreeNode,
             speed_cap: SpeedCapMode::Off,
             raise_after_ms: None,
         };
+        assert_eq!(SitePolicy::default(), defaults);
         assert_eq!(SitePolicy::parse("").unwrap(), defaults);
         assert_eq!(SitePolicy::parse("{}").unwrap(), defaults);
         assert_eq!(
@@ -164,6 +177,7 @@ mod tests {
                 "charge": {"when_done": "stay", "low_soc": 0.2, "lowsoc": 0.1},
                 "work": {"when_done": "stay"},
                 "traffic": {
+                    "release_nodes": 5,
                     "reroute_after_s": 10,
                     "laden": "holds",
                     "give_way_to": "wait_node",
@@ -188,6 +202,7 @@ mod tests {
                 order_targets: TargetNaming::Id,
                 charge_done: ChargeDone::Stay,
                 work_done: WorkDone::Stay,
+                release_nodes: 5,
                 reroute_after_ms: 10_000,
                 laden_yield: LadenYield::Holds,
                 give_way_to: GiveWayTo::WaitNode,
