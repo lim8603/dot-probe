@@ -947,6 +947,7 @@ impl Play {
             layout_generation: 1,
             robot_settings: None,
             robot_settings_generation: 0,
+            robot_settings_hash: String::new(),
         };
         let out = self.link.init(&init, self.at());
         self.take(out);

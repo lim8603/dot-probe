@@ -267,6 +267,22 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('says why a setting of the robot model is not used, for every reason and in every language', () => {
+    const reasons = [
+      ...['not_fitted', 'out_of_range', 'conflicts', 'stop_lowered', 'safety_bound', 'unknown_alarm'],
+      ...['unsupported', 'several'],
+    ];
+    for (const lng of ['ko', 'en', 'zh']) {
+      const said = reasons.map((reason) => {
+        const text = alarmSentence(tOf(lng), 'robot_settings_refused', { path: 'fork.wait_ms', reason }, 'x')!;
+        expect(text, `${lng} ${reason}`).toContain('fork.wait_ms');
+        expect(text, `${lng} ${reason}`).not.toContain('settingReason');
+        return text;
+      });
+      expect(new Set(said).size, lng).toBe(reasons.length);
+    }
+  });
+
   it('words a robot kept from charging by why it waits, and reads an unknown reason as waiting alone', () => {
     const params = { battery: '14', waiting_s: '95' };
     for (const lng of ['ko', 'en', 'zh']) {
