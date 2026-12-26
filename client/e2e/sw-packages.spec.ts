@@ -1,4 +1,4 @@
-import type { Page, Route } from '@playwright/test';
+import type { APIRequestContext, Page, Route } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { apiToken, DEVELOPER_PASS, DEVELOPER_USER, loginAs, rowByName } from './helpers';
 import { createRelease, createSeries, developerToken, dropSeries, serverUsesFixtureKey, signHex } from './software';
@@ -272,6 +272,191 @@ test('software instance: installing a fleet of a pair says it starts again, and 
   } finally {
     for (const id of made) await request.delete(`/api/v1/test-support/sw-instances/${id}`, auth);
     await dropSeries(request, seriesId);
+  }
+});
+
+/** Two installs of one package on two hosts, standing for the fleets of a pair; no agent runs on either. */
+async function twoFleets(request: APIRequestContext, name: string, state: string) {
+  const token = await developerToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token!}` } };
+  const hosts = [`e2e-${name}-a`, `e2e-${name}-b`];
+  const seriesId = await createSeries(request, `e2e-${name}-pkg`);
+  const installs: string[] = [];
+  const drop = async () => {
+    for (const id of installs) await request.delete(`/api/v1/test-support/sw-instances/${id}`, auth);
+    await dropSeries(request, seriesId);
+  };
+  try {
+    const releaseId = await createRelease(request, seriesId, '1.0.0');
+    const release = (await (await request.get(`/api/v1/sw-releases/${releaseId}`, auth)).json()) as {
+      artifacts: { id: string }[];
+    };
+    for (const host_name of hosts) {
+      const created = await request.post('/api/v1/sw-instances', {
+        ...auth,
+        data: { artifact_id: release.artifacts[0].id, host_name, organization_id: null, state },
+      });
+      expect(created.status(), await created.text()).toBe(201);
+      installs.push(((await created.json()) as { id: string }).id);
+    }
+  } catch (error) {
+    await drop();
+    throw error;
+  }
+  return { hosts, installs, seriesId, drop };
+}
+
+/** What the server answers for a fleet that may not start beside `other`. */
+const besideRefusal = (running: boolean, host: string, other: string, install: string, more: Record<string, string>) => ({
+  status: 409,
+  json: {
+    error: 'the other fleet',
+    reason_code: running ? 'fleet_pair.other_running' : 'fleet_pair.other_unknown',
+    reason_params: { host, other, other_install: install, former: 'false', confirmable: 'false', ...more },
+  },
+});
+
+/** Opens the installs tab with the one install of `host` picked. */
+async function openInstall(page: Page, host: string): Promise<void> {
+  await page.goto('/master/sw-packages');
+  await page.getByRole('tab', { name: '설치본', exact: true }).click();
+  await page.getByPlaceholder('호스트 · 개체 이름 · 주소로 찾기').fill(host);
+  await page.getByRole('row').filter({ hasText: host }).click();
+}
+
+test('software instance: a fleet starts beside one nobody can speak for only on the word of a person who saw it stopped', async ({
+  page,
+  request,
+}) => {
+  test.skip(!(await serverUsesFixtureKey(request)), 'server not started with the e2e fixture OTA_PUBLIC_KEY; see the file header');
+  const { hosts, installs, drop } = await twoFleets(request, 'word-start', 'Stopped');
+  const [host, other] = hosts;
+  const [main, backup] = installs;
+  try {
+    const asked: unknown[] = [];
+    let answer: object = besideRefusal(false, host, other, backup, {});
+    await page.route(`**/api/v1/sw-instances/${main}/control`, (route) => {
+      asked.push(route.request().postDataJSON());
+      return route.fulfill(answer);
+    });
+    await openInstall(page, host);
+    const start = page.getByRole('button', { name: '기동', exact: true });
+    const stopOther = page.locator('[data-stop-other-fleet]');
+    const seen = page.locator('[data-other-fleet-seen]');
+    const notice = page.getByRole('alert').filter({ hasText: other });
+
+    // Nobody answers for it and no word is taken: neither a stop nor a word is offered.
+    await start.click();
+    await expect(notice).toContainText(`${other}의 에이전트가 답하게 한 뒤 다시 하세요`);
+    await expect(notice).not.toContainText('먼저 정지하세요');
+    await expect(stopOther).toHaveCount(0);
+    await expect(seen).toHaveCount(0);
+
+    // A word is taken: it is asked for with what comes of a wrong one, and sent only once given.
+    answer = besideRefusal(false, host, other, backup, { confirmable: 'true' });
+    await start.click();
+    await expect(seen).toBeVisible();
+    await expect(stopOther).toHaveCount(0);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/word-notice.png` });
+    await seen.click();
+    const question = page.getByRole('dialog');
+    await expect(question).toContainText(`${other}의 관제가 아직 돌고 있으면 두 관제가 함께 로봇을 몹니다`);
+    await expect(question).toContainText('자동 시작');
+    const go = question.getByRole('button', { name: '기동', exact: true });
+    await expect(go).toBeDisabled();
+    await question.getByRole('button', { name: '취소' }).click();
+    expect(asked).toEqual([{ verb: 'Start' }, { verb: 'Start' }]);
+    await seen.click();
+    await question.getByRole('checkbox').check();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/word-start.png` });
+
+    // The agent came back and says it runs: the word does not count, and its stop is offered.
+    answer = besideRefusal(true, host, other, backup, {});
+    await go.click();
+    await expect(question).toHaveCount(0);
+    await expect(stopOther).toBeVisible();
+    await expect(seen).toHaveCount(0);
+    expect(asked.at(-1)).toEqual({ verb: 'Start', confirmed_stopped: [backup] });
+
+    // A press of its own begins without the word given before.
+    answer = { json: { id: main } };
+    await start.click();
+    await expect(page.getByText('기동 요청이 받아들여졌습니다.')).toBeVisible();
+    expect(asked.at(-1)).toEqual({ verb: 'Start' });
+  } finally {
+    await drop();
+  }
+});
+
+test('software instance: installing a fleet that left its pair takes a word for each one that is silent', async ({ page, request }) => {
+  test.skip(!(await serverUsesFixtureKey(request)), 'server not started with the e2e fixture OTA_PUBLIC_KEY; see the file header');
+  const { hosts, installs, seriesId, drop } = await twoFleets(request, 'word-install', 'Stopped');
+  const [host, other] = hosts;
+  const [main, backup] = installs;
+  const third = '00000000-0000-4000-8000-0000000000e3';
+  const former = { former: 'true', confirmable: 'true' };
+  try {
+    const asked: unknown[] = [];
+    const answers: object[] = [
+      besideRefusal(false, host, other, backup, former),
+      besideRefusal(false, host, 'e2e-word-third', third, former),
+      { json: { id: main } },
+    ];
+    await page.route(`**/api/v1/sw-instances/${main}/install`, (route) => {
+      asked.push(route.request().postDataJSON());
+      return route.fulfill(answers.shift()!);
+    });
+    await openInstall(page, host);
+    await page.getByRole('button', { name: '업데이트', exact: true }).click();
+    await page.getByRole('combobox', { name: '버전' }).click();
+    await page.getByRole('option', { name: '1.0.0' }).click();
+    await page.getByRole('button', { name: '설치', exact: true }).click();
+
+    const seen = page.locator('[data-other-fleet-seen]');
+    const question = page.getByRole('dialog');
+    const word = async (name: string) => {
+      await expect(page.getByRole('alert').filter({ has: seen })).toContainText(`${name}의 관제와는 짝이 풀렸지만`);
+      await seen.click();
+      await expect(question).toContainText(`${name}의 관제가 아직 돌고 있으면`);
+      await question.getByRole('checkbox').check();
+      await question.getByRole('button', { name: '설치', exact: true }).click();
+      await expect(question).toHaveCount(0);
+    };
+    await word(other);
+    await word('e2e-word-third');
+    await expect(page.getByText('설치가 끝났습니다.')).toBeVisible();
+    const body = { package_id: seriesId, version: '1.0.0' };
+    expect(asked).toEqual([
+      body,
+      { ...body, confirmed_stopped: [backup] },
+      { ...body, confirmed_stopped: [backup, third] },
+    ]);
+  } finally {
+    await drop();
+  }
+});
+
+test('software instance: what an install was refused for, and its open form, stay with that install', async ({ page, request }) => {
+  test.skip(!(await serverUsesFixtureKey(request)), 'server not started with the e2e fixture OTA_PUBLIC_KEY; see the file header');
+  const { hosts, installs, drop } = await twoFleets(request, 'word-row', 'Stopped');
+  const [host, other] = hosts;
+  const [main, backup] = installs;
+  try {
+    await page.route(`**/api/v1/sw-instances/${main}/control`, (route) =>
+      route.fulfill(besideRefusal(false, host, other, backup, { confirmable: 'true' })),
+    );
+    await openInstall(page, host);
+    await page.getByRole('button', { name: '업데이트', exact: true }).click();
+    await page.getByRole('button', { name: '기동', exact: true }).click();
+    const seen = page.locator('[data-other-fleet-seen]');
+    await expect(seen).toBeVisible();
+    await page.getByPlaceholder('호스트 · 개체 이름 · 주소로 찾기').fill('e2e-word-row');
+    await page.getByRole('row').filter({ hasText: other }).click();
+    await expect(page.getByRole('heading', { name: other })).toBeVisible();
+    await expect(seen).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: '버전' })).toHaveCount(0);
+  } finally {
+    await drop();
   }
 });
 

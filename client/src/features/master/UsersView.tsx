@@ -313,6 +313,9 @@ function RoleSelect({
   );
 }
 
+/** Target id of a row about something known by a key instead, such as a setting. */
+const NO_TARGET = '00000000-0000-0000-0000-000000000000';
+
 /**
  * One-line summary of an audit row's details, joining known keys only. The raw JSON would break
  * the table, and showing nothing would hide what a role change changed to.
@@ -321,7 +324,7 @@ function detailSummary(detail: unknown): string {
   if (!detail || typeof detail !== 'object') return '';
   const d = detail as Record<string, unknown>;
   const parts: string[] = [];
-  for (const key of ['username', 'name', 'role', 'previous_role', 'reason', 'locked']) {
+  for (const key of ['username', 'name', 'role', 'previous_role', 'reason', 'locked', 'key', 'host', 'other']) {
     const v = d[key];
     if (v !== undefined && v !== null && v !== '') parts.push(`${key}=${String(v)}`);
   }
@@ -422,7 +425,7 @@ function UserActivityPanel({ userId }: { userId: string }) {
                 <TableCell>{actionLabel(row.action)}</TableCell>
                 <TableCell sx={{ color: 'text.secondary' }}>
                   {t(`users.activity.targets.${row.target_type}`, { defaultValue: row.target_type })}
-                  {row.target_id ? ` · ${row.target_id.slice(0, 8)}` : ''}
+                  {row.target_id && row.target_id !== NO_TARGET ? ` · ${row.target_id.slice(0, 8)}` : ''}
                   {detailSummary(row.detail) ? ` · ${detailSummary(row.detail)}` : ''}
                 </TableCell>
                 <TableCell

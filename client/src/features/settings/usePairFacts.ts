@@ -15,8 +15,8 @@ const FACTS_MS = 5_000;
 /** How long one fleet is waited for: a host that is down must not hold back what the other says. */
 const ANSWER_MS = 3_000;
 
-const NOT_READ: SideFacts = { fleet: { state: 'loading' }, install: null };
-const NOBODY_ASKED: SideFacts = { fleet: { state: 'unknown' }, install: null };
+const NOT_READ: SideFacts = { fleet: { state: 'loading' }, install: null, autostart: null };
+const NOBODY_ASKED: SideFacts = { fleet: { state: 'unknown' }, install: null, autostart: null };
 
 /**
  * What the two fleets of `pair` run on now, asked of each fleet itself, and how each install stands.
@@ -47,10 +47,11 @@ export function usePairFacts(pair: FleetPair | null, onPair: (pair: FleetPair) =
     if (!id || !main || !backup) return undefined;
     const left = new AbortController();
     const poll = pollEvery(FACTS_MS, left.signal, async (signal) => {
-      const installOf = (install: string): Promise<SideFacts['install']> =>
+      const installOf = (install: string): Promise<Omit<SideFacts, 'fleet'>> =>
         apiClient.get<SwInstance>(`/sw-instances/${install}`, { signal }).then(
-          (row) => row.state,
-          () => null,
+          // An install no agent starts has no start options.
+          (row) => ({ install: row.state, autostart: row.autostart?.enabled ?? false }),
+          () => ({ install: null, autostart: null }),
         );
       const urls = solution
         ? await apiClient
@@ -78,7 +79,7 @@ export function usePairFacts(pair: FleetPair | null, onPair: (pair: FleetPair) =
       if (left.signal.aborted) return;
       setHeld({
         id,
-        facts: { main: { fleet: mainFleet, install: mainInstall }, backup: { fleet: backupFleet, install: backupInstall } },
+        facts: { main: { fleet: mainFleet, ...mainInstall }, backup: { fleet: backupFleet, ...backupInstall } },
       });
       if (row) givePair.current(row);
     });

@@ -405,7 +405,7 @@
       "empty": "No history for this kind",
       "loadFailed": "Could not load the activity history: {{detail}}",
       "more": "Show more ({{shown}} / {{total}})",
-      "targets": { "user": "User", "solution": "Solution", "map": "Background", "work_instruction": "Work instruction", "simulation_job": "Simulation job", "simulation_reservation": "Simulation reservation" },
+      "targets": { "user": "User", "solution": "Solution", "map": "Background", "work_instruction": "Work instruction", "simulation_job": "Simulation job", "simulation_reservation": "Simulation reservation", "sw_instance": "Install", "sw_package": "Package", "sw_update_signal": "Update", "setting": "Setting", "fleet_pair": "Fleet pair", "robot_model": "Robot model", "robot_instance": "Robot" },
       "actions": {
         "auth_login": "Sign-in",
         "auth_login_failed": "Sign-in failed",
@@ -430,7 +430,22 @@
         "simulation_job_deactivate": "Simulation job deactivated",
         "simulation_reservation_create": "Simulation reservation created",
         "simulation_reservation_update": "Simulation reservation updated",
-        "simulation_reservation_delete": "Simulation reservation deleted"
+        "simulation_reservation_delete": "Simulation reservation deleted",
+        "sw_instance_other_seen_stopped": "Saw the other fleet stopped",
+        "sw_instance_autostart_set": "Install autostart changed",
+        "sw_package_autostart_set": "Package autostart changed",
+        "sw_update_signal_retry": "Update installed again",
+        "sw_update_signal_cancel": "Update cancelled",
+        "setting_set": "Setting changed",
+        "fleet_pair_settings": "Failover settings saved",
+        "robot_model_robot_settings": "Robot model settings changed",
+        "robot_counters_replace_part": "Robot part replacement recorded",
+        "robot_counters_set_baseline": "Robot counter baseline entered",
+        "robot_counters_restore": "Robot counters restored",
+        "solution_stop_fleet_unanswered": "Solution stop · fleet did not answer",
+        "solution_stop_confirmed_without_fleet": "Solution confirmed stopped without the fleet",
+        "solution_override_set": "Fleet object turned off or on",
+        "solution_override_clear": "Fleet object back to its design value"
       }
     },
     "rbac": {
@@ -2167,7 +2182,11 @@
         "solution.promote": "Promoted (live switch)",
         "solution.retire": "Retired (switched out)",
         "solution.clone": "Cloned",
-        "solution.fleet_released": "Fleet released (live fleet)"
+        "solution.fleet_released": "Fleet released (live fleet)",
+        "solution.stop.fleet_unanswered": "Stop · fleet did not answer",
+        "solution.stop.confirmed_without_fleet": "Confirmed stopped without the fleet",
+        "solution.override.set": "Fleet object turned off or on",
+        "solution.override.clear": "Fleet object back to its design value"
       }
     },
     "repin": {
@@ -3375,10 +3394,12 @@
       "later": "Saving does not change the fleets that run. The settings apply when a fleet is installed on both hosts.",
       "neverLine": "Nothing was saved, so each fleet runs on its host's own settings file.",
       "applied": "Both fleets run on the saved settings.",
-      "appliedOff": "One fleet runs alone, as saved. Leave the other one stopped.",
+      "appliedOff": "One fleet runs alone, as saved. Leave the other one stopped, with autostart off.",
       "untold": "A fleet does not answer, so whether they run on the saved settings is not known.",
-      "ignored": "The install ended, yet the fleet on {{hosts}} runs on other settings than those saved. An agent of an old version does not pass them on — update the agent on that host, then install the fleet again.",
-      "bothActive": "Both fleets answer as active and may drive the robots together — stop one of them."
+      "ignored": "The install ended, yet the fleet on {{hosts}} runs on other settings than those saved. Install the fleet again. If they still differ, check whether the agent on that host is an old version, and whether a fleet was started there without the agent.",
+      "bothActive": "Both fleets answer as active and may drive the robots together — stop one of them.",
+      "restsOnAutostart": "Autostart is on for {{host}}. When that host is switched on again its stopped fleet starts by itself, and both fleets drive the robots — turn its autostart off.",
+      "autostartGo": "Autostart setting"
     },
     "rollout": {
       "title": "The saved settings are not applied yet",
@@ -3392,11 +3413,13 @@
       "stopStandbyUntold": "Stop the standby fleet",
       "install": "Install the fleet on {{hosts}}",
       "installUntold": "Install the fleet on the active one's host",
-      "leaveStopped": "Leave the fleet on {{hosts}} stopped",
-      "leaveStoppedUntold": "Leave the standby fleet stopped",
+      "leaveStopped": "Leave the fleet on {{hosts}} stopped, with autostart off",
+      "leaveStoppedUntold": "Leave the standby fleet stopped, with autostart off",
       "done": "Done",
       "stopGo": "Stop {{host}}",
-      "installGo": "Go to install"
+      "installGo": "Go to install",
+      "unreached": "The agent on {{host}} does not answer. Bring the connection to that host back, then go on.",
+      "unresponsive": "The fleet on {{host}} runs but does not respond, so it cannot be stopped from here. Check it on the install screen."
     },
     "stop": {
       "title": "Stop the fleet on {{host}}",
@@ -3407,7 +3430,13 @@
       "restarts": "Installing starts the fleet on {{host}} again, also one that was stopped.",
       "carries": "The saved failover settings are applied with it. The version it runs now may be picked again.",
       "stopOther": "Stop the fleet on {{other}}",
-      "stopped": "The fleet on {{other}} is stopped. Try again now."
+      "stopped": "The fleet on {{other}} is stopped. Try again now.",
+      "former": "The fleet on {{other}} is no longer a pair with this one, yet two that were one may drive the same robots when they run together. If they have nothing to do with each other any more, remove the fleet install on {{host}} and register it again.",
+      "orSeen": "If the host {{other}} cannot be brought back, see for yourself there that its fleet is stopped, then go on.",
+      "seen": {
+        "start": "I saw it stopped: start",
+        "install": "I saw it stopped: install"
+      }
     },
     "add": {
       "title": "Add fleet pair",
@@ -3425,7 +3454,18 @@
     "deleteRefused": "This pair came into use meanwhile — the list was read again",
     "gone": "This pair was removed meanwhile — the list was read again",
     "maskRefusedAway": "The database save for pair “{{name}}” was refused — a masked password (***) cannot be saved. Edit that pair again and type the password",
-    "changedAway": "The database save for pair “{{name}}” was refused — its setting was changed elsewhere meanwhile. Edit that pair again and check it"
+    "changedAway": "The database save for pair “{{name}}” was refused — its setting was changed elsewhere meanwhile. Edit that pair again and check it",
+    "seen": {
+      "title": {
+        "start": "Start the fleet on {{host}}",
+        "install": "Install the fleet on {{host}}"
+      },
+      "risk": "If the fleet on {{other}} still runs, both fleets drive the robots. See for yourself at that host that it is stopped.",
+      "autostart": "If autostart is on for the fleet on {{other}}, it starts by itself when that host is switched on again, and both drive the robots. Turn its autostart off. That reaches the host only once its agent answers again, so also check that the fleet does not run when the host is switched on.",
+      "check": "I saw at the host {{other}} that its fleet is stopped",
+      "checkFirst": "Say first that you saw it stopped",
+      "onRecord": "Who confirmed is kept on record"
+    }
   },
   "guide": {
     "title": "Page guide",
@@ -3746,7 +3786,7 @@
           },
           "settings": {
             "title": "Failover settings",
-            "body": "Saved settings travel to a host with the next install of its fleet. So what is saved stands beside what runs, and while they differ the order that fits the change is shown. What runs is each fleet's own answer; one that does not answer reads as unknown. Turning failover on or off, or changing the databases, needs fleets stopped first, so that the two never drive the robots together; the install is refused otherwise."
+            "body": "Saved settings travel to a host with the next install of its fleet. So what is saved stands beside what runs, and while they differ the order that fits the change is shown. What runs is each fleet's own answer; one that does not answer reads as unknown. Turning failover on or off, or changing the databases, needs fleets stopped first, so that the two never drive the robots together; the install is refused otherwise. While nobody can say whether the other fleet is stopped, a start is refused too until its agent answers. In a pair with failover off, or one already undone, a person who saw at that host that it is stopped can say so and go on."
           },
           "s3": {
             "title": "Removing",
@@ -3998,7 +4038,7 @@
       "settings_refused": "Set the time to take over between {{min}} and {{max}} seconds",
       "no_installs": "This pair has no fleet installs, so its settings would reach no fleet — choose the two fleets in a solution",
       "other_running": "The fleet on {{other}} is running. Starting the one on {{host}} now would have both drive the robots — stop the fleet on {{other}} first",
-      "other_unknown": "Whether the fleet on {{other}} is stopped is not known. If it runs, it and the one on {{host}} would both drive the robots — check that the agent on {{other}} answers, and stop its fleet first",
+      "other_unknown": "Whether the fleet on {{other}} is stopped is not known. If it runs, it and the one on {{host}} would both drive the robots — have the agent on {{other}} answer, then try again",
       "under_way": "One of this pair's fleets is being installed or started — try again when that ends"
     },
     "simulation": {

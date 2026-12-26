@@ -7,6 +7,8 @@ import {
   ignoredBy,
   leaseOf,
   otherFleetOf,
+  outOfReach,
+  restsOnAutostart,
   rolloutOf,
   runsAsSaved,
   runsOn,
@@ -45,8 +47,13 @@ const pair = (over: Partial<FleetPair> = {}): FleetPair => ({
 const runs = (phase: string, on: PairSettings, install = 'Running'): SideFacts => ({
   fleet: { state: 'ok', status: { phase, pair_settings: on.ha === 'off' ? { ha: 'off' } : on } as never },
   install,
+  autostart: false,
 });
-const silent = (install: string | null): SideFacts => ({ fleet: { state: 'unknown' }, install });
+const silent = (install: string | null, autostart: boolean | null = null): SideFacts => ({
+  fleet: { state: 'unknown' },
+  install,
+  autostart,
+});
 const facts = (main: SideFacts, backup: SideFacts): PairFacts => ({ main, backup });
 const steps = (p: FleetPair, f: PairFacts) =>
   rolloutOf(p, f)?.steps.map((s) => `${s.kind}:${s.sides.join('+')}${s.done ? ' done' : ''}`);
@@ -104,6 +111,14 @@ describe('rolloutOf', () => {
     expect(steps(done, facts(silent('Running'), runs('serving', OFF)))?.[0]).toBe('stopStandby:main');
   });
 
+  it('is done with the fleet left stopped only once its host does not start it either', () => {
+    const off = pair({ settings: OFF });
+    const last = (autostart: boolean | null) => steps(off, facts(silent('Stopped', autostart), runs('serving', ON)))?.[2];
+    expect(last(false)).toBe('leaveStopped:main done');
+    expect(last(true)).toBe('leaveStopped:main');
+    expect(last(null)).toBe('leaveStopped:main');
+  });
+
   it('names no host to stop while it cannot tell which fleet is active', () => {
     const off = pair({ settings: OFF });
     expect(steps(off, facts(silent('Running'), silent('Running')))).toEqual(['stopStandby:', 'install:', 'leaveStopped:']);
@@ -155,6 +170,33 @@ describe('what the fleets run on', () => {
   });
 });
 
+describe('restsOnAutostart', () => {
+  const off = pair({ settings: OFF, main_awaits_install: false, backup_awaits_install: false });
+
+  it('names the stopped fleet that its host would start beside the one left running', () => {
+    expect(restsOnAutostart(off, facts(runs('serving', OFF), silent('Stopped', true)))).toBe('backup');
+    // The one left running need not answer here for the other to come back beside it.
+    expect(restsOnAutostart(off, facts(silent('Stopped', true), silent('Running')))).toBe('main');
+  });
+
+  it('is nothing for one not started on boot, for a pair with failover on, or with both stopped', () => {
+    expect(restsOnAutostart(off, facts(runs('serving', OFF), silent('Stopped', false)))).toBeNull();
+    expect(restsOnAutostart(off, facts(runs('serving', OFF), silent('Stopped', null)))).toBeNull();
+    expect(restsOnAutostart({ ...off, settings: ON }, facts(runs('serving', ON), silent('Stopped', true)))).toBeNull();
+    expect(restsOnAutostart(off, facts(silent('Stopped', true), silent('Stopped', true)))).toBeNull();
+  });
+});
+
+describe('outOfReach', () => {
+  it('is a host whose agent carries out no ordinary stop', () => {
+    expect(outOfReach(silent('Unreachable'))).toBe(true);
+    // The fleet may still answer at its own address while the agent of its host does not.
+    expect(outOfReach(runs('serving', ON, 'Unreachable'))).toBe(true);
+    expect(outOfReach(silent('Unresponsive'))).toBe(true);
+    for (const install of ['Running', 'Stopped', 'CrashLoop', 'Unknown', null]) expect(outOfReach(silent(install))).toBe(false);
+  });
+});
+
 describe('leaseOf', () => {
   it('takes whole seconds the server takes', () => {
     const range = { min_lease_ttl_secs: 5, max_lease_ttl_secs: 300 };
@@ -166,10 +208,24 @@ describe('leaseOf', () => {
 describe('otherFleetOf', () => {
   const refusal = (reason_code: string, reason_params: unknown) => new ApiError(409, 'x', { reason_code, reason_params });
 
-  it('reads the fleet to stop first from the two refusals that name one', () => {
-    const params = { host: 'fleet-1a', other: 'fleet-1b', other_install: 'b' };
-    expect(otherFleetOf(refusal('fleet_pair.other_running', params))).toEqual({ host: 'fleet-1b', installId: 'b' });
-    expect(otherFleetOf(refusal('fleet_pair.other_unknown', params))).toEqual({ host: 'fleet-1b', installId: 'b' });
+  const params = { host: 'fleet-1a', other: 'fleet-1b', other_install: 'b', former: 'false', confirmable: 'false' };
+  const fleet = { host: 'fleet-1b', installId: 'b', startHost: 'fleet-1a', former: false };
+
+  it('has a running fleet stopped, and asks no stop of one nobody can speak for', () => {
+    expect(otherFleetOf(refusal('fleet_pair.other_running', params))).toEqual({ ...fleet, remedy: 'stop' });
+    expect(otherFleetOf(refusal('fleet_pair.other_unknown', params))).toEqual({ ...fleet, remedy: 'answer' });
+    // A server that says neither takes no word.
+    const old = { host: 'fleet-1a', other: 'fleet-1b', other_install: 'b' };
+    expect(otherFleetOf(refusal('fleet_pair.other_unknown', old))).toEqual({ ...fleet, remedy: 'answer' });
+  });
+
+  it("offers a person's word only where the server takes it", () => {
+    const word = { ...params, former: 'true', confirmable: 'true' };
+    expect(otherFleetOf(refusal('fleet_pair.other_unknown', word))).toEqual({ ...fleet, former: true, remedy: 'confirm' });
+    expect(otherFleetOf(refusal('fleet_pair.other_running', word))?.remedy).toBe('stop');
+  });
+
+  it('is nothing for any other failure', () => {
     expect(otherFleetOf(refusal('fleet_pair.under_way', {}))).toBeNull();
     expect(otherFleetOf(refusal('fleet_pair.other_running', undefined))).toBeNull();
     expect(otherFleetOf(new Error('x'))).toBeNull();

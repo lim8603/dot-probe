@@ -32,6 +32,8 @@ import {
   SIDES,
   ignoredBy,
   leaseOf,
+  outOfReach,
+  restsOnAutostart,
   roleOf,
   rolloutOf,
   runsAsSaved,
@@ -288,21 +290,20 @@ function Standing({
         </Alert>
       );
     }
-    if (runsAsSaved(pair, facts)) {
-      return (
-        <Stack direction="row" spacing={0.75} alignItems="center" data-pair-applied>
-          <CheckCircle sx={{ fontSize: 16, color: 'success.main' }} />
-          <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>
-            {t(pair.settings.ha === 'off' ? 'fleetPairs.settings.appliedOff' : 'fleetPairs.settings.applied')}
-          </Typography>
-        </Stack>
-      );
-    }
-    if (SIDES.some((side) => facts[side].fleet.state === 'loading')) return null;
+    const resting = restsOnAutostart(pair, facts);
     return (
-      <Typography data-pair-untold sx={{ fontSize: fs.help, color: 'text.secondary' }}>
-        {t('fleetPairs.settings.untold')}
-      </Typography>
+      <>
+        {resting && (
+          <Alert
+            severity="warning"
+            data-pair-rests-on-autostart
+            action={canOperate ? <InstallLink installId={installOf(pair, resting)} label={t('fleetPairs.settings.autostartGo')} /> : undefined}
+          >
+            {t('fleetPairs.settings.restsOnAutostart', { host: hostOf(pair, resting) })}
+          </Alert>
+        )}
+        <Applied pair={pair} facts={facts} />
+      </>
     );
   }
   const started = rollout.steps.some((step) => step.done);
@@ -354,6 +355,37 @@ function Standing({
   );
 }
 
+/** With no step left: whether the fleets run on the saved settings, or cannot be told to. */
+function Applied({ pair, facts }: { pair: FleetPair; facts: PairFacts }) {
+  const { t } = useTranslation('solution');
+  if (runsAsSaved(pair, facts)) {
+    return (
+      <Stack direction="row" spacing={0.75} alignItems="center" data-pair-applied>
+        <CheckCircle sx={{ fontSize: 16, color: 'success.main' }} />
+        <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>
+          {t(pair.settings?.ha === 'off' ? 'fleetPairs.settings.appliedOff' : 'fleetPairs.settings.applied')}
+        </Typography>
+      </Stack>
+    );
+  }
+  if (SIDES.some((side) => facts[side].fleet.state === 'loading')) return null;
+  return (
+    <Typography data-pair-untold sx={{ fontSize: fs.help, color: 'text.secondary' }}>
+      {t('fleetPairs.settings.untold')}
+    </Typography>
+  );
+}
+
+/** Opens an install on the software screen, where it is installed, force-stopped and set not to start on boot. */
+function InstallLink({ installId, label }: { installId: string | null | undefined; label: string }) {
+  const link: SoftwareLink = { tab: 'instances', selectId: installId ?? undefined };
+  return (
+    <Button size="small" variant="outlined" color="inherit" component={RouterLink} to={SOFTWARE_PATH} state={link} sx={{ flex: 'none' }}>
+      {label}
+    </Button>
+  );
+}
+
 /** One step: what to do on which host, whether it is done, and the way to do it. */
 function StepLine({
   pair,
@@ -374,6 +406,8 @@ function StepLine({
   const hosts = step.sides.map((side) => hostOf(pair, side)).join(', ');
   const words = hosts ? t(`fleetPairs.rollout.${step.kind}`, { hosts }) : t(`fleetPairs.rollout.${step.kind}Untold`);
   const stops = step.kind === 'stop' || step.kind === 'stopStandby';
+  // A host that does not answer carries out neither a stop nor an install.
+  const silent = step.done || step.kind === 'leaveStopped' ? [] : step.sides.filter((side) => outOfReach(facts[side]));
   return (
     <Stack component="li" direction="row" spacing={1} alignItems="center" data-pair-step={step.kind} data-done={step.done} sx={{ minHeight: 30 }}>
       {step.done ? (
@@ -381,26 +415,35 @@ function StepLine({
       ) : (
         <RadioButtonUnchecked sx={{ fontSize: 16, color: 'probe.textFaint', flex: 'none' }} />
       )}
-      <Typography sx={{ flex: 1, minWidth: 0, fontSize: fs.body, color: step.done ? 'text.secondary' : 'text.primary' }}>
-        {`${n}. ${words}`}
-      </Typography>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography sx={{ fontSize: fs.body, color: step.done ? 'text.secondary' : 'text.primary' }}>{`${n}. ${words}`}</Typography>
+        {silent.map((side) => (
+          <Typography key={side} data-pair-step-unreached={side} sx={{ fontSize: fs.help, color: 'probe.warningText' }}>
+            {t(facts[side].install === 'Unresponsive' ? 'fleetPairs.rollout.unresponsive' : 'fleetPairs.rollout.unreached', {
+              host: hostOf(pair, side),
+            })}
+          </Typography>
+        ))}
+      </Box>
       {!step.done &&
         canOperate &&
         step.sides.map((side) => {
+          if (stops && facts[side].install === 'Unresponsive') {
+            return <InstallLink key={side} installId={installOf(pair, side)} label={t('fleetPairs.rollout.installGo')} />;
+          }
           if (stops) {
-            return roleOf(facts[side]) === 'stopped' ? null : (
+            return roleOf(facts[side]) === 'stopped' || outOfReach(facts[side]) ? null : (
               <Button key={side} size="small" variant="outlined" color="inherit" onClick={() => onStop(side)} sx={{ flex: 'none' }}>
                 {t('fleetPairs.rollout.stopGo', { host: hostOf(pair, side) })}
               </Button>
             );
           }
-          if (step.kind !== 'install') return null;
-          const link: SoftwareLink = { tab: 'instances', selectId: installOf(pair, side) ?? undefined };
-          return (
-            <Button key={side} size="small" variant="outlined" color="inherit" component={RouterLink} to={SOFTWARE_PATH} state={link} sx={{ flex: 'none' }}>
-              {t('fleetPairs.rollout.installGo')}
-            </Button>
-          );
+          if (step.kind === 'leaveStopped') {
+            return facts[side].autostart ? (
+              <InstallLink key={side} installId={installOf(pair, side)} label={t('fleetPairs.settings.autostartGo')} />
+            ) : null;
+          }
+          return <InstallLink key={side} installId={installOf(pair, side)} label={t('fleetPairs.rollout.installGo')} />;
         })}
     </Stack>
   );

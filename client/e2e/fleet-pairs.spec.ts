@@ -466,6 +466,8 @@ async function pairWorld(page: Page, over: Record<string, unknown> = {}) {
       backup: { phase: 'serving', pair_settings: ALONE } as object | null,
     },
     state: { [MAIN]: 'Running', [BACKUP]: 'Running' } as Record<string, string>,
+    /** Installs their host starts on its own after a boot. */
+    onBoot: [] as string[],
     saved: [] as unknown[],
     controls: [] as string[],
   };
@@ -496,7 +498,10 @@ async function pairWorld(page: Page, over: Record<string, unknown> = {}) {
   await page.route('**/api/v1/sw-instances/*', (route) => {
     const id = new URL(route.request().url()).pathname.split('/').pop()!;
     if (!(id in world.state)) return route.fallback();
-    return route.fulfill(json({ id, state: world.state[id], host_name: id === MAIN ? 'fleet-1a' : 'fleet-1b', package_id: 'pkg' }));
+    const autostart = { enabled: world.onBoot.includes(id), start_delay_secs: 0, start_order: 0, after_agent_restart: false };
+    return route.fulfill(
+      json({ id, state: world.state[id], host_name: id === MAIN ? 'fleet-1a' : 'fleet-1b', package_id: 'pkg', autostart }),
+    );
   });
   await page.route('**/api/v1/sw-instances/*/control', (route) => {
     const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
@@ -585,7 +590,7 @@ test('failover settings - turning it off stops the standby, and a fleet that dro
   const detail = page.locator('[data-fleet-pair-detail]');
   const rollout = detail.locator('[data-pair-rollout="turnOff"]');
   await expect(rollout.locator('[data-pair-step]')).toHaveText(
-    [/대기 관제 정지: fleet-1a/, /fleet-1b에 관제 설치/, /fleet-1a의 관제는 정지한 채로 두기/],
+    [/대기 관제 정지: fleet-1a/, /fleet-1b에 관제 설치/, /fleet-1a의 관제는 정지한 채로 두고 자동 시작도 끄기/],
     { timeout: 15_000 },
   );
   await expect(rollout.locator('[data-pair-rollout-risk]')).toContainText('넘겨받을 쪽이 없습니다');
@@ -595,7 +600,9 @@ test('failover settings - turning it off stops the standby, and a fleet that dro
   // An agent too old installs without passing the settings on: the install counts as sent, the fleet runs on.
   world.row = { ...world.row, settings: ON, main_awaits_install: false, backup_awaits_install: false, main_sent: ON, backup_sent: ON };
   world.runs.main = { phase: 'standby', pair_settings: { ...ON, lease_ttl_secs: 30 } };
-  await expect(detail.locator('[data-pair-ignored]')).toContainText('fleet-1a의 관제가 저장한 값과 다르게 돕니다', { timeout: 15_000 });
+  const ignored = detail.locator('[data-pair-ignored]');
+  await expect(ignored).toContainText('fleet-1a의 관제가 저장한 값과 다르게 돕니다', { timeout: 15_000 });
+  await expect(ignored).toContainText('관제를 다시 설치하세요. 그래도 다르면');
   await expect(rollout).toHaveCount(0);
 
   // Only the lease length changed: nothing has to stop. On a database each, the pair does not fail over
@@ -612,4 +619,43 @@ test('failover settings - turning it off stops the standby, and a fleet that dro
   world.row = { ...world.row, settings: { ...ON, lease_ttl_secs: 20 } };
   await expect(inTurn.locator('[data-pair-rollout-risk]')).toHaveCount(0, { timeout: 15_000 });
   await expect(inTurn).toBeVisible();
+});
+
+test('failover settings - a host whose agent does not answer is asked no stop, and says what to do first', async ({ page }) => {
+  const world = await pairWorld(page, { settings: { ...ON, ha: 'off' }, main_awaits_install: true, backup_awaits_install: true });
+  world.runs.main = { phase: 'serving', pair_settings: ON };
+  world.runs.backup = null;
+  world.state[BACKUP] = 'Unreachable';
+  const rollout = page.locator('[data-fleet-pair-detail] [data-pair-rollout="turnOff"]');
+  const stop = rollout.locator('[data-pair-step="stopStandby"]');
+  await expect(stop).toContainText('fleet-1b의 에이전트가 답하지 않습니다', { timeout: 15_000 });
+  await expect(stop.getByRole('button')).toHaveCount(0);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-unreached.png` });
+
+  // It answers again, with its fleet running: now there is something to stop.
+  world.state[BACKUP] = 'Running';
+  await expect(stop.getByRole('button', { name: 'fleet-1b 정지' })).toBeVisible({ timeout: 15_000 });
+  await expect(stop).not.toContainText('답하지 않습니다');
+});
+
+test('failover settings - turned off, the fleet left stopped is not to start with its host', async ({ page }) => {
+  const world = await pairWorld(page, {
+    settings: { ...ON, ha: 'off' },
+    main_awaits_install: false,
+    main_sent: { ...ON, ha: 'off' },
+    backup_awaits_install: true,
+  });
+  world.runs.backup = null;
+  world.state[BACKUP] = 'Stopped';
+  world.onBoot = [BACKUP];
+  const detail = page.locator('[data-fleet-pair-detail]');
+  const warns = detail.locator('[data-pair-rests-on-autostart]');
+  await expect(warns).toContainText('fleet-1b의 자동 시작이 켜져 있습니다', { timeout: 15_000 });
+  await expect(warns).toContainText('두 관제가 함께 로봇을 몹니다');
+  await expect(warns.getByRole('link')).toHaveAttribute('href', '/master/sw-packages');
+  await expect(detail.locator('[data-pair-applied]')).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-autostart.png` });
+  world.onBoot = [];
+  await expect(warns).toHaveCount(0, { timeout: 15_000 });
+  await expect(detail.locator('[data-pair-applied]')).toContainText('자동 시작도 끈 채로');
 });
