@@ -68,7 +68,7 @@ async fn real_fleet() -> (String, mpsc::Sender<ServerCommand>, u16) {
 /// Every value there is.
 fn every_value() -> Value {
     json!({
-        "start_warning": { "standstill_ms": 20_000, "warning_ms": 3_000 },
+        "start_warning": { "standstill_ms": 8_000, "warning_ms": 3_000 },
         "start_up": { "block_work_until_tested": true, "first_pose_timeout_ms": 60_000 },
         "after_charge": { "contactor": true, "steer": false, "every_charges": 3 },
         "docking": { "position_um": 12_345, "heading_urad": 23_456 },
