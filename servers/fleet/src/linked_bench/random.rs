@@ -20,11 +20,12 @@ use std::time::{Duration, Instant};
 
 use probe_fleet_interface_vda5050::link::PAUSED_AT_ROBOT;
 use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind};
+use probe_vda_robot::message::OperatingMode;
 use probe_world::{RouteLink, RouteNode};
 use uuid::Uuid;
 
 use super::robot::{Dials, OurRobot, OurSpec};
-use super::vda::{TakenOver, VdaRobot, VdaSpec};
+use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
 use super::{Bench, CLAIM_WINDOW, Cut, Log, Site};
 use crate::clock;
@@ -294,9 +295,9 @@ impl Play {
                     most_nodes: dice.chance(1, 4).then_some(4),
                     charge: if low { 25.0 } else { 100.0 },
                     taken_over: if i % 2 == 0 {
-                        TakenOver::Manual
+                        OperatingMode::Manual
                     } else {
-                        TakenOver::Intervened
+                        OperatingMode::Intervened
                     },
                     ..VdaSpec::new(names[0], at)
                 };
