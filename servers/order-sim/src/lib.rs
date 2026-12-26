@@ -300,6 +300,31 @@ impl ScheduleSet {
         }
     }
 
+    /// Go on from `earlier`, the set in force until now, so that editing one rule of a
+    /// running scenario leaves the others as they were. Call it after [`Self::rebase`].
+    ///
+    /// A rule of the same name keeps its count, or its limit would let it publish that
+    /// many again, and its next firing while it still counts down with the same period
+    /// and jitter. One that was paused or had reached its limit has a firing long past:
+    /// it keeps the new one, or every rule turned on again would fire at once.
+    ///
+    /// Names need not be unique: rules that share one are matched in their order.
+    pub fn carry_on(&mut self, earlier: &Self, elapsed_ms: u64) {
+        let mut left: Vec<_> = earlier.schedules.iter().zip(&earlier.slots).collect();
+        for (rule, slot) in self.schedules.iter().zip(&mut self.slots) {
+            let Some(at) = left.iter().position(|(was, _)| was.name == rule.name) else {
+                continue;
+            };
+            let (was, had) = left.remove(at);
+            slot.published = had.published;
+            let same_cycle =
+                (was.period_secs, was.jitter_secs) == (rule.period_secs, rule.jitter_secs);
+            if same_cycle && had.next_due_ms > elapsed_ms {
+                slot.next_due_ms = had.next_due_ms;
+            }
+        }
+    }
+
     /// Parse a schedule file (`{"orders": [...]}`).
     ///
     /// # Errors
@@ -1041,6 +1066,18 @@ impl CancelInjector {
     /// orders (ADR-043).
     pub fn set_rate(&mut self, rate: f64) {
         self.rate = rate.clamp(0.0, 1.0);
+    }
+
+    /// Draw from `seed` from now on. The queue stays, as in [`Self::set_rate`].
+    pub fn reseed(&mut self, seed: u64) {
+        self.rng = probe_clock::SeededRng::new(seed);
+    }
+
+    /// Start over with the run: draw from `seed` and drop the queue, whose times were
+    /// read off the clock that now starts from zero.
+    pub fn reset(&mut self, seed: u64) {
+        self.reseed(seed);
+        self.queued.clear();
     }
 
     /// Draw for one publication; if it wins, queue its withdrawal.
