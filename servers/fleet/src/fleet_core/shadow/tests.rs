@@ -66,6 +66,28 @@ fn a_robot_stays_paused_while_no_link_stretch_table_is_in() {
     assert_eq!(core.node_waits[&b].holders, [a]);
 }
 
+/// A robot that stands at a node beside a straight link is in nobody's way who has passed it:
+/// one sent off from there goes, and one short of it waits for it.
+#[test]
+fn a_robot_past_one_that_stands_beside_its_link_goes_on() {
+    let beside = vec![node("C", 3.0, 0.9), node("C+", 3.0, 9.0)];
+    for (x, goes) in [(1.0, false), (6.0, true)] {
+        let (mut core, [a, _], mut inputs) =
+            crossing_with(-6.0, true, beside.clone(), vec![link("CC", "C", "C+")]);
+        core.clear_route(a);
+        core.wait_moves.remove(&a);
+        inputs[0].position = (x, 0.0);
+        inputs[0].available = true;
+        inputs[0].reported_executing = None;
+        inputs[0].release = None;
+        inputs[1].position = (3.0, 0.9);
+        inputs[1].available = false;
+        core.submit_mission(nav_mission_to("A1").0).unwrap();
+        let sent = tick(&mut core, &inputs).dispatches;
+        assert_eq!(sent.len(), usize::from(goes), "from {x} m: {sent:?}");
+    }
+}
+
 /// As the fleet starts, a robot is let no further before the link stretch table is in, as
 /// nothing tells what it would meet; with the table in, one with a free way goes on and one
 /// whose way another drives waits for that one.

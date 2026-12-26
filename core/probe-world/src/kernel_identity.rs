@@ -1179,8 +1179,10 @@ fn interference_drives(c: &mut Cases) {
             !turning(o)
         });
 
+        // Read as one piece, all of so short a link meets the node ahead of it; read pose by
+        // pose, only its end does.
         let facing = move |o: f64| {
-            let (b, n1, n2) = (at(10.0, 0.0), at(5.0, 1.5), at(5.0, 21.5));
+            let (b, n1, n2) = (at(0.5, 0.0), at(2.35, 1.5), at(2.35, 21.5));
             let nodes = [
                 site("a", ox, oy),
                 site("b", b.0, b.1),
@@ -1190,9 +1192,11 @@ fn interference_drives(c: &mut Cases) {
             let mut along = site_link("a", "b", None);
             along.drive = drive_of(OrientationType::Tangential, o, true);
             let links = [along, site_link("c", "d", None)];
-            interfering_link_nodes(&nodes, &links, &[carrier()], every)
-                .first()
-                .is_some_and(|pair| pair.along_m.first().is_some_and(|m| m.1 - m.0 > 9.0))
+            let reached = interfering_link_nodes(&nodes, &links, &[carrier()], every);
+            let whole = |pair: &crate::interference::LinkNodePair| {
+                pair.along_m[0].1 - pair.along_m[0].0 > 0.45
+            };
+            reached.first().is_some_and(whole)
         };
         c.scan_flip(&format!("world.drive.facing[{i}]"), 0.0, 0.5, facing);
     }
