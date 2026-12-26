@@ -641,6 +641,9 @@
     "noneWaiting": "没有等待机器人的订单",
     "noneAssigned": "没有已分配给机器人的订单",
     "destinationChanged": "上位系统已更改目的地 · 原目的地 {{from}}",
+    "cancelling": "取消中",
+    "cancelWaits": "等待 {{robots}} 答复",
+    "cancelWaitsUnnamed": "等待机器人答复",
     "cancelRefused": "已拒绝上位取消",
     "cancelRefusedWhy": {
       "payload_aboard": "运载物在机器人上",
@@ -676,7 +679,8 @@
       "solution_stop": "解决方案立即停止",
       "operator_cancel": "操作员取消",
       "restart_suspect": "管控连续重启",
-      "unreadable_record": "管控无法读取的记录"
+      "unreadable_record": "管控无法读取的记录",
+      "world_swap": "世界替换"
     },
     "places": {
       "origin": "出发端口",
@@ -1353,6 +1357,7 @@
     "prioritySetBy": "优先级设定方",
     "destinationBefore": "原目的地",
     "cancelRefusedAt": "拒绝上位取消的时间",
+    "cancelWaitsRobots": "等待答复的机器人",
     "serial": "机器人",
     "status": "状态",
     "battery": "电量(%)",
@@ -1640,7 +1645,7 @@
       "unknown_place": "当前世界中该位置不可停留 — 请选择其他目的地；仅通行的节点和充电位不可选",
       "unknown_robot": "此管控中没有该机器人 — 请确认管控正在服务的解决方案",
       "breaker_not_tripped": "该机器人没有需要解除的内容",
-      "release_not_taken": "机器人会话未接受解除操作，状态没有改变。请稍后再次解除",
+      "release_not_taken": "解除操作未能传达给机器人，状态没有改变。请稍后再次解除",
       "door_not_left_open": "该门没有未关闭报警 — 门已关闭或他人已确认",
       "no_world_swap_reserved": "没有预约的世界替换 — 已经替换或已撤回",
       "order_not_unreadable": "这不是管控无法读取的未完成订单 — 已处理完毕或管控已重新接手",

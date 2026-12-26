@@ -52,6 +52,11 @@ export default function WorldSwapBand({
     label: robotName(id) ?? short(id),
     robot: true,
   });
+  // A refusal belongs to the press it answered, not to the next time the question is up.
+  const ask = () => {
+    setError(null);
+    setConfirming(true);
+  };
   const waits = [
     ...status.blocking_missions.map((id) => ({ kind: 'mission' as const, id, label: short(id), robot: false })),
     ...status.charging_robots.map((id) => robotWait('charging', id)),
@@ -136,7 +141,7 @@ export default function WorldSwapBand({
           </Stack>
         )}
         {canWithdraw && (
-          <Button size="small" variant="outlined" color="inherit" data-world-withdraw onClick={() => setConfirming(true)}>
+          <Button size="small" variant="outlined" color="inherit" data-world-withdraw onClick={ask}>
             {t('world.withdraw')}
           </Button>
         )}

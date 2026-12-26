@@ -641,6 +641,9 @@
     "noneWaiting": "No order is waiting for a robot",
     "noneAssigned": "No order is assigned to a robot",
     "destinationChanged": "Destination changed by the upstream · was {{from}}",
+    "cancelling": "Cancelling",
+    "cancelWaits": "waiting for {{robots}} to answer",
+    "cancelWaitsUnnamed": "waiting for the robot to answer",
     "cancelRefused": "Upstream cancel refused",
     "cancelRefusedWhy": {
       "payload_aboard": "payload on the robot",
@@ -676,7 +679,8 @@
       "solution_stop": "Solution stopped",
       "operator_cancel": "Operator cancel",
       "restart_suspect": "Control restart loop",
-      "unreadable_record": "Record the fleet could not read"
+      "unreadable_record": "Record the fleet could not read",
+      "world_swap": "World swap"
     },
     "places": {
       "origin": "Origin port",
@@ -1353,6 +1357,7 @@
     "prioritySetBy": "Priority set by",
     "destinationBefore": "Previous destination",
     "cancelRefusedAt": "Upstream cancel refused at",
+    "cancelWaitsRobots": "Waiting for robot",
     "serial": "Robot",
     "status": "Status",
     "battery": "Battery (%)",
@@ -1640,7 +1645,7 @@
       "unknown_place": "The place is not one to stand on in the running world — choose another destination; pass-through nodes and charging spots cannot be chosen",
       "unknown_robot": "This fleet holds no such robot — check which solution the fleet is serving",
       "breaker_not_tripped": "Nothing holds this robot, so there is nothing to release",
-      "release_not_taken": "The robot's session did not take the release, so nothing changed. Release it again in a moment",
+      "release_not_taken": "The release did not get through to the robot, so nothing changed. Release it again in a moment",
       "door_not_left_open": "No door-left-open alarm stands for this door — it has closed or someone confirmed it already",
       "no_world_swap_reserved": "No world swap is reserved — it has already happened or was withdrawn",
       "order_not_unreadable": "Not an unfinished order this fleet cannot read — it has been settled or the fleet has taken it back",
