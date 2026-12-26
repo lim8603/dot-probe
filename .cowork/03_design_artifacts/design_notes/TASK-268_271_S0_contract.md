@@ -85,6 +85,21 @@
 - `resuming` 은 선 로봇이 「로봇으로 가야 함」과 `offline` 만 남으면 끝난다(`none`). 그 로봇의 까닭은 로봇마다의 알람이 계속 말한다.
 - 운영 이력에 `estop_engaged` · `estop_released` · `estop_resumed`(사람 · 범위 · 까닭).
 
+### 2.4 시각과 운영 이력의 칸 (#649)
+
+- **이 문서의 `…_ms` 는 모두 벽시계**(Unix epoch ms · 관제 호스트의 시계)다. 정지와 요청은 관제를 다시 켜도 이어지고 시뮬레이션 시각은 그때 처음부터 다시 세기 때문이다(지금의 정지 기록도 벽시계). 화면이 지난 시간을 셀 때는 브라우저의 시계가 아니라 같은 프레임의 `wall_time_ms` 에서 뺀다.
+- 운영 이력의 줄은 있는 `TimelineRow` 를 쓴다. 이름(`kind`)은 다른 사건처럼 `ProbeEvent` 의 이름이고, 값은 `params`(글자의 짝)에 싣는다. 없는 값은 칸을 뺀다.
+
+| `kind` | `category` | `robot_id` | `params` |
+|---|---|---|---|
+| `RobotPoseSent` | `Robot` | 받는 로봇 | `request_id` · `by`(사용자 id) · `role` · `x` · `y`(m) · `theta`(rad) |
+| `RobotPoseAnswered` | `Robot` | 답한 로봇 | `request_id` · `state`(`taken` · `refused` · `no_answer`) · `refusal` · `off_mm` · `off_mrad` · 로봇이 적은 글은 `detail` |
+| `EstopEngaged` | `Alarm`(등급 `Emergency`) | `scope` 가 `robot` 일 때만 | `stop_id` · `scope` · `cause` · `actor`(`person` · `robot` · `equipment` · `unknown`) · `by` · `role` |
+| `EstopReleased` | `Alarm`(등급 없음) | 위와 같음 | `stop_id` · `scope` · `by` · `role` |
+| `EstopResumed` | `Alarm`(등급 없음) | 없음 | `by` · `role` |
+
+- 해제는 정지 한 건마다 한 줄이다. 로봇마다의 재개는 적지 않는다: 아직 선 로봇의 까닭은 로봇마다의 알람이 말한다.
+
 ## 3. 만드는 차례
 
 1. conduit 과 포트의 칸(Forge) → 로봇(Pulse)과 화면(Lux)이 나란히.
