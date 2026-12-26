@@ -4304,6 +4304,19 @@ impl FleetRuntime {
         placing
     }
 
+    /// Whether people took the robot of `snapshot` off the floor, as far as the fleet can
+    /// tell: the solution in service does not name it, and it is not heard. A robot with
+    /// something held for it may be on its way yet, and one the console switched off stands
+    /// where it does. With no solution in service there is no roster to go by.
+    fn is_carried_off(&self, snapshot: &RobotSnapshot) -> bool {
+        let robot = snapshot.robot_id;
+        snapshot.silent
+            && self.stop.is_none()
+            && self.serving.is_some()
+            && !self.is_named(robot)
+            && self.core.holds_nothing_for(robot)
+    }
+
     /// Whether a roster names `robot`, or none was heard yet.
     fn is_named(&self, robot: Uuid) -> bool {
         !self.roster_heard || self.declared_capabilities.contains_key(&robot)
@@ -4319,6 +4332,8 @@ impl FleetRuntime {
             .iter()
             .map(|handle| {
                 let report = handle.latest_report();
+                let carried_off = self.is_carried_off(&report.snapshot);
+                let placing = self.placing_of(&report.snapshot);
                 RobotInput {
                     robot_id: handle.robot_id,
                     serial_number: handle.serial_number().map(str::to_string),
@@ -4327,6 +4342,7 @@ impl FleetRuntime {
                         && self.stops_let_work(&report.snapshot),
                     silent: report.snapshot.silent,
                     settling: report.snapshot.settling,
+                    carried_off,
                     heard: report.snapshot.reported,
                     link: report.link,
                     tripped: report.consecutive_failures >= self.threshold,
@@ -4334,9 +4350,12 @@ impl FleetRuntime {
                     battery_said: report.snapshot.health.battery.is_some()
                         && !report.snapshot.charge_old,
                     position: (report.snapshot.x, report.snapshot.y),
-                    localized: report.snapshot.localized,
-                    last_place: self.place_of(&report.snapshot),
-                    placing: self.placing_of(&report.snapshot),
+                    localized: report.snapshot.localized && !carried_off,
+                    last_place: self.place_of(&report.snapshot).filter(|_| !carried_off),
+                    placing: Placing {
+                        unsure: placing.unsure.filter(|_| !carried_off),
+                        ..placing
+                    },
                     paused: report.snapshot.paused,
                     task_events: Vec::new(),
                     reported_task: report.snapshot.current_task,
@@ -5544,6 +5563,7 @@ mod tests {
             available: true,
             silent: false,
             settling: false,
+            carried_off: false,
             link: crate::session::LinkMarks::default(),
             tripped: false,
             battery: 1.0,
@@ -5661,6 +5681,7 @@ mod tests {
             available: true,
             silent: false,
             settling: false,
+            carried_off: false,
             link: crate::session::LinkMarks::default(),
             tripped: false,
             battery: 1.0,

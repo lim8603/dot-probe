@@ -220,7 +220,7 @@ async fn a_move_of_the_fleets_own_sent_in_the_tick_it_is_cut_off_in_is_known_aga
 }
 
 /// Whether an alarm that `robot` is not heard stands.
-fn is_named_unheard(bench: &Bench, robot: Uuid) -> bool {
+pub(super) fn is_named_unheard(bench: &Bench, robot: Uuid) -> bool {
     let run = bench.run.as_ref().expect("a fleet runs");
     let mut alarms = run.fleet.active_alarms();
     alarms.any(|a| a.code.as_str() == "robot_comms_lost" && a.source == robot.to_string())
@@ -382,6 +382,13 @@ async fn a_robot_taken_off_the_roster_unheard_lets_its_way_go() {
     let robot: Arc<dyn BenchRobot> = Arc::new(first.clone());
     let mut bench = not_heard_past_the_window(robot, &other, log, goes).await;
     assert!(first.standing().0 < 10.0, "it stands well short of X");
+    let run = bench.run.as_ref().expect("a fleet runs");
+    let mut alarms = run.fleet.active_alarms();
+    let told = alarms.find(|a| a.code.as_str() == "robot_comms_lost");
+    let told = told.expect("a person is told").params.clone();
+    drop(alarms);
+    let named = ["variant", "from", "to"].map(|name| told[name].as_str());
+    assert_eq!(named, ["way_kept", "A", "X"], "what is kept, and for whom");
     let roster = vec![other.declaration()];
     bench.fleet().apply_robot_roster(SOLUTION, roster, None);
     bench

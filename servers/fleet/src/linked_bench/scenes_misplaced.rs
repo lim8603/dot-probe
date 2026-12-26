@@ -173,6 +173,34 @@ async fn the_place_a_robot_jumped_to_is_kept_past_a_restart() {
     }
 }
 
+/// The robot is switched off and on again before its place was believed, the fleet running on,
+/// and does not find itself: it may stand where it said. Once it says that it is where it was
+/// known to be, the other is let on.
+#[tokio::test(start_paused = true)]
+async fn the_place_a_robot_jumped_to_is_kept_past_its_boot() {
+    let log = Log::new();
+    let first = ours_at(ELSEWHERE, &log);
+    let (mut bench, other) = both_known(Arc::new(first.clone()), log).await;
+    let standing = Standing::Ours(first.clone());
+    first.says_it_is_at(Some(FAR));
+    standing.is_heard_at(&mut bench, FAR).await;
+    first.power_cut();
+    bench.pass(Duration::from_secs(1)).await;
+    first.power_on_off_the_map();
+    let back = |_: &Bench| first.heard().is_some_and(|h| h.localized == Some(false));
+    bench.until(PATIENCE, "it is back, lost", back).await;
+    sent(&mut bench, "O-2", &other, "C");
+    kept_off_the_crossing(&mut bench, &other, Duration::from_mins(2)).await;
+
+    first.says_it_is_at(None);
+    first.power_cut();
+    bench.pass(Duration::from_secs(1)).await;
+    first.power_on();
+    bench
+        .until(PATIENCE, "the other gets across", |b| b.is_completed("O-2"))
+        .await;
+}
+
 /// Another is on its way past already when a robot says that it is on that way, at a node of
 /// it or between two. The one on its way stops short of there, also where it says nothing of
 /// its speed, and goes on by itself once the robot is known to be elsewhere.
@@ -207,7 +235,8 @@ async fn a_robot_on_its_way_stops_short_of_where_another_says_it_is() {
 }
 
 /// Two robots on their ways each say for a moment that they are on the way of the other.
-/// Both stop for that, and neither waits for the other for good.
+/// Both stop for that, and neither waits for the other for good, whether they say that they
+/// are paused or leave it out.
 #[tokio::test(start_paused = true)]
 async fn two_robots_that_say_they_are_in_each_others_way_go_on() {
     let ends = [("P0", 0.0, 0.0), ("P1", 40.0, 0.0), ("Q0", 0.0, 20.0)];
@@ -224,11 +253,16 @@ async fn two_robots_that_say_they_are_in_each_others_way_go_on() {
         policy: "{}",
     };
     // For a moment, and for long enough to be believed there.
-    for for_s in [3, 10] {
+    for (for_s, pause_unsaid) in [(3, false), (10, false), (3, true)] {
         let log = Log::new();
         let first = VdaRobot::new(&VdaSpec::new("VDA-01", (0.0, 0.0)), &log);
         let other = VdaRobot::new(&VdaSpec::new("VDA-02", (0.0, 20.0)), &log);
         let robots: [&VdaRobot; 2] = [&first, &other];
+        if pause_unsaid {
+            for robot in robots {
+                robot.leaves_out_its_pause();
+            }
+        }
         let each = robots.map(|r| Arc::new(r.clone()) as Arc<dyn BenchRobot>);
         let mut bench = Bench::new(site(), each.to_vec(), log);
         bench.may_accuse = true;

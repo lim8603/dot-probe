@@ -1490,6 +1490,10 @@ pub struct RobotInput {
     /// steadily. Its report is current and read as such; it is not `available`,
     /// and its comms alarm stands until this clears.
     pub settling: bool,
+    /// People took the robot off the roster, it is not heard any more, and the fleet holds
+    /// nothing for it (see [`FleetCore::holds_nothing_for`]): it stands nowhere, and nobody
+    /// is to look for it. Heard again, it is where it says.
+    pub carried_off: bool,
     /// Whether the robot has reported since the fleet registered it. Until it
     /// has, it is neither silent nor settling, and everything else here that a
     /// report brings is a placeholder: it says nothing of what the robot runs,

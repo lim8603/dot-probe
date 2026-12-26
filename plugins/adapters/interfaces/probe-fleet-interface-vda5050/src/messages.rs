@@ -372,8 +372,10 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loads: Option<Vec<Load>>,
     pub driving: bool,
-    #[serde(default)]
-    pub paused: bool,
+    /// The standard leaves it to the robot whether it says this. Read through
+    /// [`is_paused`](Self::is_paused).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<bool>,
     pub action_states: Vec<ActionState>,
     #[serde(default)]
     pub instant_action_states: Vec<ActionState>,
@@ -384,6 +386,14 @@ pub struct State {
     pub operating_mode: OperatingMode,
     pub errors: Vec<RobotError>,
     pub safety_state: SafetyState,
+}
+
+impl State {
+    /// Whether the robot says that it is paused. One that leaves it out does not.
+    #[must_use]
+    pub fn is_paused(&self) -> bool {
+        self.paused.unwrap_or(false)
+    }
 }
 
 // --- connection: the robot, or the broker as its last will, sends it ------------

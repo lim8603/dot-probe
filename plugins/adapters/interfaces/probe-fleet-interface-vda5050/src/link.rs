@@ -37,7 +37,7 @@ use crate::messages::{
 };
 use crate::order::{
     CutShort, LEAST_NODES, OrderBook, Outcome, Route, at_cancel_in, called_off_in,
-    charges_for_order, cut_short_in, cut_short_once_still, finished_in,
+    charges_for_order, cut_short_in, cut_short_once_still, finished_in, gives_up_in,
 };
 use crate::pose::{Given, INITIALIZE_POSITION, initialize_position};
 use crate::report::{Progress, has_map, robot_state};
@@ -211,6 +211,9 @@ struct Job {
     /// Why the order is being given up, as the fleet hears it once it is.
     ending: Option<String>,
     ending_since: Option<Instant>,
+    /// Since when the robot is heard to be giving the order up as a run before told it to.
+    /// That may never end, and this run asked for nothing.
+    leaving_since: Option<Instant>,
     /// `ending` is what the robot said went wrong, and not the fleet's word.
     went_wrong: bool,
     /// Why the fleet wants the order given up, whether that went wrong first or not.
@@ -325,6 +328,10 @@ pub struct RobotLink {
     by_person: bool,
     /// The pause the robot stands in was found after it went unheard.
     in_doubt: bool,
+    /// Since when the robot brakes for such a pause, which only a person ends.
+    brakes_since: Option<Instant>,
+    /// The robot has said whether it is paused: that it leaves this out says that it is not.
+    says_paused: bool,
     /// Traffic wants the robot to stand once the pause it stands in is over, which is
     /// not traffic's.
     owes_hold: bool,
@@ -411,6 +418,8 @@ impl RobotLink {
             let_go: false,
             by_person: false,
             in_doubt: false,
+            brakes_since: None,
+            says_paused: false,
             owes_hold: false,
             last_ask: None,
             refusals: 0,
@@ -483,7 +492,11 @@ impl RobotLink {
         }
     }
 
-    fn hear_state(&mut self, state: State, now: Now, out: &mut Vec<Out>) {
+    fn hear_state(&mut self, mut state: State, now: Now, out: &mut Vec<Out>) {
+        self.says_paused |= state.paused.is_some();
+        if !self.says_paused {
+            state.paused = Some(self.pause_by_its_list(&state));
+        }
         self.name(&state.header);
         let taken_over = self.may_be_taken_over(&state, now);
         self.note_boot(&state, now);
@@ -518,8 +531,13 @@ impl RobotLink {
         self.note_stop(&state, now);
         self.said = self.connected;
         if self.said {
-            let stands = state.paused || pauses(&state);
-            self.in_doubt = stands && (self.in_doubt || self.unheard(now));
+            let brakes = !state.is_paused() && pauses(&state);
+            self.in_doubt = (state.is_paused() || brakes) && (self.in_doubt || self.unheard(now));
+            if brakes && self.in_doubt {
+                self.brakes_since.get_or_insert(now.at);
+            } else {
+                self.brakes_since = None;
+            }
             self.known = Some(now.at);
             self.unwanted_since.get_or_insert(now.at);
         }
@@ -555,12 +573,20 @@ impl RobotLink {
                 answer_by: now.at,
                 ending: None,
                 ending_since: None,
+                leaving_since: None,
                 went_wrong: false,
                 called_off: None,
                 by_hand: false,
             });
         }
         self.read_order(&state, taken_over, now, out);
+        if let Some(job) = &mut self.job {
+            if state.order_id == job.order.id() && gives_up_in(&state) {
+                job.leaving_since.get_or_insert(now.at);
+            } else {
+                job.leaving_since = None;
+            }
+        }
         // Heard of only after the stop, which ends every order.
         if self.stopped()
             && let Some(job) = &mut self.job
@@ -573,6 +599,33 @@ impl RobotLink {
         self.learn_way();
         self.go_on(now, out);
         self.report(now, out);
+    }
+
+    /// Whether the robot of `state`, which never said whether it is paused, is, by what it
+    /// lists of the pauses the fleet asked for: through with one the robot stands and is
+    /// paused, and through with the end of one it is not. What was read stays with the list
+    /// cleared.
+    ///
+    /// A pause ended by another than the fleet does not show there. The robot is out of it
+    /// once it drives, or its key is back on automatic after a person had it: they are the
+    /// only one who ends a pause the fleet may not.
+    fn pause_by_its_list(&self, state: &State) -> bool {
+        let last = self.state.as_ref();
+        let was = last.is_some_and(State::is_paused);
+        let set_off = last.is_some_and(|last| !last.driving) && state.driving;
+        let given_back = last.is_some_and(by_hand) && !by_hand(state);
+        if was && (set_off || given_back) {
+            return false;
+        }
+        let listed = state.instant_action_states.iter();
+        let done = listed
+            .filter(|a| a.action_status == ActionStatus::Finished && !self.is_over(a))
+            .filter_map(|a| {
+                let (run, number) = asked_as(&a.action_id, &[HOLD, STOP, GO])?;
+                Some(((run == self.boot_id, run, number), a))
+            });
+        done.max_by(|(a, _), (b, _)| a.cmp(b))
+            .map_or(was, |(_, a)| !is_for(&a.action_id, GO))
     }
 
     /// Reads how the order the robot still names ended while no fleet ran, so that no order
@@ -710,7 +763,7 @@ impl RobotLink {
             .filter(|a| a.action_status == ActionStatus::Finished)
             .filter(|a| {
                 let stop = asked_as(&a.action_id, &[STOP]);
-                !state.paused || first && stop.is_some_and(|(run, _)| later_run(run))
+                !state.is_paused() || first && stop.is_some_and(|(run, _)| later_run(run))
             })
             .filter_map(|a| asked_as(&a.action_id, &[HOLD, STOP]));
         for (run, number) in over {
@@ -749,7 +802,7 @@ impl RobotLink {
         let stands = listed.any(|a| {
             is_for(&a.action_id, STOP)
                 && a.action_status != ActionStatus::Failed
-                && (state.paused || !ended(a.action_status))
+                && (state.is_paused() || !ended(a.action_status))
                 && !self.is_over(a)
                 // While a stop stands, its run asks for no pause of traffic's nor its end.
                 && last_of_its_run(state, &a.action_id)
@@ -762,7 +815,7 @@ impl RobotLink {
         if stands {
             self.stop = Stop::Stands;
             // Until it stands in it, it is one the robot has yet to take.
-            if state.paused {
+            if state.is_paused() {
                 self.stop_since = None;
             } else {
                 self.stop_since.get_or_insert(now.at);
@@ -778,7 +831,7 @@ impl RobotLink {
             self.stop = Stop::TakenBack;
         } else if !matches!(self.stop, Stop::None | Stop::TakenBack) && self.refused_last(STOP) {
             self.stop = Stop::Refused;
-        } else if self.stop != Stop::Stands || !state.paused || refused {
+        } else if self.stop != Stop::Stands || !state.is_paused() || refused {
             self.stop = Stop::None;
             self.stop_since = None;
         }
@@ -788,7 +841,7 @@ impl RobotLink {
     /// ask, so one a person sets while traffic's stands cannot be told from it.
     fn note_pause(&mut self, state: &State, now: Now) {
         let by_traffic = self.held_by_traffic(state);
-        if !state.paused {
+        if !state.is_paused() {
             self.by_person = false;
         } else if (!by_traffic || self.in_doubt) && !matches!(self.stop, Stop::Asked | Stop::Stands)
         {
@@ -799,21 +852,30 @@ impl RobotLink {
         if self.by_person && self.take_back(HOLD, now) {
             self.owes_hold = true;
         }
-        if state.paused {
+        if state.is_paused() {
             self.hold_since = None;
         } else if by_traffic && !self.let_go {
             self.hold_since.get_or_insert(now.at);
         }
         self.stands_for_traffic =
-            state.paused && by_traffic && !self.by_person && !self.in_doubt && !self.stopped();
+            state.is_paused() && by_traffic && !self.by_person && !self.in_doubt && !self.stopped();
         if self.by_person || !by_traffic && !self.ends_stop() {
             self.pause.take_if(|p| is_for(&p.action.action_id, GO));
             self.passed_go = None;
             self.go_since = None;
         }
-        if self.let_go && !state.paused && !self.stopped() {
+        if self.let_go && !state.is_paused() && !self.stopped() {
             self.released = false;
         }
+        if !drives_itself(state) {
+            self.go_since = None;
+        }
+    }
+
+    /// Whether `action`, the end of a pause, is to wait: a person has taken the robot over,
+    /// and may stand by it.
+    fn is_kept_by_hand(&self, action: &Action) -> bool {
+        is_for(&action.action_id, GO) && !self.state.as_ref().is_none_or(drives_itself)
     }
 
     /// Whether the end of a pause the robot was asked for last is done.
@@ -878,11 +940,7 @@ impl RobotLink {
         let ours = ends_stop || self.held_by_traffic(state);
         if self.let_go && !self.by_person && !self.in_doubt && ours {
             // A person has taken it over, and may stand by it.
-            if !matches!(
-                state.operating_mode,
-                OperatingMode::Automatic | OperatingMode::SemiAutomatic
-            ) {
-                self.go_since = None;
+            if !drives_itself(state) {
                 return;
             }
             if self.released && !free_to_go(state) {
@@ -893,7 +951,7 @@ impl RobotLink {
             if !leaving && !self.waits_to_ask(GO, now) {
                 self.ask_pause("stopPause", GO, now, out);
             }
-        } else if self.owes_hold && !state.paused && !(self.released && by_hand(state)) {
+        } else if self.owes_hold && !state.is_paused() && !(self.released && by_hand(state)) {
             self.hold_for_traffic(now, out);
         }
     }
@@ -919,11 +977,11 @@ impl RobotLink {
         let last = ours.max_by(|(a, _), (b, _)| a.cmp(b));
         // The list was cleared since this run read it there.
         if last.is_none() {
-            return state.paused && self.stands_for_traffic;
+            return state.is_paused() && self.stands_for_traffic;
         }
         last.is_some_and(|(_, a)| {
             is_for(&a.action_id, HOLD)
-                && (state.paused || !ended(a.action_status))
+                && (state.is_paused() || !ended(a.action_status))
                 && !self.is_over(a)
         })
     }
@@ -973,7 +1031,12 @@ impl RobotLink {
             && let Some(go) = self.passed_go.take()
         {
             self.told_again = Some((go.action.action_id.clone(), self.actions_made));
-            self.send_pause(go.action, now, out);
+            if self.is_kept_by_hand(&go.action) {
+                // Goes out with the next tick that finds the robot back on its own.
+                self.pause = Some(go);
+            } else {
+                self.send_pause(go.action, now, out);
+            }
         }
         if let Some(state) = self.state.take() {
             self.settle_pause(&state, now, out);
@@ -1213,6 +1276,7 @@ impl RobotLink {
             answer_by: now.at + ANSWER_WITHIN,
             ending: None,
             ending_since: None,
+            leaving_since: None,
             went_wrong: false,
             called_off: None,
             by_hand: false,
@@ -1523,8 +1587,12 @@ impl RobotLink {
         if let Some(asked) = &self.pause
             && (self.said && !self.unheard(now) || is_for(&asked.action.action_id, STOP))
             && due(Some(asked.sent_at), AGAIN_AFTER)
+            && !self.is_kept_by_hand(&asked.action)
         {
             let action = asked.action.clone();
+            if is_for(&action.action_id, GO) {
+                self.go_since.get_or_insert(now.at);
+            }
             self.pause = Some(Asked {
                 action: action.clone(),
                 sent_at: now.at,
@@ -1600,7 +1668,7 @@ impl RobotLink {
             // Any pause may stand for hours. Whose it is this run remembers once it has read
             // it, and a run after it has a person end the pause, whatever is listed.
             let known = self.by_person || self.stop == Stop::Stands || self.stands_for_traffic;
-            let kept = state.paused && !known;
+            let kept = state.is_paused() && !known;
             let mut listed = state.instant_action_states.iter();
             let brakes = listed.any(|a| {
                 asked_as(&a.action_id, &[HOLD, STOP, GO]).is_some() && !ended(a.action_status)
@@ -1611,7 +1679,7 @@ impl RobotLink {
             let piled = if unread {
                 count >= CLEAR_ANYWAY.min(half)
             } else {
-                count >= CLEAR_AFTER.min(half) || over && !state.paused
+                count >= CLEAR_AFTER.min(half) || over && !state.is_paused()
             };
             piled && !kept && !brakes
         });
@@ -1907,6 +1975,18 @@ impl RobotLink {
                 "the robot was told to give up its order and has not said it did - it is told again; check the robot",
                 &[("task", &job.task.to_string())],
             );
+        } else if let Some(job) = &self.job
+            && job.leaving_since.is_some_and(late)
+        {
+            raise(
+                CANCEL_UNANSWERED,
+                true,
+                "the robot was told to give up its order before the fleet was started and has not come to the end of that, so it takes no work - check the robot, or clear the order there",
+                &[
+                    ("variant", "before_restart"),
+                    ("task", &job.task.to_string()),
+                ],
+            );
         }
         if state.safety_state.active_emergency_stop != ActiveEmergencyStop::None {
             raise(
@@ -1924,7 +2004,7 @@ impl RobotLink {
     fn pause_alarms(&self, now: Now, mut raise: impl FnMut(&str, bool, &str, &[(&str, &str)])) {
         let late = |since: Instant| now.at.saturating_duration_since(since) >= CANCEL_WITHIN;
         let unheard = |since: Instant| now.at.saturating_duration_since(since) >= STOP_WITHIN;
-        let paused = self.state.as_ref().is_some_and(|state| state.paused);
+        let paused = self.state.as_ref().is_some_and(State::is_paused);
         let begun = self.stop == Stop::Stands && !paused;
         if self.stop == Stop::Refused
             || (self.stop == Stop::Asked || begun) && self.stop_since.is_some_and(unheard)
@@ -1936,7 +2016,14 @@ impl RobotLink {
                 &[],
             );
         }
-        if self.by_person || self.stop_in_doubt() {
+        if self.by_person && !self.says_paused {
+            raise(
+                PAUSED_AT_ROBOT,
+                true,
+                "the robot does not say whether it is paused; it stood in a pause while the fleet did not hear it, and a person may have set it - once it is safe, end the pause at the robot and turn its key off automatic and back",
+                &[("variant", "unsaid")],
+            );
+        } else if self.by_person || self.stop_in_doubt() || self.brakes_since.is_some_and(late) {
             raise(
                 PAUSED_AT_ROBOT,
                 true,
@@ -2031,6 +2118,14 @@ const fn by_hand(state: &State) -> bool {
             | OperatingMode::Intervened
             | OperatingMode::Service
             | OperatingMode::TeachIn
+    )
+}
+
+/// Whether the robot says that it drives as the fleet tells it, rather than a person.
+const fn drives_itself(state: &State) -> bool {
+    matches!(
+        state.operating_mode,
+        OperatingMode::Automatic | OperatingMode::SemiAutomatic
     )
 }
 

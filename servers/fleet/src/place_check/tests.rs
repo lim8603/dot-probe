@@ -323,6 +323,38 @@ fn a_robot_that_boots_again_unbelieved_is_still_checked_against_where_it_was() {
     }
 }
 
+/// The robot is started again before it is believed where it says it is, and does not find its
+/// place for a while: it may stand there still, however often it is started. The next place it
+/// says takes over from that one.
+#[test]
+fn where_an_unbelieved_robot_said_it_was_is_kept_past_its_boots_until_it_says_another() {
+    for told in [true, false] {
+        for (then, unsure) in [(20.0, Some((20.0, 0.0))), (0.2, None)] {
+            let mut robot = Heard::standing_at(0.0);
+            robot.said.boot = Some("one");
+            robot.says(0.0);
+            assert_eq!(robot.says(50.0).unsure, Some((50.0, 0.0)));
+            for boot in ["two", "three"] {
+                robot.at_s += 20.0;
+                if told {
+                    robot.said.boot = Some(boot);
+                } else {
+                    robot.said.untold_boots += 1;
+                }
+                robot.said.at = None;
+                for _ in 0..2 {
+                    let lost = robot.hear();
+                    assert_eq!(lost.unsure, Some((50.0, 0.0)), "{boot}, told: {told}");
+                    assert_eq!(lost.stands, Some((0.0, 0.0)));
+                }
+            }
+            assert_eq!(robot.says(then).unsure, unsure, "told: {told}");
+            robot.said.at = None;
+            assert_eq!(robot.hear().unsure, unsure, "told: {told}");
+        }
+    }
+}
+
 /// One heard again on the way it was let drive drove there, whether it booted since or not.
 #[test]
 fn a_robot_heard_again_on_the_way_it_was_let_drive_is_believed_at_once() {

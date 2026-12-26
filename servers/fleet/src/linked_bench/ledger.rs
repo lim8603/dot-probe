@@ -145,6 +145,13 @@ impl MemoryLedger {
             .push((robot, "last_place".to_owned(), place));
     }
 
+    /// Has the ledger not hold what it does of `robot` as `kind`: the run that decided it
+    /// was gone before it was written.
+    pub(super) fn forget(&mut self, robot: Uuid, kind: &str) {
+        self.fleet_state
+            .retain(|(of, is, _)| *of != robot || is != kind);
+    }
+
     /// Writes `order`, which carries its id, as the server does before it says it took
     /// the order.
     pub(super) fn receive(&mut self, order: &HostOrder) {

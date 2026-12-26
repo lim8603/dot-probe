@@ -57,7 +57,7 @@ fn fresh() -> State {
         velocity: None,
         loads: None,
         driving: false,
-        paused: false,
+        paused: None,
         action_states: Vec::new(),
         instant_action_states: Vec::new(),
         power_supply: None,

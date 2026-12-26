@@ -72,6 +72,7 @@ fn input_with_alarms(
         available: true,
         silent: false,
         settling: false,
+        carried_off: false,
         link: probe_fleet_server::session::LinkMarks::default(),
         tripped: false,
         battery: 1.0,
