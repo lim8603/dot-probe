@@ -240,6 +240,11 @@ impl VdaRobot {
         body.do_itself(kind);
     }
 
+    /// Clears the instant actions it is through with from its list, as told to.
+    pub(super) fn clears_its_list(&self) {
+        self.body().do_itself("clearInstantActions");
+    }
+
     fn body(&self) -> MutexGuard<'_, Body> {
         self.body.lock().expect("no step of the robot panicked")
     }
