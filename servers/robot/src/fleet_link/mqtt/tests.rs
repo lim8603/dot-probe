@@ -1890,6 +1890,78 @@ fn the_robots_loops_judge_it_by_what_its_model_sets() {
     runtime.block_on(process.shutdown()).unwrap();
 }
 
+/// A payload taken aboard, and one set down, reach the disk by the look the link takes for
+/// changes, with no word from the fleet in between: a robot whose power goes then docks by
+/// what it took the payload in by.
+#[test]
+fn a_payload_taken_aboard_or_set_down_is_kept_with_the_settings() {
+    use crate::fleet_link::{FirstPose, ModelInForce};
+    use crate::kept_settings::{KeptSettings, SettingsFile, SettingsKeeper};
+    use probe_runtime::config::ModelConfig;
+    use probe_runtime::model_settings::Fitted;
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    let (process, _) = process_and_link(Uuid::new_v4(), None, |_| {});
+    let on_a_model = || {
+        let file = ModelConfig::from_toml_str(
+            "[robot]\nname = \"r\"\n[self_test]\nbrake = \"none\"\nbrake_release_test = false\n\
+             main_contactor = \"none\"\nlocalization_motion = \"none\"\n",
+        )
+        .unwrap();
+        let looks = Duration::from_mins(3);
+        let first_pose = FirstPose {
+            now: looks,
+            algorithm: looks,
+        };
+        crate::fleet_link::tests::ready(&crate::fleet_link::tests::row("f1")).with_model(
+            ModelInForce::new(file, Fitted { charge_aux: false }, first_pose),
+        )
+    };
+    let creeps = |mmps: u32| KeptSettings {
+        model: "r".to_owned(),
+        settings: Some(probe_fleet_interface_conduit::settings_to_pb(
+            &probe_fleet_interface::RobotSettings {
+                model: serde_json::from_value(serde_json::json!({
+                    "precise_drive": { "creep_mmps": mmps },
+                }))
+                .unwrap(),
+                ..Default::default()
+            },
+        )),
+        ..Default::default()
+    };
+    let dir = std::env::temp_dir().join(format!("probe-kept-load-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = SettingsFile::in_dir(&dir);
+    let mut link = on_a_model();
+    link.restore_settings(&creeps(60));
+    let mut feed = feed_of(&process, Keeps::default());
+    let keeper = Arc::new(SettingsKeeper::start(file.clone(), None, |_| {}));
+    feed.kept_settings = Some(Arc::clone(&keeper));
+    let seat = seat_on(link, feed);
+
+    // How a robot started from the disk now creeps, mm/s, once it is set to 70.
+    let restarted_creeps = || {
+        runtime.block_on(seat.look());
+        assert!(runtime.block_on(keeper.flush(Duration::from_secs(10))));
+        let mut again = on_a_model();
+        again.restore_settings(&file.load("r").expect("kept"));
+        let faster = creeps(70).settings.unwrap();
+        again.take_settings(&faster, "", &mut crate::fleet_link::Orders::default());
+        (again.docking().tuning.creep_mps * 1e3).round()
+    };
+    let is = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    assert!(is(restarted_creeps(), 70.0), "nothing aboard");
+    seat.link().transfer_begins();
+    assert!(is(restarted_creeps(), 60.0), "one may be aboard");
+    seat.link()
+        .transferred(crate::fleet_link::TransferDirection::Deliver);
+    assert!(is(restarted_creeps(), 70.0), "set down");
+    std::fs::remove_dir_all(&dir).unwrap();
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
 /// A seat on `link` and `process`, its client never connected.
 fn seat_of(link: Link, process: &RobotProcess) -> Arc<Seat> {
     seat_on(link, feed_of(process, Keeps::default()))
