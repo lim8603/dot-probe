@@ -29,7 +29,8 @@ export type PolicyKey =
   | 'restart.quarantine'
   | 'payload_hold.min_grade'
   | 'payload_hold.exception_report'
-  | 'payload_hold.on_stop';
+  | 'payload_hold.on_stop'
+  | 'payload_hold.on_cancel';
 
 /**
  * How an option is entered: one of a closed set of words, a state of charge (stored 0 – 1, shown
@@ -102,6 +103,11 @@ export const POLICY_GROUPS: readonly { group: PolicyGroup; options: readonly Pol
       { key: 'payload_hold.min_grade', input: choice('L1', 'L2', 'L3'), def: 'L2' },
       { key: 'payload_hold.exception_report', input: choice('silent', 'notify'), def: 'silent' },
       { key: 'payload_hold.on_stop', input: choice('inherit', 'wait'), def: 'inherit' },
+      {
+        key: 'payload_hold.on_cancel',
+        input: choice('refuse_continue', 'refuse_wait', 'accept_hold'),
+        def: 'refuse_continue',
+      },
     ],
   },
 ];

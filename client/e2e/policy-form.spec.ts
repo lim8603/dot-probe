@@ -192,7 +192,7 @@ async function runningOnFleet(
 }
 
 const FULL_DEFAULTS = {
-  payload_hold: { min_grade: 'L2', exception_report: 'silent', on_stop: 'inherit' },
+  payload_hold: { min_grade: 'L2', exception_report: 'silent', on_stop: 'inherit', on_cancel: 'refuse_continue' },
   order_targets: 'auto',
   charge: { when_done: 'wait_node', low_soc: 0.3, target_soc: 0.9, release_for_work_soc: 0.8 },
   work: { when_done: 'wait_node' },
