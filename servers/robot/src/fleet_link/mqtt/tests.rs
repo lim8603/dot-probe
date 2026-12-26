@@ -1595,7 +1595,8 @@ fn a_robot_moved_between_two_drives_waits_for_a_route() {
     turn(probe_robot::RobotModeState::Manual);
     stand(node.x, node.y + 0.1);
     turn(probe_robot::RobotModeState::Automatic);
-    assert!(runtime.block_on(waiting).unwrap(), "put back, it goes on");
+    let went_on = runtime.block_on(waiting).unwrap();
+    assert!(matches!(went_on, Ok(true)), "put back, it goes on");
     assert_eq!(waits(), Some(false));
 
     stand(node.x + 5.0, node.y);
@@ -1607,8 +1608,74 @@ fn a_robot_moved_between_two_drives_waits_for_a_route() {
     assert_eq!(waits(), Some(true));
     let cancel = interrupt(pb::InterruptKind::CancelTask, &task(1)).encode_to_vec();
     runtime.block_on(seat.on_interrupt(&cancel));
-    assert!(!runtime.block_on(waiting).unwrap(), "its task withdrawn");
+    let went_on = runtime.block_on(waiting).unwrap();
+    assert!(matches!(went_on, Ok(false)), "its task withdrawn");
     assert_eq!(waits(), Some(false));
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// Moved from in front of a door before it drove through, the robot has no path on its
+/// runtime for the piece through it: a cancel ends its task at once, whether it comes as
+/// the pass ends or as the robot waits for a route.
+#[test]
+fn a_cancel_of_a_robot_moved_from_in_front_of_a_door_ends_its_task() {
+    use crate::fleet_link::tests::{Offer as _, door, interrupt, ready, row, task, through_doors};
+    use prost::Message as _;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    let (process, _) = process_and_link(Uuid::new_v4(), None, |_| {});
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    let cancel = interrupt(pb::InterruptKind::CancelTask, &task(1)).encode_to_vec();
+    for as_the_pass_ends in [true, false] {
+        let on = row("f1");
+        let mut link = ready(&on);
+        let job = match link.offer(&through_doors(
+            &["B", "C", "D"],
+            &[door("door-1", "B", "C", "RF")],
+            &on.0,
+        )) {
+            crate::fleet_link::Dispatch::Take(job) => *job,
+            other => panic!("expected the task taken, got {other:?}"),
+        };
+        // As the pass leaves it: begun, and ended with the path through never sent.
+        let leg = &job.doors[0];
+        link.piece(job.run, Uuid::new_v4(), leg.through_route_of.clone());
+        link.begin_door(job.run).unwrap();
+        link.end_door(job.run);
+        let mut feed = feed_of(&process, Keeps::default());
+        let motion = tokio::sync::watch::Sender::new(*feed.motion.borrow());
+        feed.motion = motion.subscribe();
+        let seat = seat_on(link, feed);
+        let place = super::Place::end_of(&leg.through[..1]).expect("in front of the door");
+        let (x, y) = (leg.through[0].x, leg.through[0].y);
+        motion.send_modify(|m| m.pose = probe_robot::types::Pose::new(x, y + 1.0, 0.0));
+
+        if as_the_pass_ends {
+            runtime.block_on(seat.on_interrupt(&cancel));
+        }
+        let waiting = runtime.spawn({
+            let seat = Arc::clone(&seat);
+            async move { seat.wait_to_go_on(job.run, None, place).await }
+        });
+        if !as_the_pass_ends {
+            std::thread::sleep(Duration::from_millis(200));
+            assert_eq!(seat.frame().awaits_route, Some(true));
+            runtime.block_on(seat.on_interrupt(&cancel));
+        }
+        let ended = runtime
+            .block_on(async { tokio::time::timeout(Duration::from_secs(2), waiting).await })
+            .unwrap_or_else(|_| panic!("as the pass ends: {as_the_pass_ends}: it still waits"));
+        let ended = ended.unwrap().map_err(|e| e.error);
+        if as_the_pass_ends {
+            assert_eq!(ended, Err(CANCELLED.to_owned()));
+        } else {
+            assert_eq!(ended, Ok(false));
+            assert!(!seat.link().on(job.run), "ended by the cancel itself");
+        }
+    }
     runtime.block_on(process.shutdown()).unwrap();
 }
 

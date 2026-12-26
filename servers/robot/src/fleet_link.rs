@@ -2151,10 +2151,11 @@ impl Link {
         }
     }
 
-    /// The runtime refused the piece take `run` was last sent on: the robot stands where
-    /// the piece began, and a cancel from here on ends the task at once. Returns whether
-    /// one came for the piece already, which the runtime had nothing to cancel by.
-    pub fn piece_refused(&mut self, run: Run) -> bool {
+    /// The runtime holds no path of take `run`: it refused the last piece, or was never
+    /// sent it. The robot stands where the piece began, and a cancel from here on ends the
+    /// task at once. Returns whether one came for the piece already, which the runtime had
+    /// nothing to cancel by.
+    pub fn stands_between_drives(&mut self, run: Run) -> bool {
         self.progress
             .as_mut()
             .filter(|p| p.run == run)

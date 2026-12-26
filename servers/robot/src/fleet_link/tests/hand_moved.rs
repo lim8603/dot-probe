@@ -711,6 +711,27 @@ fn a_robot_waiting_for_a_route_gives_its_task_up_and_takes_it_again() {
     }
 }
 
+/// Left aside of the node its route turns at, a hair short of it and facing off, the
+/// robot turns, finds itself beside the node and waits for a route: the fleet's
+/// withdrawal ends its task there, though the turn was the last it drove.
+#[test]
+fn a_robot_waiting_beside_a_node_it_turned_at_gives_its_task_up() {
+    for short in [0.002, 0.005, 0.009, 0.02] {
+        let mut robot = Robot::under_way(Setting::EMPTY);
+        robot.take_over();
+        robot
+            .runtime
+            .correct_pose(probe_robot::Pose::new(8.0 - short, 0.35, 0.7));
+        robot.wait(100);
+        robot.back_to_automatic(20_000);
+        assert_eq!(robot.frame().awaits_route, Some(true), "{short} m short");
+        robot.runtime.cancel_task();
+        robot.wait(1_000);
+        assert_eq!(robot.ended.as_deref(), Some(CANCELLED), "{short} m short");
+        assert!(robot.runtime.current_task().is_none(), "{short} m short");
+    }
+}
+
 /// The switch turned away and back again and again, the robot moved a little each
 /// time, or on the way still slowing: it warns, drives on, and ends its task once.
 #[test]

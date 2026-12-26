@@ -1673,12 +1673,13 @@ impl RobotRuntime {
     /// drives a link starts slowing it at once, at its drive profile's deceleration
     /// as a hold does, and the task ends once it stands: a cancel is no stop, and
     /// thrown to a stand the robot would throw its load. A full stop is never put
-    /// off. See ADR-106.
+    /// off. A robot kept from turning on, held or off its path, waits for no turn: what
+    /// keeps it may last until the cancel is answered. See ADR-106.
     pub fn cancel_task(&mut self) {
         if self.run == RobotRunState::Navigating
             && let Some(task_id) = self.current_task_id
         {
-            if self.turning_on_spot() {
+            if self.turning_on_spot() && !self.slows_to_stand() {
                 self.cancel_after_turn = Some(task_id);
                 return;
             }
@@ -2465,11 +2466,10 @@ impl RobotRuntime {
         if self.cancel_after_turn.is_some() {
             // A cancel waits only for the turn: no leg is taken up meanwhile.
             let (x, y, theta) = (self.odometry.x(), self.odometry.y(), self.odometry.theta());
-            // Off automatic the turn is a person's to finish, and one the robot was
-            // carried out of has no end.
-            let by_hand =
-                (!self.mode.is_automatic() || self.hands.carried) && velocity.is_stopped();
-            if by_hand || self.path_follower.turn_finished(x, y, theta) {
+            // Off automatic the turn is a person's to finish, held it goes no further,
+            // and one the robot was carried out of has no end.
+            let held_up = (self.slows_to_stand() || self.hands.carried) && velocity.is_stopped();
+            if held_up || self.path_follower.turn_finished(x, y, theta) {
                 self.drop_task();
                 return true;
             }
@@ -3506,6 +3506,38 @@ mod tests {
                 "cancelled first: {cancelled_first}"
             );
             assert_eq!(rt.run_state(), RobotRunState::Idle);
+        }
+    }
+
+    /// Held by the fleet or by its own work mid-turn, the robot turns no further: a cancel
+    /// then, or one that waited for the turn, ends the task once it stands. The fleet lets
+    /// a robot it cancels go only once the cancel is answered.
+    #[test]
+    fn a_cancel_of_a_turn_held_up_does_not_wait_for_it() {
+        for by_fleet in [true, false] {
+            for cancelled_first in [true, false] {
+                let told = format!("by the fleet: {by_fleet}, cancelled first: {cancelled_first}");
+                let mut rt = make_runtime();
+                let task = turning(&mut rt);
+                if cancelled_first {
+                    rt.cancel_task();
+                }
+                if by_fleet {
+                    rt.set_held(true);
+                } else {
+                    rt.set_work_held(true);
+                }
+                let mut ended = false;
+                for tick in 0..200 {
+                    if tick == 100 && !cancelled_first {
+                        assert_eq!(rt.current_task(), Some(task), "{told}");
+                        rt.cancel_task();
+                    }
+                    ended |= cancelled(&rt.tick(20), task);
+                }
+                assert!(ended && rt.current_task().is_none(), "{told}");
+                assert_eq!(rt.run_state(), RobotRunState::Idle, "{told}");
+            }
         }
     }
 

@@ -1442,7 +1442,18 @@ impl Seat {
     /// on from elsewhere it would cross the floor to the next drive's first node. It
     /// says so instead, for the fleet to give it a route, and goes on by itself only
     /// from `place`. Returns `false` once the robot left the take. See ADR-018.
-    async fn wait_to_go_on(&self, run: Run, node: Option<u32>, place: Place) -> bool {
+    ///
+    /// # Errors
+    /// The fleet cancelled the take before the robot was known to stand here.
+    async fn wait_to_go_on(
+        &self,
+        run: Run,
+        node: Option<u32>,
+        place: Place,
+    ) -> Result<bool, Ending> {
+        if self.link().stands_between_drives(run) {
+            return Err(Ending::of(CANCELLED));
+        }
         let mut cycle = tokio::time::interval(DRIVE_CYCLE);
         loop {
             // Off automatic a person has it: where they leave it is what counts. Nor
@@ -1458,13 +1469,13 @@ impl Seat {
                 )
             };
             if !on {
-                return false;
+                return Ok(false);
             }
             if news {
                 self.report();
             }
             if released && away == Some(false) {
-                return true;
+                return Ok(true);
             }
             cycle.tick().await;
         }
@@ -1482,7 +1493,7 @@ impl Seat {
     ) -> Result<(), Ending> {
         while self
             .wait_to_go_on(job.run, Some(job.last_node), place)
-            .await
+            .await?
         {
             let ended = self.work_at_port(job.run, step, dock, job.stays).await;
             if !ended.as_ref().is_err_and(|e| e.turned_back) {
@@ -1515,7 +1526,7 @@ impl Seat {
                 return Err(Ending::of(CANCELLED));
             }
             *unsettled = None;
-            if !self.wait_to_go_on(run, Some(leg.after), *place).await {
+            if !self.wait_to_go_on(run, Some(leg.after), *place).await? {
                 return Ok(());
             }
             let Some(port) = &self.feed.port else {
@@ -1640,7 +1651,7 @@ impl Seat {
         loop {
             if !self.on_automatic() || self.is_away(place) {
                 *unsettled = None;
-                if !self.wait_to_go_on(run, None, place).await {
+                if !self.wait_to_go_on(run, None, place).await? {
                     return Ok(false);
                 }
             }
@@ -1652,7 +1663,7 @@ impl Seat {
                 Ok(Driven::Left) => return Ok(false),
                 // Refused for the switch, turned as the path went out.
                 Err(PATH_REFUSED) if !self.on_automatic() => {
-                    if self.link().piece_refused(run) {
+                    if self.link().stands_between_drives(run) {
                         return Err(Ending::of(CANCELLED));
                     }
                 }
