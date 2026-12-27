@@ -49,6 +49,25 @@ export async function loginAsAdmin(page: Page) {
   await loginAs(page, ADMIN_USER, ADMIN_PASS);
 }
 
+/**
+ * Opens the console with the saved session shown as an Operator's; the tokens stay the admin's. To be
+ * called before the first page load. The role is kept through a refresh as well, which brings the
+ * account's own: a whole run outlasts the token it starts with.
+ */
+export async function showAsOperator(page: Page) {
+  await page.addInitScript(() => {
+    const saved = JSON.parse(localStorage.getItem('probe.auth') ?? 'null') as { user?: object } | null;
+    if (saved?.user) {
+      localStorage.setItem('probe.auth', JSON.stringify({ ...saved, user: { ...saved.user, role: 'operator' } }));
+    }
+  });
+  await page.route('**/api/v1/auth/refresh', async (route) => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    return route.fulfill({ response, json: { ...((await response.json()) as object), role: 'Operator' } });
+  });
+}
+
 /** API token for the account, or `null` when login fails so a spec can skip on a DB without that account. */
 export async function apiTokenAs(
   request: APIRequestContext,

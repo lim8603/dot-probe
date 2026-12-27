@@ -7,6 +7,7 @@ import {
   FLEET_WS_URL,
   fleetRoute,
   refuseDownFleet,
+  showAsOperator,
   standInFleetInstall,
 } from './helpers';
 import { expect, forceDeletePath, test, type Cleanup } from './fixtures';
@@ -3373,10 +3374,7 @@ test('monitor order tab - waiting orders are listed as they will be assigned, an
 
 test('monitor order tab - a role below manager reads the priorities and cannot change them', async ({ page }) => {
   await mockFleetSocket(page, frame(ordersByPriority()));
-  await page.addInitScript(() => {
-    const saved = JSON.parse(localStorage.getItem('probe.auth') ?? '{}') as { user?: object };
-    localStorage.setItem('probe.auth', JSON.stringify({ ...saved, user: { ...saved.user, role: 'operator' } }));
-  });
+  await showAsOperator(page);
   await page.goto('/fleet');
   const ops = page.getByRole('region', { name: ko.ops.title });
   await ops.locator('[data-chip="order"]').click();
@@ -6214,10 +6212,7 @@ test('emergency stop - one robot is stopped from its popup at once, and one that
 test('emergency stop - stops the fleet has not read are not shown as none, and who is no administrator only reads', async ({
   page,
 }) => {
-  await page.addInitScript(() => {
-    const saved = JSON.parse(localStorage.getItem('probe.auth') ?? 'null');
-    if (saved?.user) localStorage.setItem('probe.auth', JSON.stringify({ ...saved, user: { ...saved.user, role: 'operator' } }));
-  });
+  await showAsOperator(page);
   const fleet = await commandedFleet(page, estopFrame(null), STOP_POSTS);
   await page.goto('/fleet');
   const { cell, panel, release, resume } = estopParts(page);
