@@ -28,6 +28,8 @@ use probe_proto::agent::agent_reporting_service_server::AgentReportingService;
 use sqlx::PgPool;
 use tonic::{Request, Response, Status, Streaming};
 
+use crate::message_codes as codes;
+
 /// Default address of the inbound surface. Clear of axum (8080), Fleet (21061)
 /// and order-sim (21081), in the same 27xxx group as the agent's control port
 /// (27412).
@@ -522,14 +524,22 @@ fn start_due(agent_id: &str) -> bool {
     true
 }
 
+/// How long after its agent's start a fleet still waits for a partner no agent answers for: both
+/// hosts and this server may be coming up after one power cut. Past it a start nobody asked for
+/// would come as a surprise to whoever works at that partner.
+const START_WAITS_FOR: std::time::Duration = std::time::Duration::from_mins(10);
+
 /// Why each waiting program was last not started, so that a wait is logged once.
 static START_HELD: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<uuid::Uuid, String>>,
 > = std::sync::LazyLock::new(Default::default);
 
 /// Starts the programs `frame`'s agent left to this server after its host booted, where the
-/// ledger has them start on their own and they may run now. The rest wait: the agent asks again
-/// with every frame. See ADR-081.
+/// ledger has them start on their own and they may run now. See ADR-081.
+///
+/// The wait of one whose partner runs is over, and so is that of one not to start on its own:
+/// left waiting, it would start by itself hours later, when a person stops the partner or turns
+/// the option on. One whose partner cannot be asked waits [`START_WAITS_FOR`].
 pub async fn start_awaiting(pool: &PgPool, frame: &pb::HealthReport) {
     let installs = match installs_of(pool, &frame.agent_id).await {
         Ok(installs) => installs,
@@ -539,16 +549,32 @@ pub async fn start_awaiting(pool: &PgPool, frame: &pb::HealthReport) {
         }
     };
     for install in installs {
-        // By the ledger, not by what the agent holds: a change it has not heard of counts.
-        let waits = install.autostart_enabled
-            && frame
-                .managed
-                .iter()
-                .any(|m| m.awaits_start && m.package_name == install.name);
+        let waits = frame
+            .managed
+            .iter()
+            .any(|m| m.awaits_start && m.package_name == install.name);
         if !waits {
             continue;
         }
-        let ended = crate::entities::sw_operations::start_after_boot(pool, install.id).await;
+        // By the ledger, not by what the agent holds: a change it has not heard of counts.
+        let ended = if install.autostart_enabled {
+            crate::entities::sw_operations::start_after_boot(pool, install.id).await
+        } else {
+            Err(crate::error::ApiError::Validation(
+                "it is not to start on its own".to_owned(),
+            ))
+        };
+        let over = !install.autostart_enabled
+            || matches!(&ended, Err(crate::error::ApiError::Refused(refusal))
+                if refusal.code == codes::FLEET_PAIR_OTHER_RUNNING
+                    || refusal.code == codes::FLEET_PAIR_OTHER_UNKNOWN
+                        && frame.agent_uptime_secs >= START_WAITS_FOR.as_secs());
+        if over
+            && let Err(e) =
+                crate::entities::sw_operations::give_up_start_after_boot(pool, install.id).await
+        {
+            tracing::warn!(instance = %install.id, error = %e, "its wait for a start goes on");
+        }
         let mut held = START_HELD
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
