@@ -4,7 +4,11 @@ A host is a Linux container with an agent, which installs and runs the fleet as 
 site, and a PostgreSQL container of its own; the second host's database is a streaming copy of
 the first one's. Solution runs on this machine, on a database made for the drill. Nothing the
 drill makes shares a name, a port or a database with the development stack, and nothing but
-what the drill named and labelled is ever removed. No robot takes part (See ADR-081, ADR-082).
+what the drill named and labelled is ever removed. See ADR-081, ADR-082.
+
+Orders are moves on the demo world. The robot that does them is the fleet's own stand-in, which
+runs inside the fleet's process and drives nothing: an order that ends shows the fleet's work and
+its records, and nothing of a robot or its link.
 
 Simulated, and said so in the report:
   power      `docker kill` of the host and its database at once stands for a power cut.
@@ -19,11 +23,10 @@ Scenes:
                  installed) and off again (standby stopped, the active one installed). An
                  action out of order is refused
   2   left       failover off, as the screen leaves it: the main host dies. Nothing takes over
-                 by itself; the backup is refused while the main was heard within a minute,
-                 also on a person's word, then started on that word, and drives. The word is on
+                 by itself, and every order the main said yes to is in the backup's ledger. The
+                 backup is refused while the main was heard within a minute, also on a person's
+                 word, then started on that word, drives and takes an order. The word is on
                  record, and the main stays down when its host returns
-  2b  left, told the same with the backup's host given the turned-off settings beforehand, and
-                 its database promoted by hand, as nothing does so with failover off
   3a  one back   failover off, the running fleet's host goes down and returns: it starts
   3b  other back failover off, both go down, only the other host returns: its fleet is not
                  started, and its wait ends after ten minutes, a constant of the product
@@ -35,6 +38,9 @@ Scenes:
   4   made again the backup's database falls behind, both fleets stop, the pair is undone and
                  made again with the hosts the other way round, and the one behind starts
                  first: it does not take over, and the other one does with its later records
+  5   backup gone failover off, the backup's host and its database go down: the main takes new
+                 orders and ends them, says that its records are in one place only, and what it
+                 wrote meanwhile is in the backup's ledger once that is back
 
 From the setup on both fleets are read every 0.2 s, and no scene passes with both driving at
 once. What could not be read is no evidence: it is counted apart, and a scene mostly unread is
@@ -128,6 +134,20 @@ RUNNING, UNKNOWN = "fleet_pair.other_running", "fleet_pair.other_unknown"
 # The product's own bounds, waited out here: how long a report that a fleet runs is believed,
 # and how long a fleet waits after a boot for the host that ran last.
 HEARD_SECS, WAITS_SECS = 60, 600
+
+# What the product is to say of itself in two of the scenes, each as the code of an alarm of the
+# fleet. None = not settled yet, and what rests on it is NOT REACHED.
+SAYS_ONE_COPY: str | None = None  # the main, while its records are in its own database only
+SAYS_PROMOTED: str | None = None  # the backup a person started, of its database now the primary
+
+# How long the drill waits for one commit, one order taken and one order ended before it calls
+# them stopped for good. Its own bounds, not the product's.
+COMMIT_LIMIT, TAKEN_LIMIT, ENDED_LIMIT = 60, 60, 120
+# Orders are sent up to the power cut, so the last one answered is as old as this at most.
+LAST_ANSWER = 3.0
+WORLD = REPO / "deploy" / "examples" / "demo-world.ir.json"
+# Two neighbours in it, the first being where the stand-in robot starts.
+PLACES = ("N-DOOR-N", "N-WH-N")
 
 SAMPLE_EVERY = 0.2
 PROBE_FRESH = 1.0
@@ -352,6 +372,57 @@ def judge_order(seen: dict[str, float]) -> tuple[str, str]:
     return (PASS if times == sorted(times) else FAIL), order
 
 
+def judge_on_backup(answered: set[str], unanswered: int, held: set[str] | None,
+                    last_answer: float | None) -> tuple[str, str]:
+    """That every order the main said yes to is in the backup's ledger. `held` = the orders there,
+    None = not read; `last_answer` = how long before the power cut the last yes came."""
+    detail = f"{len(answered)} answered, {unanswered} not"
+    if not answered or last_answer is None:
+        return UNREACHED, f"no order was answered: {detail}"
+    if held is None:
+        return UNREACHED, f"the backup's ledger was not read: {detail}"
+    if missing := answered - held:
+        return FAIL, f"{len(missing)} of them not on the backup: {sorted(missing)[:5]}"
+    if last_answer > LAST_ANSWER:
+        return UNREACHED, f"the last answer came {last_answer:.1f} s before the cut: {detail}"
+    return PASS, f"{detail} · the last answer {last_answer:.1f} s before the cut"
+
+
+def judge_commit(took: float | None, limit: float = COMMIT_LIMIT) -> tuple[str, str]:
+    """That a commit goes on; `took` = seconds from its start to its end, None = never seen."""
+    if took is None or took > limit:
+        return FAIL, f"a commit had not ended after {limit:.0f} s"
+    return PASS, f"a commit begun as the backup went down took {took:.1f} s"
+
+
+def judge_ended(orders: dict[str, str | None]) -> tuple[str, str]:
+    """That each order was taken and completed; its state, None = it was never taken."""
+    said = ", ".join(f"{name}: {state or 'not taken'}" for name, state in orders.items())
+    if not orders:
+        return UNREACHED, "no order was sent"
+    done = all(state == "ORDER_COMPLETED" for state in orders.values())
+    return (PASS if done else FAIL), said
+
+
+def judge_caught_up(written: set[str], held: set[str] | None, streams: bool) -> tuple[str, str]:
+    """That the backup's ledger holds what was `written` while it was down. A connection alone does
+    not show that."""
+    if not written:
+        return UNREACHED, "nothing was written while the backup was down"
+    missing = written - (held or set())
+    detail = f"{len(written) - len(missing)} of {len(written)} orders there, streaming: {streams}"
+    return (FAIL if missing or not streams else PASS), detail
+
+
+def judge_says(code: str | None, alarms: set[str] | None) -> tuple[str, str]:
+    """That a fleet raised alarm `code`, by the codes of its `alarms`, None = not read."""
+    if code is None:
+        return UNREACHED, f"what the product is to say is not settled yet; raised: {alarms}"
+    if alarms is None:
+        return UNREACHED, "its alarms were not read"
+    return (PASS if code in alarms else FAIL), f"{code} among {sorted(alarms)}"
+
+
 def verdict_of(steps: list[tuple[str, str, str]]) -> str:
     """A scene's verdict from its steps'; one without any showed nothing."""
     said = {verdict for _, verdict, _ in steps}
@@ -561,6 +632,46 @@ def frames_of(text: str) -> list[dict]:
         out.append(frame)
         rest = rest[end:].lstrip()
     return out
+
+
+def ws_text(read) -> str:
+    """The first text message of a WebSocket's server; `read(n)` gives exactly `n` bytes."""
+    message = b""
+    while True:
+        head, size = read(2)
+        code, size = head & 0x0F, size & 0x7F
+        if size > 125:
+            size = int.from_bytes(read(2 if size == 126 else 8), "big")
+        body = read(size)
+        if code == 8:
+            raise OSError("the socket was closed")
+        # Neither a ping nor a pong; a message may come in several frames.
+        if code < 8:
+            message += body
+            if head & 0x80:
+                return message.decode()
+
+
+def fleet_frame(port: int, bearer: str) -> dict:
+    """The fleet's state as its console socket sends it: the one place it names its alarms."""
+    with socket.create_connection(("127.0.0.1", port), 3) as s, s.makefile("rb") as stream:
+        s.settimeout(10)
+        key = base64.b64encode(secrets.token_bytes(16)).decode()
+        s.sendall((f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n"
+                   f"Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n"
+                   f"Sec-WebSocket-Protocol: probe.fleet.v1, bearer.{bearer}\r\n\r\n").encode())
+
+        def read(n: int) -> bytes:
+            got = stream.read(n)
+            if len(got) < n:
+                raise OSError("the socket ended")
+            return got
+        status = stream.readline()
+        while stream.readline().strip():
+            pass
+        if b" 101 " not in status:
+            raise OSError(f"the console socket: {status.decode(errors='replace').strip()}")
+        return json.loads(ws_text(read))
 
 
 # The boot mark is replaced on every start of the container, which is a boot of the host, and
@@ -822,6 +933,83 @@ class Drill:
         docker("exec", HOST[side], "sh", "-c", "kill -9 $(cat /host/agent.pid)")
         self.note(f"the agent of {side} ended; its host starts it again")
 
+    # Orders
+
+    def submit(self, side: str, name: str, place: str, timeout: float) -> str:
+        """Sends order `name` to the fleet of `side`: `taken`, `refused` or `unanswered`. The same
+        name sent again is the same order to the fleet."""
+        order = {"order_source": "MES", "kind": "ORDER_KIND_MOVE", "dest_zone_id": place,
+                 "envelope": {"message_id": str(uuid.uuid4()), "correlation_id": name}}
+        answer = self.order_service(side, "SubmitOrder", order, timeout)
+        return "unanswered" if answer is None else "taken" if answer.get("success") else "refused"
+
+    def order_service(self, side: str, method: str, body: dict, timeout: float) -> dict | None:
+        """Calls the order service of `side`; None when it gave no answer."""
+        try:
+            out = subprocess.run(
+                ["grpcurl", "-plaintext", "-max-time", f"{max(timeout, 1):.0f}", "-import-path",
+                 str(REPO / "proto"), "-proto", "order.proto", "-d", "@",
+                 f"127.0.0.1:{PORTS[side]['grpc']}", f"probe.order.OrderService/{method}"],
+                input=json.dumps(body), capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=timeout + 5)
+            return json.loads(out.stdout) if out.returncode == 0 else None
+        except (subprocess.TimeoutExpired, ValueError):
+            return None
+
+    def place(self, side: str, place: str, within: float = TAKEN_LIMIT) -> str | None:
+        """Sends one order until the fleet of `side` takes it, as an upstream does; its name, or
+        None when it was not taken within `within` seconds."""
+        name, ends = f"pair-{uuid.uuid4().hex[:12]}", time.monotonic() + within
+        while (left := ends - time.monotonic()) > 0:
+            if self.submit(side, name, place, min(left, 10)) == "taken":
+                self.note(f"order {name} to {place} taken by {side}")
+                return name
+            time.sleep(0.5)
+        return None
+
+    def ended(self, side: str, name: str) -> str:
+        """The state order `name` is in once it completed, or after `ENDED_LIMIT`."""
+        state = "unknown"
+
+        def completed() -> bool:
+            nonlocal state
+            answer = self.order_service(side, "GetOrderStatus", {"order_id": name}, 5)
+            state = (answer or {}).get("state", state)
+            return state == "ORDER_COMPLETED"
+        self.wait(completed, ENDED_LIMIT, 1)
+        return state
+
+    def orders_on(self, side: str) -> set[str] | None:
+        """The orders in the ledger of `side`, by the names they were sent under."""
+        said = self.db.try_sql(side, "SELECT external_id FROM ledger.orders")
+        return None if said is None else set(said.split())
+
+    def commit(self, side: str, limit: float = COMMIT_LIMIT) -> float | None:
+        """Seconds one commit takes on the database of `side`; None when it is not done by
+        `limit`, past which nothing is waited for."""
+        began = time.monotonic()
+        writer = subprocess.Popen(
+            ["docker", "exec", NODE[side], "psql", "-U", "probe", "-d", LEDGER, "-v",
+             "ON_ERROR_STOP=1", "-qc", f"INSERT INTO drill(tag) VALUES ('{uuid.uuid4().hex}')"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            return time.monotonic() - began if writer.wait(limit) == 0 else None
+        except subprocess.TimeoutExpired:
+            writer.kill()
+            return None
+
+    def alarms(self, side: str) -> set[str] | None:
+        try:
+            frame = fleet_frame(PORTS[side]["http"], token(self.key, self.user, "fleet_access"))
+            return {alarm["code"] for alarm in frame["alarms"]}
+        except (OSError, ValueError, KeyError):
+            return None
+
+    def says(self, side: str, code: str | None) -> tuple[str, str]:
+        if code is not None:
+            self.wait(lambda: code in (self.alarms(side) or ()), 30, 1)
+        return judge_says(code, self.alarms(side))
+
     # Hosts
 
     def run_db(self, side: str) -> None:
@@ -984,6 +1172,9 @@ class Drill:
             "FLEET_PAIR_ADDR": f"0.0.0.0:{BEAT_PORT}",
             "FLEET_PAIR_PEERS": f"{HOST[other]}:{BEAT_PORT}",
             "FLEET_NEW_PLACE_WAIT_S": "3",
+            # A path within the release, which is what the agent starts the fleet in.
+            "WORLD_IR_PATH": WORLD.name,
+            "FLEET_STUB_ROBOTS": "1",
             "REWIND_DIR": "/host/rewind",
             "RUST_LOG": "info",
         }
@@ -1064,11 +1255,12 @@ class Drill:
                 raise RuntimeError(f"a container does not reach Solution's port {port}, which "
                                    f"listens on {self.bind} (try --bind 0.0.0.0)")
 
-        _, agent_release, _ = self.release(AGENT_PACKAGE, {"readme.txt": b"the drill's agent\n"})
+        _, agent_release, agent_build = self.release(AGENT_PACKAGE, {"readme.txt": b"the drill's agent\n"})
         manifest = {"schema_version": 1, "package_name": FLEET_PACKAGE,
                     "executable": "fleet-serve", "peer_port": PEER_PORT, "stop_grace_secs": 10}
         self.package, _, artifact = self.release(FLEET_PACKAGE, {
             "probe-manifest.json": json.dumps(manifest).encode(),
+            WORLD.name: WORLD.read_bytes(),
             "fleet-serve": (BIN_DIR / "fleet-serve").read_bytes()})
         for side in SIDES:
             self.first_install(side, artifact, self.enrol(side, agent_release))
@@ -1076,8 +1268,12 @@ class Drill:
         self.stop_fleet("B")
         self.copy_a_to_b()
         world = self.must("POST", "/maps", {"name": "pair drill"})
+        # A solution started as a simulation names two simulators. Nothing runs behind these.
+        simulator = self.must("POST", "/sw-instances", {
+            "artifact_id": agent_build, "host_name": f"{PREFIX}simulators"})["id"]
         self.solution = self.must("POST", "/solutions", {
-            "name": "pair drill", "map_id": world["id"],
+            "name": "pair drill", "map_id": world["id"], "environment_profile": "SIMULATION",
+            "sim_order_sw_instance_id": simulator, "sim_robot_sw_instance_id": simulator,
             "fleet_sw_instance_id": self.install["A"],
             "fleet_backup_sw_instance_id": self.install["B"]})["id"]
         self.pair_id = self.sql("SELECT id FROM fleet_pairs "
@@ -1107,12 +1303,17 @@ class Drill:
             self.control(side, "Stop")
             self.wait(down, 20, 0.5)
         if not down():
-            raise RuntimeError(f"the fleet on {side} does not stop: {self.managed(side)}")
+            # Work under way holds an ordinary stop, and here nothing hangs on that work.
+            self.note(f"force-stop the fleet on {side}")
+            self.api("POST", f"/sw-instances/{self.install[side]}/force-stop")
+            if not self.wait(down, 20, 0.5):
+                raise RuntimeError(f"the fleet on {side} does not stop: {self.managed(side)}")
 
     def start_again(self) -> None:
         """Both hosts up, both fleets stopped, B's database a copy of A's and the pair's lease
-        as of a new pair. The lease is put back in the drill's database, not by the product:
-        a scene must not begin with what the one before it left."""
+        as of a new pair, no solution running and no order left. The lease, the solution and the
+        orders are put back in the drill's databases, not by the product: a scene must not
+        begin with what the one before it left."""
         self.link(True)
         down = [side for side in SIDES if not self.watch.powered[side]]
         if down:
@@ -1127,6 +1328,8 @@ class Drill:
             raise RuntimeError("A's database is no primary: this run cannot go on")
         self.db.sql("A", "ALTER SYSTEM RESET synchronous_standby_names")
         self.db.sql("A", "SELECT pg_reload_conf()")
+        self.db.sql("A", "TRUNCATE ledger.orders, ledger.fleet_state CASCADE")
+        self.sql("UPDATE solutions SET state = 'Stopped'")
         if self.db.try_sql("B", "SELECT pg_is_in_recovery()") != "t" \
                 or not self.wait(self.streams, 10, 0.5):
             self.copy_a_to_b()
@@ -1165,13 +1368,17 @@ class Drill:
                  "holder_epoch = NULL, holder_host = NULL, generation = 0, "
                  "standby_db = 'unknown', lease_db = 'pending', lease_timeline = NULL")
 
-    def give_b_off(self) -> None:
-        """Gives B's host the turned-off settings too, which takes A down for it."""
-        self.stop_fleet("A")
-        self.done("the install on B", self.put("B"))
-        self.stop_fleet("B")
-        self.done("the start of A", self.control("A", "Start"))
-        self.until("A", "active", 60)
+    def served(self) -> None:
+        """The solution started on A's fleet, which has ended an order. Started after the fleet:
+        the draft brings no world, so the fleet keeps the one it took when none was running."""
+        self.must("POST", f"/solutions/{self.solution}/start")
+        if not self.wait(lambda: (self.watch.status["A"] or {}).get("serving_solution")
+                         == self.solution, 30):
+            raise RuntimeError("A's fleet does not serve the solution")
+        name = self.place("A", PLACES[0], 30)
+        state = self.ended("A", name) if name else "not taken"
+        if state != "ORDER_COMPLETED":
+            raise RuntimeError(f"an order on a sound pair ended {state}: orders show nothing here")
 
     def heard_running(self, side: str) -> None:
         """Waits for a fresh report that the fleet runs, so that what follows has a minute."""
@@ -1257,28 +1464,51 @@ class Drill:
         s.expect("no fleet says that its ledger is shared", not shared, f"said on: {shared}")
         self.note("the order was sent to the API: this shows nothing of the screen (--hold does)")
 
-    def left(self, s: Scene, told: bool = False) -> None:
-        self.ready(self.turned_off, *([self.give_b_off] if told else []),
-                   lambda: self.heard_running("A"))
+    def orders_until(self, cut: threading.Event, sent: list[tuple[float, str, str]]) -> None:
+        """Sends orders to A one after another until `cut`; `sent` = when each was over, its name
+        and how it went."""
+        while not cut.is_set():
+            name = f"pair-{uuid.uuid4().hex[:12]}"
+            went = self.submit("A", name, PLACES[len(sent) % 2], 5)
+            sent.append((time.monotonic(), name, went))
+            cut.wait(0.1)
+
+    def left(self, s: Scene) -> None:
+        self.ready(self.turned_off, self.served, lambda: self.heard_running("A"))
         words = "audit_log WHERE action = 'sw_instance.other_seen_stopped'"
         before = int(self.sql(f"SELECT count(*) FROM {words}"))
+        gone, sent = threading.Event(), []
+        sender = threading.Thread(target=self.orders_until, args=(gone, sent), daemon=True)
+        sender.start()
+        time.sleep(8)
+        # Taken before the kill: a yes that came while it was under way counts all the same.
+        cutting = time.monotonic()
         self.power_off("A")
         cut = time.monotonic()
+        gone.set()
         s.judge("a person's word does not count against a report of just now", judge_refusal(
             *self.control("B", "Start", "A"), RUNNING, by_report="true", confirmable="false"))
+        sender.join(15)
+        yes = {name: at for at, name, went in sent if went == "taken"}
+        held = self.wait(lambda: (got := self.orders_on("B")) and yes.keys() <= got and got, 10, 0.5)
+        s.judge("every order the main said yes to is on the backup", judge_on_backup(
+            set(yes), len(sent) - len(yes), held or self.orders_on("B"),
+            max(0.0, cutting - max(yes.values())) if yes else None))
         # A report on its way when the power went may have come in after it.
         time.sleep(max(0.0, HEARD_SECS + 5 - (time.monotonic() - cut)))
         s.judge("nothing takes over by itself", judge_never_ran(self.watch.since(cut), "B"))
         s.judge("the start asks whether the other one was seen stopped", judge_refusal(
             *self.control("B", "Start"), UNKNOWN, confirmable="true",
             other_install=self.install["A"]))
-        if told:
-            self.db.sql("B", "SELECT pg_promote()")
-            self.note("B's database promoted by hand")
         self.went(s, "on a person's word it starts", self.control("B", "Start", "A"))
         drives = self.wait(lambda: self.watch.now()["B"] == "active", 60)
         s.expect("it drives", drives, f"{self.watch.now()['B']} · phase "
                  f"{(self.watch.status['B'] or {}).get('phase')} · {self.last_word('B')}")
+        # A fleet whose database takes no write says that it is active all the same.
+        name = self.place("B", PLACES[0]) if drives else None
+        s.expect("it takes an order into its ledger", name and name in (self.orders_on("B") or ()),
+                 f"order {name}")
+        s.judge("it says that its database is the primary now", self.says("B", SAYS_PROMOTED))
         rows = json.loads(self.sql(
             "SELECT coalesce(json_agg(json_build_object('user_id', user_id, 'detail', detail)), "
             f"'[]') FROM (SELECT * FROM {words} ORDER BY id OFFSET {before}) said"))
@@ -1425,6 +1655,38 @@ class Drill:
                  f"{self.watch.now()} · generation {pair['generation']} · {pair['holder_host']}")
         s.expect("with the later record", late in self.db.rows("A"), "read from A's database")
 
+    def backup_gone(self, s: Scene) -> None:
+        self.ready(self.turned_off, self.served)
+        if not self.streams():
+            raise NotReached("B's database does not follow A's before it goes down")
+        self.power_off("B")
+        cut, took = time.monotonic(), []
+        writer = threading.Thread(target=lambda: took.append(self.commit("A")), daemon=True)
+        writer.start()
+        orders: dict[str, str | None] = {}
+        for i in range(3):
+            name = self.place("A", PLACES[(i + 1) % 2])
+            if name is None:
+                orders[f"order {i + 1}"] = None
+                break
+            if i == 0:
+                self.note(f"the first order was taken {time.monotonic() - cut:.1f} s after the "
+                          "backup went down")
+            orders[name] = self.ended("A", name)
+        writer.join(COMMIT_LIMIT + 10)
+        s.judge("commits go on", judge_commit(took[0] if took else None))
+        s.judge("new orders are taken and completed", judge_ended(orders))
+        s.judge("the main says that its records are in one place", self.says("A", SAYS_ONE_COPY))
+        s.expect("the main still drives", self.watch.now()["A"] == "active",
+                 str(self.watch.now()))
+        written = {name for name in orders if orders[name] is not None}
+        self.power_on("B")
+        back = time.monotonic()
+        self.wait(lambda: self.streams() and written <= (self.orders_on("B") or set()), 90, 1)
+        s.judge("the backup catches up", judge_caught_up(written, self.orders_on("B"), self.streams()))
+        self.note(f"looked at the backup's ledger {time.monotonic() - back:.0f} s after its return")
+        s.judge("the backup's fleet stays down", judge_never_ran(self.watch.since(cut), "B"))
+
     # A person at the screens
 
     def hold(self, minutes: float) -> None:
@@ -1457,8 +1719,9 @@ class Drill:
 
     def report(self) -> None:
         lines = ["Pair drill" + (" — REHEARSAL, no verdict on the product" if self.short else ""),
-                 "Simulated: power cuts (docker kill), host boots (the boot mark), and in every "
-                 "scene but the one by hand the person at the screen (API calls).", ""]
+                 "Simulated: power cuts (docker kill), host boots (the boot mark), the robot (a "
+                 "stand-in within the fleet), and in every scene but the one by hand the person "
+                 "at the screen (API calls).", ""]
         played = {s.name: s for s in self.scenes}
         for name, verdict in self.verdicts.items():
             lines.append(f"{verdict} scene {name}" + ("" if name in played else " — not played"))
@@ -1519,16 +1782,17 @@ class Play:
 
 SCENES = {
     "1": Play("the settings turned on and off", Drill.settings, 2.5),
-    "2": Play("failover off, the one that is left", Drill.left, 4),
-    "2b": Play("the same, both given the settings", lambda d, s: d.left(s, told=True), 5),
+    "2": Play("failover off, the one that is left", Drill.left, 5),
     "3a": Play("failover off, the running host returns", Drill.one_back, 2.5),
     "3b": Play("failover off, only the other host returns", Drill.other_back, 13.5),
     "3c": Play("failover off, both return", Drill.both_back, 4),
     "3d": Play("failover on, both return, one ran last", Drill.both_back_on, 5),
     "3e": Play("failover on, both return, both ran", Drill.both_ran, 3),
     "4": Play("the pair undone and made again", Drill.made_again, 4),
+    "5": Play("failover off, the backup's host gone", Drill.backup_gone, 4),
 }
-REHEARSED = ["1", "2"]
+# Between them they go through all a scene is made of; the ten minutes take no third.
+REHEARSED = ["1", "5"]
 SETUP_MINUTES = 3
 
 
@@ -1556,7 +1820,8 @@ def plan(names: list[str], rehearse: bool) -> str:
         f"  database {SOLUTION_DB} in {SOLUTION_PG}, for a Solution of the drill's own",
         f"  ports on 127.0.0.1: {', '.join(map(str, ports))}",
         "  releases registered, both agents discovered and approved, a first install on each,",
-        "  B's database made a copy of A's, a draft solution that names the two",
+        "  B's database made a copy of A's, a draft solution that names the two; the one robot is",
+        "  a stand-in within the fleet",
         "",
         "scenes:",
         *(f"  {name:<3} {SCENES[name].title}, about {SCENES[name].minutes:g} min" for name in names),

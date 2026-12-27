@@ -5,6 +5,8 @@
 Nothing is started: whatever would reach Docker, a process or a database is
 stood in for. Both fleets driving fails a scene, and moments nobody could read
 are no proof that they did not. A refusal passes only with its code and values.
+An order counts only by the answer it got and the ledger it is in, and what the
+product is still to say is NOT REACHED until its name is settled.
 Only what bears the drill's name and its label is removed.
 """
 
@@ -239,6 +241,93 @@ class Verdicts(unittest.TestCase):
             self.assertEqual(drill.exit_code(verdicts), 1)
 
 
+class Orders(unittest.TestCase):
+    def test_every_order_answered_is_on_the_backup(self):
+        def judged(answered, held, unanswered=0, last=0.5):
+            return drill.judge_on_backup(answered, unanswered, held, last)[0]
+        self.assertEqual(judged({"a", "b"}, {"a", "b", "c"}, unanswered=1), drill.PASS)
+        self.assertEqual(judged({"a", "b"}, {"a"}), drill.FAIL)
+        self.assertEqual(judged({"a", "b"}, {"a"}, last=9), drill.FAIL, "lost all the same")
+        self.assertEqual(judged({"a"}, set()), drill.FAIL)
+        self.assertEqual(judged(set(), {"a"}, unanswered=5, last=None), drill.UNREACHED)
+        self.assertEqual(judged({"a"}, None), drill.UNREACHED, "a ledger not read is no loss")
+        self.assertEqual(judged({"a"}, {"a"}, last=9), drill.UNREACHED, "not right before the cut")
+
+    def test_a_commit_that_does_not_end_fails(self):
+        self.assertEqual(drill.judge_commit(11.8)[0], drill.PASS)
+        self.assertIn("11.8 s", drill.judge_commit(11.8)[1])
+        for took in (None, drill.COMMIT_LIMIT + 1):
+            self.assertEqual(drill.judge_commit(took)[0], drill.FAIL)
+
+    def test_new_orders_have_to_complete(self):
+        self.assertEqual(drill.judge_ended({"a": "ORDER_COMPLETED", "b": "ORDER_COMPLETED"})[0], drill.PASS)
+        for state in ("ORDER_IN_PROGRESS", "ORDER_FAILED", "unknown", None):
+            self.assertEqual(drill.judge_ended({"a": "ORDER_COMPLETED", "b": state})[0], drill.FAIL, state)
+        self.assertEqual(drill.judge_ended({})[0], drill.UNREACHED)
+
+    def test_the_backup_caught_up_only_with_what_was_written_meanwhile(self):
+        def judged(written, held, streams=True):
+            return drill.judge_caught_up(written, held, streams)[0]
+        self.assertEqual(judged({"a", "b"}, {"a", "b", "c"}), drill.PASS)
+        self.assertEqual(judged({"a", "b"}, {"a"}), drill.FAIL, "connected, and behind")
+        self.assertEqual(judged({"a"}, {"a"}, streams=False), drill.FAIL)
+        self.assertEqual(judged({"a"}, None), drill.FAIL)
+        self.assertEqual(judged(set(), {"a"}), drill.UNREACHED)
+
+    def test_what_the_product_is_to_say_is_not_reached_until_it_is_settled(self):
+        self.assertEqual(drill.judge_says(None, {"anything"})[0], drill.UNREACHED)
+        self.assertEqual(drill.judge_says("code", None)[0], drill.UNREACHED)
+        self.assertEqual(drill.judge_says("code", {"code", "other"})[0], drill.PASS)
+        self.assertEqual(drill.judge_says("code", {"other"})[0], drill.FAIL)
+        self.assertEqual(drill.judge_says("code", set())[0], drill.FAIL)
+
+    def test_the_console_sockets_first_message_is_put_together(self):
+        def text(raw):
+            return drill.ws_text(io.BytesIO(raw).read)
+        self.assertEqual(text(b"\x81\x02{}"), "{}")
+        long = b"x" * 300
+        self.assertEqual(text(b"\x89\x01p" + b"\x81\x7e\x01\x2c" + long), long.decode(), "after a ping")
+        self.assertEqual(text(b"\x81\x7f" + (300).to_bytes(8, "big") + long), long.decode())
+        self.assertEqual(text(b"\x01\x01a\x89\x00\x80\x01b"), "ab", "in two frames")
+        with self.assertRaises(OSError):
+            text(b"\x88\x00")
+
+    def made(self, answers):
+        made = drill.Drill(True, "127.0.0.1")
+        made.h = mock.Mock()
+        made.order_service = mock.Mock(side_effect=answers)
+        return made
+
+    def test_an_order_is_sent_again_under_its_own_name_until_it_is_taken(self):
+        made = self.made([None, {"success": False}, {"success": True}])
+        with mock.patch.object(drill.time, "sleep"):
+            name = made.place("A", "N", 5)
+        sent = [call.args[2]["envelope"]["correlation_id"] for call in made.order_service.call_args_list]
+        self.assertEqual(sent, [name] * 3)
+
+    def test_an_order_never_taken_ends_the_wait(self):
+        clock = iter(range(1000))
+        made = self.made(lambda *_: None)
+        with mock.patch.object(drill.time, "sleep"), \
+                mock.patch.object(drill.time, "monotonic", lambda: next(clock)):
+            self.assertIsNone(made.place("A", "N", 20))
+        self.assertLess(made.order_service.call_count, 20)
+
+    def test_a_commit_that_hangs_ends_the_wait(self):
+        made = self.made([])
+        writer = mock.Mock()
+        writer.wait.side_effect = drill.subprocess.TimeoutExpired("psql", 1)
+        with mock.patch.object(drill.subprocess, "Popen", return_value=writer):
+            self.assertIsNone(made.commit("A", 1))
+        writer.kill.assert_called_once()
+
+    def test_the_places_orders_go_to_are_neighbours_in_the_world(self):
+        world = json.loads(drill.WORLD.read_text(encoding="utf-8"))["navigation"]
+        self.assertEqual(world["route_nodes"][0]["id"], drill.PLACES[1], "where the stand-in starts")
+        links = {frozenset((link["from"], link["to"])) for link in world["route_links"]}
+        self.assertIn(frozenset(drill.PLACES), links)
+
+
 OFF_NOW = {"ha": "off", "ha_db": None, "lease_ttl_secs": None}
 # What is seen as a person follows the screen: the pair, A, B, and what each says it runs on.
 BY_THE_SCREEN = [
@@ -292,7 +381,7 @@ class Tool(unittest.TestCase):
     def test_scenes_are_chosen_by_name_once(self):
         self.assertEqual(drill.chosen(None, False), list(drill.SCENES))
         self.assertEqual(drill.chosen("3a,1", True), ["3a", "1"])
-        for text in ("9", "1,1", "1, 2"):
+        for text in ("9", "1,1", "1, 2", "2b"):
             with self.assertRaises(SystemExit):
                 drill.chosen(text, False)
         minutes = drill.SETUP_MINUTES + sum(drill.SCENES[n].minutes for n in drill.REHEARSED)
