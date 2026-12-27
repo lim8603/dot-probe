@@ -73,8 +73,12 @@ describe('emergency stop', () => {
     // A fault is not a stop, and another robot's pause says nothing of this one.
     expect(stopAnswer(held, { ...robot, fault: 'Fault' }, [])).toBe('asked');
     const paused = (source: string) => [{ code: 'VDA5050_STOPPED_BY_PAUSE', source }];
-    expect(stopAnswer(held, robot, paused('a'))).toBe('stands');
-    expect(stopAnswer(held, robot, paused('b'))).toBe('asked');
+    expect(stopAnswer(held, { ...robot, paused: true }, paused('a'))).toBe('stands');
+    expect(stopAnswer(held, { ...robot, paused: true }, paused('b'))).toBe('asked');
+    // The alarm may stand while the robot still brakes: it stands once it says it is paused too.
+    const atRobot = [{ code: 'VDA5050_PAUSED_AT_ROBOT', source: 'a' }];
+    expect(stopAnswer(held, { ...robot, paused: false }, atRobot)).toBe('asked');
+    expect(stopAnswer(held, { ...robot, paused: true }, atRobot)).toBe('stands');
   });
 
   it('does not take stops not read yet for none, nor a fleet that sends no such field for either', () => {

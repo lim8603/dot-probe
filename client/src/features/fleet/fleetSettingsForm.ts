@@ -315,6 +315,21 @@ export function stepped(config: HeldConfig, typed: Typed, field: SettingField, d
 /** One part to save, its body already in the shape its `PUT` takes. */
 export type PartUpdate = { [P in FleetConfigPart]: { part: P; body: FleetConfigUpdate[P] } }[FleetConfigPart];
 
+/**
+ * What a save of `part` sends: what was typed, over `config` for the values the contract requires
+ * beside it. Read just before it is sent, `config` leaves alone what another person saved since.
+ */
+export function updateOf(config: HeldConfig, typed: Typed, part: FleetConfigPart): PartUpdate {
+  const sent = SETTING_FIELDS.filter((f) => f.part === part && (!f.onlyChanged || typed[f.key] !== undefined));
+  const body = Object.fromEntries(sent.map((f) => [f.name, valueOf(textOf(config, typed, f), f)]));
+  return { part, body } as unknown as PartUpdate;
+}
+
+/** What was typed, without what comes to the value in force. */
+export function changedOnly(typed: Typed, changed: ReadonlySet<FieldKey>): Typed {
+  return Object.fromEntries(Object.entries(typed).filter(([key]) => changed.has(key as FieldKey)));
+}
+
 export interface SettingsReading {
   changed: ReadonlySet<FieldKey>;
   /** Why a field holds the save: outside its range, or out of order with another (`ORDERED_AGAINST`). */
@@ -356,12 +371,9 @@ export function readSettings(config: HeldConfig, typed: Typed): SettingsReading 
     const [under, over] = [Number(values.get(low)), Number(values.get(high))];
     if (under > over || (apart && under === over)) problems[told.find((key) => changed.has(key)) ?? told[0]] = 'order';
   }
-  const updates = CONFIG_PARTS.flatMap((part) => {
-    const fields = SETTING_FIELDS.filter((f) => f.part === part);
-    if (!fields.some((f) => changed.has(f.key))) return [];
-    const sent = fields.filter((f) => !f.onlyChanged || changed.has(f.key));
-    return [{ part, body: Object.fromEntries(sent.map((f) => [f.name, values.get(f.key)])) } as unknown as PartUpdate];
-  });
+  const updates = CONFIG_PARTS.filter((part) =>
+    SETTING_FIELDS.some((f) => f.part === part && changed.has(f.key)),
+  ).map((part) => updateOf(config, changedOnly(typed, changed), part));
   return { changed, problems, updates, deletes };
 }
 

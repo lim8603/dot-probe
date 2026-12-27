@@ -437,6 +437,40 @@ test('software instance: installing a fleet that left its pair takes a word for 
   }
 });
 
+test('software instance: a word that a fleet was seen stopped goes with the install as it was asked, not with a form changed since', async ({ page, request }) => {
+  test.skip(!(await serverUsesFixtureKey(request)), 'server not started with the e2e fixture OTA_PUBLIC_KEY; see the file header');
+  const { hosts, installs, seriesId, drop } = await twoFleets(request, 'word-form', 'Stopped');
+  const [host, other] = hosts;
+  const [main, backup] = installs;
+  try {
+    await createRelease(request, seriesId, '1.1.0');
+    await page.route(`**/api/v1/sw-instances/${main}/install`, (route) =>
+      route.fulfill(besideRefusal(false, host, other, backup, { former: 'true', confirmable: 'true' })),
+    );
+    await openInstall(page, host);
+    const seen = page.locator('[data-other-fleet-seen]');
+    const version = page.getByRole('combobox', { name: '버전' });
+    const pick = async (name: string) => {
+      await version.click();
+      await page.getByRole('option', { name }).click();
+    };
+    const install = page.getByRole('button', { name: '설치', exact: true });
+    await page.getByRole('button', { name: '업데이트', exact: true }).click();
+    await pick('1.0.0');
+    await install.click();
+    await expect(seen).toBeVisible();
+    await pick('1.1.0');
+    await expect(seen).toHaveCount(0);
+    await install.click();
+    await expect(seen).toBeVisible();
+    await page.getByRole('button', { name: '취소', exact: true }).click();
+    await expect(version).toHaveCount(0);
+    await expect(seen).toHaveCount(0);
+  } finally {
+    await drop();
+  }
+});
+
 test('software instance: what an install was refused for, and its open form, stay with that install', async ({ page, request }) => {
   test.skip(!(await serverUsesFixtureKey(request)), 'server not started with the e2e fixture OTA_PUBLIC_KEY; see the file header');
   const { hosts, installs, drop } = await twoFleets(request, 'word-row', 'Stopped');

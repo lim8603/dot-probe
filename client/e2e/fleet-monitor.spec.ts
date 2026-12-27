@@ -3758,6 +3758,7 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
   // echoes the update.
   let retentionPut: Record<string, number> | null = null;
   let commsPut: Record<string, number> | null = null;
+  let comms: Record<string, number> = COMMS;
   let swUpdatePut: Record<string, number> | null = null;
   let rolloutPut: Record<string, number> | null = null;
   await page.route('**/config/layout-rollout', (route) => {
@@ -3792,16 +3793,9 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
     if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
     if (req.method() === 'PUT') {
       commsPut = req.postDataJSON() as Record<string, number>;
-      return route.fulfill(
-        settingsReply({
-          ...COMMS,
-          offline_after_secs: commsPut.offline_after_secs,
-          danger_after_mins: commsPut.danger_after_mins ?? COMMS.danger_after_mins,
-          restart_claim_secs: commsPut.restart_claim_secs ?? COMMS.restart_claim_secs,
-        }),
-      );
+      comms = { ...comms, ...commsPut };
     }
-    return route.fulfill(settingsReply(COMMS));
+    return route.fulfill(settingsReply(comms));
   });
 
   await page.goto('/fleet');
@@ -4147,6 +4141,66 @@ test('monitor view - fleet settings set when a blocked robot is raised to Danger
   await danger.fill('300');
   await save.click();
   await expect.poll(() => puts).toEqual([{ timeout_s: 100 }, { timeout_s: 100, danger_after_s: 300 }]);
+});
+
+test('monitor view - a fleet settings save leaves what another person saved meanwhile', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+  await routeFleetConfig(page);
+  const puts: unknown[] = [];
+  let stall: Record<string, number> = DRIVE_STALL;
+  await page.route('**/config/drive-stall', (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
+    if (req.method() === 'PUT') {
+      const body = req.postDataJSON() as Record<string, number>;
+      puts.push(body);
+      stall = { ...stall, ...body };
+    }
+    return route.fulfill(settingsReply(stall));
+  });
+  await page.goto('/fleet');
+  await page.locator('[data-fleet-settings]').click();
+  await page.locator('[data-settings-field="driveDanger"]').fill('300');
+  stall = { ...stall, timeout_s: 45 };
+  await page.getByRole('button', { name: ko.fleetSettings.save, exact: true }).click();
+  await expect(page.locator('[data-settings-applied]')).toBeVisible();
+  expect(puts).toEqual([{ timeout_s: 45, danger_after_s: 300 }]);
+  await expect(page.locator('[data-settings-field="driveStall"]')).toHaveValue('45');
+});
+
+test('monitor view - a retention in force but not saved is told as not saved, and can be saved again', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+  await routeFleetConfig(page);
+  let retention: Record<string, unknown> = RETENTION;
+  let saves = false;
+  let puts = 0;
+  await page.route('**/config/retention', (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
+    if (req.method() === 'PUT') {
+      puts += 1;
+      retention = { ...retention, ...(req.postDataJSON() as object) };
+      if (!saves) return route.fulfill(settingsReply({ error: 'x', reason_code: 'fleet.retention_not_saved_for_pair' }, 500));
+    }
+    return route.fulfill(settingsReply(retention));
+  });
+  await page.goto('/fleet');
+  await page.locator('[data-fleet-settings]').click();
+  await page.locator('[data-settings-field="hist"]').fill('60');
+  const save = page.getByRole('button', { name: ko.fleetSettings.save, exact: true });
+  const failed = page.locator('[data-settings-save-failed]');
+  // Pressed twice: that it is in force already must not read as saved the second time either.
+  for (const n of [1, 2]) {
+    await save.click();
+    await expect.poll(() => puts).toBe(n);
+    await expect(failed).toHaveText(
+      ko.fleetSettings.saveFailed.replace('{{detail}}', ko.server.fleet.retention_not_saved_for_pair),
+    );
+    await expect(save).toBeEnabled();
+  }
+  saves = true;
+  await save.click();
+  await expect(page.locator('[data-settings-applied]')).toBeVisible();
 });
 
 test('monitor view - a fleet settings read that fails leaves the dialog unreachable', async ({ page }) => {
@@ -6252,6 +6306,21 @@ test('emergency stop - out of contact with the fleet the stop shown is not of no
   await one.click();
   await expect(page.locator('[data-popup-estop-answer]')).toHaveText(ko.estopStatus.stopUnseen);
   expect(fleet.posts).toEqual([{ path: `/robots/${FAULT_ROBOT.robot_id}/estop`, body: {} }]);
+});
+
+test('emergency stop - contact lost with a robot not known to stand keeps what to do at that robot', async ({ page }) => {
+  const standing = [{ robot_id: FAULT_ROBOT.robot_id, reason: 'stop_unconfirmed' }];
+  const fleet = await commandedFleet(page, estopFrame({ phase: 'engaged', stops: [FLEET_STOP], standing }), STOP_POSTS);
+  await page.goto('/fleet');
+  const { cell } = estopParts(page);
+  await openPopup(page, FAULT_ROBOT.serial_number);
+  const note = page.locator('[data-popup-estop-answer]');
+  await expect(note).toHaveText(ko.estopStatus.stopUnanswered);
+  fleet.hangUp();
+  await expect(cell).toHaveText(new RegExp(`^${ko.estopStatus.stageStale.replace('{{stage}}', '')}`));
+  await expect(cell).toContainText(ko.estopStatus.unanswered.replace('{{count}}', '1'));
+  await expect(note).toHaveText(ko.estopStatus.stopUnanswered);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/estop-stale.png` });
 });
 
 test('emergency stop - a request the fleet leaves unanswered says to press the button on the robot', async ({ page }) => {

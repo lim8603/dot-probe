@@ -228,15 +228,15 @@ export default function RobotPopup({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopFailure, setStopFailure] = useState<FleetFailure | null>(null);
-  /** The fleet took the press, and no frame has told of it yet. */
-  const [stopTaken, setStopTaken] = useState(false);
+  /** The fleet took a stop of this robot, and no frame has told what the robot made of it yet. */
+  const [stopTaken, setStopTaken] = useState(stopAnswer === 'asked');
   // The frame's word replaces what the press was answered with. Contact lost is no word: what to do at
   // the robot stands then more than ever.
   const [heardAnswer, setHeardAnswer] = useState(stopAnswer);
   if (heardAnswer !== stopAnswer) {
     setHeardAnswer(stopAnswer);
     if (stopAnswer !== 'unseen') {
-      setStopTaken(false);
+      setStopTaken(stopAnswer === 'asked');
       setStopFailure(null);
     }
   }
@@ -247,7 +247,7 @@ export default function RobotPopup({
     if (stopFailure?.kind === 'refused') return { text: t('estopStatus.stopFailed', { reason: stopFailure.detail }), urgent: true };
     if (stopFailure) return { text: t('estopStatus.stopNoAnswer'), urgent: true };
     if (stopTaken && stopAnswer === 'unseen') return { text: t('estopStatus.stopUnseen'), urgent: true };
-    return stopTaken || stopAnswer === 'asked' ? { text: t('estopStatus.stopAsked'), urgent: false } : null;
+    return stopTaken ? { text: t('estopStatus.stopAsked'), urgent: false } : null;
   })();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const foldRef = useRef<HTMLButtonElement | null>(null);

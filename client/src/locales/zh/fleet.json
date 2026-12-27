@@ -165,7 +165,7 @@
       "PIO_TRANSFER_FAULT": "移载过程中 PIO 交握失败（步骤超时、设备报错或链路断开）",
       "LIFT_HEIGHT_NOT_REACHED": "升降机构未达到作业高度",
       "TRANSFER_LOAD_MISMATCH": "移载后货叉的运载物检测与上位系统不符",
-      "PIO_HALTED_IN_DOCK": "交握中止，机器人仍停在停靠位内",
+      "PIO_HALTED_IN_DOCK": "交握中止，机器人仍停在停靠位内 — 请在现场检查停靠位和机器人，并在机器人上解除",
       "PATH_LEG_UNDRIVABLE": "机器人无法行驶路径中的一段（无法保持该段要求的航向，或在不可旋转处航向错误）",
       "PRECISE_LEG_MISSED": "精确路段终点处航向超出容差",
       "PATH_DEVIATION": "行驶中偏离路径超出机型允许范围",
