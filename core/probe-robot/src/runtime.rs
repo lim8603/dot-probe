@@ -551,6 +551,9 @@ struct FieldStop {
     holds: bool,
     /// No other alarm paused the robot since it began.
     alone: bool,
+    /// The robot would drive on if the field let it: neither at the end of what it was
+    /// let drive nor held to a speed of 0, as of the last tick it stood on its path.
+    goes: bool,
 }
 
 /// The robot's check of its steering, standing still: how its model checks it,
@@ -1903,19 +1906,28 @@ impl RobotRuntime {
     }
 
     /// Counts this tick toward the time the robot is blocked, and marks `active` once
-    /// that is long. It counts on a path the robot is to drive, while the field stops it
-    /// or it means to move: not while it is held or off automatic, nor while another
-    /// alarm pauses it with the field clear, nor while it waits for more of its path
-    /// with the field clear. An idle robot is blocked from nothing.
+    /// that is long. It counts on a path the robot means to move on, whether the field
+    /// stops it or it is on its way: not while it is held or off automatic, nor while it
+    /// waits for more of its path or is held to a speed of 0, nor while another alarm
+    /// pauses it with the field clear. An idle robot is blocked from nothing.
     ///
     /// The time outlives the path: a robot given one task after another on the spot is
-    /// blocked all along. Only getting away, or to the path's end, ends it.
+    /// blocked all along. Getting away, or to the path's end, ends it, and so does a long
+    /// rest with the field clear ([`Blocked::step`]).
     fn step_blocked(&mut self, active: &mut ActiveAlarms, delta_ms: u64) {
         let breached = active.contains(codes::SAFETY_FIELD_SW_PROTECTIVE);
-        let free = !self.pause.is_paused() || self.field_stop.alone;
+        let paused = self.pause.is_paused();
+        // The path's command stays the last one driven through a pause, however much of
+        // the path is released or taken back meanwhile.
+        let goes = if paused {
+            self.field_stop.goes
+        } else {
+            self.wants_to_move()
+        };
         let tries = self.run == RobotRunState::Navigating
             && !self.slows_to_stand()
-            && (breached || (free && self.wants_to_move()));
+            && goes
+            && (breached || !paused || self.field_stop.alone);
         let at = (self.odometry.x(), self.odometry.y());
         active.set_blocked_long(self.blocked.step(breached, tries, at, delta_ms));
     }
@@ -1923,7 +1935,8 @@ impl RobotRuntime {
     /// Gives the start warning over the last of the resume hold of a pause the software
     /// protective field alone made, so the robot goes on as the hold is out. Returns
     /// whether it is on its way to a start: a breach meanwhile, a hold or a path with
-    /// nowhere to go yet ends that, and it is warned from the beginning. See ADR-079.
+    /// nowhere to go yet ends that, and it is warned from the beginning. Notes meanwhile
+    /// whether the robot would drive on ([`FieldStop::goes`]). See ADR-079.
     fn warn_through_hold(
         &mut self,
         active: &ActiveAlarms,
@@ -1931,17 +1944,20 @@ impl RobotRuntime {
         delta_ms: u64,
         dt: f64,
     ) -> bool {
+        let stands = !self.slows_to_stand() && self.current_velocity.is_stopped();
+        if !(self.field_stop.holds && stands) {
+            return false;
+        }
+        self.field_stop.goes = !self.follower_command(envelopes, dt).is_stopped();
         let clear = !active.contains(codes::SAFETY_FIELD_SW_PROTECTIVE);
-        let Some(left_ms) = self.pause.left_ms().filter(|_| {
-            clear
-                && self.field_stop.alone
-                && !self.slows_to_stand()
-                && self.current_velocity.is_stopped()
-        }) else {
+        let Some(left_ms) = self
+            .pause
+            .left_ms()
+            .filter(|_| clear && self.field_stop.alone)
+        else {
             return false;
         };
-        self.start_warning.ahead(left_ms, delta_ms)
-            && !self.follower_command(envelopes, dt).is_stopped()
+        self.start_warning.ahead(left_ms, delta_ms) && self.field_stop.goes
     }
 
     /// The speed limit the raised alarms' grades and slow factors set. A sized model's
