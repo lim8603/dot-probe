@@ -10,7 +10,8 @@ laden order passes only refused for the payload aboard, the order alive. A lost
 robot told a wrong place passes only still lost, still and alarmed, and one told
 a right one only found where it stood. The
 settings pass only with each value where it belongs: run by, refused or waiting, and
-a side changed with a payload aboard only waiting until it is down.
+a side changed with a payload aboard only waiting until it is down. A blocked robot
+passes only still under a warning that rises on time, and off again after the hold.
 """
 
 import copy
@@ -86,6 +87,12 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(len(drill.judge_refused_cancel(None, "ORDER_CANCELLED")), 2)
         self.assertEqual(len(drill.judge_refused_cancel(aboard, "ORDER_FAILED")), 1)
 
+    def test_an_order_not_picked_yet_ends_by_the_stop_and_says_so(self):
+        ended = {"state": "ORDER_FAILED", "endReason": "END_REASON_EMERGENCY_STOP"}
+        self.assertEqual(drill.judge_ended_by_stop(ended), [])
+        for wrong in ({**ended, "state": "ORDER_PROCESSING"}, {"state": "ORDER_FAILED"}, {}):
+            self.assertEqual(len(drill.judge_ended_by_stop(wrong)), 1, wrong)
+
     def test_each_setting_is_where_it_belongs(self):
         self.assertEqual(drill.judge_settings(SAID), [])
         self.assertEqual(len(drill.judge_settings({})), 4)
@@ -108,6 +115,46 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(len(drill.judge_side(before, says(drill.OTHER_SIDE), down)), 2, "taken at once")
         self.assertEqual(len(drill.judge_side(before, laden, laden)), 1, "never taken")
         self.assertEqual(len(drill.judge_side(before, {}, {})), 3, "no answer")
+
+
+def blocked(rises=60.0, raised="Warning", goes=3.4, creeps=0.0, gap_at=None, down=0.4):
+    """The trace of a robot blocked at 100 s and freed at 171 s, a frame each 0.2 s."""
+    trace = []
+    for n in range(500):
+        t = 100.0 + n * 0.2
+        grade = raised if 100.4 <= t < 100.4 + rises else "Danger" if t >= 100.4 else None
+        if t >= 171.0 + down or t == gap_at:
+            grade = None
+        moving = t < 100.3 or t >= 171.0 + goes
+        trace.append((t, grade, 5.0 + creeps * n, 2.0, 0.6 if moving else 0.0))
+    return trace
+
+
+class Blocked(unittest.TestCase):
+    def judge(self, trace):
+        return drill.judge_blocked(trace, 100.0, 171.0, 60.0)
+
+    def test_a_block_warns_rises_on_time_and_ends_after_the_hold(self):
+        self.assertEqual(self.judge(blocked()), ([], []))
+
+    def test_each_thing_amiss_is_told(self):
+        for spoiled in (dict(rises=20.0), dict(rises=69.0), dict(rises=500.0), dict(raised="Danger"),
+                        dict(goes=1.0), dict(goes=12.0), dict(goes=500.0), dict(creeps=0.01),
+                        dict(gap_at=140.0), dict(down=9.0)):
+            failed, gap = self.judge(blocked(**spoiled))
+            self.assertTrue(failed and not gap, spoiled)
+
+    def test_a_robot_never_blocked_is_no_pass(self):
+        free = [(t, None, x, y, v) for t, _, x, y, v in blocked()]
+        failed, gap = self.judge(free)
+        self.assertEqual((failed, len(gap)), ([], 1))
+        self.assertEqual(len(self.judge([])[1]), 1)
+
+    def test_the_fleets_time_is_both_sent_and_run_by(self):
+        said = {k: {"alarms": {"blocked_danger_ms": 60_000}} for k in ("sent", "in_force")}
+        self.assertEqual(drill.judge_told_danger_after(said, 60), [])
+        self.assertEqual(len(drill.judge_told_danger_after({**said, "sent": {}}, 60)), 1)
+        self.assertEqual(len(drill.judge_told_danger_after({}, 60)), 2)
 
 
 class World(unittest.TestCase):
