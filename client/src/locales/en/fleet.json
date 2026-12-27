@@ -15,7 +15,7 @@
       "review": "{{robot}} — check position and heading"
     },
     "error": {
-      "unregistered": "No baseline-data robot matches {{robot}}. Register the robot before setting an initial pose.",
+      "unregistered": "No registered robot matches {{robot}}. Register the robot before setting an initial pose.",
       "saveFailed": "Could not save the initial pose: {{detail}}"
     }
   },
@@ -54,7 +54,7 @@
     "standbyIncompatible": "Attached to a standby fleet that cannot take over · no orders",
     "standbyIncompatibleNoOrders": "This standby cannot take over: its build and the fleet database's schema do not match. The fleet's log says which to update",
     "standbyManual": "Attached to a standby fleet that will not take over on its own · no orders",
-    "standbyManualNoOrders": "This standby does not take over on its own now. Its database may be behind, or the two hosts' failover settings may differ — bring the other fleet back, and check the settings and the standby database under Fleet pairs. If the other one does not come back, save automatic failover as Off, stop this fleet, then start it again and confirm",
+    "standbyManualNoOrders": "This standby does not take over on its own now. Its database may be behind, or the two hosts' failover settings may differ — bring the other fleet back, and check the settings and the standby database under Fleet redundancy. If the other one does not come back, save automatic failover as Off, stop this fleet, then start it again and confirm",
     "streamBehind": "Order events in the ledger and not yet on the event stream (Redis): {{count}} — the oldest has waited {{s}} s. No order is lost: they are in the ledger and go out in order once the stream takes them again.",
     "ledgerStalled": "The fleet database is not taking writes — new orders are refused and robot commands for unwritten orders wait. This clears on its own once the database answers again.",
     "ledgerStalledNoOrders": "New orders are refused while the fleet database is not taking writes",
@@ -1079,7 +1079,7 @@
     "addOrder": "Add order",
     "addMission": "Add mission",
     "addMissionWhy": "Missions come from orders — add one on the Orders tab",
-    "registerRobotWhy": "Robots are registered in master data",
+    "registerRobotWhy": "Robots are registered on the Robots page",
     "registerRobot": "Register robot",
     "markAllRead": "Mark all read",
     "more": "More",
@@ -1096,7 +1096,7 @@
     "timelineTitle": "No events yet",
     "rosterTitle": "No robots received",
     "mapTitle": "No background yet",
-    "mapDescription": "Import a drawing under Master data > Backgrounds and it will appear on the live map."
+    "mapDescription": "Import a drawing under Floor plans and it will appear on the live map."
   },
   "event": {
     "SimulationStarted": "Simulation started",
@@ -1193,7 +1193,7 @@
     },
     "zoneTaxonomy": "Taxonomy: {{taxonomy}}",
     "portLevel": "Level {{level}}",
-    "robotNotRegistered": "This robot is not registered in the baseline data, so it cannot be switched on or off. Register the robot first.",
+    "robotNotRegistered": "This robot is not registered, so it cannot be switched on or off. Register the robot first.",
     "writeFailed": "Could not change the use setting: {{detail}}",
     "waitingForFleet": "Waiting for Fleet to be ready.",
     "unavailable": "Unavailable",

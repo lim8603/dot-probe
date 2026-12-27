@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   Box,
   ButtonBase,
@@ -28,12 +28,10 @@ import { Link as RouterLink, useLocation } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import {
   navCollapseToggled,
-  navSectionOpened,
-  navSectionToggled,
+  navSectionsClosedSet,
   sidebarSet,
 } from '../../features/ui/uiSlice';
-import { hasPermission } from '../../features/auth/rbac';
-import { NAV_SECTIONS } from './navConfig';
+import { NAV_SECTIONS, navItemsFor, navSectionsFoldedFor } from './navConfig';
 import { useViewHistory } from './useViewHistory';
 import { STATUS_BAR_HEIGHT } from './StatusBar';
 import { fs } from '../../theme/tokens';
@@ -43,8 +41,8 @@ export const DRAWER_WIDTH = 240;
 export const DRAWER_WIDTH_COLLAPSED = 64;
 
 /**
- * Side navigation: a fixed tree of five sections. Section headers are non-clickable labels; only
- * the items the role can access are shown. Desktop (md+): a permanent, collapsible Drawer. Mobile
+ * Side navigation: a fixed tree of five sections. A section header folds its section; only the
+ * items the role can access are shown. Desktop (md+): a permanent, collapsible Drawer. Mobile
  * (<md): a temporary Drawer driven by `sidebarOpen`.
  */
 export default function SideNav() {
@@ -69,16 +67,24 @@ export default function SideNav() {
 
   // Opening a page opens its section, so the selected row is never folded away out of sight. Only on
   // a new page: folding the section of the page in view afterwards is the user's choice.
-  const closedSections = useAppSelector((s) => s.ui.navSectionsClosed);
+  // Kept by role: people of several share one PC, and what one folds says nothing about another.
+  const chosen = useAppSelector((s) => (role ? s.ui.navSectionsClosed[role] : undefined));
+  const closedSections = useMemo<string[]>(() => chosen ?? navSectionsFoldedFor(role), [chosen, role]);
+  const setClosed = useCallback(
+    (closed: string[]) => {
+      if (role) dispatch(navSectionsClosedSet({ role, closed }));
+    },
+    [role, dispatch],
+  );
   const currentSection = NAV_SECTIONS.find((s) => s.items.some((i) => i.path === selectedPath))?.key;
   const openedForPath = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (openedForPath.current === selectedPath) return;
     openedForPath.current = selectedPath;
     if (currentSection && closedSections.includes(currentSection)) {
-      dispatch(navSectionOpened(currentSection));
+      setClosed(closedSections.filter((key) => key !== currentSection));
     }
-  }, [selectedPath, currentSection, closedSections, dispatch]);
+  }, [selectedPath, currentSection, closedSections, setClosed]);
 
   /**
    * Collapsing means nothing for the temporary (mobile) Drawer: it closes entirely rather than
@@ -141,10 +147,7 @@ export default function SideNav() {
 
       <Box sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
         {NAV_SECTIONS.map((section) => {
-          const items = section.items.filter(
-            (item) =>
-              !item.unreleased && (!item.permission || hasPermission(role, item.permission)),
-          );
+          const items = navItemsFor(section, role);
           if (items.length === 0) return null;
           // Each link in its own item: a list holds only items, so a reader can count the section.
           const rows = items.map(({ key, path, Icon }) => (
@@ -173,14 +176,14 @@ export default function SideNav() {
           return (
             <Box key={section.key} data-nav-section={section.key} sx={{ pb: 0.5 }}>
               {/*
-               * Five sections and twenty items do not fit a 900 px screen, so a header folds its
-               * section and the choice is kept. Headers stay sticky and only the items scroll:
+               * Five sections and seventeen items do not fit a 720 px screen, so a header folds
+               * its section and the choice is kept. Headers stay sticky and only the items scroll:
                * scrolling the whole list would push the last section out of view. The header sits
                * beside the list, not in it, as a list holds only its items.
                */}
               <ListSubheader component="div" disableGutters sx={{ lineHeight: 'normal', bgcolor: 'background.paper' }}>
                 <ButtonBase
-                  onClick={() => dispatch(navSectionToggled(section.key))}
+                  onClick={() => setClosed(open ? [...closedSections, section.key] : closedSections.filter((key) => key !== section.key))}
                   aria-expanded={open}
                   aria-controls={listId}
                   sx={{

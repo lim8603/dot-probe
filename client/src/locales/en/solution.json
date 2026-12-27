@@ -812,7 +812,7 @@
       "title": "Branch · {{name}}",
       "when": "Taken when the equipment raises {{signals}}"
     },
-    "title": "Protocols",
+    "title": "Equipment protocols",
     "filterPlaceholder": "Search by name…",
     "list": {
       "refCount": "{{count}}",
@@ -943,7 +943,7 @@
     "use": "In use",
     "useOn": "in use",
     "useOff": "not in use",
-    "useOverride": "The unit's master data says 「{{unit}}」",
+    "useOverride": "Registered on the equipment: 「{{unit}}」",
     "useRevert": "Unit value",
     "direction": "Direction",
     "directionHint": "Which way a payload moves through this port — blank means both",
@@ -1014,7 +1014,7 @@
     "sameForAll": "Same for every slot"
   },
   "settings": {
-    "title": "System settings",
+    "title": "Settings",
     "readOnly": "Read only",
     "readOnlyBanner": "Read only — you cannot edit these",
     "note": {
@@ -1201,7 +1201,7 @@
     "title": "Add units · {{owner}}",
     "prefix": "Serial prefix",
     "prefixHelp": "e.g. TOTE- (the number follows)",
-    "prefixDefaultHelp": "The default comes from <settingsLink>System settings</settingsLink> — edit it here if you like",
+    "prefixDefaultHelp": "The default comes from <settingsLink>Settings</settingsLink> — edit it here if you like",
     "prefixAsset": "Asset number prefix",
     "startNo": "Start number",
     "startNoHelp": "Type 0001 to keep the zero padding",
@@ -1759,7 +1759,7 @@
         "default": "Promoted · no fleet chosen (server's fleet address) · {{time}}"
       }
     },
-    "title": "Solution management",
+    "title": "Solutions",
     "filterPlaceholder": "Search by name…",
     "filterAll": "All",
     "updateAvailable": "Update available",
@@ -2388,7 +2388,7 @@
         "pass": "World IR assembles on the fixed background version"
       },
       "recorded_ports_current": {
-        "pass": "The pack's ports match today's equipment master data"
+        "pass": "The pack's ports match those registered on the equipment today"
       },
       "pins_resolve": {
         "pass": "Every fixed software, protocol, work instruction, job template and release version was found"
@@ -2429,7 +2429,7 @@
     "noAutoPropagate": "Never propagated automatically — run 'Update background' in each solution"
   },
   "backgrounds": {
-    "title": "Backgrounds",
+    "title": "Floor plans",
     "filterPlaceholder": "Search by name…",
     "deleteBlocked": "{{count}} solution(s) use this background",
     "columns": {
@@ -2930,18 +2930,18 @@
         "distribute-h": "Distribute horizontally",
         "distribute-v": "Distribute vertically"
       },
-      "masterData": "Master data",
+      "masterData": "Registered",
       "equipmentType": "Equipment type",
       "delete": "Delete",
       "empty": "Pick something on the drawing to see its properties here",
       "instanceOpen": "Open",
-      "instanceHint": "Name, type and properties are edited in master data",
+      "instanceHint": "Name, type and properties are edited on the Equipment page",
       "instanceGeneric": "Generic type",
       "protocol": "Protocol",
       "protocolSelect": "Protocol",
       "protocolNone": "None (physical only)",
-      "protocolOpen": "Open in master data",
-      "protocolHint": "The protocol body is edited in master data — only the reference and timeout overrides live here",
+      "protocolOpen": "Open in Equipment protocols",
+      "protocolHint": "The protocol body is edited on the Equipment protocols page — only the reference and timeout overrides live here",
       "protocolStages": "{{count}} stages",
       "protocolVersion": "v{{version}}",
       "protocolOverrides": "Timeout overrides",
@@ -2993,13 +2993,13 @@
       "placing": "{{name}} — click where it goes",
       "loading": "Loading equipment…",
       "loadFailed": "Could not load equipment: {{detail}}",
-      "empty": "No equipment registered — register some in master data first",
+      "empty": "No equipment registered — register some on the Equipment page first",
       "unplaced": "Unplaced",
       "placedHere": "On this drawing",
       "placedElsewhere": "Placed in {{name}}",
       "tipPlacedHere": "The same equipment cannot be placed twice",
       "tipElsewhere": "Placed in another solution — pick it anyway if it is mobile",
-      "register": "+ Register in master data"
+      "register": "+ Register equipment"
     }
   },
   "software": {
@@ -3310,7 +3310,7 @@
     }
   },
   "fleetPairs": {
-    "title": "Fleet pairs",
+    "title": "Fleet redundancy",
     "empty": "No fleet pairs",
     "columns": {
       "name": "Name",
@@ -3439,7 +3439,7 @@
       "former": "The fleet on {{other}} is no longer a pair with this one, yet two that were one may drive the same robots when they run together. If they have nothing to do with each other any more, remove the fleet install on {{host}} and register it again.",
       "orSeen": "If the host {{other}} cannot be brought back, see for yourself there that its fleet is stopped, then go on.",
       "orTakeOver": "If the fleet on {{other}} cannot be started again, say that you know orders may be missing, then go on from {{host}}.",
-      "turnOffFirst": "If the host {{other}} cannot be brought back, save automatic failover as Off under Fleet pairs, then press Start on {{host}} again. You can then say that you saw the fleet on {{other}} stopped, and go on.",
+      "turnOffFirst": "If the host {{other}} cannot be brought back, save automatic failover as Off under Fleet redundancy, then press Start on {{host}} again. You can then say that you saw the fleet on {{other}} stopped, and go on.",
       "records": {
         "other": "The last records are on {{other}}, so orders may be missing when {{host}} goes on.",
         "unknown": "Which of the two hosts has the last records is not known, so orders may be missing when {{host}} goes on."
@@ -3606,7 +3606,7 @@
           },
           "s4": {
             "title": "Power and protocol",
-            "body": "Electrical specs belong to the installation drawing. The protocol belongs here — picked per port of a unit, with a comm ID field standing only on an RF protocol. The protocol body itself is edited under master data 「규약」."
+            "body": "Electrical specs belong to the installation drawing. The protocol belongs here — picked per port of a unit, with a comm ID field standing only on an RF protocol. The protocol body itself is edited on the Equipment protocols page."
           },
           "s5": {
             "title": "Direction and contact offset",
@@ -3782,7 +3782,7 @@
       "layoutEditor": {
         "notices": {},
         "sections": {
-          "s1": { "title": "Place", "body": "Pick equipment registered in master data on the Place tab, then click the drawing to place it there. The editor does not create equipment — register new equipment in Master Data > Equipment." },
+          "s1": { "title": "Place", "body": "Pick registered equipment on the Place tab, then click the drawing to place it there. The editor does not create equipment — register new equipment on the Equipment page." },
           "s2": { "title": "Move lock", "body": "Moving is locked every time the editor opens. Placing and editing zone vertices still work. To drag placed nodes and equipment, press “Move locked” in the header bar." },
           "s3": { "title": "Saving and leaving", "body": "Saving writes the zones, nodes, links, ports and equipment placed on the drawing anew. With unsaved changes you are asked once before closing or reloading." },
           "s4": { "title": "Which solutions can be edited", "body": "Only draft solutions can be changed. Live and retired solutions open read-only — copy one to change it as a new draft." }
@@ -4095,7 +4095,7 @@
       "software_install": "Installing or updating software on a host requires the Administrator role or above",
       "software_register": "Registering a software package requires the Developer role",
       "force_stop": "Force-stopping a host process requires the Developer role",
-      "master_write": "Writing master data requires the Administrator role or above",
+      "master_write": "Changing registered data requires the Administrator role or above",
       "confirm_stop": "Confirming a stop without the fleet requires the Administrator role or above",
       "solution_operate": "Operating a solution requires the Manager role or above",
       "override_write": "Turning an object on or off on a live solution requires the Manager role or above",
@@ -4171,10 +4171,10 @@
       "curve_invalid": "The curve of link {{link}} is not one a link may have: {{reason}} — fix it in the editor",
       "curve_detached": "The curve of link {{link}} ends {{gap}} m from node {{node}} — it must start on its from node and end on its to node",
       "curve_crosses_itself": "The curve of link {{link}} crosses itself — fix it in the editor",
-      "unit_not_registered": "Placed equipment is not registered in master data: {{units}} — remove those placements"
+      "unit_not_registered": "Placed equipment is not registered: {{units}} — remove those placements"
     },
     "override": {
-      "robot_unknown": "No robot in master data has the id {{id}} — register it first",
+      "robot_unknown": "No registered robot has the id {{id}} — register it first",
       "live_only": "Only a live solution carries operating switches — edit a draft in the layout editor",
       "fleet_state_unknown": "The fleet's state could not be read: {{reason}}"
     },
@@ -4182,10 +4182,10 @@
       "policy_invalid": "The fleet refuses this policy: {{reason}} — it will not take the handover until the value is fixed",
       "policy_unknown_keys": "Keys that are no fleet option: {{keys}} — the fleet takes the policy but does not read them",
       "job_templates_without_steps": "{{count}} job template(s) without a step the fleet can run: {{names}} — add at least one step so orders can use it",
-      "payload_weight_missing": "{{count}} payload(s) without a weight: {{names}} — a robot sets its acceleration by the load's weight and refuses an overweight load by it; enter the weight in the payload master data",
+      "payload_weight_missing": "{{count}} payload(s) without a weight: {{names}} — a robot sets its acceleration by the load's weight and refuses an overweight load by it; enter the weight on the Payloads page",
       "payloads_not_declared": "This solution declares no payloads it carries — choose them under Composition › Payloads",
-      "payload_size_missing": "{{count}} payload(s) whose tipping limit cannot be worked out: {{names}} — without a length, width and height (or centre of gravity height) a robot drives the load by its other limits only; enter them in the payload master data",
-      "model_stance_missing": "{{count}} robot model(s) whose tipping limit cannot be worked out: {{names}} — without a support width, deck height and body centre of gravity height a robot works out no limit for tipping sideways with a load; enter them in the robot model master data",
+      "payload_size_missing": "{{count}} payload(s) whose tipping limit cannot be worked out: {{names}} — without a length, width and height (or centre of gravity height) a robot drives the load by its other limits only; enter them on the Payloads page",
+      "model_stance_missing": "{{count}} robot model(s) whose tipping limit cannot be worked out: {{names}} — without a support width, deck height and body centre of gravity height a robot works out no limit for tipping sideways with a load; enter them on the model, on the Robots page",
       "no_carrying_model": "No assigned robot carries a load on board",
       "job_templates_unusable_steps": "{{count}} job template(s) with a step the fleet cannot run: {{names}} — every step needs a known action and a target, or the fleet does not install the template",
       "live_fleet_inherited": "Takes fleet {{fleet}} from the live solution {{solution}}",
@@ -4193,7 +4193,7 @@
       "live_fleet_missing": "No main fleet is chosen — a live solution needs one",
       "live_fleet_missing_inherited": "The live solution {{solution}} has no main fleet — choose one with \"Change fleet\" while it is stopped, then promote",
       "live_fleet_reserved": "{{host}} is the live fleet of background {{background}} ({{solution}}) — choose another fleet",
-      "recorded_ports_changed": "{{count}} port(s) of the pack being brought back changed in equipment master data since: {{ports}} — the rollback runs the recorded pack as it is. If the equipment on site was actually moved or replaced, clone and redraw",
+      "recorded_ports_changed": "{{count}} port(s) of the pack being brought back were changed on the Equipment page since: {{ports}} — the rollback runs the recorded pack as it is. If the equipment on site was actually moved or replaced, clone and redraw",
       "recorded_ports_unknown": "No recorded pack to compare the ports with",
       "no_doors": "No equipment on the route runs a door's protocol",
       "no_door_passers": "No assigned robot model carries the PIO module of a door's medium, so no robot drives through a door",
@@ -4209,23 +4209,23 @@
       "and_more": "and {{count}} more",
       "loaded_model": "{{model}} carrying {{payload}}",
       "overlay_unchecked": "The overlay has to pass its structure check first",
-      "no_dimensions": "The assigned robot models have no width and depth — enter them in the robot model master data",
+      "no_dimensions": "The assigned robot models have no width and depth — enter them on the model, on the Robots page",
       "no_robots": "No robot is assigned — assign at least one on the robots tab to go live",
       "too_few_nodes": "{{robots}} assigned robot(s) > {{nodes}} enabled node(s) — every robot needs a node to stand on",
       "too_few_chargers": "{{chargers}} charger(s) < {{need}} needed ({{robots}} robot(s) × {{percent}}%) — change the ratio with the setting `gate.charger_ratio`",
       "no_driving_model": "No robot model that drives is assigned",
-      "deviation_limits_missing": "{{count}} robot model(s) without deviation limits: {{names}} — enter the path deviation distance and heading error in the robot model master data",
+      "deviation_limits_missing": "{{count}} robot model(s) without deviation limits: {{names}} — enter the path deviation distance and heading error on the model, on the Robots page",
       "no_swap_station": "No battery swap station is placed — for a charging solution the charger count check covers it",
-      "model_cycle_missing": "{{count}} robot model(s) without working and charging times: {{names}} — enter the working time on a full battery and the charging time in the robot model master data",
+      "model_cycle_missing": "{{count}} robot model(s) without working and charging times: {{names}} — enter the working time on a full battery and the charging time on the model, on the Robots page",
       "station_spares_missing": "{{count}} swap station(s) without a spare battery count: {{names}} — enter it in the equipment type specification",
       "unnamed_swap_station": "swap station (no unit chosen)",
       "too_few_spare_batteries": "{{spares}} spare battery(ies) < {{need}} needed (charging time ÷ working time, summed over {{units}} robot(s)) — raise the spare count of the swap stations or check the times of the robot models",
       "policy_unread": "Not checked: the policy does not read",
-      "payloads_gone": "{{count}} declared payload(s) are not in the master data — fix the declaration under Composition › Payloads",
+      "payloads_gone": "{{count}} declared payload(s) are not registered — fix the declaration under Composition › Payloads",
       "payloads_uncarried": "{{count}} payload(s) no assigned robot can carry: {{payloads}} — assign a robot model that takes them or leave them out of the declaration",
       "payload_no_forklift": "{{name}} (pallet — no forklift)",
       "payload_no_slot": "{{name}} (no robot with a load slot)",
-      "payload_handling_missing": "{{count}} payload(s) without a handling: {{names}} — enter the handling in the payload master data",
+      "payload_handling_missing": "{{count}} payload(s) without a handling: {{names}} — enter the handling on the Payloads page",
       "too_few_wait_nodes": "{{nodes}} node(s) a robot may wait on < {{robots}} assigned robot(s) — switch on \"Service · wait point\" on node cards or draw a wait zone",
       "links_duplicated": "{{count}} link(s) repeat a pair of nodes: {{links}} — keep one of each",
       "links_zero_speed": "{{count}} link(s) with a speed limit of 0: {{links}} — 0 means no passage; leave it empty where there is no limit",
@@ -4259,13 +4259,13 @@
       "two_way_narrow": "{{count}} two-way link pair(s) too narrow for two {{model}} to pass ({{need}} m needed): {{pairs}} — enter the measured width on the link card or waive the check",
       "two_way_width_unknown": "{{count}} two-way link pair(s) of unknown width: {{pairs}} — the background has no walls on both sides and the width on the link card is empty",
       "drive_missing": "{{count}} robot model(s) with no drive type: {{names}} — for a steering drive enter the turning radius too",
-      "turning_radius_missing": "{{count}} steering robot model(s) with no turning radius: {{names}} — enter it in the robot model master data",
+      "turning_radius_missing": "{{count}} steering robot model(s) with no turning radius: {{names}} — enter it on the model, on the Robots page",
       "turns_too_tight": "{{count}} bend(s) or curve(s) the {{radius}} m turning radius of {{model}} cannot follow: {{turns}} — lengthen the links at the bend, straighten the curve or waive the check",
       "tight_turn": "{{node}} ({{from}}→{{node}}→{{to}}) turns {{angle}}° · needs {{need}} m > link {{budget}} m",
       "door_narrow": "{{door}} {{opening}} m < {{model}} {{width}} m",
       "door_leaf_node": "{{node}} +{{distance}} m ({{door}}, {{model}})",
       "overlay_not_object": "The overlay is not an object",
-      "placement_units_missing": "The equipment referenced by placement(s) {{ids}} is not in the master data",
+      "placement_units_missing": "The equipment referenced by placement(s) {{ids}} is not registered",
       "protocol_bodies_missing": "{{count}} port(s) whose protocol has no pinned body: {{ports}}",
       "rf_ports_unaddressed": "{{count}} RF port(s) without a communication ID — an RF protocol needs an address the robot calls (ports {{ports}})",
       "ports_without_node": "{{count}} port(s) without a contact node — an enabled port needs the node the robot stands on (ports {{ports}})",

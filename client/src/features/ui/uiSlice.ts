@@ -1,6 +1,8 @@
 import { createSlice, nanoid, type PayloadAction } from '@reduxjs/toolkit';
 import type { PaletteMode } from '@mui/material';
 
+import { ROLE_LADDER, type Role } from '../auth/authTypes';
+
 /** Toast severity. */
 export type NotificationSeverity = 'success' | 'info' | 'warning' | 'error';
 
@@ -15,8 +17,8 @@ export interface UiState {
   sidebarOpen: boolean;
   /** Desktop SideNav collapsed to icons only. */
   navCollapsed: boolean;
-  /** SideNav sections folded to their header; all open by default. */
-  navSectionsClosed: string[];
+  /** SideNav sections folded to their header, by role; a role that never folded one is absent. */
+  navSectionsClosed: Partial<Record<Role, string[]>>;
   /** Fleet operations panel collapsed, giving the map the room. */
   opsPanelCollapsed: boolean;
   /** The app bar bell leaves out the alarms the console calls warnings; off by default. */
@@ -39,13 +41,18 @@ function readFlag(key: string): boolean {
   return typeof localStorage !== 'undefined' ? localStorage.getItem(key) === 'true' : false;
 }
 
-/** A saved list of names; anything unreadable is an empty list. */
-function readNames(key: string): string[] {
+/** Saved lists of names by role; what cannot be read is left out. */
+function readNamesByRole(key: string): Partial<Record<Role, string[]>> {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
-    return Array.isArray(saved) ? saved.filter((v): v is string => typeof v === 'string') : [];
+    const saved = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, unknown> | null;
+    return Object.fromEntries(
+      ROLE_LADDER.flatMap((role) => {
+        const names = saved?.[role];
+        return Array.isArray(names) ? [[role, names.filter((v): v is string => typeof v === 'string')]] : [];
+      }),
+    );
   } catch {
-    return [];
+    return {};
   }
 }
 
@@ -53,7 +60,7 @@ const initialState: UiState = {
   themeMode: initialThemeMode(),
   // Collapse state is a working habit, so it persists across reloads like the theme.
   navCollapsed: readFlag(NAV_COLLAPSED_STORAGE_KEY),
-  navSectionsClosed: readNames(NAV_SECTIONS_CLOSED_STORAGE_KEY),
+  navSectionsClosed: readNamesByRole(NAV_SECTIONS_CLOSED_STORAGE_KEY),
   opsPanelCollapsed: readFlag(OPS_PANEL_COLLAPSED_STORAGE_KEY),
   bellExcludesWarnings: readFlag(BELL_EXCLUDES_WARNINGS_STORAGE_KEY),
   // Mobile temporary Drawer only (the desktop Drawer is permanent). Starting open would
@@ -82,15 +89,8 @@ const uiSlice = createSlice({
     navCollapseToggled(state) {
       state.navCollapsed = !state.navCollapsed;
     },
-    navSectionToggled(state, action: PayloadAction<string>) {
-      const closed = state.navSectionsClosed;
-      state.navSectionsClosed = closed.includes(action.payload)
-        ? closed.filter((key) => key !== action.payload)
-        : [...closed, action.payload];
-    },
-    /** Opens a section, such as the one holding the page just opened; open stays open. */
-    navSectionOpened(state, action: PayloadAction<string>) {
-      state.navSectionsClosed = state.navSectionsClosed.filter((key) => key !== action.payload);
+    navSectionsClosedSet(state, action: PayloadAction<{ role: Role; closed: string[] }>) {
+      state.navSectionsClosed[action.payload.role] = action.payload.closed;
     },
     opsPanelCollapseToggled(state) {
       state.opsPanelCollapsed = !state.opsPanelCollapsed;
@@ -119,8 +119,7 @@ export const {
   sidebarToggled,
   sidebarSet,
   navCollapseToggled,
-  navSectionToggled,
-  navSectionOpened,
+  navSectionsClosedSet,
   opsPanelCollapseToggled,
   bellWarningsToggled,
   notificationEnqueued,

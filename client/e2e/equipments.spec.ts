@@ -189,7 +189,7 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
   await expect(dialog.getByText('개체 추가 · ')).toBeVisible();
   const prefixField = dialog.getByLabel('자산번호 접두어');
   await expect(prefixField).toHaveValue('EQP-');
-  await expect(dialog.getByRole('link', { name: '시스템 설정' })).toBeVisible();
+  await expect(dialog.getByRole('link', { name: '설정', exact: true })).toBeVisible();
   await prefixField.fill(prefix);
   await dialog.getByLabel('수량').fill('2');
   await expect(dialog.getByTestId('batch-preview')).toContainText(unitNames[1]);

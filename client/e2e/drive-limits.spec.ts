@@ -78,7 +78,7 @@ test('a tag, a payload and a robot model override meet in one preview', async ({
   await expect(page.getByTestId('detail-editing')).toBeHidden();
   await expect(page.getByTestId('payload-tags')).toContainText(tag);
   await expect(table.locator('[data-axis="speed_mps"]')).toContainText('1 m/s');
-  await expect(table.locator('[data-axis="accel_mps2"]')).toContainText('현장 튜닝');
+  await expect(table.locator('[data-axis="accel_mps2"]')).toContainText('설치 후 튜닝');
 
   // A tag a payload carries cannot be deleted.
   await page.goto('/master/payload-tags');

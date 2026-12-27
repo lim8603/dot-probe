@@ -178,7 +178,7 @@
     "add": "添加",
     "nameTaken": "已有同名预约：发布记录无法区分两者"
   },
-  "title": "虚拟订单",
+  "title": "订单仿真",
   "settings": {
     "title": "全部预约设置",
     "cancelRate": "取消比例",

@@ -756,6 +756,26 @@ function discoveryCandidate(agentId: string, hostName: string, extra: Record<str
   };
 }
 
+test('software tabs: the count of a tab arriving late moves no other tab', async ({ page }) => {
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => (arrive = resolve));
+  await page.route(/page_size=1(&|$)/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/master/sw-packages');
+  const tab = page.getByRole('tab', { name: '발견', exact: true });
+  const before = (await tab.boundingBox())!;
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await page.mouse.down();
+  arrive();
+  await expect(page.getByRole('tab', { name: '패키지' }).getByText(/^[0-9]+$/)).toBeVisible();
+  await expect(page.getByRole('tab', { name: '업데이트 기록' }).getByText(/^[0-9]+$/)).toBeVisible();
+  expect((await tab.boundingBox())!.x).toBe(before.x);
+  await page.mouse.up();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+});
+
 test('software discovery: a Manager reads the candidates but sees no scan, approve, register or rebind', async ({
   browser,
   request,
