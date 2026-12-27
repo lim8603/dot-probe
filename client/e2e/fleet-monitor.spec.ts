@@ -3712,6 +3712,10 @@ const DRIVE_STALL = {
   min_timeout_s: 10,
   max_timeout_s: 600,
   default_timeout_s: 30,
+  danger_after_s: 180,
+  min_danger_after_s: 60,
+  max_danger_after_s: 3600,
+  default_danger_after_s: 180,
 };
 
 /** `GET /config/clock-tolerance` at the fleet's defaults. */
@@ -4102,6 +4106,47 @@ test('monitor view - fleet settings set the robot clock thresholds, the warning 
   await expect(page.locator('[data-settings-applied]')).toBeVisible();
   expect(clockPut).toEqual({ warn_ms: 2000, error_ms: 5000 });
   await expect(save).toBeDisabled();
+});
+
+test('monitor view - fleet settings set when a blocked robot is raised to Danger, later than its alarm starts', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+  await routeFleetConfig(page);
+  const puts: unknown[] = [];
+  let stall: Record<string, number> = DRIVE_STALL;
+  await page.route('**/config/drive-stall', (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
+    if (req.method() === 'PUT') {
+      const body = req.postDataJSON() as Record<string, number>;
+      puts.push(body);
+      stall = { ...stall, ...body };
+    }
+    return route.fulfill(settingsReply(stall));
+  });
+  await page.goto('/fleet');
+  await page.locator('[data-fleet-settings]').click();
+  const starts = page.locator('[data-settings-field="driveStall"]');
+  const danger = page.locator('[data-settings-field="driveDanger"]');
+  await expect(danger).toHaveValue('180');
+  const save = page.getByRole('button', { name: ko.fleetSettings.save, exact: true });
+
+  // Neither may reach the other; the one that was changed says so.
+  await starts.fill('180');
+  await expect(page.getByText(ko.fleetSettings.driveStall.order.replace('{{limit}}', '180'))).toBeVisible();
+  await expect(save).toBeDisabled();
+  await starts.fill('100');
+  await danger.fill('100');
+  await expect(page.getByText(ko.fleetSettings.driveDanger.order.replace('{{limit}}', '100'))).toBeVisible();
+  await expect(save).toBeDisabled();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/danger-order.png` });
+
+  // One left alone is not sent, so the fleet keeps it.
+  await danger.fill('180');
+  await save.click();
+  await expect(page.locator('[data-settings-applied]')).toBeVisible();
+  await danger.fill('300');
+  await save.click();
+  await expect.poll(() => puts).toEqual([{ timeout_s: 100 }, { timeout_s: 100, danger_after_s: 300 }]);
 });
 
 test('monitor view - a fleet settings read that fails leaves the dialog unreachable', async ({ page }) => {

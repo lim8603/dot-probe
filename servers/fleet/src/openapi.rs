@@ -288,7 +288,7 @@ fn config_sw_update_put_doc() {}
     get,
     path = "/config/drive-stall",
     responses(
-        (status = 200, description = "The drive-stall limit and its range, in seconds.", body = wire::DriveStallSettings),
+        (status = 200, description = "The drive-stall limits and their ranges, in seconds.", body = wire::DriveStallSettings),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody)
     )
 )]

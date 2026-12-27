@@ -4605,8 +4605,7 @@ impl FleetRuntime {
         self.hold_swap_for_layouts();
         self.core
             .set_sw_update_timeout_ms(self.sw_update.timeout_ms());
-        self.core
-            .set_drive_stall_timeout_ms(self.drive_stall.timeout_ms());
+        self.core.judge_drive_stalls_by(&self.drive_stall);
         self.core
             .set_clock_tolerance(self.clock_tolerance.tolerance());
         self.core.set_comms_danger_after_ms(

@@ -1551,7 +1551,14 @@
     "driveStall": {
       "label": "Drive stall limit",
       "note": "Raises an alarm when a robot holding a move has not moved for this long, traffic waits included. Not counted while it works at a place, or while a fault or an alarm that refuses work stands",
-      "range": "Default {{default}} s · {{min}}–{{max}} s"
+      "range": "Default {{default}} s · {{min}}–{{max}} s",
+      "order": "Must be less than the blocked robot's danger time, {{limit}} s. To go longer, raise that one too."
+    },
+    "driveDanger": {
+      "label": "Blocked robot to Danger",
+      "note": "When a robot has not got more than 0.5 m from where it first stopped for this long, traffic waits included, its drive stall and protective stop alarms, which start as warnings, are raised to Danger. Not counted while a person drives it by hand. It must be longer than the drive stall limit",
+      "range": "Default {{default}} s · {{min}}–{{max}} s",
+      "order": "Must be more than the drive stall limit, {{limit}} s."
     },
     "clockWarn": {
       "label": "Clock offset warning",

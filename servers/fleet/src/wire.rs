@@ -2284,7 +2284,8 @@ pub struct SwUpdateSettingsUpdate {
 
 /// `GET /config/drive-stall` response (also what a successful `PUT` echoes): how
 /// long a robot holding a move may make no progress before the fleet raises an
-/// alarm, with the accepted range.
+/// alarm, and how long it may stay blocked before that alarm rises to `Danger`,
+/// with the accepted ranges.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct DriveStallSettings {
     /// Seconds a robot holding a move may make no progress.
@@ -2295,6 +2296,15 @@ pub struct DriveStallSettings {
     pub max_timeout_s: u64,
     /// The value a fleet runs with when none was saved, in seconds.
     pub default_timeout_s: u64,
+    /// Seconds a robot may stay blocked, not half a metre from where it
+    /// stopped, before its alarm rises to `Danger`. Longer than `timeout_s`.
+    pub danger_after_s: u64,
+    /// Shortest accepted `danger_after_s`, in seconds.
+    pub min_danger_after_s: u64,
+    /// Longest accepted `danger_after_s`, in seconds.
+    pub max_danger_after_s: u64,
+    /// The `danger_after_s` a fleet runs with when none was saved, in seconds.
+    pub default_danger_after_s: u64,
 }
 
 /// `PUT /config/drive-stall` request body.
@@ -2302,6 +2312,10 @@ pub struct DriveStallSettings {
 pub struct DriveStallSettingsUpdate {
     /// New limit in seconds, within the range the `GET` reports.
     pub timeout_s: u64,
+    /// New danger limit in seconds, within the range the `GET` reports and
+    /// longer than `timeout_s`. Left out, the one in force stays.
+    #[serde(default)]
+    pub danger_after_s: Option<u64>,
 }
 
 /// `GET /config/layout-rollout` response (also what a successful `PUT`
