@@ -20,7 +20,8 @@
 //!
 //! One whose options say [`AutostartOptions::ask_first`] is not started here at all: when its turn
 //! comes the agent only reports that it waits, and Solution starts it. The next number waits for it
-//! as for any other, within the same bound.
+//! as for any other, within the same bound. The wait outlives the agent ([`LeftToSolution`]): its
+//! boot will not come again, and nothing else would start the program or say why it is down.
 
 use std::time::Duration;
 
@@ -79,6 +80,67 @@ impl From<&BootCheck> for Occasion {
         match check {
             BootCheck::NewBoot => Self::HostBoot,
             BootCheck::SameBoot | BootCheck::Unknown(_) => Self::AgentRestart,
+        }
+    }
+}
+
+/// The programs of this boot whose start is left to Solution and that nobody has started or
+/// stopped yet, kept in a file of the agent's data directory.
+#[cfg(feature = "serve")]
+#[derive(Debug)]
+pub(crate) struct LeftToSolution {
+    path: std::path::PathBuf,
+    programs: std::sync::Mutex<std::collections::BTreeSet<String>>,
+}
+
+#[cfg(feature = "serve")]
+impl LeftToSolution {
+    /// Reads what an earlier run of the agent left; a file that cannot be read leaves nothing.
+    pub(crate) fn load(data_dir: &std::path::Path) -> Self {
+        let path = data_dir.join("left-to-solution.json");
+        let programs = match std::fs::read(&path) {
+            Ok(body) => serde_json::from_slice(&body).unwrap_or_else(|e| {
+                tracing::warn!(path = %path.display(), error = %e, "agent: which programs wait to be started is not known");
+                std::collections::BTreeSet::new()
+            }),
+            Err(_) => std::collections::BTreeSet::new(),
+        };
+        Self {
+            path,
+            programs: std::sync::Mutex::new(programs),
+        }
+    }
+
+    pub(crate) fn programs(&self) -> std::collections::BTreeSet<String> {
+        self.programs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// `package` was started or stopped, or is not to be started: it is left no longer.
+    pub(crate) fn settle(&self, package: &str) {
+        self.change(|left| {
+            left.remove(package);
+        });
+    }
+
+    /// Changes them, and the file with them when that made a difference.
+    pub(crate) fn change(&self, change: impl FnOnce(&mut std::collections::BTreeSet<String>)) {
+        let mut programs = self
+            .programs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = programs.clone();
+        change(&mut programs);
+        if *programs == before {
+            return;
+        }
+        let written = serde_json::to_vec(&*programs)
+            .map_err(std::io::Error::other)
+            .and_then(|body| crate::files::write_atomic(&self.path, &body));
+        if let Err(e) = written {
+            tracing::warn!(path = %self.path.display(), error = %e, "agent: which programs wait to be started is not kept for its next run");
         }
     }
 }

@@ -1180,6 +1180,11 @@ impl Supervisor {
     }
 
     /// File path of the running-pid map, which survives agent restarts.
+    /// Where this host's agent keeps what must outlive it.
+    pub(crate) fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
     fn pids_path(&self) -> PathBuf {
         self.data_dir.join("running-pids.json")
     }
