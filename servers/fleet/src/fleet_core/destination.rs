@@ -208,7 +208,7 @@ impl FleetCore {
         }
         change.to = to;
         self.to_wait.remove(&mission);
-        self.end_overdue_if_it_is(order, mission);
+        self.end_overdue_if_it_is(order, mission, waits);
         change.went_on = self.goes_on_there(order, mission);
         if change.changed && !self.aim(mission) {
             self.to_turn.insert(mission);
@@ -217,8 +217,14 @@ impl FleetCore {
     }
 
     /// Has the order of `mission`, held before its payload outstayed its limit, end as one
-    /// that did: the change came after, and the limit is not to hold the work once more.
-    fn end_overdue_if_it_is(&mut self, order: OrderId, mission: MissionId) {
+    /// that did: the word to go on came after, and the limit is not to hold the work once
+    /// more. `goes_on` = it does so now, with no hold left for the deadline alarm to stand by.
+    pub(super) fn end_overdue_if_it_is(
+        &mut self,
+        order: OrderId,
+        mission: MissionId,
+        goes_on: bool,
+    ) {
         let overdue = self.orders.overdue(self.clock.sim_time_ms());
         let Some((_, external_id, _)) = overdue.into_iter().find(|(id, ..)| *id == order) else {
             return;
@@ -232,6 +238,8 @@ impl FleetCore {
         hold.outcome = HeldOutcome::DeadlineExceeded;
         if hold.waits_for_the_upstream() {
             hold.cause = EndReason::DeadlineExceeded;
+        }
+        if goes_on {
             self.note_overdue(order, &external_id);
         }
     }

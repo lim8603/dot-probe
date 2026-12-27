@@ -7,8 +7,8 @@ use super::super::tests::{
 };
 use super::super::{
     DispatchIntent, EndReason, FleetCore, HeldOutcome, HoldError, HostOrderState, Interrupt,
-    LadenCancel, NAVIGATE, OrderKey, OrderSource, PayloadJudgement, PayloadPlace, RobotInput,
-    Settlement, TargetNaming, TaskState, TickDecision, Uuid, order_alarm,
+    LadenCancel, NAVIGATE, OrderKey, OrderSource, PayloadJudgement, PayloadPlace, ProbeEvent,
+    RobotInput, Settlement, TargetNaming, TaskState, TickDecision, Uuid, order_alarm,
 };
 use super::{DestinationChange, DestinationRefusal};
 use probe_fleet_interface::RobotTaskEvent;
@@ -1333,4 +1333,126 @@ fn a_word_of_the_upstreams_moves_no_robot_of_a_stopped_solution() {
         assert_eq!((again.changed, again.went_on), (false, Some(run.robot)));
         ends_at(&mut run, "P-ALT");
     }
+}
+
+/// The payload outstayed its limit as its order stood for a person. Once that one has it go
+/// on, it goes to the end, where the upstream said meanwhile or where it was going, and ends
+/// overdue: the limit does not hold it once more, nor after a restart, nor where its robot
+/// stops again on the way.
+#[test]
+fn an_order_that_became_overdue_as_it_stood_for_a_person_goes_on_to_the_end() {
+    let mut wrong = Vec::new();
+    for held_for in [
+        EndReason::CircuitBreaker,
+        EndReason::TaskFailed,
+        EndReason::UpstreamCancel,
+    ] {
+        for to in [Some("P-ALT"), Some("P-DST"), None] {
+            for (before, after) in [(false, false), (true, false), (false, true)] {
+                let what = format!("{held_for:?} {to:?} {before} {after}");
+                let mut run = run();
+                declare_pallet(&mut run.core, Some(3_600));
+                run.until(NAVIGATE, 2);
+                let mission = run.mission();
+                run.core.cancel_mission(mission).expect("it runs");
+                let hold = run.core.held.values_mut().next().expect("held");
+                hold.cause = held_for;
+                hold.outcome = HeldOutcome::MissionFailed;
+                run.on = None;
+                run.tick();
+                // To one that waits for the upstream, its word is what has it go on.
+                if let Some(to) = to.filter(|_| held_for != EndReason::UpstreamCancel) {
+                    let change = ask(&mut run, to, "r-1").expect("taken");
+                    assert_eq!(change.went_on, None, "{what}");
+                }
+                run.core.clock.advance(3_600_000).expect("the limit passes");
+                run.tick();
+                if before {
+                    restart(&mut run, LadenCancel::RefuseContinue);
+                    // Its clock starts over, with the limit as far ahead as when it was set.
+                    run.core.clock.advance(3_600_000).expect("the limit passes");
+                    run.tick();
+                }
+                assert!(run.core.held_missions()[0].can_resume, "{what}");
+                assert_eq!(run.core.resume_held(mission), Ok(run.robot), "{what}");
+                run.tick();
+                if after {
+                    restart(&mut run, LadenCancel::RefuseContinue);
+                    // Its clock starts over, with the limit as far ahead as when it was set.
+                    run.core.clock.advance(3_600_000).expect("the limit passes");
+                    run.tick();
+                }
+                if let Some(hold) = run.core.held().values().next().cloned() {
+                    let again = run.core.resume_held(mission);
+                    wrong.push(format!(
+                        "{what}: held again for {:?}: {again:?}",
+                        hold.cause
+                    ));
+                    continue;
+                }
+                let place = match to {
+                    Some("P-ALT") if held_for != EndReason::UpstreamCancel => "P-ALT",
+                    _ => "P-DST",
+                };
+                let end = ends_at(&mut run, place);
+                assert_eq!(end.state, HostOrderState::DeadlineExceeded, "{what}");
+                let reason = Some(HostEndReason::DeadlineExceeded);
+                assert_eq!(end.end_reason, reason, "{what}");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Sent on past its limit by a person and stopped again, the order may be sent on again, and
+/// ends overdue all the same. That the limit passed is told once, as it is sent on.
+#[test]
+fn an_overdue_order_a_person_sent_on_may_be_sent_on_again() {
+    let mut run = run();
+    declare_pallet(&mut run.core, Some(3_600));
+    run.until(NAVIGATE, 2);
+    let mission = run.mission();
+    let (drive, _) = run.on.take().expect("on its way");
+    run.fails(drive, "blocked", None);
+    run.tick();
+    run.core.clock.advance(3_600_000).expect("the limit passes");
+    run.tick();
+    assert_eq!(run.core.resume_held(mission), Ok(run.robot));
+    run.tick();
+    run.tick();
+    let (drive, _) = run.on.take().expect("on its way again");
+    run.fails(drive, "blocked", None);
+    run.tick();
+    let hold = run.core.held().values().next().expect("held").clone();
+    assert_eq!(hold.cause, EndReason::TaskFailed);
+    assert_eq!(hold.outcome, HeldOutcome::DeadlineExceeded);
+    assert!(order_alarm_on(&run.core, order_alarm::DEADLINE_CODE, mission).is_some());
+    assert_eq!(run.core.resume_held(mission), Ok(run.robot));
+    let end = ends_at(&mut run, "P-DST");
+    assert_eq!(end.state, HostOrderState::DeadlineExceeded);
+    let told = run.core.event_log().events().iter().filter(|event| {
+        matches!(event, ProbeEvent::AlarmRaised { alarm_code, standing: false, .. }
+            if alarm_code == order_alarm::DEADLINE_CODE)
+    });
+    assert_eq!(told.count(), 1);
+}
+
+/// With nothing aboard there is no payload to take to its end: an order whose limit passed as
+/// it stood for a person ends overdue once that one has it go on.
+#[test]
+fn an_overdue_order_with_nothing_aboard_ends_as_a_person_has_it_go_on() {
+    let mut run = run();
+    declare_pallet(&mut run.core, Some(3_600));
+    run.until(NAVIGATE, 1);
+    let mission = run.mission();
+    let order = run.core.order_of_mission(mission).expect("an order");
+    assert_eq!(run.core.quarantine_order(order).0, 1);
+    run.on = None;
+    run.tick();
+    run.core.clock.advance(3_600_000).expect("the limit passes");
+    run.tick();
+    run.core.resume_held(mission).expect("a person says so");
+    run.tick();
+    let end = run.host.status_of(ORDER).expect("told");
+    assert_eq!(end.state, HostOrderState::DeadlineExceeded);
 }

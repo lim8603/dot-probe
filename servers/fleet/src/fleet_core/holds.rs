@@ -394,21 +394,25 @@ impl FleetCore {
 
     /// A person has a held mission go on: the same robot carries on from the leg that
     /// stopped. An order not wanted any more goes on where the upstream has said since that
-    /// its payload goes, and ends there as it would have when it was held. Returns the
-    /// robot, whose circuit breaker the caller clears.
+    /// its payload goes, and ends there as it would have when it was held. One whose payload
+    /// outstayed its limit as it was held ends overdue there. Returns the robot, whose
+    /// circuit breaker the caller clears.
     ///
     /// # Errors
     /// [`HoldError::NotHeld`] for a mission not held;
     /// [`HoldError::NotResumable`] for one whose order was withdrawn or is overdue, with no
     /// word since of where its payload goes.
     pub fn resume_held(&mut self, mission: Uuid) -> Result<Uuid, HoldError> {
-        let robot = self.go_on(mission)?;
+        let robot = self.go_on(mission, true)?;
         // To its own destination, whatever was to stop it before.
         self.to_wait.remove(&MissionId::from_uuid(mission));
         Ok(robot)
     }
 
-    fn go_on(&mut self, mission: Uuid) -> Result<Uuid, HoldError> {
+    /// Has a held mission go on: `by_person`, or because what held it has cleared. A person's
+    /// word takes a payload past its limit to its end, as the upstream's does; with none
+    /// aboard, the limit ends the order.
+    fn go_on(&mut self, mission: Uuid, by_person: bool) -> Result<Uuid, HoldError> {
         let missions = self.hold_scope(MissionId::from_uuid(mission));
         let Some(first) = missions.first() else {
             return Err(HoldError::NotHeld);
@@ -418,6 +422,13 @@ impl FleetCore {
         }
         let robot = self.held[first].robot;
         let order_id = self.order_of_mission(mission).map(OrderId::from_uuid);
+        if by_person && let Some(order_id) = order_id {
+            for mission in &missions {
+                if self.may_carry(*mission).is_some() {
+                    self.end_overdue_if_it_is(order_id, *mission, true);
+                }
+            }
+        }
         self.go_on_to_the_place_given(&missions);
         if let Some(order_id) = order_id {
             self.report_running_again(order_id);
@@ -1062,7 +1073,7 @@ impl FleetCore {
             }
             if back
                 && self.site.min_grade >= EvidenceGrade::L3
-                && let Ok(robot) = self.go_on(mission.as_uuid())
+                && let Ok(robot) = self.go_on(mission.as_uuid(), false)
             {
                 ready.push(robot);
             }
