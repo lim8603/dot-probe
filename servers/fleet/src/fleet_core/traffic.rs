@@ -1700,7 +1700,8 @@ impl FleetCore {
     /// holds less, once it has said so for [`HOLD_RESEND_EVERY_MS`] and at that
     /// pace after: a release rides MQTT, which may drop one, and the robot drops
     /// a repeated one. The frame that may still precede a release just sent is
-    /// not taken for a loss. A silent robot is left to the offline path.
+    /// not taken for a loss. A silent robot is left to the offline path, and one the fleet
+    /// stopped is let no further: it is sent what it holds less of once the stop is over.
     fn resend_releases(
         &mut self,
         inputs: &[RobotInput],
@@ -1709,6 +1710,7 @@ impl FleetCore {
         let now_ms = self.clock.sim_time_ms();
         let mut again = Vec::new();
         for input in inputs {
+            let stopped = self.is_stopped(input.robot_id);
             let Some(release) = self.releases.get_mut(&input.robot_id) else {
                 continue;
             };
@@ -1716,6 +1718,7 @@ impl FleetCore {
                 i.robot_id == input.robot_id && matches!(i.interrupt, Interrupt::Release { .. })
             });
             let short = !input.silent
+                && !stopped
                 && release.revision > 0
                 && input.reported_executing == Some(release.task)
                 && input.release.is_none_or(|held| {

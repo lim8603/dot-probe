@@ -15,6 +15,7 @@ use probe_world::RouteGraph;
 use super::*;
 use crate::estop_latch::{LatchCause, Person, StopScope, StoppedBy, Stored};
 use crate::mission::{Mission, MissionSpec};
+use crate::runtime::Command;
 use crate::session::RobotSession;
 use crate::task::{Task, TaskDag};
 
@@ -274,4 +275,72 @@ async fn a_report_from_before_the_stop_does_not_end_the_resume() {
     floor.pass(Duration::from_secs(3)).await;
     let sent = floor.sent.lock().unwrap().clone();
     assert!(sent.contains(&"ReleaseStop".to_owned()), "{sent:?}");
+}
+
+/// A robot was let on just before the fleet stopped it, and the word waits behind an answer
+/// it owes: it does not go out under the stop. The stored stops not being read yet is no
+/// stop: every robot under way would stand each time a fleet starts.
+#[tokio::test(start_paused = true)]
+async fn a_release_that_waited_does_not_let_a_stopped_robot_on() {
+    for (stop, goes_out) in [(true, false), (false, true)] {
+        let mut floor = Floor::new();
+        floor.says(RobotFaultState::None, false);
+        floor.owes_an_answer().await;
+        let release = Interrupt::Release {
+            task_id: Uuid::new_v4(),
+            attempt: 1,
+            revision: 1,
+            released_until: 3,
+            released_beyond_mm: 0,
+            route_hash: String::new(),
+        };
+        let queue = &floor.fleet.handles[0].command_tx;
+        queue.send(Command::Traffic(1, release)).await.unwrap();
+        if stop {
+            floor.stop();
+        } else {
+            floor.fleet.estop_latch().await_stored();
+        }
+        floor.answers();
+        floor.pass(A_WHILE).await;
+        let sent = floor.sent.lock().unwrap().clone();
+        let released = sent.iter().any(|sent| sent.starts_with("Release {"));
+        assert_eq!(released, goes_out, "{sent:?}");
+    }
+}
+
+/// Work decided just before the fleet stopped its robot does not go out to it under the stop.
+/// It is not lost, nor taken for work the robot refused or may have: it goes out once the
+/// stop is over.
+#[tokio::test(start_paused = true)]
+async fn work_that_waited_goes_out_only_once_the_stop_is_over() {
+    let mut floor = Floor::new();
+    floor.says(RobotFaultState::None, false);
+    floor.pass(A_WHILE).await;
+    let task = Task::new("navigate").with_capability(capability::NAVIGATION);
+    let dag = TaskDag::new(vec![task]).unwrap();
+    let mission = Mission::new(MissionSpec::new("m"), dag);
+    floor.fleet.submit_mission(mission).unwrap();
+    let latch = floor.fleet.estop_latch();
+    {
+        let mut tick = std::pin::pin!(floor.fleet.tick());
+        tokio::select! {
+            biased;
+            _ = &mut tick => panic!("the tick waits for the robot's answer"),
+            () = std::future::ready(()) => {}
+        }
+        let (cause, by) = (LatchCause::RobotStoppedByPerson, StoppedBy::unknown());
+        latch.stop(StopScope::Robot(floor.robot), cause, by);
+        tick.await;
+    }
+    floor.pass(A_WHILE).await;
+    assert!(
+        floor.asked.lock().unwrap().is_empty(),
+        "sent under the stop"
+    );
+    floor.release();
+    floor.pass(A_WHILE).await;
+    floor.resume();
+    floor.pass(A_WHILE).await;
+    assert_eq!(floor.asked.lock().unwrap().len(), 1, "it goes out");
 }

@@ -1,7 +1,8 @@
-use super::super::tests::{announcing, core_with_world, input, on_boot, sent_to};
+use super::super::tests::{announcing, core_with_world, crossing, input, on_boot, sent_to};
 use super::super::{DEFAULT_TICK_DT_MS, HOLD_RESEND_EVERY_MS, Interrupt};
 use super::*;
 use crate::estop_latch::{EstopLatch, LatchCause, Person, StopScope};
+use probe_fleet_interface::ReleaseHeld;
 
 /// Whether `core` resumes `robot` over well more than the time it takes to see that a robot
 /// holds a pause it should not.
@@ -139,4 +140,30 @@ fn what_is_done_to_a_stop_is_recorded() {
             }),
         ]
     );
+}
+
+/// Let on before the fleet stopped it, with the word lost on the way, a robot is not sent
+/// that word again while it is stopped, whether it takes the stop or drives on. Once the
+/// stop is over it is: it does not stand short of what it was let on to.
+#[test]
+fn a_lost_release_is_not_sent_again_until_the_stop_is_over() {
+    let (mut core, [robot, _], mut inputs) = crossing(-6.0, false);
+    let release = core.releases.get_mut(&robot).unwrap();
+    (release.revision, release.until) = (1, 1);
+    inputs[0].release = Some(ReleaseHeld::dispatched(0));
+    let stopped = HashSet::from([robot]);
+    let let_on = |core: &mut FleetCore| {
+        (0..3 * HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS)
+            .filter(|_| {
+                let decision = core.begin_tick(&inputs);
+                core.finish_tick();
+                let mut to_it = decision.interrupts.iter().filter(|i| i.robot_id == robot);
+                to_it.any(|i| matches!(i.interrupt, Interrupt::Release { .. }))
+            })
+            .count()
+    };
+    core.keep_stopped(stopped.clone(), stopped, false);
+    assert_eq!(let_on(&mut core), 0);
+    core.keep_stopped(HashSet::new(), HashSet::new(), false);
+    assert!(let_on(&mut core) > 0);
 }
