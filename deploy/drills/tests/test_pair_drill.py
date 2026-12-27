@@ -426,6 +426,15 @@ class TakenOver(unittest.TestCase):
         self.assertEqual(drill.judge_lowered("c", False, set())[0], drill.UNREACHED)
         self.assertEqual(drill.judge_lowered("c", True, None)[0], drill.UNREACHED)
 
+    def test_an_alarm_that_was_up_once_was_said(self):
+        def judged(*reads):
+            return drill.judge_never_said("c", list(reads))[0]
+        self.assertEqual(judged(set(), {"d"}, None), drill.PASS)
+        self.assertEqual(judged(set(), {"c"}, set(), set()), drill.FAIL)
+        self.assertEqual(judged(None, None, {"c"}), drill.FAIL)
+        self.assertEqual(judged(), drill.UNREACHED)
+        self.assertEqual(judged(None, None, set()), drill.UNREACHED)
+
     def test_what_hangs_on_a_failed_step_is_not_reached(self):
         s = drill.Scene("x", lambda _: None)
         s.expect("one", False, "")
@@ -517,7 +526,7 @@ class Tool(unittest.TestCase):
         for text in ("9", "1,1", "1, 2", "2b"):
             with self.assertRaises(SystemExit):
                 drill.chosen(text, False)
-        for names in (drill.REHEARSED, *([n] for n in drill.SCENES if n != "3b")):
+        for names in (drill.REHEARSED, *([n] for n in drill.SCENES)):
             minutes = drill.SETUP_MINUTES + sum(drill.SCENES[n].minutes for n in names)
             self.assertLessEqual(minutes * 60, drill.REHEARSAL_SECS, names)
 
@@ -537,6 +546,42 @@ class Tool(unittest.TestCase):
                     raise raised
             with mock.patch.dict(drill.SCENES, {"x": drill.Play("x", play, 1)}):
                 self.assertEqual(made.scene("x"), drill.UNREACHED if raised else drill.PASS)
+
+    def test_a_fleet_is_left_to_solution_before_its_agent_prints_it(self):
+        for waits, printed, left in ((True, "", True), (False, "agent: left to Solution to start", True),
+                                     (False, "agent: starting programs on its own", False)):
+            made = self.drill()
+            made.awaits, made.host_log = lambda _, w=waits: w, lambda _, p=printed: "before" + p
+            made.wait = lambda cond, *_: cond()
+            with self.subTest(waits=waits, printed=printed):
+                if left:
+                    made.left_to_solution("B", len("before"))
+                else:
+                    with self.assertRaises(drill.NotReached):
+                        made.left_to_solution("B", len("before"))
+
+    def test_both_may_drive_only_while_the_scene_has_them(self):
+        rows = [("active", "absent")] * 5 + [("active", "active")] * 3 + [("absent", "active")] * 5
+        got = samples(*rows)
+        for first, last, want in ((5, 7, drill.PASS), (6, 7, drill.FAIL), (5, 6, drill.FAIL), (None, None, drill.FAIL)):
+            made = self.drill()
+            made.watch.since = lambda _: got
+
+            def play(_, s, first=first, last=last):
+                s.expect("one thing", True, "")
+                if first is not None:
+                    s.both_from, s.both_to = got[first].at, got[last].at
+            with self.subTest(first=first, last=last), \
+                    mock.patch.dict(drill.SCENES, {"x": drill.Play("x", play, 1)}):
+                self.assertEqual(made.scene("x"), want)
+                self.assertEqual(made.scenes[-1].ends_the_run(), [drill.APART] if want == drill.FAIL else [])
+
+    def test_only_two_that_drive_or_a_lost_order_end_the_run(self):
+        for step, verdict, ends in ((drill.KEPT, drill.FAIL, True), (drill.NONE_LOST, drill.FAIL, True),
+                                    (drill.KEPT, drill.UNREACHED, False), ("another", drill.FAIL, False)):
+            s = drill.Scene("x", lambda _: None)
+            s.judge(step, (verdict, ""))
+            self.assertEqual(bool(s.ends_the_run()), ends, (step, verdict))
 
     def test_no_secret_is_noted_or_passed_on_a_command_line(self):
         made = self.drill()
