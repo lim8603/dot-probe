@@ -146,6 +146,9 @@ pub enum ControlCommand {
     SetLegTuning(probe_robot::LegTuning),
     /// When and how long the robot warns before a start, from the next one on.
     SetStartWarning(probe_robot::StartWarningConfig),
+    /// How long the robot is blocked by its software protective field before that alarm
+    /// rises to a danger, ms.
+    SetBlockedDanger(u32),
     /// How long a press of the reset button asks for a system reset, ms, from the
     /// next press on.
     SetLongPress(u64),
@@ -1515,6 +1518,20 @@ fn publish(
     {
         safety.report_work_fault(crate::safety_thread::WorkFault::of_leg(fault.fault));
     }
+    // What stands the robot and lets it go again, whatever the grade of the alarm behind
+    // it. Permitted: a log subscriber formats on the heap, and the robot stands.
+    match &event {
+        RuntimeEvent::SafetyPaused { code } => {
+            permit_alloc(|| tracing::warn!("ControlThread: paused by {code:?}"));
+        }
+        RuntimeEvent::SafetyResumed => {
+            permit_alloc(|| tracing::warn!("ControlThread: the pause is over"));
+        }
+        RuntimeEvent::AlarmRegraded { code, grade } => {
+            permit_alloc(|| tracing::warn!("ControlThread: {code:?} is graded {grade:?} now"));
+        }
+        _ => {}
+    }
     if evt_tx.push(event).is_err() {
         *dropped += 1;
         if *dropped == 1 {
@@ -1602,6 +1619,7 @@ fn handle_command(
         }
         ControlCommand::SetLegTuning(tuning) => runtime.set_leg_tuning(tuning),
         ControlCommand::SetStartWarning(config) => runtime.set_start_warning(config),
+        ControlCommand::SetBlockedDanger(ms) => runtime.set_blocked_danger_ms(ms),
         ControlCommand::SetDriveLimits(limits) => {
             // Permitted: limits come only when the robot's settings or what it
             // carries change, seconds apart. Taken while the robot moves they are

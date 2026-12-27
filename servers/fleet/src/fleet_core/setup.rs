@@ -2,13 +2,13 @@
 
 use super::{
     AlarmManager, BTreeMap, BTreeSet, ClockTolerance, DEFAULT_CLAIM_WINDOW_MS,
-    DEFAULT_DRIVE_STALL_TIMEOUT_MS, DEFAULT_LOW_SOC, DEFAULT_MAX_LIVE_ORDERS,
-    DEFAULT_OFF_GRAPH_SIZE_FACTOR, DEFAULT_OFF_GRAPH_TOLERANCE_M, DEFAULT_PARK_LIMIT_M,
-    DEFAULT_SW_UPDATE_TIMEOUT_MS, DEFAULT_TARGET_SOC, DEFAULT_TICK_DT_MS, DeterminismLevel,
-    EventLog, FleetCore, GradeTimes, HandoverTracker, HashMap, HashSet, HostInterfacePort,
-    LinkNotes, Mission, MissionBook, OrderManager, PayloadFacts, PlannerPort, Retirement,
-    SchedulerPort, SimClock, SitePolicy, TemplateRegistry, TrafficPort, UnstartedOnStop, Uuid,
-    WORK_FROM_CHARGE_SOC, congestion,
+    DEFAULT_DRIVE_STALL_DANGER_AFTER_MS, DEFAULT_DRIVE_STALL_TIMEOUT_MS, DEFAULT_LOW_SOC,
+    DEFAULT_MAX_LIVE_ORDERS, DEFAULT_OFF_GRAPH_SIZE_FACTOR, DEFAULT_OFF_GRAPH_TOLERANCE_M,
+    DEFAULT_PARK_LIMIT_M, DEFAULT_SW_UPDATE_TIMEOUT_MS, DEFAULT_TARGET_SOC, DEFAULT_TICK_DT_MS,
+    DeterminismLevel, EventLog, FleetCore, GradeTimes, HandoverTracker, HashMap, HashSet,
+    HostInterfacePort, LinkNotes, Mission, MissionBook, OrderManager, PayloadFacts, PlannerPort,
+    Retirement, SchedulerPort, SimClock, SitePolicy, TemplateRegistry, TrafficPort,
+    UnstartedOnStop, Uuid, WORK_FROM_CHARGE_SOC, congestion,
 };
 
 impl FleetCore {
@@ -175,6 +175,7 @@ impl FleetCore {
             field_stopped_since: HashMap::new(),
             field_held_unmovable: HashMap::new(),
             drive_stall_timeout_ms: DEFAULT_DRIVE_STALL_TIMEOUT_MS,
+            drive_stall_danger_after_ms: DEFAULT_DRIVE_STALL_DANGER_AFTER_MS,
             comms_danger_after_ms: u64::try_from(
                 crate::comms_config::DEFAULT_DANGER_AFTER.as_millis(),
             )
@@ -432,6 +433,18 @@ impl FleetCore {
     /// [`DRIVE_STALLED_CODE`] stands.
     pub fn set_drive_stall_timeout_ms(&mut self, timeout_ms: u64) {
         self.drive_stall_timeout_ms = timeout_ms;
+    }
+
+    /// Takes both drive-stall limits as `config` holds them now.
+    pub fn judge_drive_stalls_by(&mut self, config: &crate::drive_stall_config::DriveStallConfig) {
+        self.set_drive_stall_timeout_ms(config.timeout_ms());
+        self.set_drive_stall_danger_after_ms(config.danger_after_ms());
+    }
+
+    /// How long (sim ms) a robot may stay blocked before its
+    /// [`DRIVE_STALLED_CODE`] rises to `Danger`.
+    pub fn set_drive_stall_danger_after_ms(&mut self, danger_after_ms: u64) {
+        self.drive_stall_danger_after_ms = danger_after_ms;
     }
 
     /// How long (sim ms) a robot may stay silent holding work before its

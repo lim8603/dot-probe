@@ -105,7 +105,10 @@ fn standing_fleet() -> FleetRuntime {
     )
     .with_world(graph, Vec::new());
     rt.drive_stall_config()
-        .apply_s(probe_fleet_server::drive_stall_config::MIN_TIMEOUT_S)
+        .apply_s(
+            probe_fleet_server::drive_stall_config::MIN_TIMEOUT_S,
+            probe_fleet_server::drive_stall_config::DEFAULT_DANGER_AFTER_S,
+        )
         .expect("in range");
     let host = QueuedHost::new("order-sim", HostSystem::Simulator);
     for (r, x) in (0..ROBOTS).zip((0_u32..).map(|i| f64::from(i) * 20.0)) {

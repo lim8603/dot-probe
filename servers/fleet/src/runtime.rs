@@ -1133,6 +1133,9 @@ pub struct FleetRuntime {
     /// every robot a roster declares. Derived from [`rosters`](Self::rosters)
     /// like the capabilities. A robot no roster declares is handed no settings.
     declared_settings: HashMap<Uuid, probe_fleet_interface::RobotSettings>,
+    /// How long a block stays a warning, as [`Self::declared_settings`] has it, ms;
+    /// `None` where the robots go by their own.
+    declared_blocked_danger_ms: Option<u32>,
     /// The generation of the robot settings scope: raised whenever a roster
     /// changes any robot's settings, so a robot takes an update above the
     /// handover it holds and leaves a late one. See ADR-088.
@@ -1683,6 +1686,7 @@ impl FleetRuntime {
             declared_models: HashMap::new(),
             declared_footprints: HashMap::new(),
             declared_settings: HashMap::new(),
+            declared_blocked_danger_ms: None,
             settings_generation: 1,
             roster_heard: false,
             settings_syncs: SettingsTracker::default(),
@@ -2027,10 +2031,21 @@ impl FleetRuntime {
             .collect();
     }
 
-    /// Rebuilds the settings each declared robot is handed from the rosters and
-    /// the payloads their owners declare, and raises the scope's generation
-    /// when any robot's settings changed.
+    /// Hands the robots the time after which a blocked one is in danger, once it is
+    /// changed: a robot grades its own alarm by the time the fleet grades the stall by.
+    /// See ADR-079.
+    fn keep_blocked_danger(&mut self) {
+        if self.drive_stall.blocked_danger_ms_for_robots() != self.declared_blocked_danger_ms {
+            self.rebuild_settings();
+        }
+    }
+
+    /// Rebuilds the settings each declared robot is handed from the rosters,
+    /// the payloads their owners declare and the site's time for a blocked robot,
+    /// and raises the scope's generation when any robot's settings changed.
     fn rebuild_settings(&mut self) {
+        let blocked_danger_ms = self.drive_stall.blocked_danger_ms_for_robots();
+        self.declared_blocked_danger_ms = blocked_danger_ms;
         let settings: HashMap<Uuid, probe_fleet_interface::RobotSettings> = self
             .rosters
             .iter()
@@ -2043,11 +2058,14 @@ impl FleetRuntime {
                         .get(id)
                         .and_then(|model| crate::drive_settings::settings_for(model, catalog))
                         .map(Box::new);
-                    let model = r
+                    let mut model = r
                         .settings
                         .get(id)
                         .map(|declared| Box::new(declared.settings.clone()))
                         .unwrap_or_default();
+                    if blocked_danger_ms.is_some() {
+                        model.alarms.get_or_insert_default().blocked_danger_ms = blocked_danger_ms;
+                    }
                     (
                         *id,
                         probe_fleet_interface::RobotSettings {
@@ -4632,8 +4650,8 @@ impl FleetRuntime {
         self.hold_swap_for_layouts();
         self.core
             .set_sw_update_timeout_ms(self.sw_update.timeout_ms());
-        self.core
-            .set_drive_stall_timeout_ms(self.drive_stall.timeout_ms());
+        self.core.judge_drive_stalls_by(&self.drive_stall);
+        self.keep_blocked_danger();
         self.core
             .set_clock_tolerance(self.clock_tolerance.tolerance());
         self.core.set_comms_danger_after_ms(
@@ -9635,6 +9653,57 @@ mod tests {
         crate::robot_settings::DeclaredSettings {
             settings: serde_json::from_value(json).unwrap(),
             refused: Vec::new(),
+        }
+    }
+
+    /// The time after which a blocked robot is in danger, set on the console, goes to the
+    /// robots beside what their model sets, and to one whose model sets nothing. At the
+    /// robots' own time they are handed none: a robot that takes no alarm settings has
+    /// nothing to refuse then.
+    #[tokio::test]
+    async fn the_time_a_blocked_robot_is_given_goes_to_the_robots() {
+        use probe_fleet_interface::handover::features::SETTINGS_MODEL;
+
+        for model in [
+            serde_json::json!({}),
+            serde_json::json!({ "alarms": { "resume_hold_ms": 4_000 } }),
+        ] {
+            let mut robot = SetRobot::declared(declared_settings(model.clone()), &[SETTINGS_MODEL]);
+            ticks(&mut robot.runtime).await;
+            let init = robot.inits.lock().unwrap().last().cloned().expect("handed");
+            let own = init.robot_settings.expect("said");
+            let given = |set: &probe_fleet_interface::RobotSettings| {
+                let alarms = set.model.alarms.as_ref();
+                alarms.and_then(|alarms| alarms.blocked_danger_ms)
+            };
+            assert_eq!(given(&own), None);
+            robot.holds("boot-1", Some(own.hash()));
+            ticks(&mut robot.runtime).await;
+
+            let last = |robot: &SetRobot| {
+                let sync = robot.syncs.lock().unwrap().last().cloned().expect("sent");
+                let probe_fleet_interface::SyncScope::RobotSettings { settings } = sync.scope
+                else {
+                    panic!("settings: {:?}", sync.scope);
+                };
+                (settings, sync.generation)
+            };
+            robot.runtime.drive_stall.apply_s(30, 240).unwrap();
+            ticks(&mut robot.runtime).await;
+            let (longer, first) = last(&robot);
+            assert_eq!(given(&longer), Some(240_000), "{model}");
+            let hold = |set: &probe_fleet_interface::RobotSettings| {
+                set.model.alarms.as_ref().and_then(|a| a.resume_hold_ms)
+            };
+            assert_eq!(hold(&longer), hold(&own), "what the model sets stands");
+            robot.holds("boot-1", Some(longer.hash()));
+            ticks(&mut robot.runtime).await;
+
+            robot.runtime.drive_stall.apply_s(30, 180).unwrap();
+            ticks(&mut robot.runtime).await;
+            let (back, second) = last(&robot);
+            assert_eq!(back, own, "their own time again");
+            assert!(second > first);
         }
     }
 

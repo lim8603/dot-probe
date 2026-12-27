@@ -15,6 +15,14 @@ use crate::runtime::RobotDeclaration;
 /// How often the bench moves its robots.
 pub(super) const STEP: Duration = Duration::from_millis(40);
 
+/// The last any fleet got of a robot, whatever its run made of it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Word {
+    pub(super) at: Instant,
+    /// Where its last state said it was, m; `None` where that said no place.
+    pub(super) place: Option<(f64, f64)>,
+}
+
 /// A robot on the bench. It outlives the fleet runs: it drives on while no fleet
 /// is there to hear it.
 pub(super) trait BenchRobot: Send + Sync {
@@ -38,6 +46,12 @@ pub(super) trait BenchRobot: Send + Sync {
     /// Drives into a dead spot: nothing more gets to or from it, and what is on its way is
     /// lost.
     fn lose_reach(&self);
+
+    /// Whether it is in a dead spot.
+    fn is_out_of_reach(&self) -> bool;
+
+    /// The last that got from it to a fleet, whichever run that was; `None` before the first.
+    fn last_word(&self) -> Option<Word>;
 
     /// Is in reach again, and connects anew.
     fn regain_reach(&self);

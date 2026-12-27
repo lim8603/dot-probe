@@ -229,7 +229,7 @@
         "operationId": "config_drive_stall_get_doc",
         "responses": {
           "200": {
-            "description": "The drive-stall limit and its range, in seconds.",
+            "description": "The drive-stall limits and their ranges, in seconds.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3917,24 +3917,52 @@
       },
       "DriveStallSettings": {
         "type": "object",
-        "description": "`GET /config/drive-stall` response (also what a successful `PUT` echoes): how\nlong a robot holding a move may make no progress before the fleet raises an\nalarm, with the accepted range.",
+        "description": "`GET /config/drive-stall` response (also what a successful `PUT` echoes): how\nlong a robot holding a move may make no progress before the fleet raises an\nalarm, and how long it may stay blocked before that alarm rises to `Danger`,\nwith the accepted ranges.",
         "required": [
           "timeout_s",
           "min_timeout_s",
           "max_timeout_s",
-          "default_timeout_s"
+          "default_timeout_s",
+          "danger_after_s",
+          "min_danger_after_s",
+          "max_danger_after_s",
+          "default_danger_after_s"
         ],
         "properties": {
+          "danger_after_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds a robot may stay blocked, not half a metre from where it\nstopped, before its alarm rises to `Danger`. Longer than `timeout_s`.",
+            "minimum": 0
+          },
+          "default_danger_after_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The `danger_after_s` a fleet runs with when none was saved, in seconds.",
+            "minimum": 0
+          },
           "default_timeout_s": {
             "type": "integer",
             "format": "int64",
             "description": "The value a fleet runs with when none was saved, in seconds.",
             "minimum": 0
           },
+          "max_danger_after_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Longest accepted `danger_after_s`, in seconds.",
+            "minimum": 0
+          },
           "max_timeout_s": {
             "type": "integer",
             "format": "int64",
             "description": "Longest accepted value, in seconds.",
+            "minimum": 0
+          },
+          "min_danger_after_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Shortest accepted `danger_after_s`, in seconds.",
             "minimum": 0
           },
           "min_timeout_s": {
@@ -3958,6 +3986,15 @@
           "timeout_s"
         ],
         "properties": {
+          "danger_after_s": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "New danger limit in seconds, within the range the `GET` reports and\nlonger than `timeout_s`. Left out, the one in force stays.",
+            "minimum": 0
+          },
           "timeout_s": {
             "type": "integer",
             "format": "int64",

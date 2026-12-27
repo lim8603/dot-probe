@@ -19,7 +19,7 @@ use probe_vda_robot::roster::{Place, Roster};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::wire::{BY_HAND, BenchRobot, STEP, Strays, Wire, step_by_hand};
+use super::wire::{BY_HAND, BenchRobot, STEP, Strays, Wire, Word, step_by_hand};
 use super::{Log, MAP};
 use crate::bundle_shelf::BundleShelf;
 use crate::clock;
@@ -144,6 +144,8 @@ struct Body {
     orders_got: Vec<Instant>,
     /// The last state that got to a fleet.
     heard: Value,
+    /// When the last of anything got there.
+    heard_at: Option<Instant>,
     log: Arc<Log>,
 }
 
@@ -199,6 +201,7 @@ impl VdaRobot {
                 places_given: Vec::new(),
                 orders_got: Vec::new(),
                 heard: Value::Null,
+                heard_at: None,
                 log: Arc::clone(log),
             })),
         }
@@ -411,6 +414,17 @@ impl BenchRobot for VdaRobot {
         assert!(body.out_of_reach.is_none(), "it is out of reach");
         body.note("is out of reach");
         body.out_of_reach = Some((clock::now(), false));
+    }
+
+    fn is_out_of_reach(&self) -> bool {
+        self.body().out_of_reach.is_some()
+    }
+
+    fn last_word(&self) -> Option<Word> {
+        let body = self.body();
+        let said = &body.heard["mobileRobotPosition"];
+        let place = said["x"].as_f64().zip(said["y"].as_f64());
+        body.heard_at.map(|at| Word { at, place })
     }
 
     fn regain_reach(&self) {
@@ -645,6 +659,7 @@ impl Body {
     }
 
     fn fleet_hears(&mut self, message: &Message) {
+        self.heard_at = Some(clock::now());
         if message.topic == "state" {
             self.heard = serde_json::from_slice(&message.payload).expect("a state");
         }

@@ -89,6 +89,8 @@ pub fn to_pb(settings: &ModelSettings) -> Option<pb::RobotModelSettings> {
             |AlarmSettings {
                  codes,
                  resume_hold_ms,
+                 // The fleet's own to fill in: no model sets it.
+                 blocked_danger_ms: _,
              }| pb::AlarmSettings {
                 codes: codes.iter().map(alarm_to_pb).collect(),
                 resume_hold_ms: *resume_hold_ms,

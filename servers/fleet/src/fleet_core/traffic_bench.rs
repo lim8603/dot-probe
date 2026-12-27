@@ -89,9 +89,9 @@ struct Bot {
     paused: bool,
     /// The ticks it stands faulted, from the first to short of the second: it
     /// holds still where it is and ends nothing.
-    faulted: Option<(u32, u32)>,
-    /// Whether it stands faulted now.
-    down: bool,
+    faulted: Option<(Down, (u32, u32))>,
+    /// What it stands on now, if it stands faulted.
+    down: Option<Down>,
     /// Whether it reports a body and the speed it drives at, for the drive
     /// shadow to judge.
     bodied: bool,
@@ -282,9 +282,13 @@ impl Bot {
         };
         robot.paused = self.paused;
         robot.model_id = self.model.map(str::to_owned);
-        if self.down {
-            robot.reported_fault = RobotFaultState::Fault;
-            robot.available = false;
+        match self.down {
+            Some(Down::Field) => robot.field_violation = true,
+            Some(Down::Fault) => {
+                robot.reported_fault = RobotFaultState::Fault;
+                robot.available = false;
+            }
+            None => {}
         }
         if let Some(rolling) = &self.rolling {
             rolling.report(&mut robot);
@@ -359,7 +363,7 @@ impl Bot {
     /// at the node it stands at or comes to. Paused, it holds still where it
     /// is; faulted, it does nothing. A rolling robot drives by its speed instead.
     fn drive_on(&mut self, places: &HashMap<String, (f64, f64)>) -> bool {
-        if self.down {
+        if self.down.is_some() {
             return false;
         }
         if self.rolling.is_some() {
@@ -395,6 +399,14 @@ impl Bot {
 /// A robot's legs as a scene gives them: each start tick with its route.
 type Plan = Vec<(u32, Vec<&'static str>)>;
 
+/// What a robot that stands where it is stands on.
+#[derive(Debug, Clone, Copy)]
+enum Down {
+    Fault,
+    /// Something in its protective field.
+    Field,
+}
+
 /// A scene: a route graph, its zones, its robots, and the orders a whole-tick
 /// run takes in.
 struct Scene {
@@ -417,6 +429,8 @@ struct Scene {
     to_wait: Vec<&'static str>,
     /// The robots that stand faulted, each from one tick to short of another.
     faulted: Vec<(&'static str, (u32, u32))>,
+    /// What those stand on.
+    down_on: Down,
     /// The robots the fleet remembers carrying a payload.
     laden: Vec<&'static str>,
     /// Whether a laden robot gives way.
@@ -449,6 +463,7 @@ impl Scene {
             sent: Vec::new(),
             to_wait: Vec::new(),
             faulted: Vec::new(),
+            down_on: Down::Fault,
             laden: Vec::new(),
             laden_yield: LadenYield::GivesWay,
             give_way_to: GiveWayTo::FreeNode,
@@ -507,6 +522,12 @@ impl Scene {
     /// `until`; whole-tick runs only.
     fn faulted(mut self, name: &'static str, from: u32, until: u32) -> Self {
         self.faulted.push((name, (from, until)));
+        self
+    }
+
+    /// The robots that stand faulted stand on their protective field instead.
+    fn by_field(mut self) -> Self {
+        self.down_on = Down::Field;
         self
     }
 
@@ -606,8 +627,8 @@ impl Scene {
                     .faulted
                     .iter()
                     .find(|(of, _)| of == name)
-                    .map(|(_, ticks)| *ticks),
-                down: false,
+                    .map(|(_, ticks)| (self.down_on, *ticks)),
+                down: None,
                 bodied: self.bodied,
                 rolling: self.rolling.then(|| {
                     let top = self.tops.iter().find(|(of, _)| of == name);
@@ -741,7 +762,7 @@ impl Scene {
             for bot in &mut bots {
                 bot.down = bot
                     .faulted
-                    .is_some_and(|(from, until)| (from..until).contains(&tick));
+                    .and_then(|(on, (from, until))| (from..until).contains(&tick).then_some(on));
             }
             let inputs: Vec<RobotInput> = bots
                 .iter_mut()
@@ -5146,23 +5167,47 @@ fn a_robot_faulted_on_its_way_is_gone_round() {
     }
 }
 
-/// [`a_robot_faulted_on_its_way_is_gone_round`] where `H` recovers a few seconds
-/// after: `R` waits behind it and drives on after it.
+/// [`a_robot_faulted_on_its_way_is_gone_round`] where something stays in `H`'s
+/// protective field: it is gone round as soon, though it would drive on by itself
+/// and its alarm refuses no work.
 #[test]
-fn a_robot_that_faults_for_a_moment_is_waited_for() {
+fn a_robot_that_stays_stopped_by_its_field_is_gone_round() {
     let (nodes, links) = two_lines_side_by_side(&[0, 1, 2, 3, 4, 5, 6, 7, 8]);
     let scene = Scene::new(nodes, &links, Vec::new())
         .staying()
         .sent("H", &["N2", "N3", "N4", "N5", "N6"])
         .sent("R", &["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8"])
-        .faulted("H", 3, 30);
+        .faulted("H", 4, LIMIT)
+        .by_field();
     for reversed in [false, true] {
         let outcome = scene.run_whole(reversed);
-        assert!(
-            outcome.clash.is_none() && outcome.stuck.is_empty(),
-            "{outcome:#?}"
-        );
-        assert!(outcome.cancels.is_empty(), "{outcome:#?}");
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.finished.contains_key("R"), "{outcome:#?}");
+    }
+}
+
+/// [`a_robot_faulted_on_its_way_is_gone_round`] where `H` recovers a few seconds
+/// after, from a fault or once its protective field is clear: `R` waits behind it
+/// and drives on after it.
+#[test]
+fn a_robot_that_faults_for_a_moment_is_waited_for() {
+    let (nodes, links) = two_lines_side_by_side(&[0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    let scene = || {
+        Scene::new(nodes.clone(), &links, Vec::new())
+            .staying()
+            .sent("H", &["N2", "N3", "N4", "N5", "N6"])
+            .sent("R", &["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8"])
+            .faulted("H", 3, 30)
+    };
+    for scene in [scene(), scene().by_field()] {
+        for reversed in [false, true] {
+            let outcome = scene.run_whole(reversed);
+            assert!(
+                outcome.clash.is_none() && outcome.stuck.is_empty(),
+                "{outcome:#?}"
+            );
+            assert!(outcome.cancels.is_empty(), "{outcome:#?}");
+        }
     }
 }
 

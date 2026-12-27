@@ -3151,7 +3151,7 @@
         "after_agent_restart": "Autostart after agent restart"
       },
       "help": {
-        "enabled": "The agent starts this program once each time the host boots.",
+        "enabled": "The agent starts this program once each time the host boots. A fleet of a pair that may not run beside the other one starts only while that one is stopped.",
         "start_delay_secs": "How long to wait once this program's turn has come.",
         "start_order": "Lower numbers start first. The same number starts together; the next number follows once the one before is ready or a minute has passed.",
         "after_agent_restart": "When only the agent restarts within one boot, start this program again if it is not running."
@@ -3398,7 +3398,7 @@
       "untold": "A fleet does not answer, so whether they run on the saved settings is not known.",
       "ignored": "The install ended, yet the fleet on {{hosts}} runs on other settings than those saved. Install the fleet again. If they still differ, check whether the agent on that host is an old version, and whether a fleet was started there without the agent.",
       "bothActive": "Both fleets answer as active and may drive the robots together — stop one of them.",
-      "restsOnAutostart": "Autostart is on for {{host}}. When that host is switched on again its stopped fleet starts by itself, and both fleets drive the robots — turn its autostart off.",
+      "restsOnAutostart": "Autostart is on for {{host}}. Its stopped fleet may come up in place of the other one when both hosts boot together — leave autostart on only for the fleet that is to run.",
       "autostartGo": "Autostart setting"
     },
     "rollout": {
@@ -3461,7 +3461,6 @@
         "install": "Install the fleet on {{host}}"
       },
       "risk": "If the fleet on {{other}} still runs, both fleets drive the robots. See for yourself at that host that it is stopped.",
-      "autostart": "If autostart is on for the fleet on {{other}}, it starts by itself when that host is switched on again, and both drive the robots. Turn its autostart off. That reaches the host only once its agent answers again, so also check that the fleet does not run when the host is switched on.",
       "check": "I saw at the host {{other}} that its fleet is stopped",
       "checkFirst": "Say first that you saw it stopped",
       "onRecord": "Who confirmed is kept on record"

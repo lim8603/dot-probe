@@ -634,6 +634,25 @@ struct DriveWatch {
     at: Option<(f64, f64)>,
     theta: f64,
     since_ms: u64,
+    /// `None` while the robot gets on.
+    blocked: Option<Blocked>,
+}
+
+/// Where a robot stopped that has not got [`stalls::STALL_CLEAR_M`] from there
+/// since, and when (sim ms).
+#[derive(Debug, Clone, Copy)]
+struct Blocked {
+    at: Option<(f64, f64)>,
+    since_ms: u64,
+}
+
+impl Blocked {
+    /// Whether a robot at `here` has got on from where it stopped.
+    fn left_by(self, here: Option<(f64, f64)>) -> bool {
+        self.at
+            .zip(here)
+            .is_some_and(|(at, here)| (here.0 - at.0).hypot(here.1 - at.1) > stalls::STALL_CLEAR_M)
+    }
 }
 
 /// Whose a robot's route is, what it was sent with and where the robot stood
@@ -1165,6 +1184,11 @@ pub const SPEED_CAP_UNHEEDED_CODE: &str = "traffic_speed_cap_unheeded";
 /// How long a robot holding a move may make no progress before
 /// [`DRIVE_STALLED_CODE`] stands, unless the site sets another.
 pub const DEFAULT_DRIVE_STALL_TIMEOUT_MS: u64 = crate::drive_stall_config::DEFAULT_TIMEOUT_S * 1000;
+
+/// How long (sim ms) a robot may stay blocked before its [`DRIVE_STALLED_CODE`]
+/// rises to `Danger`, unless the site sets another.
+pub const DEFAULT_DRIVE_STALL_DANGER_AFTER_MS: u64 =
+    crate::drive_stall_config::DEFAULT_DANGER_AFTER_S * 1000;
 
 /// How often (sim ms) the readiness of a held update with no outcome is signalled
 /// again. Solution takes a repeat for an update it already has as the same one.
@@ -2773,6 +2797,9 @@ pub struct FleetCore {
     /// How long (sim ms) a robot holding a move may make no progress before
     /// [`DRIVE_STALLED_CODE`] stands.
     drive_stall_timeout_ms: u64,
+    /// How long (sim ms) a robot may get no [`stalls::STALL_CLEAR_M`] on before
+    /// its [`DRIVE_STALLED_CODE`] rises to `Danger`.
+    drive_stall_danger_after_ms: u64,
     /// How long (sim ms) a robot may stay silent holding work before its
     /// [`COMMS_LOST_CODE`] alarm turns Danger.
     comms_danger_after_ms: u64,

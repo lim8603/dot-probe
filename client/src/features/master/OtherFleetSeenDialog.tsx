@@ -10,8 +10,7 @@ import type { OtherFleetRefusal } from '../settings/pairSettings';
  * A person says the pair's other fleet is stopped, where no agent answers for it.
  *
  * Nothing the console reads can tell, and a wrong word has two fleets drive the same robots. So the
- * start waits for the check at that host, and says how the other fleet may come back later: its agent
- * keeps the start options it was last given, and a change made here reaches it only once it answers.
+ * start waits for the check at that host.
  */
 export default function OtherFleetSeenDialog({
   other,
@@ -45,7 +44,6 @@ export default function OtherFleetSeenDialog({
       footerCaption={t('fleetPairs.seen.onRecord')}
     >
       <Alert severity="warning">{t('fleetPairs.seen.risk', { other: other.host })}</Alert>
-      <Typography sx={{ fontSize: fs.body }}>{t('fleetPairs.seen.autostart', { other: other.host })}</Typography>
       <FormControlLabel
         control={
           <Checkbox checked={checked} onChange={(e) => setChecked(e.target.checked)} inputProps={{ 'aria-label': check }} />

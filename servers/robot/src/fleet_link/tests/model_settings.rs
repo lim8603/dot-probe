@@ -4,7 +4,9 @@
 
 use std::time::Duration;
 
-use probe_fleet_interface::robot_settings::{SettingRefused, SettingWait, SettingWaiting};
+use probe_fleet_interface::robot_settings::{
+    AlarmSettings, SettingRefused, SettingWait, SettingWaiting,
+};
 use probe_fleet_interface::{
     DRIVE_SETTINGS_REFUSED, DeviationLimits, DriveSettings, RobotSettings, RobotSettingsReport,
 };
@@ -105,6 +107,7 @@ fn a_value_set_runs_from_now_on_and_one_taken_back_is_the_files_again() {
                 warning_ms: 5_000,
             }),
             RobotOrder::SetLongPress(6_000),
+            RobotOrder::SetBlockedDanger(180_000),
         ]
     );
     let tolerance = link.docking().tolerance.expect("judged");
@@ -132,12 +135,32 @@ fn a_value_set_runs_from_now_on_and_one_taken_back_is_the_files_again() {
                 warning_ms: 3_000,
             }),
             RobotOrder::SetLongPress(10_000),
+            RobotOrder::SetBlockedDanger(180_000),
         ]
     );
     assert!((link.docking().tolerance.unwrap().position_m - 0.02).abs() < 1e-9);
     assert_eq!(link.docking().fork.unwrap().leave_within_mm, Some(40));
     assert!(link.behavior_check().is_none());
     assert_eq!(report(&link).in_force, Some(own));
+}
+
+/// How long a block stays a warning is the site's word: it runs at once, is told back as
+/// it runs, and one the fleet no longer sends is the robot's own again.
+#[test]
+fn how_long_a_block_stays_a_warning_comes_from_the_fleet() {
+    let mut link = on_a_model();
+    let mut sent = RobotSettings::default();
+    sent.model.alarms = Some(AlarmSettings {
+        blocked_danger_ms: Some(60_000),
+        ..AlarmSettings::default()
+    });
+    let runs = |link: &Link| report(link).in_force.unwrap().alarms.unwrap();
+    for (settings, generation, ms) in [(sent, 1, 60_000), (RobotSettings::default(), 2, 180_000)] {
+        let orders = update(&mut link, &settings, generation);
+        assert!(orders.robot.contains(&RobotOrder::SetBlockedDanger(ms)));
+        assert_eq!(runs(&link).blocked_danger_ms, Some(ms));
+        assert_eq!(report(&link).refused, []);
+    }
 }
 
 /// A group refused after it was in force is the file's again, not the last one taken:
@@ -474,7 +497,7 @@ fn a_first_pose_timeout_waits_for_the_next_start() {
             "start_up": { "first_pose_timeout_ms": ms },
         }))
     };
-    assert_eq!(update(&mut link, &looks(60_000), 1).robot.len(), 2);
+    assert_eq!(update(&mut link, &looks(60_000), 1).robot.len(), 3);
     let answered = report(&link);
     assert_eq!(
         answered.waiting,

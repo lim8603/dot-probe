@@ -295,7 +295,7 @@ function Standing({
       <>
         {resting && (
           <Alert
-            severity="warning"
+            severity="info"
             data-pair-rests-on-autostart
             action={canOperate ? <InstallLink installId={installOf(pair, resting)} label={t('fleetPairs.settings.autostartGo')} /> : undefined}
           >

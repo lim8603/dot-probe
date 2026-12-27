@@ -307,6 +307,8 @@ fn every_value() -> Value {
             Some(AlarmSettings {
                 codes,
                 resume_hold_ms: Some(_),
+                // The site's: no model's settings are read with one.
+                blocked_danger_ms: None,
             }),
         faces:
             Some(Faces {
@@ -346,6 +348,33 @@ fn every_value() -> Value {
         panic!("a value of a code is not set: {codes:?}");
     };
     json!(settings)
+}
+
+/// How long a block stays a warning is the site's: no time at all is refused, the rest of
+/// the alarms standing, and a model's settings that name it are not read at all.
+#[test]
+fn how_long_a_block_stays_a_warning_is_no_models_to_set() {
+    let set = |ms| ModelSettings {
+        alarms: Some(AlarmSettings {
+            resume_hold_ms: Some(4_000),
+            blocked_danger_ms: ms,
+            ..AlarmSettings::default()
+        }),
+        ..ModelSettings::default()
+    };
+    let mut none = set(Some(0));
+    let path = limits::BLOCKED_DANGER_MS.path;
+    assert_eq!(
+        none.take_refused(None),
+        [SettingRefused::new(path, refusal::OUT_OF_RANGE)]
+    );
+    assert_eq!(none, set(None));
+    let mut least = set(Some(1));
+    assert_eq!(least.take_refused(None), []);
+    assert_eq!(least, set(Some(1)));
+
+    assert_eq!(json!(least)["alarms"]["blocked_danger_ms"], 1);
+    assert!(serde_json::from_value::<ModelSettings>(json!(least)).is_err());
 }
 
 /// The closed list of names is what can be named: every value the settings hold, their

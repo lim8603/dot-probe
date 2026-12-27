@@ -14,6 +14,7 @@
 pub mod admission;
 pub mod alarm;
 pub mod battery_temperature;
+pub mod blocked;
 pub mod charge_progress;
 pub mod corners;
 pub mod curve;

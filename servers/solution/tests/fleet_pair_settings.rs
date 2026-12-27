@@ -19,6 +19,7 @@ use probe_proto::agent::agent_control_service_server::{
 use probe_proto::fleetsignal as witness_pb;
 use probe_proto::fleetsignal::fleet_witness_service_client::FleetWitnessServiceClient;
 use probe_proto::fleetsignal::fleet_witness_service_server::FleetWitnessServiceServer;
+use probe_solution_server::agent_reporting::{apply_frame, start_awaiting};
 use probe_solution_server::fleet_witness::FleetWitness;
 use probe_solution_server::solution_fleets;
 use serde_json::{Value, json};
@@ -1507,4 +1508,218 @@ async fn the_active_fleet_goes_on_while_the_other_host_still_awaits_its_first_se
         SET_DIFFERENTLY,
         "it does not pass to the main from one nobody knows the settings of"
     );
+}
+
+/// A frame of `host`'s agent after its host booted: its fleet does not run, and its agent
+/// leaves the start to this server.
+fn booted(host: &Host) -> agent_pb::HealthReport {
+    host.stop();
+    let mut program = host.agent.program.lock().unwrap().clone().unwrap();
+    program.awaits_start = true;
+    *host.agent.program.lock().unwrap() = Some(program.clone());
+    agent_pb::HealthReport {
+        agent_id: host.agent.agent_id.clone(),
+        host_name: "booted".to_owned(),
+        managed: vec![program],
+        ..Default::default()
+    }
+}
+
+impl Paired {
+    /// `host` boots and its agent reports; whether its fleet runs after that.
+    async fn runs_after_a_boot(&self, host: &Host) -> bool {
+        let frame = booted(host);
+        apply_frame(&self.fx.pool, &frame).await.unwrap();
+        start_awaiting(&self.fx.pool, &frame).await;
+        let program = host.agent.program.lock().unwrap().clone().unwrap();
+        program.state() == agent_pb::SoftwareState::SoftwareRunning
+    }
+
+    async fn starts_on_its_own(&self, host: &Host, enabled: bool) {
+        let uri = format!("/api/v1/sw-instances/{}/autostart", host.install);
+        let (status, body) = send(
+            &self.fx.app,
+            "PUT",
+            &uri,
+            Some(json!({ "enabled": enabled })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+}
+
+/// With automatic failover off, a host that comes back after a person started the other fleet
+/// does not start its own beside it, whatever it was last told.
+#[tokio::test]
+async fn a_host_that_comes_back_does_not_start_its_fleet_beside_the_one_started_in_its_place() {
+    let Some(pair) = Paired::on(settings("builtin", "shared", 10)).await else {
+        return;
+    };
+    assert_eq!(
+        pair.save(settings("off", "shared", 10)).await.0,
+        StatusCode::OK
+    );
+    pair.backup.stop();
+    pair.install(&pair.main, pair.package).await;
+    pair.main.stop();
+    pair.install(&pair.backup, pair.package).await;
+    pair.backup.stop();
+    pair.starts_on_its_own(&pair.main, true).await;
+    pair.starts_on_its_own(&pair.backup, true).await;
+    assert!(
+        pair.runs_after_a_boot(&pair.main).await,
+        "alone, as before its host went down"
+    );
+
+    // The main's host is gone, and a person starts the backup in its place.
+    pair.main.agent.silent();
+    let (status, body) = pair
+        .control_saying(&pair.backup, "Start", &[&pair.main])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        !pair.runs_after_a_boot(&pair.main).await,
+        "beside the backup"
+    );
+
+    // The backup cannot be asked: it ran when it was last heard of.
+    pair.backup.agent.silent();
+    assert!(
+        !pair.runs_after_a_boot(&pair.main).await,
+        "beside a silent one"
+    );
+
+    // The main is gone again. The person's word of it stands for the backup's own boot.
+    pair.main.agent.silent();
+    assert!(pair.runs_after_a_boot(&pair.backup).await, "it is the one");
+
+    // Stopped by a person, the backup does not hold the main back, heard or not.
+    pair.main
+        .agent
+        .sees(agent_pb::SoftwareState::SoftwareStopped);
+    assert_eq!(pair.control(&pair.backup, "Stop").await.0, StatusCode::OK);
+    pair.backup.agent.silent();
+    assert!(pair.runs_after_a_boot(&pair.main).await, "the spare is off");
+}
+
+/// When both hosts boot at once only one of the two fleets starts; and one whose start was
+/// turned off while its host was away does not start on what that host still holds.
+#[tokio::test]
+async fn of_two_hosts_that_boot_at_once_one_fleet_starts() {
+    let Some(pair) = Paired::on(settings("builtin", "shared", 10)).await else {
+        return;
+    };
+    assert_eq!(
+        pair.save(settings("off", "shared", 10)).await.0,
+        StatusCode::OK
+    );
+    pair.backup.stop();
+    pair.install(&pair.main, pair.package).await;
+    pair.main.stop();
+    pair.install(&pair.backup, pair.package).await;
+    pair.starts_on_its_own(&pair.main, true).await;
+    pair.starts_on_its_own(&pair.backup, true).await;
+    let (main, backup) = (booted(&pair.main), booted(&pair.backup));
+    let pool = &pair.fx.pool;
+    tokio::join!(start_awaiting(pool, &main), start_awaiting(pool, &backup));
+    // Two that ask at the same moment may both be sent away; the next frames settle it.
+    start_awaiting(pool, &main).await;
+    start_awaiting(pool, &backup).await;
+    let runs = |host: &Host| {
+        let program = host.agent.program.lock().unwrap().clone().unwrap();
+        program.state() == agent_pb::SoftwareState::SoftwareRunning
+    };
+    assert!(runs(&pair.main) != runs(&pair.backup), "one of the two");
+
+    pair.main.stop();
+    pair.backup.stop();
+    pair.starts_on_its_own(&pair.main, false).await;
+    assert!(!pair.runs_after_a_boot(&pair.main).await, "turned off here");
+}
+
+/// Two that wait for one lease both start after a boot: the lease keeps them apart.
+#[tokio::test]
+async fn both_fleets_of_a_pair_that_fails_over_start_after_a_boot() {
+    let Some(pair) = Paired::on(settings("builtin", "shared", 10)).await else {
+        return;
+    };
+    pair.starts_on_its_own(&pair.main, true).await;
+    pair.starts_on_its_own(&pair.backup, true).await;
+    assert!(pair.runs_after_a_boot(&pair.main).await);
+    assert!(pair.runs_after_a_boot(&pair.backup).await);
+}
+
+/// Every fleet of a pair is told to ask first, and one no pair knows is not.
+#[tokio::test]
+async fn a_fleet_of_a_pair_is_told_to_ask_before_it_starts() {
+    let Some(pair) = Paired::on(settings("builtin", "shared", 10)).await else {
+        return;
+    };
+    let knows = |install: Uuid| {
+        sqlx::query_scalar::<_, bool>("SELECT fleet_knows_a_pair($1)")
+            .bind(install)
+            .fetch_one(&pair.fx.pool)
+    };
+    assert!(knows(pair.main.install).await.unwrap());
+    pair.unpair().await;
+    assert!(knows(pair.backup.install).await.unwrap(), "it was in one");
+    let third = third_host(&pair).await;
+    assert!(!knows(third.install).await.unwrap());
+}
+
+impl Paired {
+    /// `host`'s agent, up for `uptime_secs`, reports what it holds now; whether its fleet still
+    /// waits to be started after that, and whether it runs.
+    async fn reports(&self, host: &Host, uptime_secs: u64) -> (bool, bool) {
+        let now = || host.agent.program.lock().unwrap().clone().unwrap();
+        let frame = agent_pb::HealthReport {
+            agent_id: host.agent.agent_id.clone(),
+            host_name: "booted".to_owned(),
+            managed: vec![now()],
+            agent_uptime_secs: uptime_secs,
+            ..Default::default()
+        };
+        start_awaiting(&self.fx.pool, &frame).await;
+        let after = now();
+        let runs = after.state() == agent_pb::SoftwareState::SoftwareRunning;
+        (after.awaits_start, runs)
+    }
+}
+
+/// A fleet that was not started after its host booted does not start by itself later, when a
+/// person stops the one that ran in its place or turns its own start on.
+#[tokio::test]
+async fn a_fleet_not_started_after_a_boot_is_left_to_a_person() {
+    let Some(pair) = Paired::on(settings("builtin", "shared", 10)).await else {
+        return;
+    };
+    assert_eq!(
+        pair.save(settings("off", "shared", 10)).await.0,
+        StatusCode::OK
+    );
+    pair.main.stop();
+    pair.install(&pair.backup, pair.package).await;
+    pair.backup
+        .agent
+        .sees(agent_pb::SoftwareState::SoftwareRunning);
+    pair.starts_on_its_own(&pair.main, true).await;
+
+    booted(&pair.main);
+    assert_eq!(pair.reports(&pair.main, 5).await, (false, false), "over");
+    assert_eq!(pair.control(&pair.backup, "Stop").await.0, StatusCode::OK);
+    assert_eq!(pair.reports(&pair.main, 9).await, (false, false));
+
+    // A partner nobody answers for, last known to run: for a while, not for good.
+    assert_eq!(pair.control(&pair.backup, "Start").await.0, StatusCode::OK);
+    pair.backup.agent.silent();
+    booted(&pair.main);
+    assert_eq!(pair.reports(&pair.main, 599).await, (true, false), "waits");
+    assert_eq!(pair.reports(&pair.main, 600).await, (false, false), "over");
+
+    pair.backup.stop();
+    pair.starts_on_its_own(&pair.main, false).await;
+    booted(&pair.main);
+    assert_eq!(pair.reports(&pair.main, 5).await, (false, false));
+    pair.starts_on_its_own(&pair.main, true).await;
+    assert_eq!(pair.reports(&pair.main, 9).await, (false, false));
 }

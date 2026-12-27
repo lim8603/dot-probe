@@ -114,6 +114,11 @@ const STANDS_STILL: Duration = CLAIM_WINDOW.saturating_add(Duration::from_secs(3
 /// How long a started fleet serves before it has read its stored emergency stops.
 const STOPS_READ_AFTER: Duration = Duration::from_secs(3);
 
+/// How the words begin that a bench ends with where two robots drove into each other and no
+/// fleet could know of it. That breaks no rule, and what comes after tells nothing more: a
+/// scanner, which the robots of the bench do not have, would have stopped one short.
+const UNFORESEEN: &str = "nothing told the fleet: ";
+
 /// How long into a tick a run is cut off that is to go while it waits for an answer. All
 /// before that wait takes no time on a paused clock, and the wait is a little longer than
 /// this: a message that takes no time has reached its robot, and no answer has come.
@@ -290,7 +295,7 @@ impl Bench {
                 step.tick().await;
                 for robot in &moved {
                     robot.step();
-                    sees.step(robot.id(), robot.standing());
+                    sees.step(robot.id(), robot.standing(), robot.last_word());
                 }
             }
         });
@@ -851,6 +856,10 @@ impl Bench {
             unmoved.insert(order.external_id.to_owned(), (shows, since));
         }
         self.unmoved = unmoved;
+        // Last, so that a rule broken in the same tick is not lost beside it.
+        if let Some(why) = self.witness.take_unforeseen() {
+            self.fail(&format!("{UNFORESEEN}{why}"));
+        }
     }
 
     /// Fails the test with all that was said and done.

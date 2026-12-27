@@ -6960,16 +6960,23 @@ async fn config_sw_update_put_handler(
 fn drive_stall_settings_body(
     config: &crate::drive_stall_config::DriveStallConfig,
 ) -> crate::wire::DriveStallSettings {
-    use crate::drive_stall_config::{DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S, MIN_TIMEOUT_S};
+    use crate::drive_stall_config::{
+        DEFAULT_DANGER_AFTER_S, DEFAULT_TIMEOUT_S, MAX_DANGER_AFTER_S, MAX_TIMEOUT_S,
+        MIN_DANGER_AFTER_S, MIN_TIMEOUT_S,
+    };
     crate::wire::DriveStallSettings {
         timeout_s: config.timeout_s(),
         min_timeout_s: MIN_TIMEOUT_S,
         max_timeout_s: MAX_TIMEOUT_S,
         default_timeout_s: DEFAULT_TIMEOUT_S,
+        danger_after_s: config.danger_after_s(),
+        min_danger_after_s: MIN_DANGER_AFTER_S,
+        max_danger_after_s: MAX_DANGER_AFTER_S,
+        default_danger_after_s: DEFAULT_DANGER_AFTER_S,
     }
 }
 
-/// Serve `GET /config/drive-stall` — the drive-stall limit and its range.
+/// Serve `GET /config/drive-stall` — the drive-stall limits and their ranges.
 /// Any access token reads.
 async fn config_drive_stall_get_handler(
     State(state): State<WsState>,
@@ -7009,9 +7016,6 @@ async fn config_drive_stall_put_handler(
         Ok(body) => body,
         Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
-    if let Err(e) = crate::drive_stall_config::check_s(update.timeout_s) {
-        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
-    }
     let ledger = match state.intake.current() {
         crate::ledger::Intake::Ledger(ledger) => Some(ledger),
         crate::ledger::Intake::Volatile => None,
@@ -7026,9 +7030,17 @@ async fn config_drive_stall_put_handler(
         }
     };
     let _writes = crate::fleet_settings::write_lock().await;
+    // Read under the lock: another write may be changing the one kept.
+    let danger_after_s = update
+        .danger_after_s
+        .unwrap_or_else(|| state.run.drive_stall.danger_after_s());
+    if let Err(e) = crate::drive_stall_config::check_s(update.timeout_s, danger_after_s) {
+        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
+    }
     if let Some(ledger) = ledger {
         let stored = crate::fleet_settings::StoredDriveStall {
             timeout_s: update.timeout_s,
+            danger_after_s,
         };
         if let Err(e) =
             crate::fleet_settings::save(&ledger, crate::fleet_settings::DRIVE_STALL, &stored).await
@@ -7044,7 +7056,10 @@ async fn config_drive_stall_put_handler(
         }
     }
     // Checked above, so this cannot refuse.
-    let _ = state.run.drive_stall.apply_s(update.timeout_s);
+    let _ = state
+        .run
+        .drive_stall
+        .apply_s(update.timeout_s, danger_after_s);
     with_cors(axum::Json(drive_stall_settings_body(&state.run.drive_stall)).into_response())
 }
 

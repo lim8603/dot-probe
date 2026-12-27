@@ -101,6 +101,10 @@ pub mod limits {
         limit("alarms.codes.resume_hold_ms", 1_000, 60_000);
     pub const ALARM_SLOW_PERMILLE: SettingLimit = limit("alarms.codes.slow_permille", 1, 1_000);
     pub const ALARM_RESUME_HOLD_MS: SettingLimit = limit("alarms.resume_hold_ms", 1_000, 60_000);
+    /// Any time but none. Neither in [`ALL`] nor among the [`names`](super::names): a site
+    /// sets it for all its robots, and no model does.
+    pub const BLOCKED_DANGER_MS: SettingLimit =
+        limit("alarms.blocked_danger_ms", 1, u32::MAX as i64);
     /// Each angle, from the heading counter-clockwise: half a turn either way.
     pub const TRANSFER_FACE_MRAD: SettingLimit = limit("faces.transfer_mrad", -3_142, 3_142);
     pub const CHARGE_FACE_MRAD: SettingLimit = limit("faces.charge_mrad", -3_142, 3_142);
@@ -114,7 +118,7 @@ pub mod limits {
     pub const ARRIVE_OFFSET_UM: SettingLimit =
         limit("precise_drive.arrive_offset_um", 1_000, 50_000);
 
-    /// Every limit, in the order the settings are written.
+    /// Every limit of what a model sets, in the order the settings are written.
     pub const ALL: [SettingLimit; 29] = [
         STANDSTILL_MS,
         WARNING_MS,
@@ -158,7 +162,8 @@ pub mod limits {
 /// own shape. Left `None`: the docking tolerance, for which no value is no check, and
 /// the fork's waiting time and room at the load, which the file always holds. The
 /// alarms' values are each code's own in the robot's catalog, but for the resume hold
-/// they share.
+/// they share. Left `None` too: how long a robot is blocked before its alarm rises,
+/// which is a site's to set and no model's.
 #[must_use]
 pub fn defaults() -> ModelSettings {
     ModelSettings {
@@ -194,6 +199,7 @@ pub fn defaults() -> ModelSettings {
         alarms: Some(AlarmSettings {
             codes: Vec::new(),
             resume_hold_ms: Some(3_000),
+            blocked_danger_ms: None,
         }),
         faces: Some(Faces {
             transfer_mrad: Some(vec![0]),
@@ -359,6 +365,12 @@ pub struct AlarmSettings {
     /// every pausing code that names none of its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume_hold_ms: Option<u32>,
+    /// How long a robot stopped by its software protective field gets no farther before
+    /// that alarm rises to a danger. The site's, filled in by the fleet for every robot:
+    /// it is written, so a robot takes it as a change of its settings, but never read
+    /// from what a model sets.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub blocked_danger_ms: Option<u32>,
 }
 
 /// One alarm code's settings.
@@ -762,6 +774,11 @@ impl AlarmSettings {
         within(limits::ALARM_RESUME_HOLD_MS, self.resume_hold_ms, refused);
         if refused.len() > before {
             self.resume_hold_ms = None;
+        }
+        let before = refused.len();
+        within(limits::BLOCKED_DANGER_MS, self.blocked_danger_ms, refused);
+        if refused.len() > before {
+            self.blocked_danger_ms = None;
         }
         self.codes.sort_by(|a, b| a.code.cmp(&b.code));
         let mut kept: Vec<AlarmSetting> = Vec::with_capacity(self.codes.len());

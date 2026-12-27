@@ -171,6 +171,7 @@ async fn configure(target: &Target, options: &super::sw_autostart::InstallOption
                 start_delay_secs: autostart.start_delay_secs,
                 start_order: autostart.start_order,
                 after_agent_restart: autostart.after_agent_restart,
+                ask_first: options.ask_first,
             }),
         })
         .await
@@ -643,6 +644,62 @@ async fn control(
         _ => Some(fleet_pair_guard::start(&state.pool, id, Action::Start, &word).await?),
     };
 
+    ask_agent(&mut client, &target, verb).await?;
+
+    // A request being accepted is not the state having changed; ask again and record that.
+    observe(&state.pool, &target).await?;
+    current(&state, target.instance_id).await
+}
+
+/// Starts fleet `id` for its host agent, which left that to this server after the host booted;
+/// refused where the pair's other fleet may drive the robots. See ADR-081.
+///
+/// # Errors
+///
+/// 409 when it may not run now, or its agent did not answer or refused; a database error.
+pub(crate) async fn start_after_boot(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<()> {
+    let target = resolve(pool, id).await?;
+    let Some(mut client) = connect(&target).await else {
+        return Err(ApiError::coded(
+            axum::http::StatusCode::CONFLICT,
+            codes::SW_INSTANCE_NOTHING_REQUESTED,
+            [("address", target.agent_address.clone())],
+            format!(
+                "the host agent at {} did not answer — nothing was requested",
+                target.agent_address
+            ),
+        ));
+    };
+    let _passage = fleet_pair_guard::start(pool, id, Action::Boot, &Word::default()).await?;
+    ask_agent(&mut client, &target, pb::ControlVerb::ControlStart).await?;
+    observe(pool, &target).await?;
+    Ok(())
+}
+
+/// Ends the wait of fleet `id` for a start after its host booted: its agent holds it as stopped
+/// from then on, and only a person starts it. Nothing is done to one that no longer waits.
+///
+/// # Errors
+///
+/// Its agent did not answer or refused; a database error.
+pub(crate) async fn give_up_start_after_boot(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<()> {
+    let target = resolve(pool, id).await?;
+    // Held against a person's start: a stop that came after it would take the running fleet down.
+    let Some(_claim) = fleet_pair_guard::while_it_awaits_its_start(pool, id).await else {
+        return Ok(());
+    };
+    if let Some(mut client) = connect(&target).await {
+        ask_agent(&mut client, &target, pb::ControlVerb::ControlStop).await?;
+    }
+    Ok(())
+}
+
+/// Asks the host agent for `verb` on the target's program; an error unless it accepted.
+async fn ask_agent(
+    client: &mut ControlClient,
+    target: &Target,
+    verb: pb::ControlVerb,
+) -> ApiResult<()> {
     let ack = client
         .control(pb::ControlCommand {
             envelope: None,
@@ -693,10 +750,7 @@ async fn control(
             retry_after_secs: ack.retry_after_secs,
         })));
     }
-
-    // A request being accepted is not the state having changed; ask again and record that.
-    observe(&state.pool, &target).await?;
-    current(&state, target.instance_id).await
+    Ok(())
 }
 
 /// `POST /sw-instances/{id}/force-stop`: kills the process without the agent's safety query.
