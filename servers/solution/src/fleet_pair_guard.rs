@@ -233,6 +233,7 @@ fn last_records<'a>(
     fleet: &FleetRow,
     others: &'a [OtherRow],
     install: Uuid,
+    action: Action,
     sent: Option<&Sent>,
 ) -> Option<(LastRecords, &'a OtherRow)> {
     let keeps_its_own = |sent: &Sent| {
@@ -254,6 +255,10 @@ fn last_records<'a>(
             return None;
         }
         let other = others.iter().find(|o| o.paired)?;
+        // Neither was given anything yet: a start nobody asks for is as before the pair.
+        if action != Action::Start && sent.is_none() && other.sent().is_none() {
+            return None;
+        }
         return asked_about(fleet.held_last, fleet.generation > 0, other);
     }
     // One that still waits for the lease of a pair that is gone does not drive.
@@ -879,10 +884,7 @@ async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiR
     };
     let off = |settings: Option<PairSettings>| settings.is_some_and(|s| s.ha == HaMode::Off);
     let failover_is_off = off(fleet.saved()) || off(mine.sent.and_then(|sent| sent.settings()));
-    let asked = last_records(&fleet, &others, install, mine.sent.as_ref()).filter(|(_, other)| {
-        // Neither was given anything yet: a start nobody asks for is as before the pair.
-        action == Action::Start || mine.sent.is_some() || other.sent().is_some()
-    });
+    let asked = last_records(&fleet, &others, install, action, mine.sent.as_ref());
     let own_way = match asked {
         Some((last, other)) => {
             if !(action == Action::Start || takes_a_word(action, other, failover_is_off)) {
