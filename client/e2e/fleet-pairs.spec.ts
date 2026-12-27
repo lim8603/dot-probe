@@ -651,7 +651,7 @@ test('failover settings - turned off, autostart left on for the stopped fleet is
   const detail = page.locator('[data-fleet-pair-detail]');
   const warns = detail.locator('[data-pair-rests-on-autostart]');
   await expect(warns).toContainText('fleet-1b의 자동 시작이 켜져 있습니다', { timeout: 15_000 });
-  await expect(warns).toContainText('정지해 둔 관제가 대신 뜰 수 있습니다');
+  await expect(warns).toContainText('두 호스트가 함께 켜지면 정지해 둔 관제가 대신 뜰 수 있습니다');
   await expect(warns).not.toContainText('함께 로봇을');
   await expect(warns.getByRole('link')).toHaveAttribute('href', '/master/sw-packages');
   await expect(detail.locator('[data-pair-applied]')).toBeVisible();

@@ -3398,7 +3398,7 @@
       "untold": "A fleet does not answer, so whether they run on the saved settings is not known.",
       "ignored": "The install ended, yet the fleet on {{hosts}} runs on other settings than those saved. Install the fleet again. If they still differ, check whether the agent on that host is an old version, and whether a fleet was started there without the agent.",
       "bothActive": "Both fleets answer as active and may drive the robots together — stop one of them.",
-      "restsOnAutostart": "Autostart is on for {{host}}. Its stopped fleet may come up in place of the other one when both hosts boot together, or when the running fleet is stopped after that host booted — leave autostart on only for the fleet that is to run.",
+      "restsOnAutostart": "Autostart is on for {{host}}. Its stopped fleet may come up in place of the other one when both hosts boot together — leave autostart on only for the fleet that is to run.",
       "autostartGo": "Autostart setting"
     },
     "rollout": {

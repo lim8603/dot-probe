@@ -172,9 +172,9 @@ export function rolloutOf(pair: FleetPair, facts: PairFacts): Rollout | null {
 }
 
 /**
- * With failover off, the stopped fleet that is started once its host has booted and the other one
- * is not running. The two never come up together, but this one, left out of use, may come up in
- * place of the one meant to run. `null` when there is none. See ADR-081.
+ * With failover off, the stopped fleet that may be started when both hosts boot together, as either
+ * may be the first to come up. The two never run side by side, but this one, left out of use, runs in
+ * place of the one meant to. `null` when there is none. See ADR-081.
  */
 export function restsOnAutostart(pair: FleetPair, facts: PairFacts): PairSide | null {
   if (pair.settings?.ha !== 'off') return null;
