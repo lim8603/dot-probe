@@ -17,6 +17,7 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
 use crate::order_retention_config::OrderRetentionConfig;
+use crate::replication::LeaselessList;
 use crate::robot_counters::{
     CountersBacklog, CountersKept, KeptCounters, ROW_CAP, backlog_from_counts,
 };
@@ -103,15 +104,16 @@ pub const DEFAULT_RETENTION_DAYS: u32 = crate::order_retention_config::DEFAULT_D
 /// Must be called inside a Tokio runtime.
 #[must_use]
 pub fn connect_in_background(url: String) -> tokio::sync::watch::Receiver<Option<Ledger>> {
-    connect_in_background_retaining(url, Arc::default())
+    connect_in_background_retaining(url, Arc::default(), None)
 }
 
 /// [`connect_in_background`] for a ledger keeping finished orders as `retention`
-/// says.
+/// says, with `list` settled first as [`Ledger::connect_in_step`] does.
 #[must_use]
 pub fn connect_in_background_retaining(
     url: String,
     retention: Arc<OrderRetentionConfig>,
+    list: Option<LeaselessList<'static>>,
 ) -> tokio::sync::watch::Receiver<Option<Ledger>> {
     let (tx, rx) = tokio::sync::watch::channel(None);
     tokio::spawn(async move {
@@ -121,7 +123,7 @@ pub fn connect_in_background_retaining(
             if tx.is_closed() {
                 return;
             }
-            match Ledger::connect(&url).await {
+            match Ledger::connect_in_step(&url, list).await {
                 Ok(ledger) => {
                     let ledger = ledger.with_retention(Arc::clone(&retention));
                     tracing::info!("order ledger: connected at {}", describe_url(&url));
@@ -147,6 +149,9 @@ pub enum LedgerError {
     /// A migration failed to apply.
     #[error("migrate: {0}")]
     Migrate(#[from] MigrateError),
+    /// The database's synchronous list could not be settled.
+    #[error("synchronous standby list: {0}")]
+    SyncList(String),
 }
 
 /// A connected, migrated order ledger.
@@ -243,6 +248,32 @@ impl Ledger {
         let pool = pool_options().connect(url).await?;
         MIGRATOR.run(&pool).await?;
         Ok(Self::from_pool(pool))
+    }
+
+    /// [`Ledger::connect`] for a fleet that holds no lease: its database's synchronous
+    /// list, when it has one to settle, is settled between reaching the database and the
+    /// first migration. A list naming a standby that is gone holds every commit with no
+    /// deadline, the migration's and the run record's included, and the fleet has opened
+    /// none of its surfaces yet.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Ledger::connect`], and [`LedgerError::SyncList`] when the list could not
+    /// be settled: nothing was committed, and the caller tries again as for a database it
+    /// could not reach.
+    pub async fn connect_in_step(
+        url: &str,
+        list: Option<LeaselessList<'_>>,
+    ) -> Result<Self, LedgerError> {
+        let Some(list) = list else {
+            return Self::connect(url).await;
+        };
+        let ledger = Self::reach(url).await?;
+        list.before_first_commit(&ledger)
+            .await
+            .map_err(LedgerError::SyncList)?;
+        ledger.migrate().await?;
+        Ok(ledger)
     }
 
     /// Reaches `url` without migrating: a standby must not change the schema

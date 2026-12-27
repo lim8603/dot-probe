@@ -216,6 +216,40 @@ impl PairSettings {
     }
 }
 
+/// How the ledger database of a fleet that holds no lease stands to a pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeaselessDb {
+    /// The fleet is one of a pair that keeps a database per host, with automatic failover
+    /// off: the standby of its database is the other host's.
+    OfThePair,
+    /// The fleet was one of such a pair and now runs alone.
+    LeftThePair,
+}
+
+/// How the database of a fleet with these variables stands to a pair, when the fleet
+/// holds no lease; `None` for a fleet that waits for a lease, and for a database that was
+/// never kept for a pair: what that one replicates to is the site's own affair.
+///
+/// A fleet taken out of its pair is given `FLEET_HA=off` and an empty id, and keeps
+/// `FLEET_HA_DB=replicated`, as a value cannot be taken off a host. That is what tells its
+/// database from one the site replicates for itself.
+#[must_use]
+pub fn without_a_lease(
+    ha: Option<&str>,
+    ha_db: Option<&str>,
+    pair_id: Option<&str>,
+) -> Option<LeaselessDb> {
+    if HaMode::from_env_value(ha) != Ok(HaMode::Off)
+        || HaDb::from_env_value(ha_db) != Ok(HaDb::Replicated)
+    {
+        return None;
+    }
+    Some(match pair_id.map(str::trim) {
+        None | Some("") => LeaselessDb::LeftThePair,
+        Some(_) => LeaselessDb::OfThePair,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,6 +309,30 @@ mod tests {
         for other in [off, on(HaMode::Builtin, HaDb::Replicated, 10)] {
             assert!(!shared.may_run_beside(other), "{other:?}");
             assert!(!other.may_run_beside(shared), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_database_kept_for_a_pair_is_kept_in_step_without_a_lease() {
+        let id = Some("6b1f0f0e-6a44-4f0f-9a43-2f0c1c1b7a11");
+        for off in [None, Some(""), Some("off"), Some(" OFF ")] {
+            let of = |ha_db, pair_id| without_a_lease(off, ha_db, pair_id);
+            assert_eq!(of(Some("replicated"), id), Some(LeaselessDb::OfThePair));
+            for none in [None, Some(""), Some("  ")] {
+                assert_eq!(of(Some("replicated"), none), Some(LeaselessDb::LeftThePair));
+            }
+            for ha_db in [None, Some(""), Some("shared"), Some("two")] {
+                for pair_id in [None, Some(""), id] {
+                    assert_eq!(of(ha_db, pair_id), None, "{ha_db:?} {pair_id:?}");
+                }
+            }
+        }
+        for leased in ["external", "builtin", "on"] {
+            assert_eq!(
+                without_a_lease(Some(leased), Some("replicated"), id),
+                None,
+                "{leased}"
+            );
         }
     }
 
