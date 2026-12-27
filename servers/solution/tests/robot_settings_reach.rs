@@ -244,7 +244,7 @@ async fn the_robot_server_runs_by_what_its_model_sets_and_by_its_file_once_taken
     assert_eq!(json!(live.sent), full);
     assert_eq!(live.takes_settings, Some(true));
     assert!(live.waiting.is_empty(), "it stands: {live:#?}");
-    let answer = json!(live);
+    let mut answer = json!(live);
     let refused: Vec<_> = answer["refused"]
         .as_array()
         .unwrap()
@@ -255,6 +255,10 @@ async fn the_robot_server_runs_by_what_its_model_sets_and_by_its_file_once_taken
         refused,
         [("start_up.block_work_until_tested", refusal::NOT_FITTED)]
     );
+    // The site's value beside the model's: the robot's own, as nobody set it.
+    let runs = &mut answer["in_force"]["alarms"];
+    let blocked = runs.as_object_mut().unwrap().remove("blocked_danger_ms");
+    assert_eq!(blocked, Some(json!(180_000)));
     for group in [
         "start_warning",
         "after_charge",
