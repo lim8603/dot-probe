@@ -4,7 +4,7 @@ The four seats are sibling checkouts of one parent folder, told apart by folder 
   forge  dot-probe          the main session
   pulse  dot-probe-pulse    robot seat
   lux    dot-probe-lux      frontend seat
-  sage   dot-probe-review   review clone (another vendor's model)
+  sage   dot-probe-sage     review clone (another vendor's model)
 
   python .cowork/tools/seat.py list
   python .cowork/tools/seat.py who <seat>
@@ -48,7 +48,7 @@ SEATS = {
     "forge": "dot-probe",
     "pulse": "dot-probe-pulse",
     "lux": "dot-probe-lux",
-    "sage": "dot-probe-review",
+    "sage": "dot-probe-sage",
 }
 LAUNCH_AGENT = {"forge": "claude", "pulse": "claude", "lux": "claude", "sage": "codex"}
 CLOSED_MARK = "마감"

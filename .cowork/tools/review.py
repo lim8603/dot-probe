@@ -198,8 +198,11 @@ def cmd_pull(args):
         print(f"review pull: skipped on branch `{branch or 'detached HEAD'}` - reports are imported on develop only")
         return
     here = git("rev-parse", "--show-toplevel")
-    clone = os.environ.get("PROBE_REVIEW_CLONE") or os.path.join(os.path.dirname(here), "dot-probe-review")
-    if not os.path.isdir(clone) or os.path.samefile(clone, here):
+    clone = os.environ.get("PROBE_REVIEW_CLONE") or os.path.join(os.path.dirname(here), "dot-probe-sage")
+    if not os.path.isdir(clone):
+        print(f"review pull: no review clone at {clone} - new reports are not imported (set PROBE_REVIEW_CLONE)")
+        return
+    if os.path.samefile(clone, here):
         return
     if subprocess.run(["git", "fetch", "-q", clone, BRANCH], capture_output=True).returncode != 0:
         return

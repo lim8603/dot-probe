@@ -129,7 +129,7 @@
 | Forge (메인) | `forge` | `dot-probe` | Claude |
 | Pulse (로봇) | `pulse` | `dot-probe-pulse` | Claude |
 | Lux (프런트엔드) | `lux` | `dot-probe-lux` | Claude |
-| Sage (리뷰 클론 · PROP-006) | `sage` | `dot-probe-review` | **Codex**(Master #511 · 다른 회사 모델 · Master 가 다른 모델로 연 세션이 있으면 그 세션이 먼저) |
+| Sage (리뷰 클론 · PROP-006) | `sage` | `dot-probe-sage` | **Codex**(Master #511 · 다른 회사 모델 · Master 가 다른 모델로 연 세션이 있으면 그 세션이 먼저) |
 
 좌석은 폴더로 가린다(세션 이름 · 탭 이름은 매번 바뀐다). 네 폴더는 같은 부모 폴더 아래의 형제다.
 
