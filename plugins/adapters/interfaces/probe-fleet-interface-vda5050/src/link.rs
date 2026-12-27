@@ -207,14 +207,19 @@ struct Job {
     /// The releases taken, as their number and the route index each reaches.
     releases: Vec<(u32, u32)>,
     sent_at: Option<Instant>,
+    /// It went out to the robot, or was taken up from its report.
+    out: bool,
     /// Where the dispatch's answer goes, until it is given.
     answer: Option<mpsc::Sender<Answer>>,
     answer_by: Instant,
     /// Why the order is being given up, as the fleet hears it once it is.
     ending: Option<String>,
+    /// Since when the robot is told to give it up and does not come to the end of that. One
+    /// that took the cancel drives on to its next node first, however long that is: the time
+    /// counts from when it stands.
     ending_since: Option<Instant>,
-    /// Since when the robot is heard to be giving the order up as a run before told it to.
-    /// That may never end, and this run asked for nothing.
+    /// The same of a robot heard to be giving the order up as a run before told it to. That
+    /// may never end, and this run asked for nothing.
     leaving_since: Option<Instant>,
     /// `ending` is what the robot said went wrong, and not the fleet's word.
     went_wrong: bool,
@@ -522,7 +527,8 @@ impl RobotLink {
             state.paused = Some(self.pause_by_its_list(&state));
         }
         self.name(&state.header);
-        let taken_over = self.may_be_taken_over(&state, now);
+        let gap = self.unheard(now) && !self.said_nothing_since(&state);
+        let taken_over = self.may_be_taken_over(&state, gap);
         self.note_boot(&state, now);
         self.online_since.get_or_insert(now.at);
         self.heard = Some(now.at);
@@ -594,6 +600,7 @@ impl RobotLink {
                 held: None,
                 releases: Vec::new(),
                 sent_at: None,
+                out: true,
                 answer: None,
                 answer_by: now.at,
                 ending: None,
@@ -604,16 +611,13 @@ impl RobotLink {
                 by_hand: false,
             });
         }
-        self.read_order(&state, taken_over, now, out);
+        self.read_order(&state, taken_over, gap, now, out);
         if let Some(job) = &mut self.job {
-            if state.order_id == job.order.id() && gives_up_in(&state) {
-                job.leaving_since.get_or_insert(now.at);
-            } else {
-                job.leaving_since = None;
-            }
+            job.note_leaving(&state, now);
         }
         // Heard of only after the stop, which ends every order.
         if self.stopped()
+            && !self.take_back_unsent(EMERGENCY_STOP)
             && let Some(job) = &mut self.job
         {
             job.call_off(EMERGENCY_STOP, now);
@@ -670,12 +674,14 @@ impl RobotLink {
                     CANCELLED
                 } else if let CutShort::Charge(why) = &how {
                     why
-                } else if taken_over || !called_off_in(state) {
-                    // Nobody heard it let the order go. The standard has a robot do that of
-                    // itself for a person alone.
+                } else if taken_over {
                     TAKEN_OVER
                 } else if self.stopped_itself(state) {
                     EMERGENCY_STOP
+                } else if !called_off_in(state) {
+                    // Nobody heard it let the order go. The standard has a robot do that of
+                    // itself for a person alone.
+                    TAKEN_OVER
                 } else {
                     PATH_DROPPED
                 };
@@ -694,18 +700,19 @@ impl RobotLink {
 
     /// Whether a person may have taken the robot over by the time of `state`, so that an
     /// order it let go of itself is one it cleared for that. It says so now or did in the
-    /// state before; it names no last node, as one moved by hand; or it was unheard so long
-    /// that the switch may have been turned and turned back, whether the order had been heard
-    /// of before or was taken in that time.
-    fn may_be_taken_over(&self, state: &State, now: Now) -> bool {
+    /// state before; it names no last node, as one moved by hand; or there was a `gap` in
+    /// what was heard of it, so long that the switch may have been turned and turned back,
+    /// whether the order had been heard of before or was taken in that time. The last two are
+    /// guesses: an emergency stop of its own, which it does say, comes before them.
+    fn may_be_taken_over(&self, state: &State, gap: bool) -> bool {
         let last = self.state.as_ref();
         let same_order = last.is_some_and(|last| last.order_id == state.order_id);
         // One that took an order was on a node of it.
         let moved = state.last_node_id.is_empty() && !state.order_id.is_empty();
         by_hand(state)
             || last.is_some_and(by_hand)
-            || moved && (same_order || last.is_none())
-            || last.is_some() && self.unheard(now)
+            || !self.stopped_itself(state)
+                && (moved && (same_order || last.is_none()) || last.is_some() && gap)
     }
 
     /// Whether the robot stands in an emergency stop of its own by `state`, or did by the
@@ -1086,6 +1093,15 @@ impl RobotLink {
             .is_none_or(|at| now.at.saturating_duration_since(at) >= long)
     }
 
+    /// Whether `state` is the next the robot made after the last one heard, of a robot that was
+    /// asked for none in between: it had nothing new to say, however long that took, and nothing
+    /// it did was missed. One that connected anew may have kept quiet of what it did before.
+    fn said_nothing_since(&self, state: &State) -> bool {
+        let last = self.state.as_ref().filter(|last| !takes_requests(last));
+        let next = last.map(|last| last.header.header_id.wrapping_add(1));
+        !self.link_changed && next == Some(state.header.header_id)
+    }
+
     /// Whether the robot lists an action of this fleet run made after number `after`.
     fn lists_later(&self, state: &State, after: u64) -> bool {
         let mut listed = state.instant_action_states.iter();
@@ -1112,7 +1128,16 @@ impl RobotLink {
     /// A robot says that it is on manual only once it stands with the order cleared. What it
     /// had yet to do may fail before, and an update that comes meanwhile is refused: neither
     /// is why the order ended, once the robot is heard to have a person at it.
-    fn read_order(&mut self, state: &State, taken_over: bool, now: Now, out: &mut Vec<Out>) {
+    ///
+    /// `gap` says that the robot was not heard for long before `state`.
+    fn read_order(
+        &mut self,
+        state: &State,
+        taken_over: bool,
+        gap: bool,
+        now: Now,
+        out: &mut Vec<Out>,
+    ) {
         let own_stop = self.stopped_itself(state);
         let Some(job) = self.job.as_mut() else {
             return;
@@ -1128,9 +1153,16 @@ impl RobotLink {
             Outcome::Unheard | Outcome::UnderWay => return,
             Outcome::Done => None,
             Outcome::Dropped | Outcome::Failed(_)
-                if taken_over && !under_way(state) && job.order.let_go_short(state) =>
+                if (taken_over || own_stop)
+                    && !under_way(state)
+                    && job.order.let_go_short(state, gap) =>
             {
-                Some(TAKEN_OVER.to_owned())
+                let why = if taken_over {
+                    TAKEN_OVER
+                } else {
+                    EMERGENCY_STOP
+                };
+                Some(why.to_owned())
             }
             Outcome::Refused(why) if !job.order.taken() => {
                 if let Some(answer) = job.answer.take() {
@@ -1154,7 +1186,7 @@ impl RobotLink {
                 }
                 Some(why)
             }
-            Outcome::Cancelled if job.by_hand && job.order.let_go_short(state) => {
+            Outcome::Cancelled if job.by_hand && job.order.let_go_short(state, gap) => {
                 Some(job.called_off.unwrap_or(TAKEN_OVER).to_owned())
             }
             Outcome::Cancelled => Some(job.ending.take().unwrap_or_else(|| CANCELLED.to_owned())),
@@ -1324,6 +1356,7 @@ impl RobotLink {
             )),
             releases: Vec::new(),
             sent_at: None,
+            out: false,
             answer: Some(answer),
             answer_by,
             ending: None,
@@ -1342,8 +1375,10 @@ impl RobotLink {
         let mut out = Vec::new();
         let accepted = match interrupt {
             Interrupt::CancelTask { task_id } => {
-                let job = self.job.as_mut().filter(|job| job.task == *task_id);
-                if let Some(job) = job {
+                let its = self.job.as_ref().is_some_and(|job| job.task == *task_id);
+                if its && self.take_back_unsent(CANCELLED) {
+                    Err("the order had not gone out to the robot")
+                } else if let Some(job) = self.job.as_mut().filter(|_| its) {
                     job.call_off(CANCELLED, now);
                     self.send_cancel(now, &mut out);
                     Ok(())
@@ -1415,6 +1450,18 @@ impl RobotLink {
             },
         };
         (ack, out)
+    }
+
+    /// Takes the order back that has not gone out to the robot yet, for `why`, and says whether
+    /// there was one: the robot is asked for nothing, and the dispatch was not taken.
+    fn take_back_unsent(&mut self, why: &str) -> bool {
+        let Some(job) = self.job.take_if(|job| !job.out) else {
+            return false;
+        };
+        if let Some(answer) = job.answer {
+            let _ = answer.send(refused(why));
+        }
+        true
     }
 
     /// Whether the robot can be told where it stands: its factsheet says that it does the
@@ -1512,6 +1559,7 @@ impl RobotLink {
             self.owes_hold |= self.take_back(HOLD, now);
             self.ask_pause("startPause", STOP, now, out);
         }
+        self.take_back_unsent(EMERGENCY_STOP);
         if let Some(job) = self.job.as_mut() {
             job.call_off(EMERGENCY_STOP, now);
         }
@@ -1568,7 +1616,7 @@ impl RobotLink {
         }
         if init.emergency_stop {
             self.stop(now, &mut out);
-        } else if verdict == Some(ReclaimAction::Cancel) {
+        } else if verdict == Some(ReclaimAction::Cancel) && !self.take_back_unsent(CANCELLED) {
             if let Some(job) = self.job.as_mut() {
                 job.give_up(CANCELLED, now);
             }
@@ -1857,6 +1905,7 @@ impl RobotLink {
         };
         let order = job.order.message(header);
         job.sent_at = Some(now.at);
+        job.out = true;
         self.ordered_at = Some(now.at);
         if let Ok(payload) = serde_json::to_vec(&order) {
             self.orders_sent = self.orders_sent.wrapping_add(1);
@@ -2034,11 +2083,8 @@ impl RobotLink {
             );
         }
         let late = |since: Instant| now.at.saturating_duration_since(since) >= CANCEL_WITHIN;
-        // One that took the cancel drives on to its next node first, however long that is.
-        let on_its_way = at_cancel_in(state) && state.driving;
         if let Some(job) = &self.job
             && job.ending_since.is_some_and(late)
-            && !on_its_way
         {
             raise(
                 CANCEL_UNANSWERED,
@@ -2136,6 +2182,17 @@ impl Job {
         self.give_up(why, now);
     }
 
+    /// Notes since when the robot of `state` is at giving the order up and does not come to the
+    /// end of it (see [`Self::ending_since`]).
+    fn note_leaving(&mut self, state: &State, now: Now) {
+        if at_cancel_in(state) && state.driving {
+            self.leaving_since = None;
+            self.ending_since = self.ending_since.map(|_| now.at);
+        }
+        let leaves = state.order_id == self.order.id() && gives_up_in(state);
+        self.leaving_since = leaves.then(|| self.leaving_since.unwrap_or(now.at));
+    }
+
     /// Gives the order up for `why`, which the robot says went wrong.
     fn fail(&mut self, why: &str, now: Now) {
         self.went_wrong |= self.ending.is_none();
@@ -2190,6 +2247,12 @@ const fn by_hand(state: &State) -> bool {
             | OperatingMode::Service
             | OperatingMode::TeachIn
     )
+}
+
+/// Whether the robot is in a mode in which the standard lets the fleet ask it for something.
+/// One that starts up takes nothing either.
+const fn takes_requests(state: &State) -> bool {
+    !by_hand(state) && !matches!(state.operating_mode, OperatingMode::Startup)
 }
 
 /// Whether the robot says that it drives as the fleet tells it, rather than a person.

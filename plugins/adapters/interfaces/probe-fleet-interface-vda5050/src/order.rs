@@ -411,20 +411,30 @@ pub fn cut_short_once_still(state: &State) -> Option<(Uuid, u32, CutShort)> {
             .any(|a| a.action_id.starts_with(&ours));
     let cancelled = asks(state, &state.order_id, CANCEL).any(|s| s == ActionStatus::Finished);
     let told = through(CANCEL).filter(|_| cancelled || !failed);
-    // Moved by hand it may name no last node, and the number of that stays.
-    let unnamed = state.last_node_id.is_empty() && (begun || failed);
+    // Moved by hand it may name no last node. The number of that stays (6.6.7), unless it is
+    // none of this order's: then nothing tells whether the work that failed was under way.
+    let unnamed = state.last_node_id.is_empty() && failed;
     let at_end = mark(&state.last_node_id) == named.end
         || unnamed && state.last_node_sequence_id == 2 * named.last;
-    if begun || told == Some(false) {
+    let unplaced = unnamed && !numbers_a_node(state.last_node_sequence_id, named.last);
+    if begun || told == Some(false) || unplaced {
         return None;
     }
     let how = match (at_end, told) {
         (false, Some(_)) => CutShort::Told,
         (false, None) => CutShort::LetGo,
+        // At its end nothing tells how far a pick or a drop got. A charge got nowhere.
+        (true, Some(_)) if charge.is_some() && !charges => CutShort::Told,
         (true, Some(_)) => return None,
         (true, None) => CutShort::Charge(why_failed(charge.filter(|_| failed && !charges)?)),
     };
     Some((named.task, named.attempt, how))
+}
+
+/// Whether `number` can be that of a node of an order whose last node is `last`. The number of
+/// a node the robot does not name may be anything, by the standard's table of the state.
+const fn numbers_a_node(number: u32, last: u32) -> bool {
+    number.is_multiple_of(2) && number / 2 <= last
 }
 
 /// What the robot says of the action by which this fleet's order has it charge.
@@ -1076,10 +1086,17 @@ impl OrderBook {
     /// Whether the robot of `state`, which has nothing left of the order, let it go before
     /// it came to the order's last node: the actions are done there, so none of them was
     /// begun, whatever the robot says became of them. Always so with no action to do.
+    ///
+    /// With `gap`, a time in which it was not heard, one may have come there unseen that names
+    /// no last node by now, and gives a number for it that is none of the order's.
     #[must_use]
-    pub fn let_go_short(&self, state: &State) -> bool {
+    pub fn let_go_short(&self, state: &State, gap: bool) -> bool {
+        let unseen = gap
+            && state.last_node_id.is_empty()
+            && !numbers_a_node(state.last_node_sequence_id, self.last);
         let came = self.reached == Some(self.last)
-            || state.order_id == self.id && state.last_node_sequence_id == 2 * self.last;
+            || state.order_id == self.id
+                && (unseen || state.last_node_sequence_id == 2 * self.last);
         let left = !state.node_states.is_empty() || !state.edge_states.is_empty();
         !left && (self.actions.is_empty() || !came)
     }
