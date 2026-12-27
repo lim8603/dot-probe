@@ -547,6 +547,19 @@ class Tool(unittest.TestCase):
             with mock.patch.dict(drill.SCENES, {"x": drill.Play("x", play, 1)}):
                 self.assertEqual(made.scene("x"), drill.UNREACHED if raised else drill.PASS)
 
+    def test_a_fleet_is_left_to_solution_before_its_agent_prints_it(self):
+        for waits, printed, left in ((True, "", True), (False, "agent: left to Solution to start", True),
+                                     (False, "agent: starting programs on its own", False)):
+            made = self.drill()
+            made.awaits, made.host_log = lambda _, w=waits: w, lambda _, p=printed: "before" + p
+            made.wait = lambda cond, *_: cond()
+            with self.subTest(waits=waits, printed=printed):
+                if left:
+                    made.left_to_solution("B", len("before"))
+                else:
+                    with self.assertRaises(drill.NotReached):
+                        made.left_to_solution("B", len("before"))
+
     def test_both_may_drive_only_while_the_scene_has_them(self):
         rows = [("active", "absent")] * 5 + [("active", "active")] * 3 + [("absent", "active")] * 5
         got = samples(*rows)

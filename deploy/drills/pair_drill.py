@@ -1771,8 +1771,10 @@ class Drill:
             raise RuntimeError(f"no report that the fleet on {side} runs")
 
     def left_to_solution(self, side: str, mark: int) -> None:
-        """Waits until the returned host's agent left its fleet to Solution."""
-        if not self.wait(lambda: "left to Solution to start" in self.host_log(side)[mark:], 60, 1):
+        """Waits until the returned host's agent left its fleet to Solution. The agent says that the
+        fleet waits as soon as it does, and prints it once the wait is over or a minute long."""
+        if not self.wait(lambda: self.awaits(side)
+                         or "left to Solution to start" in self.host_log(side)[mark:], 60, 1):
             raise NotReached(f"the agent of {side} did not leave its fleet to Solution: no boot "
                              "was read, or the option did not reach it")
 
