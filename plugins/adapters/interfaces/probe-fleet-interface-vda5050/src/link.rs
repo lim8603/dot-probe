@@ -1418,11 +1418,11 @@ impl RobotLink {
     }
 
     /// Whether the robot can be told where it stands: its factsheet says that it does the
-    /// standard's action for it.
+    /// standard's action for it. `None` until that has come.
     #[must_use]
-    pub fn takes_pose(&self) -> bool {
+    pub fn takes_pose(&self) -> Option<bool> {
         let facts = self.facts.as_ref();
-        facts.is_some_and(|facts| facts.does_at_once(INITIALIZE_POSITION))
+        facts.map(|facts| facts.does_at_once(INITIALIZE_POSITION))
     }
 
     /// Tells the robot where a person says it stands, in place of what it was told before.
@@ -1438,7 +1438,8 @@ impl RobotLink {
     ) -> (Result<PoseReceipt, AdapterError>, Vec<Out>) {
         let mut out = Vec::new();
         self.given = None;
-        if !self.takes_pose() {
+        // Before its factsheet has come only the robot can say whether it takes one.
+        if self.takes_pose() == Some(false) {
             let refused = PoseRefused::because(PoseRefusal::NotSupported);
             return (Ok(PoseReceipt::answered(PoseAnswer::Refused(refused))), out);
         }

@@ -3583,7 +3583,7 @@ impl Bench {
 #[test]
 fn a_place_goes_out_with_the_node_it_lies_at() {
     let mut bench = placeable();
-    assert!(bench.link.takes_pose());
+    assert_eq!(bench.link.takes_pose(), Some(true));
     let _receipt = bench.give(&given(10.1, 0.1));
     let (_, sent) = bench.place_sent();
     assert_eq!(sent["x"], json!(10.1));
@@ -3699,20 +3699,21 @@ fn the_list_is_not_cleared_while_the_answer_is_to_come() {
     assert!(cleared(&mut bench));
 }
 
-/// A robot whose factsheet does not list the action, or has not come, is sent nothing. One
-/// off the broker is not either.
+/// A robot whose factsheet does not list the action is sent nothing. One off the broker is
+/// not either. One whose factsheet has not come is: only it can say.
 #[test]
 fn a_robot_that_cannot_be_given_a_place_is_sent_none() {
-    let mut silent = Bench::new();
-    silent.connect();
-    for mut bench in [Bench::ready(), silent] {
-        bench.out.clear();
-        assert!(!bench.link.takes_pose());
-        let receipt = bench.give(&given(10.0, 0.0));
-        let refused = PoseRefused::because(PoseRefusal::NotSupported);
-        assert_eq!(receipt.try_next(), Some(PoseAnswer::Refused(refused)));
-        assert_eq!(bench.instants(), []);
-    }
+    let mut bench = Bench::ready();
+    assert_eq!(bench.link.takes_pose(), Some(false));
+    let receipt = bench.give(&given(10.0, 0.0));
+    let refused = PoseRefused::because(PoseRefusal::NotSupported);
+    assert_eq!(receipt.try_next(), Some(PoseAnswer::Refused(refused)));
+    assert_eq!(bench.instants(), []);
+    let mut unknown = Bench::new();
+    unknown.connect();
+    assert_eq!(unknown.link.takes_pose(), None);
+    let _receipt = unknown.give(&given(10.0, 0.0));
+    unknown.place_sent();
     let mut gone = placeable();
     gone.connection("CONNECTION_BROKEN");
     gone.out.clear();
@@ -4159,4 +4160,58 @@ fn a_list_of_loads_that_cannot_be_read_costs_the_robot_no_work() {
         let _ = bench.dispatch(&pick);
         assert_eq!(bench.orders().len(), 1, "{loads}");
     }
+}
+
+/// A robot off the broker is that before anything else: whether it takes a place is not known
+/// until its factsheet has come.
+#[test]
+fn a_robot_not_there_is_not_said_to_take_no_place() {
+    let mut bench = Bench::new();
+    let (receipt, out) = bench.link.send_pose(&given(10.0, 0.0), bench.now);
+    assert!(
+        matches!(receipt, Err(AdapterError::NotConnected(_))),
+        "it is refused as if its factsheet said so"
+    );
+    assert!(out.is_empty());
+}
+
+/// A robot that said it is at a place given to it and never comes to the end of that, as one
+/// that restarted, does not keep its list from being cleared for good.
+#[test]
+fn a_place_that_never_ends_does_not_keep_the_list_from_being_cleared() {
+    let mut bench = placeable();
+    let receipt = bench.give(&given(10.0, 0.0));
+    let (id, _) = bench.place_sent();
+    bench.lists(INITIALIZE_POSITION, &id, "RUNNING");
+    bench.stay(Duration::from_secs(55));
+    assert_eq!(receipt.try_next(), Some(PoseAnswer::Working));
+    for n in 0..CLEAR_AFTER {
+        bench.lists("stateRequest", &format!("x{n}"), "FINISHED");
+    }
+    bench.stay(Duration::from_secs(2));
+    let cleared = |bench: &mut Bench| {
+        let sent = bench.instants();
+        sent.iter().any(|(kind, _)| kind == "clearInstantActions")
+    };
+    assert!(!cleared(&mut bench), "it has a minute");
+    bench.stay(Duration::from_secs(10));
+    assert!(cleared(&mut bench));
+}
+
+/// An error that names the action and leaves its description empty is named by its type.
+#[test]
+fn a_refused_place_with_no_description_is_told_by_the_type_of_its_error() {
+    let mut bench = placeable();
+    let receipt = bench.give(&given(10.0, 0.0));
+    let (id, _) = bench.place_sent();
+    bench.state["errors"] = json!([{
+        "errorType": "LOCALIZATION_ERROR", "errorLevel": "WARNING", "errorDescription": "",
+        "errorReferences": [{"referenceKey": "actionId", "referenceValue": id}],
+    }]);
+    bench.lists(INITIALIZE_POSITION, &id, "FAILED");
+    bench.say();
+    let Some(PoseAnswer::Refused(refused)) = receipt.try_next() else {
+        panic!("it refused")
+    };
+    assert_eq!(refused.text.as_deref(), Some("LOCALIZATION_ERROR"));
 }

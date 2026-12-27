@@ -795,7 +795,7 @@ impl FleetInterfacePort for VdaPort {
 
     fn takes_pose(&self) -> Option<bool> {
         let takes = self.at_link(|link, _| (link.takes_pose(), Vec::new()));
-        Some(takes.unwrap_or(false))
+        takes.ok().flatten()
     }
 
     fn send_pose(&mut self, given: &PoseGiven) -> Result<PoseReceipt, AdapterError> {
