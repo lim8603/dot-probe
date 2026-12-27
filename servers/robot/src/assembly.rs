@@ -497,6 +497,7 @@ fn spawn_on(
     }
     process_config = process_config
         .with_start_warning(start_warning)
+        .with_blocked_danger_ms(config.blocked_danger_ms())
         .with_system_reset(probe_runtime::SystemResetConfig {
             long_press_ms: config.long_press_ms()?,
             agent: restarted_on_reset,
@@ -912,6 +913,25 @@ stuck_released = {stuck}
             assert!((tuning.depart_rad - expected).abs() < 1e-9, "{expected}");
             assert_eq!(started.start_warning().unwrap().warning_ms, 3_000);
         }
+    }
+
+    /// Started again, the robot is told of as blocked after the time the site set: the fleet
+    /// hands it the same settings again, which change nothing.
+    #[test]
+    fn a_start_goes_by_the_time_a_block_may_last_the_fleet_set_before() {
+        use probe_fleet_interface::robot_settings::AlarmSettings;
+        let config =
+            ModelConfig::from_toml_str(include_str!("../models/virtual_default.toml")).unwrap();
+        let mut kept = kept(&config, serde_json::json!({}), None);
+        let mut set = probe_fleet_interface::RobotSettings::default();
+        set.model.alarms = Some(AlarmSettings {
+            blocked_danger_ms: Some(60_000),
+            ..AlarmSettings::default()
+        });
+        kept.settings = Some(probe_fleet_interface_conduit::settings_to_pb(&set));
+        let started = started_by(&config, Some(&kept));
+        assert_eq!(started.blocked_danger_ms(), 60_000);
+        assert_eq!(started_by(&config, None).blocked_danger_ms(), 180_000);
     }
 
     /// A robot started on no fleet goes by its file, whole: what a fleet set would come

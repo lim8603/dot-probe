@@ -141,7 +141,9 @@ for fr, nxt in zip(frames, frames[1:]):
                     (fr["wall_time_ms"], r.get("serial_number") or r["robot_id"], r["x"], r["y"], zid, round(d, 1)))
         elif any(a.get("code") == "SAFETY_FIELD_SET_UNCONFIRMED" for a in alarms):
             share["unconfirmed"] += dt
-        elif any(a.get("grade") in ("Danger", "Emergency", "Critical") for a in alarms):
+        # The software protective field stops the robot at any grade: it starts as a Warning.
+        elif any(a.get("grade") in ("Danger", "Emergency", "Critical")
+                 or a.get("code") == "SAFETY_FIELD_SW_PROTECTIVE" for a in alarms):
             share["protective"] += dt
         elif alarms:
             share["warning_field"] += dt

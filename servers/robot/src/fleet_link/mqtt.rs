@@ -1079,6 +1079,7 @@ impl Seat {
                     ControlCommand::SetLegDeviation(limits.map(super::leg_deviation))
                 }
                 RobotOrder::SetStartWarning(config) => ControlCommand::SetStartWarning(config),
+                RobotOrder::SetBlockedDanger(ms) => ControlCommand::SetBlockedDanger(ms),
                 RobotOrder::SetLongPress(ms) => ControlCommand::SetLongPress(ms),
                 RobotOrder::Release { path, count } => ControlCommand::ReleasePath {
                     task_id: path,

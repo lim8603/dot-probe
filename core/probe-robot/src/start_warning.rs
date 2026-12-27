@@ -120,6 +120,34 @@ impl StartWarning {
         }
     }
 
+    /// The robot, still held but to go on by itself in `left_ms`, stands this tick of
+    /// `delta_ms`: warns of that start ahead, so that the warning is over as the hold is.
+    /// The standstill is judged as it will be then. A warning longer than what is left of
+    /// the hold runs on past it ([`Self::hold`]). Returns whether the start is being
+    /// warned of, or has been.
+    pub fn ahead(&mut self, left_ms: u64, delta_ms: u64) -> bool {
+        match self.phase {
+            Phase::Standing => {
+                let stood_ms = self.standstill_ms.saturating_add(left_ms);
+                let due = self.config.warning_ms > 0
+                    && left_ms <= self.config.warning_ms
+                    && stood_ms > self.config.standstill_ms;
+                if due {
+                    self.phase = Phase::Warning {
+                        left_ms: self.config.warning_ms,
+                    };
+                }
+                due
+            }
+            Phase::Warning { .. } => {
+                self.hold(delta_ms);
+                true
+            }
+            Phase::Warned => true,
+            Phase::Cleared => false,
+        }
+    }
+
     /// The robot, already cleared to drive, moves this tick: whether the standstill
     /// it ends calls for the warning first, which it then starts. A robot stands
     /// while it drives too, at the end of the route it was let on or held to a

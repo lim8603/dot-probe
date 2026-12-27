@@ -327,6 +327,7 @@ impl ModelConfig {
             refused.extend(why);
             taken
         });
+        self.blocked_danger_ms = set.blocked_danger_ms;
         if let Some(common) = set.resume_hold_ms {
             self.alarm_resume_hold_ms = Some(common);
             for (name, over) in &mut self.alarms {
@@ -519,6 +520,7 @@ impl ModelConfig {
                 .filter_map(|alarm| changed_alarm(&catalog, common, alarm))
                 .collect(),
             resume_hold_ms: Some(common),
+            blocked_danger_ms: Some(self.blocked_danger_ms()),
         }
     }
 
@@ -1080,6 +1082,7 @@ mod tests {
                 alarms: Some(AlarmSettings {
                     codes: codes.collect(),
                     resume_hold_ms: Some(2_000),
+                    blocked_danger_ms: None,
                 }),
                 ..ModelSettings::default()
             };

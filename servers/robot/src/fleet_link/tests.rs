@@ -550,6 +550,26 @@ fn the_state_frame_reports_what_holds_and_never_a_default() {
     assert!(state.paused, "held by the fleet");
 }
 
+/// The fleet hears of a block at the grade it has in the robot: a warning that lets work
+/// in, and once it lasts a danger that keeps it away.
+#[test]
+fn the_state_frame_grades_a_block_by_how_long_it_lasts() {
+    let mut raised = ActiveAlarms::of(&[codes::SAFETY_FIELD_SW_PROTECTIVE]);
+    for (long, grade) in [(false, "Warning"), (true, "Danger")] {
+        raised.set_blocked_long(long);
+        let alarms = frame(&link(), idle_automatic(), &raised).alarms;
+        let [alarm] = alarms.as_slice() else {
+            panic!("one alarm: {alarms:?}");
+        };
+        assert_eq!(alarm.code, "SAFETY_FIELD_SW_PROTECTIVE");
+        assert_eq!(
+            (alarm.grade.as_str(), alarm.blocks_work),
+            (grade, Some(long))
+        );
+        assert_eq!(alarm.recovery, "Auto");
+    }
+}
+
 #[test]
 fn the_state_frame_says_what_the_robot_is_doing_and_which_alarms_keep_work_away() {
     let on = docked("f1");

@@ -77,6 +77,8 @@ fn the_defaults_shown_are_what_a_model_file_that_says_nothing_gives() {
         alarms: Some(AlarmSettings {
             codes: Vec::new(),
             resume_hold_ms: Some(probe_robot::alarm::DEFAULT_RESUME_HOLD_MS),
+            // No model's to set, so none of a model's defaults.
+            blocked_danger_ms: None,
         }),
         faces: Some(Faces {
             transfer_mrad: Some(vec![0]),

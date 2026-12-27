@@ -64,6 +64,14 @@ impl SafetyPause {
         step
     }
 
+    /// How long the pause still lasts if every pausing alarm stays clear, ms; `None`
+    /// with no pause.
+    #[must_use]
+    pub fn left_ms(&self) -> Option<u64> {
+        self.held
+            .map(|held| u64::from(held.resume_hold_ms).saturating_sub(held.clear_ms))
+    }
+
     /// Whether the robot is held by a pause, counting the resume hold.
     #[must_use]
     pub fn is_paused(&self) -> bool {
