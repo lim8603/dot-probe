@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#664)** — A1 – A4 · B1 – B5 · C1a · C1c · **E Done(#472 · E 드릴 장면 1 – 5 PASS)** · S1 관제 쪽 끝(콘솔 칸 넷 = Lux) · 남음 = S2 · S3 · 순서 = 📨 칸 |
+| 상태 | **In Progress (#677)** — A1 – A4 · B1 – B5 · C1a · C1c · E · S1 Done · 남음 = S2 · S3(묶음 4) |
 | Milestone | MS-005 Fleet |
 | 담당 | 관제 = Forge(메인) · 로봇 · conduit 계약 · robot-sim = Pulse · 콘솔 레이어 = Lux · 검증 = Sage |
 | 근거 | 점검 = [network_link_loss_audit.md](../../03_design_artifacts/design_notes/network_link_loss_audit.md)(위험 11 · 몫) · 결정 = [ADR-110](../../03_design_artifacts/adrs/ADR-110.md) · 세션 로그 #458(메인) · #459(Pulse) |
