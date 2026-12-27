@@ -420,7 +420,7 @@ def elsewhere(b: Board) -> tuple[list[str], list[str]]:
     waiting = {s for s, r in b.robots.items() if r["robot_id"] in waits}
     since = {s: (b.robots[s]["x"], b.robots[s]["y"]) for s in waiting}
 
-    solution = next(s for s in listed("solutions") if s["name"] == b.args.solution and s["lifecycle"] == "live")
+    solution = next(s for s in listed("solutions?page_size=100&filter[lifecycle]=live") if s["name"] == b.args.solution and s["lifecycle"] == "live")
     url = f"{SOLUTION}/api/v1/solutions/{solution['id']}/robot-assignments"
     try:
         put(url, without(solution["robot_assignments"], robot))

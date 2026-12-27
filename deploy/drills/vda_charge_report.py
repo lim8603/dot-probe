@@ -85,6 +85,8 @@ def charges(record) -> dict[str, list[dict]]:
             now["to"] = power.get("stateOfCharge")
         elif now is not None and now["ended"] is None:
             now["ended"] = at
+            # The record keeps no state that differs from the one before by its charge alone.
+            now["to"] = power.get("stateOfCharge", now["to"])
         if now is not None and now["left"] is None:
             if now["ended"] is not None and told - now["known"]:
                 now["told"] = True

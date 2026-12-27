@@ -42,10 +42,14 @@ class Charges(unittest.TestCase):
     def test_a_charge_to_the_target_that_the_fleet_ends_passes(self):
         self.assertEqual(verdict(), ("V-1: 51 s: PASS", True))
 
+    def test_a_record_silent_while_only_the_charge_rose_is_read_at_its_end(self):
+        self.assertEqual(verdict([*RECORD[:2], *RECORD[3:]]), ("V-1: 51 s: PASS", True))
+
     def test_each_thing_missing_is_named(self):
         cases = {
             "no station of the fleet's": {"frames": [frame(5, "Reserved"), END]},
-            "did not rise": {"record": [RECORD[1], state(60, 30, charging=True), *RECORD[3:]]},
+            "did not rise": {"record": [RECORD[1], state(61, 30, told=[OLD, STOP]),
+                                         state(70, 30, driving=True, told=[OLD, STOP])]},
             "short of 95 %": {"target": 95},
             "by the fleet's word": {"record": [*RECORD[:3], state(61, 91, told=[OLD]),
                                                state(70, 91, driving=True, told=[OLD])]},
