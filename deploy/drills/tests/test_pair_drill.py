@@ -5,8 +5,8 @@
 Nothing is started: whatever would reach Docker, a process or a database is
 stood in for. Both fleets driving fails a scene, and moments nobody could read
 are no proof that they did not. A refusal passes only with its code and values.
-An order counts only by the answer it got and the ledger it is in, and what the
-product is still to say is NOT REACHED until its name is settled.
+An order counts only by the answer it got and the ledger it is in. What a step
+rests on and was not seen makes it NOT REACHED, not passed and not failed.
 Only what bears the drill's name and its label is removed.
 """
 
@@ -14,8 +14,11 @@ import contextlib
 import io
 import json
 import pathlib
+import socket
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -40,7 +43,7 @@ def samples(*rows, every=0.2):
 
 class Removal(unittest.TestCase):
     def test_the_names_the_drill_gives_are_its_own(self):
-        for name in [*drill.HOST.values(), *drill.NODE.values(), drill.SITE, drill.LINK, drill.BUILDER]:
+        for name in [*drill.HOST.values(), *drill.NODE.values(), *drill.SHARED.values(), drill.SITE, drill.LINK, drill.BUILDER]:
             self.assertEqual(drill.owned(name), name)
         self.assertEqual(drill.owned_db(drill.SOLUTION_DB), drill.SOLUTION_DB)
 
@@ -253,11 +256,26 @@ class Orders(unittest.TestCase):
         self.assertEqual(judged({"a"}, None), drill.UNREACHED, "a ledger not read is no loss")
         self.assertEqual(judged({"a"}, {"a"}, last=9), drill.UNREACHED, "not right before the cut")
 
-    def test_a_commit_that_does_not_end_fails(self):
-        self.assertEqual(drill.judge_commit(11.8)[0], drill.PASS)
-        self.assertIn("11.8 s", drill.judge_commit(11.8)[1])
-        for took in (None, drill.COMMIT_LIMIT + 1):
-            self.assertEqual(drill.judge_commit(took)[0], drill.FAIL)
+    def test_the_longest_commit_counts_the_one_that_hangs(self):
+        ended = [(0, 9), (10, 10.1), (10.2, 16.4), (16.5, 16.6)]
+        self.assertAlmostEqual(drill.longest_commit(ended, None, 10, 20), 6.2)
+        self.assertEqual(drill.longest_commit(ended, 17, 10, 77), 60)
+        self.assertEqual(drill.longest_commit([(0, 9)], 9.5, 10, 70), 60.5, "begun just before")
+        self.assertIsNone(drill.longest_commit([(0, 9)], None, 10, 20), "none since")
+
+    def test_commits_may_stand_as_long_as_the_database_misses_its_standby(self):
+        self.assertEqual(drill.allowed_stall(5000), 7)
+        self.assertEqual(drill.allowed_stall(60000), 62)
+        for unknown in (0, None):
+            self.assertIsNone(drill.allowed_stall(unknown))
+        self.assertEqual(drill.judge_stall(6.9, 7)[0], drill.PASS)
+        self.assertEqual(drill.judge_stall(7.1, 7)[0], drill.FAIL)
+        self.assertEqual(drill.judge_stall(7.1, 62)[0], drill.PASS)
+        self.assertEqual(drill.judge_stall(None, 7)[0], drill.UNREACHED)
+        self.assertEqual(drill.judge_stall(1, None)[0], drill.UNREACHED)
+        said = drill.judge_stall(6.9, 7)[1]
+        self.assertIn("6.9 s", said)
+        self.assertIn("wal_sender_timeout 5 s", said)
 
     def test_new_orders_have_to_complete(self):
         self.assertEqual(drill.judge_ended({"a": "ORDER_COMPLETED", "b": "ORDER_COMPLETED"})[0], drill.PASS)
@@ -274,8 +292,7 @@ class Orders(unittest.TestCase):
         self.assertEqual(judged({"a"}, None), drill.FAIL)
         self.assertEqual(judged(set(), {"a"}), drill.UNREACHED)
 
-    def test_what_the_product_is_to_say_is_not_reached_until_it_is_settled(self):
-        self.assertEqual(drill.judge_says(None, {"anything"})[0], drill.UNREACHED)
+    def test_an_alarm_stands_by_its_own_code(self):
         self.assertEqual(drill.judge_says("code", None)[0], drill.UNREACHED)
         self.assertEqual(drill.judge_says("code", {"code", "other"})[0], drill.PASS)
         self.assertEqual(drill.judge_says("code", {"other"})[0], drill.FAIL)
@@ -313,19 +330,135 @@ class Orders(unittest.TestCase):
             self.assertIsNone(made.place("A", "N", 20))
         self.assertLess(made.order_service.call_count, 20)
 
-    def test_a_commit_that_hangs_ends_the_wait(self):
-        made = self.made([])
-        writer = mock.Mock()
-        writer.wait.side_effect = drill.subprocess.TimeoutExpired("psql", 1)
-        with mock.patch.object(drill.subprocess, "Popen", return_value=writer):
-            self.assertIsNone(made.commit("A", 1))
-        writer.kill.assert_called_once()
+    def test_a_commit_that_hangs_is_counted_without_being_waited_for(self):
+        released = threading.Event()
+        session = mock.Mock()
+        lines = iter(["done\n", "done\n"])
+
+        def readline():
+            line = next(lines, None)
+            if line is None:
+                released.wait(5)
+            return line or ""
+        session.stdout.readline = readline
+        with mock.patch.object(drill.subprocess, "Popen", return_value=session):
+            commits = drill.Commits("node")
+            began = time.monotonic()
+            while len(commits.ended) < 2 or commits.under_way is None:
+                self.assertLess(time.monotonic() - began, 3)
+                time.sleep(0.01)
+            time.sleep(0.2)
+            self.assertGreaterEqual(commits.longest(began), 0.19)
+            commits.stop()
+        released.set()
+        session.kill.assert_called_once()
 
     def test_the_places_orders_go_to_are_neighbours_in_the_world(self):
         world = json.loads(drill.WORLD.read_text(encoding="utf-8"))["navigation"]
         self.assertEqual(world["route_nodes"][0]["id"], drill.PLACES[1], "where the stand-in starts")
         links = {frozenset((link["from"], link["to"])) for link in world["route_links"]}
         self.assertIn(frozenset(drill.PLACES), links)
+
+
+class TakenOver(unittest.TestCase):
+    def test_the_database_is_promoted_before_the_fleet_drives(self):
+        promoted, active = f"fleet: {drill.PRINTS_PROMOTED}\n", f"{drill.PRINTS_ACTIVE} - holds\n"
+        self.assertEqual(drill.judge_promoted("boot\n" + promoted + active)[0], drill.PASS)
+        for printed in ("", promoted, active, active + promoted):
+            self.assertEqual(drill.judge_promoted(printed)[0], drill.FAIL, printed)
+
+    def test_the_fleet_tells_of_this_move_and_no_other(self):
+        def row(code=drill.SAYS_PROMOTED, at=100, there="a", here="b"):
+            return {"code": code, "wall_ms": at, "params": {"from": there, "to": here}}
+
+        def judged(*rows):
+            return drill.judge_moved(list(rows), 100, "b", "a")[0]
+        self.assertEqual(judged(row(code="other"), row()), drill.PASS)
+        for rows in ((), (row(at=99),), (row(code="other"),), (row(there="b", here="a"),),
+                     ({"code": drill.SAYS_PROMOTED, "wall_ms": 100},)):
+            self.assertEqual(judged(*rows), drill.FAIL, rows)
+        self.assertEqual(drill.judge_moved(None, 100, "b", "a")[0], drill.UNREACHED)
+
+    def test_a_killed_fleet_drives_again_only_as_another_run(self):
+        self.assertEqual(drill.judge_again("1", "2", "active")[0], drill.PASS)
+        self.assertEqual(drill.judge_again("1", "2", "standby")[0], drill.FAIL)
+        self.assertEqual(drill.judge_again("1", None, "absent")[0], drill.FAIL)
+        self.assertEqual(drill.judge_again("1", "1", "active")[0], drill.UNREACHED)
+        self.assertEqual(drill.judge_again(None, "2", "active")[0], drill.UNREACHED)
+
+    def test_a_start_that_found_no_wait_to_end_shows_nothing(self):
+        up, down = (drill.PASS, ""), (drill.FAIL, "")
+        self.assertEqual(drill.judge_boot_past_list(up, True)[0], drill.PASS)
+        self.assertEqual(drill.judge_boot_past_list(up, False)[0], drill.UNREACHED)
+        for released in (True, False):
+            self.assertEqual(drill.judge_boot_past_list(down, released)[0], drill.FAIL)
+
+    def test_the_backup_drives_all_along_as_one_run(self):
+        def judged(*rows, after="1", before="1"):
+            return drill.judge_kept_driving(samples(*rows), "B", before, after)[0]
+        steady = [("standby", "active")] * 9
+        self.assertEqual(judged(*steady, ("standby", "unread")), drill.PASS)
+        for stand in ("absent", "standby", "stopping"):
+            self.assertEqual(judged(*steady, ("standby", stand)), drill.FAIL, stand)
+        self.assertEqual(judged(*steady, after="2"), drill.FAIL)
+        self.assertEqual(judged(*steady, after=None), drill.UNREACHED)
+        self.assertEqual(judged(), drill.UNREACHED)
+        self.assertEqual(judged(*steady, *[("standby", "unread")] * 10), drill.UNREACHED)
+
+    def test_an_order_answered_is_in_both_ledgers(self):
+        def judged(answered, b, a):
+            return drill.judge_nothing_lost(answered, {"B": b, "A": a})[0]
+        self.assertEqual(judged({"x", "y"}, {"x", "y"}, {"x", "y", "z"}), drill.PASS)
+        for b, a in (({"x"}, {"x", "y"}), ({"x", "y"}, {"x"}), ({"x", "y"}, None)):
+            self.assertEqual(judged({"x", "y"}, b, a), drill.FAIL, (b, a))
+        self.assertEqual(judged(set(), {"x"}, {"x"}), drill.UNREACHED)
+
+    def test_commits_wait_again_for_the_standby_they_waited_for(self):
+        self.assertEqual(drill.judge_waits_again("*", "*")[0], drill.PASS)
+        for now in ("", None, "other"):
+            self.assertEqual(drill.judge_waits_again("*", now)[0], drill.FAIL, now)
+        for before in ("", None):
+            self.assertEqual(drill.judge_waits_again(before, "")[0], drill.UNREACHED)
+
+    def test_an_alarm_is_lowered_only_when_it_was_up(self):
+        self.assertEqual(drill.judge_lowered("c", True, set())[0], drill.PASS)
+        self.assertEqual(drill.judge_lowered("c", True, {"c"})[0], drill.FAIL)
+        self.assertEqual(drill.judge_lowered("c", False, set())[0], drill.UNREACHED)
+        self.assertEqual(drill.judge_lowered("c", True, None)[0], drill.UNREACHED)
+
+    def test_what_hangs_on_a_failed_step_is_not_reached(self):
+        s = drill.Scene("x", lambda _: None)
+        s.expect("one", False, "")
+        s.skip("why", "two", "three")
+        self.assertEqual([(step, verdict) for step, verdict, _ in s.steps],
+                         [("one", drill.FAIL), ("two", drill.UNREACHED), ("three", drill.UNREACHED)])
+        self.assertEqual(drill.verdict_of(s.steps), drill.FAIL)
+
+    def test_the_relay_takes_a_connection_only_while_the_fleet_drives(self):
+        with socket.create_server(("127.0.0.1", 0)) as fleet, socket.create_server(("127.0.0.1", 0)) as spare:
+            to, at = fleet.getsockname()[1], spare.getsockname()[1]
+            spare.close()
+            up = threading.Event()
+            relay = drill.Relay(at, to, up.is_set)
+            relay.start()
+            try:
+                with self.assertRaises(OSError):
+                    socket.create_connection(("127.0.0.1", at), 0.5).close()
+                up.set()
+                time.sleep(0.4)
+                with socket.create_connection(("127.0.0.1", at), 2) as near:
+                    far, _ = fleet.accept()
+                    with far:
+                        near.sendall(b"asked")
+                        self.assertEqual(far.recv(16), b"asked")
+                        far.sendall(b"said")
+                        self.assertEqual(near.recv(16), b"said")
+                up.clear()
+                time.sleep(0.4)
+                with self.assertRaises(OSError):
+                    socket.create_connection(("127.0.0.1", at), 0.5).close()
+            finally:
+                relay.ended.set()
 
 
 OFF_NOW = {"ha": "off", "ha_db": None, "lease_ttl_secs": None}
@@ -384,8 +517,9 @@ class Tool(unittest.TestCase):
         for text in ("9", "1,1", "1, 2", "2b"):
             with self.assertRaises(SystemExit):
                 drill.chosen(text, False)
-        minutes = drill.SETUP_MINUTES + sum(drill.SCENES[n].minutes for n in drill.REHEARSED)
-        self.assertLessEqual(minutes * 60, drill.REHEARSAL_SECS)
+        for names in (drill.REHEARSED, *([n] for n in drill.SCENES if n != "3b")):
+            minutes = drill.SETUP_MINUTES + sum(drill.SCENES[n].minutes for n in names)
+            self.assertLessEqual(minutes * 60, drill.REHEARSAL_SECS, names)
 
     def drill(self):
         made = drill.Drill(True, "127.0.0.1")
@@ -419,7 +553,7 @@ class Tool(unittest.TestCase):
         self.assertIn(made.key, run.call_args.kwargs["input"])
 
     def test_the_drill_shares_no_port_or_database_with_the_development_stack(self):
-        ports = [drill.SOLUTION_HTTP, drill.SOLUTION_AGENTS, drill.SOLUTION_FLEETS,
+        ports = [drill.SOLUTION_HTTP, drill.SOLUTION_AGENTS, drill.SOLUTION_FLEETS, *drill.RELAYED.values(),
                  *(p for side in drill.PORTS.values() for p in side.values())]
         self.assertEqual(len(set(ports)), len(ports))
         self.assertFalse(set(ports) & {5432, 5433, 6379, 1883, 8080, 8081, 21061, 27411, 27412, 27420, 27421})

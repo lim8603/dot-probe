@@ -12,6 +12,8 @@ its records, and nothing of a robot or its link.
 
 Simulated, and said so in the report:
   power      `docker kill` of the host and its database at once stands for a power cut.
+  database   it runs beside its host's container, not in it. What the fleet has its host do to
+             the database goes to it through a volume the two share.
   boot       a container shares the kernel's boot identity, so each start of the host's
              container replaces the one its agent recorded: the agent reads a host boot. That
              the operating system starts the agent is not shown.
@@ -25,8 +27,9 @@ Scenes:
   2   left       failover off, as the screen leaves it: the main host dies. Nothing takes over
                  by itself, and every order the main said yes to is in the backup's ledger. The
                  backup is refused while the main was heard within a minute, also on a person's
-                 word, then started on that word, drives and takes an order. The word is on
-                 record, and the main stays down when its host returns
+                 word, then started on that word: it makes its database the primary, says that the
+                 fleet moved, drives and takes an order, and does so again after its process is
+                 killed. The word is on record, and the main stays down when its host returns
   3a  one back   failover off, the running fleet's host goes down and returns: it starts
   3b  other back failover off, both go down, only the other host returns: its fleet is not
                  started, and its wait ends after ten minutes, a constant of the product
@@ -38,9 +41,17 @@ Scenes:
   4   made again the backup's database falls behind, both fleets stop, the pair is undone and
                  made again with the hosts the other way round, and the one behind starts
                  first: it does not take over, and the other one does with its later records
-  5   backup gone failover off, the backup's host and its database go down: the main takes new
-                 orders and ends them, says that its records are in one place only, and what it
-                 wrote meanwhile is in the backup's ledger once that is back
+  5   backup gone failover off, the backup's host and its database go down: commits stand no longer
+                 than the database takes to miss its standby and two seconds, new orders are
+                 taken and completed, the main says that its records are in one place only, and
+                 it starts again though its database still waits for a standby. Once the backup's
+                 database is back it holds what was written meanwhile, commits wait for it again
+                 and the alarm is gone
+  6   handed back failover off, the main's fleet stopped and its agent answering: the backup is
+                 started only on a person's word. Stopped in its turn it had the last records,
+                 so the main is refused, by hand and after both hosts booted. Turned on again,
+                 the main comes back as the standby, its database rewound onto the backup's,
+                 which drives all along and loses no order it said yes to
 
 From the setup on both fleets are read every 0.2 s, and no scene passes with both driving at
 once. What could not be read is no evidence: it is counted apart, and a scene mostly unread is
@@ -101,6 +112,8 @@ BUILT = BIN_DIR / "built.json"
 SIDES = ("A", "B")
 HOST = {"A": f"{PREFIX}host-a", "B": f"{PREFIX}host-b"}
 NODE = {"A": f"{PREFIX}db-a", "B": f"{PREFIX}db-b"}
+# What a host and its database share.
+SHARED = {"A": f"{PREFIX}shared-a", "B": f"{PREFIX}shared-b"}
 SITE, LINK = f"{PREFIX}site", f"{PREFIX}link"
 # The databases reach each other by these names, which only the link between them knows.
 ON_LINK = {"A": "ledger-a", "B": "ledger-b"}
@@ -123,6 +136,8 @@ PORTS = {
     "A": {"control": 28612, "discovery": 28611, "grpc": 28161, "http": 28181},
     "B": {"control": 28712, "discovery": 28711, "grpc": 28261, "http": 28281},
 }
+# Where Solution finds each fleet's gRPC: see `Relay`.
+RELAYED = {"A": 28162, "B": 28262}
 PEER_PORT, BEAT_PORT = 21062, 21063
 PGDATA = "/var/lib/postgresql/data"
 
@@ -131,15 +146,24 @@ ON = {"ha": "builtin", "ha_db": "replicated", "lease_ttl_secs": TTL_SECS}
 OFF = ON | {"ha": "off"}
 
 RUNNING, UNKNOWN = "fleet_pair.other_running", "fleet_pair.other_unknown"
+TAKES_OVER, HELD_LAST = "fleet_pair.takes_over", "fleet_pair.other_held_last"
 # The product's own bounds, waited out here: how long a report that a fleet runs is believed,
 # and how long a fleet waits after a boot for the host that ran last.
 HEARD_SECS, WAITS_SECS = 60, 600
 
-# What the product is to say of itself in two of the scenes, each as the code of an alarm of the
-# fleet. None = not settled yet, and what rests on it is NOT REACHED.
-SAYS_ONE_COPY: str | None = None  # the main, while its records are in its own database only
-SAYS_PROMOTED: str | None = None  # the backup a person started, of its database now the primary
+# What the fleet says of itself, by the codes of its alarms. The first stands while the main's
+# records are in its own database only. The second is told once, by a fleet that goes on with the
+# ledger of a run on another host.
+SAYS_ONE_COPY = "fleet_standby_lost"
+SAYS_PROMOTED = "fleet_host_switched"
+# What it prints: its database is the primary now, it drives, commits wait for no standby.
+PRINTS_PROMOTED = "promoted this host's ledger database to primary"
+PRINTS_ACTIVE = "fleet: ACTIVE"
+PRINTS_RELEASED = "emptied synchronous_standby_names"
 
+# How much longer than the database takes to miss its standby a commit may stand: how often the
+# fleet looks.
+RELEASED_WITHIN = 2.0
 # How long the drill waits for one commit, one order taken and one order ended before it calls
 # them stopped for good. Its own bounds, not the product's.
 COMMIT_LIMIT, TAKEN_LIMIT, ENDED_LIMIT = 60, 60, 120
@@ -388,11 +412,111 @@ def judge_on_backup(answered: set[str], unanswered: int, held: set[str] | None,
     return PASS, f"{detail} · the last answer {last_answer:.1f} s before the cut"
 
 
-def judge_commit(took: float | None, limit: float = COMMIT_LIMIT) -> tuple[str, str]:
-    """That a commit goes on; `took` = seconds from its start to its end, None = never seen."""
-    if took is None or took > limit:
-        return FAIL, f"a commit had not ended after {limit:.0f} s"
-    return PASS, f"a commit begun as the backup went down took {took:.1f} s"
+def longest_commit(ended: list[tuple[float, float]], under_way: float | None, since: float,
+                   now: float) -> float | None:
+    """The longest one of the commits that ended after `since`, each `(begun, ended)`, or of the one
+    `under_way` since then; None when there was none."""
+    took = [end - begun for begun, end in ended if end > since]
+    if under_way is not None:
+        took.append(now - under_way)
+    return max(took, default=None)
+
+
+def allowed_stall(sender_timeout_ms: int | None) -> float | None:
+    """How long commits may stand once the standby is gone, seconds; None when the database never
+    misses a silent one (0), or did not say."""
+    return sender_timeout_ms / 1000 + RELEASED_WITHIN if sender_timeout_ms else None
+
+
+def judge_stall(longest: float | None, allowed: float | None) -> tuple[str, str]:
+    """That commits went on in time after the backup's database went down."""
+    if allowed is None:
+        return UNREACHED, "wal_sender_timeout is off or was not read: nothing says how long is right"
+    if longest is None:
+        return UNREACHED, "no commit was seen after the backup went down"
+    detail = (f"the longest commit stood {longest:.1f} s; wal_sender_timeout "
+              f"{allowed - RELEASED_WITHIN:g} s + {RELEASED_WITHIN:g} s allow {allowed:g} s")
+    return (PASS if longest <= allowed else FAIL), detail
+
+
+def judge_again(before: str | None, after: str | None, stand: str) -> tuple[str, str]:
+    """That a fleet whose run `before` was killed drives again, as a run of its own."""
+    if before is None:
+        return UNREACHED, "the run before it was not known"
+    if stand != "active" or after is None:
+        return FAIL, f"it is {stand}"
+    if after == before:
+        return UNREACHED, "it is the same run: it was not killed"
+    return PASS, f"run {after} after {before}"
+
+
+def judge_boot_past_list(again: tuple[str, str], released: bool) -> tuple[str, str]:
+    """That a fleet started while its database still waited for a standby that is gone; `released` =
+    it printed that it ended that wait. One that found nothing to end did not come to it."""
+    if again[0] == PASS and not released:
+        return UNREACHED, "it started, and did not find the database waiting"
+    return again
+
+
+def judge_promoted(printed: str) -> tuple[str, str]:
+    """That a fleet made its database the primary and drove after that, by what it `printed` since
+    it was started."""
+    promoted, active = printed.find(PRINTS_PROMOTED), printed.find(PRINTS_ACTIVE)
+    if promoted < 0 or active < 0:
+        missing = [text for text, at in ((PRINTS_PROMOTED, promoted), (PRINTS_ACTIVE, active)) if at < 0]
+        return FAIL, f"not printed: {' · '.join(missing)}"
+    return (PASS if promoted < active else FAIL), "promoted, then active" if promoted < active \
+        else "it drove before its database was the primary"
+
+
+def judge_moved(rows: list[dict] | None, since_ms: int, here: str, there: str) -> tuple[str, str]:
+    """That the fleet on `here` told once that it goes on from `there`, by the `rows` of its
+    history since `since_ms` on its host's clock; None = not read."""
+    if rows is None:
+        return UNREACHED, "its history was not read"
+    told = [r.get("params") or {} for r in rows
+            if r.get("code") == SAYS_PROMOTED and r.get("wall_ms", 0) >= since_ms]
+    good = any(p.get("from") == there and p.get("to") == here for p in told)
+    return (PASS if good else FAIL), f"{SAYS_PROMOTED}: {json.dumps(told)}"
+
+
+def judge_kept_driving(samples: list[Sample], side: str, before: str | None,
+                       after: str | None) -> tuple[str, str]:
+    """That one run of the fleet of `side` drove in all of `samples`."""
+    stood = [s.stand[side] for s in samples if s.stand[side] not in ("active", "unread")]
+    unread = sum(s.stand[side] == "unread" for s in samples)
+    detail = f"{len(samples)} samples, {unread} unread"
+    if stood:
+        return FAIL, f"it was {' and '.join(sorted(set(stood)))} in {len(stood)} of {detail}"
+    if before and after and before != after:
+        return FAIL, f"run {before} gave way to {after}"
+    if not samples or unread * 2 > len(samples) or not before or not after:
+        return UNREACHED, f"too little was read: {detail}"
+    return PASS, detail
+
+
+def judge_nothing_lost(answered: set[str], held: dict[str, set[str] | None]) -> tuple[str, str]:
+    """That every order said yes to is in the ledger of each side of `held`."""
+    if not answered:
+        return UNREACHED, "no order was answered"
+    missing = {side: len(answered - (got or set())) for side, got in held.items()}
+    lost = ", ".join(f"{n} not on {side}" for side, n in missing.items() if n)
+    return (FAIL, f"of {len(answered)} answered: {lost}") if lost else (
+        PASS, f"{len(answered)} answered, all on {' and '.join(held)}")
+
+
+def judge_waits_again(before: str | None, now: str | None) -> tuple[str, str]:
+    """That commits wait for the standby as they did before it was gone, by the database's list."""
+    if not before:
+        return UNREACHED, f"commits waited for no standby to begin with: {before!r}"
+    return (PASS if now == before else FAIL), f"synchronous_standby_names {now!r}, before {before!r}"
+
+
+def judge_lowered(code: str, was_up: bool, alarms: set[str] | None) -> tuple[str, str]:
+    """That alarm `code`, which was up, is not among `alarms` any more; None = not read."""
+    if not was_up or alarms is None:
+        return UNREACHED, "it was not up before" if not was_up else "its alarms were not read"
+    return (FAIL if code in alarms else PASS), f"{code} among {sorted(alarms)}: {code in alarms}"
 
 
 def judge_ended(orders: dict[str, str | None]) -> tuple[str, str]:
@@ -414,10 +538,8 @@ def judge_caught_up(written: set[str], held: set[str] | None, streams: bool) -> 
     return (FAIL if missing or not streams else PASS), detail
 
 
-def judge_says(code: str | None, alarms: set[str] | None) -> tuple[str, str]:
-    """That a fleet raised alarm `code`, by the codes of its `alarms`, None = not read."""
-    if code is None:
-        return UNREACHED, f"what the product is to say is not settled yet; raised: {alarms}"
+def judge_says(code: str, alarms: set[str] | None) -> tuple[str, str]:
+    """That alarm `code` stands on a fleet, by the codes of its `alarms`, None = not read."""
     if alarms is None:
         return UNREACHED, "its alarms were not read"
     return (PASS if code in alarms else FAIL), f"{code} among {sorted(alarms)}"
@@ -705,6 +827,148 @@ done
 """
 
 
+KILL_FLEET = """\
+for p in /proc/[0-9]*; do
+  read c < "$p/comm" && [ "$c" = fleet-serve ] && kill -9 "${p#/proc/}"
+done 2>/dev/null
+true
+"""
+
+# A database and what its host may ask of it. It outlives the server it runs, which a rewind needs
+# stopped. $FROM is the other host's database.
+DB_SCRIPT = f"""\
+serve() {{
+  docker-entrypoint.sh postgres -c wal_log_hints=on -c wal_sender_timeout=5s -c wal_keep_size=512MB &
+}}
+rm -f /shared/ask /shared/code
+serve
+while :; do
+  if [ -f /shared/ask ]; then
+    case $(cat /shared/ask) in
+      stop) su-exec postgres pg_ctl -D {PGDATA} stop -m fast -w > /shared/said 2>&1 ;;
+      rewind) su-exec postgres pg_rewind --target-pgdata={PGDATA} --source-server="$FROM" \\
+                --write-recovery-conf > /shared/said 2>&1 ;;
+      copy) rm -rf {PGDATA}/* && su-exec postgres pg_basebackup -d "$FROM" -D {PGDATA} -R -X stream \\
+              --checkpoint=fast > /shared/said 2>&1 ;;
+      start) serve
+             n=0; until pg_isready -q -h 127.0.0.1 -U probe || [ $n -ge 60 ]; do n=$((n+1)); sleep 1; done
+             pg_isready -h 127.0.0.1 -U probe > /shared/said 2>&1 ;;
+      *) echo "not a thing to ask" > /shared/said; false ;;
+    esac
+    echo $? > /shared/code.new
+    rm -f /shared/ask
+    mv /shared/code.new /shared/code
+  fi
+  sleep 0.2
+done
+"""
+
+# The host's side of it: what the fleet's rejoin runs in the place of the database's own tools.
+ASK_DB = """\
+rm -f /shared/code
+echo "$1" > /shared/ask.new
+mv /shared/ask.new /shared/ask
+while [ ! -f /shared/code ]; do sleep 0.2; done
+cat /shared/said
+exit "$(cat /shared/code)"
+"""
+
+
+class Relay:
+    """Solution's way to one fleet's gRPC, there only while that fleet drives.
+
+    Docker takes a connection to a published port whether or not anything in the container
+    listens. A fleet that does not drive listens on none, and Solution tells the one of a pair
+    that does by which address takes the connection."""
+
+    def __init__(self, at: int, to: int, drives) -> None:
+        self.at, self.to, self.drives = at, to, drives
+        self.ended = threading.Event()
+
+    def start(self) -> None:
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        listener = None
+        while not self.ended.is_set():
+            if not self.drives():
+                if listener:
+                    listener.close()
+                    listener = None
+                self.ended.wait(0.1)
+                continue
+            if listener is None:
+                listener = socket.create_server(("127.0.0.1", self.at))
+                listener.settimeout(0.2)
+            try:
+                near, _ = listener.accept()
+            except OSError:
+                continue
+            try:
+                far = socket.create_connection(("127.0.0.1", self.to), 3)
+            except OSError:
+                near.close()
+                continue
+            far.settimeout(None)
+            near.settimeout(None)
+            for a, b in ((near, far), (far, near)):
+                threading.Thread(target=self._pump, args=(a, b), daemon=True).start()
+        if listener:
+            listener.close()
+
+    @staticmethod
+    def _pump(a: socket.socket, b: socket.socket) -> None:
+        try:
+            while data := a.recv(65536):
+                b.sendall(data)
+        except OSError:
+            pass
+        for end in (a, b):
+            try:
+                end.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+class Commits:
+    """Commits on one database, one after another in one session, each timed from this side.
+
+    Nothing waits for one that hangs: `longest` counts the one under way by how long it has been."""
+
+    def __init__(self, node: str) -> None:
+        self.ended: list[tuple[float, float]] = []
+        self.under_way: float | None = None
+        self.stopped = threading.Event()
+        self.session = subprocess.Popen(
+            ["docker", "exec", "-i", node, "psql", "-U", "probe", "-d", LEDGER, "-v",
+             "ON_ERROR_STOP=1", "-q"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True)
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        try:
+            while not self.stopped.is_set():
+                self.under_way = begun = time.monotonic()
+                # The echo is a process of its own: what psql prints itself may stay in its buffer.
+                self.session.stdin.write("INSERT INTO drill(tag) VALUES (gen_random_uuid()::text);\n"
+                                         "\\! echo done\n")
+                self.session.stdin.flush()
+                if not self.session.stdout.readline():
+                    break
+                self.ended.append((begun, time.monotonic()))
+                self.under_way = None
+                self.stopped.wait(0.05)
+        except (OSError, ValueError):
+            pass
+
+    def longest(self, since: float) -> float | None:
+        return longest_commit(list(self.ended), self.under_way, since, time.monotonic())
+
+    def stop(self) -> None:
+        self.stopped.set()
+        self.session.kill()
+
+
 class Watch:
     """Reads both fleets every `SAMPLE_EVERY` seconds, for as long as the drill runs."""
 
@@ -772,6 +1036,10 @@ class Watch:
     def running(self) -> dict[str, dict | None]:
         return {side: (self.status[side] or {}).get("pair_settings") for side in SIDES}
 
+    def run_of(self, side: str) -> str | None:
+        """The run of the fleet of `side`, which another start of it does not share."""
+        return (self.status[side] or {}).get("epoch")
+
     def since(self, at: float) -> list[Sample]:
         return [s for s in self.samples if s.at >= at]
 
@@ -793,6 +1061,11 @@ class Scene:
     def expect(self, step: str, holds: object, detail: str) -> bool:
         return self.judge(step, (PASS if holds else FAIL, detail))
 
+    def skip(self, why: str, *steps: str) -> None:
+        """Steps that cannot be seen as an earlier one did not come out."""
+        for step in steps:
+            self.judge(step, (UNREACHED, why))
+
 
 class Drill:
     """The two hosts, Solution and what is done to them."""
@@ -812,6 +1085,8 @@ class Drill:
         self.package = self.version = self.solution = self.pair_id = ""
         self.signing_key = REPO / "storages" / "local-stack" / "ota-signing.key"
         self.watch = Watch(lambda: token(self.key, self.user or str(uuid.uuid4()), "fleet_access"))
+        self.relays = [Relay(RELAYED[side], PORTS[side]["grpc"],
+                             lambda side=side: self.watch.now()[side] == "active") for side in SIDES]
         self.guard: subprocess.Popen | None = None
         self.verdicts: dict[str, str] = {}
         self.scenes: list[Scene] = []
@@ -984,19 +1259,9 @@ class Drill:
         said = self.db.try_sql(side, "SELECT external_id FROM ledger.orders")
         return None if said is None else set(said.split())
 
-    def commit(self, side: str, limit: float = COMMIT_LIMIT) -> float | None:
-        """Seconds one commit takes on the database of `side`; None when it is not done by
-        `limit`, past which nothing is waited for."""
-        began = time.monotonic()
-        writer = subprocess.Popen(
-            ["docker", "exec", NODE[side], "psql", "-U", "probe", "-d", LEDGER, "-v",
-             "ON_ERROR_STOP=1", "-qc", f"INSERT INTO drill(tag) VALUES ('{uuid.uuid4().hex}')"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            return time.monotonic() - began if writer.wait(limit) == 0 else None
-        except subprocess.TimeoutExpired:
-            writer.kill()
-            return None
+    def list_of(self, side: str) -> str | None:
+        """The standbys the commits of `side` wait for, as its database has them."""
+        return self.db.try_sql(side, "SHOW synchronous_standby_names")
 
     def alarms(self, side: str) -> set[str] | None:
         try:
@@ -1005,19 +1270,64 @@ class Drill:
         except (OSError, ValueError, KeyError):
             return None
 
-    def says(self, side: str, code: str | None) -> tuple[str, str]:
-        if code is not None:
-            self.wait(lambda: code in (self.alarms(side) or ()), 30, 1)
+    def says(self, side: str, code: str) -> tuple[str, str]:
+        self.wait(lambda: code in (self.alarms(side) or ()), 30, 1)
         return judge_says(code, self.alarms(side))
 
+    def history(self, side: str) -> list[dict] | None:
+        """The latest of the fleet's own history, where an alarm told once is found by its code."""
+        bearer = token(self.key, self.user, "fleet_access")
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{PORTS[side]['http']}/timeline/list?limit=500",
+            headers={"Authorization": f"Bearer {bearer}"})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as answer:
+                return json.loads(answer.read())["rows"]
+        except (OSError, ValueError, KeyError):
+            return None
+
+    def host_clock(self, side: str) -> int:
+        """The time on the host of `side`, ms: the containers' clock is not this machine's."""
+        return int(docker("exec", HOST[side], "date", "+%s%3N"))
+
+    def moved(self, side: str, since_ms: int, there: str) -> tuple[str, str]:
+        def judged() -> tuple[str, str]:
+            return judge_moved(self.history(side), since_ms, HOST[side], HOST[there])
+        self.wait(lambda: judged()[0] == PASS, 30, 1)
+        return judged()
+
+    def drives(self, side: str, within: float = 90) -> bool:
+        return bool(self.wait(lambda: self.watch.now()[side] == "active", within))
+
+    def killed(self, side: str) -> str | None:
+        """Kills the fleet's process on `side`, which its agent starts again; the run it was."""
+        run = self.watch.run_of(side)
+        docker("exec", HOST[side], "sh", "-c", KILL_FLEET)
+        self.note(f"the fleet's process on {side} killed; its agent answers")
+        return run
+
+    def drives_again(self, side: str, before: str | None) -> tuple[str, str]:
+        self.wait(lambda: self.watch.now()[side] == "active"
+                  and self.watch.run_of(side) not in (None, before), 90)
+        return judge_again(before, self.watch.run_of(side), self.watch.now()[side])
+
+    # Hosts
     # Hosts
 
+    @staticmethod
+    def source(at: str, side: str) -> str:
+        """How the database of `side` follows the one of `at`."""
+        return (f"host={ON_LINK[at]} user=probe password=probe "
+                f"application_name=fleet_{side.lower()}")
+
     def run_db(self, side: str) -> None:
-        docker("run", "-d", "--name", owned(NODE[side]), "--label", f"{LABEL}=1",
+        other = "B" if side == "A" else "A"
+        docker("run", "-d", "--init", "--name", owned(NODE[side]), "--label", f"{LABEL}=1",
                "--network", SITE, "-e", "POSTGRES_USER=probe", "-e", "POSTGRES_PASSWORD=probe",
-               "-e", f"POSTGRES_DB={LEDGER}", "-v", f"{NODE[side]}:{PGDATA}", DB_IMAGE,
-               "postgres", "-c", "wal_log_hints=on", "-c", "wal_sender_timeout=5s",
-               "-c", "wal_keep_size=512MB")
+               "-e", f"POSTGRES_DB={LEDGER}",
+               "-e", f"FROM={self.source(other, side)} dbname={LEDGER}",
+               "-v", f"{NODE[side]}:{PGDATA}", "-v", f"{SHARED[side]}:/shared",
+               DB_IMAGE, "sh", "-c", DB_SCRIPT)
         docker("network", "connect", "--alias", ON_LINK[side], LINK, NODE[side])
 
     def run_host(self, side: str, public_key: str) -> None:
@@ -1036,7 +1346,8 @@ class Drill:
                "--add-host", "host.docker.internal:host-gateway",
                *[a for p in publish for a in ("-p", p)],
                *[a for k, v in env.items() for a in ("-e", f"{k}={v}")],
-               "-v", f"{HOST[side]}:/host", "-v", f"{BIN_DIR}:/drill-bin:ro",
+               "-v", f"{HOST[side]}:/host", "-v", f"{SHARED[side]}:/shared",
+               "-v", f"{BIN_DIR}:/drill-bin:ro",
                HOST_IMAGE, "sh", "-c", HOST_SCRIPT)
 
     def power_off(self, *sides: str) -> None:
@@ -1063,14 +1374,15 @@ class Drill:
         self.linked = up
         self.note(f"the link between the databases is {'up' if up else 'cut'}")
 
-    def streams(self) -> bool:
-        return "fleet_b" in (self.db.try_sql(
-            "A", "SELECT string_agg(application_name, ',') FROM pg_stat_replication "
-                 "WHERE state = 'streaming'") or "")
+    def streams(self, side: str = "B") -> bool:
+        """Whether the database of `side` follows the other one."""
+        return f"fleet_{side.lower()}" in (self.db.try_sql(
+            "A" if side == "B" else "B", "SELECT string_agg(application_name, ',') FROM "
+            "pg_stat_replication WHERE state = 'streaming'") or "")
 
     def copy_a_to_b(self) -> None:
         """Makes B's database a streaming copy of A's, whatever it held."""
-        source = f"host={ON_LINK['A']} user=probe password=probe application_name=fleet_b"
+        source = self.source("A", "B")
         remove("container", NODE["B"])
         remove("volume", NODE["B"])
         docker("volume", "create", "--label", f"{LABEL}=1", NODE["B"])
@@ -1100,6 +1412,7 @@ class Drill:
         except (RuntimeError, OSError) as e:
             problems.append(f"the data tier does not answer: {e}")
         wanted = [(p, socket.SOCK_STREAM) for p in (SOLUTION_HTTP, SOLUTION_AGENTS, SOLUTION_FLEETS)]
+        wanted += [(port, socket.SOCK_STREAM) for port in RELAYED.values()]
         for ports in PORTS.values():
             wanted += [(port, socket.SOCK_DGRAM if name == "discovery" else socket.SOCK_STREAM)
                        for name, port in ports.items()]
@@ -1175,6 +1488,9 @@ class Drill:
             # A path within the release, which is what the agent starts the fleet in.
             "WORLD_IR_PATH": WORLD.name,
             "FLEET_STUB_ROBOTS": "1",
+            "FLEET_DB_DATA_DIR": PGDATA,
+            **{f"FLEET_DB_{name}": json.dumps(["sh", "-c", ASK_DB, "ask-db", verb]) for name, verb in (
+                ("STOP", "stop"), ("START", "start"), ("REWIND", "rewind"), ("BASEBACKUP", "copy"))},
             "REWIND_DIR": "/host/rewind",
             "RUST_LOG": "info",
         }
@@ -1214,7 +1530,7 @@ class Drill:
         self.install[side] = self.must("POST", "/sw-instances", {
             "artifact_id": artifact, "host_name": HOST[side], "agent_instance_id": agent_row,
             "source": "Manual", "state": "Running",
-            "service_url": f"http://127.0.0.1:{PORTS[side]['grpc']}",
+            "service_url": f"http://127.0.0.1:{RELAYED[side]}",
             "console_url": f"ws://127.0.0.1:{PORTS[side]['http']}/ws"})["id"]
         self.note(f"fleet installed on {side} ({self.install[side]})")
 
@@ -1234,7 +1550,8 @@ class Drill:
         for network in (SITE, LINK):
             docker("network", "create", "--label", f"{LABEL}=1", owned(network))
         for side in SIDES:
-            docker("volume", "create", "--label", f"{LABEL}=1", owned(NODE[side]))
+            for volume in (NODE[side], SHARED[side]):
+                docker("volume", "create", "--label", f"{LABEL}=1", owned(volume))
             self.run_db(side)
         if not self.wait(lambda: all(self.db.tcp_ready(side) for side in SIDES), 90, 0.5):
             raise RuntimeError("the databases did not come up")
@@ -1247,6 +1564,8 @@ class Drill:
         for side in SIDES:
             self.run_host(side, public_key)
         self.watch.start()
+        for relay in self.relays:
+            relay.start()
         for port in (SOLUTION_AGENTS, SOLUTION_FLEETS):
             reach = ["docker", "exec", HOST["A"], "timeout", "3", "bash", "-c",
                      f"</dev/tcp/host.docker.internal/{port}"]
@@ -1324,8 +1643,9 @@ class Drill:
             raise RuntimeError("the two hosts do not answer")
         self.stop_fleet("B")
         self.stop_fleet("A")
-        if self.db.sql("A", "SELECT pg_is_in_recovery()") != "f":
-            raise RuntimeError("A's database is no primary: this run cannot go on")
+        if self.db.sql("A", "SELECT pg_is_in_recovery()") == "t":
+            self.note("A's database followed B's: made the primary by the drill")
+            self.db.sql("A", "SELECT pg_promote()")
         self.db.sql("A", "ALTER SYSTEM RESET synchronous_standby_names")
         self.db.sql("A", "SELECT pg_reload_conf()")
         self.db.sql("A", "TRUNCATE ledger.orders, ledger.fleet_state CASCADE")
@@ -1335,10 +1655,19 @@ class Drill:
             self.copy_a_to_b()
         self.sql("UPDATE fleet_pairs SET holder_epoch = NULL, holder_host = NULL, generation = 0, "
                  "standby_db = 'unknown', lease_db = 'pending', lease_timeline = NULL")
+        # A generation counted again would find the events of the one that had its number.
+        self.sql("DELETE FROM fleet_pair_events")
+        if self.sql("SELECT count(*) FROM information_schema.columns WHERE table_name = "
+                    "'fleet_pairs' AND column_name = 'alone_install_id'") == "1":
+            self.sql("UPDATE fleet_pairs SET alone_install_id = NULL")
         main = self.sql(f"SELECT main_install_id FROM fleet_pairs WHERE id = '{self.pair_id}'")
         if main != self.install["A"]:
             self.set_installs("A", None)
             self.set_installs("A", "B")
+        # Where a database is rejoined from and to; a pair made again has forgotten it.
+        self.must("PUT", f"/fleet-pairs/{self.pair_id}/databases", {
+            name: {"url": f"postgresql://probe:probe@{NODE[side]}:5432/{LEDGER}"}
+            for name, side in (("main", "A"), ("backup", "B"))})
 
     def turned_on(self) -> None:
         """Failover on, A driving and B standing by on a synchronous database."""
@@ -1464,12 +1793,13 @@ class Drill:
         s.expect("no fleet says that its ledger is shared", not shared, f"said on: {shared}")
         self.note("the order was sent to the API: this shows nothing of the screen (--hold does)")
 
-    def orders_until(self, cut: threading.Event, sent: list[tuple[float, str, str]]) -> None:
-        """Sends orders to A one after another until `cut`; `sent` = when each was over, its name
-        and how it went."""
+    def orders_until(self, cut: threading.Event, sent: list[tuple[float, str, str]],
+                     side: str = "A") -> None:
+        """Sends orders to `side` one after another until `cut`; `sent` = when each was over, its
+        name and how it went."""
         while not cut.is_set():
             name = f"pair-{uuid.uuid4().hex[:12]}"
-            went = self.submit("A", name, PLACES[len(sent) % 2], 5)
+            went = self.submit(side, name, PLACES[len(sent) % 2], 5)
             sent.append((time.monotonic(), name, went))
             cut.wait(0.1)
 
@@ -1498,17 +1828,13 @@ class Drill:
         time.sleep(max(0.0, HEARD_SECS + 5 - (time.monotonic() - cut)))
         s.judge("nothing takes over by itself", judge_never_ran(self.watch.since(cut), "B"))
         s.judge("the start asks whether the other one was seen stopped", judge_refusal(
-            *self.control("B", "Start"), UNKNOWN, confirmable="true",
+            *self.control("B", "Start"), UNKNOWN, confirmable="true", takes_over="true",
             other_install=self.install["A"]))
-        self.went(s, "on a person's word it starts", self.control("B", "Start", "A"))
-        drives = self.wait(lambda: self.watch.now()["B"] == "active", 60)
-        s.expect("it drives", drives, f"{self.watch.now()['B']} · phase "
-                 f"{(self.watch.status['B'] or {}).get('phase')} · {self.last_word('B')}")
-        # A fleet whose database takes no write says that it is active all the same.
-        name = self.place("B", PLACES[0]) if drives else None
-        s.expect("it takes an order into its ledger", name and name in (self.orders_on("B") or ()),
-                 f"order {name}")
-        s.judge("it says that its database is the primary now", self.says("B", SAYS_PROMOTED))
+        started = self.host_clock("B")
+        moved, again = "it says that the fleet moved", "it drives again after its process died"
+        if self.taken_over(s, (moved, again)):
+            s.judge(moved, self.moved("B", started, "A"))
+            s.judge(again, self.drives_again("B", self.killed("B")))
         rows = json.loads(self.sql(
             "SELECT coalesce(json_agg(json_build_object('user_id', user_id, 'detail', detail)), "
             f"'[]') FROM (SELECT * FROM {words} ORDER BY id OFFSET {before}) said"))
@@ -1521,6 +1847,24 @@ class Drill:
                 judge_never_ran(self.watch.since(back), "A"))
         s.expect("and waits for nothing any more", self.wait(lambda: self.wait_over("A"), 30, 2),
                  str(self.managed("A")))
+
+    def taken_over(self, s: Scene, later: tuple[str, ...]) -> bool:
+        """Starts B in A's place on a person's word and judges that it goes on from there; `later` =
+        the scene's steps that nothing can be seen of when it does not."""
+        mark = len(self.host_log("B"))
+        self.went(s, "on a person's word it starts", self.control("B", "Start", "A"))
+        drives = self.drives("B")
+        s.expect("it drives", drives, f"{self.watch.now()['B']} · phase "
+                 f"{(self.watch.status['B'] or {}).get('phase')} · {self.last_word('B')}")
+        takes = "it takes an order into its ledger"
+        if not drives:
+            s.skip("the backup did not drive", "its database is the primary", takes, *later)
+            return False
+        s.judge("its database is the primary", judge_promoted(self.host_log("B")[mark:]))
+        # A fleet whose database takes no write says that it is active all the same.
+        name = self.place("B", PLACES[0])
+        s.expect(takes, name and name in (self.orders_on("B") or ()), f"order {name}")
+        return True
 
     def one_back(self, s: Scene) -> None:
         self.ready(self.turned_off)
@@ -1657,35 +2001,145 @@ class Drill:
 
     def backup_gone(self, s: Scene) -> None:
         self.ready(self.turned_off, self.served)
+        listed = self.list_of("A")
         if not self.streams():
             raise NotReached("B's database does not follow A's before it goes down")
-        self.power_off("B")
-        cut, took = time.monotonic(), []
-        writer = threading.Thread(target=lambda: took.append(self.commit("A")), daemon=True)
-        writer.start()
-        orders: dict[str, str | None] = {}
-        for i in range(3):
-            name = self.place("A", PLACES[(i + 1) % 2])
-            if name is None:
-                orders[f"order {i + 1}"] = None
-                break
-            if i == 0:
-                self.note(f"the first order was taken {time.monotonic() - cut:.1f} s after the "
-                          "backup went down")
-            orders[name] = self.ended("A", name)
-        writer.join(COMMIT_LIMIT + 10)
-        s.judge("commits go on", judge_commit(took[0] if took else None))
+        timeout = self.db.sql("A", "SELECT setting FROM pg_settings WHERE name = 'wal_sender_timeout'")
+        allowed = allowed_stall(int(timeout))
+        limit = max(COMMIT_LIMIT, allowed or 0)
+        commits = Commits(NODE["A"])
+        try:
+            if not self.wait(lambda: commits.ended, 10):
+                raise NotReached("no commit ended on A's database while B's was up")
+            going = time.monotonic()
+            self.power_off("B")
+            cut = time.monotonic()
+            orders: dict[str, str | None] = {}
+            for i in range(3):
+                name = self.place("A", PLACES[(i + 1) % 2], max(TAKEN_LIMIT, limit))
+                if name is None:
+                    orders[f"order {i + 1}"] = None
+                    break
+                if i == 0:
+                    self.note(f"the first order was taken {time.monotonic() - cut:.1f} s after the "
+                              "backup went down")
+                orders[name] = self.ended("A", name)
+            # Past the time a stall may last, and not on a commit that still stands.
+            self.wait(lambda: time.monotonic() - cut > (allowed or 0) + 3
+                      and (commits.under_way is None or time.monotonic() - commits.under_way < 1),
+                      max(0.5, cut + limit - time.monotonic()))
+            s.judge("commits go on in time", judge_stall(commits.longest(going), allowed))
+        finally:
+            commits.stop()
         s.judge("new orders are taken and completed", judge_ended(orders))
         s.judge("the main says that its records are in one place", self.says("A", SAYS_ONE_COPY))
-        s.expect("the main still drives", self.watch.now()["A"] == "active",
-                 str(self.watch.now()))
         written = {name for name in orders if orders[name] is not None}
+        if name := self.started_past_the_list(s):
+            written.add(name)
+        was_up = self.says("A", SAYS_ONE_COPY)[0] == PASS
         self.power_on("B")
         back = time.monotonic()
         self.wait(lambda: self.streams() and written <= (self.orders_on("B") or set()), 90, 1)
         s.judge("the backup catches up", judge_caught_up(written, self.orders_on("B"), self.streams()))
         self.note(f"looked at the backup's ledger {time.monotonic() - back:.0f} s after its return")
+        self.wait(lambda: self.list_of("A") == listed, 30, 1)
+        s.judge("commits wait for the backup again", judge_waits_again(listed, self.list_of("A")))
+        self.wait(lambda: judge_lowered(SAYS_ONE_COPY, True, self.alarms("A"))[0] == PASS, 30, 1)
+        s.judge("the alarm is gone", judge_lowered(SAYS_ONE_COPY, was_up, self.alarms("A")))
         s.judge("the backup's fleet stays down", judge_never_ran(self.watch.since(cut), "B"))
+
+    def started_past_the_list(self, s: Scene) -> str | None:
+        """Has A's fleet start on a database that waits for the standby that is gone, as after a
+        main that died before it ended that wait; an order it took then. The running fleet has
+        ended it already, so the drill puts it back between the two runs."""
+        mark, before = len(self.host_log("A")), self.killed("A")
+        docker("exec", NODE["A"], "psql", "-U", "probe", "-d", LEDGER, "-q",
+               "-c", "ALTER SYSTEM SET synchronous_standby_names = '*'", "-c", "SELECT pg_reload_conf()")
+        again = self.drives_again("A", before)
+        s.judge("the main starts though its database waits for a standby", judge_boot_past_list(
+            again, PRINTS_RELEASED in self.host_log("A")[mark:]))
+        step = "started again, it takes an order"
+        if again[0] != PASS:
+            s.skip("the main did not start again", step)
+            return None
+        name = self.place("A", PLACES[0])
+        s.expect(step, name, f"order {name}")
+        return name
+
+    def handed_back(self, s: Scene) -> None:
+        later = ("the main is refused, as the backup had the last records",
+                 "the main does not start after both hosts booted", "the main is installed",
+                 "the main stands by", "the main's database follows the backup's",
+                 "the backup drives all along", "no order the backup said yes to is lost")
+        self.ready(self.turned_off, self.served, lambda: self.stop_fleet("A"))
+        answered = self.control("B", "Start")
+        if not s.judge("the start asks first though the main's agent says it is stopped",
+                       judge_refusal(*answered, TAKES_OVER, takes_over="true",
+                                     other_install=self.install["A"])):
+            self.note("what follows does not depend on it: the backup is started all the same")
+        if not self.taken_over(s, later):
+            return
+        gone, sent = threading.Event(), []
+        sender = threading.Thread(target=self.orders_until, args=(gone, sent, "B"), daemon=True)
+        sender.start()
+        time.sleep(3)
+        gone.set()
+        sender.join(15)
+
+        self.stop_fleet("B")
+        status, body = self.control("A", "Start")
+        if not s.judge(later[0], judge_refusal(status, body, HELD_LAST)) and status == 200:
+            s.skip("the main was started on older records", *later[1:])
+            return
+        mark = {side: len(self.host_log(side)) for side in SIDES}
+        self.power_off("A", "B")
+        time.sleep(5)
+        back = time.monotonic()
+        self.power_on("A")
+        self.left_to_solution("A", mark["A"])
+        time.sleep(15)
+        self.power_on("B")
+        self.left_to_solution("B", mark["B"])
+        time.sleep(20 if self.short else 45)
+        refused = s.judge(later[1], judge_never_ran(self.watch.since(back), "A"))
+        if not refused and self.watch.now()["A"] != "absent":
+            s.skip("the main was started on older records", *later[2:])
+            return
+        self.note(f"the main still waits to be started: {self.awaits('A')}")
+        if not self.drives("B", 30):
+            self.note("the backup did not start by itself after the boot")
+            self.control("B", "Start", "A")
+        if not self.drives("B"):
+            s.skip("the backup does not drive after the boot", *later[2:])
+            return
+
+        run, began = self.watch.run_of("B"), time.monotonic()
+        gone = threading.Event()
+        sender = threading.Thread(target=self.orders_until, args=(gone, sent, "B"), daemon=True)
+        sender.start()
+        try:
+            self.save(ON)
+            self.went(s, later[2], self.put("A"))
+            stands = self.wait(lambda: self.watch.now()["A"] == "standby", 60)
+            s.expect(later[3], stands, f"{self.watch.now()['A']} · {self.last_word('A')}")
+            follows = self.wait(lambda: self.db.try_sql("A", "SELECT pg_is_in_recovery()") == "t"
+                                and self.streams("A"), 180, 1)
+            s.expect(later[4], follows, "in recovery: "
+                     f"{self.db.try_sql('A', 'SELECT pg_is_in_recovery()')}, streaming: "
+                     f"{self.streams('A')} · " + self.sql(
+                         "SELECT coalesce(string_agg(kind || ' ' || how, ', '), 'no event') "
+                         "FROM fleet_pair_events"))
+            time.sleep(5)
+        finally:
+            gone.set()
+            sender.join(15)
+        s.judge(later[5], judge_kept_driving(self.watch.since(began), "B", run, self.watch.run_of("B")))
+        yes = {name for _, name, went in sent if went == "taken"}
+
+        def held() -> dict[str, set[str] | None]:
+            return {side: self.orders_on(side) for side in ("B", "A")}
+        self.wait(lambda: judge_nothing_lost(yes, held())[0] == PASS, 30, 1)
+        s.judge(later[6], judge_nothing_lost(yes, held()))
 
     # A person at the screens
 
@@ -1750,6 +2204,8 @@ class Drill:
     def tear_down(self) -> bool:
         """Takes down all the run made; whether nothing is left."""
         self.watch.stop()
+        for relay in self.relays:
+            relay.ended.set()
         for name in list(self.h.procs):
             self.h.stop(name)
         try:
@@ -1782,17 +2238,19 @@ class Play:
 
 SCENES = {
     "1": Play("the settings turned on and off", Drill.settings, 2.5),
-    "2": Play("failover off, the one that is left", Drill.left, 5),
+    "2": Play("failover off, the one that is left", Drill.left, 6.5),
     "3a": Play("failover off, the running host returns", Drill.one_back, 2.5),
     "3b": Play("failover off, only the other host returns", Drill.other_back, 13.5),
     "3c": Play("failover off, both return", Drill.both_back, 4),
     "3d": Play("failover on, both return, one ran last", Drill.both_back_on, 5),
     "3e": Play("failover on, both return, both ran", Drill.both_ran, 3),
     "4": Play("the pair undone and made again", Drill.made_again, 4),
-    "5": Play("failover off, the backup's host gone", Drill.backup_gone, 4),
+    "5": Play("failover off, the backup's host gone", Drill.backup_gone, 5.5),
+    "6": Play("failover off, taken over and handed back", Drill.handed_back, 6.5),
 }
-# Between them they go through all a scene is made of; the ten minutes take no third.
-REHEARSED = ["1", "5"]
+# The one that goes through most of what a scene is made of; the ten minutes take no other beside
+# it, and each other one by itself but the ten-minute wait.
+REHEARSED = ["5"]
 SETUP_MINUTES = 3
 
 
@@ -1807,7 +2265,7 @@ def chosen(text: str | None, rehearse: bool) -> list[str]:
 def plan(names: list[str], rehearse: bool) -> str:
     """What a run would do, in words; looks at nothing and touches nothing."""
     ports = [SOLUTION_HTTP, SOLUTION_AGENTS, SOLUTION_FLEETS,
-             *(p for ports in PORTS.values() for p in ports.values())]
+             *RELAYED.values(), *(p for ports in PORTS.values() for p in ports.values())]
     return "\n".join([
         "build (--build), before any run and by itself:",
         f"  {' '.join(WINDOWS_BUILD)}",
@@ -1816,7 +2274,7 @@ def plan(names: list[str], rehearse: bool) -> str:
         "",
         f"set up, about {SETUP_MINUTES} min (every time here is counted, none was measured):",
         f"  containers {', '.join([*HOST.values(), *NODE.values()])}",
-        f"  volumes of the same names; networks {SITE}, {LINK}",
+        f"  volumes of the same names and {', '.join(SHARED.values())}; networks {SITE}, {LINK}",
         f"  database {SOLUTION_DB} in {SOLUTION_PG}, for a Solution of the drill's own",
         f"  ports on 127.0.0.1: {', '.join(map(str, ports))}",
         "  releases registered, both agents discovered and approved, a first install on each,",
