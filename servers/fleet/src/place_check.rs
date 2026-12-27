@@ -82,6 +82,13 @@ pub struct Placing {
     pub motion: PlaceMotion,
     /// How fast it goes by its places (m/s), where it says step after step that it stands.
     pub steps_mps: Option<f64>,
+    /// It names another map than the fleet runs on: another floor, or this one under another
+    /// name. Which of the two, only people know.
+    pub elsewhere: bool,
+    /// [`stands`](Self::stands) is its word alone: nothing is known of it on this map.
+    pub at_its_word: bool,
+    /// The map it named with the place last believed; `None` for one that names none.
+    pub map: Option<String>,
 }
 
 /// A place that does not add up.
@@ -121,6 +128,8 @@ pub enum PlaceMotion {
 pub struct Said<'a> {
     /// Its place (m); `None` while it is not localized.
     pub at: Option<(f64, f64)>,
+    /// The map that place is on; `None` where it does not say.
+    pub map: Option<&'a str>,
     /// How fast it says it goes (m/s); `None` where it leaves that out.
     pub speed: Option<f64>,
     /// It says that it drives, whatever its speed.
@@ -146,6 +155,7 @@ impl<'a> Said<'a> {
     pub fn of(state: &'a RobotStateUpdated, top_mps: Option<f64>) -> Self {
         Self {
             at: state.localized.then_some((state.x, state.y)),
+            map: state.map_id.as_deref(),
             speed: (!state.velocity_unsaid).then(|| state.velocity.abs()),
             drives: state.run_state == RobotRunState::Navigating,
             made_ms: state.handover.wall_clock_ms,
@@ -211,6 +221,8 @@ pub type Stretch = ((f64, f64), (f64, f64));
 pub struct Known {
     /// Where it stood (m).
     pub place: Option<(f64, f64)>,
+    /// The map it named with that place; `None` for one that names none.
+    pub map: Option<String>,
     /// The way it was let drive, which it may have come to the end of since.
     pub way: Vec<Stretch>,
     /// Part of that way cannot be told on the floor, as before the world is in: the robot
@@ -253,7 +265,13 @@ struct Step {
 pub struct PlaceCheck {
     /// Whether the robot's first place is checked as well.
     checks_first: bool,
+    /// The map the fleet runs on; `None` with no world yet.
+    map: Option<String>,
+    /// The map the robot last named.
+    names: Option<String>,
     believed: Option<Fix>,
+    /// The map it named with the place believed.
+    believed_on: Option<String>,
     /// Where the fleet knows the robot to have been, while it starts and is not believed
     /// yet.
     known: Known,
@@ -273,8 +291,8 @@ pub struct PlaceCheck {
     /// It said it does not know its place since it was last believed.
     lost: bool,
     trying: Option<Trying>,
-    /// Where it said it was (m), not believed, before it booted: it may stand there still, and
-    /// that is kept from the others until it says where it is now.
+    /// Where it said it was (m), not believed, before it booted or on another map: it may stand
+    /// there still, and that is kept from the others until it says where it is on this one.
     said_before: Option<(f64, f64)>,
     /// When its word last did not add up, oldest first.
     jumps: VecDeque<Instant>,
@@ -293,6 +311,52 @@ impl PlaceCheck {
         self.checks_first = true;
     }
 
+    /// The fleet runs on `map` from now on, and says whether that changes what it makes of the
+    /// robot's place. One given on another map is none this one's are measured by.
+    pub fn set_map(&mut self, map: Option<String>) -> bool {
+        if self.map == map {
+            return false;
+        }
+        let was_elsewhere = self.is_elsewhere();
+        self.map = map;
+        let others = self.is_another(self.believed_on.as_deref());
+        let known = self.is_another(self.known.map.as_deref());
+        if known {
+            self.known.map = None;
+            self.said_before = self.said_before.or(self.known.place.take());
+        }
+        if others || self.is_elsewhere() {
+            let said = self.trying.take().map(|trying| trying.last.at);
+            let believed = self.believed.filter(|_| others).map(|fix| fix.at);
+            self.said_before = said.or(self.said_before).or(believed);
+            self.lost = true;
+            self.step = None;
+            self.unsaid = 0;
+        }
+        if others {
+            self.believed = None;
+            self.believed_on = None;
+        }
+        others || known || was_elsewhere || self.is_elsewhere()
+    }
+
+    /// Whether the robot names another map than the fleet runs on.
+    #[must_use]
+    pub fn is_elsewhere(&self) -> bool {
+        self.is_another(self.names.as_deref())
+    }
+
+    fn is_another(&self, map: Option<&str>) -> bool {
+        let both = map.zip(self.map.as_deref());
+        both.is_some_and(|(names, map)| names != map)
+    }
+
+    /// Where the fleet takes the robot to stand (m), its word aside.
+    #[must_use]
+    pub fn stands(&self) -> Option<(f64, f64)> {
+        self.believed.map(|fix| fix.at).or(self.known.place)
+    }
+
     /// The robot was on `known` when the fleet last knew, and is heard for `new_place_after`
     /// before it is believed elsewhere. Said again once more is known, as when the ledger is
     /// reached late: a robot that still waits is measured anew, and one believed by then has
@@ -301,7 +365,13 @@ impl PlaceCheck {
     pub fn was_on(&mut self, mut known: Known, new_place_after: Duration) -> bool {
         self.new_place_after = new_place_after;
         self.doubt = known.doubt.take().or_else(|| self.doubt.take());
-        if self.believed.is_some() || known.is_empty() {
+        if self.believed.is_some() {
+            return false;
+        }
+        if self.is_another(known.map.as_deref()) {
+            self.said_before = self.said_before.or(known.place.take());
+        }
+        if known.is_empty() {
             return false;
         }
         self.known = known;
@@ -345,15 +415,23 @@ impl PlaceCheck {
             self.starts_anew();
         }
         self.first_heard.get_or_insert(now);
-        let Some(at) = said.at else {
+        // One that says neither where it is nor on which map is on the one it named last.
+        if (said.map.is_some() || said.at.is_some()) && self.names.as_deref() != said.map {
+            self.names = said.map.map(str::to_owned);
+        }
+        let elsewhere = self.is_elsewhere();
+        let Some(at) = said.at.filter(|_| !elsewhere) else {
             self.lost = true;
             self.step = None;
             self.unsaid = 0;
+            if said.at.is_some() {
+                self.trying = None;
+                self.said_before = said.at;
+            }
             if let Some(trying) = &mut self.trying {
                 trying.since = now;
             }
-            let unsure = self.trying.map(|trying| trying.last.at);
-            return self.placing(unsure.or(self.said_before), unplaced(said), now);
+            return self.unplaced_now(unplaced(said), now);
         };
         self.said_before = None;
         let fix = Fix {
@@ -376,6 +454,9 @@ impl PlaceCheck {
         }
         if believed {
             self.believed = Some(fix);
+            if self.believed_on.as_deref() != said.map {
+                self.believed_on = said.map.map(str::to_owned);
+            }
             self.known = Known::default();
             self.trying = None;
             self.lost = false;
@@ -394,6 +475,7 @@ impl PlaceCheck {
         if let Some(last) = self.believed {
             self.known = Known {
                 place: Some(last.at),
+                map: self.believed_on.clone(),
                 way: self.way.clone(),
                 ..Known::default()
             };
@@ -404,6 +486,13 @@ impl PlaceCheck {
         self.said_before = said.or(self.said_before);
     }
 
+    /// What the fleet makes of where the robot is while that is not believed, or not said, as
+    /// it does or does not move.
+    pub fn unplaced_now(&mut self, motion: PlaceMotion, now: Instant) -> Placing {
+        let unsure = self.trying.map(|trying| trying.last.at);
+        self.placing(unsure.or(self.said_before), motion, now)
+    }
+
     fn placing(
         &mut self,
         unsure: Option<(f64, f64)>,
@@ -412,13 +501,13 @@ impl PlaceCheck {
     ) -> Placing {
         let at_its_word = unsure.filter(|_| self.known.is_empty());
         let says_it_stands = motion == PlaceMotion::MovesUnsaid && self.unsaid >= DISAGREES_AFTER;
+        let stands = self.stands();
         Placing {
             unsure,
-            stands: self
-                .believed
-                .map(|fix| fix.at)
-                .or(self.known.place)
-                .or(at_its_word),
+            stands: stands.or(at_its_word),
+            elsewhere: self.is_elsewhere(),
+            at_its_word: stands.is_none() && at_its_word.is_some(),
+            map: self.believed_on.clone(),
             settling: false,
             doubt: self.standing_doubt(now),
             motion,

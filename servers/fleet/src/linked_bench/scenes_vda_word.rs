@@ -10,7 +10,7 @@ use probe_host_interface::{HostOrder, HostOrderState, HostOrderStep, HostStepKin
 use super::scenes::crossing;
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
-use super::{Bench, Log, TICK};
+use super::{Bench, Log, SOLUTION, TICK};
 
 /// How long a scene's work may take; far past what any of them needs.
 const PATIENCE: Duration = Duration::from_mins(4);
@@ -110,14 +110,91 @@ async fn a_robot_that_reports_seldom_goes_on_after_a_lost_report() {
     }
 }
 
-/// A robot with two maps switched on stands on the one that is not the fleet's: it is given
-/// no work, the fleet says why, and its place there holds nothing here.
-#[tokio::test(start_paused = true)]
-async fn a_robot_on_another_map_gets_no_work_and_holds_no_place() {
+/// Whom the alarm of a robot that waits names as in its way.
+fn in_the_way(bench: &Bench) -> Option<String> {
+    let run = bench.run.as_ref().expect("a fleet runs");
+    let mut alarms = run.fleet.active_alarms();
+    alarms.find_map(|a| a.params.get("stuck").cloned())
+}
+
+/// Whether the fleet believes `robot` where it says it is.
+fn is_believed(bench: &Bench, robot: &VdaRobot) -> bool {
+    let run = bench.run.as_ref().expect("a fleet runs");
+    let mut heard = run.fleet.robot_snapshots().into_iter();
+    heard.any(|heard| heard.robot_id == robot.id() && heard.localized)
+}
+
+/// People take all robots off the roster but `left`.
+fn only_on_the_roster(bench: &mut Bench, left: &VdaRobot) {
+    let roster = vec![left.declaration()];
+    bench.fleet().apply_robot_roster(SOLUTION, roster, None);
+}
+
+/// `robot` is ordered to `place`.
+fn moving(order: &str, place: &str, robot: &str) -> HostOrder {
+    HostOrder::moving(order, place).pinned_to(Some(robot.to_owned()))
+}
+
+/// The way of one robot over the place of another, which names its map otherwise than the
+/// fleet: that one and the one that is sent.
+async fn over_one_on_another_map() -> (Bench, VdaRobot, VdaRobot) {
     let log = Log::new();
-    // Above the way of the other, and beside it on the floor there.
+    let names_another = VdaRobot::new(&VdaSpec::new("VDA-01", (10.0, 0.0)), &log);
+    names_another.says_it_is_on(Some("upper"));
+    let other = VdaRobot::new(&VdaSpec::new("VDA-02", (-20.0, 0.0)), &log);
+    let robots = vec![
+        Arc::new(names_another.clone()) as Arc<dyn BenchRobot>,
+        Arc::new(other.clone()),
+    ];
+    let mut bench = Bench::new(crossing(), robots, log);
+    bench.start_fleet().await;
+    bench.submit(moving("T-1", "K", "VDA-01"));
+    bench.submit(moving("T-2", "K", "VDA-02"));
+    bench.pass(Duration::from_mins(2)).await;
+    assert!(names_another.orders_got().is_empty(), "sent work");
+    let told = alarms(&bench);
+    assert!(
+        told.iter().any(|code| code == "VDA5050_MAP_NOT_ENABLED"),
+        "{told:?}"
+    );
+    assert!(other.standing().0 < 9.0, "it is kept off it");
+    let why = in_the_way(&bench);
+    assert_eq!(why.as_deref(), Some("VDA-01 (not_localized)"));
+    (bench, names_another, other)
+}
+
+/// A robot stands on the floor and names its map otherwise than the fleet, as one that is new
+/// there does. It is given no work, and no other is sent into it, before a restart of the fleet
+/// or after. With its map named as the fleet's it is where it says at once, and works.
+#[tokio::test(start_paused = true)]
+async fn a_robot_that_names_another_map_is_not_driven_into() {
+    let (mut bench, names_another, other) = over_one_on_another_map().await;
+    bench.cut_fleet();
+    bench.start_fleet().await;
+    bench.pass(Duration::from_mins(2)).await;
+    assert!(other.standing().0 < 9.0, "it is kept off it");
+
+    names_another.says_it_is_on(None);
+    bench
+        .until(Duration::from_secs(6), "it is believed there", |b| {
+            is_believed(b, &names_another)
+        })
+        .await;
+    bench
+        .until(PATIENCE, "both work", |b| {
+            b.is_completed("T-1") || b.is_completed("T-2")
+        })
+        .await;
+}
+
+/// It does stand on another floor, and goes on saying so. Once people take it off the roster
+/// its place there is nobody's here.
+#[tokio::test(start_paused = true)]
+async fn a_robot_on_another_floor_holds_no_place_once_it_is_off_the_roster() {
+    let log = Log::new();
     let away = VdaRobot::new(&VdaSpec::new("VDA-01", (20.0, -10.0)), &log);
     away.says_it_is_on(Some("upper"));
+    // Above the way of the other.
     away.says_it_is_at(Some((10.0, 0.0)));
     let here = VdaRobot::new(&VdaSpec::new("VDA-02", (-20.0, 0.0)), &log);
     let robots = vec![
@@ -126,23 +203,54 @@ async fn a_robot_on_another_map_gets_no_work_and_holds_no_place() {
     ];
     let mut bench = Bench::new(crossing(), robots, log);
     bench.start_fleet().await;
-    let pinned = |order: &str, to: &str, serial: &str| {
-        HostOrder::moving(order, to).pinned_to(Some(serial.to_owned()))
-    };
-    bench.submit(pinned("T-1", "K", "VDA-01"));
-    // Its way leads over where the first would stand, were it on this map.
-    bench.submit(pinned("T-2", "K", "VDA-02"));
+    bench.submit(moving("T-2", "K", "VDA-02"));
+    bench.pass(Duration::from_mins(2)).await;
+    assert!(here.standing().0 < 9.0, "it may stand there");
+    only_on_the_roster(&mut bench, &here);
     bench
         .until(PATIENCE, "the other goes through", |b| {
             b.is_completed("T-2")
         })
         .await;
     assert!(away.orders_got().is_empty(), "sent work on another map");
-    let told = alarms(&bench);
-    assert!(
-        told.iter().any(|code| code == "VDA5050_MAP_NOT_ENABLED"),
-        "{told:?}"
-    );
+}
+
+/// It names another map from partway along its last drive on. Its way is kept for it while it
+/// is on the roster, and nothing of it is once people say that it is not on this floor.
+#[tokio::test(start_paused = true)]
+async fn the_way_of_a_robot_that_left_the_map_is_free_once_it_is_off_the_roster() {
+    let log = Log::new();
+    let leaves = VdaRobot::new(&VdaSpec::new("VDA-01", (-20.0, 0.0)), &log);
+    let other = VdaRobot::new(&VdaSpec::new("VDA-02", (20.0, -10.0)), &log);
+    let robots = vec![
+        Arc::new(leaves.clone()) as Arc<dyn BenchRobot>,
+        Arc::new(other.clone()),
+    ];
+    let mut bench = Bench::new(crossing(), robots, log);
+    bench.start_fleet().await;
+    bench.submit(moving("T-1", "M", "VDA-01"));
+    bench
+        .until(PATIENCE, "it drives", |_| leaves.standing().0 > 0.0)
+        .await;
+    leaves.says_it_is_on(Some("upper"));
+    bench
+        .until(PATIENCE, "it is there", |b| b.is_completed("T-1"))
+        .await;
+    bench.submit(moving("T-2", "M", "VDA-02"));
+    bench.pass(Duration::from_mins(2)).await;
+    assert!(other.standing().0 > 11.0, "it is kept off it");
+    // Taken along to the other floor.
+    leaves.is_driven_by_hand(true);
+    leaves.is_driven_to((-20.0, -30.0));
+    bench.pass(Duration::from_mins(1)).await;
+    assert!(leaves.standing().1 < -20.0, "it is gone");
+    leaves.is_driven_by_hand(false);
+    bench.pass(Duration::from_secs(5)).await;
+    assert!(other.standing().0 > 11.0, "it is kept off it");
+    only_on_the_roster(&mut bench, &other);
+    bench
+        .until(PATIENCE, "the other gets there", |b| b.is_completed("T-2"))
+        .await;
 }
 
 /// A person has a robot that says little by itself. The fleet asks nothing of it, as the

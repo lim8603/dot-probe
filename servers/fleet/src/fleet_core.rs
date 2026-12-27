@@ -1553,9 +1553,10 @@ pub struct RobotInput {
     /// steadily. Its report is current and read as such; it is not `available`,
     /// and its comms alarm stands until this clears.
     pub settling: bool,
-    /// People took the robot off the roster, it is not heard any more, and the fleet holds
-    /// nothing for it (see [`FleetCore::holds_nothing_for`]): it stands nowhere, and nobody
-    /// is to look for it. Heard again, it is where it says.
+    /// People took the robot off the roster, it is not heard any more or says that it is on
+    /// another map, and the fleet holds nothing for it (see [`FleetCore::holds_nothing_for`]):
+    /// it stands nowhere here, and nobody is to look for it. Heard again on this map, it is
+    /// where it says.
     pub carried_off: bool,
     /// Whether the robot has reported since the fleet registered it. Until it
     /// has, it is neither silent nor settling, and everything else here that a
@@ -2542,6 +2543,8 @@ pub struct FleetCore {
     /// Those of them that are the robot's own word, not believed yet: nothing else is known
     /// of where it is.
     places_unsure: HashSet<Uuid>,
+    /// The map each robot named with the place it was believed at, of those that name one.
+    places_on: HashMap<Uuid, String>,
     /// Where each robot that is not believed, and is known elsewhere, says it is: it may be
     /// at either, and the next run is to keep the others from both.
     places_said: HashMap<Uuid, (f64, f64)>,

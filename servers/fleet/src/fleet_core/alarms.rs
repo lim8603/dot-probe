@@ -593,12 +593,21 @@ impl FleetCore {
     /// held on it was taken from it, and waits for a person.
     #[must_use]
     pub fn holds_nothing_for(&self, robot: Uuid) -> bool {
+        self.holds_but_its_way(robot) && !self.unheard_ways.contains_key(&robot)
+    }
+
+    /// The same but for the way it was let drive for a task that is over, which is kept until
+    /// it says where it stands: a robot on another map never will.
+    #[must_use]
+    pub fn holds_but_its_way(&self, robot: Uuid) -> bool {
         let mut bound = self.mission_robot.iter();
         let has_work = bound.any(|(m, of)| *of == robot && !self.held.contains_key(m));
         !has_work
             && !self.robots_sent_out().contains(&robot)
             && !self.routes.contains_key(&robot)
-            && !self.robots_waited_for().any(|awaited| awaited == robot)
+            && !self
+                .robots_with_work_waited_for()
+                .any(|awaited| awaited == robot)
     }
 
     /// Whether a silent robot still holds something only it may finish or

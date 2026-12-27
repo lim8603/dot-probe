@@ -457,6 +457,11 @@ impl RobotSnapshot {
     /// last believed to be.
     pub fn apply_checked(&mut self, state: &RobotStateUpdated, placing: Placing) {
         self.apply_state(state);
+        self.place_anew(placing);
+    }
+
+    /// Takes `placing` for what the fleet makes of where the robot is from now on.
+    pub fn place_anew(&mut self, placing: Placing) {
         if placing.unsure.is_some() {
             self.localized = false;
             self.last_place = placing.stands;

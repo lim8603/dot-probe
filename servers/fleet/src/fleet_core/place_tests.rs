@@ -649,6 +649,65 @@ fn where_a_robot_said_it_was_goes_once_that_is_settled() {
     assert!(!said(&core), "heard, and believed there");
 }
 
+/// A place goes to the next run with the map the robot named there. A run on another map keeps
+/// the others from it, measures no word of the robot by it, and hands it on as the robot's
+/// word alone; with no map named, or the same one, it is where the robot was.
+#[test]
+fn a_place_believed_on_another_map_is_known_there_alone() {
+    let robot = Uuid::new_v4();
+    let was = (10.0, 0.0);
+    for (named, known) in [(Some("upper"), false), (Some("floor"), true), (None, true)] {
+        let mut before = core_with_world();
+        let mut believed = input(robot, was.0, was.1, true);
+        believed.placing.map = named.map(str::to_owned);
+        before.keep_places(&[believed]);
+        let mut core = started_anew(&before);
+        assert_eq!(core.place_kept(robot), Some(was), "{named:?}");
+
+        // Told of it before the run knows its map, or after.
+        for map_first in [false, true] {
+            let mut check = PlaceCheck::default();
+            check.check_first();
+            if map_first {
+                check.set_map(Some("floor".to_owned()));
+            }
+            check.was_on(core.known_of(robot), NEW_PLACE_AFTER);
+            check.set_map(Some("floor".to_owned()));
+            let unsaid = check.take(&Said::default(), clock::now());
+            let case = format!("{named:?}, map first: {map_first}");
+            assert_eq!(unsaid.stands, Some(was), "{case}");
+            assert_eq!(unsaid.at_its_word, !known, "{case}");
+            let far = Said {
+                at: Some((90.0, 0.0)),
+                map: named.map(|_| "floor"),
+                ..Said::default()
+            };
+            let heard = check.take(&far, clock::now());
+            assert_eq!(heard.unsure, far.at, "{case}");
+            assert_eq!(
+                heard.stands,
+                if known { Some(was) } else { far.at },
+                "{case}"
+            );
+            assert_eq!(heard.doubt.is_some(), known, "{case}: moved from there");
+        }
+        if !known {
+            core.keep_places(&[RobotInput {
+                placing: Placing {
+                    unsure: Some(was),
+                    stands: Some(was),
+                    at_its_word: true,
+                    elsewhere: true,
+                    ..Placing::default()
+                },
+                ..lost(robot, Some(was))
+            }]);
+            assert_eq!(core.known_of(robot).place, None);
+            assert_eq!(whole_row_of(&core, robot)["unsure"], true);
+        }
+    }
+}
+
 /// A ledger reached late: a place an earlier run believed stands over the robot's word of
 /// this one, and a word of an earlier run stands over nothing this run has.
 #[test]

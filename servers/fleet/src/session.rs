@@ -98,8 +98,6 @@ pub struct RobotSession {
     /// Gaps in the reports since the last [`Self::take_link_drops`].
     link_drops: Vec<LinkDrop>,
     place_check: PlaceCheck,
-    /// The map the fleet runs on; `None` with no world yet.
-    map: Option<String>,
 }
 
 /// Counts that tell whether a robot has been heard steadily since a given doubt
@@ -166,14 +164,19 @@ impl RobotSession {
             link_drop_gap: Duration::from_secs(LinkNotes::default().link_drop_gap_secs),
             link_drops: Vec::new(),
             place_check: PlaceCheck::default(),
-            map: None,
         }
     }
 
-    /// The fleet runs on `map` from now on. A robot that says it stands on another gives no
-    /// place on this one: read as one, it would be kept from the others where nobody stands.
+    /// The fleet runs on `map` from now on. A robot that says it stands on another is not
+    /// believed there on this one, whenever it said so, and kept from the others there all the
+    /// same: this floor may go by another name with it. The snapshot says so before the robot's
+    /// next report, which may be a while off. See ADR-103.
     pub fn set_map(&mut self, map: Option<String>) {
-        self.map = map;
+        if self.place_check.set_map(map) && self.snapshot.reported {
+            let motion = self.snapshot.placing.motion;
+            let placing = self.place_check.unplaced_now(motion, clock::now());
+            self.snapshot.place_anew(placing);
+        }
     }
 
     /// See [`LinkMarks`].
@@ -239,14 +242,13 @@ impl RobotSession {
 
     /// The robot was on `known` when the fleet last knew (see [`PlaceCheck::was_on`]).
     pub fn was_on(&mut self, known: Known, new_place_after: Duration) {
-        let stood = known.place;
         if let Some(doubt) = &known.doubt {
             self.snapshot.doubt_place(doubt.clone());
         }
         let taken = self.place_check.was_on(known, new_place_after);
         // Held at its own word until now, it is held there from now on.
         if taken && self.snapshot.placing.unsure.is_some() {
-            self.snapshot.last_place = stood;
+            self.snapshot.last_place = self.place_check.stands();
         }
     }
 
@@ -338,23 +340,14 @@ impl RobotSession {
 
     /// Folds one report into the snapshot. `answer_was_last` says that it came after the
     /// answer to a dispatch, and so speaks for the robot in its place.
-    fn take_state(&mut self, mut state: RobotStateUpdated, answer_was_last: bool) {
-        let elsewhere = |(on, map)| on != map;
-        if state
-            .map_id
-            .as_ref()
-            .zip(self.map.as_ref())
-            .is_some_and(elsewhere)
-        {
-            state.localized = false;
-        }
+    fn take_state(&mut self, state: &RobotStateUpdated, answer_was_last: bool) {
         if answer_was_last {
             self.snapshot.answered = None;
         }
-        self.note_link_drop(&state);
-        let said = Said::of(&state, self.snapshot.announced_top_mps());
+        let said = Said::of(state, self.snapshot.announced_top_mps());
         let placing = self.place_check.take(&said, clock::now());
-        self.snapshot.apply_checked(&state, placing);
+        self.note_link_drop(said.at.filter(|_| !placing.elsewhere));
+        self.snapshot.apply_checked(state, placing);
         self.take_completions(&state.completed_tasks);
         self.snapshot.handover.heard_wall_ms = Some(clock::wall_ms());
         self.snapshot.handover.heard_utc_offset_s = Some(local_utc_offset_s());
@@ -393,7 +386,7 @@ impl RobotSession {
         let answer_was_last = std::mem::replace(&mut self.answer_is_last, true);
         loop {
             match self.state_rx.try_recv() {
-                Ok(state) => self.take_state(state, answer_was_last),
+                Ok(state) => self.take_state(&state, answer_was_last),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.link_closed = true;
@@ -486,15 +479,17 @@ impl RobotSession {
         self.link_drop_gap = gap;
     }
 
-    /// Records a link drop when `state` ends a gap of `link_drop_gap` or more
-    /// since the report before, and longer than the robot itself leaves between
+    /// Records a link drop when a report ends a gap of `link_drop_gap` or more
+    /// since the one before, and longer than the robot itself leaves between
     /// two, with where and how the robot was last heard;
-    /// called before `state` is folded in, while the snapshot still holds that.
+    /// called before the report is folded in, while the snapshot still holds that.
     /// A gap marks a spot on the map: one of a robot that never said where it
-    /// stands is not recorded, and one heard again not localized is taken to be
-    /// where it was.
-    fn note_link_drop(&mut self, state: &RobotStateUpdated) {
-        let (Some(heard), Some(from)) = (self.last_heard, self.snapshot.last_place) else {
+    /// stands, or was on another map, is not recorded, and one whose report gives no place
+    /// on this map, `at`, is taken to be where it was.
+    fn note_link_drop(&mut self, at: Option<(f64, f64)>) {
+        let from = self.snapshot.last_place;
+        let from = from.filter(|_| !self.snapshot.placing.elsewhere);
+        let (Some(heard), Some(from)) = (self.last_heard, from) else {
             return;
         };
         let gap = clock::since(heard);
@@ -507,11 +502,7 @@ impl RobotSession {
             started_wall_ms: clock::wall_ms().saturating_sub(gap_ms),
             duration: gap,
             from,
-            to: if state.localized {
-                (state.x, state.y)
-            } else {
-                from
-            },
+            to: at.unwrap_or(from),
             link_before: self.snapshot.link.clone(),
         });
     }
@@ -879,30 +870,115 @@ mod tests {
         }
     }
 
-    /// A place on another map is none on the fleet's, from the first report on: neither where
-    /// the robot is nor one still to be checked. What it says of its place on a map the fleet
-    /// has not named, or without naming one, is taken.
+    /// Sends `session` a report of its robot at 5 m on `map`, and has it take it in.
+    fn hears_it_on(
+        session: &mut RobotSession,
+        states: &Sender<RobotStateUpdated>,
+        map: Option<&str>,
+    ) {
+        let run_state = probe_fleet_interface::RobotRunState::Idle;
+        let mut state = RobotStateUpdated::new(session.robot_id(), 5.0, 0.0, 0.0, run_state);
+        state.map_id = map.map(str::to_owned);
+        states.send(state).unwrap();
+        session.reconcile();
+    }
+
+    /// Where the robot of `session` is believed to be, and where it says it is and is not.
+    type Placed = (Option<(f64, f64)>, Option<(f64, f64)>);
+
+    fn placed(session: &RobotSession) -> Placed {
+        let robot = session.snapshot();
+        let believed = robot.last_place.filter(|_| robot.localized);
+        (believed, robot.placing.unsure)
+    }
+
+    const THERE: Option<(f64, f64)> = Some((5.0, 0.0));
+
+    /// A place on another map is not believed on the fleet's, from the first report on. The
+    /// robot may stand there all the same, its map being named otherwise. What it says of its
+    /// place on a map the fleet has not named, or without naming one, is taken.
     #[test]
-    fn a_place_on_another_map_is_no_place() {
-        for (map, on, placed) in [
+    fn a_place_on_another_map_is_not_believed() {
+        for (map, on, believed) in [
             (Some("floor"), Some("floor"), true),
             (Some("floor"), Some("upper"), false),
             (Some("floor"), None, true),
             (None, Some("upper"), true),
         ] {
-            let (session, _events, states) = session();
-            let mut session = session.with_first_place_checked();
+            let (mut session, _events, states) = session();
             session.set_map(map.map(str::to_owned));
-            let run_state = probe_fleet_interface::RobotRunState::Idle;
-            let mut state = RobotStateUpdated::new(session.robot_id(), 5.0, 0.0, 0.0, run_state);
-            state.map_id = on.map(str::to_owned);
-            states.send(state).unwrap();
-            session.reconcile();
-            let robot = session.snapshot();
-            let known = robot.localized || robot.placing.unsure.is_some();
-            assert_eq!(known, placed, "{on:?} on {map:?}");
-            assert_eq!(robot.last_place.is_some(), placed, "{on:?} on {map:?}");
+            hears_it_on(&mut session, &states, on);
+            let at = if believed {
+                (THERE, None)
+            } else {
+                (None, THERE)
+            };
+            assert_eq!(placed(&session), at, "{on:?} on {map:?}");
+            assert_eq!(session.snapshot().last_place, THERE, "{on:?} on {map:?}");
         }
+    }
+
+    /// The fleet learns its map, or changes it, after it took the robot's place. A place on
+    /// another map is believed no more from then on, before the robot says anything again, and
+    /// one of a robot that names no map or the new one stands. Once the robot names the map it
+    /// is believed as soon as its place has held.
+    #[tokio::test(start_paused = true)]
+    async fn a_place_taken_before_the_fleet_changed_its_map_is_judged_by_the_new_one() {
+        for before in [None, Some("upper")] {
+            for on in [Some("upper"), Some("floor"), None] {
+                let (mut session, _events, states) = session();
+                session.set_map(before.map(str::to_owned));
+                hears_it_on(&mut session, &states, on);
+                session.set_map(Some("floor".to_owned()));
+                let case = format!("{on:?}, first {before:?}");
+                if before.is_some() && on == Some("floor") {
+                    assert_eq!(placed(&session), (None, THERE), "{case}");
+                } else if on != Some("upper") {
+                    assert_eq!(placed(&session), (THERE, None), "{case}");
+                    continue;
+                }
+                assert_eq!(placed(&session), (None, THERE), "{case}");
+                hears_it_on(&mut session, &states, on);
+                if on == Some("upper") {
+                    assert_eq!(placed(&session), (None, THERE), "{case}");
+                }
+                for _ in 0..4 {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    hears_it_on(&mut session, &states, Some("floor"));
+                }
+                assert_eq!(placed(&session), (THERE, None), "{case}");
+            }
+        }
+    }
+
+    /// A gap in what is heard of a robot on another map marks no spot on this one.
+    #[tokio::test(start_paused = true)]
+    async fn a_gap_on_another_map_is_no_dead_spot_here() {
+        for (on, drops) in [("upper", 0), ("floor", 1)] {
+            let (mut session, _events, states) = session();
+            session.set_map(Some("floor".to_owned()));
+            session.set_link_drop_gap(Duration::from_secs(3));
+            hears_it_on(&mut session, &states, Some(on));
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            hears_it_on(&mut session, &states, Some(on));
+            assert_eq!(session.take_link_drops().len(), drops, "{on}");
+        }
+    }
+
+    /// Known on the fleet's map, a robot that names another is known there on: it may be at
+    /// either place.
+    #[test]
+    fn a_robot_that_names_another_map_stays_known_where_it_was_on_this_one() {
+        let (mut session, _events, states) = session();
+        session.set_map(Some("floor".to_owned()));
+        hears_it_on(&mut session, &states, Some("floor"));
+        let run_state = probe_fleet_interface::RobotRunState::Idle;
+        let mut state = RobotStateUpdated::new(session.robot_id(), 90.0, 0.0, 0.0, run_state);
+        state.map_id = Some("upper".to_owned());
+        states.send(state).unwrap();
+        session.reconcile();
+        assert_eq!(placed(&session), (None, Some((90.0, 0.0))));
+        assert_eq!(session.snapshot().last_place, THERE);
     }
 
     /// A person releases a robot that says nothing meanwhile: that they were to see to it is
