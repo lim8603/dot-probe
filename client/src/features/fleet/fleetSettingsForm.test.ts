@@ -84,7 +84,16 @@ const CONFIG: HeldConfig = {
     default_link_drop_gap_secs: 3,
   },
   'sw-update': { timeout_mins: 20, min_timeout_mins: 5, max_timeout_mins: 240, default_timeout_mins: 20 },
-  'drive-stall': { timeout_s: 30, min_timeout_s: 10, max_timeout_s: 600, default_timeout_s: 30 },
+  'drive-stall': {
+    timeout_s: 30,
+    min_timeout_s: 10,
+    max_timeout_s: 600,
+    default_timeout_s: 30,
+    danger_after_s: 180,
+    min_danger_after_s: 60,
+    max_danger_after_s: 3600,
+    default_danger_after_s: 180,
+  },
   'layout-rollout': {
     take_limit_s: 120,
     min_take_limit_s: 30,

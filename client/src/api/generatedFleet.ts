@@ -1561,9 +1561,21 @@ export interface components {
         /**
          * @description `GET /config/drive-stall` response (also what a successful `PUT` echoes): how
          *     long a robot holding a move may make no progress before the fleet raises an
-         *     alarm, with the accepted range.
+         *     alarm, and how long it may stay blocked before that alarm rises to `Danger`,
+         *     with the accepted ranges.
          */
         DriveStallSettings: {
+            /**
+             * Format: int64
+             * @description Seconds a robot may stay blocked, not half a metre from where it
+             *     stopped, before its alarm rises to `Danger`. Longer than `timeout_s`.
+             */
+            danger_after_s: number;
+            /**
+             * Format: int64
+             * @description The `danger_after_s` a fleet runs with when none was saved, in seconds.
+             */
+            default_danger_after_s: number;
             /**
              * Format: int64
              * @description The value a fleet runs with when none was saved, in seconds.
@@ -1571,9 +1583,19 @@ export interface components {
             default_timeout_s: number;
             /**
              * Format: int64
+             * @description Longest accepted `danger_after_s`, in seconds.
+             */
+            max_danger_after_s: number;
+            /**
+             * Format: int64
              * @description Longest accepted value, in seconds.
              */
             max_timeout_s: number;
+            /**
+             * Format: int64
+             * @description Shortest accepted `danger_after_s`, in seconds.
+             */
+            min_danger_after_s: number;
             /**
              * Format: int64
              * @description Shortest accepted value, in seconds.
@@ -1587,6 +1609,12 @@ export interface components {
         };
         /** @description `PUT /config/drive-stall` request body. */
         DriveStallSettingsUpdate: {
+            /**
+             * Format: int64
+             * @description New danger limit in seconds, within the range the `GET` reports and
+             *     longer than `timeout_s`. Left out, the one in force stays.
+             */
+            danger_after_s?: number | null;
             /**
              * Format: int64
              * @description New limit in seconds, within the range the `GET` reports.
@@ -4035,7 +4063,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The drive-stall limit and its range, in seconds. */
+            /** @description The drive-stall limits and their ranges, in seconds. */
             200: {
                 headers: {
                     [name: string]: unknown;

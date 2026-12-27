@@ -125,6 +125,14 @@ pub struct StoredSwUpdate {
 pub struct StoredDriveStall {
     /// Seconds a robot holding a move may make no progress before its alarm.
     pub timeout_s: u64,
+    /// Seconds a robot may stay blocked before that alarm rises to `Danger`;
+    /// the default for a value saved without it.
+    #[serde(default = "default_danger_after_s")]
+    pub danger_after_s: u64,
+}
+
+fn default_danger_after_s() -> u64 {
+    crate::drive_stall_config::DEFAULT_DANGER_AFTER_S
 }
 
 /// How the robots fetch a reserved layout, as stored.
@@ -309,7 +317,10 @@ pub async fn restore_drive_stall(ledger: &Ledger, drive_stall: &DriveStallConfig
     let _writes = write_lock().await;
     match load::<StoredDriveStall>(ledger, DRIVE_STALL).await {
         Ok(Some(saved)) => {
-            if let Err(e) = drive_stall.apply_s(saved.timeout_s) {
+            // A limit saved without a danger limit may be as long as the
+            // default one or longer, which the danger limit must pass.
+            let danger_after_s = saved.danger_after_s.max(saved.timeout_s.saturating_add(1));
+            if let Err(e) = drive_stall.apply_s(saved.timeout_s, danger_after_s) {
                 tracing::warn!("fleet settings: saved drive-stall limit refused ({e})");
             }
         }

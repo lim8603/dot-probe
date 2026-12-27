@@ -377,7 +377,9 @@ impl FleetCore {
     /// key off automatic, told to stand for a move of its own, off the network or where it
     /// can set off for no node. One
     /// standing under an alarm that refuses work counts unless traffic holds it:
-    /// such an alarm may only keep it from new work. A robot the fleet brings
+    /// such an alarm may only keep it from new work. So does one standing with
+    /// something in its protective field, which clears when that goes and no sooner,
+    /// whatever grade it gives the stop. A robot the fleet brings
     /// back onto the network does not count.
     ///
     /// One long lost that says it drives and not how fast counts as standing: some
@@ -401,10 +403,11 @@ impl FleetCore {
                 || self.is_stray(robot)
                 || off_network
                 || !waits
-                    && input
-                        .reported_alarms
-                        .iter()
-                        .any(ReportedAlarm::refuses_work))
+                    && (input.field_violation
+                        || input
+                            .reported_alarms
+                            .iter()
+                            .any(ReportedAlarm::refuses_work)))
     }
 
     /// Whether `robot` has stood where it cannot drive on by itself for
