@@ -16,18 +16,22 @@ before they may, and a robot that stands says why (See ADR-018, ADR-088).
   4 off the net driven to where no way starts and given back: it keeps its
                 order and stands under an alarm; driven back, it goes on
   5 restart     as 2, the fleet killed while the robot is on manual
-  6 stopped     the fleet's emergency stop with both robots at work, which the
-                restart that reads it back also puts the fleet's death into.
+  6 stopped     the fleet's emergency stop with CONDUIT-01 laden on its way and
+                CONDUIT-02 sent to its pick, which the restart that reads it back
+                also puts the fleet's death into. The order whose payload is not
+                aboard yet ends, and says it was the stop; the laden one is held.
                 Released, nobody moves. Before the resume CONDUIT-01's key is
                 turned to manual and CONDUIT-02 has something in its protective
-                field: resumed, both stand and the fleet says why, each goes on
-                once its own cause is gone
-  7 one stopped CONDUIT-01 is stopped by itself under the fleet's stop. The
-                fleet's is released and resumed: CONDUIT-02 goes on alone, and
-                CONDUIT-01 once its own is
+                field: resumed, both stand and the fleet says why. Each cause
+                gone, CONDUIT-01 ends its order and CONDUIT-02 a new one
+  7 one stopped CONDUIT-01, idle, is stopped by itself under the fleet's stop,
+                which holds CONDUIT-02 laden. The fleet's is released and
+                resumed: CONDUIT-02 goes on alone and ends its order, and
+                CONDUIT-01 takes one once its own is
   8 destination a withdrawal of a laden order is refused, the payload aboard,
-                and the order goes on; sent to cell 2's drop it ends there. The
-                same with the order held after an emergency stop of its robot
+                and the order goes on; sent to cell 1's drop instead it ends
+                there. The same with the order held after an emergency stop of
+                its robot
   9 settings    an alarm's grade, the battery's temperatures, a check the robot
                 cannot make and the time for a first pose are saved on the
                 robots' model: the robots run by the first two and grade the
@@ -62,6 +66,12 @@ before they may, and a robot that stands says why (See ADR-018, ADR-088).
 A scene that did not come to what it is for reads NOT REACHED, never PASS. Every
 run also fails on a robot that stood a minute on its task with no alarm, on a
 collision and on a task taken twice.
+
+A cell's pick and drop lie face to face, so a robot is in a dock nearly all the
+way from one to the other, and one that is stopped in a dock needs a person at
+it (See ADR-085). A robot that is to be laden on its way is therefore sent from
+its own cell's pick to the other cell's drop. Only one robot works in the two
+cells at a time.
 
 Not here: VDA 5050 robots, which this stack does not run. A mixed run has them
 (vda_mix.py, whose behaviours `driven_manual` and `driven_intervened` have a
@@ -105,9 +115,12 @@ from robot_sim_orders import ENDED, grpc
 # Where CONDUIT-01 is put by hand: its wait node, and a place no way leads from.
 ELSEWHERE = NODES["W2"]
 OFF_NET = (24.0, 27.0)
-# The place CONDUIT-01's order is sent to instead of its own drop.
-OTHER_DROP = CELLS[C2]["drop"]
-OTHER_DROP_NODE = "N3"
+# The place CONDUIT-01's order for cell 2's drop is sent to instead.
+OTHER_DROP = CELLS[C1]["drop"]
+OTHER_DROP_NODE = "N1"
+# Where each robot picks, and how long the dock it backs out of from there is, m.
+PICK_NODE = {C1: NODES["N2"], C2: NODES["N6"]}
+DOCK_M = 4.0
 # How far from where it set off a robot counts as on its way, m.
 UNDER_WAY_M = 1.5
 MOVING_MPS = 0.2
@@ -360,6 +373,13 @@ def judge_side(before: dict, laden: dict, down: dict) -> list[str]:
     return failed
 
 
+def judge_ended_by_stop(status: dict) -> list[str]:
+    """What failed of the end of an order whose payload was not aboard when the stop came."""
+    said = (status.get("state"), status.get("endReason"))
+    return [] if said == ("ORDER_FAILED", "END_REASON_EMERGENCY_STOP") else [
+        f"the order whose payload was not aboard is {said[0]} by {said[1]}, not ended by the stop"]
+
+
 def picks_done(log: str, missions: set[str]) -> int:
     """How many picks of `missions` robot-sim's `log` shows done."""
     picks = {m.group(1) for m in PICK_DONE.finditer(log) if m.group(2) in missions}
@@ -440,8 +460,14 @@ class Hands(Drill):
     def order(self, serial: str, cell: str | None = None) -> str:
         return carry_named(self.w, CELLS[cell or serial], self.payload, serial)
 
+    def across(self, serial: str) -> str:
+        """Orders a payload from `serial`'s own cell to the other one's drop."""
+        other = C2 if serial == C1 else C1
+        return carry_named(self.w, {**CELLS[serial], "drop": CELLS[other]["drop"]}, self.payload, serial)
+
     def under_way(self, serial: str, laden: bool) -> bool:
-        """Waits until `serial` drives on a task, `laden` or not, away from where it was."""
+        """Waits until `serial` drives on a task, `laden` or not, away from where it was, and
+        laden out of the dock it picked in."""
         since: list[tuple[float, float]] = []
 
         def drives() -> bool:
@@ -452,6 +478,8 @@ class Hands(Drill):
                 return False
             if not since:
                 since.append(self.at(serial))
+            if laden and self.moved(serial, PICK_NODE[serial]) < DOCK_M + UNDER_WAY_M:
+                return False
             return (abs(r.get("velocity") or 0.0) > MOVING_MPS
                     and self.moved(serial, since[0]) > UNDER_WAY_M)
 
@@ -515,7 +543,7 @@ class Hands(Drill):
 def taken_over(d: Hands, laden: bool, places, restart: bool = False) -> tuple[list[str], list[str]]:
     """CONDUIT-01 on its order is turned to manual, driven to each of `places` in turn and
     turned back."""
-    order = d.order(C1)
+    order = d.across(C1) if laden else d.order(C1)
     if not d.under_way(C1, laden):
         close([order])
         return [], [f"{C1} was never on its way {'laden' if laden else 'empty'}"]
@@ -536,7 +564,7 @@ def taken_over(d: Hands, laden: bool, places, restart: bool = False) -> tuple[li
 
 
 def off_net(d: Hands) -> tuple[list[str], list[str]]:
-    order = d.order(C1)
+    order = d.across(C1)
     if not d.under_way(C1, True):
         close([order])
         return [], [f"{C1} was never on its way laden"]
@@ -559,13 +587,6 @@ def held(serial: str, d: Hands) -> list[dict]:
     """The orders held for a person with `serial`'s payload."""
     robot = d.w.robot_id(serial)
     return [m for m in http("GET", f"{FLEET_HTTP}/missions/held", token()) if str(m["robot_id"]) == robot]
-
-
-def both_at_work(d: Hands) -> tuple[dict[str, str], list[str]]:
-    orders = {serial: d.order(serial) for serial in (C1, C2)}
-    gap = [f"{serial} was never on its way" for serial in orders
-           if not d.until(lambda s=serial: d.w.robot[s].get("current_task"), WITHIN_S)]
-    return orders, gap
 
 
 def fleet_stop(d: Hands) -> tuple[handover_drill.Latch, list[str]]:
@@ -597,13 +618,14 @@ def go_on(d: Hands, orders: dict[str, str]) -> list[str]:
 
 
 def stopped(d: Hands) -> tuple[list[str], list[str]]:
-    orders, gap = both_at_work(d)
-    if gap:
+    orders = {serial: order(serial) for serial, order in ((C1, d.across), (C2, d.order))}
+    if not d.under_way(C1, True) or not d.w.robot[C2].get("current_task") or d.w.robot[C2].get("load"):
         close(list(orders.values()))
-        return [], gap
+        return [], [f"{C1} was never on its way laden with {C2} sent to its pick"]
     latch, gap = fleet_stop(d)
     try:
-        failed = judge_released(d.watch(3))
+        failed = judge_ended_by_stop(grpc("GetOrderStatus", {"order_id": orders[C2]}))
+        failed += judge_released(d.watch(3))
         if refused := d.stops("release"):
             return [f"the release was refused: {refused}"], gap
         failed += judge_released(d.watch(WATCH_S))
@@ -617,7 +639,8 @@ def stopped(d: Hands) -> tuple[list[str], list[str]]:
         failed += judge_held_back(C2, moved[C2], d.w.standing_for(C2), {"field_occupied", "hw_protective"})
         sim_cause(d.w.robot_id(C2), "field_breach", None)
         d.key(C1, False)
-        failed += go_on(d, orders)
+        failed += go_on(d, {C1: orders[C1]})
+        failed += completed(d.settle({C2: d.order(C2)}))
     finally:
         d.stops("release")
         d.stops("resume")
@@ -626,10 +649,10 @@ def stopped(d: Hands) -> tuple[list[str], list[str]]:
 
 
 def one_stopped(d: Hands) -> tuple[list[str], list[str]]:
-    orders, gap = both_at_work(d)
-    if gap:
-        close(list(orders.values()))
-        return [], gap
+    order = d.across(C2)
+    if not d.under_way(C2, True):
+        close([order])
+        return [], [f"{C2} was never on its way laden"]
     own = http("POST", f"{FLEET_HTTP}/robots/{d.w.robot_id(C1)}/estop", token(), {})["stop_id"]
     latch, gap = fleet_stop(d)
     try:
@@ -645,13 +668,13 @@ def one_stopped(d: Hands) -> tuple[list[str], list[str]]:
         failed += [f"{C1} moved {far:.2f} m under its own stop"] if far > STOOD_M else []
         if own not in [s["id"] for s in d.w.estop.get("stops", [])]:
             failed.append(f"{C1}'s own stop is no longer in force")
-        failed += go_on(d, {C2: orders[C2]})
+        failed += go_on(d, {C2: order})
         if d.moved(C2, since) <= STOOD_M:
             failed.append(f"{C2} never went on")
         for verb, body in (("release", {"stop_id": own}), ("resume", None)):
             if refused := d.stops(verb, body):
                 failed.append(f"{C1}'s {verb} was refused: {refused}")
-        failed += go_on(d, {C1: orders[C1]})
+        failed += completed(d.settle({C1: d.order(C1)}))
     finally:
         d.stops("release")
         d.stops("resume")
@@ -660,7 +683,7 @@ def one_stopped(d: Hands) -> tuple[list[str], list[str]]:
 
 
 def redirected(d: Hands, order: str) -> list[str]:
-    """Sends `order` to cell 2's drop and waits it out; what failed."""
+    """Sends `order` to cell 1's drop and waits it out; what failed."""
     answer = grpc("ChangeOrderDestination", {
         "envelope": {"message_id": str(uuid.uuid4())}, "external_id": order, "destination": OTHER_DROP})
     d.w.say(f"destination of {order} to {OTHER_DROP}: {answer.get('refusal') or 'taken'}")
@@ -674,7 +697,7 @@ def redirected(d: Hands, order: str) -> list[str]:
 
 
 def destination(d: Hands) -> tuple[list[str], list[str]]:
-    order = d.order(C1)
+    order = d.across(C1)
     if not d.under_way(C1, True):
         close([order])
         return [], [f"{C1} was never on its way laden"]
@@ -689,7 +712,7 @@ def destination(d: Hands) -> tuple[list[str], list[str]]:
     failed += redirected(d, order)
 
     d.home()
-    order = d.order(C1)
+    order = d.across(C1)
     if not d.under_way(C1, True):
         close([order])
         return failed, [f"{C1} was never on its way laden for the order held"]
@@ -704,7 +727,7 @@ def destination(d: Hands) -> tuple[list[str], list[str]]:
 def told(d: Hands, off_m: float) -> tuple[list[str], list[str]]:
     """CONDUIT-01 loses its place on its way laden and is told one `off_m` from where it
     came to stand."""
-    order = d.order(C1)
+    order = d.across(C1)
     if not d.under_way(C1, True):
         close([order])
         return [], [f"{C1} was never on its way laden"]
@@ -792,7 +815,7 @@ def side_changed_laden(d: Hands) -> tuple[list[str], list[str]]:
     before = says(d, C1)
     if runs_side(before) in (None, OTHER_SIDE):
         return [], [f"{C1} hands payloads over at {runs_side(before)} before anything is changed"]
-    order = d.order(C1)
+    order = d.across(C1)
     if not d.under_way(C1, True):
         close([order])
         return [], [f"{C1} was never on its way laden"]
@@ -874,7 +897,7 @@ def switched_off(d: Hands) -> tuple[list[str], list[str]]:
     try:
         if not d.until(lambda: C1 in d.w.robot and handover_drill.idle(d.w, C1), WITHIN_S):
             return [], [f"{C1} never stood idle"]
-        order = d.order(C1)
+        order = d.across(C1)
         if not d.under_way(C1, True):
             return [], [f"{C1} was never on its way laden"]
         with ModelSettings(d, C1) as model:
