@@ -54,6 +54,7 @@ use std::time::Duration;
 use probe_event_stream::EventStream;
 use probe_event_stream_redis::RedisEventStream;
 use probe_fleet_interface::capability::Channel;
+use probe_fleet_interface::pair_settings::{LeaselessDb, without_a_lease};
 use probe_fleet_interface::{Capabilities, capability};
 use probe_fleet_interface_conduit::ConduitHub;
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
@@ -69,7 +70,7 @@ use probe_fleet_server::other_run;
 use probe_fleet_server::pair::{self, PairService, PairVotes, Peers};
 use probe_fleet_server::place_check::NEW_PLACE_AFTER;
 use probe_fleet_server::recorder::RecorderHandle;
-use probe_fleet_server::replication::{self, SyncGuard};
+use probe_fleet_server::replication::{self, LeaselessList, SyncGuard};
 use probe_fleet_server::retention_config::RetentionConfig;
 use probe_fleet_server::runtime::{ChannelRequest, FleetRuntime, RunState, WorldInstall};
 use probe_fleet_server::serve::{
@@ -1317,8 +1318,15 @@ const EXIT_LOOP_STALLED: i32 = 4;
 static WITNESS: std::sync::OnceLock<Witness> = std::sync::OnceLock::new();
 
 /// A replicated pair's replication guard (`FLEET_SYNC_STANDBY_NAMES`): the lease
-/// keeper drives it, and the fleet loop raises its alarm once it runs.
+/// keeper drives it, or [`replication::keep_in_step`] in a fleet that holds no lease,
+/// and the fleet loop raises its alarm once it runs.
 static SYNC_GUARD: std::sync::OnceLock<SyncGuard> = std::sync::OnceLock::new();
+
+fn sync_guard() -> &'static SyncGuard {
+    SYNC_GUARD.get_or_init(|| {
+        SyncGuard::from_env_value(std::env::var(replication::ENV_SYNC_NAMES).ok().as_deref())
+    })
+}
 
 /// Where a replicated pair's active fleet takes the witness's notices from its
 /// renewals to the fleet loop's alarms and back.
@@ -1401,11 +1409,7 @@ async fn stand_by(
     let transport = probe_tls::server_transport()?;
     let (votes, peers) = match witness {
         Some(witness) => {
-            SYNC_GUARD.get_or_init(|| {
-                SyncGuard::from_env_value(
-                    std::env::var(replication::ENV_SYNC_NAMES).ok().as_deref(),
-                )
-            });
+            sync_guard();
             let (votes, peers) = spawn_pair_surface(witness, terms, &transport)?;
             (Some(votes), peers)
         }
@@ -1827,6 +1831,28 @@ async fn connect_until_reached(url: &str) -> Ledger {
     }
 }
 
+/// The synchronous list this fleet settles though it holds no lease: that of a database
+/// kept for a pair whose automatic failover is off, looked after from here on, or of one
+/// that was kept for a pair. `None` for any other fleet.
+fn leaseless_list(url: &str) -> Option<LeaselessList<'static>> {
+    let of = |name: &str| std::env::var(name).ok();
+    let db = without_a_lease(
+        of(lease::ENV_HA).as_deref(),
+        of(witness::ENV_HA_DB).as_deref(),
+        of(witness::ENV_PAIR_ID).as_deref(),
+    )?;
+    let guard = sync_guard();
+    if db == LeaselessDb::OfThePair {
+        println!(
+            "fleet: one of a pair with automatic failover off — this host's database is kept in \
+             step with its standby on the other host"
+        );
+        let url = url.to_owned();
+        tokio::spawn(async move { replication::keep_in_step(guard, &url).await });
+    }
+    Some(LeaselessList { guard, db })
+}
+
 /// Open the order ledger named by `FLEET_LEDGER_DATABASE_URL` (ADR-077).
 ///
 /// Unset, unreachable or unmigratable is a loud banner, not a startup error:
@@ -1842,7 +1868,8 @@ async fn open_ledger(retention: Arc<OrderRetentionConfig>) -> (Intake, Option<La
     };
     let target = ledger::describe_url(&url);
     announce_retention(&retention);
-    let opened = match Ledger::connect(&url).await {
+    let list = leaseless_list(&url);
+    let opened = match Ledger::connect_in_step(&url, list).await {
         Ok(ledger) => {
             println!("order ledger: PostgreSQL at {target} (schema `ledger`, migrations applied)");
             (Intake::Ledger(ledger.with_retention(retention)), None)
@@ -1853,7 +1880,7 @@ async fn open_ledger(retention: Arc<OrderRetentionConfig>) -> (Intake, Option<La
             );
             let (open, gate) = watch::channel(None);
             let late = LateLedger {
-                connected: ledger::connect_in_background_retaining(url.clone(), retention),
+                connected: ledger::connect_in_background_retaining(url.clone(), retention, list),
                 open,
                 target,
             };
@@ -2596,7 +2623,7 @@ fn wire_runtime_options(
 }
 
 /// Another fleet alive on this one's ledger is raised, whether or not this one is of a
-/// pair; and a replicated pair's active fleet raises its alarms: while it runs
+/// pair; and the fleet that drives in a replicated pair raises its alarms: while it runs
 /// unprotected, and for what the witness records about the pair's databases.
 fn spawn_pair_alarms(intake: &Intake, handle: &FleetServerHandle, epoch: Uuid) {
     spawn_other_run_alarm(intake, handle, epoch);

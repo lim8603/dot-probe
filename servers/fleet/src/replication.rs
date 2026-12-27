@@ -10,15 +10,23 @@
 //! not promote, so nothing written unprotected is lost to a failover. Once a
 //! standby streams again, it sets the list back, and clears the alarm once a
 //! renewal reads that standby synchronous.
+//!
+//! With automatic failover off the pair still replicates, and the fleet that runs holds
+//! no lease and tells no vote: there is none that would take over on its own. It does the
+//! same by itself, before its first commit and then every [`LOOK_EVERY`]
+//! ([`LeaselessList`], [`keep_in_step`]). The list is set back there too, since a person
+//! who starts the other fleet looks for the acknowledged orders in its database.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
+use probe_fleet_interface::pair_settings::LeaselessDb;
 use probe_proto::fleetsignal as pb;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::ledger::Ledger;
+use crate::ledger::{HEALTH_CHECK, Ledger};
 use crate::serve::ServerCommand;
-use crate::witness::NoticeDesk;
+use crate::witness::{self, NoticeDesk};
 
 /// `FLEET_SYNC_STANDBY_NAMES`: the `synchronous_standby_names` the active
 /// fleet sets while a standby streams.
@@ -27,6 +35,10 @@ pub const ENV_SYNC_NAMES: &str = "FLEET_SYNC_STANDBY_NAMES";
 /// Unless `FLEET_SYNC_STANDBY_NAMES` names others: any standby, which is the
 /// other host's in a pair.
 pub const DEFAULT_SYNC_NAMES: &str = "*";
+
+/// How often a fleet that holds no lease looks at its database's standby: as often as
+/// one on the default lease renews it.
+pub const LOOK_EVERY: Duration = Duration::from_secs(2);
 
 /// Alarm code of an active fleet running with no synchronous standby.
 pub const STANDBY_LOST_CODE: &str = "fleet_standby_lost";
@@ -160,6 +172,60 @@ impl SyncGuard {
         self.bring_in_step(ledger, pb::StandbyDb::Behind).await
     }
 
+    /// Bring `ledger`'s replication in step with its standby as the database tells it
+    /// now, with no vote to hear it first. A database that is a standby itself is left as
+    /// it is: it holds no commit back, and is not one that lost its standby.
+    ///
+    /// # Errors
+    ///
+    /// The database did not answer within [`HEALTH_CHECK`], or its list was not changed.
+    async fn look(&self, ledger: &Ledger) -> Result<(), String> {
+        answered(async {
+            let own = witness::own_db(ledger, false)
+                .await
+                .ok_or("could not read whether the database is a primary")?;
+            if own.role() == pb::DbRole::Standby {
+                return Ok(());
+            }
+            match witness::standby_db(ledger).await {
+                pb::StandbyDb::Unknown => {
+                    Err("could not read how the database's standby stands".to_owned())
+                }
+                stands => self.bring_in_step(ledger, stands).await,
+            }
+        })
+        .await
+    }
+
+    /// Empty the list this guard's names are set in, whether or not a standby is attached:
+    /// the fleet runs alone from now on, and waits for no other host's database. Another
+    /// list is the site's own and stays. Says nothing of the protection: a fleet that runs
+    /// alone is not one that lost its standby.
+    ///
+    /// # Errors
+    ///
+    /// The database did not answer within [`HEALTH_CHECK`], or its list was not emptied.
+    async fn give_up(&self, ledger: &Ledger) -> Result<(), String> {
+        answered(async {
+            let now = read(ledger)
+                .await
+                .map_err(|e| format!("could not read the database's standbys: {e}"))?;
+            if now.names.trim() != self.names {
+                return Ok(());
+            }
+            set_names(ledger, "")
+                .await
+                .map_err(|e| format!("could not empty synchronous_standby_names: {e}"))?;
+            tracing::warn!(
+                names = %self.names,
+                "replication: this fleet is of no pair any more — emptied \
+                 synchronous_standby_names, which it had set for the pair"
+            );
+            Ok(())
+        })
+        .await
+    }
+
     async fn bring_in_step(&self, ledger: &Ledger, reported: pb::StandbyDb) -> Result<(), String> {
         let now = match read(ledger).await {
             Ok(now) => now,
@@ -204,6 +270,78 @@ impl SyncGuard {
         }
         Ok(())
     }
+}
+
+/// What a fleet that holds no lease does with its database's synchronous list.
+#[derive(Clone, Copy, Debug)]
+pub struct LeaselessList<'a> {
+    /// The guard that changes the list.
+    pub guard: &'a SyncGuard,
+    /// How the database stands to a pair.
+    pub db: LeaselessDb,
+}
+
+impl LeaselessList<'_> {
+    /// Settle the list of a ledger just reached, before anything commits to it. Of a pair,
+    /// it is emptied only with no standby attached; one that is attached goes on being
+    /// waited for. Of a pair no more, it is emptied when it is the pair's.
+    ///
+    /// # Errors
+    ///
+    /// The list could not be looked at or changed: a commit might then wait for good.
+    pub async fn before_first_commit(&self, ledger: &Ledger) -> Result<(), String> {
+        match self.db {
+            LeaselessDb::OfThePair => self.guard.look(ledger).await,
+            LeaselessDb::LeftThePair => self.guard.give_up(ledger).await,
+        }
+    }
+}
+
+/// Keep the replication of the database at `url` in step for a fleet of a pair that holds
+/// no lease, every [`LOOK_EVERY`] for as long as the process runs.
+///
+/// It reaches the database by itself: with the standby lost, commits hold every connection
+/// of the ledger's pool until this lets them go. It is to be started before the ledger is
+/// connected, as a standby lost during the migrations holds those the same way. A look that
+/// fails gives its connections up, and the next one connects anew.
+pub async fn keep_in_step(guard: &SyncGuard, url: &str) {
+    let mut reached: Option<Ledger> = None;
+    let mut failing = false;
+    loop {
+        tokio::time::sleep(LOOK_EVERY).await;
+        let looked = async {
+            let ledger = match reached.take() {
+                Some(ledger) => ledger,
+                None => Ledger::reach(url).await.map_err(|e| e.to_string())?,
+            };
+            guard.look(&ledger).await.map(|()| ledger)
+        };
+        match looked.await {
+            Ok(ledger) => {
+                if failing {
+                    tracing::info!("replication: the database's standby is looked after again");
+                }
+                failing = false;
+                reached = Some(ledger);
+            }
+            Err(e) => {
+                if !failing {
+                    tracing::warn!(
+                        "replication: the database's standby is not looked after ({e}); \
+                         trying again every {LOOK_EVERY:?}"
+                    );
+                }
+                failing = true;
+            }
+        }
+    }
+}
+
+/// `look`, given up on once the database has not answered for [`HEALTH_CHECK`].
+async fn answered(look: impl Future<Output = Result<(), String>>) -> Result<(), String> {
+    tokio::time::timeout(HEALTH_CHECK, look)
+        .await
+        .unwrap_or_else(|_| Err(format!("no answer within {HEALTH_CHECK:?}")))
 }
 
 async fn read(ledger: &Ledger) -> Result<Replication, sqlx::Error> {
