@@ -33,7 +33,7 @@ pub(super) const STALL_CLEAR_M: f64 = 0.5;
 
 /// The alarm of a robot stopped by its software protective field, which drives
 /// on by itself once the field is clear.
-const SW_PROTECTIVE_FIELD_CODE: &str = "SAFETY_FIELD_SW_PROTECTIVE";
+pub(super) const SW_PROTECTIVE_FIELD_CODE: &str = "SAFETY_FIELD_SW_PROTECTIVE";
 
 impl FleetCore {
     /// Raises [`STOP_WAITING_CODE`] while a stop has waited past

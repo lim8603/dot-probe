@@ -173,6 +173,7 @@ impl FleetCore {
             field_waits: HashMap::new(),
             unpushed: HashSet::new(),
             field_stopped_since: HashMap::new(),
+            gave_way_to_field: HashSet::new(),
             field_held_unmovable: HashMap::new(),
             drive_stall_timeout_ms: DEFAULT_DRIVE_STALL_TIMEOUT_MS,
             drive_stall_danger_after_ms: DEFAULT_DRIVE_STALL_DANGER_AFTER_MS,
