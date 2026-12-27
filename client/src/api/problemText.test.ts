@@ -38,4 +38,15 @@ describe('problemText', () => {
     // A group of messages is no message.
     expect(problemText(tOf('ko'), { reason_code: 'gate' })).toBeNull();
   });
+
+  it('sends a person to the host of a fleet that is only reported to run, as no stop reaches it', () => {
+    const params = { host: 'fleet-1a', other: 'fleet-1b' };
+    for (const lng of ['ko', 'en', 'zh']) {
+      const said = (by_report: string) =>
+        problemText(tOf(lng), { reason_code: 'fleet_pair.other_running', reason_params: { ...params, by_report } });
+      expect(said('true'), lng).toContain('fleet-1b');
+      expect(said('true'), lng).toContain('1');
+      expect(said('true'), lng).not.toBe(said('false'));
+    }
+  });
 });

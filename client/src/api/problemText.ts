@@ -6,6 +6,14 @@ import type { ProblemDetail } from './types';
 type ProblemNamespace = 'solution' | 'fleet' | 'simulation';
 
 /**
+ * Codes with words of their own for when a value is `"true"`, named after that value's key
+ * (`other_running_by_report`).
+ */
+const FLAG_VARIANTS: Readonly<Record<string, string>> = {
+  'fleet_pair.other_running': 'by_report',
+};
+
+/**
  * The words for a problem a server gave a code, in the operator's language, with the wait before
  * asking again when it names one; `null` for a problem without a code, or with one the console has
  * no words for. A server's own codes read under `server`, those of the software Solution passed the
@@ -20,11 +28,13 @@ export function problemText<Ns extends ProblemNamespace>(
   const code = problem?.reason_code;
   if (typeof code !== 'string' || !code) return null;
   const params = (problem?.reason_params ?? {}) as Record<string, string>;
+  const flag = FLAG_VARIANTS[code];
+  const context = flag && params[flag] === 'true' ? flag : undefined;
   // The key is built from what the server sent, so it is outside the typed key set.
   const word = t as unknown as (key: string, options: Record<string, unknown>) => unknown;
   const words = [`server.${code}`, `software.refusal.${code}`]
     // A code that names a group of messages reads as that group, not as a sentence.
-    .map((key) => word(key, { ...params, defaultValue: '', returnObjects: true }))
+    .map((key) => word(key, { ...params, context, defaultValue: '', returnObjects: true }))
     .find((found): found is string => typeof found === 'string' && found !== '');
   if (!words) return null;
   const secs = typeof problem?.retry_after_secs === 'number' ? problem.retry_after_secs : 0;

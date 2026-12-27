@@ -352,6 +352,14 @@ test('software instance: a fleet starts beside one nobody can speak for only on 
     await expect(stopOther).toHaveCount(0);
     await expect(seen).toHaveCount(0);
 
+    // Its agent only reports that it runs: no stop reaches it from here, so it is stopped at its host.
+    answer = besideRefusal(true, host, other, backup, { by_report: 'true' });
+    await start.click();
+    await expect(notice).toContainText(`${other}에 가서 관제를 정지하세요`);
+    await expect(stopOther).toHaveCount(0);
+    await expect(seen).toHaveCount(0);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/word-reported.png` });
+
     // A word is taken: it is asked for with what comes of a wrong one, and sent only once given.
     answer = besideRefusal(false, host, other, backup, { confirmable: 'true' });
     await start.click();
@@ -366,7 +374,7 @@ test('software instance: a fleet starts beside one nobody can speak for only on 
     const go = question.getByRole('button', { name: '기동', exact: true });
     await expect(go).toBeDisabled();
     await question.getByRole('button', { name: '취소' }).click();
-    expect(asked).toEqual([{ verb: 'Start' }, { verb: 'Start' }]);
+    expect(asked).toEqual([{ verb: 'Start' }, { verb: 'Start' }, { verb: 'Start' }]);
     await seen.click();
     await question.getByRole('checkbox').check();
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/word-start.png` });

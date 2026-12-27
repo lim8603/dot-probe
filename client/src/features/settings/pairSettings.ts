@@ -142,7 +142,7 @@ export function rolloutOf(pair: FleetPair, facts: PairFacts): Rollout | null {
       steps: [
         { kind: 'stopStandby', sides: [rests], done: stopped(rests) },
         { kind: 'install', sides: [keeps], done: !awaits[keeps] },
-        { kind: 'leaveStopped', sides: [rests], done: stopped(rests) && facts[rests].autostart === false },
+        { kind: 'leaveStopped', sides: [rests], done: false },
       ],
     };
   }
@@ -172,14 +172,16 @@ export function rolloutOf(pair: FleetPair, facts: PairFacts): Rollout | null {
 }
 
 /**
- * With failover off, the stopped fleet that may be started when both hosts boot together, as either
- * may be the first to come up. The two never run side by side, but this one, left out of use, runs in
- * place of the one meant to. `null` when there is none. See ADR-081.
+ * With failover off, the running fleet that leaves none after an outage: its host does not start it,
+ * and the stopped one, though on autostart, waits for a person as it was not the last to run. Both on
+ * autostart is fine, as they never run side by side; both off is a person's choice. `null` when
+ * there is none. See ADR-081.
  */
-export function restsOnAutostart(pair: FleetPair, facts: PairFacts): PairSide | null {
+export function noneAfterOutage(pair: FleetPair, facts: PairFacts): PairSide | null {
   if (pair.settings?.ha !== 'off') return null;
-  const resting = SIDES.filter((side) => roleOf(facts[side]) === 'stopped');
-  return resting.length === 1 && facts[resting[0]].autostart === true ? resting[0] : null;
+  const runs = ({ fleet, install }: SideFacts) => fleet.state === 'ok' || install === 'Running';
+  const side = SIDES.find((s) => runs(facts[s]) && roleOf(facts[otherSide(s)]) === 'stopped');
+  return side && facts[side].autostart === false && facts[otherSide(side)].autostart === true ? side : null;
 }
 
 /** Sides that were sent the saved settings and run on others. */
@@ -221,7 +223,8 @@ export interface OtherFleetRefusal extends OtherFleet {
   /**
    * - `stop`: it runs, and is stopped from here.
    * - `confirm`: nobody can speak for it, and the server takes the word of a person who saw it stopped.
-   * - `answer`: nobody can speak for it, so a stop would not reach it either; its agent has to answer first.
+   * - `answer`: its agent does not answer from here, so a stop would not reach it either; the words of the
+   *   refusal say what to do at its host.
    */
   remedy: 'stop' | 'confirm' | 'answer';
 }
@@ -230,14 +233,15 @@ export interface OtherFleetRefusal extends OtherFleet {
 export function otherFleetOf(error: unknown): OtherFleetRefusal | null {
   const problem = (error as Partial<ApiError> | null)?.problem;
   if (problem?.reason_code !== 'fleet_pair.other_running' && problem?.reason_code !== 'fleet_pair.other_unknown') return null;
-  const { host, other, other_install, former, confirmable } = (problem.reason_params ?? {}) as Record<string, unknown>;
+  const { host, other, other_install, former, confirmable, by_report } = (problem.reason_params ?? {}) as Record<string, unknown>;
   if (typeof host !== 'string' || typeof other !== 'string' || typeof other_install !== 'string') return null;
   const running = problem.reason_code === 'fleet_pair.other_running';
+  const reached = by_report !== 'true';
   return {
     host: other,
     installId: other_install,
     startHost: host,
     former: former === 'true',
-    remedy: running ? 'stop' : confirmable === 'true' ? 'confirm' : 'answer',
+    remedy: running && reached ? 'stop' : !running && confirmable === 'true' ? 'confirm' : 'answer',
   };
 }

@@ -3394,11 +3394,11 @@
       "later": "Saving does not change the fleets that run. The settings apply when a fleet is installed on both hosts.",
       "neverLine": "Nothing was saved, so each fleet runs on its host's own settings file.",
       "applied": "Both fleets run on the saved settings.",
-      "appliedOff": "One fleet runs alone, as saved. Leave the other one stopped, with autostart off.",
+      "appliedOff": "One fleet runs alone, as saved. Leave the other one stopped.",
       "untold": "A fleet does not answer, so whether they run on the saved settings is not known.",
       "ignored": "The install ended, yet the fleet on {{hosts}} runs on other settings than those saved. Install the fleet again. If they still differ, check whether the agent on that host is an old version, and whether a fleet was started there without the agent.",
       "bothActive": "Both fleets answer as active and may drive the robots together — stop one of them.",
-      "restsOnAutostart": "Autostart is on for {{host}}. Its stopped fleet may come up in place of the other one when both hosts boot together — leave autostart on only for the fleet that is to run.",
+      "noneAfterOutage": "After an outage of both hosts no fleet comes up: autostart is off for the fleet on {{host}}, and the stopped one on {{other}} does not start by itself — turn autostart on for {{host}} too. With it on for both, the two still never run together.",
       "autostartGo": "Autostart setting"
     },
     "rollout": {
@@ -3413,8 +3413,8 @@
       "stopStandbyUntold": "Stop the standby fleet",
       "install": "Install the fleet on {{hosts}}",
       "installUntold": "Install the fleet on the active one's host",
-      "leaveStopped": "Leave the fleet on {{hosts}} stopped, with autostart off",
-      "leaveStoppedUntold": "Leave the standby fleet stopped, with autostart off",
+      "leaveStopped": "Leave the fleet on {{hosts}} stopped",
+      "leaveStoppedUntold": "Leave the standby fleet stopped",
       "done": "Done",
       "stopGo": "Stop {{host}}",
       "installGo": "Go to install",
@@ -4037,6 +4037,7 @@
       "settings_refused": "Set the time to take over between {{min}} and {{max}} seconds",
       "no_installs": "This pair has no fleet installs, so its settings would reach no fleet — choose the two fleets in a solution",
       "other_running": "The fleet on {{other}} is running. Starting the one on {{host}} now would have both drive the robots — stop the fleet on {{other}} first",
+      "other_running_by_report": "The fleet on {{other}} reported a moment ago that it runs, but that host cannot be reached now, so it cannot be stopped from here. Starting the one on {{host}} may have both drive the robots — go to {{other}} and stop its fleet. Once it is stopped, or if that host has just gone down, try again after 1 minute",
       "other_unknown": "Whether the fleet on {{other}} is stopped is not known. If it runs, it and the one on {{host}} would both drive the robots — have the agent on {{other}} answer, then try again",
       "under_way": "One of this pair's fleets is being installed or started — try again when that ends"
     },

@@ -590,7 +590,7 @@ test('failover settings - turning it off stops the standby, and a fleet that dro
   const detail = page.locator('[data-fleet-pair-detail]');
   const rollout = detail.locator('[data-pair-rollout="turnOff"]');
   await expect(rollout.locator('[data-pair-step]')).toHaveText(
-    [/대기 관제 정지: fleet-1a/, /fleet-1b에 관제 설치/, /fleet-1a의 관제는 정지한 채로 두고 자동 시작도 끄기/],
+    [/대기 관제 정지: fleet-1a/, /fleet-1b에 관제 설치/, /fleet-1a의 관제는 정지한 채로 두기/],
     { timeout: 15_000 },
   );
   await expect(rollout.locator('[data-pair-rollout-risk]')).toContainText('넘겨받을 쪽이 없습니다');
@@ -638,7 +638,7 @@ test('failover settings - a host whose agent does not answer is asked no stop, a
   await expect(stop).not.toContainText('답하지 않습니다');
 });
 
-test('failover settings - turned off, autostart left on for the stopped fleet is told as the wrong one coming up, not as two that run', async ({ page }) => {
+test('failover settings - turned off, a running fleet off autostart beside a stopped one on it is told to leave none after an outage', async ({ page }) => {
   const world = await pairWorld(page, {
     settings: { ...ON, ha: 'off' },
     main_awaits_install: false,
@@ -649,14 +649,14 @@ test('failover settings - turned off, autostart left on for the stopped fleet is
   world.state[BACKUP] = 'Stopped';
   world.onBoot = [BACKUP];
   const detail = page.locator('[data-fleet-pair-detail]');
-  const warns = detail.locator('[data-pair-rests-on-autostart]');
-  await expect(warns).toContainText('fleet-1b의 자동 시작이 켜져 있습니다', { timeout: 15_000 });
-  await expect(warns).toContainText('두 호스트가 함께 켜지면 정지해 둔 관제가 대신 뜰 수 있습니다');
-  await expect(warns).not.toContainText('함께 로봇을');
+  const warns = detail.locator('[data-pair-none-after-outage]');
+  await expect(warns).toContainText('아무 관제도 뜨지 않습니다', { timeout: 15_000 });
+  await expect(warns).toContainText('fleet-1a의 자동 시작도 켜세요');
   await expect(warns.getByRole('link')).toHaveAttribute('href', '/master/sw-packages');
   await expect(detail.locator('[data-pair-applied]')).toBeVisible();
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-autostart.png` });
-  world.onBoot = [];
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-outage.png` });
+  // Both on autostart: the one that ran last comes up, and the other waits for a person.
+  world.onBoot = [MAIN, BACKUP];
   await expect(warns).toHaveCount(0, { timeout: 15_000 });
-  await expect(detail.locator('[data-pair-applied]')).toContainText('자동 시작도 끈 채로');
+  await expect(detail.locator('[data-pair-applied]')).not.toContainText('자동 시작');
 });
