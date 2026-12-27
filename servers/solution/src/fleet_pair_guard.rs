@@ -84,12 +84,6 @@ fn under_way() -> std::sync::MutexGuard<'static, BTreeSet<Uuid>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Whether an install or a start from here holds fleet `install`: it is of that one, or of one it
-/// is judged beside.
-pub(crate) fn is_acted_on(install: Uuid) -> bool {
-    under_way().contains(&install)
-}
-
 /// Fleets held against another action until this is dropped: a fleet and the ones it is
 /// judged against, so that of two installs of one pair only one goes on. Held in memory, as
 /// an install takes minutes and may not keep a database connection.
@@ -855,24 +849,17 @@ async fn still_awaits_its_start(pool: &PgPool, install: Uuid, action: Action) ->
     Ok(())
 }
 
-/// Whether a fleet a person starts goes its own way beside `other`, which has the last records:
-/// the two are no pair any more, may run side by side, and `other` runs. It does not go on in
-/// the place of that one then.
+/// Whether a fleet of a pair that was undone goes its own way beside `other`, which has the last
+/// records, once an install has told it to run alone: the two may run side by side, and the agent
+/// of `other` says now that it runs. It does not go on in the place of that one then.
 async fn goes_its_own_way(
     pool: &PgPool,
-    fleet: &FleetRow,
     mine: Stands,
     other: &OtherRow,
-    action: Action,
 ) -> Result<bool, sqlx::Error> {
-    if other.paired || !fits(mine, other.stands(), false) {
-        return Ok(false);
-    }
-    let seen = look_at(pool, fleet, other, action).await?;
-    Ok(matches!(
-        seen,
-        Observed::Running | Observed::ReportedRunning
-    ))
+    Ok(!other.paired
+        && fits(mine, other.stands(), false)
+        && observe(pool, other.id).await? == Observed::Running)
 }
 
 /// Judges `action` on fleet `install` beside each fleet that may drive the same robots.
@@ -892,13 +879,16 @@ async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiR
     };
     let off = |settings: Option<PairSettings>| settings.is_some_and(|s| s.ha == HaMode::Off);
     let failover_is_off = off(fleet.saved()) || off(mine.sent.and_then(|sent| sent.settings()));
-    let asked = last_records(&fleet, &others, install, mine.sent.as_ref());
+    let asked = last_records(&fleet, &others, install, mine.sent.as_ref()).filter(|(_, other)| {
+        // Neither was given anything yet: a start nobody asks for is as before the pair.
+        action == Action::Start || mine.sent.is_some() || other.sent().is_some()
+    });
     let own_way = match asked {
         Some((last, other)) => {
             if !(action == Action::Start || takes_a_word(action, other, failover_is_off)) {
                 return Err(held_last_elsewhere(&fleet.host_name, other, last));
             }
-            goes_its_own_way(pool, &fleet, mine, other, action).await?
+            given.is_some() && goes_its_own_way(pool, mine, other).await?
         }
         None => false,
     };

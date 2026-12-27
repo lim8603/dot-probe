@@ -57,7 +57,7 @@ use tokio::time::Instant;
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
-use crate::fleet_pair_guard::{self, Waits};
+use crate::fleet_pair_guard::Waits;
 use crate::fleet_pair_settings::Sent;
 
 /// Lease length assumed when a request names none.
@@ -599,9 +599,9 @@ async fn forget_alone(
 /// that is not heard any more may drive on. The alarm ends with the run that raised it, so it is
 /// recorded anew under each generation.
 ///
-/// It is recorded on the word of the other one's agent only, not while an action from here is at
-/// that fleet, and not while it is not known whether its last install landed: one that runs after
-/// it, stopped before, runs on what it was given.
+/// It is recorded on the word of the other one's agent only, given since that fleet was last
+/// started or installed from here, and not while it is not known whether its last install landed:
+/// one that runs after it, stopped before, runs on what it was given.
 async fn watch_the_other_drive(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     pair: Uuid,
@@ -613,11 +613,11 @@ async fn watch_the_other_drive(
     if !without_it && !recorded {
         return Ok(());
     }
-    let (install, other, runs, just_ran): (Uuid, String, bool, bool) = sqlx::query_as(
-        "SELECT i.id,
-                CASE WHEN i.id = p.main_install_id THEN p.main_host ELSE p.backup_host END,
+    let (other, runs, just_ran): (String, bool, bool) = sqlx::query_as(
+        "SELECT CASE WHEN i.id = p.main_install_id THEN p.main_host ELSE p.backup_host END,
                 COALESCE(i.heard_running, false),
                 COALESCE(i.heard_running AND (i.fleet_pair_sent->>'landed')::boolean
+                         AND i.last_ran_at >= i.heard_running_at
                          AND i.last_ran_at BETWEEN now() - interval '1 minute' AND now(), false)
            FROM fleet_pairs p
            JOIN sw_instances i ON i.id = CASE WHEN lower(p.main_host) = lower($2)
@@ -630,12 +630,7 @@ async fn watch_the_other_drive(
     .fetch_one(&mut **tx)
     .await
     .map_err(|e| internal(&e))?;
-    let drives = without_it
-        && if recorded {
-            runs
-        } else {
-            just_ran && !fleet_pair_guard::is_acted_on(install)
-        };
+    let drives = without_it && if recorded { runs } else { just_ran };
     let told = !drives || lease.both_drive == Some(lease.generation);
     if drives == recorded && told {
         return Ok(());

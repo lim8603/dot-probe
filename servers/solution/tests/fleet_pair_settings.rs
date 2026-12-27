@@ -2893,11 +2893,17 @@ async fn a_main_that_drives_when_its_pair_is_saved_off_goes_on_unasked() {
         pair.save_ok(settings("off", "replicated", 10)).await;
         let (status, body) = pair.control(&pair.main, "Restart").await;
         assert_eq!(status, StatusCode::OK, "{ran_once}: {body}");
-        for host in [&pair.main, &pair.backup] {
-            pair.starts_on_its_own(host, true).await;
-        }
+        pair.starts_on_its_own(&pair.main, true).await;
         assert!(pair.runs_after_a_boot(&pair.main).await, "{ran_once}");
-        assert!(!pair.runs_after_a_boot(&pair.backup).await, "{ran_once}");
+        // Its host was off for a while, and the other fleet runs, as it did before the pair.
+        pair.a_while_later().await;
+        pair.backup
+            .agent
+            .sees(agent_pb::SoftwareState::SoftwareRunning);
+        pair.heard(&pair.backup).await;
+        assert!(pair.runs_after_a_boot(&pair.main).await, "{ran_once}");
+        pair.backup.stop();
+        pair.heard(&pair.main).await;
         pair.install(&pair.main, pair.package).await;
         assert_eq!(pair.holder().await, pair.host_of(&pair.main).await);
     }
@@ -2918,6 +2924,13 @@ async fn once_undone_the_backup_goes_its_own_way_beside_the_running_main() {
     pair.backup.stop();
     pair.undo().await;
     pair.install(&pair.main, pair.package).await;
+    pair.heard(&pair.main).await;
+    pair.main.agent.silent();
+    let install = pair.ask(pair.backup.install, pair.package).await;
+    asks(&install, RUNNING, "other", false);
+    pair.main
+        .agent
+        .sees(agent_pb::SoftwareState::SoftwareRunning);
     pair.install(&pair.backup, pair.package).await;
     assert_eq!(pair.said(&pair.backup).await.len(), 0, "nobody was asked");
     pair.a_while_later().await;
@@ -2948,6 +2961,12 @@ async fn a_backup_that_has_the_lease_keeps_it_whatever_is_heard_of_the_main() {
             pair.heard(&pair.main).await;
             assert_eq!(lease.told(&pair.backup, run, &[]).await[0].1, "active");
             assert_eq!(pair.control(&pair.main, "Stop").await.0, StatusCode::OK);
+            assert_eq!(lease.told(&pair.backup, run, &[]).await[0].1, "over");
+            pair.save_ok(settings("builtin", "replicated", 10)).await;
+            *pair.main.agent.fails.lock().unwrap() = true;
+            let (status, _) = pair.ask(pair.main.install, pair.package).await;
+            assert_ne!(status, StatusCode::OK, "{how}");
+            assert_eq!(lease.told(&pair.backup, run, &[]).await[0].1, "over");
         } else {
             pair.main.stop();
             pair.save_ok(settings("builtin", "replicated", 10)).await;
@@ -3309,10 +3328,6 @@ async fn a_fleet_not_known_to_have_the_last_records_is_started_on_a_persons_word
                         continue;
                     }
                     let person = action == "Start" || action == "Install" && stand == Stand::Undone;
-                    if person && stand == Stand::Undone && other == "runs" {
-                        assert_eq!(status, StatusCode::OK, "{case}, its own way: {body}");
-                        continue;
-                    }
                     let code = match other {
                         _ if !person => HELD_LAST,
                         "stopped" => TAKES_OVER,
