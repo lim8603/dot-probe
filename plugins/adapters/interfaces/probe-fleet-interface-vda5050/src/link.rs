@@ -954,20 +954,21 @@ impl RobotLink {
         }
     }
 
-    /// Whether the mode of the robot lets the fleet end its pause: elsewhere a person has
-    /// taken it over, and may stand by it. A stop of the fleet's ends on automatic alone. See
-    /// ADR-088.
+    /// Whether the fleet may end the robot's pause by what `state` says, told the first time or
+    /// again. Its mode has to let it: elsewhere a person has taken it over, and may stand by
+    /// it. A stop of the fleet's ends on automatic alone, and with no stop or fault of the
+    /// robot's own. See ADR-088.
     fn may_go(&self, state: &State) -> bool {
         if self.released {
-            state.operating_mode == OperatingMode::Automatic
+            state.operating_mode == OperatingMode::Automatic && free_to_go(state)
         } else {
             drives_itself(state)
         }
     }
 
-    /// Whether `action`, a pause of traffic's or the end of one, is to wait for the robot's
-    /// key. A stop does not.
-    fn is_kept_by_hand(&self, action: &Action) -> bool {
+    /// Whether `action`, a pause of traffic's or the end of one, is to wait for the robot or a
+    /// person at it (see [`Self::may_go`]). A stop does not.
+    fn is_kept_back(&self, action: &Action) -> bool {
         self.state.as_ref().is_some_and(|state| {
             is_for(&action.action_id, GO) && !self.may_go(state)
                 || is_for(&action.action_id, HOLD) && !takes_requests(state)
@@ -1044,10 +1045,6 @@ impl RobotLink {
         let ours = ends_stop || self.held_by_traffic(state);
         if self.let_go && !self.by_person && !self.in_doubt && ours {
             if !self.may_go(state) {
-                return;
-            }
-            if self.released && !free_to_go(state) {
-                self.go_since = None;
                 return;
             }
             self.count_going(state, now);
@@ -1141,8 +1138,8 @@ impl RobotLink {
             && let Some(go) = self.passed_go.take()
         {
             self.told_again = Some((go.action.action_id.clone(), self.actions_made));
-            if self.is_kept_by_hand(&go.action) {
-                // Goes out with the next tick that finds the robot back on its own.
+            if self.is_kept_back(&go.action) {
+                // Goes out with the next tick that finds nothing to wait for.
                 self.pause = Some(go);
             } else {
                 self.send_pause(go.action, now, out);
@@ -1757,7 +1754,7 @@ impl RobotLink {
         if let Some(asked) = &self.pause
             && (self.said && !self.unheard(now) || is_for(&asked.action.action_id, STOP))
             && due(Some(asked.sent_at), AGAIN_AFTER)
-            && !self.is_kept_by_hand(&asked.action)
+            && !self.is_kept_back(&asked.action)
         {
             let action = asked.action.clone();
             if is_for(&action.action_id, GO)

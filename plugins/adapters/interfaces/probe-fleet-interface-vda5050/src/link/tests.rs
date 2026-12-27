@@ -4191,6 +4191,47 @@ fn something_in_its_field_does_not_keep_the_resume_from_a_robot() {
     }
 }
 
+/// The end of a pause that did not get to the robot is not told again while a stop or a fault
+/// of its own stands since, nor counted as one it does not obey: what a person is to see to
+/// first is the same as before it was told at all. Once that is over it goes out again.
+/// Something in its protective field is for the robot to judge.
+#[test]
+fn a_resume_that_got_lost_waits_for_the_robots_own_stop_or_fault() {
+    let fatal = json!([{"errorType": "motor", "errorLevel": "FATAL", "errorReferences": []}]);
+    let cases = [
+        ("/safetyState/activeEmergencyStop", json!("MANUAL"), false),
+        ("/errors", fatal, false),
+        ("/safetyState/fieldViolation", json!(true), true),
+    ];
+    for (field, value, told) in cases {
+        // By the tick alone, and by a resume after traffic took its place meanwhile.
+        for passed in [false, true] {
+            let (mut bench, _) = stopped();
+            bench.release();
+            assert!(bench.interrupt(&Interrupt::Resume));
+            let go = bench.instant_of("stopPause");
+            let clear = bench.state.pointer(field).expect("a field").clone();
+            *bench.state.pointer_mut(field).unwrap() = value.clone();
+            bench.say();
+            if passed {
+                assert!(bench.interrupt(&Interrupt::Pause));
+                bench.interrupt(&Interrupt::Resume);
+            }
+            bench.stay(CANCEL_WITHIN + AGAIN_AFTER);
+            let case = format!("{field}, passed: {passed}");
+            let asked = bench.instants();
+            assert_eq!(pauses(&asked).contains(&"stopPause"), told, "{case}");
+            assert!(!codes(&bench.report()).contains(PAUSE_NOT_ENDED), "{case}");
+            if !told {
+                *bench.state.pointer_mut(field).unwrap() = clear;
+                bench.say();
+                bench.pass(AGAIN_AFTER);
+                assert_eq!(bench.instant_of("stopPause"), go, "{case}");
+            }
+        }
+    }
+}
+
 /// The end of a pause on its way when a person turned the key goes out once it is back. One
 /// refused then is asked for again in a while, as any.
 #[test]
