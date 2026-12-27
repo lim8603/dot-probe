@@ -804,7 +804,12 @@ export default function SwInstancesPanel({
                     )}
                     {refused?.other.remedy === 'confirm' && refused.ask.action && canOperate && (
                       <Box sx={{ mt: 1 }}>
-                        <Box sx={{ mb: 1 }}>{t('fleetPairs.installing.orSeen', { other: refused.other.host })}</Box>
+                        <Box sx={{ mb: 1 }}>
+                          {t(refused.other.saysStopped ? 'fleetPairs.installing.orTakeOver' : 'fleetPairs.installing.orSeen', {
+                            other: refused.other.host,
+                            host: refused.other.startHost,
+                          })}
+                        </Box>
                         <Button
                           size="small"
                           variant="outlined"

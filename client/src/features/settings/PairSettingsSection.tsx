@@ -30,6 +30,7 @@ import {
   HA_DBS,
   HA_MODES,
   SIDES,
+  backupMayBeStarted,
   ignoredBy,
   leaseOf,
   noneAfterOutage,
@@ -38,6 +39,7 @@ import {
   roleOf,
   rolloutOf,
   runsAsSaved,
+  startedInPlace,
   type FleetAnswer,
   type PairFacts,
   type PairSettings,
@@ -183,6 +185,17 @@ function SettingsEditor({
           )}
         </>
       )}
+      {/* On one shared database a host taken away leaves nothing behind, and either fleet may be started. */}
+      {draft.ha === 'off' && draft.ha_db === 'replicated' && (
+        <Stack data-pair-off-notes spacing={0.5} sx={{ mt: 0.75, color: 'text.secondary' }}>
+          {!backupMayBeStarted(pair) && (
+            <Typography data-pair-off-never-on sx={{ fontSize: fs.help, color: 'probe.warningText' }}>
+              {t('fleetPairs.settings.offNeverOn')}
+            </Typography>
+          )}
+          <Typography sx={{ fontSize: fs.help }}>{t('fleetPairs.settings.offForGood')}</Typography>
+        </Stack>
+      )}
       <Typography data-pair-settings-later sx={{ mt: 0.75, fontSize: fs.help, color: 'text.secondary' }}>
         {t('fleetPairs.settings.later')}
       </Typography>
@@ -280,6 +293,19 @@ function Standing({
   }
   if (!pair.settings) {
     return <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{t('fleetPairs.settings.neverLine')}</Typography>;
+  }
+  const inPlace = startedInPlace(pair, facts);
+  if (inPlace) {
+    const other = otherSide(inPlace);
+    return (
+      <Alert
+        severity="warning"
+        data-pair-started-in-place
+        action={canOperate ? <InstallLink installId={installOf(pair, other)} label={t('fleetPairs.rollout.installGo')} /> : undefined}
+      >
+        {t('fleetPairs.settings.startedInPlace', { host: hostOf(pair, inPlace), other: hostOf(pair, other) })}
+      </Alert>
+    );
   }
   const rollout = rolloutOf(pair, facts);
   if (!rollout) {

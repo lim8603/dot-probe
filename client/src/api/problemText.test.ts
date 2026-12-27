@@ -49,4 +49,15 @@ describe('problemText', () => {
       expect(said('true'), lng).not.toBe(said('false'));
     }
   });
+
+  it('words who holds the last records of a pair, naming both hosts', () => {
+    const reason_params = { host: 'fleet-1b', other: 'fleet-1a' };
+    for (const lng of ['ko', 'en', 'zh']) {
+      for (const reason_code of ['fleet_pair.takes_over', 'fleet_pair.other_held_last']) {
+        const said = problemText(tOf(lng), { reason_code, reason_params });
+        expect(said, `${lng} ${reason_code}`).toContain('fleet-1a');
+        expect(said, `${lng} ${reason_code}`).toContain('fleet-1b');
+      }
+    }
+  });
 });
