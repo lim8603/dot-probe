@@ -1476,6 +1476,13 @@ impl FleetCore {
         }
     }
 
+    /// Notes that the work `task` never went out to `robot`, after its answer was waited for:
+    /// [`Self::dispatch_not_taken`], and an order called off meanwhile waits for it no more.
+    pub fn dispatch_not_sent(&mut self, task: Uuid, robot: Uuid) {
+        self.dispatch_not_taken(task, robot);
+        self.let_go_withdrawn(robot, task);
+    }
+
     /// Lets the way kept for `robot` go where it is `task`'s, unless the robot last said it
     /// is on that task.
     fn drop_way_of(&mut self, task: Uuid, robot: Uuid) {

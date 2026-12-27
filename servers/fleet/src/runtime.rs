@@ -230,6 +230,10 @@ pub struct RobotReport {
     pub(crate) release: estop::Released,
 }
 
+/// The answer of a Robot Session Actor to work it did not send its robot, which the fleet
+/// stopped since: no word of the robot's.
+const NOT_SENT_UNDER_STOP: &str = "not sent: the fleet stopped the robot";
+
 /// A command the tick sends to a Robot Session Actor.
 enum Command {
     /// Dispatch a task; the Actor replies with the adapter's answer, or `None`
@@ -629,6 +633,11 @@ impl RobotActor {
                 // pause must not overtake the work it pauses. Only the Fast Path below
                 // and the poll go on meanwhile.
                 cmd = self.command_rx.recv(), if self.sent.is_empty() => match cmd {
+                    // The latch came after the work was queued.
+                    Some(Command::Dispatch { ack, .. }) if self.latch.holds_robot(self.session.robot_id()) => {
+                        let reason = NOT_SENT_UNDER_STOP.to_owned();
+                        let _ = ack.send(Some(AdapterAck::Rejected { reason }));
+                    }
                     Some(Command::Dispatch { spec, ack }) => {
                         if let Some(receipt) = self.guarded("dispatch", |actor| off_worker(|| actor.session.send_dispatch(&spec))) {
                             self.sent.push(SentDispatch { spec, receipt, ack });
@@ -659,18 +668,7 @@ impl RobotActor {
                             });
                         }
                     }
-                    Some(Command::Traffic(number, interrupt)) => {
-                        traffic_queue(&self.traffic_queued).took(number);
-                        // The latch may have come after the resume was queued, while
-                        // this Actor waited on an answer: it is handed back like one
-                        // the tick held under the latch.
-                        let robot_id = self.session.robot_id();
-                        if matches!(interrupt, Interrupt::Resume) && self.latch.holds_robot(robot_id) {
-                            let _ = self.undelivered_tx.send((robot_id, interrupt));
-                        } else {
-                            self.send_interrupt(interrupt);
-                        }
-                    }
+                    Some(Command::Traffic(number, interrupt)) => self.send_traffic(number, interrupt),
                     Some(Command::ResetBreaker) => self.session.reset_failures(),
                     Some(Command::TrustPlace) => {
                         self.session.trust_place();
@@ -751,6 +749,26 @@ impl RobotActor {
             let _ = dispatch.ack.send(answer);
         }
         self.sent = waiting;
+    }
+
+    /// Hands the robot what the core's traffic decided, unless the fleet stopped it after
+    /// that was queued, while this Actor waited on an answer. A resume goes back like one the
+    /// tick held under the latch. So does a release, which the core sends again once the
+    /// stop is over and the robot says it holds less.
+    fn send_traffic(&mut self, number: u64, interrupt: Interrupt) {
+        traffic_queue(&self.traffic_queued).took(number);
+        let robot_id = self.session.robot_id();
+        let held = match interrupt {
+            Interrupt::Resume => self.latch.holds_robot(robot_id),
+            // The stored stops not being read yet keeps nobody from driving on.
+            Interrupt::Release { .. } => self.latch.stage_of(robot_id).holds(),
+            _ => false,
+        };
+        if held {
+            let _ = self.undelivered_tx.send((robot_id, interrupt));
+        } else {
+            self.send_interrupt(interrupt);
+        }
     }
 
     /// Hands `interrupt` to the robot; one it did not take goes back to the
@@ -4952,6 +4970,10 @@ impl FleetRuntime {
             Some(AdapterAck::Accepted) => {
                 self.core.confirm_dispatch(task, robot);
                 true
+            }
+            Some(AdapterAck::Rejected { reason }) if reason == NOT_SENT_UNDER_STOP => {
+                self.core.dispatch_not_sent(task, robot);
+                false
             }
             Some(AdapterAck::Rejected { reason }) => {
                 self.core.refuse_dispatch(task, robot, &reason);

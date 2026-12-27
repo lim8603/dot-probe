@@ -2794,6 +2794,9 @@ pub struct FleetCore {
     /// Since when (sim ms) each robot has reported a protective field
     /// breached, without a break.
     field_stopped_since: HashMap<Uuid, u64>,
+    /// Each robot stopped on its field, with each that has given way to it since it stopped:
+    /// its field stands breached all the same, so asking that one again frees nothing.
+    gave_way_to_field: HashSet<(Uuid, Uuid)>,
     /// The robots stopped on their fields last tick behind an idle robot that
     /// no wait node cleared them of, each with the link it drives.
     field_held_unmovable: HashMap<Uuid, Option<(String, String)>>,

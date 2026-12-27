@@ -5317,3 +5317,114 @@ fn a_robot_between_two_faulted_ones_is_not_sent_to_and_fro() {
         assert!(outcome.stuck["R"].contains("held by H1"), "{outcome:#?}");
     }
 }
+
+/// `H` drives by `B`, which waits beside its link for the node `H` drives to, and stops on
+/// its protective field there: neither drives on until `B` has gone, which has no way round.
+/// Its field stands breached while `B` is there, or for good where something else is in it
+/// too (`more_in_it`). `makes` has it say what else a robot of its kind does. Gives how
+/// often `B` was sent off its work, and who drove to the end.
+fn driven_past_one_in_its_field(
+    makes: impl Fn(&mut RobotInput),
+    more_in_it: bool,
+    ticks: u32,
+) -> (u32, BTreeSet<&'static str>) {
+    let nodes = vec![
+        at("P", 0.0, 0.0),
+        at("Q", 1.0, 0.0),
+        at("G", 2.0, 0.0),
+        at("S", 0.5, 0.2),
+        at("G2", 1.0, -1.0),
+        wait_at("W", 0.5, 1.2),
+    ];
+    let mut links = vec![
+        link("PQ", "P", "Q"),
+        link("QG", "Q", "G"),
+        link("SQ", "S", "Q"),
+        link("QG2", "Q", "G2"),
+    ];
+    links.extend(two_way("SW", "S", "W"));
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .staying()
+        .sent("H", &["P", "Q", "G"])
+        .sent("B", &["S", "Q", "G2"]);
+    let mut core = scene.core();
+    let places = scene.places();
+    let mut bots = scene.bots(false);
+    let mut waiting = HashMap::new();
+    let mut outcome = Outcome::default();
+    scene.set_up_whole(&mut core, &mut bots, &places, &mut waiting);
+    let (mut breached, mut done) = (false, BTreeSet::new());
+    for _ in 0..ticks {
+        let apart = {
+            let (h, b) = (bots[0].position(&places), bots[1].position(&places));
+            (h.0 - b.0).hypot(h.1 - b.1)
+        };
+        breached = apart < 1.0 || more_in_it && breached;
+        bots[0].down = breached.then_some(Down::Field);
+        let mut inputs: Vec<RobotInput> =
+            bots.iter_mut().map(|b| b.report_whole(&places)).collect();
+        if breached {
+            makes(&mut inputs[0]);
+        }
+        let decision = core.begin_tick(&inputs);
+        for dispatch in &decision.dispatches {
+            core.confirm_dispatch(dispatch.task_uuid, dispatch.robot_id);
+            let bot = bots.iter_mut().find(|bot| bot.id == dispatch.robot_id);
+            bot.expect("a robot").take(&dispatch.spec);
+        }
+        for verdict in &decision.interrupts {
+            outcome.deliver(&mut bots, verdict);
+        }
+        core.finish_tick();
+        for bot in &mut bots {
+            bot.drive_on(&places);
+            for event in &bot.events {
+                if let RobotTaskEvent::TaskCompleted { task_id, .. } = event
+                    && let Some(name) = waiting.remove(task_id)
+                {
+                    done.insert(name);
+                }
+            }
+        }
+        let all: Vec<&Bot> = bots.iter().collect();
+        assert_eq!(meeting(&core, &all, &places), None);
+    }
+    assert!(!outcome.cancels.contains_key("H"), "{outcome:?}");
+    (outcome.cancels.get("B").copied().unwrap_or(0), done)
+}
+
+/// The robot in the field gives way, the other drives on once it has gone, and then both
+/// end their work: a robot of the fleet's own, whose alarm for the field refuses work once
+/// it has stood long, and one of VDA 5050, which says no more than that its field is
+/// breached.
+#[test]
+fn a_ring_a_protective_field_closes_is_driven_out_of() {
+    let ours = |grade| {
+        move |robot: &mut RobotInput| {
+            robot.reported_alarms = vec![probe_fleet_interface::ReportedAlarm {
+                code: "SAFETY_FIELD_SW_PROTECTIVE".to_owned(),
+                grade,
+                message: String::new(),
+                recovery: probe_fleet_interface::AlarmRecovery::Auto,
+                blocks_work: None,
+                category: None,
+                params: BTreeMap::new(),
+            }];
+        }
+    };
+    let ends = [
+        driven_past_one_in_its_field(ours(probe_fleet_interface::AlarmGrade::Warning), false, 400),
+        driven_past_one_in_its_field(ours(probe_fleet_interface::AlarmGrade::Danger), false, 400),
+        driven_past_one_in_its_field(|_| {}, false, 400),
+    ];
+    let both = BTreeSet::from(["H", "B"]);
+    assert_eq!(ends, [(1, both.clone()), (1, both.clone()), (1, both)]);
+}
+
+/// Where the other is not what stands in the field, its going frees nothing: it gives way
+/// once and is not sent to and fro.
+#[test]
+fn a_robot_that_gave_way_to_a_field_in_vain_is_not_sent_to_and_fro() {
+    let (cancels, done) = driven_past_one_in_its_field(|_| {}, true, 1_500);
+    assert_eq!((cancels, done), (1, BTreeSet::new()));
+}

@@ -9,7 +9,7 @@ use super::super::{
     STOPPED_AFTER_MS, Uuid, WaitKind, ZoneWait, node_constraint,
 };
 use crate::place_check::PlaceMotion;
-use probe_fleet_interface::RobotTaskEvent;
+use probe_fleet_interface::{AlarmGrade, AlarmRecovery, ReportedAlarm, RobotTaskEvent};
 use probe_fleet_interface::{Capabilities, capability};
 use probe_host_interface::{HostRejectionReason, HostSystem};
 use probe_router_astar::AstarRouter;
@@ -1021,5 +1021,116 @@ fn a_robot_in_the_field_of_another_gives_way_from_a_node() {
         let ring = &core.traffic_rings[&near];
         let stands = core.rings_with_no_way_aside.contains(ring);
         assert_eq!(stands, named, "{case}");
+    }
+}
+
+/// What else stops a robot that stands on its protective field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Besides {
+    Nothing,
+    /// Its own alarm for the field, grown to the grade that refuses work.
+    ItsFieldAlarm,
+    AnotherAlarm,
+    Fault,
+    Manual,
+    Tripped,
+    Silent,
+    OffNetwork,
+}
+
+/// A robot in the protective field of the one it waits for is asked to give way however
+/// long that one has stood there by then: the field alone keeps it from driving on, and it
+/// does once the other has gone. It is not where the robot on its field stands for a reason
+/// that outlasts the breach: the other would make way for one that does not drive on.
+#[test]
+fn a_robot_is_asked_out_of_a_field_however_long_it_has_been_breached() {
+    let carrier = crate::node_pairs::Footprint {
+        length_m: 2.1,
+        width_m: 1.3,
+        field_side_margin_m: 0.3,
+        field_front_margin_m: 0.3,
+    };
+    for (besides, stands_after_ms, held_after_ms, asked_at) in [
+        (Besides::Nothing, 0, 0, Some(10_000)),
+        (Besides::Nothing, 1_000, 0, Some(10_000)),
+        (Besides::Nothing, 1_000, 15_000, Some(15_000)),
+        (Besides::ItsFieldAlarm, 0, 15_000, Some(15_000)),
+        (Besides::AnotherAlarm, 0, 15_000, None),
+        (Besides::Fault, 0, 15_000, None),
+        (Besides::Manual, 0, 15_000, None),
+        (Besides::Tripped, 0, 15_000, None),
+        (Besides::Silent, 0, 15_000, None),
+        (Besides::OffNetwork, 0, 15_000, None),
+    ] {
+        let case = format!("{besides:?} {stands_after_ms} {held_after_ms}");
+        let mut core = field_core();
+        let (mission, task) = nav_mission_to("R");
+        core.submit_mission(mission).unwrap();
+        let waiting = Uuid::new_v4();
+        let at_m = |available| RobotInput {
+            footprint: Some(carrier),
+            ..input(waiting, 5.0, 0.0, available)
+        };
+        core.begin_tick(&[at_m(true)]);
+        core.confirm_dispatch(task, waiting);
+        let mut stopped = stopped_on_its_field(&mut core);
+        stopped.footprint = Some(carrier);
+        let alarm = |code: &str| ReportedAlarm {
+            code: code.to_owned(),
+            grade: AlarmGrade::Danger,
+            message: String::new(),
+            recovery: AlarmRecovery::Auto,
+            blocks_work: None,
+            category: None,
+            params: BTreeMap::new(),
+        };
+        match besides {
+            Besides::Nothing => {}
+            Besides::ItsFieldAlarm => {
+                stopped.reported_alarms = vec![alarm("SAFETY_FIELD_SW_PROTECTIVE")];
+            }
+            Besides::AnotherAlarm => stopped.reported_alarms = vec![alarm("MOTOR_HOT")],
+            Besides::Fault => stopped.reported_fault = RobotFaultState::Fault,
+            Besides::Manual => stopped.automatic = false,
+            Besides::Tripped => stopped.tripped = true,
+            Besides::Silent => stopped.silent = true,
+            Besides::OffNetwork => {
+                core.off_graph.insert(stopped.robot_id);
+            }
+        }
+        let mut held = at_m(false);
+        held.reported_executing = Some(task);
+        held.route_next = Some(1);
+        let began = core.clock.sim_time_ms();
+        let mut asked = None;
+        for _ in 0..200 {
+            let at = core.clock.sim_time_ms() - began;
+            stopped.drive.speed = if at < stands_after_ms { 0.5 } else { 0.0 };
+            let robots = [stopped.clone(), held.clone()];
+            core.node_waits.clear();
+            if at >= held_after_ms {
+                let wait = NodeWait {
+                    node: "A".to_owned(),
+                    holders: vec![stopped.robot_id],
+                    kind: WaitKind::Node,
+                };
+                core.node_waits.insert(waiting, wait);
+            }
+            core.field_stopped(&robots);
+            core.find_wait_rings(&robots);
+            let cancels = core.clear_the_way(&robots);
+            if !cancels.is_empty() {
+                assert!(cancels.iter().all(|c| c.robot_id == waiting), "{case}");
+                asked = Some(at);
+                break;
+            }
+            core.clock.advance(200).unwrap();
+        }
+        assert_eq!(asked, asked_at, "{case}");
+        // One not heard has no present breach, so its ring is none.
+        let ring = core.traffic_rings.get(&waiting);
+        assert_eq!(ring.is_none(), besides == Besides::Silent, "{case}");
+        let named = ring.is_some_and(|ring| core.rings_with_no_way_aside.contains(ring));
+        assert_eq!(named, ring.is_some() && asked_at.is_none(), "{case}");
     }
 }

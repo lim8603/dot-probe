@@ -1,6 +1,7 @@
 //! Giving way: moving an idle robot out of another's path, and robots halted by
 //! their safety field.
 
+use super::stalls::SW_PROTECTIVE_FIELD_CODE;
 use super::traffic::said_speed;
 use super::{
     BTreeMap, BTreeSet, FIELD_STOP_PUSH_AFTER_MS, FieldAhead, FleetCore, GiveWay, HashMap, HashSet,
@@ -250,6 +251,9 @@ impl FleetCore {
                 .entry(input.robot_id)
                 .or_insert(now);
         }
+        let breached = &self.field_stopped_since;
+        self.gave_way_to_field
+            .retain(|(stopped, _)| breached.contains_key(stopped));
         let busy = self.busy_in_the_way(inputs);
         let mut stopped = Vec::new();
         for input in inputs {
@@ -392,22 +396,45 @@ impl FleetCore {
             return true;
         }
         let waits = self.node_waits.contains_key(&robot) || self.traffic_waits.contains_key(&robot);
-        let off_network = (self.stranded.contains(&robot) || self.off_graph.contains(&robot))
-            && !self.rejoining.contains(&robot);
         let stands = stands_still(input)
             || said_speed(input).is_none() && self.lost_for_long(input).is_some();
         stands
-            && (!input.reported_fault.is_clear()
-                || input.tripped
-                || !input.automatic
-                || self.is_stray(robot)
-                || off_network
+            && (self.stands_whatever_others_do(input)
                 || !waits
                     && (input.field_violation
                         || input
                             .reported_alarms
                             .iter()
                             .any(ReportedAlarm::refuses_work)))
+    }
+
+    /// Whether nothing the other robots do has `input`'s robot, standing, drive on: it has a
+    /// fault, its work stopped, its key off automatic, is told to stand for a move of its
+    /// own, or is off the network and not being brought back onto it.
+    fn stands_whatever_others_do(&self, input: &RobotInput) -> bool {
+        let robot = input.robot_id;
+        let off_network = (self.stranded.contains(&robot) || self.off_graph.contains(&robot))
+            && !self.rejoining.contains(&robot);
+        !input.reported_fault.is_clear()
+            || input.tripped
+            || !input.automatic
+            || self.is_stray(robot)
+            || off_network
+    }
+
+    /// Whether `robot`, stopped, stands for nothing but its protective field, with one in it
+    /// that waits for the robot (see [`Self::find_wait_rings`]): it drives on once that one
+    /// has gone.
+    fn stands_for_its_field_alone(&self, robot: Uuid, inputs: &[RobotInput]) -> bool {
+        let input = inputs.iter().find(|input| input.robot_id == robot);
+        self.field_waits.contains_key(&robot)
+            && input.is_some_and(|input| {
+                !self.stands_whatever_others_do(input)
+                    && !input
+                        .reported_alarms
+                        .iter()
+                        .any(|a| a.code != SW_PROTECTIVE_FIELD_CODE && a.refuses_work())
+            })
     }
 
     /// Whether `robot` has stood where it cannot drive on by itself for
@@ -661,7 +688,8 @@ impl FleetCore {
     /// round. Runs after [`Self::reroute_blocked`]. See ADR-103.
     ///
     /// None gives way in a ring with a robot that has stopped (see
-    /// [`Self::has_stopped`]): the ring ends once that one drives on.
+    /// [`Self::has_stopped`]): the ring ends once that one drives on. One that stands for its
+    /// protective field alone keeps nobody from being asked out of it, however long it has.
     ///
     /// In a ring a protective field closes (see [`Self::find_wait_rings`]),
     /// the one asked is the robot traffic holds inside the field, whatever way
@@ -684,7 +712,10 @@ impl FleetCore {
             .retain(|robot, _| waiting.contains_key(robot));
         for ring in rings {
             let only = self.only_these_free(&ring, inputs);
-            let stopped = ring.iter().any(|robot| self.has_stopped(*robot));
+            let stopped = ring.iter().any(|robot| {
+                self.has_stopped(*robot)
+                    && (only.is_empty() || !self.stands_for_its_field_alone(*robot, inputs))
+            });
             if only.is_empty() || stopped {
                 if !ring
                     .iter()
@@ -784,7 +815,8 @@ impl FleetCore {
     /// One in the field is asked once it stands at the end of what it was let drive
     /// (see [`Self::where_course_changes`]), and there though it may just have turned
     /// for another change (see [`Self::may_change_course`]): nothing else frees the
-    /// ring. See ADR-106.
+    /// ring. One that gave way already is not while the field stands breached all along: it
+    /// is not what is in it, and would be sent to and fro. See ADR-106.
     ///
     /// One the shadow stopped a robot for is asked as a robot sent round is: once it
     /// has waited as long as the site says, where its course may change (see
@@ -808,7 +840,9 @@ impl FleetCore {
         };
         let in_field = ring
             .iter()
-            .filter_map(|robot| self.field_waits.get(robot))
+            .filter_map(|robot| Some((*robot, self.field_waits.get(robot)?)))
+            .filter(|(robot, near)| !self.gave_way_to_field.contains(&(*robot, **near)))
+            .map(|(_, near)| near)
             .filter(|near| !self.short_of_its_release(**near, inputs));
         let on_the_way = ring
             .iter()
@@ -1110,6 +1144,10 @@ impl FleetCore {
             },
         );
         self.giving_way.insert(input.robot_id, *task_id);
+        let of_it = self.field_waits.iter();
+        let of_it = of_it.filter(|(_, near)| **near == input.robot_id);
+        self.gave_way_to_field
+            .extend(of_it.map(|(stopped, near)| (*stopped, *near)));
         true
     }
 
