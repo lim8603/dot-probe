@@ -534,7 +534,8 @@ pub(crate) struct Left {
     /// Whether the fleet of the install this is noted on drove since without this lease.
     #[serde(default)]
     started: bool,
-    /// Whether a person had it go on in the place of the other one.
+    /// Whether a person had it go on in the place of the other one, or start beside it while that
+    /// one ran.
     #[serde(default)]
     pub(crate) asked: bool,
 }
@@ -547,7 +548,8 @@ impl Left {
 
     /// Notes on fleet `install`, on which this is noted, that it is started and drives without
     /// this pair's lease. `on_a_word` = a person had it go on in the place of the other one, so
-    /// the last records of the two are with it from now on.
+    /// the last records of the two are with it from now on. `own_way` = the other one runs, and
+    /// each has records of its own.
     ///
     /// # Errors
     ///
@@ -557,6 +559,7 @@ impl Left {
         pool: &sqlx::PgPool,
         install: Uuid,
         on_a_word: bool,
+        own_way: bool,
     ) -> Result<(), sqlx::Error> {
         let of_the_two = if on_a_word {
             serde_json::json!({
@@ -570,7 +573,7 @@ impl Left {
             serde_json::json!({})
         };
         let mut of_this_one = serde_json::json!({ "started": true });
-        if on_a_word {
+        if on_a_word || own_way {
             of_this_one["asked"] = true.into();
         }
         sqlx::query(

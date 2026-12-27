@@ -232,14 +232,16 @@ fn primary_timeline(own: Option<&pb::OwnDb>) -> Option<u32> {
 }
 
 /// Whether `host` taking the lease vouches for the primary its database already is: the
-/// first holder, or the host that last held it while its database stood explained.
+/// pair's very first holder, or the host that last held it while its database stood explained.
+/// Not the first of a pair made again after both fleets drove: the other database may have the
+/// later records.
 ///
 /// Taking the lease again is no evidence of how a database became primary. A promotion
 /// found unexplained, or never judged, stays for the new holder's own report to explain;
 /// otherwise a restart on the same host would clear the mark that keeps the old primary,
 /// and the writes only it holds, from being rewound.
 fn retakes_a_trusted_lease(lease: &PairLease, host: &str) -> bool {
-    lease.is_first()
+    lease.generation == 0
         || (lease.held_last_by(host)
             && matches!(
                 lease.lease_db,
@@ -595,8 +597,11 @@ async fn forget_alone(
 ///
 /// It is over once the other one is heard to have stopped, or was set to wait for the lease. One
 /// that is not heard any more may drive on. The alarm ends with the run that raised it, so it is
-/// recorded anew under each generation. One an action from here is at counts as running from
-/// before it is started, and is judged once that has ended.
+/// recorded anew under each generation.
+///
+/// It is recorded on the word of the other one's agent only, not while an action from here is at
+/// that fleet, and not while it is not known whether its last install landed: one that runs after
+/// it, stopped before, runs on what it was given.
 async fn watch_the_other_drive(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     pair: Uuid,
@@ -608,17 +613,18 @@ async fn watch_the_other_drive(
     if !without_it && !recorded {
         return Ok(());
     }
-    let (install, other, runs, just_heard): (Uuid, String, bool, bool) = sqlx::query_as(&format!(
+    let (install, other, runs, just_ran): (Uuid, String, bool, bool) = sqlx::query_as(
         "SELECT i.id,
                 CASE WHEN i.id = p.main_install_id THEN p.main_host ELSE p.backup_host END,
-                COALESCE(i.heard_running, false), {}
+                COALESCE(i.heard_running, false),
+                COALESCE(i.heard_running AND (i.fleet_pair_sent->>'landed')::boolean
+                         AND i.last_ran_at BETWEEN now() - interval '1 minute' AND now(), false)
            FROM fleet_pairs p
            JOIN sw_instances i ON i.id = CASE WHEN lower(p.main_host) = lower($2)
                                               THEN p.backup_install_id
                                               ELSE p.main_install_id END
           WHERE p.id = $1",
-        fleet_pair_guard::JUST_HEARD_RUNNING
-    ))
+    )
     .bind(pair)
     .bind(holder)
     .fetch_one(&mut **tx)
@@ -628,7 +634,7 @@ async fn watch_the_other_drive(
         && if recorded {
             runs
         } else {
-            just_heard && !fleet_pair_guard::is_acted_on(install)
+            just_ran && !fleet_pair_guard::is_acted_on(install)
         };
     let told = !drives || lease.both_drive == Some(lease.generation);
     if drives == recorded && told {

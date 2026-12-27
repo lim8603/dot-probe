@@ -247,10 +247,12 @@ fn last_records<'a>(
             .any(|s| s.ha_db == HaDb::Replicated)
     };
     let alone = sent.is_some_and(may_drive_without_a_lease);
-    let asked_about = |held_last: Option<Uuid>, ever: bool, other: &'a OtherRow| match held_last {
-        Some(held) if held == install => None,
-        Some(held) if held == other.id => Some((LastRecords::Other, other)),
-        _ => ever.then_some((LastRecords::Unknown, other)),
+    let asked_about = |held_last: Option<Uuid>, held: bool, other: &'a OtherRow| match held_last {
+        Some(last) if last == install => None,
+        Some(last) if last == other.id => Some((LastRecords::Other, other)),
+        _ if held => Some((LastRecords::Unknown, other)),
+        // Before the pair's first lease each drove for itself.
+        _ => (other.paired && other.ran_last).then_some((LastRecords::Other, other)),
     };
     if fleet.pair_id.is_some() {
         let judged = alone || fleet.is_left_to_a_person() && sent.is_none_or(keeps_its_own);
@@ -258,11 +260,7 @@ fn last_records<'a>(
             return None;
         }
         let other = others.iter().find(|o| o.paired)?;
-        // Before the pair's first lease only one that waited for none can have driven.
-        let drove = other.sent().map_or(other.heard_running.is_some(), |sent| {
-            may_drive_without_a_lease(&sent)
-        });
-        return asked_about(fleet.held_last, fleet.generation > 0 || drove, other);
+        return asked_about(fleet.held_last, fleet.generation > 0, other);
     }
     // One that still waits for the lease of a pair that is gone does not drive.
     if !alone {
@@ -291,8 +289,9 @@ struct OtherRow {
     fleet_pair_sent: Option<Value>,
     /// Whether the two are a pair now; otherwise they were one.
     paired: bool,
-    /// Whether it ran when it was last known; `None` = never known.
-    heard_running: Option<bool>,
+    /// Whether its agent said that it runs after the one of the fleet it is judged beside last
+    /// said so of that one. Not told of two within a minute of each other.
+    ran_last: bool,
     fleet_pair_left: Option<Value>,
 }
 
@@ -315,7 +314,9 @@ impl OtherRow {
 async fn others_of(pool: &PgPool, install: Uuid) -> Result<Vec<OtherRow>, sqlx::Error> {
     sqlx::query_as(
         "SELECT o.id, o.host_name, o.fleet_pair_sent, p.id IS NOT NULL AS paired,
-                o.heard_running, o.fleet_pair_left
+                COALESCE(o.last_ran_at > COALESCE(me.last_ran_at, '-infinity')
+                                         + interval '1 minute', false) AS ran_last,
+                o.fleet_pair_left
            FROM sw_instances me
            JOIN sw_instances o ON o.id <> me.id
            LEFT JOIN fleet_pairs p ON me.id IN (p.main_install_id, p.backup_install_id)
@@ -541,8 +542,11 @@ impl Observed {
 /// How a program comes to be known to run or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Heard {
-    /// Its agent says that it runs, or it is being started from here.
+    /// Its agent says that it runs.
     Running,
+    /// It is being started from here, or its agent is at work on it. It counts as running, so
+    /// that nothing is started beside it, but may yet come to nothing.
+    Starting,
     /// Its agent, asked now, says that it does not.
     Stopped,
     /// Its agent reported that it does not. The report may have been under way since before the
@@ -557,6 +561,7 @@ impl Heard {
     /// program waits to be started after a boot, which says nothing of how it was before.
     pub(crate) fn in_answer(managed: &pb::ManagedSoftware) -> Option<Self> {
         match Observed::of(managed) {
+            Observed::Running if !managed.busy_with.is_empty() => Some(Self::Starting),
             Observed::Running => Some(Self::Running),
             Observed::Stopped if !managed.awaits_start => Some(Self::Stopped),
             _ => None,
@@ -575,7 +580,7 @@ impl Heard {
 /// SQL: whether an install was heard running within the last minute, four times what an agent
 /// lets pass between two reports. Then a report that it does not run may be the older one, and
 /// an agent that cannot be asked is taken to say what it reported.
-pub(crate) const JUST_HEARD_RUNNING: &str = "COALESCE(heard_running
+const JUST_HEARD_RUNNING: &str = "COALESCE(heard_running
     AND heard_running_at BETWEEN now() - interval '1 minute' AND now(), false)";
 
 /// Notes what was heard of program `install`.
@@ -584,11 +589,14 @@ pub(crate) const JUST_HEARD_RUNNING: &str = "COALESCE(heard_running
 /// minute. The agent repeats it if it is so; if it was only late, believing it would have the
 /// pair's other fleet started beside this one.
 ///
-/// One that runs ends that a person had the pair's other fleet go on without it: what was said
-/// does not hold any longer, and would have the other one take over later without a question.
+/// One that runs ends that a person had the pair's other fleet go on without it, unless that one
+/// was given the lease on it: what was said does not hold any longer, and would have the other
+/// one take over later without a question. One that has the lease goes on with it when it starts
+/// again, whatever is heard of the fleet it went on without.
 pub(crate) async fn note(pool: &PgPool, install: Uuid, heard: Heard) -> Result<(), sqlx::Error> {
     let values = match heard {
-        Heard::Running => "heard_running = true, heard_running_at = now()",
+        Heard::Running => "heard_running = true, heard_running_at = now(), last_ran_at = now()",
+        Heard::Starting => "heard_running = true, heard_running_at = now()",
         Heard::Stopped => "heard_running = false",
         Heard::ReportedStopped => &format!("heard_running = {JUST_HEARD_RUNNING}"),
         Heard::PutDown => "heard_running = false, heard_running_at = NULL",
@@ -596,7 +604,10 @@ pub(crate) async fn note(pool: &PgPool, install: Uuid, heard: Heard) -> Result<(
     let ends = if heard == Heard::Running {
         "WITH ended AS (
              UPDATE fleet_pairs SET alone_install_id = NULL, updated_at = now()
-              WHERE $1 IN (main_install_id, backup_install_id) AND alone_install_id <> $1) "
+              WHERE $1 IN (main_install_id, backup_install_id) AND alone_install_id <> $1
+                AND lower(holder_host) IS DISTINCT FROM
+                    lower(CASE alone_install_id WHEN main_install_id THEN main_host
+                                                ELSE backup_host END)) "
     } else {
         ""
     };
@@ -832,6 +843,26 @@ async fn look_at(
     })
 }
 
+/// Whether a fleet a person starts goes its own way beside `other`, which has the last records:
+/// the two are no pair any more, may run side by side, and `other` runs. It does not go on in
+/// the place of that one then.
+async fn goes_its_own_way(
+    pool: &PgPool,
+    fleet: &FleetRow,
+    mine: Stands,
+    other: &OtherRow,
+    action: Action,
+) -> Result<bool, sqlx::Error> {
+    if other.paired || !fits(mine, other.stands(), false) {
+        return Ok(false);
+    }
+    let seen = look_at(pool, fleet, other, action).await?;
+    Ok(matches!(
+        seen,
+        Observed::Running | Observed::ReportedRunning
+    ))
+}
+
 /// Judges `action` on fleet `install` beside each fleet that may drive the same robots.
 ///
 /// After a boot the fleet that ran last goes first ([`ran_last`]). With automatic failover off the
@@ -849,11 +880,18 @@ async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiR
     };
     let off = |settings: Option<PairSettings>| settings.is_some_and(|s| s.ha == HaMode::Off);
     let failover_is_off = off(fleet.saved()) || off(mine.sent.and_then(|sent| sent.settings()));
-    let asked = last_records(&fleet, &others, install, mine.sent.as_ref());
+    let mut asked = last_records(&fleet, &others, install, mine.sent.as_ref());
     if let Some((last, other)) = asked
         && !(action == Action::Start || takes_a_word(action, other, failover_is_off))
     {
         return Err(held_last_elsewhere(&fleet.host_name, other, last));
+    }
+    let own_way = match asked {
+        Some((_, other)) => goes_its_own_way(pool, &fleet, mine, other, action).await?,
+        None => false,
+    };
+    if own_way {
+        asked = None;
     }
     let goes_on_alone = action == Action::Start
         && fleet.is_left_to_a_person()
@@ -925,11 +963,15 @@ async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiR
     if goes_on_alone {
         note_alone(pool, install).await?;
     }
-    let first_of =
-        note_the_last_records(pool, install, action, &fleet, drives, asked.is_some()).await?;
+    let starts = Starts {
+        drives,
+        on_a_word: asked.is_some(),
+        own_way,
+    };
+    let first_of = note_the_last_records(pool, install, action, &fleet, starts).await?;
     // Before the agent is asked: its host may be cut off before it reports the start.
     if !others.is_empty() {
-        note(pool, install, Heard::Running).await?;
+        note(pool, install, Heard::Starting).await?;
     }
     Ok(Passage {
         _claim: claim,
@@ -1126,28 +1168,43 @@ async fn note_alone(pool: &PgPool, install: Uuid) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+/// How a fleet that passed is started.
+#[derive(Clone, Copy, Debug)]
+struct Starts {
+    /// It may drive without a lease.
+    drives: bool,
+    /// A person had it go on in the place of the other one.
+    on_a_word: bool,
+    /// It is no pair with the other one any more, and starts while that one runs.
+    own_way: bool,
+}
+
 /// Notes that fleet `install`, which `action` starts, has the last records from now on, where it
-/// drives without a lease (`drives`) or a person had it go on in the place of the other one
-/// (`asked`). One that waits for its pair's lease has them once it is given it. The pair to note
-/// it on once an install has gone through, as one that fails starts nothing.
+/// drives without a lease or a person had it go on in the place of the other one. One that waits
+/// for its pair's lease has them once it is given it. The pair to note it on once an install has
+/// gone through, as one that fails starts nothing.
 async fn note_the_last_records(
     pool: &PgPool,
     install: Uuid,
     action: Action,
     fleet: &FleetRow,
-    drives: bool,
-    asked: bool,
+    starts: Starts,
 ) -> Result<Option<Uuid>, sqlx::Error> {
+    let Starts {
+        drives,
+        on_a_word,
+        own_way,
+    } = starts;
     if let Some(left) = Left::read(fleet.fleet_pair_left.as_ref())
         && (drives || fleet.pair_id.is_some())
         && fleet.pair_id != Some(left.pair_id)
     {
-        let on_a_word = asked && fleet.pair_id.is_none();
-        left.drives_since(pool, install, on_a_word).await?;
+        let on_a_word = on_a_word && fleet.pair_id.is_none();
+        left.drives_since(pool, install, on_a_word, own_way).await?;
     }
     let Some(pair) = fleet
         .pair_id
-        .filter(|_| drives || asked && !fleet.waits_here(fleet.sent().as_ref()))
+        .filter(|_| drives || on_a_word && !fleet.waits_here(fleet.sent().as_ref()))
         .filter(|_| fleet.held_last != Some(install))
     else {
         return Ok(None);
