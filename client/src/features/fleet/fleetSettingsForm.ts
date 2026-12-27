@@ -15,6 +15,7 @@ export type FieldKey =
   | 'newPlaceWait'
   | 'swUpdate'
   | 'driveStall'
+  | 'driveDanger'
   | 'offGraphFactor'
   | 'offGraphDistance'
   | 'clockWarn'
@@ -187,6 +188,14 @@ export const SETTING_COLUMNS: readonly (readonly { section: SectionKey; fields: 
         { key: 'swUpdate', part: 'sw-update', name: 'timeout_mins', unit: 'minutes', step: 1 },
         { key: 'driveStall', part: 'drive-stall', name: 'timeout_s', unit: 'seconds', step: 1 },
         {
+          key: 'driveDanger',
+          part: 'drive-stall',
+          name: 'danger_after_s',
+          unit: 'seconds',
+          step: 10,
+          onlyChanged: true,
+        },
+        {
           key: 'offGraphFactor',
           part: 'network',
           name: 'off_graph_size_factor',
@@ -233,14 +242,32 @@ export const SETTING_COLUMNS: readonly (readonly { section: SectionKey; fields: 
 export const SETTING_FIELDS: readonly SettingField[] = SETTING_COLUMNS.flat().flatMap((s) => s.fields);
 
 /**
- * Fields the fleet refuses for how they stand to another of the same part, and that other. Of the
- * wireless pair either may be the one a person changed, so each has words that name the other.
+ * Fields the fleet refuses for how they stand to another of the same part, and that other. Where
+ * either of a pair may be the one a person changed, each has words that name the other.
  */
 export const ORDERED_AGAINST = {
   clockError: 'clockWarn',
   linkDropGap: 'offline',
   offline: 'linkDropGap',
+  driveDanger: 'driveStall',
+  driveStall: 'driveDanger',
 } as const satisfies Partial<Record<FieldKey, FieldKey>>;
+
+/**
+ * Pairs the fleet takes only in order, a value kept as it is judged like a new one. The problem is
+ * told at the first of `told` that was changed, or at the first when none of them was.
+ */
+const ORDERS: readonly {
+  low: FieldKey;
+  high: FieldKey;
+  /** The two may not be equal either. */
+  apart?: boolean;
+  told: readonly [keyof typeof ORDERED_AGAINST, ...(keyof typeof ORDERED_AGAINST)[]];
+}[] = [
+  { low: 'clockWarn', high: 'clockError', told: ['clockError'] },
+  { low: 'linkDropGap', high: 'offline', told: ['linkDropGap', 'offline'] },
+  { low: 'driveStall', high: 'driveDanger', apart: true, told: ['driveDanger', 'driveStall'] },
+];
 
 function partOf(config: HeldConfig, field: SettingField): Record<string, number | null> | null {
   return config[field.part] as unknown as Record<string, number | null> | null;
@@ -324,24 +351,10 @@ export function readSettings(config: HeldConfig, typed: Typed): SettingsReading 
       deletes.push({ field, from: applied, to: value });
     }
   }
-  // The fleet refuses a warning past the error.
-  if (
-    (changed.has('clockWarn') || changed.has('clockError')) &&
-    !problems.clockWarn &&
-    !problems.clockError &&
-    Number(values.get('clockWarn')) > Number(values.get('clockError'))
-  ) {
-    problems.clockError = 'order';
-  }
-  // It refuses a link-drop gap past the offline threshold too, a kept gap as well as a new one, so
-  // the field that was changed says so.
-  if (
-    (changed.has('linkDropGap') || changed.has('offline')) &&
-    !problems.linkDropGap &&
-    !problems.offline &&
-    Number(values.get('linkDropGap')) > Number(values.get('offline'))
-  ) {
-    problems[changed.has('linkDropGap') ? 'linkDropGap' : 'offline'] = 'order';
+  for (const { low, high, apart, told } of ORDERS) {
+    if (!(changed.has(low) || changed.has(high)) || problems[low] || problems[high]) continue;
+    const [under, over] = [Number(values.get(low)), Number(values.get(high))];
+    if (under > over || (apart && under === over)) problems[told.find((key) => changed.has(key)) ?? told[0]] = 'order';
   }
   const updates = CONFIG_PARTS.flatMap((part) => {
     const fields = SETTING_FIELDS.filter((f) => f.part === part);

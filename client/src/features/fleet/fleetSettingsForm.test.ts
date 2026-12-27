@@ -241,6 +241,20 @@ describe('readSettings', () => {
     expect(readSettings(long, { offline: '' }).problems).toEqual({ offline: 'range' });
   });
 
+  it('holds a blocked robot raised to Danger no later than its alarm starts, at the field that was changed', () => {
+    expect(readSettings(CONFIG, { driveStall: '180' }).problems).toEqual({ driveStall: 'order' });
+    expect(readSettings(CONFIG, { driveStall: '179' }).updates).toEqual([
+      { part: 'drive-stall', body: { timeout_s: 179 } },
+    ]);
+    const long = { ...CONFIG, 'drive-stall': { ...CONFIG['drive-stall'], timeout_s: 100 } };
+    expect(readSettings(long, { driveDanger: '100' }).problems).toEqual({ driveDanger: 'order' });
+    expect(readSettings(long, { driveDanger: '90', driveStall: '95' }).problems).toEqual({ driveDanger: 'order' });
+    // Both in one save, as the fleet judges them together.
+    expect(readSettings(long, { driveDanger: '90', driveStall: '80' }).updates).toEqual([
+      { part: 'drive-stall', body: { timeout_s: 80, danger_after_s: 90 } },
+    ]);
+  });
+
   it('reads a value below zero, and holds one typed without its minus sign', () => {
     expect(readSettings(CONFIG, { weakWifi: '-80' }).updates).toEqual([
       { part: 'comms', body: { offline_after_secs: 10, weak_wifi_dbm: -80 } },
