@@ -170,8 +170,9 @@ pub const FLEET_PAIR_NO_INSTALLS: &str = "fleet_pair.no_installs";
 /// The fleet of the pair's other host runs on settings beside which this one may not be
 /// started. Params: `host`, `other`, `other_install`, `former` (`true`: the two are no pair
 /// any more), `confirmable`, `by_report` (`true`: its agent reported so and does not answer
-/// now), `takes_over` (`true`: the one on `host` would go on in the place of the one on
-/// `other`, which held the pair's lease last, and may lack records of that one).
+/// now), `last_records` (`other`: they are on `other`; `unknown`: nobody can tell; `here`: on
+/// `host`, or it does not matter), `takes_over` (`true`: not `here`, so the one on `host` would
+/// go on in the place of the one on `other` and may lack records of that one).
 pub const FLEET_PAIR_OTHER_RUNNING: &str = "fleet_pair.other_running";
 /// Nobody can say whether it runs. Params: as [`FLEET_PAIR_OTHER_RUNNING`]; with
 /// `confirmable` = `true` the same request goes through once `confirmed_stopped` names
@@ -180,9 +181,9 @@ pub const FLEET_PAIR_OTHER_UNKNOWN: &str = "fleet_pair.other_unknown";
 /// It is stopped, by its agent's word, and the one on `host` would go on in its place. Params:
 /// as [`FLEET_PAIR_OTHER_UNKNOWN`], and confirmed as there.
 pub const FLEET_PAIR_TAKES_OVER: &str = "fleet_pair.takes_over";
-/// The one on `host` would run without the pair's lease, on a database per host, and `other`
-/// held that lease last: the later records are there. Params: as
-/// [`FLEET_PAIR_OTHER_RUNNING`]; nobody's word lets it through.
+/// The one on `host` is not known to have the last records of the two, which have a database
+/// each, and this action asks nobody. Params: as [`FLEET_PAIR_OTHER_RUNNING`]. A person starts
+/// it instead and is asked.
 pub const FLEET_PAIR_OTHER_HELD_LAST: &str = "fleet_pair.other_held_last";
 /// Another install or start of the pair's fleets has not ended.
 pub const FLEET_PAIR_UNDER_WAY: &str = "fleet_pair.under_way";

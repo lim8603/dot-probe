@@ -91,8 +91,8 @@ pub struct FleetPair {
     /// again on them, also when it is of the version the fleet runs; where the two fleets may
     /// not run together until both have them, it is refused while the other one is not stopped
     /// (409 `fleet_pair.other_running` or `fleet_pair.other_unknown`). A fleet is not set to
-    /// run without the lease of a pair that keeps a database per host where the other host held
-    /// that lease last (409 `fleet_pair.other_held_last`): its database has the later records.
+    /// run without the lease of a pair that keeps a database per host where it is not known to
+    /// have the last records (409 `fleet_pair.other_held_last`): a person starts it first.
     pub main_awaits_install: bool,
     pub backup_awaits_install: bool,
     /// The lease lengths `settings.lease_ttl_secs` may be saved as, seconds, and the one a

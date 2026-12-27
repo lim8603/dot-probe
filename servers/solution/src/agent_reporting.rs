@@ -557,7 +557,7 @@ static START_HELD: std::sync::LazyLock<
 ///
 /// The wait of one whose partner runs is over, and so is that of one not to start on its own:
 /// left waiting, it would start by itself hours later, when a person stops the partner or turns
-/// the option on. Over too is the wait of one whose partner has the later records, which no time
+/// the option on. Over too is the wait of one not known to have the last records, which no time
 /// changes. One whose partner cannot be asked waits [`START_WAITS_FOR`].
 pub async fn start_awaiting(pool: &PgPool, frame: &pb::HealthReport) {
     let installs = match installs_of(pool, &frame.agent_id).await {
