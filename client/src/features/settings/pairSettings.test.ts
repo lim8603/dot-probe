@@ -173,9 +173,9 @@ describe('what the fleets run on', () => {
 describe('restsOnAutostart', () => {
   const off = pair({ settings: OFF, main_awaits_install: false, backup_awaits_install: false });
 
-  it('names the stopped fleet that its host would start beside the one left running', () => {
+  it('names the stopped fleet that may come up in place of the one left running', () => {
     expect(restsOnAutostart(off, facts(runs('serving', OFF), silent('Stopped', true)))).toBe('backup');
-    // The one left running need not answer here for the other to come back beside it.
+    // The one left running need not answer here for the other to be named.
     expect(restsOnAutostart(off, facts(silent('Stopped', true), silent('Running')))).toBe('main');
   });
 

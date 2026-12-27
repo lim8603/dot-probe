@@ -196,7 +196,7 @@
       "BRAKE_FAULT": "A brake reports a fault but still holds",
       "LOCALIZATION_LOST": "The pose estimate was lost; the robot pauses until it comes back",
       "LOCALIZATION_INIT_TIMEOUT": "The search for the first pose ran past its timeout",
-      "SAFETY_FIELD_SW_PROTECTIVE": "A safety scanner's software protective field was breached; the robot stopped at once",
+      "SAFETY_FIELD_SW_PROTECTIVE": "A safety scanner detected an obstacle in its protective field and the robot stopped — it drives on by itself once the obstacle is gone",
       "SAFETY_FIELD_SET_UNCONFIRMED": "The safety scanner has not confirmed the selected field set",
       "SAFETY_SCANNER_COMM_LOSS": "Communication with the safety scanner is lost; its fields are unknown",
       "OPERATING_SWITCH_COMM_LOSS": "Communication with the operating switch is lost; the selected mode is unknown",
