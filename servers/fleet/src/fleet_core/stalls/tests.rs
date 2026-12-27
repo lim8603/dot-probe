@@ -537,3 +537,21 @@ fn a_robot_stopped_by_its_software_protective_field_stalls_only_in_a_ring() {
         );
     }
 }
+
+/// The time a person had the robot is not time it was blocked: given back where
+/// it stood, it has as long to set off as any other.
+#[test]
+fn a_robot_given_back_by_a_person_is_not_at_once_in_danger() {
+    let (mut core, robot) = blocked_core();
+    let driving = input(robot, 1.0, 0.0, false);
+    let by_hand = [RobotInput {
+        automatic: false,
+        mode_unsaid: false,
+        ..driving.clone()
+    }];
+    stall_ticks(&mut core, &by_hand, seconds(5));
+    stall_ticks(&mut core, std::slice::from_ref(&driving), seconds(1));
+    assert_ne!(grade(&core, robot), Some(AlarmGrade::Danger));
+    stall_ticks(&mut core, &[driving], seconds(3));
+    assert_eq!(grade(&core, robot), Some(AlarmGrade::Danger));
+}

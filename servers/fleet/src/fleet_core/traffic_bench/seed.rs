@@ -739,7 +739,7 @@ fn pick(site: &Site, number: u64) -> Picked {
                     from: 0,
                     paused: false,
                     bodied: true,
-                    down: false,
+                    down: None,
                     faulted: None,
                     model: None,
                     rolling: Some(Rolling::new(dice.between(0.5, 1.5))),

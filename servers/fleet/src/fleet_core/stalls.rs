@@ -231,7 +231,8 @@ impl FleetCore {
     /// limit: from where it stopped it has not got [`STALL_CLEAR_M`], however
     /// often it crept on or turned, so the alarm then stands until it has, or
     /// the robot stops being watched, or its task changes. One people have taken
-    /// over does not rise: they are at it already. See ADR-079.
+    /// over does not rise, and is not blocked for as long as they have it: they are
+    /// at it already. See ADR-079.
     ///
     /// Watched = the fleet holds a route for the robot, or a move it holds back
     /// while the robot's first leg is held, or the drive shadow holds it on the way of work
@@ -373,13 +374,20 @@ impl FleetCore {
             (at, was) => at != was,
         };
         let new_task = watch.task != here.task;
-        let mut blocked = watch.blocked.filter(|b| !new_task && !b.left_by(here.at));
+        let taken_over = !input.automatic && !input.mode_unsaid;
+        let mut blocked = watch
+            .blocked
+            .filter(|b| !new_task && !taken_over && !b.left_by(here.at));
         if let Some(blocked) = &mut blocked {
             blocked.at = blocked.at.or(here.at);
         }
         // Position alone: one turning on the spot gets nowhere.
-        if new_task || !moved {
-            let stopped = if new_task { &here } else { &*watch };
+        if new_task || taken_over || !moved {
+            let stopped = if new_task || taken_over {
+                &here
+            } else {
+                &*watch
+            };
             blocked.get_or_insert(Blocked {
                 at: stopped.at,
                 since_ms: stopped.since_ms,
@@ -391,11 +399,8 @@ impl FleetCore {
         }
         watch.blocked = blocked;
         let stood_ms = now_ms.saturating_sub(watch.since_ms);
-        let taken_over = !input.automatic && !input.mode_unsaid;
-        let blocked_long = !taken_over
-            && blocked.is_some_and(|b| {
-                now_ms.saturating_sub(b.since_ms) >= self.drive_stall_danger_after_ms
-            });
+        let blocked_long = blocked
+            .is_some_and(|b| now_ms.saturating_sub(b.since_ms) >= self.drive_stall_danger_after_ms);
         if blocked_long {
             Some(AlarmGrade::Danger)
         } else if !start_over && (stood_ms >= self.drive_stall_timeout_ms || no_way_aside) {
