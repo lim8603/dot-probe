@@ -193,6 +193,7 @@ function SettingsEditor({
               {t('fleetPairs.settings.offNeverOn')}
             </Typography>
           )}
+          <Typography sx={{ fontSize: fs.help }}>{t('fleetPairs.settings.offUpgrade')}</Typography>
           <Typography sx={{ fontSize: fs.help }}>{t('fleetPairs.settings.offForGood')}</Typography>
         </Stack>
       )}
@@ -301,7 +302,10 @@ function Standing({
       <>
         <NoneAfterOutage pair={pair} facts={facts} canOperate={canOperate} />
         <Alert severity="warning" data-pair-started-in-place>
-          {t('fleetPairs.settings.startedInPlace', { host: hostOf(pair, inPlace), other: hostOf(pair, otherSide(inPlace)) })}
+          {t(inPlace.joinable ? 'fleetPairs.settings.startedInPlace' : 'fleetPairs.settings.startedInPlaceOff', {
+            host: hostOf(pair, inPlace.side),
+            other: hostOf(pair, otherSide(inPlace.side)),
+          })}
         </Alert>
       </>
     );

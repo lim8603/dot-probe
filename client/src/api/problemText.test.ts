@@ -54,9 +54,14 @@ describe('problemText', () => {
     const reason_params = { host: 'fleet-1b', other: 'fleet-1a' };
     for (const lng of ['ko', 'en', 'zh']) {
       for (const reason_code of ['fleet_pair.takes_over', 'fleet_pair.other_held_last']) {
-        const said = problemText(tOf(lng), { reason_code, reason_params });
-        expect(said, `${lng} ${reason_code}`).toContain('fleet-1a');
-        expect(said, `${lng} ${reason_code}`).toContain('fleet-1b');
+        const saidOf = (last_records: string) =>
+          problemText(tOf(lng), { reason_code, reason_params: { ...reason_params, last_records } });
+        for (const said of [problemText(tOf(lng), { reason_code, reason_params }), saidOf('other'), saidOf('unknown')]) {
+          expect(said, `${lng} ${reason_code}`).toContain('fleet-1a');
+          expect(said, `${lng} ${reason_code}`).toContain('fleet-1b');
+        }
+        // Not known to be there is not said to be there.
+        expect(saidOf('unknown'), `${lng} ${reason_code}`).not.toBe(saidOf('other'));
       }
     }
   });
