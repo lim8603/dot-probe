@@ -23,6 +23,13 @@
 //! lease last takes it back unless the other one was set so since: of one never given any
 //! settings from here it knows as much as it did while it held the lease.
 //!
+//! While automatic failover is off, a person may start one fleet of such a pair to go on without
+//! the other ([`crate::fleet_pair_guard`]). The lease is given to that one whatever is known of
+//! the other host, so that its database is promoted on the same path as in a failover: the
+//! person has said that the other fleet is stopped, and that orders only it answered may be
+//! missing. A holder that still renews keeps its lease all the same. The word stands until the
+//! other host drives again, so that the fleet also goes on when it dies and starts anew.
+//!
 //! The witness also settles the pair's databases, because it knows whom it gave the
 //! lease to. The holder reports whether it promoted its standby with the lease; a host
 //! that does not hold it reports its own database while it stands by. A primary behind
@@ -112,6 +119,8 @@ pub struct PairLease {
     pub main_waits: Waits,
     /// Likewise the backup's.
     pub backup_waits: Waits,
+    /// The host whose fleet a person had go on without the other one, automatic failover off.
+    pub alone_host: Option<String>,
 }
 
 impl PairLease {
@@ -132,6 +141,13 @@ impl PairLease {
     /// Whether `host` held the lease last.
     fn held_last_by(&self, host: &str) -> bool {
         self.holder_host
+            .as_deref()
+            .is_some_and(|h| h.eq_ignore_ascii_case(host))
+    }
+
+    /// Whether a person had the fleet of `host` go on without the other one.
+    fn goes_on_alone(&self, host: &str) -> bool {
+        self.alone_host
             .as_deref()
             .is_some_and(|h| h.eq_ignore_ascii_case(host))
     }
@@ -271,6 +287,8 @@ pub enum Verdict {
 /// has stayed silent for `MAIN_WAIT_LEASES` lease lengths since then (the main
 /// down when the pair first starts). After a restart of this server the wait
 /// starts over, which only delays the backup. See ADR-082.
+///
+/// The host a person had go on alone waits for nothing but a lease that is held.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn judge_claim(
@@ -300,10 +318,13 @@ pub fn judge_claim(
         }
         // The other host gave the lapsed holder its vote for the holder's length
         // and counted its silence on its own: they must be the same.
-        let other_host = !lease.held_last_by(host);
+        let other_host = !lease.held_last_by(host) && !lease.goes_on_alone(host);
         if other_host && lease.holder_ttl.is_some_and(|held| held != ttl) {
             return Verdict::Refused("lease_length_differs");
         }
+    }
+    if lease.goes_on_alone(host) {
+        return Verdict::Granted { taken: true };
     }
     // Free or lapsed. The host that held it last owns the primary database; the
     // other host may take it only from a standby the holder reported synchronous.
@@ -326,7 +347,8 @@ pub fn judge_claim(
 /// host of a pair whose lease has changed hands before and has heard no beat of
 /// the other fleet since it started (`peer_unheard`): what it last heard of its
 /// database is gone with its restart, and the holder's report here may be older
-/// than the beats that called it behind. A person promotes it.
+/// than the beats that called it behind. A person promotes it, by having it go on
+/// alone.
 #[must_use]
 pub fn judge_unconfirmed(
     lease: &PairLease,
@@ -336,7 +358,10 @@ pub fn judge_unconfirmed(
 ) -> Verdict {
     match verdict {
         Verdict::Granted { taken: true }
-            if peer_unheard && lease.generation > 0 && !lease.held_last_by(host) =>
+            if peer_unheard
+                && lease.generation > 0
+                && !lease.held_last_by(host)
+                && !lease.goes_on_alone(host) =>
         {
             Verdict::Refused("standby_unconfirmed")
         }
@@ -347,16 +372,18 @@ pub fn judge_unconfirmed(
 /// The lease [`judge_claim`] granted, unless a host takes it while the other one's fleet was
 /// last given settings on which it does not wait here: it would drive the robots beside the
 /// new holder. When nothing is known of that one, only the host that held the lease last
-/// takes it. A person sets both hosts alike.
+/// takes it. A person sets both hosts alike, or has seen the other one stopped and has this one
+/// go on alone.
 #[must_use]
 pub fn judge_settings(lease: &PairLease, host: &str, verdict: Verdict) -> Verdict {
     match verdict {
         Verdict::Granted { taken: true }
-            if match lease.other_waits(host) {
-                Waits::Here => false,
-                Waits::Elsewhere => true,
-                Waits::Unknown => !lease.held_last_by(host),
-            } =>
+            if !lease.goes_on_alone(host)
+                && match lease.other_waits(host) {
+                    Waits::Here => false,
+                    Waits::Elsewhere => true,
+                    Waits::Unknown => !lease.held_last_by(host),
+                } =>
         {
             Verdict::Refused("other_host_set_differently")
         }
@@ -441,6 +468,7 @@ struct Row {
     lease_db: String,
     lease_timeline: Option<i64>,
     settings_saved: bool,
+    alone_host: Option<String>,
     main_sent: Option<serde_json::Value>,
     backup_sent: Option<serde_json::Value>,
 }
@@ -452,6 +480,8 @@ async fn lock_pair(
     let row: Option<Row> = sqlx::query_as(
         "SELECT main_host, backup_host, holder_epoch, holder_host, lease_ttl_ms, generation,
                 standby_db, lease_db, lease_timeline, ha IS NOT NULL AS settings_saved,
+                CASE alone_install_id WHEN main_install_id THEN main_host
+                                      WHEN backup_install_id THEN backup_host END AS alone_host,
                 (SELECT fleet_pair_sent FROM sw_instances WHERE id = main_install_id)
                     AS main_sent,
                 (SELECT fleet_pair_sent FROM sw_instances WHERE id = backup_install_id)
@@ -489,8 +519,22 @@ async fn lock_pair(
             lease_db: LeaseDb::from_columns(&row.lease_db, row.lease_timeline),
             main_waits,
             backup_waits,
+            alone_host: row.alone_host,
         }
     }))
+}
+
+/// Ends that a person had one fleet of `pair` go on without the other.
+async fn forget_alone(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    pair: Uuid,
+) -> Result<(), Status> {
+    sqlx::query("UPDATE fleet_pairs SET alone_install_id = NULL, updated_at = now() WHERE id = $1")
+        .bind(pair)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| internal(&e))?;
+    Ok(())
 }
 
 /// Records an event of `kind` for `host` under the lease's generation; `None` when one is
@@ -807,10 +851,14 @@ impl FleetWitnessService for FleetWitness {
                     lease.holder_host = Some(req.host.clone());
                     lease.holder_ttl = Some(ttl);
                     lease.standby_db = StandbyDb::Unknown;
+                    // A word that had the other host's fleet go on alone ends here.
+                    let alone = lease.goes_on_alone(&req.host);
                     sqlx::query(
                         "UPDATE fleet_pairs SET holder_epoch = $2, holder_host = $3,
                                 generation = $4, lease_ttl_ms = $5, standby_db = 'unknown',
-                                lease_db = $6, lease_timeline = NULL, updated_at = now()
+                                lease_db = $6, lease_timeline = NULL,
+                                alone_install_id = CASE WHEN $7 THEN alone_install_id END,
+                                updated_at = now()
                           WHERE id = $1",
                     )
                     .bind(id)
@@ -819,6 +867,7 @@ impl FleetWitnessService for FleetWitness {
                     .bind(lease.generation)
                     .bind(i32::try_from(ttl.as_millis()).unwrap_or(i32::MAX))
                     .bind(lease.lease_db.columns().0)
+                    .bind(alone)
                     .execute(&mut *tx)
                     .await
                     .map_err(|e| internal(&e))?;
@@ -859,6 +908,13 @@ impl FleetWitnessService for FleetWitness {
         let reason = match judge_renewal(&lease, epoch, &req.host) {
             Verdict::Refused(reason) => reason,
             Verdict::Granted { .. } => {
+                if lease.alone_host.is_some() && !lease.goes_on_alone(&req.host) {
+                    // The fleet a person saw stopped runs: what was said does not have the
+                    // other one take over from it later, when nobody is asked.
+                    forget_alone(&mut tx, id).await?;
+                    tracing::warn!(pair = %id, host = %req.host,
+                                   "fleet pair: a fleet a person saw stopped renews the lease");
+                }
                 if lease.standby_db != standby {
                     sqlx::query(
                         "UPDATE fleet_pairs SET standby_db = $2, updated_at = now() WHERE id = $1",
@@ -1047,6 +1103,7 @@ mod tests {
             lease_db: LeaseDb::Pending { retaken: true },
             main_waits: Waits::Here,
             backup_waits: Waits::Here,
+            alone_host: None,
         }
     }
 
@@ -1146,6 +1203,66 @@ mod tests {
             judge_settings(&held, "b", Verdict::Refused("held")),
             Verdict::Refused("held")
         );
+    }
+
+    /// The host a person had go on alone takes the lease whatever the other one's state is, but
+    /// not from a holder that has not lapsed. It says nothing of any other host.
+    #[test]
+    fn the_host_a_person_had_go_on_alone_waits_only_for_a_live_holder() {
+        let a = Uuid::new_v4();
+        let started = Instant::now();
+        let judge = |lease: &PairLease, host: &str, at| {
+            let claim = judge_claim(lease, None, started, at, Uuid::new_v4(), host, TTL, started);
+            judge_unconfirmed(lease, host, true, judge_settings(lease, host, claim))
+        };
+        let held = |standby_db| held_by_a(a, standby_db);
+        let free = |standby_db| PairLease {
+            holder_epoch: None,
+            ..held(standby_db)
+        };
+        let cases = [
+            ("waiting_for_main", lease()),
+            ("standby_behind", held(StandbyDb::Behind)),
+            ("standby_behind", free(StandbyDb::Unknown)),
+            ("standby_unconfirmed", free(StandbyDb::Synchronous)),
+            (
+                "lease_length_differs",
+                PairLease {
+                    holder_ttl: Some(TTL / 2),
+                    ..held(StandbyDb::Synchronous)
+                },
+            ),
+            (
+                "other_host_set_differently",
+                PairLease {
+                    main_waits: Waits::Elsewhere,
+                    ..held(StandbyDb::Synchronous)
+                },
+            ),
+        ];
+        let lapsed = started + TTL;
+        for (reason, lease) in cases {
+            assert_eq!(judge(&lease, "b", lapsed), Verdict::Refused(reason));
+            let of_the_main = PairLease {
+                alone_host: Some("a".to_owned()),
+                ..lease.clone()
+            };
+            assert_eq!(judge(&of_the_main, "b", lapsed), Verdict::Refused(reason));
+            let alone = PairLease {
+                alone_host: Some("B".to_owned()),
+                ..lease
+            };
+            assert_eq!(
+                judge(&alone, "b", lapsed),
+                Verdict::Granted { taken: true },
+                "{reason}"
+            );
+            assert_eq!(judge(&alone, "c", lapsed), Verdict::Refused("not_a_member"));
+            if alone.holder_epoch.is_some() {
+                let live = lapsed - Duration::from_millis(1);
+                assert_eq!(judge(&alone, "b", live), Verdict::Refused("held"));
+            }
+        }
     }
 
     #[test]

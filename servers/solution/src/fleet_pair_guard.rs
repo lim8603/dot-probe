@@ -27,6 +27,19 @@
 //! over the person, asked now or by a report of just now: one that is not reached from here
 //! may still report.
 //!
+//! Of a pair that keeps a database per host, the fleet that goes on may lack records of the
+//! other one. Two rules hold there while automatic failover is off:
+//!
+//! - A fleet that would run without the pair's lease does so only where the lease was held last
+//!   ([`FleetRow::held_last`]). On the other host it would drive on the records from before the
+//!   lease passed on, and orders answered since would be gone without a word. There it is a
+//!   refusal for every action, also when the other fleet is stopped.
+//! - A person may start the one that waits for the lease at this server to go on in the place of
+//!   the one that held it last. It is asked for also when that one's agent says that it is
+//!   stopped, as that does not say where the records are. The pair keeps which fleet it was
+//!   (`fleet_pairs.alone_install_id`), and the witness gives it the lease
+//!   ([`crate::fleet_witness`]). That holds until the other fleet drives again.
+//!
 //! After a host boots its agent leaves the start of such a fleet to this server, which judges it
 //! here too ([`Action::Boot`]): what the host recorded may be from before the other fleet was
 //! started in its place. Nobody is there to give a word then, so a partner no agent answers for
@@ -54,6 +67,7 @@ use crate::entities::sw_operations::InstallBreak;
 use crate::error::{ApiError, ApiResult};
 use crate::fleet_pair_settings::{Sent, saved};
 use crate::message_codes as codes;
+use crate::solution_fleets;
 
 /// How long the other host's agent may take to say whether its fleet runs. It asks each of
 /// its programs first.
@@ -111,13 +125,20 @@ struct FleetRow {
     ha: Option<String>,
     ha_db: Option<String>,
     lease_ttl_secs: Option<i32>,
+    /// The pair's fleet install on the host that holds its lease, or held it last.
+    held_last: Option<Uuid>,
+    /// The pair's fleet a person had go on alone.
+    alone_install_id: Option<Uuid>,
 }
 
 impl FleetRow {
     async fn read(pool: &PgPool, install: Uuid) -> ApiResult<Self> {
         sqlx::query_as(
             "SELECT si.host_name, si.fleet_pair_sent, p.id AS pair_id, p.ha, p.ha_db,
-                    p.lease_ttl_secs
+                    p.lease_ttl_secs, p.alone_install_id,
+                    CASE lower(p.holder_host)
+                        WHEN lower(p.main_host) THEN p.main_install_id
+                        WHEN lower(p.backup_host) THEN p.backup_install_id END AS held_last
                FROM sw_instances si
                LEFT JOIN fleet_pairs p ON si.id IN (p.main_install_id, p.backup_install_id)
               WHERE si.id = $1",
@@ -136,6 +157,27 @@ impl FleetRow {
             self.lease_ttl_secs,
         )
     }
+
+    /// Whether this fleet, on what it was last given (`sent`), waits for its pair's lease at
+    /// this server while the pair's automatic failover is saved off: started by a person, it is
+    /// to go on without the other one.
+    fn may_go_on_alone(&self, sent: Option<&Sent>) -> bool {
+        self.saved()
+            .is_some_and(|s| s.ha == HaMode::Off && s.ha_db == HaDb::Replicated)
+            && self.waits_here(sent)
+    }
+
+    fn waits_here(&self, sent: Option<&Sent>) -> bool {
+        self.pair_id
+            .is_some_and(|pair| Waits::of(sent, pair) == Waits::Here)
+    }
+}
+
+/// Whether a fleet last given `sent` may drive without a lease on a database of its own host.
+fn may_drive_without_a_lease(sent: &Sent) -> bool {
+    sent.possible()
+        .chain([sent.named()])
+        .any(|s| s.ha == HaMode::Off && s.ha_db == HaDb::Replicated)
 }
 
 /// A fleet that may drive the same robots.
@@ -476,15 +518,24 @@ async fn last_known_stopped(pool: &PgPool, install: Uuid) -> Result<bool, sqlx::
         .await
 }
 
-/// The refusal of an action on the fleet on `host` beside `other`. `confirmable` = the same
-/// request goes through with `other` among its `confirmed_stopped`. `by_report` = the agent of
-/// `other` reported just now that its fleet runs, and does not say so when asked.
+/// What a refusal says beside the two hosts.
+#[derive(Clone, Copy, Debug, Default)]
+struct Details {
+    /// The same request goes through with the other fleet among its `confirmed_stopped`.
+    confirmable: bool,
+    /// The other one's agent reported just now that its fleet runs, and does not say so when
+    /// asked.
+    by_report: bool,
+    /// The fleet would go on in the place of the other one, which held the lease last.
+    takes_over: bool,
+}
+
+/// The refusal of an action on the fleet on `host` beside `other`.
 fn refused(
     code: &str,
     host: &str,
     other: &OtherRow,
-    confirmable: bool,
-    by_report: bool,
+    details: Details,
     message: String,
 ) -> ApiError {
     ApiError::coded(
@@ -495,8 +546,9 @@ fn refused(
             ("other", other.host_name.clone()),
             ("other_install", other.id.to_string()),
             ("former", (!other.paired).to_string()),
-            ("confirmable", confirmable.to_string()),
-            ("by_report", by_report.to_string()),
+            ("confirmable", details.confirmable.to_string()),
+            ("by_report", details.by_report.to_string()),
+            ("takes_over", details.takes_over.to_string()),
         ],
         message,
     )
@@ -594,16 +646,17 @@ fn takes_a_word(action: Action, other: &OtherRow, failover_is_off: bool) -> bool
     }
 }
 
-/// Judges `action` on fleet `install` beside each fleet that may drive the same robots.
-///
-/// After a boot the fleet that ran last goes first ([`ran_last`]). With automatic failover off the
-/// other one is left to a person, as nothing hands the robots over on its own there; with it on
-/// the other one waits for it, but not for good.
-async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiResult<Passage> {
+/// Holds fleet `install` and the ones that may drive the same robots against another action, and
+/// reads them.
+async fn hold(
+    pool: &PgPool,
+    install: Uuid,
+    action: Action,
+) -> ApiResult<(Claim, FleetRow, Vec<OtherRow>)> {
     let mut claim = Claim::default();
     // Software that is no fleet of a pair is held against nothing.
     let mut others = others_of(pool, install).await?;
-    let fleet = loop {
+    loop {
         let named = others.iter().map(|o| o.id);
         let mine = (action == Action::Install || !others.is_empty()).then_some(install);
         if !claim.add(named.chain(mine)) {
@@ -620,9 +673,18 @@ async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiR
         others = others_of(pool, install).await?;
         // A pair saved meanwhile brings a fleet that is not held yet.
         if others.iter().all(|o| claim.0.contains(&o.id)) {
-            break fleet;
+            return Ok((claim, fleet, others));
         }
-    };
+    }
+}
+
+/// Judges `action` on fleet `install` beside each fleet that may drive the same robots.
+///
+/// After a boot the fleet that ran last goes first ([`ran_last`]). With automatic failover off the
+/// other one is left to a person, as nothing hands the robots over on its own there; with it on
+/// the other one waits for it, but not for good.
+async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiResult<Passage> {
+    let (claim, fleet, others) = hold(pool, install, action).await?;
     let given = (action == Action::Install)
         .then(|| given(install, &fleet, &others))
         .flatten();
@@ -633,6 +695,8 @@ async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiR
     };
     let off = |settings: Option<PairSettings>| settings.is_some_and(|s| s.ha == HaMode::Off);
     let failover_is_off = off(fleet.saved()) || off(mine.sent.and_then(|sent| sent.settings()));
+    stays_with_the_last_records(&fleet, &others, mine.sent.as_ref())?;
+    let goes_on_alone = action == Action::Start && fleet.may_go_on_alone(mine.sent.as_ref());
 
     let mut on_a_word = Vec::new();
     for other in &others {
@@ -653,29 +717,41 @@ async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiR
         // other.
         let after_it =
             yields && (other.paired || !fits) && ran_last(pool, other.id, install).await?;
-        if fits && !after_it {
+        let takes_over = goes_on_alone && fleet.held_last == Some(other.id);
+        // One that is to go on alone does not wait for the other one, whatever the two have.
+        let alone = goes_on_alone && other.paired && fleet.held_last != Some(install);
+        if fits && !after_it && !alone {
             continue;
         }
         let mut seen = observe(pool, other.id).await?;
         if after_it && seen != Observed::Running {
             return Err(goes_first(&fleet.host_name, other, &seen, failover_is_off));
         }
-        if fits {
+        if fits && !alone {
             continue;
         }
         let confirmable = takes_a_word(action, other, failover_is_off);
+        let said = confirmable && word.stopped.contains(&other.id);
         let after_a_boot = matches!(action, Action::Boot { .. });
         // After a boot nobody is told to stop it, and what was heard before it says nothing yet.
         if seen == Observed::Unknown && !after_a_boot && just_heard_running(pool, other.id).await? {
             seen = Observed::ReportedRunning;
         }
         match seen {
-            Observed::Stopped => {}
-            Observed::Unknown if confirmable && word.stopped.contains(&other.id) => {
-                on_a_word.push(other);
+            Observed::Stopped if takes_over && !said => {
+                return Err(asks_to_take_over(&fleet.host_name, other));
             }
+            Observed::Stopped if !takes_over => {}
+            Observed::Stopped | Observed::Unknown if said => on_a_word.push((other, takes_over)),
             Observed::Unknown if after_a_boot && last_known_stopped(pool, other.id).await? => {}
-            seen => return Err(must_stop_first(&fleet.host_name, other, &seen, confirmable)),
+            seen => {
+                let details = Details {
+                    confirmable,
+                    by_report: seen == Observed::ReportedRunning,
+                    takes_over,
+                };
+                return Err(must_stop_first(&fleet.host_name, other, &seen, details));
+            }
         }
     }
     // A person may have stopped or started it while the others were asked, and the report this
@@ -685,9 +761,20 @@ async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiR
             "it no longer waits to be started".to_owned(),
         ));
     }
-    for other in on_a_word {
-        take_word(pool, install, action, &fleet, other, word).await?;
+    for (other, takes_over) in on_a_word {
+        take_word(pool, install, action, &fleet, other, takes_over, word).await?;
         note(pool, other.id, Heard::PutDown).await?;
+    }
+    if goes_on_alone {
+        note_alone(pool, install).await?;
+    } else if fleet.alone_install_id.is_some_and(|alone| alone != install)
+        && !fleet.waits_here(mine.sent.as_ref())
+    {
+        // This one drives without asking for the lease.
+        forget_alone(pool, install).await?;
+    }
+    if fleet.pair_id.is_none() && !others.is_empty() {
+        solution_fleets::started_since_undone(pool, install).await?;
     }
     // Before the agent is asked: its host may be cut off before it reports the start.
     if !others.is_empty() {
@@ -715,8 +802,7 @@ fn goes_first(host: &str, other: &OtherRow, seen: &Observed, failover_is_off: bo
             codes::FLEET_PAIR_OTHER_RUNNING,
             host,
             other,
-            false,
-            false,
+            Details::default(),
             format!(
                 "the fleet on {name} ran last and is the one to go on, and automatic failover is \
                  off — the one on {host} is started by a person"
@@ -732,14 +818,63 @@ fn goes_first(host: &str, other: &OtherRow, seen: &Observed, failover_is_off: bo
         codes::FLEET_PAIR_OTHER_UNKNOWN,
         host,
         other,
-        false,
-        false,
+        Details::default(),
         format!("the fleet on {name} ran last and goes first, and {what}"),
     )
 }
 
+/// Refuses to have `fleet`, last given `sent` or about to be, run without its pair's lease where
+/// the other host held that lease last.
+fn stays_with_the_last_records(
+    fleet: &FleetRow,
+    others: &[OtherRow],
+    sent: Option<&Sent>,
+) -> ApiResult<()> {
+    let Some(other) = others
+        .iter()
+        .find(|other| fleet.held_last == Some(other.id))
+        .filter(|_| sent.is_some_and(may_drive_without_a_lease))
+    else {
+        return Ok(());
+    };
+    let (host, name) = (&fleet.host_name, &other.host_name);
+    Err(refused(
+        codes::FLEET_PAIR_OTHER_HELD_LAST,
+        host,
+        other,
+        Details::default(),
+        format!(
+            "the last records are on {name}, whose fleet drove last, and the one on {host} would \
+             run on older ones: orders answered since would be missing — start the fleet on \
+             {name}, or turn automatic failover on and install the fleet on {host} on it, which \
+             brings its database up to date"
+        ),
+    ))
+}
+
+/// The question whether the fleet on `host` is to go on in the place of `other`, which is
+/// stopped.
+fn asks_to_take_over(host: &str, other: &OtherRow) -> ApiError {
+    let name = &other.host_name;
+    refused(
+        codes::FLEET_PAIR_TAKES_OVER,
+        host,
+        other,
+        Details {
+            confirmable: true,
+            by_report: false,
+            takes_over: true,
+        },
+        format!(
+            "the fleet on {name} drove last and is stopped, and the one on {host} would go on in \
+             its place: orders only {name} has would be missing — start the fleet on {name}, or \
+             say that the one on {host} is to go on"
+        ),
+    )
+}
+
 /// The refusal of an action on the fleet on `host` while `other` is not seen stopped.
-fn must_stop_first(host: &str, other: &OtherRow, seen: &Observed, confirmable: bool) -> ApiError {
+fn must_stop_first(host: &str, other: &OtherRow, seen: &Observed, details: Details) -> ApiError {
     let name = &other.host_name;
     // How two that are no pair any more come to run side by side: nobody tells this server
     // that a host was given a database of its own.
@@ -749,9 +884,13 @@ fn must_stop_first(host: &str, other: &OtherRow, seen: &Observed, confirmable: b
         "; the two were a pair, and a fleet that has nothing to do with the other one any more is \
          taken out of it by removing its install here and registering it again"
     };
+    let missing = if details.takes_over {
+        format!("; orders only {name} has would be missing on {host}")
+    } else {
+        String::new()
+    };
     if matches!(seen, Observed::Running | Observed::ReportedRunning) {
-        let by_report = *seen == Observed::ReportedRunning;
-        let heard = if by_report {
+        let heard = if details.by_report {
             " by what its agent reported just now, though it does not say so when asked from here"
         } else {
             ""
@@ -760,16 +899,18 @@ fn must_stop_first(host: &str, other: &OtherRow, seen: &Observed, confirmable: b
             codes::FLEET_PAIR_OTHER_RUNNING,
             host,
             other,
-            false,
-            by_report,
+            Details {
+                confirmable: false,
+                ..details
+            },
             format!(
                 "the fleet on {name} is running{heard}, and the one on {host} would not wait for \
                  it on these settings: both would drive the robots — stop the fleet on {name} \
-                 first{apart}"
+                 first{apart}{missing}"
             ),
         );
     }
-    let way = if confirmable {
+    let way = if details.confirmable {
         format!(
             "have the agent of {name} answer and stop its fleet first, or go to {name}, see that \
              its fleet is stopped and say so"
@@ -781,11 +922,10 @@ fn must_stop_first(host: &str, other: &OtherRow, seen: &Observed, confirmable: b
         codes::FLEET_PAIR_OTHER_UNKNOWN,
         host,
         other,
-        confirmable,
-        false,
+        details,
         format!(
             "whether the fleet on {name} runs is not known, and the one on {host} would not wait \
-             for it on these settings: both would drive the robots — {way}{apart}"
+             for it on these settings: both would drive the robots — {way}{apart}{missing}"
         ),
     )
 }
@@ -797,11 +937,12 @@ async fn take_word(
     action: Action,
     fleet: &FleetRow,
     other: &OtherRow,
+    takes_over: bool,
     word: &Word,
 ) -> Result<(), sqlx::Error> {
     tracing::warn!(
-        host = %fleet.host_name, other = %other.host_name, action = action.as_str(),
-        user = %word.user, "a fleet goes on beside one no agent answers for, on a person's word"
+        host = %fleet.host_name, other = %other.host_name, action = action.as_str(), takes_over,
+        user = %word.user, "a fleet goes on without another one, on a person's word"
     );
     audit::record(
         pool,
@@ -814,10 +955,35 @@ async fn take_word(
             "host": fleet.host_name,
             "other": other.host_name,
             "other_install": other.id,
+            "takes_over": takes_over,
         }),
         word.ip.as_deref(),
     )
     .await
+}
+
+/// Keeps that a person had fleet `install` go on without its pair's other one.
+async fn note_alone(pool: &PgPool, install: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE fleet_pairs SET alone_install_id = $1, updated_at = now()
+          WHERE $1 IN (main_install_id, backup_install_id)",
+    )
+    .bind(install)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Ends that the other fleet of `install`'s pair goes on without this one.
+async fn forget_alone(pool: &PgPool, install: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE fleet_pairs SET alone_install_id = NULL, updated_at = now()
+          WHERE $1 IN (main_install_id, backup_install_id) AND alone_install_id <> $1",
+    )
+    .bind(install)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 async fn write(pool: &PgPool, install: Uuid, sent: Option<Value>) -> Result<(), sqlx::Error> {

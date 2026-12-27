@@ -529,6 +529,28 @@ struct Left {
     standby_db: String,
     lease_db: String,
     lease_timeline: Option<i64>,
+    /// Whether the fleet of the install this is noted on was started since.
+    #[serde(default)]
+    started: bool,
+}
+
+/// Notes on fleet `install`, whose pair was undone, that it is started: it drives alone then.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) async fn started_since_undone(
+    pool: &sqlx::PgPool,
+    install: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE sw_instances SET fleet_pair_left = fleet_pair_left || '{\"started\": true}'
+          WHERE id = $1 AND fleet_pair_left IS NOT NULL",
+    )
+    .bind(install)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 impl Left {
@@ -538,11 +560,19 @@ impl Left {
     /// One that was told to run alone since, or went to another pair, drove without this
     /// lease: its records are the later ones. When both did nobody can tell whose are, and
     /// the main goes first, which is a person's choice. Fleets on one database have the same
-    /// records, and those of a pair turned off drove without the lease all along.
-    fn carried_on(self, given: [(Uuid, Option<Sent>); 2]) -> Option<Self> {
+    /// records.
+    ///
+    /// Of a pair turned off, the fleet that held the lease last drove all along, and what each
+    /// was given does not tell whether it goes on. Once the other one was started (`started`,
+    /// by install) nobody can tell either.
+    fn carried_on(self, given: [(Uuid, Option<Sent>); 2], started: &[Uuid]) -> Option<Self> {
         let is = |value: &Option<String>, what: &str| value.as_deref() == Some(what);
-        if !is(&self.ha_db, HaDb::Replicated.as_str()) || is(&self.ha, HaMode::Off.as_str()) {
+        if !is(&self.ha_db, HaDb::Replicated.as_str()) {
             return Some(self);
+        }
+        if is(&self.ha, HaMode::Off.as_str()) {
+            let other_ran = started.iter().any(|ran| Some(*ran) != self.holder);
+            return (!other_ran).then_some(self);
         }
         let apart = |sent: Sent| {
             sent.pair_id() != Some(self.pair_id)
@@ -601,7 +631,8 @@ async fn known_before(
         .fetch_one(&mut *conn)
         .await?;
         *sent = Sent::read(given.as_ref());
-        lefts.extend(left.and_then(|left| serde_json::from_value::<Left>(left).ok()));
+        let left = left.and_then(|left| serde_json::from_value::<Left>(left).ok());
+        lefts.extend(left.map(|left| (*install, left)));
     }
     let given: Vec<(Uuid, PairSettings)> = sent
         .iter()
@@ -620,10 +651,16 @@ async fn known_before(
     if taken {
         return Ok(None);
     }
+    lefts.retain(|(_, left)| left.pair_id == pair);
+    let started: Vec<Uuid> = lefts
+        .iter()
+        .filter(|(_, left)| left.started)
+        .map(|(install, _)| *install)
+        .collect();
     let lease = lefts
         .into_iter()
-        .find(|left| left.pair_id == pair)
-        .and_then(|left| left.carried_on(sent));
+        .next()
+        .and_then(|(_, left)| left.carried_on(sent, &started));
     Ok(Some(Before {
         id: pair,
         settings,
