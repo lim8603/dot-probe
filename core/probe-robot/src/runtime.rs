@@ -6,6 +6,7 @@ use crate::admission;
 use crate::alarm::{
     ActiveAlarms, AlarmCode, AlarmTable, BATTERY_ALARMS, CATALOG, StopMode, WARNING_FIELDS, codes,
 };
+use crate::blocked::{Blocked, DEFAULT_BLOCKED_DANGER_MS};
 use crate::drive::{
     HandDrivenDrive, HandOnWheels, SteerFault, SteerFaultDrive, VirtualDrive, WheelDrive,
     steering_angles, steering_still, steering_wheels,
@@ -65,6 +66,9 @@ pub struct RobotRuntimeConfig {
     pub field_sets: Option<FieldSetConfig>,
     /// The warning before an automatic start after a long standstill.
     pub start_warning: StartWarningConfig,
+    /// How long the robot is blocked by its software protective field before that alarm
+    /// rises to a danger, ms.
+    pub blocked_danger_ms: u32,
     /// How this model drives legs with an attitude rule, docking included.
     pub leg_tuning: LegTuning,
     /// How this model checks its steering standing still; `None` for one that does
@@ -130,6 +134,7 @@ impl RobotRuntimeConfig {
             battery_from_device: false,
             field_sets: None,
             start_warning: StartWarningConfig::default(),
+            blocked_danger_ms: DEFAULT_BLOCKED_DANGER_MS,
             leg_tuning: LegTuning::default(),
             steer_check: None,
             steer_fault: None,
@@ -210,6 +215,13 @@ impl RobotRuntimeConfig {
         self
     }
 
+    /// Sets how long the robot is blocked before that alarm rises to a danger, ms.
+    #[must_use]
+    pub fn with_blocked_danger_ms(mut self, ms: u32) -> Self {
+        self.blocked_danger_ms = ms;
+        self
+    }
+
     /// Sets how this model drives legs with an attitude rule.
     #[must_use]
     pub fn with_leg_tuning(mut self, leg_tuning: LegTuning) -> Self {
@@ -267,6 +279,9 @@ pub enum RuntimeEvent {
     /// An alarm was raised, reported once until it clears. Another alarm of the same
     /// grade is reported on its own.
     AlarmRaised { code: AlarmCode, grade: AlarmGrade },
+    /// A raised alarm is graded another grade while it stands, as one a robot is blocked
+    /// by for long.
+    AlarmRegraded { code: AlarmCode, grade: AlarmGrade },
     /// A raised alarm cleared.
     AlarmCleared { code: AlarmCode },
     /// Current navigation task completed (all waypoints reached).
@@ -513,9 +528,9 @@ pub struct RobotRuntime {
     /// The path follower's command on the last tick the robot drove its path; `None`
     /// before the path's first.
     path_command: Option<VelocityCommand>,
-    /// Whether a protective field stopped the robot on its path and the pause it
-    /// started still holds, its resume hold included. See ADR-079 Am.14.
-    field_stopped: bool,
+    field_stop: FieldStop,
+    /// How long the robot has got no farther for its software protective field.
+    blocked: Blocked,
     /// Whether the brake is released, as the control loop passed it in; `None` for a
     /// robot without a brake device.
     pub(crate) brake_released: Option<bool>,
@@ -526,6 +541,16 @@ pub struct RobotRuntime {
     pub(crate) grade: Option<AlarmGrade>,
     /// The robot's check of its steering.
     steering: Steering,
+}
+
+/// What the software protective field has to do with the pause under way, its resume
+/// hold included.
+#[derive(Debug, Clone, Copy, Default)]
+struct FieldStop {
+    /// The field was breached in it. See ADR-079 Am.14.
+    holds: bool,
+    /// No other alarm paused the robot since it began.
+    alone: bool,
 }
 
 /// The robot's check of its steering, standing still: how its model checks it,
@@ -682,7 +707,8 @@ impl RobotRuntime {
             holds: Holds::default(),
             field_report: (None, 0),
             path_command: None,
-            field_stopped: false,
+            field_stop: FieldStop::default(),
+            blocked: Blocked::new(config.blocked_danger_ms),
             brake_released: None,
             brake_release_wanted: false,
             start_warning: StartWarning::new(config.start_warning),
@@ -975,7 +1001,7 @@ impl RobotRuntime {
     /// the robot in, while that stop holds it on its path; returns whether it did.
     /// See ADR-079 Am.14.
     fn step_resume_fields(&mut self, envelope: MotionEnvelope, delta_ms: u64) -> bool {
-        let Some(resume) = self.path_command.filter(|_| self.field_stopped) else {
+        let Some(resume) = self.path_command.filter(|_| self.field_stop.holds) else {
             return false;
         };
         let resume = self.fields_command(&resume);
@@ -1187,6 +1213,12 @@ impl RobotRuntime {
     /// began.
     pub fn set_start_warning(&mut self, config: StartWarningConfig) {
         self.start_warning.set_config(config);
+    }
+
+    /// Sets how long the robot is blocked by its software protective field before that
+    /// alarm rises to a danger, ms, from the next tick on.
+    pub fn set_blocked_danger_ms(&mut self, ms: u32) {
+        self.blocked.set_danger_ms(ms);
     }
 
     /// How far the robot may stray from its legs; `None` until the fleet sets it.
@@ -1853,10 +1885,13 @@ impl RobotRuntime {
     /// end as events. Returns how the robot holds still while it is paused.
     fn step_pause(&mut self, active: &ActiveAlarms, delta_ms: u64) -> Option<StopMode> {
         let pause = self.pause.step(self.alarm_table.pause(active), delta_ms);
+        self.field_stop.alone = (pause.started || self.field_stop.alone)
+            && pause.hold.is_some()
+            && active.iter().all(|code| {
+                code == codes::SAFETY_FIELD_SW_PROTECTIVE || !self.alarm_table.pauses(code)
+            });
         if pause.started
-            && let Some(code) = active
-                .iter()
-                .find(|code| self.alarm_table.grade(*code) == AlarmGrade::Danger)
+            && let Some(code) = active.iter().find(|code| self.alarm_table.pauses(*code))
         {
             self.pending_events
                 .push(RuntimeEvent::SafetyPaused { code });
@@ -1865,6 +1900,48 @@ impl RobotRuntime {
             self.pending_events.push(RuntimeEvent::SafetyResumed);
         }
         pause.hold
+    }
+
+    /// Counts this tick toward the time the robot is blocked, and marks `active` once
+    /// that is long. It counts on a path the robot is to drive, while the field stops it
+    /// or it means to move: not while it is held or off automatic, nor while another
+    /// alarm pauses it with the field clear, nor while it waits for more of its path
+    /// with the field clear. An idle robot is blocked from nothing.
+    ///
+    /// The time outlives the path: a robot given one task after another on the spot is
+    /// blocked all along. Only getting away, or to the path's end, ends it.
+    fn step_blocked(&mut self, active: &mut ActiveAlarms, delta_ms: u64) {
+        let breached = active.contains(codes::SAFETY_FIELD_SW_PROTECTIVE);
+        let free = !self.pause.is_paused() || self.field_stop.alone;
+        let tries = self.run == RobotRunState::Navigating
+            && !self.slows_to_stand()
+            && (breached || (free && self.wants_to_move()));
+        let at = (self.odometry.x(), self.odometry.y());
+        active.set_blocked_long(self.blocked.step(breached, tries, at, delta_ms));
+    }
+
+    /// Gives the start warning over the last of the resume hold of a pause the software
+    /// protective field alone made, so the robot goes on as the hold is out. Returns
+    /// whether it is on its way to a start: a breach meanwhile, a hold or a path with
+    /// nowhere to go yet ends that, and it is warned from the beginning. See ADR-079.
+    fn warn_through_hold(
+        &mut self,
+        active: &ActiveAlarms,
+        envelopes: (MotionEnvelope, MotionEnvelope),
+        delta_ms: u64,
+        dt: f64,
+    ) -> bool {
+        let clear = !active.contains(codes::SAFETY_FIELD_SW_PROTECTIVE);
+        let Some(left_ms) = self.pause.left_ms().filter(|_| {
+            clear
+                && self.field_stop.alone
+                && !self.slows_to_stand()
+                && self.current_velocity.is_stopped()
+        }) else {
+            return false;
+        };
+        self.start_warning.ahead(left_ms, delta_ms)
+            && !self.follower_command(envelopes, dt).is_stopped()
     }
 
     /// The speed limit the raised alarms' grades and slow factors set. A sized model's
@@ -2277,6 +2354,7 @@ impl RobotRuntime {
             false,
             &mut active,
         );
+        self.step_blocked(&mut active, delta_ms);
         self.observe_alarms(active);
         let alarm = self.alarm_table.worst(&active);
         self.grade = alarm;
@@ -2300,8 +2378,8 @@ impl RobotRuntime {
         // A protective field that stopped the robot keeps it on the set it resumes in
         // until the pause ends, its resume hold included: the standing set draws no
         // field, and its confirmation would read as the breach cleared. See ADR-079 Am.14.
-        self.field_stopped = pause_hold.is_some()
-            && (self.field_stopped || active.contains(codes::SAFETY_FIELD_SW_PROTECTIVE));
+        self.field_stop.holds = pause_hold.is_some()
+            && (self.field_stop.holds || active.contains(codes::SAFETY_FIELD_SW_PROTECTIVE));
         let safety_limit = self.safety_speed_limit(&active);
         // Lossless: `delta_ms` is a control-loop tick (typically <= 10^4 ms), far inside the f64 mantissa.
         #[allow(clippy::cast_precision_loss)]
@@ -2339,6 +2417,7 @@ impl RobotRuntime {
                         }
                     }
                     fields_stepped = self.step_resume_fields(envelope, delta_ms);
+                    starting = self.warn_through_hold(&active, (base, envelope), delta_ms, dt);
                 } else if self.start_warning.hold(delta_ms) {
                     // Warned before an automatic start after a long standstill: still,
                     // and the brake held. Stood again on its path, at the end of what
@@ -2529,6 +2608,7 @@ impl RobotRuntime {
                 })
         } else if self.path_follower.is_complete() {
             self.current_velocity = VelocityCommand::ZERO;
+            self.blocked.arrived();
             self.current_task_id
                 .take()
                 .map(|task_id| RuntimeEvent::NavigationCompleted { task_id })
@@ -2667,17 +2747,25 @@ impl RobotRuntime {
     // ── Private ─────────────────────────────────────────────────────
 
     /// Reports each alarm raised or cleared since the last tick, once. An alarm that
-    /// stays raised is not reported again.
+    /// stays raised is reported again only as a long block changes its grade.
     fn observe_alarms(&mut self, active: ActiveAlarms) {
         for (code, raised) in self.alarms.changes(&active) {
             self.pending_events.push(if raised {
                 RuntimeEvent::AlarmRaised {
                     code,
-                    grade: self.alarm_table.grade(code),
+                    grade: self.alarm_table.grade_among(&active, code),
                 }
             } else {
                 RuntimeEvent::AlarmCleared { code }
             });
+        }
+        let code = codes::SAFETY_FIELD_SW_PROTECTIVE;
+        if self.alarms.contains(code) && active.contains(code) {
+            let grade = self.alarm_table.grade_among(&active, code);
+            if grade != self.alarm_table.grade_among(&self.alarms, code) {
+                self.pending_events
+                    .push(RuntimeEvent::AlarmRegraded { code, grade });
+            }
         }
         self.alarms = active;
     }
@@ -8263,6 +8351,7 @@ mod tests {
         }
     }
 
+    mod blocked;
     mod drive_drill;
     mod field_flip;
     mod ladder_jerk;

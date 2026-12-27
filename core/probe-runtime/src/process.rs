@@ -165,6 +165,14 @@ impl RobotProcessConfig {
         self
     }
 
+    /// How long the robot is blocked by its software protective field before that alarm
+    /// rises to a danger, ms.
+    #[must_use]
+    pub fn with_blocked_danger_ms(mut self, ms: u32) -> Self {
+        self.robot = self.robot.with_blocked_danger_ms(ms);
+        self
+    }
+
     /// How the robot drives a leg with a held heading, docking included.
     #[must_use]
     pub fn with_leg_tuning(mut self, leg_tuning: probe_robot::LegTuning) -> Self {
@@ -3133,7 +3141,8 @@ mod tests {
         let mut process = RobotProcess::spawn(
             test_process_config()
                 .with_field_sets(field_sets())
-                .with_alarm_table(table),
+                .with_alarm_table(table)
+                .with_blocked_danger_ms(200),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
@@ -3191,6 +3200,14 @@ mod tests {
         breach.software_protective.store(true, Relaxed);
         assert!(alarms_until(&process, |a| a.contains(codes::SAFETY_FIELD_SW_PROTECTIVE)).await);
         assert!(speed_until(&process, |v| v < 1e-9).await, "stopped");
+        // The block is long once it lasts the time the robot was started with, and not by
+        // the time it is set to go by since.
+        assert!(alarms_until(&process, probe_robot::ActiveAlarms::blocked_long).await);
+        process
+            .send_command(ControlCommand::SetBlockedDanger(600_000))
+            .await
+            .unwrap();
+        assert!(alarms_until(&process, |a| !a.blocked_long()).await);
         breach.software_protective.store(false, Relaxed);
         assert!(alarms_until(&process, |a| !a.contains(codes::SAFETY_FIELD_SW_PROTECTIVE)).await);
         let cleared = std::time::Instant::now();

@@ -177,6 +177,8 @@ pub enum RobotOrder {
     SetDeviation(Option<DeviationLimits>),
     /// Warn before a start as the model says now.
     SetStartWarning(probe_robot::StartWarningConfig),
+    /// Tell of a block by the protective field as a danger once it lasts this long, ms.
+    SetBlockedDanger(u32),
     /// Take a press of the reset button this long, ms, for a system reset.
     SetLongPress(u64),
     /// Drive the first `count` waypoints of the piece the runtime knows by `path`.
@@ -881,6 +883,7 @@ impl Link {
                 [
                     model.start_warning().ok().map(RobotOrder::SetStartWarning),
                     model.long_press_ms().ok().map(RobotOrder::SetLongPress),
+                    Some(RobotOrder::SetBlockedDanger(model.blocked_danger_ms())),
                 ]
                 .into_iter()
                 .flatten(),
@@ -997,7 +1000,7 @@ impl Link {
             alarms: seen
                 .alarms
                 .iter()
-                .map(|code| self.alarm(code, seen.alarm_params))
+                .map(|code| self.alarm(seen.alarms, code, seen.alarm_params))
                 .collect(),
             paused: seen.duty.held,
             load: load_to_pb(seen.load).into(),
@@ -2478,16 +2481,17 @@ impl Link {
             .collect()
     }
 
-    /// The alarm as the fleet reads it. An emergency stop is released by a person
+    /// The alarm `code` of those raised, as the fleet reads it. An emergency stop is released by a person
     /// at the robot and a critical fault needs service, so both send a person;
     /// every lower grade clears once its cause does. It carries its params from
     /// `params`, when there are any. See ADR-079.
     fn alarm(
         &self,
+        raised: &ActiveAlarms,
         code: probe_robot::AlarmCode,
         params: Option<&crate::alarm_params::AlarmParams>,
     ) -> pb::Alarm {
-        let (grade, recovery) = match self.table.grade(code) {
+        let (grade, recovery) = match self.table.grade_among(raised, code) {
             AlarmGrade::Caution => ("Caution", "Auto"),
             AlarmGrade::Warning => ("Warning", "Auto"),
             AlarmGrade::Danger => ("Danger", "Auto"),
@@ -2499,7 +2503,7 @@ impl Link {
             grade: grade.to_owned(),
             message: String::new(),
             recovery: recovery.to_owned(),
-            blocks_work: Some(self.table.blocks_work(code)),
+            blocks_work: Some(self.table.blocks_work_among(raised, code)),
             category: category_to_pb(probe_robot::alarm::CATALOG[code.index()].category).into(),
             params: params
                 .map(|params| params.of(code).into_iter().collect())
