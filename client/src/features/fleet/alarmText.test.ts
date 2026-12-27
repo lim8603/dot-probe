@@ -53,12 +53,15 @@ describe('alarmSentence', () => {
   });
 
   it('words a robot that stands on another map apart from one whose map is not switched on, naming both maps', () => {
-    for (const lng of ['ko', 'en', 'zh']) {
+    // Its place is kept from the others until it is taken out of the robot assignment.
+    const freed = { ko: '로봇 배정에서 빼십시오', en: 'Robot assignment', zh: '机器人分配中移除' } as const;
+    for (const [lng, words] of Object.entries(freed)) {
       const said = (params: Record<string, string>) =>
         alarmSentence(tOf(lng), 'VDA5050_MAP_NOT_ENABLED', { map: 'floor-1', ...params }, 'server text')!;
       const away = said({ variant: 'elsewhere', stands_on: 'floor-2' });
       expect(away, lng).toContain('floor-1');
       expect(away, lng).toContain('floor-2');
+      expect(away, lng).toContain(words);
       const off = said({});
       expect(off, lng).not.toBe('server text');
       expect(off, lng).not.toBe(away);
