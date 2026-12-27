@@ -188,11 +188,28 @@ describe('startedInPlace', () => {
     pair({ settings: OFF, main_awaits_install: false, alone_install_id, ...over });
 
   it('names the fleet a person started in place of the other one while it drives', () => {
-    expect(startedInPlace(alone('b'), facts(silent('Stopped'), runs('serving', ON)))).toBe('backup');
+    expect(startedInPlace(alone('b'), facts(silent('Stopped'), runs('serving', ON)))).toEqual({ side: 'backup', joinable: true });
     // It need not answer here: it holds the lease.
-    const held = alone('b', { held: true, holder_host: 'fleet-1b' });
-    expect(startedInPlace(held, facts(silent('Unreachable'), silent('Running')))).toBe('backup');
-    expect(startedInPlace(alone('a'), facts(runs('serving', ON), silent('Stopped')))).toBe('main');
+    const held = alone('b', { held: true, holder_host: 'fleet-1b', backup_sent: ON });
+    expect(startedInPlace(held, facts(silent('Unreachable'), silent('Running')))).toEqual({ side: 'backup', joinable: true });
+    expect(startedInPlace(alone('a'), facts(runs('serving', ON), silent('Stopped')))).toEqual({ side: 'main', joinable: true });
+  });
+
+  it('says whether the other host can join it as it runs, by what its last install carried', () => {
+    const both = facts(silent('Stopped'), runs('serving', OFF));
+    expect(startedInPlace(alone('b', { backup_sent: OFF }), both)).toEqual({ side: 'backup', joinable: false });
+    expect(startedInPlace(alone('b', { backup_sent: ON }), both)).toEqual({ side: 'backup', joinable: true });
+    // Nothing on record: what it says it runs on.
+    expect(startedInPlace(alone('b'), both)).toEqual({ side: 'backup', joinable: false });
+  });
+
+  it('has the one that drove last installed first where both have to stop for failover', () => {
+    const each: PairSettings = { ...ON, ha_db: 'replicated' };
+    const both = facts(silent('Stopped'), runs('serving', OFF));
+    const back = { settings: each, main_sent: OFF, backup_sent: OFF, holder_host: 'fleet-1b' };
+    expect(steps(pair(back), both)).toEqual(['stop:main+backup', 'install:backup', 'install:main']);
+    // On one shared database the order says nothing about the records.
+    expect(steps(pair({ ...back, settings: ON }), both)?.slice(1)).toEqual(['install:main', 'install:backup']);
   });
 
   it('is nothing before it drives, with nobody started, or once failover is on again', () => {
@@ -271,17 +288,17 @@ describe('otherFleetOf', () => {
   const refusal = (reason_code: string, reason_params: unknown) => new ApiError(409, 'x', { reason_code, reason_params });
 
   const params = { host: 'fleet-1a', other: 'fleet-1b', other_install: 'b', former: 'false', confirmable: 'false' };
-  const fleet = { host: 'fleet-1b', installId: 'b', startHost: 'fleet-1a', former: false, takesOver: false, saysStopped: false };
+  const fleet = { host: 'fleet-1b', installId: 'b', startHost: 'fleet-1a', former: false, records: null, saysStopped: false };
 
   it('has a running fleet stopped, and asks no stop of one nobody can speak for', () => {
     expect(otherFleetOf(refusal('fleet_pair.other_running', params))).toEqual({ ...fleet, remedy: 'stop' });
-    expect(otherFleetOf(refusal('fleet_pair.other_unknown', params))).toEqual({ ...fleet, remedy: 'answer' });
+    expect(otherFleetOf(refusal('fleet_pair.other_unknown', params))).toEqual({ ...fleet, remedy: 'unheard' });
     // One only heard of by its agent's report cannot be stopped from here either.
     const reported = { ...params, by_report: 'true' };
     expect(otherFleetOf(refusal('fleet_pair.other_running', reported))).toEqual({ ...fleet, remedy: 'answer' });
     // A server that says neither takes no word.
     const old = { host: 'fleet-1a', other: 'fleet-1b', other_install: 'b' };
-    expect(otherFleetOf(refusal('fleet_pair.other_unknown', old))).toEqual({ ...fleet, remedy: 'answer' });
+    expect(otherFleetOf(refusal('fleet_pair.other_unknown', old))).toEqual({ ...fleet, remedy: 'unheard' });
   });
 
   it("offers a person's word only where the server takes it", () => {
@@ -292,9 +309,16 @@ describe('otherFleetOf', () => {
 
   it('tells a start that takes over, and whether the other one is known to be stopped', () => {
     const word = { ...params, confirmable: 'true', takes_over: 'true' };
-    const over = { ...fleet, remedy: 'confirm', takesOver: true };
+    const over = { ...fleet, remedy: 'confirm', records: 'other' };
     expect(otherFleetOf(refusal('fleet_pair.other_unknown', word))).toEqual(over);
     expect(otherFleetOf(refusal('fleet_pair.takes_over', word))).toEqual({ ...over, saysStopped: true });
+    // Nobody knows which of the two has the last records; asked of two that are no pair any more as well.
+    const unknown = { ...word, last_records: 'unknown', former: 'true' };
+    expect(otherFleetOf(refusal('fleet_pair.other_unknown', unknown))).toEqual({ ...over, records: 'unknown', former: true });
+    expect(otherFleetOf(refusal('fleet_pair.takes_over', { ...word, last_records: 'other' }))?.records).toBe('other');
+    // They are here: nothing would be missing.
+    const here = { ...params, confirmable: 'true', takes_over: 'false', last_records: 'here' };
+    expect(otherFleetOf(refusal('fleet_pair.other_unknown', here))?.records).toBeNull();
   });
 
   it('has no way on from here for a fleet whose partner holds the last records', () => {

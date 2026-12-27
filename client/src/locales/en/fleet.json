@@ -329,6 +329,7 @@
       "fleet_failover": "The active fleet moved from host {{from}} to host {{to}} after about {{idle_secs}} s without one — {{taken_over}} order(s) taken over, {{held}} to exception wait, {{failed}} failed unclaimed",
       "fleet_standby_lost": "The active fleet on host {{host}} runs with no synchronous standby — its commits are on this host only, and the pair does not fail over on its own",
       "fleet_ledger_shared": "Another fleet, on host {{other_host}}, runs on the same ledger as this one, on host {{host}}, so both drive the robots — stop one of them, and set automatic failover the same on both hosts",
+      "fleet_pair_both_drive": "The fleet on host {{other_host}}, which a person had said was stopped, is running, so it and the one on host {{host}} both drive the robots — stop one of them at once",
       "fleet_db_rejoined": "The old primary database on host {{host}} rejoined as the standby ({{how}}) — {{bytes}} byte(s) of its WAL past the failover were dropped (only writes no one was told were committed)",
       "fleet_db_rejoined_person": "The databases of the pair need a person on host {{host}} — which writes to keep is not decided automatically: {{detail}}",
       "fleet_db_rejoined_failed": "The database on host {{host}} could not rejoin as the standby — the pair runs unprotected until a person rejoins it: {{detail}}",

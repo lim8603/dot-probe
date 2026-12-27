@@ -426,19 +426,34 @@ test('software instance: a start that takes over says that orders may be missing
     const notice = page.getByRole('alert').filter({ hasText: other });
     await start.click();
     await expect(notice).toContainText(`마지막 기록은 ${other}에 있어`);
+    await expect(notice).toContainText('「기동」을 눌러 확인하고');
+    await expect(seen).toHaveCount(0);
+
+    // With failover on the server takes no word: the way there is to save it as off.
+    answer = refusal('fleet_pair.other_unknown', {});
+    await start.click();
+    await expect(notice.locator('[data-turn-off-first]')).toContainText('「끔」으로 저장한 뒤');
     await expect(seen).toHaveCount(0);
 
     // Its agent says that it is stopped, or nobody answers for it: either way both are told.
-    for (const code of ['fleet_pair.other_unknown', 'fleet_pair.takes_over']) {
-      answer = refusal(code, { confirmable: 'true', takes_over: 'true' });
+    const last = `${other}에서 응답한 주문 가운데 ${host}에 없는 것이 있을 수 있습니다`;
+    const either = `마지막 기록이 ${other}에 있는지 ${host}에 있는지 알 수 없습니다`;
+    for (const [code, last_records, lack] of [
+      ['fleet_pair.other_unknown', 'other', last],
+      ['fleet_pair.other_unknown', 'unknown', either],
+      ['fleet_pair.takes_over', 'unknown', either],
+      ['fleet_pair.takes_over', 'other', last],
+    ]) {
+      const goesOn = code === 'fleet_pair.takes_over' && last_records === 'other';
+      answer = refusal(code, { confirmable: 'true', takes_over: 'true', last_records });
       await start.click();
+      await expect(notice).toContainText(last_records === 'unknown' ? '어느 쪽에 있는지 알 수 없' : `${other}에 있`);
       await seen.click();
       const question = page.getByRole('dialog');
       await expect(question).toContainText('두 관제가 함께 로봇을 몹니다');
-      await expect(question.locator('[data-may-lack-orders]')).toContainText(`${other}에서 응답한 주문 가운데 ${host}에 없는 것이 있을 수 있습니다`);
-      await expect(question).toContainText('빠진 것이 있는지는 여기서 알 수 없습니다');
-      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${code}.png`, animations: 'disabled' });
-      if (code === 'fleet_pair.takes_over') {
+      await expect(question.locator('[data-may-lack-orders]')).toContainText(lack);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${code}-${last_records}.png`, animations: 'disabled' });
+      if (goesOn) {
         answer = { json: { id: main } };
         await question.getByRole('checkbox').check();
         await question.getByRole('button', { name: '기동', exact: true }).click();

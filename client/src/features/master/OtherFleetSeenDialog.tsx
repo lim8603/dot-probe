@@ -11,8 +11,9 @@ import type { OtherFleetRefusal } from '../settings/pairSettings';
  * over from it.
  *
  * Nothing the console reads can tell, and a wrong word has two fleets drive the same robots. So the
- * start waits for the check at that host. One that takes over from the other fleet is told as well
- * that orders may be missing here: how many, or whether any, is not known.
+ * start waits for the check at that host. One without the last records here is told as well that orders
+ * may be missing, and whether the other host has them or nobody knows: how many are missing, or whether
+ * any, is known to no one.
  */
 export default function OtherFleetSeenDialog({
   other,
@@ -29,7 +30,7 @@ export default function OtherFleetSeenDialog({
   const { t } = useTranslation('solution');
   const [checked, setChecked] = useState(false);
   const names = { other: other.host, host: other.startHost };
-  const check = t(other.takesOver ? 'fleetPairs.seen.checkTakesOver' : 'fleetPairs.seen.check', names);
+  const check = t(other.records ? 'fleetPairs.seen.checkTakesOver' : 'fleetPairs.seen.check', names);
   return (
     <FormDialogFrame
       open
@@ -47,9 +48,9 @@ export default function OtherFleetSeenDialog({
       footerCaption={t('fleetPairs.seen.onRecord')}
     >
       <Alert severity="warning">{t('fleetPairs.seen.risk', names)}</Alert>
-      {other.takesOver && (
-        <Alert severity="warning" data-may-lack-orders>
-          {t('fleetPairs.seen.mayLack', names)}
+      {other.records && (
+        <Alert severity="warning" data-may-lack-orders={other.records}>
+          {t(`fleetPairs.seen.mayLack.${other.records}`, names)}
         </Alert>
       )}
       <FormControlLabel

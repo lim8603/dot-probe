@@ -691,6 +691,12 @@ test('failover settings - turned off, a backup a person started is not told to b
   await expect(told).toBeVisible();
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-in-place.png` });
 
+  // Once it was installed with failover off as well, both have to stop for the way back.
+  world.row = { ...world.row, backup_awaits_install: false, backup_sent: { ...each, ha: 'off' } };
+  await expect(told).toContainText('두 관제를 정지한 뒤 fleet-1b, fleet-1a 순서로', { timeout: 15_000 });
+  await expect(told).not.toContainText('멈추지 않습니다');
+  world.row = { ...world.row, backup_awaits_install: true, backup_sent: each };
+
   // Turned on again, only the other host is left to do.
   world.row = { ...world.row, settings: each, main_awaits_install: true, backup_awaits_install: false, alone_install_id: null };
   const back = detail.locator('[data-pair-rollout="stopBoth"]');
@@ -707,6 +713,7 @@ test('failover settings - turning it off with a database each says what that lea
   await page.getByRole('combobox', { name: '자동 전환' }).click();
   await page.getByRole('option', { name: '끔', exact: true }).click();
   await expect(notes).toContainText('백업 호스트를 아주 치우려면');
+  await expect(notes).toContainText('버전을 올릴 때는 자동 전환을 켜서 저장하고');
   await expect(notes.locator('[data-pair-off-never-on]')).toContainText('백업을 사람이 켤 수 없습니다');
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-off-notes.png` });
   await detail.getByRole('button', { name: '취소' }).click();

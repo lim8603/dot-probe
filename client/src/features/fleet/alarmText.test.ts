@@ -83,6 +83,14 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('says which two hosts drive together, and to stop one', () => {
+    const stop = { ko: '정지하십시오', en: 'stop one of them', zh: '停止其中一个' };
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const said = alarmSentence(tOf(lng), 'fleet_pair_both_drive', { host: 'fleet-1b', other_host: 'fleet-1a' }, 'server words');
+      for (const part of ['fleet-1a', 'fleet-1b', stop[lng]]) expect(said, lng).toContain(part);
+    }
+  });
+
   it('picks the worded variant a value names', () => {
     expect(
       alarmSentence(tOf('ko'), 'order_payload_held', { order: 'W-1', variant: 'restart_suspect' }, 'x'),
