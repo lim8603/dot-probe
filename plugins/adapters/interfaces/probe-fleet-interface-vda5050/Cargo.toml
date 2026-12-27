@@ -9,6 +9,7 @@ description = "VDA 5050 3.0.1 messages, and the fleet's adapter for the robots t
 
 [dependencies]
 probe-fleet-interface = { path = "../../../../ports/probe-fleet-interface" }
+probe-math = { path = "../../../../core/probe-math" }
 probe-motion = { path = "../../../../core/probe-motion" }
 probe-world = { path = "../../../../core/probe-world" }
 chrono = { workspace = true }
@@ -28,7 +29,6 @@ embedded-broker = ["dep:rumqttd"]
 [dev-dependencies]
 # Checks messages against the standard's schemas. No network: its default features fetch.
 jsonschema = { version = "0.67", default-features = false }
-probe-math = { path = "../../../../core/probe-math" }
 
 [lints]
 workspace = true

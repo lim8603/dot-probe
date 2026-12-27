@@ -159,3 +159,28 @@ fn a_curve_keeps_its_shape() {
         assert!((a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9, "{u}: {a:?} {b:?}");
     }
 }
+
+/// A robot that sets off partway along a link is still on it: the way to the link's end is
+/// driven no faster than the link is, and refused where the robot reads no limit. Off every
+/// link that leads there, there is none to keep.
+#[test]
+fn the_way_from_partway_along_a_link_keeps_the_links_limit() {
+    let slow = layout(|link| link.speed_limit = Some(0.5));
+    let ahead = &ids()[1..];
+    let limit = |at: (f64, f64)| {
+        let route = slow.route(ahead, Some(at), &facts(&ALL)).unwrap();
+        assert!(route.lead_in);
+        route.links[0].max_speed
+    };
+    assert_eq!(limit((4.0, 0.0)), Some(0.5));
+    assert_eq!(
+        limit((4.0, -0.15)),
+        Some(0.5),
+        "within what counts as on it"
+    );
+    assert_eq!(limit((4.0, 5.0)), None);
+    assert_eq!(limit((12.0, 0.0)), None);
+    let refused = slow.route(ahead, Some((4.0, 0.0)), &facts(&[]));
+    assert!(refused.unwrap_err().contains("`AB`"));
+    slow.route(ahead, Some((4.0, 5.0)), &facts(&[])).unwrap();
+}

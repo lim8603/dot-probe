@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use probe_fleet_interface::LayoutRef;
+use probe_math::distance::point_to_segment;
 use probe_world::{LayoutBundle, LayoutLink, OrientationType};
 
 use crate::facts::Facts;
@@ -88,6 +89,34 @@ impl Layout {
         &self.reference
     }
 
+    /// How fast (m/s) a robot at `(x, y)` may drive to the node `to`: no faster than the link
+    /// it stands on, where it sets off partway along one. `None` where nothing slows it.
+    ///
+    /// # Errors
+    ///
+    /// The robot reads no limit in an order, and does not stand at the node already.
+    fn limit_to(&self, to: &str, (x, y): (f64, f64), facts: &Facts) -> Result<Option<f64>, String> {
+        let Some(((to_x, to_y), radius)) = self.nodes.get(to).zip(self.radii.get(to)) else {
+            return Ok(None);
+        };
+        let ways = self.links.iter().filter_map(|(from, ends)| {
+            let (from_x, from_y) = self.nodes.get(from)?;
+            // The fleet has no robot of the standard's set off from partway along a curve.
+            let link = ends.get(to).filter(|link| link.trajectory.is_none())?;
+            let off = point_to_segment(x, y, *from_x, *from_y, *to_x, *to_y);
+            (off <= radius + STANDS_SLACK_M).then_some(link)
+        });
+        let mut slowest: Option<f64> = None;
+        for link in ways {
+            match limit_of(link, facts) {
+                Ok(limit) => slowest = slowest.into_iter().chain(limit).reduce(f64::min),
+                Err(_) if self.stands_at(to, (x, y)) => {}
+                Err(why) => return Err(why),
+            }
+        }
+        Ok(slowest)
+    }
+
     /// The way through `ids` for a robot that stands at `from`, with a lead-in when
     /// that is off the first of them. Without `from` it starts at the first.
     ///
@@ -132,6 +161,7 @@ impl Layout {
         let lead_in = off.is_some();
         if let Some(((x, y), first)) = off {
             let to = first.id.clone();
+            let max_speed = self.limit_to(&to, (x, y), facts)?;
             nodes.insert(
                 0,
                 RouteNode {
@@ -145,6 +175,7 @@ impl Layout {
                 0,
                 RouteLink {
                     id: format!("to.{to}"),
+                    max_speed,
                     ..RouteLink::default()
                 },
             );
@@ -158,14 +189,25 @@ impl Layout {
     }
 }
 
-fn as_edge(link: &LayoutLink, facts: &Facts) -> Result<RouteLink, String> {
-    let id = &link.id;
+/// The limit of `link` (m/s) where it slows the robot.
+///
+/// # Errors
+///
+/// The robot reads no limit in an order: left out, it would drive as fast as it can.
+fn limit_of(link: &LayoutLink, facts: &Facts) -> Result<Option<f64>, String> {
     let slower = link.speed_limit.filter(|limit| *limit < facts.max_speed);
     if slower.is_some() && !facts.reads("order.edges.maximumSpeed") {
         return Err(format!(
-            "link `{id}` has a speed limit, and the robot reads none in an order"
+            "link `{}` has a speed limit, and the robot reads none in an order",
+            link.id
         ));
     }
+    Ok(slower)
+}
+
+fn as_edge(link: &LayoutLink, facts: &Facts) -> Result<RouteLink, String> {
+    let id = &link.id;
+    let slower = limit_of(link, facts)?;
     let drive = link.drive.unwrap_or_default();
     let forward = drive.orientation_type == OrientationType::Tangential && drive.orientation == 0.0;
     let turns = facts.reads("order.edges.orientation");

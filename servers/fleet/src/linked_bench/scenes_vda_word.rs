@@ -40,6 +40,36 @@ async fn fastest_until(
     top
 }
 
+/// A robot called off partway along a link sets off from there with its next order, and
+/// keeps to the link's limit on what is left of it.
+#[tokio::test(start_paused = true)]
+async fn a_robot_that_sets_off_partway_keeps_to_the_links_limit() {
+    let log = Log::new();
+    let mut site = crossing();
+    for link in &mut site.links {
+        link.speed_limit = Some(0.5);
+    }
+    let robot = VdaRobot::new(&VdaSpec::new("VDA-01", (-20.0, 0.0)), &log);
+    let mut bench = Bench::new(site, vec![Arc::new(robot.clone())], log);
+    bench.start_fleet().await;
+    bench.submit(HostOrder::new("T-1", "M", "K", "pallet"));
+    bench
+        .until(PATIENCE, "on its way", |_| robot.standing().0 > -15.0)
+        .await;
+    let before = fastest_until(&mut bench, &robot, |_, ticks| ticks == 50).await;
+    assert!(before > 0.4 && before < 0.6, "{before:.2} m/s");
+    bench.withdraw("T-1");
+    bench
+        .until(PATIENCE, "it stands", |b| {
+            b.state_of("T-1").is_some_and(HostOrderState::is_final) && !robot.events().driving
+        })
+        .await;
+    assert!(robot.standing().0 < 0.0, "between the nodes");
+    bench.submit(HostOrder::moving("T-2", "K"));
+    let top = fastest_until(&mut bench, &robot, |b, _| b.is_completed("T-2")).await;
+    assert!(top < 0.6, "drove at {top:.2} m/s where 0.5 is allowed");
+}
+
 /// A robot that leaves long between two reports, and well under what the fleet takes one for
 /// lost after, goes on with its work once it is heard again after one that got lost.
 #[tokio::test(start_paused = true)]
