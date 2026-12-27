@@ -32,8 +32,9 @@ import {
   SIDES,
   ignoredBy,
   leaseOf,
+  noneAfterOutage,
+  otherSide,
   outOfReach,
-  restsOnAutostart,
   roleOf,
   rolloutOf,
   runsAsSaved,
@@ -290,16 +291,19 @@ function Standing({
         </Alert>
       );
     }
-    const resting = restsOnAutostart(pair, facts);
+    const unstarted = noneAfterOutage(pair, facts);
     return (
       <>
-        {resting && (
+        {unstarted && (
           <Alert
-            severity="info"
-            data-pair-rests-on-autostart
-            action={canOperate ? <InstallLink installId={installOf(pair, resting)} label={t('fleetPairs.settings.autostartGo')} /> : undefined}
+            severity="warning"
+            data-pair-none-after-outage
+            action={canOperate ? <InstallLink installId={installOf(pair, unstarted)} label={t('fleetPairs.settings.autostartGo')} /> : undefined}
           >
-            {t('fleetPairs.settings.restsOnAutostart', { host: hostOf(pair, resting) })}
+            {t('fleetPairs.settings.noneAfterOutage', {
+              host: hostOf(pair, unstarted),
+              other: hostOf(pair, otherSide(unstarted)),
+            })}
           </Alert>
         )}
         <Applied pair={pair} facts={facts} />
@@ -438,11 +442,7 @@ function StepLine({
               </Button>
             );
           }
-          if (step.kind === 'leaveStopped') {
-            return facts[side].autostart ? (
-              <InstallLink key={side} installId={installOf(pair, side)} label={t('fleetPairs.settings.autostartGo')} />
-            ) : null;
-          }
+          if (step.kind === 'leaveStopped') return null;
           return <InstallLink key={side} installId={installOf(pair, side)} label={t('fleetPairs.rollout.installGo')} />;
         })}
     </Stack>
