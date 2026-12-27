@@ -3760,14 +3760,14 @@ fn a_stop_the_fleet_let_go_of_ends_with_the_resume() {
     assert_eq!(accepted(&mut receipt), None, "on its way to the robot");
 }
 
-/// A resumed robot with a person in its way, a stop or a fault of its own or its key off
-/// automatic is told to go on once that is over, and not before.
+/// A resumed robot with a stop or a fault of its own, or its key off automatic, is told to go
+/// on once that is over, and not before.
 #[test]
 fn a_resumed_robot_is_told_to_go_on_once_nothing_is_in_its_way() {
     let cases = [
-        ("/safetyState/fieldViolation", json!(true)),
         ("/safetyState/activeEmergencyStop", json!("MANUAL")),
         ("/operatingMode", json!("MANUAL")),
+        ("/operatingMode", json!("SEMIAUTOMATIC")),
         (
             "/errors",
             json!([{"errorType": "motor", "errorLevel": "FATAL", "errorReferences": []}]),
@@ -3793,7 +3793,7 @@ fn a_resumed_robot_is_told_to_go_on_once_nothing_is_in_its_way() {
             bench.instants();
             bench.interrupt(&Interrupt::Resume);
             bench.stay(Duration::from_secs(5));
-            assert_eq!(pauses(&bench.instants()), [""; 0], "{field}");
+            assert_eq!(pauses(&bench.instants()), [""; 0], "{field}: {value}");
             assert!(!codes(&bench.report()).contains(PAUSE_NOT_ENDED), "{field}");
 
             *bench.state.pointer_mut(field).unwrap() = clear;
@@ -4162,6 +4162,58 @@ fn a_list_of_loads_that_cannot_be_read_costs_the_robot_no_work() {
     }
 }
 
+/// A robot the fleet let go of its stop and resumed is told to go on whatever is in its
+/// protective field: whether it may drive then is the robot's to judge. While something is
+/// there, that it stands is no failure to leave the pause.
+#[test]
+fn something_in_its_field_does_not_keep_the_resume_from_a_robot() {
+    for by_stop in [true, false] {
+        let (mut bench, _) = if by_stop { stopped() } else { held() };
+        if by_stop {
+            bench.release();
+        }
+        bench.state["safetyState"]["fieldViolation"] = json!(true);
+        bench.say();
+        bench.instants();
+        assert!(bench.interrupt(&Interrupt::Resume));
+        let go = bench.instant_of("stopPause");
+        bench.stay(CANCEL_WITHIN + AGAIN_AFTER);
+        assert_eq!(bench.instant_of("stopPause"), go, "told again until listed");
+        let robot = bench.report();
+        assert!(!codes(&robot).contains(PAUSE_NOT_ENDED), "stop: {by_stop}");
+
+        bench.state["safetyState"]["fieldViolation"] = json!(false);
+        bench.stay(CANCEL_WITHIN / 2);
+        let robot = bench.report();
+        assert!(!codes(&robot).contains(PAUSE_NOT_ENDED), "stop: {by_stop}");
+        bench.stay(CANCEL_WITHIN);
+        assert!(codes(&bench.report()).contains(PAUSE_NOT_ENDED));
+    }
+}
+
+/// The end of a pause on its way when a person turned the key goes out once it is back. One
+/// refused then is asked for again in a while, as any.
+#[test]
+fn an_end_of_a_pause_kept_for_the_key_and_refused_is_not_asked_for_at_once() {
+    let (mut bench, _) = held();
+    assert!(bench.interrupt(&Interrupt::Resume));
+    let go = bench.instant_of("stopPause");
+    assert!(bench.interrupt(&Interrupt::Pause));
+    bench.state["operatingMode"] = json!("MANUAL");
+    bench.say();
+    assert!(bench.interrupt(&Interrupt::Resume));
+    bench.instants();
+    bench.state["operatingMode"] = json!("AUTOMATIC");
+    bench.say();
+    bench.pass(AGAIN_AFTER);
+    assert_eq!(bench.instant_of("stopPause"), go);
+    bench.lists("stopPause", &go, "FAILED");
+    bench.say();
+    assert_eq!(pauses(&bench.instants()), [""; 0], "not at once");
+    bench.stay(AGAIN_AFTER);
+    assert_ne!(bench.instant_of("stopPause"), go);
+}
+
 /// A robot drives on to its next node with a cancel for as long as that takes, and says so
 /// all the way, whichever fleet run told it to. It is for a person once it stands there and
 /// does not come to the end of it.
@@ -4305,6 +4357,105 @@ impl Bench {
     }
 }
 
+/// That a robot which does not say so is paused shows in its list alone, and the list of one
+/// that stands for long is cleared. The next fleet run must still find it paused, and tell a
+/// person: taken to be free, it would be given work it stands still with.
+#[test]
+fn a_robot_that_does_not_say_it_is_paused_is_known_for_it_past_a_cleared_list() {
+    for why in ["stop", "traffic", "person"] {
+        let mut bench = Bench::with_pause_unsaid();
+        if why == "person" {
+            bench.lists("startPause", "old.hold.3", "FINISHED");
+        }
+        let mut bench = bench.made_ready();
+        match why {
+            "stop" => assert!(bench.interrupt(&Interrupt::EmergencyStop)),
+            "traffic" => assert!(bench.interrupt(&Interrupt::Pause)),
+            _ => {}
+        }
+        for (action, id) in bench.instants() {
+            bench.lists(&action, &id, "FINISHED");
+        }
+        bench.say();
+        assert!(bench.report().paused, "{why}");
+        assert!(
+            bench.obey(Duration::from_mins(1)) > 0,
+            "{why}: never cleared"
+        );
+        assert!(bench.report().paused, "{why}");
+
+        let mut next = bench.restarted();
+        next.say();
+        let robot = next.report();
+        assert!(robot.paused, "{why}: {}", next.state["instantActionStates"]);
+        assert!(codes(&robot).contains(PAUSED_AT_ROBOT), "{why}");
+        // Its key off automatic and back lets it go, for good.
+        next.state["operatingMode"] = json!("MANUAL");
+        next.say();
+        next.state["operatingMode"] = json!("AUTOMATIC");
+        next.say();
+        next.obey(Duration::from_mins(1));
+        assert!(!next.report().paused, "{why}");
+        let mut last = next.restarted();
+        last.say();
+        assert!(!last.report().paused, "{why}: over is over");
+    }
+}
+
+/// Let go of by the fleet, it is known for that by the next run too.
+#[test]
+fn a_robot_that_does_not_say_it_is_paused_and_was_let_go_is_not_found_paused() {
+    let mut bench = Bench::with_pause_unsaid().made_ready();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let hold = bench.instant_of("startPause");
+    bench.lists("startPause", &hold, "FINISHED");
+    bench.say();
+    bench.obey(Duration::from_secs(25));
+    assert!(bench.interrupt(&Interrupt::Resume));
+    let go = bench.instant_of("stopPause");
+    bench.lists("stopPause", &go, "FINISHED");
+    bench.say();
+    assert!(!bench.report().paused);
+    let mut next = bench.restarted();
+    next.say();
+    assert!(!next.report().paused);
+}
+
+/// A robot first heard as it drives stands in no pause, whatever its list still names.
+#[test]
+fn a_robot_first_heard_driving_is_not_paused() {
+    let mut bench = Bench::with_pause_unsaid();
+    bench.lists("startPause", "old.hold.3", "FINISHED");
+    bench.state["driving"] = json!(true);
+    let mut bench = bench.made_ready();
+    for drives in [true, false] {
+        bench.state["driving"] = json!(drives);
+        bench.stay(AGAIN_AFTER);
+        let robot = bench.report();
+        assert!(!robot.paused, "drives: {drives}");
+        assert!(!codes(&robot).contains(PAUSED_AT_ROBOT));
+    }
+}
+
+/// Stopped by a run before and let go of by this one, a robot that does not say whether it is
+/// paused is a person's to let go, and its alarm says how: that they did shows by its key.
+#[test]
+fn the_alarm_of_a_stop_in_doubt_says_how_a_robot_that_does_not_say_is_let_go() {
+    let mut bench = Bench::with_pause_unsaid();
+    bench.lists("startPause", "old.stop.1", "FINISHED");
+    let mut bench = bench.made_ready();
+    bench.release();
+    let robot = bench.report();
+    let alarm = robot.alarms.iter().find(|a| a.code == PAUSED_AT_ROBOT);
+    let params = &alarm.expect("it is told").params;
+    assert_eq!(params.get("variant").map(String::as_str), Some("unsaid"));
+    for mode in ["MANUAL", "AUTOMATIC"] {
+        bench.state["operatingMode"] = json!(mode);
+        bench.say();
+    }
+    assert!(!codes(&bench.report()).contains(PAUSED_AT_ROBOT));
+}
+
 /// A charge the run before called off before it began ended for that, though the robot stands
 /// at the charger and what it had yet to do is told as failed.
 #[test]
@@ -4421,6 +4572,31 @@ fn a_robot_a_person_had_for_long_is_let_go_by_traffic_if_all_it_said_was_heard()
         bench.interrupt(&Interrupt::Resume);
         let ended = pauses(&bench.instants()).contains(&"stopPause");
         assert_eq!(ended, heard, "{lost}");
+    }
+}
+
+/// Traffic's pause, too, waits for the key.
+#[test]
+fn traffic_asks_no_pause_of_a_robot_a_person_has() {
+    for asked_before in [false, true] {
+        let mut bench = Bench::ready();
+        if asked_before {
+            assert!(bench.interrupt(&Interrupt::Pause));
+        }
+        bench.state["operatingMode"] = json!("MANUAL");
+        bench.say();
+        bench.instants();
+        assert!(bench.interrupt(&Interrupt::Pause));
+        bench.stay(CANCEL_WITHIN + AGAIN_AFTER);
+        let asked = bench.instants();
+        assert_eq!(pauses(&asked), [""; 0], "asked before: {asked_before}");
+        assert!(!codes(&bench.report()).contains(PAUSE_NOT_TAKEN));
+        bench.state["operatingMode"] = json!("AUTOMATIC");
+        bench.say();
+        bench.pass(AGAIN_AFTER);
+        let asked = bench.instants().into_iter();
+        let asked: BTreeSet<_> = asked.filter(|(kind, _)| kind == "startPause").collect();
+        assert_eq!(asked.len(), 1, "asked before: {asked_before}");
     }
 }
 

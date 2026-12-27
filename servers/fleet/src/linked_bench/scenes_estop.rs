@@ -283,7 +283,8 @@ async fn a_robot_off_automatic_is_left_to_its_person() {
 }
 
 /// Someone in a robot's protective field keeps it standing after the resume, and the fleet
-/// says so for as long as it lasts. It goes on once they are out of it.
+/// says so for as long as it lasts. Each is told to go on all the same: that it stands
+/// meanwhile, and goes on once they are out of it, is its own doing.
 #[tokio::test(start_paused = true)]
 async fn a_robot_with_someone_in_its_field_goes_on_once_it_is_clear() {
     let mut scene = Scene::new().await;
@@ -299,7 +300,7 @@ async fn a_robot_with_someone_in_its_field_goes_on_once_it_is_clear() {
     assert_eq!(scene.live().phase, EstopPhase::Resuming);
     assert_eq!(scene.why(ours), Some(StandReason::FieldOccupied));
     assert_eq!(scene.why(vda), Some(StandReason::FieldOccupied));
-    assert_eq!(scene.vda.heard()["paused"], true, "not told to go on yet");
+    assert_eq!(scene.vda.heard()["paused"], false, "told to go on");
 
     scene.ours.has_someone_in_its_field(false);
     scene.vda.has_someone_in_its_field(false);

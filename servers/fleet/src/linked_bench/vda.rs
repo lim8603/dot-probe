@@ -114,7 +114,7 @@ struct Body {
     position_lost: bool,
     /// Where it says it is, being elsewhere (m).
     misplaced: Option<(f64, f64)>,
-    /// Someone stands in its protective field.
+    /// Something is in its protective field: it does not drive, whatever it is told.
     in_field: bool,
     /// What it says does not get through, and what it is told does.
     muted: bool,
@@ -507,6 +507,9 @@ impl Body {
         );
         let elsewhere = x.hypot(y) > 1e-9;
         let by_hand = !self.robot.runs_orders();
+        if self.in_field && !by_hand && !asked {
+            return;
+        }
         if by_hand || asked || !ordered || !elsewhere || self.strays.is_some() {
             self.robot.tick(STEP.as_secs_f64());
         } else if !events.paused {

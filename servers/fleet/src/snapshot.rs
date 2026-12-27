@@ -89,9 +89,9 @@ pub struct RobotSnapshot {
     /// Invariant: `Some` exactly when [`fault`](Self::fault) is
     /// [`EmergencyStop`](RobotFaultState::EmergencyStop).
     pub estop_release: Option<EmergencyStopRelease>,
-    /// A protective field is violated — someone is standing in front of the
-    /// robot. **An observation, not an abnormality**: it does not enter any
-    /// judgement, and it is not on the wire yet (no screen consumes it).
+    /// Something is in the robot's protective field; the robot does not say what.
+    /// **An observation, not an abnormality**: it does not enter any judgement of
+    /// the robot's health, and it is not on the wire yet (no screen consumes it).
     pub field_violation: bool,
     /// Whether this robot has ever reported.
     ///

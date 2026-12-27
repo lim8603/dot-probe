@@ -61,7 +61,7 @@ pub fn robot_state(state: &State, robot_id: Uuid, progress: Progress) -> RobotSt
         paused: state.is_paused(),
         fault: fault(state),
         estop_release: estop_release(state),
-        // A person in the protective field, not a broken robot.
+        // Something in the protective field, not a broken robot.
         field_violation: state.safety_state.field_violation,
         active_capabilities: Vec::new(),
         executing_task: task_under_way(state),
