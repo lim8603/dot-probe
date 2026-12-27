@@ -681,6 +681,14 @@ test('failover settings - turned off, a backup a person started is not told to b
   await expect(told).toContainText('fleet-1b의 관제가 fleet-1a 대신 몰고 있습니다', { timeout: 15_000 });
   await expect(told).toContainText('fleet-1a에 관제를 설치하세요');
   await expect(detail.locator('[data-pair-rollout]')).toHaveCount(0);
+  // An install there is refused until failover is saved as on, so nothing leads to it yet.
+  await expect(told.getByRole('link')).toHaveCount(0);
+  await expect(told.getByRole('button')).toHaveCount(0);
+  const outage = detail.locator('[data-pair-none-after-outage]');
+  await expect(outage).toHaveCount(0);
+  world.onBoot = [MAIN];
+  await expect(outage).toContainText('아무 관제도 뜨지 않습니다', { timeout: 15_000 });
+  await expect(told).toBeVisible();
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-in-place.png` });
 
   // Turned on again, only the other host is left to do.

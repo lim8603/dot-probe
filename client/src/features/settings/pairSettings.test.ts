@@ -121,9 +121,15 @@ describe('rolloutOf', () => {
     // Neither ever drove, or neither of the two did.
     expect(last(null)).toBe('install:main');
     expect(last('fleet-9')).toBe('install:main');
-    // The main has the settings already, and still is not the one with the last records.
-    const main = pair({ settings: OFF, holder_host: 'fleet-1b', main_awaits_install: false });
-    expect(steps(main, both)).toEqual(['stopStandby:main done', 'install:backup', 'leaveStopped:main']);
+    // The main has the settings already. With a database each it still lacks the last records; on a
+    // shared one it does not, and stopping it leaves nothing to install.
+    const main = { holder_host: 'fleet-1b', main_awaits_install: false };
+    expect(steps(pair({ ...main, settings: { ...OFF, ha_db: 'replicated' } }), both)).toEqual([
+      'stopStandby:main done',
+      'install:backup',
+      'leaveStopped:main',
+    ]);
+    expect(rolloutOf(pair({ ...main, settings: OFF }), both)).toBeNull();
   });
 
   it('names no host to stop while it cannot tell which fleet is active', () => {
@@ -204,7 +210,7 @@ describe('startedInPlace', () => {
     const each: PairSettings = { ...ON, ha_db: 'replicated' };
     const back = pair({ settings: each, backup_awaits_install: false, main_sent: OFF, backup_sent: each });
     expect(steps(back, facts(silent('Stopped'), runs('serving', each)))).toEqual([
-      'stop:backup+main done',
+      'stop:main+backup done',
       'install:backup done',
       'install:main',
     ]);

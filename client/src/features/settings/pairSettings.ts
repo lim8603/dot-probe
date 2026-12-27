@@ -152,9 +152,11 @@ export function rolloutOf(pair: FleetPair, facts: PairFacts): Rollout | null {
   const active = activeSide(pair, facts);
 
   if (saved.ha === 'off') {
-    // With both stopped the one that drove last goes on alone; where none did, the main, unless the
-    // backup already has the settings.
-    const either = lastHolder(pair) ?? (awaits.main && !awaits.backup ? 'backup' : 'main');
+    // With both stopped the one that drove last goes on alone, and the main where none did. On one
+    // shared database the records are the same for both, so the one that has the settings comes first.
+    const ready = SIDES.filter((side) => !awaits[side]);
+    const last = lastHolder(pair) ?? ready[0] ?? 'main';
+    const either = saved.ha_db === 'shared' ? (ready[0] ?? last) : last;
     const keeps = active ?? (stopped('main') && stopped('backup') ? either : null);
     if (keeps === null) {
       return {

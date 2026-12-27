@@ -296,15 +296,14 @@ function Standing({
   }
   const inPlace = startedInPlace(pair, facts);
   if (inPlace) {
-    const other = otherSide(inPlace);
+    // No way to the install from here: it is refused until failover is saved as on.
     return (
-      <Alert
-        severity="warning"
-        data-pair-started-in-place
-        action={canOperate ? <InstallLink installId={installOf(pair, other)} label={t('fleetPairs.rollout.installGo')} /> : undefined}
-      >
-        {t('fleetPairs.settings.startedInPlace', { host: hostOf(pair, inPlace), other: hostOf(pair, other) })}
-      </Alert>
+      <>
+        <NoneAfterOutage pair={pair} facts={facts} canOperate={canOperate} />
+        <Alert severity="warning" data-pair-started-in-place>
+          {t('fleetPairs.settings.startedInPlace', { host: hostOf(pair, inPlace), other: hostOf(pair, otherSide(inPlace)) })}
+        </Alert>
+      </>
     );
   }
   const rollout = rolloutOf(pair, facts);
@@ -317,21 +316,9 @@ function Standing({
         </Alert>
       );
     }
-    const unstarted = noneAfterOutage(pair, facts);
     return (
       <>
-        {unstarted && (
-          <Alert
-            severity="warning"
-            data-pair-none-after-outage
-            action={canOperate ? <InstallLink installId={installOf(pair, unstarted)} label={t('fleetPairs.settings.autostartGo')} /> : undefined}
-          >
-            {t('fleetPairs.settings.noneAfterOutage', {
-              host: hostOf(pair, unstarted),
-              other: hostOf(pair, otherSide(unstarted)),
-            })}
-          </Alert>
-        )}
+        <NoneAfterOutage pair={pair} facts={facts} canOperate={canOperate} />
         <Applied pair={pair} facts={facts} />
       </>
     );
@@ -382,6 +369,22 @@ function Standing({
         />
       )}
     </Stack>
+  );
+}
+
+/** Says that no fleet of the pair would come up after an outage, where {@link noneAfterOutage} finds one. */
+function NoneAfterOutage({ pair, facts, canOperate }: { pair: FleetPair; facts: PairFacts; canOperate: boolean }) {
+  const { t } = useTranslation('solution');
+  const unstarted = noneAfterOutage(pair, facts);
+  if (!unstarted) return null;
+  return (
+    <Alert
+      severity="warning"
+      data-pair-none-after-outage
+      action={canOperate ? <InstallLink installId={installOf(pair, unstarted)} label={t('fleetPairs.settings.autostartGo')} /> : undefined}
+    >
+      {t('fleetPairs.settings.noneAfterOutage', { host: hostOf(pair, unstarted), other: hostOf(pair, otherSide(unstarted)) })}
+    </Alert>
   );
 }
 
