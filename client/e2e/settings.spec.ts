@@ -455,11 +455,11 @@ test('the host clock table words stale readings and fault codes, and syncs with 
 
   // The time server and a site IT host are left out of syncing.
   await expect(row('sol01').getByRole('button', { name: '시간 서버 — 맞추는 대상이 아닙니다' })).toBeDisabled();
-  await expect(row('hq01').getByRole('button', { name: '현장 IT 가 관리 — 맞추기에서 빠집니다' })).toBeDisabled();
+  await expect(row('hq01').getByRole('button', { name: '사내 IT 가 관리 — 맞추기에서 빠집니다' })).toBeDisabled();
 
   // Who keeps a clock is written at once.
   await row('r022').getByRole('combobox', { name: '관리 — r022' }).click();
-  await page.getByRole('option', { name: '현장 IT' }).click();
+  await page.getByRole('option', { name: '사내 IT' }).click();
   await expect.poll(() => managed).toEqual([`/api/v1/host-clocks/${hosts[1].instance_id}/management {"mode":"site_it"}`]);
 
   // Sync all: the confirm counts the hosts it sets and names the ones left out; the result puts the failure first.
@@ -469,7 +469,7 @@ test('the host clock table words stale readings and fault codes, and syncs with 
   // included, so the confirm does not count the table's rows.
   await expect(confirm).toContainText('이 서버가 관리하는 호스트 모두');
   await expect(confirm).not.toContainText('호스트 2대');
-  await expect(confirm).toContainText('현장 IT 관리 1대는 빠집니다 — hq01');
+  await expect(confirm).toContainText('사내 IT 관리 1대는 빠집니다 — hq01');
   await confirm.getByRole('button', { name: '동기화', exact: true }).click();
   const result = page.locator('[data-settings-sync-result]');
   await expect(result).toBeVisible();

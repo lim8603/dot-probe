@@ -1661,7 +1661,7 @@ test('monitor - a robot driving without drive settings shows its hardware limits
   const section = page.locator('[data-popup-drive-limits]');
   await section.getByRole('button', { name: '주행 제한값' }).click();
   await expect(section.locator('[data-drive-limits-without-settings]')).toHaveText(
-    '주행 설정을 받지 않아 하드웨어 · 현장 튜닝 제한값으로 달립니다',
+    '주행 설정을 받지 않아 하드웨어 · 설치 후 튜닝 제한값으로 달립니다',
   );
   await expect(section.locator('[data-axis="speed_mps"]')).toContainText('1.2');
 });

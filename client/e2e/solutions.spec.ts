@@ -289,7 +289,7 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
   await expect(removal).toBeHidden();
   await expect(detail.getByTestId('detail-editing')).toBeVisible();
   await detail.getByTestId('edit-toggle-save').click();
-  await removal.getByRole('checkbox', { name: '위 로봇을 현장에서 치웠습니다' }).check();
+  await removal.getByRole('checkbox', { name: '위 로봇을 주행 구역에서 치웠습니다' }).check();
   await removal.getByRole('button', { name: '빼고 저장' }).click();
   await expect(removal).toBeHidden();
   await expect(detail.getByText('배정된 로봇이 없습니다')).toBeVisible();
