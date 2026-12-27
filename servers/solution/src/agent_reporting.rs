@@ -101,7 +101,8 @@ pub async fn apply_frame(pool: &PgPool, frame: &pb::HealthReport) -> Result<u64,
     for managed in &frame.managed {
         let result = sqlx::query(
             "UPDATE sw_instances si
-                SET state = $1, last_seen_at = now(), updated_at = now()
+                SET state = $1, last_seen_at = now(), updated_at = now(),
+                    heard_running = COALESCE($5, si.heard_running)
                FROM sw_instances ag,
                     sw_release_artifacts a
                     JOIN sw_releases r ON r.id = a.release_id
@@ -116,6 +117,7 @@ pub async fn apply_frame(pool: &PgPool, frame: &pb::HealthReport) -> Result<u64,
         .bind(&frame.agent_id)
         .bind(&managed.package_name)
         .bind(&managed.version)
+        .bind(crate::fleet_pair_guard::heard_running(managed))
         .execute(pool)
         .await?;
 
@@ -125,7 +127,8 @@ pub async fn apply_frame(pool: &PgPool, frame: &pb::HealthReport) -> Result<u64,
         let result = if result.rows_affected() == 0 {
             sqlx::query(
                 "UPDATE sw_instances si
-                    SET artifact_id = na.id, state = $1, last_seen_at = now(), updated_at = now()
+                    SET artifact_id = na.id, state = $1, last_seen_at = now(), updated_at = now(),
+                        heard_running = COALESCE($5, si.heard_running)
                    FROM sw_instances ag,
                         sw_release_artifacts ca
                         JOIN sw_releases cr ON cr.id = ca.release_id
@@ -144,6 +147,7 @@ pub async fn apply_frame(pool: &PgPool, frame: &pb::HealthReport) -> Result<u64,
             .bind(&frame.agent_id)
             .bind(&managed.package_name)
             .bind(&managed.version)
+            .bind(crate::fleet_pair_guard::heard_running(managed))
             .execute(pool)
             .await?
         } else {
@@ -311,6 +315,10 @@ impl AgentReportingService for AgentReporting {
                     if drift_check_due(&frame) {
                         resend_drifted_options(&self.pool, &frame);
                     }
+                    if frame.managed.iter().any(|m| m.awaits_start) && start_due(&frame.agent_id) {
+                        let pool = self.pool.clone();
+                        tokio::spawn(async move { start_awaiting(&pool, &frame).await });
+                    }
                 }
                 // **The stream is not closed.** Closing the connection on one frame's DB
                 // error would send the agent into a reconnect storm, and the whole host would
@@ -341,23 +349,7 @@ pub async fn option_drift(
     pool: &PgPool,
     frame: &pb::HealthReport,
 ) -> Result<Vec<(uuid::Uuid, String)>, sqlx::Error> {
-    let rows: Vec<DriftRow> = sqlx::query_as(
-        "SELECT si.id, p.name, si.restart_policy,
-                COALESCE(si.autostart_enabled, p.autostart_enabled) AS autostart_enabled,
-                COALESCE(si.autostart_delay_secs, p.autostart_delay_secs) AS autostart_delay_secs,
-                COALESCE(si.autostart_order, p.autostart_order) AS autostart_order,
-                COALESCE(si.autostart_after_agent_restart, p.autostart_after_agent_restart)
-                    AS autostart_after_agent_restart
-           FROM sw_instances si
-           JOIN sw_instances ag ON ag.id = COALESCE(si.agent_instance_id, si.id)
-           JOIN sw_release_artifacts a ON a.id = si.artifact_id
-           JOIN sw_releases r ON r.id = a.release_id
-           JOIN sw_packages p ON p.id = r.package_id
-          WHERE ag.agent_id = $1",
-    )
-    .bind(&frame.agent_id)
-    .fetch_all(pool)
-    .await?;
+    let rows = installs_of(pool, &frame.agent_id).await?;
     Ok(rows
         .into_iter()
         .filter_map(|row| {
@@ -374,9 +366,30 @@ pub async fn option_drift(
         .collect())
 }
 
+/// The installs on the host of agent `agent_id`, each with its effective start options.
+async fn installs_of(pool: &PgPool, agent_id: &str) -> Result<Vec<InstallRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT si.id, p.name, si.restart_policy, fleet_knows_a_pair(si.id) AS ask_first,
+                COALESCE(si.autostart_enabled, p.autostart_enabled) AS autostart_enabled,
+                COALESCE(si.autostart_delay_secs, p.autostart_delay_secs) AS autostart_delay_secs,
+                COALESCE(si.autostart_order, p.autostart_order) AS autostart_order,
+                COALESCE(si.autostart_after_agent_restart, p.autostart_after_agent_restart)
+                    AS autostart_after_agent_restart
+           FROM sw_instances si
+           JOIN sw_instances ag ON ag.id = COALESCE(si.agent_instance_id, si.id)
+           JOIN sw_release_artifacts a ON a.id = si.artifact_id
+           JOIN sw_releases r ON r.id = a.release_id
+           JOIN sw_packages p ON p.id = r.package_id
+          WHERE ag.agent_id = $1",
+    )
+    .bind(agent_id)
+    .fetch_all(pool)
+    .await
+}
+
 /// One install of the reporting host, with its effective start options.
 #[derive(sqlx::FromRow)]
-struct DriftRow {
+struct InstallRow {
     id: uuid::Uuid,
     name: String,
     restart_policy: String,
@@ -384,15 +397,19 @@ struct DriftRow {
     autostart_delay_secs: i32,
     autostart_order: i32,
     autostart_after_agent_restart: bool,
+    /// It is or was one of a redundant pair: its agent leaves the start after a boot to
+    /// this server.
+    ask_first: bool,
 }
 
-impl DriftRow {
+impl InstallRow {
     fn autostart(&self) -> pb::AutostartOptions {
         pb::AutostartOptions {
             enabled: self.autostart_enabled,
             start_delay_secs: u32::try_from(self.autostart_delay_secs).unwrap_or(0),
             start_order: u32::try_from(self.autostart_order).unwrap_or(0),
             after_agent_restart: self.autostart_after_agent_restart,
+            ask_first: self.ask_first,
         }
     }
 }
@@ -478,6 +495,83 @@ fn resend_drifted_options(pool: &PgPool, frame: &pb::HealthReport) {
             tracing::info!(instance = %id, %policy, sent, "install options sent again to the host agent");
         }
     });
+}
+
+/// Least time between two tries to start what one agent left to this server. Until the other
+/// fleet of the pair is stopped or heard of again, every frame asks.
+const START_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// When each agent's waiting programs were last tried.
+static START_TRIED: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Whether what agent `agent_id` left to this server is due a try now, noting it when it is.
+fn start_due(agent_id: &str) -> bool {
+    let now = std::time::Instant::now();
+    let mut tried = START_TRIED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if tried
+        .get(agent_id)
+        .is_some_and(|at| now.duration_since(*at) < START_EVERY)
+    {
+        return false;
+    }
+    tried.insert(agent_id.to_owned(), now);
+    true
+}
+
+/// Why each waiting program was last not started, so that a wait is logged once.
+static START_HELD: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<uuid::Uuid, String>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Starts the programs `frame`'s agent left to this server after its host booted, where the
+/// ledger has them start on their own and they may run now. The rest wait: the agent asks again
+/// with every frame. See ADR-081.
+pub async fn start_awaiting(pool: &PgPool, frame: &pb::HealthReport) {
+    let installs = match installs_of(pool, &frame.agent_id).await {
+        Ok(installs) => installs,
+        Err(e) => {
+            tracing::warn!(error = %e, "programs waiting to be started not looked up");
+            return;
+        }
+    };
+    for install in installs {
+        // By the ledger, not by what the agent holds: a change it has not heard of counts.
+        let waits = install.autostart_enabled
+            && frame
+                .managed
+                .iter()
+                .any(|m| m.awaits_start && m.package_name == install.name);
+        if !waits {
+            continue;
+        }
+        let ended = crate::entities::sw_operations::start_after_boot(pool, install.id).await;
+        let mut held = START_HELD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match ended {
+            Ok(()) => {
+                held.remove(&install.id);
+                tracing::info!(
+                    instance = %install.id, host = %frame.host_name, package = %install.name,
+                    "started after its host booted"
+                );
+            }
+            Err(e) => {
+                let why = e.to_string();
+                if held.get(&install.id) != Some(&why) {
+                    tracing::warn!(
+                        instance = %install.id, host = %frame.host_name, package = %install.name,
+                        %why, "not started after its host booted"
+                    );
+                    held.insert(install.id, why);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

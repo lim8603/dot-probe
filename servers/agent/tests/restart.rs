@@ -420,6 +420,7 @@ async fn configure_sets_the_start_options_and_a_command_without_them_keeps_them(
         start_delay_secs: 5,
         start_order: 10,
         after_agent_restart: true,
+        ask_first: true,
     };
     let configure = |autostart: Option<pb::AutostartOptions>| {
         Request::new(pb::ConfigureCommand {
@@ -433,7 +434,7 @@ async fn configure_sets_the_start_options_and_a_command_without_them_keeps_them(
     agent.configure(configure(Some(options))).await.unwrap();
     agent.configure(configure(None)).await.unwrap();
     let held = agent.supervisor().registry().get("p").unwrap().autostart;
-    assert!(held.enabled && held.after_agent_restart);
+    assert!(held.enabled && held.after_agent_restart && held.ask_first);
     assert_eq!((held.start_delay_secs, held.start_order), (5, 10));
     let status = agent
         .get_status(Request::new(pb::GetStatusRequest::default()))
@@ -561,4 +562,41 @@ async fn a_program_about_to_be_started_on_its_own_is_not_reported_as_one_that_st
     let row = agent.managed_snapshot().await.remove(0);
     assert_eq!(row.state(), pb::SoftwareState::SoftwareStopped);
     assert_eq!(row.busy_with, "", "a stop takes the start back");
+}
+
+/// A fleet of a pair is not started from what this host recorded before it went down: it is
+/// reported as waiting, and stays down until it is started from outside.
+#[tokio::test]
+async fn a_program_that_asks_first_waits_to_be_started_after_a_boot() {
+    let mut fleet = entry("p", 60_000, 0, RestartPolicy::Off);
+    fleet.peer_port = 1;
+    fleet.autostart.enabled = true;
+    fleet.autostart.ask_first = true;
+    let data_dir = std::env::temp_dir().join(format!("probe-agent-asks-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&data_dir).expect("data dir");
+    let agent = std::sync::Arc::new(agent_started_again(fleet, &data_dir));
+    probe_agent_server::control::spawn_autostart(
+        agent.clone(),
+        probe_agent_server::autostart::Occasion::HostBoot,
+    );
+    let mut row = agent.managed_snapshot().await.remove(0);
+    assert_eq!(row.busy_with, "", "this agent is not about to start it");
+    for _ in 0..50 {
+        if row.awaits_start {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        row = agent.managed_snapshot().await.remove(0);
+    }
+    assert!(row.awaits_start, "{row:?}");
+    assert_eq!(row.state(), pb::SoftwareState::SoftwareStopped);
+
+    let ack = control(&agent, pb::ControlVerb::ControlStart).await;
+    assert!(ack.accepted, "{}", ack.error_message);
+    let row = agent.managed_snapshot().await.remove(0);
+    assert!(!row.awaits_start);
+    assert_eq!(row.state(), pb::SoftwareState::SoftwareRunning);
+    let _ = agent.supervisor().stop("p").await;
+    let row = agent.managed_snapshot().await.remove(0);
+    assert!(!row.awaits_start, "a person stopped it");
 }

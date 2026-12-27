@@ -330,6 +330,10 @@ message ManagedSoftware {
   // work goes on after its caller disconnects, so a caller that lost the stream learns here
   // whether it has ended.
   string busy_with = 8;
+  // The program's turn after a boot has come and it is not started: its options say
+  // `ask_first`. It stays down until it is started with `Control`, which Solution does once
+  // it may run.
+  bool awaits_start = 9;
 }
 
 // How the agent starts a managed program without being told to. It acts only on what is
@@ -345,6 +349,11 @@ message AutostartOptions {
   // After the agent itself restarts within one boot, start the program again when the OS
   // process list shows it is not running. Off leaves a program a person stopped stopped.
   bool after_agent_restart = 4;
+  // When the program's turn comes, report `awaits_start` and leave the start to Solution.
+  // Set by Solution, not by a person, on a fleet that is or was one of a redundant pair:
+  // whether it may run depends on the other host, and what is recorded here may be from
+  // before this host went down. See ADR-081.
+  bool ask_first = 5;
 }
 
 enum SoftwareState {

@@ -94,6 +94,8 @@ pub(crate) struct InstallOptions {
     pub(crate) restart_policy: String,
     /// The effective start options.
     pub(crate) autostart: AutostartValues,
+    /// The agent leaves the start after a boot to this server.
+    pub(crate) ask_first: bool,
 }
 
 fn check_range(delay: Option<u32>, order: Option<u32>) -> ApiResult<()> {
@@ -123,6 +125,7 @@ fn signed(v: u32) -> i32 {
 #[derive(sqlx::FromRow)]
 struct InstallRow {
     restart_policy: String,
+    ask_first: bool,
     p_enabled: bool,
     p_delay: i32,
     p_order: i32,
@@ -154,7 +157,7 @@ impl InstallRow {
 }
 
 /// The package value and overrides of install `id`, through its release to its family.
-const INSTALL_SQL: &str = "SELECT si.restart_policy,
+const INSTALL_SQL: &str = "SELECT si.restart_policy, fleet_knows_a_pair(si.id) AS ask_first,
         p.autostart_enabled  AS p_enabled,  p.autostart_delay_secs AS p_delay,
         p.autostart_order    AS p_order,    p.autostart_after_agent_restart AS p_after,
         si.autostart_enabled AS i_enabled,  si.autostart_delay_secs AS i_delay,
@@ -183,6 +186,7 @@ pub(crate) async fn install_options(
 ) -> Result<Option<InstallOptions>, sqlx::Error> {
     Ok(install_row(pool, id).await?.map(|row| InstallOptions {
         autostart: effective(row.package(), row.overrides()),
+        ask_first: row.ask_first,
         restart_policy: row.restart_policy,
     }))
 }

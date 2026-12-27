@@ -564,6 +564,7 @@ async fn an_agent_holding_other_start_options_is_a_drift() {
         start_delay_secs: 5,
         start_order: 10,
         after_agent_restart: false,
+        ask_first: false,
     };
     let holding = |autostart: Option<pb::AutostartOptions>| {
         frame(

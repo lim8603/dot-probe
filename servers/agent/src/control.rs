@@ -75,6 +75,8 @@ pub struct AgentControl {
     busy: Busy,
     /// Packages whose turn in the start sequence is still to come.
     upcoming: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// Packages whose turn came and that are left to Solution to start, each with the occasion.
+    awaiting: std::sync::Mutex<std::collections::BTreeMap<String, crate::autostart::Occasion>>,
 }
 
 /// Packages being worked on, one piece of work each.
@@ -155,7 +157,18 @@ impl AgentControl {
             time: std::sync::Arc::new(timesvc::Unset),
             busy: Busy::default(),
             upcoming: std::sync::Mutex::default(),
+            awaiting: std::sync::Mutex::default(),
         }
+    }
+
+    /// Whether `entry` waits for Solution to start it: its turn came, and its options as they are
+    /// now still ask for a start on that occasion.
+    fn awaits_start(&self, entry: &crate::supervise::ManagedEntry) -> bool {
+        self.awaiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&entry.package_name)
+            .is_some_and(|occasion| crate::autostart::wants(&entry.autostart, *occasion))
     }
 
     fn upcoming(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeSet<String>> {
@@ -294,11 +307,16 @@ impl AgentControl {
                 None if upcoming && tracked == SoftwareState::Unreachable => "a start",
                 None => "",
             };
-            rows.push((entry.clone(), state, work));
+            // Started or stopped since, by whoever: no longer this agent run's to report.
+            let awaits_start = work.is_empty()
+                && tracked == SoftwareState::Unreachable
+                && !matches!(state, SoftwareState::Running | SoftwareState::Unresponsive)
+                && self.awaits_start(entry);
+            rows.push((entry.clone(), state, work, awaits_start));
         }
 
         rows.into_iter()
-            .map(|(entry, state, work)| pb::ManagedSoftware {
+            .map(|(entry, state, work, awaits_start)| pb::ManagedSoftware {
                 restart_policy: policy_to_proto(entry.restart) as i32,
                 autostart: Some(autostart_to_proto(entry.autostart)),
                 sw_instance_id: entry.sw_instance_id.unwrap_or_default(),
@@ -318,6 +336,7 @@ impl AgentControl {
                 package_name: entry.package_name,
                 version: entry.version,
                 state: state_to_proto(state) as i32,
+                awaits_start,
             })
             .collect()
     }
@@ -518,6 +537,7 @@ fn autostart_to_proto(options: AutostartOptions) -> pb::AutostartOptions {
         start_delay_secs: options.start_delay_secs,
         start_order: options.start_order,
         after_agent_restart: options.after_agent_restart,
+        ask_first: options.ask_first,
     }
 }
 
@@ -527,6 +547,7 @@ fn autostart_from_proto(options: &pb::AutostartOptions) -> AutostartOptions {
         start_delay_secs: options.start_delay_secs,
         start_order: options.start_order,
         after_agent_restart: options.after_agent_restart,
+        ask_first: options.ask_first,
     }
 }
 
@@ -641,6 +662,8 @@ pub fn spawn_autostart(
         groups
             .iter()
             .flatten()
+            // One left to Solution stays down as far as this agent goes.
+            .filter(|step| !control.asks_first(&step.package_name))
             .map(|step| step.package_name.clone()),
     );
     tokio::spawn(async move {
@@ -660,6 +683,20 @@ impl Launcher for AgentControl {
             .registry()
             .get(package_name)
             .is_some_and(|entry| crate::autostart::wants(&entry.autostart, occasion))
+    }
+
+    fn asks_first(&self, package_name: &str) -> bool {
+        self.supervisor
+            .registry()
+            .get(package_name)
+            .is_some_and(|entry| entry.autostart.ask_first)
+    }
+
+    fn await_word(&self, package_name: &str, occasion: crate::autostart::Occasion) {
+        self.awaiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(package_name.to_owned(), occasion);
     }
 
     async fn already_running(&self, package_name: &str) -> Option<String> {
