@@ -286,6 +286,10 @@ impl RobotSession {
     /// that: a gap that long starts the count again at the next report, so one
     /// report followed by quiet never settles it.
     ///
+    /// Neither is shorter than the time the robot itself has its next report in
+    /// ([`FleetInterfacePort::reports_within`]): one that keeps to that is heard as
+    /// steadily as it ever will be.
+    ///
     /// The adapter hears of `offline_after` too, each time it changes: a robot that means to
     /// report less often than that is its to name.
     ///
@@ -298,11 +302,13 @@ impl RobotSession {
         let since_heard = self
             .last_heard
             .map(|heard| now.saturating_duration_since(heard));
-        let quiet = since_heard.is_some_and(|d| d >= offline_after);
+        let within = self.port.reports_within().unwrap_or_default();
+        self.snapshot.reports_within = within;
+        let quiet = since_heard.is_some_and(|d| d >= offline_after.max(within));
         let charge_lasts = Duration::from_millis(crate::fleet_core::SOC_UNKNOWN_AFTER_MS);
         self.snapshot.charge_old = since_heard.is_some_and(|d| d >= charge_lasts);
         self.snapshot.silent = self.snapshot.reported && (self.link_closed || quiet);
-        let steady_after = offline_after / 2;
+        let steady_after = (offline_after / 2).max(within);
         if self.snapshot.silent {
             self.unsteady = true;
             self.steady_from = None;
@@ -459,7 +465,8 @@ impl RobotSession {
     }
 
     /// Records a link drop when `state` ends a gap of `link_drop_gap` or more
-    /// since the report before, with where and how the robot was last heard;
+    /// since the report before, and longer than the robot itself leaves between
+    /// two, with where and how the robot was last heard;
     /// called before `state` is folded in, while the snapshot still holds that.
     /// A gap marks a spot on the map: one of a robot that never said where it
     /// stands is not recorded, and one heard again not localized is taken to be
@@ -469,7 +476,7 @@ impl RobotSession {
             return;
         };
         let gap = clock::since(heard);
-        if gap < self.link_drop_gap {
+        if gap < self.link_drop_gap.max(self.snapshot.reports_within) {
             return;
         }
         let gap_ms = i64::try_from(gap.as_millis()).unwrap_or(i64::MAX);
@@ -753,6 +760,7 @@ mod tests {
     /// A port that takes everything and lets the test say how each task ended.
     struct Port {
         robot_id: Uuid,
+        reports_within: Option<Duration>,
         caps: Capabilities,
         state_rx: Mutex<Option<Receiver<RobotStateUpdated>>>,
         event_rx: Mutex<Option<Receiver<RobotTaskEvent>>>,
@@ -774,6 +782,9 @@ mod tests {
         fn interrupt(&mut self, _interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
             Ok(AdapterAck::Accepted)
         }
+        fn reports_within(&self) -> Option<Duration> {
+            self.reports_within
+        }
         fn subscribe_state(&self) -> Receiver<RobotStateUpdated> {
             self.state_rx.lock().unwrap().take().unwrap()
         }
@@ -787,15 +798,63 @@ mod tests {
         Sender<RobotTaskEvent>,
         Sender<RobotStateUpdated>,
     ) {
+        session_reporting(None)
+    }
+
+    /// With a robot that has its next report in only `reports_within` the last.
+    fn session_reporting(
+        reports_within: Option<Duration>,
+    ) -> (
+        RobotSession,
+        Sender<RobotTaskEvent>,
+        Sender<RobotStateUpdated>,
+    ) {
         let (state_tx, state_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
         let port = Port {
             robot_id: Uuid::new_v4(),
+            reports_within,
             caps: Capabilities::new(),
             state_rx: Mutex::new(Some(state_rx)),
             event_rx: Mutex::new(Some(event_rx)),
         };
         (RobotSession::new(Box::new(port)), event_tx, state_tx)
+    }
+
+    /// A robot that names how far apart its reports are is judged by that: a gap it always
+    /// leaves is no silence, no unsteady link and no drop of it. One that names none is judged
+    /// by the site's thresholds alone.
+    #[tokio::test(start_paused = true)]
+    async fn a_robot_is_judged_by_how_far_apart_it_says_its_reports_are() {
+        let offline_after = Duration::from_secs(10);
+        for (within, apart, steady, dropped) in [
+            (None, 1, true, 0),
+            (None, 6, false, 4),
+            (Some(7), 6, true, 0),
+            (Some(31), 30, true, 0),
+        ] {
+            let (mut session, _events, states) = session_reporting(within.map(Duration::from_secs));
+            session.set_link_drop_gap(Duration::from_secs(3));
+            session.doubt_link();
+            let run_state = probe_fleet_interface::RobotRunState::Idle;
+            let (robot, mut lost) = (session.robot_id(), false);
+            for _ in 0..5 {
+                let state = RobotStateUpdated::new(robot, 5.0, 0.0, 0.0, run_state);
+                states.send(state).unwrap();
+                session.reconcile();
+                for _ in 0..apart * 5 {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    session.judge_silence(clock::now(), offline_after);
+                    lost |= session.snapshot().silent;
+                }
+            }
+            let case = format!("within {within:?}, {apart} s apart");
+            assert!(!lost, "{case}");
+            if apart >= 6 {
+                assert_eq!(!session.snapshot().settling, steady, "{case}");
+            }
+            assert_eq!(session.take_link_drops().len(), dropped, "{case}");
+        }
     }
 
     /// A person releases a robot that says nothing meanwhile: that they were to see to it is

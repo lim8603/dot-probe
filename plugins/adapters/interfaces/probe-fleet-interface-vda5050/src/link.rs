@@ -65,6 +65,11 @@ const STOP_LAPSES: Duration = Duration::from_secs(5);
 /// takes one quiet for longer than that for lost only later: on its way it learns of each
 /// release as late as it reports, and holds up those behind it.
 const REPORTS_APART_AT_MOST: Duration = Duration::from_secs(10);
+/// How much later than it may speak again a robot's report is in: it is asked for one at the
+/// next look after that, and the question and the answer take a moment on their way.
+const REPORT_ON_ITS_WAY: Duration = Duration::from_secs(1);
+/// The longest a robot that is asked nothing says nothing, by the standard.
+const SAYS_NOTHING_FOR: Duration = Duration::from_secs(30);
 /// How long a robot may go unheard before the pause it is found in is taken for a
 /// person's: one may have ended traffic's and set another meanwhile. A shorter break is
 /// a dead spot, and calling a person for each would stop the site.
@@ -464,8 +469,34 @@ impl RobotLink {
         self.offline_after.min(REPORTS_APART_AT_MOST)
     }
 
-    fn reports_rarely(&self, facts: &Facts) -> bool {
-        facts.min_state_interval >= self.too_far_apart().as_secs_f64()
+    /// Whether the robot leaves so long between two reports that one of them may be in only
+    /// after the fleet took it for lost.
+    fn reports_rarely(&self) -> bool {
+        self.ask_pace() + REPORT_ON_ITS_WAY > self.too_far_apart()
+    }
+
+    /// The time within which the robot's next report is in, with nothing wrong. Off the broker
+    /// it is no longer than for any robot.
+    #[must_use]
+    pub fn reports_within(&self) -> Duration {
+        let apart = if self.online_since.is_some() {
+            self.reports_apart()
+        } else {
+            ASK_STATE_AFTER
+        };
+        apart + REPORT_ON_ITS_WAY
+    }
+
+    /// The longest between two reports: as long as it is before the robot is asked for one, and
+    /// what the standard leaves it where it may not be asked.
+    fn reports_apart(&self) -> Duration {
+        let asked = self.state.as_ref().is_none_or(takes_requests);
+        let least = if asked {
+            Duration::ZERO
+        } else {
+            SAYS_NOTHING_FOR
+        };
+        self.ask_pace().max(least)
     }
 
     // --- what the robot says -----------------------------------------------------
@@ -562,7 +593,7 @@ impl RobotLink {
         self.said = self.connected;
         if self.said {
             let brakes = !state.is_paused() && pauses(&state);
-            self.in_doubt = (state.is_paused() || brakes) && (self.in_doubt || self.unheard(now));
+            self.in_doubt = (state.is_paused() || brakes) && (self.in_doubt || gap);
             if brakes && self.in_doubt {
                 self.brakes_since.get_or_insert(now.at);
             } else {
@@ -1256,7 +1287,7 @@ impl RobotLink {
             return Err(refused(EMERGENCY_STOP));
         }
         let facts = self.facts.as_ref().ok_or_else(|| refused(NO_FACTSHEET))?;
-        if self.reports_rarely(facts) {
+        if self.reports_rarely() {
             return Err(refused(REPORTS_RARELY));
         }
         Ok((state, facts))
@@ -1666,12 +1697,15 @@ impl RobotLink {
         let due = |at: Option<Instant>, after: Duration| {
             at.is_none_or(|at| now.at.saturating_duration_since(at) >= after)
         };
-        if self.facts.is_none() && due(self.asked_facts, ASK_FACTS_AFTER) {
+        // The standard has nothing asked of a robot that a person has. It says how it stands of
+        // its own accord, and would refuse each request and keep it in its list.
+        let asks = self.state.as_ref().is_none_or(takes_requests);
+        if asks && self.facts.is_none() && due(self.asked_facts, ASK_FACTS_AFTER) {
             self.asked_facts = Some(now.at);
             self.ask("factsheetRequest", now, &mut out);
         }
         let pace = self.ask_pace();
-        if due(self.heard, pace) && due(self.asked_state, pace) {
+        if asks && due(self.heard, pace) && due(self.asked_state, pace) {
             self.asked_state = Some(now.at);
             self.ask("stateRequest", now, &mut out);
         }
@@ -1680,7 +1714,8 @@ impl RobotLink {
         if self.unwanted_since.is_some() && due(self.unwanted_since, STOP_LAPSES) {
             self.let_stop_go(now);
         }
-        if (self.taken_back.is_some() || !self.connected) && due(self.asked_after, pace) {
+        let doubts = self.taken_back.is_some() || !self.connected;
+        if asks && doubts && due(self.asked_after, pace) {
             self.asked_after = Some(now.at);
             self.ask("stateRequest", now, &mut out);
         }
@@ -1734,7 +1769,9 @@ impl RobotLink {
         if let Some(action) = again.and_then(|given| given.once_more(now.at)) {
             self.send_instant(action, now, &mut out);
         }
-        self.clear_instants(now, &mut out);
+        if asks {
+            self.clear_instants(now, &mut out);
+        }
         out
     }
 
@@ -2068,7 +2105,7 @@ impl RobotLink {
                 &[("map", &layout.reference().map)],
             );
         }
-        if let Some(facts) = self.facts.as_ref().filter(|f| self.reports_rarely(f)) {
+        if let Some(facts) = self.facts.as_ref().filter(|_| self.reports_rarely()) {
             raise(
                 REPORTS_RARELY,
                 true,

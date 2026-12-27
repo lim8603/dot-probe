@@ -268,8 +268,9 @@ struct Play {
 
     /// People take the robot over in this run.
     hands: bool,
-    /// The mode in the last state the fleet heard.
+    /// The mode in the last state the fleet heard, and the number of that state.
     heard_mode: Value,
+    heard_number: Value,
     /// The charges the fleet asked for.
     charges: BTreeSet<Uuid>,
     /// Work the robot let go for a person, to go out again.
@@ -349,6 +350,7 @@ impl Play {
             done_in_calm: 0,
             hands: seed % 2 == 1,
             heard_mode: Value::Null,
+            heard_number: Value::Null,
             charges: BTreeSet::new(),
             again: None,
             done_again: 0,
@@ -995,11 +997,16 @@ impl Play {
         if topic == "connection" {
             self.online = message["connectionState"] == json!("ONLINE");
         }
+        // Asked for nothing while a person has it, it may have had nothing to say for long.
+        let runs = [json!("AUTOMATIC"), json!("SEMIAUTOMATIC")].contains(&self.heard_mode);
+        let next = self.heard_number.as_u64().map(|number| json!(number + 1));
+        let had_nothing_to_say = !runs && next.as_ref() == Some(&message["headerId"]);
         if topic == "state" {
             self.heard_mode = message["operatingMode"].clone();
+            self.heard_number = message["headerId"].clone();
         }
         if topic == "state" && self.online {
-            if self.now - self.heard >= SILENT_AFTER_S {
+            if self.now - self.heard >= SILENT_AFTER_S && !had_nothing_to_say {
                 self.hold_over = self.last_asked.clone();
             }
             if self.now - self.heard >= QUIET_S {

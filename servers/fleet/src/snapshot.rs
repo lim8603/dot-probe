@@ -114,6 +114,11 @@ pub struct RobotSnapshot {
     /// drop again. The session judges it ([`crate::session::RobotSession::judge_silence`]).
     #[serde(default)]
     pub settling: bool,
+    /// The time within which the robot's next report is in while nothing is wrong, as its
+    /// adapter names it; zero for one that names none, which no threshold is short of.
+    /// Until then the robot is not silent, however short the fleet's threshold.
+    #[serde(skip)]
+    pub reports_within: Duration,
     /// Whether the last report is so old that the charge in it is no longer known: the
     /// robot does not count as silent yet on a site that waits longer for that. The
     /// session judges it.
@@ -339,6 +344,7 @@ impl RobotSnapshot {
             field_stand_reach_m: None,
             link: None,
             takes_pose: None,
+            reports_within: Duration::ZERO,
             handover: HandoverInput::default(),
         }
     }

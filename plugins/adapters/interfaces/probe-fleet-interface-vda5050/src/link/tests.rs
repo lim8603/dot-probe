@@ -4377,6 +4377,53 @@ fn a_refused_place_with_no_description_is_told_by_the_type_of_its_error() {
     assert_eq!(refused.text.as_deref(), Some("LOCALIZATION_ERROR"));
 }
 
+/// The standard lets the fleet ask nothing of a robot that a person has: it would refuse each
+/// request and list it, and could not be told to clear the list either.
+#[test]
+fn a_robot_a_person_has_is_asked_nothing() {
+    for mode in ["MANUAL", "SERVICE", "TEACH_IN", "INTERVENED", "STARTUP"] {
+        let mut bench = Bench::ready();
+        bench.state["operatingMode"] = json!(mode);
+        bench.say();
+        bench.instants();
+        let asked = bench.answer(Duration::from_mins(3), Duration::from_secs(30));
+        assert_eq!(asked.len(), 0, "{mode}: {:?}", asked.first());
+        bench.state["operatingMode"] = json!("AUTOMATIC");
+        bench.say();
+        bench.pass(ASK_STATE_AFTER);
+        bench.instant_of("stateRequest");
+    }
+}
+
+/// Traffic held the robot, and a person has it for long, in which it says little. That it
+/// stands is no word of a person's pause once its key is back: a pause ended and set anew it
+/// would have told of. With a report of it lost, or its connection, that may be what it was.
+#[test]
+fn a_robot_a_person_had_for_long_is_let_go_by_traffic_if_all_it_said_was_heard() {
+    for lost in ["nothing", "a report", "the connection"] {
+        let (mut bench, _) = held();
+        bench.state["operatingMode"] = json!("MANUAL");
+        bench.say();
+        bench.answer(Duration::from_secs(80), Duration::from_secs(30));
+        match lost {
+            "a report" => {
+                let number = bench.state["headerId"].as_u64().unwrap();
+                bench.state["headerId"] = json!(number + 1);
+            }
+            "the connection" => bench.connect(),
+            _ => {}
+        }
+        bench.state["operatingMode"] = json!("AUTOMATIC");
+        bench.say_next();
+        let heard = lost == "nothing";
+        let robot = bench.report();
+        assert_eq!(!codes(&robot).contains(PAUSED_AT_ROBOT), heard, "{lost}");
+        bench.interrupt(&Interrupt::Resume);
+        let ended = pauses(&bench.instants()).contains(&"stopPause");
+        assert_eq!(ended, heard, "{lost}");
+    }
+}
+
 /// A robot moved by hand names no last node, and the standard lets it give any number for that.
 /// One that no node of the order has does not say that it let the order go short of its work.
 #[test]
@@ -4445,5 +4492,29 @@ fn an_order_that_has_not_gone_out_is_taken_back_and_not_called_off_at_the_robot(
         assert_eq!(cancels.count(), 0, "stop: {by_stop}");
         assert!(bench.orders().is_empty());
         assert!(bench.events().is_empty());
+    }
+}
+
+/// A robot is asked for its state no sooner than its least interval, and its report is a
+/// moment on its way. One back only as the fleet takes it for lost is lost again and again.
+#[test]
+fn a_robot_whose_reports_come_as_the_fleet_gives_it_up_is_given_no_work() {
+    for (seconds, works) in [(6.0, true), (8.5, true), (9.5, false)] {
+        let mut bench = Bench::new();
+        bench.connect();
+        bench.factsheet_with(&[], |sheet| {
+            sheet["protocolLimits"] = json!({
+                "timing": {"minimumOrderInterval": 0.0, "minimumStateInterval": seconds},
+            });
+        });
+        bench.say();
+        bench.init(|_| {});
+        let robot = bench.report();
+        assert_eq!(!codes(&robot).contains(REPORTS_RARELY), works, "{seconds}");
+        let answer = bench.dispatch(&task(&["A", "B"], 1));
+        assert_eq!(bench.orders().len(), usize::from(works), "{seconds}");
+        if !works {
+            assert_eq!(reason(answer), REPORTS_RARELY);
+        }
     }
 }

@@ -337,6 +337,14 @@ pub trait FleetInterfacePort: Send + Sync {
     /// robot names how often it reports judges that by it; the default leaves it.
     fn set_offline_after(&mut self, _offline_after: Duration) {}
 
+    /// The time within which the robot's next report is in while nothing is wrong, where the
+    /// robot names how far apart its reports are; `None` for one that reports steadily, many
+    /// times within any threshold. Read again with each report, as it may change with what
+    /// the robot is at. A gap shorter than this is no word of a lost robot or a bad link.
+    fn reports_within(&self) -> Option<Duration> {
+        None
+    }
+
     /// Whether the robot can be told where it stands ([`send_pose`](Self::send_pose));
     /// `None` where only asking it would show.
     fn takes_pose(&self) -> Option<bool> {

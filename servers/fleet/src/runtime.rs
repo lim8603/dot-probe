@@ -410,9 +410,11 @@ impl RobotActorHandle {
     #[must_use]
     pub fn latest_report(&self) -> RobotReport {
         let mut report = self.report_rx.borrow().clone();
+        let after = self.comms.offline_after();
+        let after = after.max(report.snapshot.reports_within);
         let quiet = report
             .heard_at
-            .is_some_and(|heard| clock::since(heard) >= self.comms.offline_after());
+            .is_some_and(|heard| clock::since(heard) >= after);
         if report.snapshot.reported && (self.join.is_finished() || quiet) {
             report.snapshot.silent = true;
             report.snapshot.settling = false;
