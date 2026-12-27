@@ -54,7 +54,7 @@
     "standbyIncompatible": "Attached to a standby fleet that cannot take over · no orders",
     "standbyIncompatibleNoOrders": "This standby cannot take over: its build and the fleet database's schema do not match. The fleet's log says which to update",
     "standbyManual": "Attached to a standby fleet that will not take over on its own · no orders",
-    "standbyManualNoOrders": "This standby does not take over on its own now. Its database may be behind, or the two hosts' failover settings may differ — bring the other fleet back, and check the settings and the standby database under Fleet pairs",
+    "standbyManualNoOrders": "This standby does not take over on its own now. Its database may be behind, or the two hosts' failover settings may differ — bring the other fleet back, and check the settings and the standby database under Fleet pairs. If the other one does not come back, save automatic failover as Off, stop this fleet, then start it again and confirm",
     "streamBehind": "Order events in the ledger and not yet on the event stream (Redis): {{count}} — the oldest has waited {{s}} s. No order is lost: they are in the ledger and go out in order once the stream takes them again.",
     "ledgerStalled": "The fleet database is not taking writes — new orders are refused and robot commands for unwritten orders wait. This clears on its own once the database answers again.",
     "ledgerStalledNoOrders": "New orders are refused while the fleet database is not taking writes",

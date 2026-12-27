@@ -4,6 +4,7 @@ import { ApiError, type components } from '../../api/types';
 import { pairedFleetOf, type PairedFleet } from '../master/usePairedFleets';
 import {
   activeSide,
+  backupMayBeStarted,
   ignoredBy,
   leaseOf,
   noneAfterOutage,
@@ -12,6 +13,7 @@ import {
   rolloutOf,
   runsAsSaved,
   runsOn,
+  startedInPlace,
   type PairFacts,
   type PairSettings,
   type SideFacts,
@@ -111,6 +113,25 @@ describe('rolloutOf', () => {
     expect(steps(done, facts(silent('Running'), runs('serving', OFF)))?.[0]).toBe('stopStandby:main');
   });
 
+  it('goes on with the fleet that drove last where both are stopped, whichever is the main', () => {
+    const both = facts(silent('Stopped'), silent('Stopped'));
+    const last = (holder_host: string | null) => steps(pair({ settings: OFF, holder_host }), both)?.[1];
+    expect(last('FLEET-1B ')).toBe('install:backup');
+    expect(last('fleet-1a')).toBe('install:main');
+    // Neither ever drove, or neither of the two did.
+    expect(last(null)).toBe('install:main');
+    expect(last('fleet-9')).toBe('install:main');
+    // The main has the settings already. With a database each it still lacks the last records; on a
+    // shared one it does not, and stopping it leaves nothing to install.
+    const main = { holder_host: 'fleet-1b', main_awaits_install: false };
+    expect(steps(pair({ ...main, settings: { ...OFF, ha_db: 'replicated' } }), both)).toEqual([
+      'stopStandby:main done',
+      'install:backup',
+      'leaveStopped:main',
+    ]);
+    expect(rolloutOf(pair({ ...main, settings: OFF }), both)).toBeNull();
+  });
+
   it('names no host to stop while it cannot tell which fleet is active', () => {
     const off = pair({ settings: OFF });
     expect(steps(off, facts(silent('Running'), silent('Running')))).toEqual(['stopStandby:', 'install:', 'leaveStopped:']);
@@ -162,6 +183,48 @@ describe('what the fleets run on', () => {
   });
 });
 
+describe('startedInPlace', () => {
+  const alone = (alone_install_id: string | null, over: Partial<FleetPair> = {}) =>
+    pair({ settings: OFF, main_awaits_install: false, alone_install_id, ...over });
+
+  it('names the fleet a person started in place of the other one while it drives', () => {
+    expect(startedInPlace(alone('b'), facts(silent('Stopped'), runs('serving', ON)))).toBe('backup');
+    // It need not answer here: it holds the lease.
+    const held = alone('b', { held: true, holder_host: 'fleet-1b' });
+    expect(startedInPlace(held, facts(silent('Unreachable'), silent('Running')))).toBe('backup');
+    expect(startedInPlace(alone('a'), facts(runs('serving', ON), silent('Stopped')))).toBe('main');
+  });
+
+  it('is nothing before it drives, with nobody started, or once failover is on again', () => {
+    expect(startedInPlace(alone('b'), facts(silent('Stopped'), runs('standby', ON)))).toBeNull();
+    expect(startedInPlace(alone('b'), facts(silent('Stopped'), silent('Stopped')))).toBeNull();
+    expect(startedInPlace(alone('b'), facts(runs('serving', OFF), silent('Stopped')))).toBeNull();
+    expect(startedInPlace(alone(null), facts(silent('Stopped'), runs('serving', ON)))).toBeNull();
+    expect(startedInPlace(pair({ settings: OFF }), facts(silent('Stopped'), runs('serving', ON)))).toBeNull();
+    expect(startedInPlace(alone('b', { settings: ON }), facts(silent('Stopped'), runs('serving', ON)))).toBeNull();
+  });
+
+  it('has the other host installed, and the one that drives not stopped, once failover is on again', () => {
+    const each: PairSettings = { ...ON, ha_db: 'replicated' };
+    const back = pair({ settings: each, backup_awaits_install: false, main_sent: OFF, backup_sent: each });
+    expect(steps(back, facts(silent('Stopped'), runs('serving', each)))).toEqual([
+      'stop:main+backup done',
+      'install:backup done',
+      'install:main',
+    ]);
+  });
+});
+
+describe('backupMayBeStarted', () => {
+  it('needs both hosts installed with failover on before it is turned off, and one of them after', () => {
+    expect(backupMayBeStarted(pair({ settings: null }))).toBe(false);
+    expect(backupMayBeStarted(pair({ main_sent: ON }))).toBe(false);
+    expect(backupMayBeStarted(pair({ main_sent: ON, backup_sent: ON }))).toBe(true);
+    expect(backupMayBeStarted(pair({ settings: OFF, main_sent: OFF, backup_sent: ON }))).toBe(true);
+    expect(backupMayBeStarted(pair({ settings: OFF, main_sent: OFF, backup_sent: null }))).toBe(false);
+  });
+});
+
 describe('noneAfterOutage', () => {
   const off = pair({ settings: OFF, main_awaits_install: false, backup_awaits_install: false });
   const serves = (autostart: boolean | null) => ({ ...runs('serving', OFF), autostart });
@@ -208,7 +271,7 @@ describe('otherFleetOf', () => {
   const refusal = (reason_code: string, reason_params: unknown) => new ApiError(409, 'x', { reason_code, reason_params });
 
   const params = { host: 'fleet-1a', other: 'fleet-1b', other_install: 'b', former: 'false', confirmable: 'false' };
-  const fleet = { host: 'fleet-1b', installId: 'b', startHost: 'fleet-1a', former: false };
+  const fleet = { host: 'fleet-1b', installId: 'b', startHost: 'fleet-1a', former: false, takesOver: false, saysStopped: false };
 
   it('has a running fleet stopped, and asks no stop of one nobody can speak for', () => {
     expect(otherFleetOf(refusal('fleet_pair.other_running', params))).toEqual({ ...fleet, remedy: 'stop' });
@@ -225,6 +288,17 @@ describe('otherFleetOf', () => {
     const word = { ...params, former: 'true', confirmable: 'true' };
     expect(otherFleetOf(refusal('fleet_pair.other_unknown', word))).toEqual({ ...fleet, former: true, remedy: 'confirm' });
     expect(otherFleetOf(refusal('fleet_pair.other_running', word))?.remedy).toBe('stop');
+  });
+
+  it('tells a start that takes over, and whether the other one is known to be stopped', () => {
+    const word = { ...params, confirmable: 'true', takes_over: 'true' };
+    const over = { ...fleet, remedy: 'confirm', takesOver: true };
+    expect(otherFleetOf(refusal('fleet_pair.other_unknown', word))).toEqual(over);
+    expect(otherFleetOf(refusal('fleet_pair.takes_over', word))).toEqual({ ...over, saysStopped: true });
+  });
+
+  it('has no way on from here for a fleet whose partner holds the last records', () => {
+    expect(otherFleetOf(refusal('fleet_pair.other_held_last', params))).toBeNull();
   });
 
   it('is nothing for any other failure', () => {
