@@ -1803,11 +1803,13 @@ impl FleetRuntime {
         }
     }
 
-    /// The tick swaps a reserved world in once nothing runs; carry its hash over.
+    /// The tick swaps a reserved world in once nothing runs; carry its hash over, and tell the
+    /// robots' actors of it as with one that goes in at once.
     fn settle_world_swap(&mut self) {
         if self.reserved_hash.is_some() && !self.core.world_reserved() {
             self.world_hash = self.reserved_hash.take();
             tracing::info!(world = ?self.world_hash, "reserved world swapped in");
+            self.tell_where_known();
         }
     }
 
@@ -10614,6 +10616,61 @@ mod tests {
         assert_eq!(next, None);
         assert!(switch > fetch, "a later generation");
 
+        runtime.shutdown().await;
+    }
+
+    /// A reserved world of another map goes in at a later tick. The robots' sessions judge the
+    /// places they hear by that map from then on, and the place a robot said on the map before
+    /// goes to the next run as no place on this one.
+    #[tokio::test(start_paused = true)]
+    async fn the_robots_hear_of_the_map_of_a_world_that_goes_in_later() {
+        let robot = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.install_world(demo_world("h1"));
+        let on = |runtime: &FleetRuntime| runtime.layout().expect("a layout").map.clone();
+        let before = on(&runtime);
+        let port = AnnouncingPort::new(robot, Arc::default());
+        let state = port.senders.0.clone();
+        runtime.register_robot(RobotSession::new(Box::new(port)));
+        let says = |map: &str| {
+            let idle = probe_fleet_interface::RobotRunState::Idle;
+            let mut frame =
+                probe_fleet_interface::RobotStateUpdated::new(robot, 1.0, 0.0, 0.0, idle);
+            frame.map_id = Some(map.to_owned());
+            state.send(frame).unwrap();
+        };
+        let believed = |runtime: &FleetRuntime| runtime.robot_snapshots()[0].localized;
+        let row = |runtime: &FleetRuntime| {
+            let mut rows = runtime.core.fleet_state_rows().into_iter();
+            rows.find(|row| row.kind == "last_place")
+                .map(|row| row.body)
+        };
+        says(&before);
+        ticks(&mut runtime).await;
+        assert!(believed(&runtime));
+        assert!(row(&runtime).expect("a place")["unsure"].is_null());
+
+        let mut model = probe_world::WorldModel::from_json(include_str!(
+            "../../../deploy/examples/demo-world.ir.json"
+        ))
+        .expect("demo world");
+        model.build_route_graph();
+        runtime
+            .core
+            .reserve_world(crate::world_install::world_install(&model, None, "another").parts);
+        runtime.reserved_hash = Some("h2".to_owned());
+        ticks(&mut runtime).await;
+        assert_eq!(on(&runtime), "another", "it is in");
+        ticks(&mut runtime).await;
+        assert!(!believed(&runtime), "it is on the map before");
+        assert_eq!(row(&runtime).expect("a place")["unsure"], true);
+        for _ in 0..5 {
+            says("another");
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            ticks(&mut runtime).await;
+        }
+        assert!(believed(&runtime), "it is on the map in force");
+        assert!(row(&runtime).expect("a place")["unsure"].is_null());
         runtime.shutdown().await;
     }
 
