@@ -173,7 +173,7 @@
       "VDA5050_NO_FACTSHEET": "The robot has not sent its factsheet, so what it can do is not known and it is given no work — check that its VDA 5050 software answers factsheetRequest",
       "VDA5050_SERIAL_MISMATCH": "The robot calls itself {{says}} but is entered as {{entered}}, so it is given no work — check its settings and its certificate",
       "VDA5050_MAP_NOT_ENABLED": "The robot does not have the fleet's current map ({{map}}) switched on, so it is given no work — load the map on the robot or switch it on",
-      "VDA5050_MAP_NOT_ENABLED_elsewhere": "The robot stands on another map ({{stands_on}}) than the fleet's current one ({{map}}), so it is given no work and the fleet does not know where it is — bring it back to the fleet's map, or switch the map on the robot",
+      "VDA5050_MAP_NOT_ENABLED_elsewhere": "The robot stands on another map ({{stands_on}}) than the fleet's current one ({{map}}), so it is given no work and no other robot is sent to the place it says — switch the map on the robot. If it really is on another floor, take it off the solution's Robot assignment tab, which frees that place",
       "VDA5050_CANCEL_UNANSWERED": "The robot was told to give up its order and has not said it did. The fleet goes on telling it — check the robot",
       "VDA5050_CANCEL_UNANSWERED_before_restart": "The robot has not finished giving up an order cancelled before the fleet was restarted, so it takes no new work — check the robot, and clear that order at the robot if need be",
       "VDA5050_EMERGENCY_STOPPED": "The robot stands in an emergency stop — release it at the robot once it is safe",
