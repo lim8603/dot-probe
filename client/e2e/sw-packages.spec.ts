@@ -397,6 +397,75 @@ test('software instance: a fleet starts beside one nobody can speak for only on 
   }
 });
 
+test('software instance: a start that takes over says that orders may be missing, and one beside the last records has no way on', async ({
+  page,
+  request,
+}) => {
+  test.skip(!(await serverUsesFixtureKey(request)), 'server not started with the e2e fixture OTA_PUBLIC_KEY; see the file header');
+  const { hosts, installs, drop } = await twoFleets(request, 'word-over', 'Stopped');
+  const [host, other] = hosts;
+  const [main, backup] = installs;
+  const refusal = (reason_code: string, more: Record<string, string>) => ({
+    status: 409,
+    json: {
+      error: 'the other fleet',
+      reason_code,
+      reason_params: { host, other, other_install: backup, former: 'false', confirmable: 'false', by_report: 'false', takes_over: 'false', ...more },
+    },
+  });
+  try {
+    const asked: unknown[] = [];
+    let answer: object = refusal('fleet_pair.other_held_last', {});
+    await page.route(`**/api/v1/sw-instances/${main}/control`, (route) => {
+      asked.push(route.request().postDataJSON());
+      return route.fulfill(answer);
+    });
+    await openInstall(page, host);
+    const start = page.getByRole('button', { name: '기동', exact: true });
+    const seen = page.locator('[data-other-fleet-seen]');
+    const notice = page.getByRole('alert').filter({ hasText: other });
+    await start.click();
+    await expect(notice).toContainText(`마지막 기록은 ${other}에 있어`);
+    await expect(notice).toContainText('「기동」을 눌러 확인하고');
+    await expect(seen).toHaveCount(0);
+
+    // With failover on the server takes no word: the way there is to save it as off.
+    answer = refusal('fleet_pair.other_unknown', {});
+    await start.click();
+    await expect(notice.locator('[data-turn-off-first]')).toContainText('「끔」으로 저장한 뒤');
+    await expect(seen).toHaveCount(0);
+
+    // Its agent says that it is stopped, or nobody answers for it: either way both are told.
+    const last = `${other}에서 응답한 주문 가운데 ${host}에 없는 것이 있을 수 있습니다`;
+    const either = `마지막 기록이 ${other}에 있는지 ${host}에 있는지 알 수 없습니다`;
+    for (const [code, last_records, lack] of [
+      ['fleet_pair.other_unknown', 'other', last],
+      ['fleet_pair.other_unknown', 'unknown', either],
+      ['fleet_pair.takes_over', 'unknown', either],
+      ['fleet_pair.takes_over', 'other', last],
+    ]) {
+      const goesOn = code === 'fleet_pair.takes_over' && last_records === 'other';
+      answer = refusal(code, { confirmable: 'true', takes_over: 'true', last_records });
+      await start.click();
+      await expect(notice).toContainText(last_records === 'unknown' ? '어느 쪽에 있는지 알 수 없' : `${other}에 있`);
+      await seen.click();
+      const question = page.getByRole('dialog');
+      await expect(question).toContainText('두 관제가 함께 로봇을 몹니다');
+      await expect(question.locator('[data-may-lack-orders]')).toContainText(lack);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${code}-${last_records}.png`, animations: 'disabled' });
+      if (goesOn) {
+        answer = { json: { id: main } };
+        await question.getByRole('checkbox').check();
+        await question.getByRole('button', { name: '기동', exact: true }).click();
+      } else await question.getByRole('button', { name: '취소' }).click();
+      await expect(question).toHaveCount(0);
+    }
+    expect(asked.at(-1)).toEqual({ verb: 'Start', confirmed_stopped: [backup] });
+  } finally {
+    await drop();
+  }
+});
+
 test('software instance: installing a fleet that left its pair takes a word for each one that is silent', async ({ page, request }) => {
   test.skip(!(await serverUsesFixtureKey(request)), 'server not started with the e2e fixture OTA_PUBLIC_KEY; see the file header');
   const { hosts, installs, seriesId, drop } = await twoFleets(request, 'word-install', 'Stopped');

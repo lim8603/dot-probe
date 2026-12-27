@@ -92,7 +92,8 @@ message ReportDatabaseRequest {
 // The fleet names it back in `acked_notices` once raised.
 message PairNotice {
   int64 id = 1;
-  // The alarm code, `fleet_db_rejoined`.
+  // The alarm code, `fleet_db_rejoined` or `fleet_pair_both_drive`. The latter stands until a
+  // notice with `state` = `over` among its params.
   string code = 2;
   map<string, string> params = 3;
   // The alarm's sentence, for a console that does not know the code.

@@ -47,9 +47,19 @@ impl FleetCore {
         code: &str,
         text: Option<(String, BTreeMap<String, String>)>,
     ) {
+        self.stand_fleet_alarm_at(AlarmGrade::Warning, code, text);
+    }
+
+    /// As [`Self::stand_fleet_alarm`], at `grade`.
+    pub fn stand_fleet_alarm_at(
+        &mut self,
+        grade: AlarmGrade,
+        code: &str,
+        text: Option<(String, BTreeMap<String, String>)>,
+    ) {
         let now = self.clock.sim_time_ms();
         let alarm = text.map(|(message, params)| {
-            Alarm::new(code, AlarmGrade::Warning, message, "fleet", now).with_params(params)
+            Alarm::new(code, grade, message, "fleet", now).with_params(params)
         });
         self.stand_alarm(code, "fleet", alarm);
     }

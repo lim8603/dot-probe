@@ -134,7 +134,7 @@ pub async fn prune(conn: &mut PgConnection) -> ApiResult<()> {
 }
 
 /// Removes `pairs`, but for one whose lease is held, and notes on their installs where the
-/// lease stood ([`Left`]).
+/// lease stood ([`Left`]). One that runs without a lease drives on.
 ///
 /// # Errors
 ///
@@ -150,7 +150,9 @@ pub(crate) async fn undo(conn: &mut PgConnection, pairs: &[Uuid]) -> ApiResult<(
                                   WHEN lower(g.main_host) THEN g.main_install_id
                                   WHEN lower(g.backup_host) THEN g.backup_install_id END,
                     'generation', g.generation, 'standby_db', g.standby_db,
-                    'lease_db', g.lease_db, 'lease_timeline', g.lease_timeline)
+                    'lease_db', g.lease_db, 'lease_timeline', g.lease_timeline,
+                    'started', COALESCE(i.heard_running AND i.fleet_pair_sent->>'ha' = 'off',
+                                        false))
            FROM gone g
           WHERE i.id IN (g.main_install_id, g.backup_install_id)",
     )
@@ -519,60 +521,105 @@ fn truncated(text: &str, max: usize) -> String {
 
 /// An undone pair and where its lease stood, as `sw_instances.fleet_pair_left` keeps it.
 #[derive(Clone, Debug, Deserialize)]
-struct Left {
-    pair_id: Uuid,
-    ha: Option<String>,
+pub(crate) struct Left {
+    pub(crate) pair_id: Uuid,
     ha_db: Option<String>,
-    /// The install whose host held the lease last.
-    holder: Option<Uuid>,
-    generation: i64,
+    /// The install with the last records: whose host held the lease last, or that a person had
+    /// go on in the place of the other one since. `None` with a generation = nobody can tell.
+    pub(crate) holder: Option<Uuid>,
+    pub(crate) generation: i64,
     standby_db: String,
     lease_db: String,
     lease_timeline: Option<i64>,
+    /// Whether the fleet of the install this is noted on drove since without this lease.
+    #[serde(default)]
+    started: bool,
+    /// Whether a person had it go on in the place of the other one, or start beside it while that
+    /// one ran.
+    #[serde(default)]
+    pub(crate) asked: bool,
 }
 
 impl Left {
-    /// Where the lease stands for the two that make the pair again, by what each was last
-    /// given; `None` = as for a new pair.
+    /// Reads the column; `None` for an install no undone pair names.
+    pub(crate) fn read(column: Option<&serde_json::Value>) -> Option<Self> {
+        serde_json::from_value(column?.clone()).ok()
+    }
+
+    /// Notes on fleet `install`, on which this is noted, that it is started and drives without
+    /// this pair's lease. `on_a_word` = a person had it go on in the place of the other one, so
+    /// the last records of the two are with it from now on. `own_way` = the other one runs, and
+    /// each has records of its own.
     ///
-    /// One that was told to run alone since, or went to another pair, drove without this
-    /// lease: its records are the later ones. When both did nobody can tell whose are, and
-    /// the main goes first, which is a person's choice. Fleets on one database have the same
-    /// records, and those of a pair turned off drove without the lease all along.
-    fn carried_on(self, given: [(Uuid, Option<Sent>); 2]) -> Option<Self> {
-        let is = |value: &Option<String>, what: &str| value.as_deref() == Some(what);
-        if !is(&self.ha_db, HaDb::Replicated.as_str()) || is(&self.ha, HaMode::Off.as_str()) {
-            return Some(self);
-        }
-        let apart = |sent: Sent| {
-            sent.pair_id() != Some(self.pair_id)
-                || sent
-                    .possible()
-                    .chain([sent.named()])
-                    .any(|s| s.ha == HaMode::Off)
+    /// # Errors
+    ///
+    /// A database error.
+    pub(crate) async fn drives_since(
+        &self,
+        pool: &sqlx::PgPool,
+        install: Uuid,
+        on_a_word: bool,
+        own_way: bool,
+    ) -> Result<(), sqlx::Error> {
+        let of_the_two = if on_a_word {
+            serde_json::json!({
+                "holder": install,
+                "generation": self.generation + 1,
+                "standby_db": StandbyDb::Unknown.as_str(),
+                "lease_db": LeaseDb::Pending { retaken: false }.columns().0,
+                "lease_timeline": null,
+            })
+        } else {
+            serde_json::json!({})
         };
-        match given.map(|(install, sent)| sent.is_some_and(apart).then_some(install)) {
-            [None, None] => Some(self),
-            [Some(_), Some(_)] => None,
-            [Some(alone), None] | [None, Some(alone)] => {
-                let standby_db = StandbyDb::Unknown.as_str().to_owned();
-                if self.holder == Some(alone) {
-                    return Some(Self { standby_db, ..self });
-                }
-                // Not promoted by the lease: nothing is rewound onto its database on its own.
-                let (lease_db, lease_timeline) = LeaseDb::Pending { retaken: false }.columns();
-                Some(Self {
-                    holder: Some(alone),
-                    generation: self.generation + 1,
-                    standby_db,
-                    lease_db: lease_db.to_owned(),
-                    lease_timeline,
-                    ..self
-                })
-            }
+        let mut of_this_one = serde_json::json!({ "started": true });
+        if on_a_word || own_way {
+            of_this_one["asked"] = true.into();
         }
-        // Held by a host that is neither of the two, nobody could take it.
-        .filter(|left| left.generation == 0 || left.holder.is_some())
+        sqlx::query(
+            "UPDATE sw_instances
+                SET fleet_pair_left = fleet_pair_left || $3
+                                      || CASE id WHEN $2 THEN $4 ELSE '{}'::jsonb END
+              WHERE fleet_pair_left->>'pair_id' = $1",
+        )
+        .bind(self.pair_id.to_string())
+        .bind(install)
+        .bind(of_the_two)
+        .bind(of_this_one)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Where the lease stands for the two that make the pair again, by which of them drove since
+    /// without it (`started`). Fleets on one database have the same records.
+    ///
+    /// What each was last given does not tell: one turned off was given it while the two were a
+    /// pair, and may not have run since. Once both drove nobody can tell whose records are the
+    /// later ones: the pair then has a generation and no holder. The witness gives such a lease
+    /// to the main first, as it does a new pair's.
+    fn carried_on(self, started: &[Uuid]) -> Self {
+        if self.ha_db.as_deref() != Some(HaDb::Replicated.as_str()) || started.is_empty() {
+            return self;
+        }
+        let standby_db = StandbyDb::Unknown.as_str().to_owned();
+        let holder = match started {
+            [alone] => Some(*alone),
+            _ => None,
+        };
+        if holder.is_some() && holder == self.holder {
+            return Self { standby_db, ..self };
+        }
+        // Not promoted by the lease: nothing is rewound onto its database on its own.
+        let (lease_db, lease_timeline) = LeaseDb::Pending { retaken: false }.columns();
+        Self {
+            holder,
+            generation: self.generation + 1,
+            standby_db,
+            lease_db: lease_db.to_owned(),
+            lease_timeline,
+            ..self
+        }
     }
 }
 
@@ -601,7 +648,7 @@ async fn known_before(
         .fetch_one(&mut *conn)
         .await?;
         *sent = Sent::read(given.as_ref());
-        lefts.extend(left.and_then(|left| serde_json::from_value::<Left>(left).ok()));
+        lefts.extend(Left::read(left.as_ref()).map(|left| (*install, left)));
     }
     let given: Vec<(Uuid, PairSettings)> = sent
         .iter()
@@ -620,10 +667,16 @@ async fn known_before(
     if taken {
         return Ok(None);
     }
+    lefts.retain(|(_, left)| left.pair_id == pair);
+    let started: Vec<Uuid> = lefts
+        .iter()
+        .filter(|(_, left)| left.started)
+        .map(|(install, _)| *install)
+        .collect();
     let lease = lefts
         .into_iter()
-        .find(|left| left.pair_id == pair)
-        .and_then(|left| left.carried_on(sent));
+        .next()
+        .map(|(_, left)| left.carried_on(&started));
     Ok(Some(Before {
         id: pair,
         settings,

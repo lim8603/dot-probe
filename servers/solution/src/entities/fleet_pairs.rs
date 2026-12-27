@@ -67,6 +67,10 @@ pub struct FleetPair {
     /// takes the first lease. `None` for a pair made through this API. See ADR-082.
     pub main_install_id: Option<Uuid>,
     pub backup_install_id: Option<Uuid>,
+    /// The fleet install a person last started to go on alone while automatic failover was off:
+    /// it is given the lease without the other host. `None` = none, or the other fleet has
+    /// driven or was started without the lease since.
+    pub alone_install_id: Option<Uuid>,
     /// The solutions that run on this pair, by name: those not retired whose
     /// fleet and backup are the pair's two installs. A pair is not removed while
     /// this is not empty; one made through this API names none.
@@ -86,7 +90,9 @@ pub struct FleetPair {
     /// two still awaits it, the pair may not fail over. The install starts that host's fleet
     /// again on them, also when it is of the version the fleet runs; where the two fleets may
     /// not run together until both have them, it is refused while the other one is not stopped
-    /// (409 `fleet_pair.other_running` or `fleet_pair.other_unknown`).
+    /// (409 `fleet_pair.other_running` or `fleet_pair.other_unknown`). A fleet is not set to
+    /// run without the lease of a pair that keeps a database per host where it is not known to
+    /// have the last records (409 `fleet_pair.other_held_last`): a person starts it first.
     pub main_awaits_install: bool,
     pub backup_awaits_install: bool,
     /// The lease lengths `settings.lease_ttl_secs` may be saved as, seconds, and the one a
@@ -160,6 +166,7 @@ const USERS: &str = "SELECT p.id, s.id, s.name FROM fleet_pairs p
 
 const COLUMNS: &str = "id, name, main_host, backup_host, holder_epoch IS NOT NULL AS held, holder_host, \
                        generation, standby_db, main_db, backup_db, main_install_id, backup_install_id, \
+                       alone_install_id, \
                        ha, ha_db, lease_ttl_secs, \
                        (SELECT fleet_pair_sent FROM sw_instances WHERE id = main_install_id) AS main_sent, \
                        (SELECT fleet_pair_sent FROM sw_instances WHERE id = backup_install_id) AS backup_sent, \
@@ -179,6 +186,7 @@ struct Row {
     backup_db: Option<serde_json::Value>,
     main_install_id: Option<Uuid>,
     backup_install_id: Option<Uuid>,
+    alone_install_id: Option<Uuid>,
     ha: Option<String>,
     ha_db: Option<String>,
     lease_ttl_secs: Option<i32>,
@@ -214,6 +222,7 @@ impl FleetPair {
             backup_db: masked(parse_database(row.backup_db.as_ref())),
             main_install_id: row.main_install_id,
             backup_install_id: row.backup_install_id,
+            alone_install_id: row.alone_install_id,
             used_by,
             settings,
             main_sent: main.and_then(|s| s.settings()),

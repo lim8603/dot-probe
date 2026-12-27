@@ -802,9 +802,28 @@ export default function SwInstancesPanel({
                         </Button>
                       </Box>
                     )}
+                    {refused?.other.remedy === 'unheard' && refused.ask.action === 'start' && (
+                      <Box sx={{ mt: 1 }} data-turn-off-first>
+                        {t('fleetPairs.installing.turnOffFirst', { host: refused.other.startHost, other: refused.other.host })}
+                      </Box>
+                    )}
                     {refused?.other.remedy === 'confirm' && refused.ask.action && canOperate && (
                       <Box sx={{ mt: 1 }}>
-                        <Box sx={{ mb: 1 }}>{t('fleetPairs.installing.orSeen', { other: refused.other.host })}</Box>
+                        {/* A fleet known to be stopped is refused for its records alone: the words above say so. */}
+                        {refused.other.records && !refused.other.saysStopped && (
+                          <Box sx={{ mb: 1 }}>
+                            {t(`fleetPairs.installing.records.${refused.other.records}`, {
+                              other: refused.other.host,
+                              host: refused.other.startHost,
+                            })}
+                          </Box>
+                        )}
+                        <Box sx={{ mb: 1 }}>
+                          {t(refused.other.saysStopped ? 'fleetPairs.installing.orTakeOver' : 'fleetPairs.installing.orSeen', {
+                            other: refused.other.host,
+                            host: refused.other.startHost,
+                          })}
+                        </Box>
                         <Button
                           size="small"
                           variant="outlined"

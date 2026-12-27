@@ -5,12 +5,11 @@ import type { ProblemDetail } from './types';
 /** The namespaces holding a server's codes: Solution's, the fleet's and the order simulator's. */
 type ProblemNamespace = 'solution' | 'fleet' | 'simulation';
 
-/**
- * Codes with words of their own for when a value is `"true"`, named after that value's key
- * (`other_running_by_report`).
- */
-const FLAG_VARIANTS: Readonly<Record<string, string>> = {
-  'fleet_pair.other_running': 'by_report',
+/** Codes with words of their own for one value of a parameter, under the code and the suffix `as`. */
+const VARIANTS: Readonly<Record<string, { param: string; value: string; as: string }>> = {
+  'fleet_pair.other_running': { param: 'by_report', value: 'true', as: 'by_report' },
+  'fleet_pair.takes_over': { param: 'last_records', value: 'unknown', as: 'records_unknown' },
+  'fleet_pair.other_held_last': { param: 'last_records', value: 'unknown', as: 'records_unknown' },
 };
 
 /**
@@ -28,8 +27,8 @@ export function problemText<Ns extends ProblemNamespace>(
   const code = problem?.reason_code;
   if (typeof code !== 'string' || !code) return null;
   const params = (problem?.reason_params ?? {}) as Record<string, string>;
-  const flag = FLAG_VARIANTS[code];
-  const context = flag && params[flag] === 'true' ? flag : undefined;
+  const variant = VARIANTS[code];
+  const context = variant && params[variant.param] === variant.value ? variant.as : undefined;
   // The key is built from what the server sent, so it is outside the typed key set.
   const word = t as unknown as (key: string, options: Record<string, unknown>) => unknown;
   const words = [`server.${code}`, `software.refusal.${code}`]

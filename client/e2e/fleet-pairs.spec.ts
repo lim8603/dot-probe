@@ -660,3 +660,70 @@ test('failover settings - turned off, a running fleet off autostart beside a sto
   await expect(warns).toHaveCount(0, { timeout: 15_000 });
   await expect(detail.locator('[data-pair-applied]')).not.toContainText('자동 시작');
 });
+
+test('failover settings - turned off, a backup a person started is not told to be installed, but how to get failover back', async ({ page }) => {
+  const each = { ...ON, ha_db: 'replicated' };
+  const world = await pairWorld(page, {
+    settings: { ...each, ha: 'off' },
+    main_awaits_install: false,
+    main_sent: { ...each, ha: 'off' },
+    backup_awaits_install: true,
+    backup_sent: each,
+    held: true,
+    holder_host: 'fleet-1b',
+    alone_install_id: BACKUP,
+  });
+  world.runs.main = null;
+  world.state[MAIN] = 'Stopped';
+  world.runs.backup = { phase: 'serving', pair_settings: each };
+  const detail = page.locator('[data-fleet-pair-detail]');
+  const told = detail.locator('[data-pair-started-in-place]');
+  await expect(told).toContainText('fleet-1b의 관제가 fleet-1a 대신 몰고 있습니다', { timeout: 15_000 });
+  await expect(told).toContainText('fleet-1a에 관제를 설치하세요');
+  await expect(detail.locator('[data-pair-rollout]')).toHaveCount(0);
+  // An install there is refused until failover is saved as on, so nothing leads to it yet.
+  await expect(told.getByRole('link')).toHaveCount(0);
+  await expect(told.getByRole('button')).toHaveCount(0);
+  const outage = detail.locator('[data-pair-none-after-outage]');
+  await expect(outage).toHaveCount(0);
+  world.onBoot = [MAIN];
+  await expect(outage).toContainText('아무 관제도 뜨지 않습니다', { timeout: 15_000 });
+  await expect(told).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-in-place.png` });
+
+  // Once it was installed with failover off as well, both have to stop for the way back.
+  world.row = { ...world.row, backup_awaits_install: false, backup_sent: { ...each, ha: 'off' } };
+  await expect(told).toContainText('두 관제를 정지한 뒤 fleet-1b, fleet-1a 순서로', { timeout: 15_000 });
+  await expect(told).not.toContainText('멈추지 않습니다');
+  world.row = { ...world.row, backup_awaits_install: true, backup_sent: each };
+
+  // Turned on again, only the other host is left to do.
+  world.row = { ...world.row, settings: each, main_awaits_install: true, backup_awaits_install: false, alone_install_id: null };
+  const back = detail.locator('[data-pair-rollout="stopBoth"]');
+  await expect(back.locator('[data-pair-step][data-done="false"]')).toHaveText([/fleet-1a에 관제 설치/], { timeout: 15_000 });
+});
+
+test('failover settings - turning it off with a database each says what that leaves of the backup', async ({ page }) => {
+  const each = { ...ON, ha_db: 'replicated' };
+  const world = await pairWorld(page, { settings: each, main_awaits_install: false, main_sent: each, backup_sent: null });
+  const detail = page.locator('[data-fleet-pair-detail]');
+  const notes = detail.locator('[data-pair-off-notes]');
+  await detail.getByRole('button', { name: '편집' }).click();
+  await expect(notes).toHaveCount(0);
+  await page.getByRole('combobox', { name: '자동 전환' }).click();
+  await page.getByRole('option', { name: '끔', exact: true }).click();
+  await expect(notes).toContainText('백업 호스트를 아주 치우려면');
+  await expect(notes).toContainText('버전을 올릴 때는 자동 전환을 켜서 저장하고');
+  await expect(notes.locator('[data-pair-off-never-on]')).toContainText('백업을 사람이 켤 수 없습니다');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-off-notes.png` });
+  await detail.getByRole('button', { name: '취소' }).click();
+
+  // Both were installed with failover on: the backup can be started.
+  world.row = { ...world.row, backup_awaits_install: false, backup_sent: each };
+  await expect(detail.locator('[data-pair-rollout]')).toHaveCount(0, { timeout: 15_000 });
+  await detail.getByRole('button', { name: '편집' }).click();
+  await page.getByRole('combobox', { name: '자동 전환' }).click();
+  await page.getByRole('option', { name: '끔', exact: true }).click();
+  await expect(notes).toBeVisible();
+  await expect(notes.locator('[data-pair-off-never-on]')).toHaveCount(0);
+});

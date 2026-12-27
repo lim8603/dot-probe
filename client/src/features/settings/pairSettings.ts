@@ -1,6 +1,6 @@
 import type { ApiError, components } from '../../api/types';
 import type { components as fleetComponents } from '../../api/generatedFleet';
-import { holderOf, type PairSide } from './fleetPairs';
+import { holderOf, sameHost, type PairSide } from './fleetPairs';
 
 type FleetPair = components['schemas']['FleetPair'];
 export type PairSettings = components['schemas']['PairSettings'];
@@ -86,6 +86,50 @@ export function activeSide(pair: FleetPair, facts: PairFacts): PairSide | null {
   return holder === 'main' || holder === 'backup' ? holder : null;
 }
 
+/**
+ * The side whose host held the lease last, now or before; `null` when none did. With a database on
+ * each host the last records are there, and a fleet left to run alone is started nowhere else.
+ */
+function lastHolder(pair: FleetPair): PairSide | null {
+  const host = pair.holder_host ?? '';
+  return sameHost(host, pair.main_host) ? 'main' : sameHost(host, pair.backup_host) ? 'backup' : null;
+}
+
+/** A fleet a person started in place of the pair's other one. */
+export interface StartedInPlace {
+  side: PairSide;
+  /**
+   * It was last given settings with failover on, so once that is saved the other host joins it as it
+   * runs. One given failover off stops first, as both have to be installed anew.
+   */
+  joinable: boolean;
+}
+
+/**
+ * With failover off, the fleet a person started in place of the other one, while it drives. It is not
+ * to be installed on the saved settings: what it needs is the other host back as its standby. `null`
+ * when there is none. See ADR-081.
+ */
+export function startedInPlace(pair: FleetPair, facts: PairFacts): StartedInPlace | null {
+  if (pair.settings?.ha !== 'off' || !pair.alone_install_id) return null;
+  const side = pair.alone_install_id === pair.main_install_id ? 'main' : pair.alone_install_id === pair.backup_install_id ? 'backup' : null;
+  if (side === null || activeSide(pair, facts) !== side) return null;
+  // The server goes by what the last install carried, whatever the fleet says it runs on.
+  const { fleet } = facts[side];
+  const has = (side === 'main' ? pair.main_sent : pair.backup_sent) ?? (fleet.state === 'ok' ? fleet.status.pair_settings : null);
+  return { side, joinable: has !== null && has.ha !== 'off' };
+}
+
+/**
+ * Whether a person could start the backup in place of a lost fleet once failover is off, with a
+ * database on each host. Only a fleet that was installed with failover on asks for that; turning it
+ * off leaves the one on the host that is stopped.
+ */
+export function backupMayBeStarted(pair: FleetPair): boolean {
+  const on = [pair.main_sent, pair.backup_sent].filter((sent) => sent && sent.ha !== 'off');
+  return on.length >= (pair.settings?.ha === 'off' ? 1 : 2);
+}
+
 /** One step of an order, with the sides it is about; `side: null` = the screen cannot tell which it is. */
 export interface RolloutStep {
   kind: 'stop' | 'stopStandby' | 'install' | 'leaveStopped';
@@ -122,8 +166,12 @@ export function rolloutOf(pair: FleetPair, facts: PairFacts): Rollout | null {
   const active = activeSide(pair, facts);
 
   if (saved.ha === 'off') {
-    // With both stopped either may go on alone: the main, unless the backup already has the settings.
-    const keeps = active ?? (stopped('main') && stopped('backup') ? (awaits.main && !awaits.backup ? 'backup' : 'main') : null);
+    // With both stopped the one that drove last goes on alone, and the main where none did. On one
+    // shared database the records are the same for both, so the one that has the settings comes first.
+    const ready = SIDES.filter((side) => !awaits[side]);
+    const last = lastHolder(pair) ?? ready[0] ?? 'main';
+    const either = saved.ha_db === 'shared' ? (ready[0] ?? last) : last;
+    const keeps = active ?? (stopped('main') && stopped('backup') ? either : null);
     if (keeps === null) {
       return {
         kind: 'turnOff',
@@ -161,12 +209,14 @@ export function rolloutOf(pair: FleetPair, facts: PairFacts): Rollout | null {
   const installs = (sides: PairSide[]): RolloutStep[] =>
     sides.map((side) => ({ kind: 'install', sides: [side], done: !awaits[side] }));
   if (together) return { kind: 'inTurn', steps: installs(order) };
+  // With a database each the one that drove last drives again first: the other only waits for it.
+  const first: PairSide = saved.ha_db === 'replicated' && lastHolder(pair) === 'backup' ? 'backup' : 'main';
   return {
     kind: 'stopBoth',
     steps: [
       { kind: 'stop', sides: order, done: waiting.every(stopped) },
       // The host that has them already comes first, whichever it was.
-      ...installs(waiting.length === 1 ? [otherSide(waiting[0]), waiting[0]] : ['main', 'backup']),
+      ...installs(waiting.length === 1 ? [otherSide(waiting[0]), waiting[0]] : [first, otherSide(first)]),
     ],
   };
 }
@@ -223,17 +273,36 @@ export interface OtherFleetRefusal extends OtherFleet {
   /**
    * - `stop`: it runs, and is stopped from here.
    * - `confirm`: nobody can speak for it, and the server takes the word of a person who saw it stopped.
-   * - `answer`: its agent does not answer from here, so a stop would not reach it either; the words of the
-   *   refusal say what to do at its host.
+   * - `answer`: its agent reported it to run and does not answer from here, so a stop would not reach it
+   *   either; the words of the refusal say what to do at its host.
+   * - `unheard`: nobody can speak for it, and the server takes no word. It takes one for a start once
+   *   failover is saved as off.
    */
-  remedy: 'stop' | 'confirm' | 'answer';
+  remedy: 'stop' | 'confirm' | 'answer' | 'unheard';
+  /**
+   * Where the start would go on in place of the other one: whether that host holds the last records, or
+   * nobody knows which of the two does. `null` where the last records are here.
+   */
+  records: 'other' | 'unknown' | null;
+  /** Its agent answers, and says that it is stopped. */
+  saysStopped: boolean;
 }
+
+/** The refusals that name the pair's other fleet and have a way on from here. */
+const ABOUT_THE_OTHER: ReadonlySet<unknown> = new Set([
+  'fleet_pair.other_running',
+  'fleet_pair.other_unknown',
+  'fleet_pair.takes_over',
+]);
 
 /** Reads {@link OtherFleetRefusal} from a refusal; `null` for any other failure. */
 export function otherFleetOf(error: unknown): OtherFleetRefusal | null {
   const problem = (error as Partial<ApiError> | null)?.problem;
-  if (problem?.reason_code !== 'fleet_pair.other_running' && problem?.reason_code !== 'fleet_pair.other_unknown') return null;
-  const { host, other, other_install, former, confirmable, by_report } = (problem.reason_params ?? {}) as Record<string, unknown>;
+  if (!problem || !ABOUT_THE_OTHER.has(problem.reason_code)) return null;
+  const { host, other, other_install, former, confirmable, by_report, takes_over, last_records } = (problem.reason_params ?? {}) as Record<
+    string,
+    unknown
+  >;
   if (typeof host !== 'string' || typeof other !== 'string' || typeof other_install !== 'string') return null;
   const running = problem.reason_code === 'fleet_pair.other_running';
   const reached = by_report !== 'true';
@@ -242,6 +311,8 @@ export function otherFleetOf(error: unknown): OtherFleetRefusal | null {
     installId: other_install,
     startHost: host,
     former: former === 'true',
-    remedy: running && reached ? 'stop' : !running && confirmable === 'true' ? 'confirm' : 'answer',
+    remedy: running ? (reached ? 'stop' : 'answer') : confirmable === 'true' ? 'confirm' : 'unheard',
+    records: takes_over !== 'true' ? null : last_records === 'unknown' ? 'unknown' : 'other',
+    saysStopped: problem.reason_code === 'fleet_pair.takes_over',
   };
 }
