@@ -10,9 +10,12 @@ use std::fmt;
 
 use crate::types::AlarmGrade;
 
-/// Bits in [`ActiveAlarms`]: the catalog's room to grow.
+/// Bits in [`ActiveAlarms`]: the catalog's room to grow, but for the last, which marks
+/// a long block ([`ActiveAlarms::blocked_long`]).
 pub const ALARM_CAPACITY: usize = 512;
 const WORDS: usize = ALARM_CAPACITY / 64;
+/// The bit of the last word that marks a long block.
+const BLOCKED_LONG: u64 = 1 << 63;
 
 /// A catalog alarm. Its number is its bit in [`ActiveAlarms`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -132,6 +135,12 @@ fn default_stop_mode(code: AlarmCode) -> StopMode {
         StopMode::Decelerate
     }
 }
+
+/// Codes that pause the robot by what they are, whatever grade they carry: the grade
+/// says how soon a person has to look, and a protective field stops the robot before
+/// anybody does. No grade a model or a fleet gives one takes the pause from it. See
+/// ADR-079.
+const PAUSES: ActiveAlarms = ActiveAlarms::of(&[codes::SAFETY_FIELD_SW_PROTECTIVE]);
 
 /// The warning-field codes, nearest first: bit `i` of a protective-stop device's
 /// warning fields raises entry `i`, and fields past the last raise the last.
@@ -337,8 +346,10 @@ catalog! {
     /// cut the drive, and a person resets it.
     SAFETY_FIELD_HW_PROTECTIVE = Emergency, SafetySensor, Source;
     /// A safety scanner reports its software protective field breached: the robot stops
-    /// at once and moves on when the field has stayed clear.
-    SAFETY_FIELD_SW_PROTECTIVE = Danger, SafetySensor, Source;
+    /// at once and moves on when the field has stayed clear. Stopping is the field's own,
+    /// whatever the grade: a warning, as people and robots cross its way all day, that
+    /// rises to a danger once the robot has got no farther for long. See ADR-079.
+    SAFETY_FIELD_SW_PROTECTIVE = Warning, SafetySensor, Source;
     /// Warning field 1, the nearest; each warning field slows the robot by its own factor.
     SAFETY_FIELD_WARNING_1 = Warning, SafetySensor, Source;
     SAFETY_FIELD_WARNING_2 = Warning, SafetySensor, Source;
@@ -627,7 +638,7 @@ catalog! {
     CHARGE_SOC_AHEAD = Warning, Power, Source;
 }
 
-const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
+const _: () = assert!(CATALOG.len() < ALARM_CAPACITY);
 
 /// The most stages one protocol run walks, each with its own timeout code. The
 /// Solution refuses to store a protocol whose run is longer.
@@ -671,7 +682,11 @@ const _: () = assert!(codes::PIO_TIMEOUT_DOOR_15.0 == codes::PIO_TIMEOUT_DOOR_00
 
 // ── Active set ─────────────────────────────────────────────────────────
 
-/// The raised alarms, one bit per catalog code. `Copy`, 64 bytes, no allocation.
+/// The raised alarms, one bit per catalog code, and whether the robot is blocked for
+/// long. `Copy`, 64 bytes, no allocation.
+///
+/// The mark of a long block goes wherever the alarms go, so whoever grades them grades
+/// `SAFETY_FIELD_SW_PROTECTIVE` alike. It is no alarm: neither listed nor counted as one.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct ActiveAlarms {
     words: [u64; WORDS],
@@ -730,14 +745,35 @@ impl ActiveAlarms {
         self.words[code.index() / 64] & (1 << (code.index() % 64)) != 0
     }
 
+    /// Marks the robot as blocked for longer than its alarm stays a warning, or not.
+    pub fn set_blocked_long(&mut self, long: bool) {
+        self.words[WORDS - 1] &= !BLOCKED_LONG;
+        if long {
+            self.words[WORDS - 1] |= BLOCKED_LONG;
+        }
+    }
+
+    /// Whether the robot is blocked for longer than its alarm stays a warning.
+    #[must_use]
+    pub fn blocked_long(&self) -> bool {
+        self.words[WORDS - 1] & BLOCKED_LONG != 0
+    }
+
+    /// The words without the mark of a long block.
+    fn codes(&self) -> [u64; WORDS] {
+        let mut words = self.words;
+        words[WORDS - 1] &= !BLOCKED_LONG;
+        words
+    }
+
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.words.iter().all(|w| *w == 0)
+        self.codes().iter().all(|w| *w == 0)
     }
 
     /// Raised codes in catalog order.
     pub fn iter(&self) -> impl Iterator<Item = AlarmCode> + '_ {
-        Bits::new(self.words)
+        Bits::new(self.codes())
     }
 
     /// Adds every alarm raised in `other`.
@@ -751,7 +787,7 @@ impl ActiveAlarms {
     /// One entry per changed code: an alarm that stays raised yields nothing.
     pub fn changes<'a>(&'a self, next: &'a Self) -> impl Iterator<Item = (AlarmCode, bool)> + 'a {
         let mut diff = [0; WORDS];
-        for (d, (a, b)) in diff.iter_mut().zip(self.words.iter().zip(next.words)) {
+        for (d, (a, b)) in diff.iter_mut().zip(self.codes().iter().zip(next.codes())) {
             *d = a ^ b;
         }
         Bits::new(diff).map(|code| (code, next.contains(code)))
@@ -824,7 +860,12 @@ impl LatestAlarms {
 
 impl fmt::Debug for ActiveAlarms {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_set().entries(self.iter()).finish()
+        let mut set = f.debug_set();
+        set.entries(self.iter());
+        if self.blocked_long() {
+            set.entry(&format_args!("blocked long"));
+        }
+        set.finish()
     }
 }
 
@@ -951,6 +992,19 @@ impl AlarmTable {
         }
     }
 
+    /// The grade of `code` among `active`: that of [`Self::grade`], but for the software
+    /// protective field's, which is a danger at least once the robot is blocked for long
+    /// ([`ActiveAlarms::blocked_long`]).
+    #[must_use]
+    pub fn grade_among(&self, active: &ActiveAlarms, code: AlarmCode) -> AlarmGrade {
+        let grade = self.grade(code);
+        if code == codes::SAFETY_FIELD_SW_PROTECTIVE && active.blocked_long() {
+            grade.max(AlarmGrade::Danger)
+        } else {
+            grade
+        }
+    }
+
     /// Whether `grade` would lower a code the catalog stops the robot for.
     #[must_use]
     pub fn lowers_a_stop(code: AlarmCode, grade: AlarmGrade) -> bool {
@@ -1000,7 +1054,10 @@ impl AlarmTable {
     /// The worst grade among `active`, `None` when nothing is raised.
     #[must_use]
     pub fn worst(&self, active: &ActiveAlarms) -> Option<AlarmGrade> {
-        active.iter().map(|code| self.grade(code)).max()
+        active
+            .iter()
+            .map(|code| self.grade_among(active, code))
+            .max()
     }
 
     /// The first code in catalog order that carries the worst grade — the one reported
@@ -1008,16 +1065,27 @@ impl AlarmTable {
     #[must_use]
     pub fn representative(&self, active: &ActiveAlarms) -> Option<AlarmCode> {
         let worst = self.worst(active)?;
-        active.iter().find(|code| self.grade(*code) == worst)
+        active
+            .iter()
+            .find(|code| self.grade_among(active, *code) == worst)
     }
 
-    /// The pause the raised `Danger` codes ask for, `None` when none is raised. A stop
-    /// grade is not a pause: it latches, and its own path handles it.
+    /// Whether `code` pauses the robot while raised: every code graded `Danger`, and one
+    /// that pauses it whatever its grade. A stop grade is not a pause: it latches, and
+    /// its own path handles it.
+    #[must_use]
+    pub fn pauses(&self, code: AlarmCode) -> bool {
+        let grade = self.grade(code);
+        grade == AlarmGrade::Danger || (PAUSES.contains(code) && !grade.is_full_stop())
+    }
+
+    /// The pause the raised pausing codes ask for ([`Self::pauses`]), `None` when none
+    /// is raised.
     #[must_use]
     pub fn pause(&self, active: &ActiveAlarms) -> Option<Pause> {
         active
             .iter()
-            .filter(|code| self.grade(*code) == AlarmGrade::Danger)
+            .filter(|code| self.pauses(*code))
             .map(|code| Pause {
                 mode: self.stop_modes[code.index()],
                 resume_hold_ms: self.resume_hold_ms[code.index()],
@@ -1038,9 +1106,16 @@ impl AlarmTable {
     /// stop.
     #[must_use]
     pub fn blocks_work(&self, code: AlarmCode) -> bool {
+        self.blocks_work_among(&ActiveAlarms::NONE, code)
+    }
+
+    /// Whether `code` refuses new work among `active`: [`Self::blocks_work`] by the
+    /// grade it has there ([`Self::grade_among`]).
+    #[must_use]
+    pub fn blocks_work_among(&self, active: &ActiveAlarms, code: AlarmCode) -> bool {
         self.stops(code)
             || self.blocks_work[code.index()]
-                .unwrap_or_else(|| self.grade(code) >= AlarmGrade::Danger)
+                .unwrap_or_else(|| self.grade_among(active, code) >= AlarmGrade::Danger)
     }
 
     /// The first raised alarm in `active` on which the robot ends a charge itself,
@@ -1074,12 +1149,12 @@ impl AlarmTable {
     pub fn blocking(&self, active: &ActiveAlarms) -> Option<AlarmCode> {
         let worst = active
             .iter()
-            .filter(|code| self.blocks_work(*code))
-            .map(|code| self.grade(code))
+            .filter(|code| self.blocks_work_among(active, *code))
+            .map(|code| self.grade_among(active, code))
             .max()?;
-        active
-            .iter()
-            .find(|code| self.blocks_work(*code) && self.grade(*code) == worst)
+        active.iter().find(|code| {
+            self.blocks_work_among(active, *code) && self.grade_among(active, *code) == worst
+        })
     }
 
     /// The strictest per-code speed factor among `active`, `None` when no raised code
@@ -1310,11 +1385,18 @@ mod tests {
     #[test]
     fn bits_in_every_word_are_found() {
         let mut active = ActiveAlarms::NONE;
-        let last = AlarmCode(u16::try_from(ALARM_CAPACITY - 1).unwrap());
+        let last = AlarmCode(u16::try_from(ALARM_CAPACITY - 2).unwrap());
         active.words[0] = 1;
-        active.words[WORDS - 1] = 1 << 63;
+        active.words[WORDS - 1] = 1 << 62;
         let found: Vec<_> = active.iter().map(AlarmCode::index).collect();
         assert_eq!(found, vec![0, last.index()]);
+
+        // The mark of a long block is none of them.
+        let mut marked = ActiveAlarms::NONE;
+        marked.set_blocked_long(true);
+        assert!(marked.is_empty() && marked.iter().next().is_none());
+        assert_eq!(ActiveAlarms::NONE.changes(&marked).count(), 0);
+        assert_ne!(marked, ActiveAlarms::NONE, "yet a reader sees it change");
     }
 
     #[test]

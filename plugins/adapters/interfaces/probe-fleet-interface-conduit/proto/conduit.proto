@@ -940,6 +940,10 @@ message PreciseDriveSettings {
 message AlarmSettings {
   repeated AlarmSetting codes = 1;     // sorted by code, each code once
   optional uint32 resume_hold_ms = 2;  // for every pausing code that names none
+  // How long a robot stopped by its software protective field gets no farther before that
+  // alarm rises from Warning to Danger. The site's, the same for every robot, and no
+  // model's; not set = the robot's own 180000. Zero is refused.
+  optional uint32 blocked_danger_ms = 3;
 }
 
 message AlarmSetting {

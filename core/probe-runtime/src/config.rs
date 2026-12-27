@@ -325,6 +325,10 @@ pub struct ModelConfig {
     /// the robot moves on, ms. No key of the file: a fleet's settings lay it over.
     #[serde(skip)]
     pub alarm_resume_hold_ms: Option<u32>,
+    /// How long the robot is blocked before that alarm rises to a danger, ms. No key of
+    /// the file: a fleet's settings lay it over, the same for every robot of the site.
+    #[serde(skip)]
+    pub blocked_danger_ms: Option<u32>,
     /// Present for a simulated robot: how much of it is simulated (ADR-011).
     #[serde(default)]
     pub simulation: Option<SimulationSection>,
@@ -1112,6 +1116,13 @@ impl ModelConfig {
             section.low_c.unwrap_or(defaults.low_c()),
         )
         .map_err(ConfigError::BatteryTemperature)
+    }
+
+    /// How long the robot is blocked before that alarm rises to a danger, ms.
+    #[must_use]
+    pub fn blocked_danger_ms(&self) -> u32 {
+        self.blocked_danger_ms
+            .unwrap_or(probe_robot::blocked::DEFAULT_BLOCKED_DANGER_MS)
     }
 
     /// What the real-time loops judge this model's robot by.

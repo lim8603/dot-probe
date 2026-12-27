@@ -109,6 +109,15 @@ impl DriveStallConfig {
         self.danger_after_s().saturating_mul(1_000)
     }
 
+    /// The danger limit as the robots are handed it, ms; `None` at the default, which is
+    /// what a robot goes by when it is handed none.
+    #[must_use]
+    pub fn blocked_danger_ms_for_robots(&self) -> Option<u32> {
+        let set = self.danger_after_s();
+        (set != DEFAULT_DANGER_AFTER_S)
+            .then(|| u32::try_from(set.saturating_mul(1_000)).unwrap_or(u32::MAX))
+    }
+
     /// Applies both limits in whole seconds; the next tick judges by them.
     ///
     /// # Errors
@@ -133,6 +142,19 @@ mod tests {
         assert_eq!(config.timeout_ms(), 30_000);
         assert_eq!(config.danger_after_s(), 180);
         assert_eq!(config.danger_after_ms(), 180_000);
+    }
+
+    /// A robot handed none goes by its own time, which must be the default here.
+    #[test]
+    fn a_robot_handed_no_time_goes_by_the_default() {
+        assert_eq!(
+            u64::from(probe_robot::blocked::DEFAULT_BLOCKED_DANGER_MS),
+            DEFAULT_DANGER_AFTER_S * 1_000
+        );
+        assert_eq!(
+            DriveStallConfig::default().blocked_danger_ms_for_robots(),
+            None
+        );
     }
 
     #[test]

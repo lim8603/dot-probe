@@ -1597,6 +1597,7 @@ situations = ["forward"]
         }
         process_config = process_config
             .with_start_warning(config.start_warning().unwrap())
+            .with_blocked_danger_ms(config.blocked_danger_ms())
             .with_leg_tuning(config.leg_tuning().unwrap());
         RobotProcess::spawn(
             process_config,

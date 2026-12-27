@@ -155,6 +155,7 @@ fn groups_from_pb(settings: &pb::RobotSettings) -> (ModelSettings, Vec<SettingRe
                 })
                 .collect(),
             resume_hold_ms: alarms.resume_hold_ms,
+            blocked_danger_ms: alarms.blocked_danger_ms,
         }),
         faces: settings.faces.as_ref().map(|faces| Faces {
             transfer_mrad: faces.transfer.as_ref().map(|f| f.angle_mrad.clone()),
@@ -239,6 +240,7 @@ pub fn model_settings_to_pb(model: &ModelSettings) -> pb::RobotSettings {
         alarms: model.alarms.as_ref().map(|alarms| pb::AlarmSettings {
             codes: alarms.codes.iter().map(alarm_to_pb).collect(),
             resume_hold_ms: alarms.resume_hold_ms,
+            blocked_danger_ms: alarms.blocked_danger_ms,
         }),
         faces: model.faces.as_ref().map(|s| pb::Faces {
             transfer: faces(&s.transfer_mrad),
@@ -405,6 +407,7 @@ mod tests {
                     },
                 ],
                 resume_hold_ms: Some(3_000),
+                blocked_danger_ms: Some(240_000),
             }),
             faces: Some(Faces {
                 transfer_mrad: Some(vec![0, -1_571]),
