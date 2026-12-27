@@ -325,7 +325,11 @@ impl FleetInterfacePort for Vda5050Adapter {
     }
 
     fn takes_pose(&self) -> Option<bool> {
-        Some(lock(&self.channel.link).takes_pose())
+        lock(&self.channel.link).takes_pose()
+    }
+
+    fn reports_within(&self) -> Option<Duration> {
+        Some(lock(&self.channel.link).reports_within())
     }
 
     fn send_pose(&mut self, given: &PoseGiven) -> Result<PoseReceipt, AdapterError> {

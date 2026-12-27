@@ -98,6 +98,8 @@ pub struct RobotSession {
     /// Gaps in the reports since the last [`Self::take_link_drops`].
     link_drops: Vec<LinkDrop>,
     place_check: PlaceCheck,
+    /// The map the fleet runs on; `None` with no world yet.
+    map: Option<String>,
 }
 
 /// Counts that tell whether a robot has been heard steadily since a given doubt
@@ -164,7 +166,14 @@ impl RobotSession {
             link_drop_gap: Duration::from_secs(LinkNotes::default().link_drop_gap_secs),
             link_drops: Vec::new(),
             place_check: PlaceCheck::default(),
+            map: None,
         }
+    }
+
+    /// The fleet runs on `map` from now on. A robot that says it stands on another gives no
+    /// place on this one: read as one, it would be kept from the others where nobody stands.
+    pub fn set_map(&mut self, map: Option<String>) {
+        self.map = map;
     }
 
     /// See [`LinkMarks`].
@@ -286,6 +295,10 @@ impl RobotSession {
     /// that: a gap that long starts the count again at the next report, so one
     /// report followed by quiet never settles it.
     ///
+    /// Neither is shorter than the time the robot itself has its next report in
+    /// ([`FleetInterfacePort::reports_within`]): one that keeps to that is heard as
+    /// steadily as it ever will be.
+    ///
     /// The adapter hears of `offline_after` too, each time it changes: a robot that means to
     /// report less often than that is its to name.
     ///
@@ -298,11 +311,13 @@ impl RobotSession {
         let since_heard = self
             .last_heard
             .map(|heard| now.saturating_duration_since(heard));
-        let quiet = since_heard.is_some_and(|d| d >= offline_after);
+        let within = self.port.reports_within().unwrap_or_default();
+        self.snapshot.reports_within = within;
+        let quiet = since_heard.is_some_and(|d| d >= offline_after.max(within));
         let charge_lasts = Duration::from_millis(crate::fleet_core::SOC_UNKNOWN_AFTER_MS);
         self.snapshot.charge_old = since_heard.is_some_and(|d| d >= charge_lasts);
         self.snapshot.silent = self.snapshot.reported && (self.link_closed || quiet);
-        let steady_after = offline_after / 2;
+        let steady_after = (offline_after / 2).max(within);
         if self.snapshot.silent {
             self.unsteady = true;
             self.steady_from = None;
@@ -319,6 +334,45 @@ impl RobotSession {
             }
         }
         self.snapshot.settling = self.unsteady && !self.snapshot.silent;
+    }
+
+    /// Folds one report into the snapshot. `answer_was_last` says that it came after the
+    /// answer to a dispatch, and so speaks for the robot in its place.
+    fn take_state(&mut self, mut state: RobotStateUpdated, answer_was_last: bool) {
+        let elsewhere = |(on, map)| on != map;
+        if state
+            .map_id
+            .as_ref()
+            .zip(self.map.as_ref())
+            .is_some_and(elsewhere)
+        {
+            state.localized = false;
+        }
+        if answer_was_last {
+            self.snapshot.answered = None;
+        }
+        self.note_link_drop(&state);
+        let said = Said::of(&state, self.snapshot.announced_top_mps());
+        let placing = self.place_check.take(&said, clock::now());
+        self.snapshot.apply_checked(&state, placing);
+        self.take_completions(&state.completed_tasks);
+        self.snapshot.handover.heard_wall_ms = Some(clock::wall_ms());
+        self.snapshot.handover.heard_utc_offset_s = Some(local_utc_offset_s());
+        self.snapshot.handover.heard_count += 1;
+        if state.battery.is_some() {
+            self.snapshot.handover.charge_said_count += 1;
+        }
+        self.snapshot.handover.heard_mono_ms = Some(monotonic_ms());
+        if let Some(task) = self.snapshot.current_task
+            && self.ended.contains(&task)
+        {
+            self.snapshot.current_task = None;
+        }
+        let now = clock::now();
+        self.last_heard = Some(now);
+        if self.unsteady && self.steady_from.is_none() {
+            self.steady_from = Some(now);
+        }
     }
 
     /// Reconcile stage: drain all pending state updates and task events, folding
@@ -339,33 +393,7 @@ impl RobotSession {
         let answer_was_last = std::mem::replace(&mut self.answer_is_last, true);
         loop {
             match self.state_rx.try_recv() {
-                Ok(state) => {
-                    if answer_was_last {
-                        self.snapshot.answered = None;
-                    }
-                    self.note_link_drop(&state);
-                    let said = Said::of(&state, self.snapshot.announced_top_mps());
-                    let placing = self.place_check.take(&said, clock::now());
-                    self.snapshot.apply_checked(&state, placing);
-                    self.take_completions(&state.completed_tasks);
-                    self.snapshot.handover.heard_wall_ms = Some(clock::wall_ms());
-                    self.snapshot.handover.heard_utc_offset_s = Some(local_utc_offset_s());
-                    self.snapshot.handover.heard_count += 1;
-                    if state.battery.is_some() {
-                        self.snapshot.handover.charge_said_count += 1;
-                    }
-                    self.snapshot.handover.heard_mono_ms = Some(monotonic_ms());
-                    if let Some(task) = self.snapshot.current_task
-                        && self.ended.contains(&task)
-                    {
-                        self.snapshot.current_task = None;
-                    }
-                    let now = clock::now();
-                    self.last_heard = Some(now);
-                    if self.unsteady && self.steady_from.is_none() {
-                        self.steady_from = Some(now);
-                    }
-                }
+                Ok(state) => self.take_state(state, answer_was_last),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.link_closed = true;
@@ -459,7 +487,8 @@ impl RobotSession {
     }
 
     /// Records a link drop when `state` ends a gap of `link_drop_gap` or more
-    /// since the report before, with where and how the robot was last heard;
+    /// since the report before, and longer than the robot itself leaves between
+    /// two, with where and how the robot was last heard;
     /// called before `state` is folded in, while the snapshot still holds that.
     /// A gap marks a spot on the map: one of a robot that never said where it
     /// stands is not recorded, and one heard again not localized is taken to be
@@ -469,7 +498,7 @@ impl RobotSession {
             return;
         };
         let gap = clock::since(heard);
-        if gap < self.link_drop_gap {
+        if gap < self.link_drop_gap.max(self.snapshot.reports_within) {
             return;
         }
         let gap_ms = i64::try_from(gap.as_millis()).unwrap_or(i64::MAX);
@@ -753,6 +782,7 @@ mod tests {
     /// A port that takes everything and lets the test say how each task ended.
     struct Port {
         robot_id: Uuid,
+        reports_within: Option<Duration>,
         caps: Capabilities,
         state_rx: Mutex<Option<Receiver<RobotStateUpdated>>>,
         event_rx: Mutex<Option<Receiver<RobotTaskEvent>>>,
@@ -774,6 +804,9 @@ mod tests {
         fn interrupt(&mut self, _interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
             Ok(AdapterAck::Accepted)
         }
+        fn reports_within(&self) -> Option<Duration> {
+            self.reports_within
+        }
         fn subscribe_state(&self) -> Receiver<RobotStateUpdated> {
             self.state_rx.lock().unwrap().take().unwrap()
         }
@@ -787,15 +820,89 @@ mod tests {
         Sender<RobotTaskEvent>,
         Sender<RobotStateUpdated>,
     ) {
+        session_reporting(None)
+    }
+
+    /// With a robot that has its next report in only `reports_within` the last.
+    fn session_reporting(
+        reports_within: Option<Duration>,
+    ) -> (
+        RobotSession,
+        Sender<RobotTaskEvent>,
+        Sender<RobotStateUpdated>,
+    ) {
         let (state_tx, state_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
         let port = Port {
             robot_id: Uuid::new_v4(),
+            reports_within,
             caps: Capabilities::new(),
             state_rx: Mutex::new(Some(state_rx)),
             event_rx: Mutex::new(Some(event_rx)),
         };
         (RobotSession::new(Box::new(port)), event_tx, state_tx)
+    }
+
+    /// A robot that names how far apart its reports are is judged by that: a gap it always
+    /// leaves is no silence, no unsteady link and no drop of it. One that names none is judged
+    /// by the site's thresholds alone.
+    #[tokio::test(start_paused = true)]
+    async fn a_robot_is_judged_by_how_far_apart_it_says_its_reports_are() {
+        let offline_after = Duration::from_secs(10);
+        for (within, apart, steady, dropped) in [
+            (None, 1, true, 0),
+            (None, 6, false, 4),
+            (Some(7), 6, true, 0),
+            (Some(31), 30, true, 0),
+        ] {
+            let (mut session, _events, states) = session_reporting(within.map(Duration::from_secs));
+            session.set_link_drop_gap(Duration::from_secs(3));
+            session.doubt_link();
+            let run_state = probe_fleet_interface::RobotRunState::Idle;
+            let (robot, mut lost) = (session.robot_id(), false);
+            for _ in 0..5 {
+                let state = RobotStateUpdated::new(robot, 5.0, 0.0, 0.0, run_state);
+                states.send(state).unwrap();
+                session.reconcile();
+                for _ in 0..apart * 5 {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    session.judge_silence(clock::now(), offline_after);
+                    lost |= session.snapshot().silent;
+                }
+            }
+            let case = format!("within {within:?}, {apart} s apart");
+            assert!(!lost, "{case}");
+            if apart >= 6 {
+                assert_eq!(!session.snapshot().settling, steady, "{case}");
+            }
+            assert_eq!(session.take_link_drops().len(), dropped, "{case}");
+        }
+    }
+
+    /// A place on another map is none on the fleet's, from the first report on: neither where
+    /// the robot is nor one still to be checked. What it says of its place on a map the fleet
+    /// has not named, or without naming one, is taken.
+    #[test]
+    fn a_place_on_another_map_is_no_place() {
+        for (map, on, placed) in [
+            (Some("floor"), Some("floor"), true),
+            (Some("floor"), Some("upper"), false),
+            (Some("floor"), None, true),
+            (None, Some("upper"), true),
+        ] {
+            let (session, _events, states) = session();
+            let mut session = session.with_first_place_checked();
+            session.set_map(map.map(str::to_owned));
+            let run_state = probe_fleet_interface::RobotRunState::Idle;
+            let mut state = RobotStateUpdated::new(session.robot_id(), 5.0, 0.0, 0.0, run_state);
+            state.map_id = on.map(str::to_owned);
+            states.send(state).unwrap();
+            session.reconcile();
+            let robot = session.snapshot();
+            let known = robot.localized || robot.placing.unsure.is_some();
+            assert_eq!(known, placed, "{on:?} on {map:?}");
+            assert_eq!(robot.last_place.is_some(), placed, "{on:?} on {map:?}");
+        }
     }
 
     /// A person releases a robot that says nothing meanwhile: that they were to see to it is

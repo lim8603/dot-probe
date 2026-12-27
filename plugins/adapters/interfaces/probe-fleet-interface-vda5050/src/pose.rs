@@ -2,13 +2,17 @@
 //! `initializePosition`, and what became of it. See ADR-011.
 
 use std::sync::mpsc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use probe_fleet_interface::{PoseAnswer, PoseGiven, PoseReceipt, PoseRefused};
 
 use crate::link::{AGAIN_AFTER, ANSWER_WITHIN};
 use crate::messages::{Action, ActionParameter, ActionStatus, State};
 use crate::work::instant;
+
+/// How long the robot may be at a place given to it, from when that was sent: the fleet waits
+/// no longer for its answer.
+const DONE_WITHIN: Duration = Duration::from_mins(1);
 
 /// The name of the action, in a factsheet and in a request.
 pub const INITIALIZE_POSITION: &str = "initializePosition";
@@ -90,10 +94,15 @@ impl Given {
         })
     }
 
-    /// Whether it never got to the robot, and is let go: where the robot stood by then is
-    /// no word on where it stands now.
+    /// Whether it never got to the robot, or the robot never came to the end of it, and is let
+    /// go: where the robot stood by then is no word on where it stands now.
     pub(crate) fn is_lost(&self, now: Instant) -> bool {
-        !self.listed && now.saturating_duration_since(self.since) >= ANSWER_WITHIN
+        let within = if self.listed {
+            DONE_WITHIN
+        } else {
+            ANSWER_WITHIN
+        };
+        now.saturating_duration_since(self.since) >= within
     }
 }
 
@@ -106,5 +115,6 @@ fn why_failed(state: &State, action_id: &str) -> Option<String> {
         named.any(|r| r.reference_key == "actionId" && r.reference_value == action_id)
     })?;
     let words = error.error_description.clone();
+    let words = words.filter(|words| !words.is_empty());
     Some(words.unwrap_or_else(|| error.error_type.clone()))
 }

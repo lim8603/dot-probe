@@ -114,8 +114,12 @@ struct Body {
     position_lost: bool,
     /// Where it says it is, being elsewhere (m).
     misplaced: Option<(f64, f64)>,
-    /// Someone stands in its protective field.
+    /// Something is in its protective field: it does not drive, whatever it is told.
     in_field: bool,
+    /// What it says does not get through, and what it is told does.
+    muted: bool,
+    /// The map it says it stands on, being on that of the site. It has both switched on.
+    stands_on: Option<&'static str>,
     /// It goes off on its own, saying nothing of it but its place.
     strays: Option<Strays>,
     /// How far off that it is (m).
@@ -184,6 +188,8 @@ impl VdaRobot {
                 position_lost: false,
                 misplaced: None,
                 in_field: false,
+                muted: false,
+                stands_on: None,
                 strays: None,
                 strayed: (0.0, 0.0),
                 order_lies: (0.0, 0.0),
@@ -245,6 +251,20 @@ impl VdaRobot {
         let mut body = self.body();
         body.note(&format!("goes off on its own: {strays:?}"));
         body.strays = strays;
+    }
+
+    /// What it says is lost from now on, with its connection standing, or no longer.
+    pub(super) fn is_muted(&self, muted: bool) {
+        let mut body = self.body();
+        body.note(&format!("is muted: {muted}"));
+        body.muted = muted;
+    }
+
+    /// Says from now on that it stands on `map`, or on that of the site.
+    pub(super) fn says_it_is_on(&self, map: Option<&'static str>) {
+        let mut body = self.body();
+        body.note(&format!("says from now on that it stands on {map:?}"));
+        body.stands_on = map;
     }
 
     /// Someone steps into its protective field, or out of it.
@@ -341,7 +361,11 @@ impl BenchRobot for VdaRobot {
             return;
         }
         body.speak();
-        for message in body.wire.take_up() {
+        let mut said = body.wire.take_up();
+        if body.muted {
+            said.clear();
+        }
+        for message in said {
             body.fleet_hears(&message);
         }
         for message in body.wire.take_down() {
@@ -497,6 +521,9 @@ impl Body {
         );
         let elsewhere = x.hypot(y) > 1e-9;
         let by_hand = !self.robot.runs_orders();
+        if self.in_field && !by_hand && !asked {
+            return;
+        }
         if by_hand || asked || !ordered || !elsewhere || self.strays.is_some() {
             self.robot.tick(STEP.as_secs_f64());
         } else if !events.paused {
@@ -583,6 +610,11 @@ impl Body {
         if let Some((x, y)) = self.misplaced {
             state["mobileRobotPosition"]["x"] = json!(x);
             state["mobileRobotPosition"]["y"] = json!(y);
+        }
+        if let Some(map) = self.stands_on {
+            state["mobileRobotPosition"]["mapId"] = json!(map);
+            let maps = state["maps"].as_array_mut().expect("maps");
+            maps.push(json!({"mapId": map, "mapVersion": "1", "mapStatus": "ENABLED"}));
         }
         if self.in_field {
             state["safetyState"]["fieldViolation"] = json!(true);
@@ -810,7 +842,12 @@ impl FleetInterfacePort for VdaPort {
 
     fn takes_pose(&self) -> Option<bool> {
         let takes = self.at_link(|link, _| (link.takes_pose(), Vec::new()));
-        Some(takes.unwrap_or(false))
+        takes.ok().flatten()
+    }
+
+    fn reports_within(&self) -> Option<Duration> {
+        self.at_link(|link, _| (link.reports_within(), Vec::new()))
+            .ok()
     }
 
     fn send_pose(&mut self, given: &PoseGiven) -> Result<PoseReceipt, AdapterError> {

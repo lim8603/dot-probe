@@ -617,6 +617,10 @@ impl FleetInterfacePort for WatchedPort {
         self.port.set_offline_after(offline_after);
     }
 
+    fn reports_within(&self) -> Option<Duration> {
+        self.port.reports_within()
+    }
+
     fn takes_pose(&self) -> Option<bool> {
         self.port.takes_pose()
     }

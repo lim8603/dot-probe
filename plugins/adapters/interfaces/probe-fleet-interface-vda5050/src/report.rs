@@ -61,7 +61,7 @@ pub fn robot_state(state: &State, robot_id: Uuid, progress: Progress) -> RobotSt
         paused: state.is_paused(),
         fault: fault(state),
         estop_release: estop_release(state),
-        // A person in the protective field, not a broken robot.
+        // Something in the protective field, not a broken robot.
         field_violation: state.safety_state.field_violation,
         active_capabilities: Vec::new(),
         executing_task: task_under_way(state),
@@ -113,8 +113,8 @@ fn task_under_way(state: &State) -> Option<Uuid> {
 /// The map the robot is on, or the one it has switched on when it does not say
 /// where it is.
 fn map(state: &State) -> Option<String> {
-    if let Some(position) = &state.mobile_robot_position {
-        return Some(position.map_id.clone()).filter(|map| !map.is_empty());
+    if state.mobile_robot_position.is_some() {
+        return stands_on(state).map(str::to_owned);
     }
     let mut enabled = state
         .maps
@@ -127,18 +127,26 @@ fn map(state: &State) -> Option<String> {
     }
 }
 
-/// Whether the robot can drive an order on `map_id`: it has that map switched on,
-/// or, saying nothing of its maps, stands on it. `None` when it says neither.
+/// The map the robot says it stands on.
+#[must_use]
+pub fn stands_on(state: &State) -> Option<&str> {
+    let position = state.mobile_robot_position.as_ref();
+    let map = position.map(|position| position.map_id.as_str());
+    map.filter(|map| !map.is_empty())
+}
+
+/// Whether the robot can drive an order on `map_id`: it stands on that map, and has it
+/// switched on as far as it says anything of its maps. It may have several switched on at
+/// once. `None` when it says neither.
 #[must_use]
 pub fn has_map(state: &State, map_id: &str) -> Option<bool> {
-    match (&state.maps, &state.mobile_robot_position) {
-        (Some(maps), _) => Some(
-            maps.iter()
-                .any(|m| m.map_id == map_id && m.map_status == MapStatus::Enabled),
-        ),
-        (None, Some(position)) if !position.map_id.is_empty() => Some(position.map_id == map_id),
-        _ => None,
-    }
+    let here = stands_on(state).map(|map| map == map_id);
+    let Some(maps) = &state.maps else {
+        return here;
+    };
+    let mut maps = maps.iter();
+    let on = maps.any(|m| m.map_id == map_id && m.map_status == MapStatus::Enabled);
+    Some(on && here != Some(false))
 }
 
 const fn mode(mode: OperatingMode) -> RobotModeState {
