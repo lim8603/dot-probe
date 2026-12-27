@@ -2965,6 +2965,77 @@ async fn the_holder_is_told_that_the_other_fleet_drives_beside_it() {
     assert_eq!(lease.told(&pair.backup, run, &[]).await, []);
 }
 
+/// The alarm ends with the run of the holder that raised it. The holder's next run is told of the
+/// other fleet anew, also when that one is not heard any more.
+#[tokio::test]
+async fn a_holder_that_starts_again_is_told_again_that_the_other_fleet_drives() {
+    let Some(pair) = Paired::backup_took_over().await else {
+        return;
+    };
+    let mut lease = Lease::of(&pair).await;
+    lease.main_stays_silent().await;
+    let run = Uuid::new_v4();
+    assert_eq!(lease.claim(&pair.backup, run).await, "");
+    pair.main
+        .agent
+        .sees(agent_pb::SoftwareState::SoftwareRunning);
+    pair.heard(&pair.main).await;
+    let told = lease.told(&pair.backup, run, &[]).await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    let first = told[0].0;
+    assert_eq!(lease.told(&pair.backup, run, &[first]).await, [], "raised");
+
+    pair.a_while_later().await;
+    // The holder's run ends, and a person has its fleet go on again.
+    sqlx::query(
+        "UPDATE fleet_pairs SET holder_epoch = NULL, alone_install_id = backup_install_id
+          WHERE id = $1",
+    )
+    .bind(pair.pair)
+    .execute(&pair.fx.pool)
+    .await
+    .unwrap();
+    let next = Uuid::new_v4();
+    assert_eq!(lease.claim(&pair.backup, next).await, "");
+    let told = lease.told(&pair.backup, next, &[]).await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].1, "active");
+    assert!(told[0].0 > first, "a notice of its own");
+    assert_eq!(lease.told(&pair.backup, next, &[told[0].0]).await, []);
+}
+
+/// The stopped main is given the settings of a pair that fails over again, which is how it comes
+/// back as the standby. While that is under way it counts as running, and drives nothing.
+#[tokio::test]
+async fn an_install_that_brings_the_other_fleet_back_is_not_taken_for_it_driving() {
+    let Some(pair) = Paired::backup_took_over().await else {
+        return;
+    };
+    pair.main.stop();
+    let mut lease = Lease::of(&pair).await;
+    lease.main_stays_silent().await;
+    let run = Uuid::new_v4();
+    assert_eq!(lease.claim(&pair.backup, run).await, "");
+    pair.save_ok(settings("builtin", "replicated", 10)).await;
+
+    let gate = pair.main.agent.gate.clone().lock_owned().await;
+    let installs = pair.main.agent.installs.clone();
+    let before = installs.lock().unwrap().len();
+    let install = pair.ask(pair.main.install, pair.package);
+    let meanwhile = async {
+        while installs.lock().unwrap().len() == before {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let told = lease.told(&pair.backup, run, &[]).await;
+        drop(gate);
+        told
+    };
+    let ((status, body), told) = tokio::join!(install, meanwhile);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(told, []);
+    assert_eq!(lease.told(&pair.backup, run, &[]).await, []);
+}
+
 /// How the main comes to be asked about, in the table below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stand {

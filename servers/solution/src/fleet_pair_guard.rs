@@ -84,6 +84,12 @@ fn under_way() -> std::sync::MutexGuard<'static, BTreeSet<Uuid>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Whether an install or a start from here holds fleet `install`: it is of that one, or of one it
+/// is judged beside.
+pub(crate) fn is_acted_on(install: Uuid) -> bool {
+    under_way().contains(&install)
+}
+
 /// Fleets held against another action until this is dropped: a fleet and the ones it is
 /// judged against, so that of two installs of one pair only one goes on. Held in memory, as
 /// an install takes minutes and may not keep a database connection.

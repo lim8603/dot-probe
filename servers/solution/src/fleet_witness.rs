@@ -57,7 +57,7 @@ use tokio::time::Instant;
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
-use crate::fleet_pair_guard::Waits;
+use crate::fleet_pair_guard::{self, Waits};
 use crate::fleet_pair_settings::Sent;
 
 /// Lease length assumed when a request names none.
@@ -146,8 +146,9 @@ pub struct PairLease {
     pub backup_waits: Waits,
     /// The host whose fleet a person had go on without the other one, automatic failover off.
     pub alone_host: Option<String>,
-    /// Whether a fleet was recorded as driving beside the holder and not as having stopped.
-    pub both_drive: bool,
+    /// The generation under which a fleet was last recorded as driving beside the holder;
+    /// `None` = none was, or it has stopped since.
+    pub both_drive: Option<i64>,
 }
 
 impl PairLease {
@@ -515,7 +516,7 @@ struct Row {
     lease_timeline: Option<i64>,
     settings_saved: bool,
     alone_host: Option<String>,
-    both_drive: bool,
+    both_drive: Option<i64>,
     main_sent: Option<serde_json::Value>,
     backup_sent: Option<serde_json::Value>,
 }
@@ -529,8 +530,8 @@ async fn lock_pair(
                 standby_db, lease_db, lease_timeline, ha IS NOT NULL AS settings_saved,
                 CASE alone_install_id WHEN main_install_id THEN main_host
                                       WHEN backup_install_id THEN backup_host END AS alone_host,
-                EXISTS (SELECT 1 FROM fleet_pair_events
-                         WHERE pair_id = $1 AND kind = 'both_drive' AND how = 'active')
+                (SELECT max(e.generation) FROM fleet_pair_events e
+                  WHERE e.pair_id = $1 AND e.kind = 'both_drive' AND e.how = 'active')
                     AS both_drive,
                 (SELECT fleet_pair_sent FROM sw_instances WHERE id = main_install_id)
                     AS main_sent,
@@ -593,7 +594,9 @@ async fn forget_alone(
 /// was stopped, and nothing else tells: each drives on a database of its own. See ADR-081.
 ///
 /// It is over once the other one is heard to have stopped, or was set to wait for the lease. One
-/// that is not heard any more may drive on.
+/// that is not heard any more may drive on. The alarm ends with the run that raised it, so it is
+/// recorded anew under each generation. One an action from here is at counts as running from
+/// before it is started, and is judged once that has ended.
 async fn watch_the_other_drive(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     pair: Uuid,
@@ -601,26 +604,34 @@ async fn watch_the_other_drive(
     holder: &str,
 ) -> Result<(), Status> {
     let without_it = lease.other_waits(holder) == Waits::Elsewhere;
-    if !without_it && !lease.both_drive {
+    let recorded = lease.both_drive.is_some();
+    if !without_it && !recorded {
         return Ok(());
     }
-    let (other, runs, just_heard): (String, bool, bool) = sqlx::query_as(&format!(
-        "SELECT CASE WHEN i.id = p.main_install_id THEN p.main_host ELSE p.backup_host END,
+    let (install, other, runs, just_heard): (Uuid, String, bool, bool) = sqlx::query_as(&format!(
+        "SELECT i.id,
+                CASE WHEN i.id = p.main_install_id THEN p.main_host ELSE p.backup_host END,
                 COALESCE(i.heard_running, false), {}
            FROM fleet_pairs p
            JOIN sw_instances i ON i.id = CASE WHEN lower(p.main_host) = lower($2)
                                               THEN p.backup_install_id
                                               ELSE p.main_install_id END
           WHERE p.id = $1",
-        crate::fleet_pair_guard::JUST_HEARD_RUNNING
+        fleet_pair_guard::JUST_HEARD_RUNNING
     ))
     .bind(pair)
     .bind(holder)
     .fetch_one(&mut **tx)
     .await
     .map_err(|e| internal(&e))?;
-    let drives = without_it && if lease.both_drive { runs } else { just_heard };
-    if drives == lease.both_drive {
+    let drives = without_it
+        && if recorded {
+            runs
+        } else {
+            just_heard && !fleet_pair_guard::is_acted_on(install)
+        };
+    let told = !drives || lease.both_drive == Some(lease.generation);
+    if drives == recorded && told {
         return Ok(());
     }
     // A notice is handed on once, so what follows another one has a number of its own.
@@ -1226,7 +1237,7 @@ mod tests {
             main_waits: Waits::Here,
             backup_waits: Waits::Here,
             alone_host: None,
-            both_drive: false,
+            both_drive: None,
         }
     }
 
