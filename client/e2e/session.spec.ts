@@ -9,7 +9,11 @@ import { apiToken } from './helpers';
 
 const REFRESH = '**/api/v1/auth/refresh';
 
-/** Replaces parts of the saved session, which the next page load restores. */
+/**
+ * Replaces parts of the saved session, which the next page load restores. To be called once the page
+ * has read something: a whole run outlasts the token it starts with, and the page's own refresh would
+ * save a good session over the spoiled one.
+ */
 async function spoilSession(page: Page, spoiled: Record<string, string>): Promise<void> {
   await page.evaluate((parts) => {
     const saved = JSON.parse(localStorage.getItem('probe.auth') ?? '{}') as object;
@@ -49,6 +53,7 @@ test('a refresh nothing answers keeps the session, and the next try renews it', 
 
 test('a refresh the server refuses ends the session', async ({ page }) => {
   await page.goto('/master/users');
+  await expect(page.getByRole('gridcell', { name: 'admin', exact: true }).first()).toBeVisible();
   await spoilSession(page, { token: 'expired', refreshToken: 'broken' });
 
   await page.reload();
