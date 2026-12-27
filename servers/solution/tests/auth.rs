@@ -966,3 +966,145 @@ async fn a_setting_that_is_saved_leaves_a_trail() {
     );
     pool.close().await;
 }
+
+/// One who has no account asks for it, is told to wait at login, and signs in once an
+/// administrator gave it a role.
+#[tokio::test]
+async fn an_account_that_signed_up_signs_in_once_it_is_activated() {
+    let Some(fx) = common::fixture().await else {
+        return;
+    };
+    let app = fx.app.clone();
+    let admin = common::auth_token().await;
+    let name = common::name("signup");
+    let ask = json!({ "username": name, "password": "longenough", "contact": " ext. 12 " });
+    let (status, body) = send(&app, "POST", "/api/v1/auth/signup", Some(ask.clone()), None).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body, json!({ "username": name }), "nothing else is told");
+    let (status, body) = send(&app, "POST", "/api/v1/auth/signup", Some(ask), None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["reason_code"], "user.username_taken");
+
+    let (status, body) = login(&app, &name, "wrong password").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["reason_code"], "auth.invalid_credentials");
+    let (status, body) = login(&app, &name, "longenough").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["reason_code"], "auth.awaiting_activation");
+
+    let uri = format!("/api/v1/users?filter[username]={name}&filter[state]=Inactive");
+    let (_, listed) = send(&app, "GET", &uri, None, Some(&admin)).await;
+    let row = &listed["items"][0];
+    assert_eq!(row["contact"], "ext. 12");
+    let one = format!("/api/v1/users/{}", row["id"].as_str().unwrap());
+    let change = json!({ "username": name, "role": "Administrator" });
+    let (status, body) = send(&app, "PUT", &one, Some(change), Some(&admin)).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "its role is given by the activation"
+    );
+    assert_eq!(body["reason_code"], "user.awaiting_activation");
+
+    let activation = format!("{one}/activation");
+    let given = |role: &str| Some(json!({ "role": role, "organization_id": null }));
+    let (status, _) = send(&app, "PUT", &activation, given("Manager"), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = send(&app, "PUT", &activation, given("Developer"), Some(&admin)).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "out of an administrator's reach: {body}"
+    );
+    let (status, body) = send(&app, "PUT", &activation, given("Manager"), Some(&admin)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (&body["state"], &body["role"]),
+        (&json!("Active"), &json!("Manager"))
+    );
+    let (status, body) = login(&app, &name, "longenough").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["role"], "Manager");
+    let (status, body) = send(&app, "PUT", &activation, given("Operator"), Some(&admin)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["reason_code"], "user.not_awaiting_activation");
+}
+
+/// Turned down, an account that signed up leaves its name to the next one who asks, though it
+/// failed to sign in meanwhile.
+#[tokio::test]
+async fn an_account_turned_down_leaves_its_name() {
+    let Some(fx) = common::fixture().await else {
+        return;
+    };
+    let app = fx.app.clone();
+    let admin = common::auth_token().await;
+    let name = common::name("refused");
+    let ask = json!({ "username": name, "password": "longenough" });
+    for _ in 0..2 {
+        let (status, body) =
+            send(&app, "POST", "/api/v1/auth/signup", Some(ask.clone()), None).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        login(&app, &name, "wrong password").await;
+        let id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username = $1")
+            .bind(&name)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+        let uri = format!("/api/v1/users/{id}");
+        let (status, body) = send(&app, "DELETE", &uri, None, Some(&admin)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        let trail: Vec<String> =
+            sqlx::query_scalar("SELECT action FROM audit_log WHERE target_id = $1 ORDER BY id")
+                .bind(id)
+                .fetch_all(&fx.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            trail,
+            ["user.signup", "auth.login_failed", "user.signup_refuse"]
+        );
+    }
+}
+
+/// What nobody could sign in with is refused, and so is one more account than may wait.
+#[tokio::test]
+async fn signing_up_is_refused_for_a_useless_name_and_past_the_accounts_that_may_wait() {
+    let Some((fx, _db)) = common::scratch_fixture().await else {
+        return;
+    };
+    let app = fx.app.clone();
+    let ask = async |name: &str, password: &str| {
+        let body = json!({ "username": name, "password": password });
+        let (status, body) = send(&app, "POST", "/api/v1/auth/signup", Some(body), None).await;
+        (
+            status,
+            body["reason_code"].as_str().unwrap_or_default().to_owned(),
+        )
+    };
+    let long = "x".repeat(101);
+    for (name, password, code) in [
+        ("", "longenough", "user.username_invalid"),
+        (" padded", "longenough", "user.username_invalid"),
+        (&long, "longenough", "user.username_invalid"),
+        ("Admin", "longenough", "user.username_reserved"),
+        ("someone", "short", "user.password_too_short"),
+    ] {
+        let refused = (StatusCode::UNPROCESSABLE_ENTITY, code.to_owned());
+        assert_eq!(ask(name, password).await, refused, "{name}");
+    }
+    sqlx::query(
+        "INSERT INTO users (username, password_hash, role, state)
+         SELECT 'waits-' || n, 'x', 'Operator', 'Inactive' FROM generate_series(1, $1) n",
+    )
+    .bind(probe_solution_server::entities::signups::MAX_PENDING - 1)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(ask("the-last", "longenough").await.0, StatusCode::CREATED);
+    let full = (
+        StatusCode::TOO_MANY_REQUESTS,
+        "auth.signups_full".to_owned(),
+    );
+    assert_eq!(ask("one-more", "longenough").await, full);
+}

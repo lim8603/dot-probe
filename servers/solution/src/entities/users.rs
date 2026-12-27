@@ -2,7 +2,8 @@
 //!
 //! Passwords are accepted in plaintext on write and bcrypt-hashed at once; the hash
 //! is never serialized back out. Delete is logical: the row moves to state `Deleted`
-//! and its username stays taken. Authentication and the account-lock fields
+//! and its username stays taken, but for an account that signed up and was never
+//! activated ([`super::signups`]), whose row goes. Authentication and the account-lock fields
 //! (`failed_login_count`, `locked_until`) are handled in [`crate::auth`].
 //!
 //! Reads are open to every authenticated role. Every write needs Administrator or
@@ -25,8 +26,8 @@ use uuid::Uuid;
 use super::audit;
 use crate::app::AppState;
 use crate::auth::{
-    AuthUser, ClientIp, hash_password, require_role_within_reach, require_user_admin,
-    reserved_username, valid_role, validate_password, validate_username,
+    AuthUser, ClientIp, STATE_INACTIVE, hash_password, require_role_within_reach,
+    require_user_admin, reserved_username, valid_role, validate_password, validate_username,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::message_codes as codes;
@@ -96,7 +97,11 @@ pub struct User {
     #[serde(skip_serializing)]
     #[schema(ignore)]
     pub password_hash: String,
+    /// Of an `Inactive` account the lowest one, which it is not given: its activation names
+    /// the role.
     pub role: String,
+    /// `Active`; `Inactive` = it signed up and waits for `PUT /users/{id}/activation`; or
+    /// `Deleted`.
     pub state: String,
     /// Organization the account belongs to. Nullable in the database: the console
     /// requires it on the user form, but that is an operating policy, not a schema
@@ -530,6 +535,8 @@ async fn update(
             Some(_) => validate_username(&body.username)?,
             None => return Err(ApiError::NotFound),
         }
+    } else {
+        validate_username(&body.username)?;
     }
     if let Some(password) = body.password.as_deref() {
         validate_password(password)?;
@@ -551,11 +558,24 @@ async fn update(
     let mut tx = state.pool.begin().await?;
     // The role before the write, so the audit row can say whether this was a
     // permission change (the `permission` lane of the user's history).
-    let previous_role: Option<String> =
-        sqlx::query_scalar("SELECT role FROM users WHERE id = $1 AND state <> 'Deleted'")
+    let previous: Option<(String, String)> =
+        sqlx::query_as("SELECT role, state FROM users WHERE id = $1 AND state <> 'Deleted'")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
+    // Its role is given by the activation, which says so in the trail.
+    if previous
+        .as_ref()
+        .is_some_and(|(_, state)| state == STATE_INACTIVE)
+    {
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::USER_AWAITING_ACTIVATION,
+            [],
+            "the account signed up and is not activated yet — activate it first",
+        ));
+    }
+    let previous_role = previous.map(|(role, _)| role);
     // The account's *current* role must also be within reach; otherwise an
     // Administrator could demote a Developer to Operator and the assignment rule above
     // would be hollow.
@@ -629,8 +649,39 @@ async fn update(
     Ok(json_with_etag(row.updated_at, row))
 }
 
+/// Removes `id` when it is an account that signed up and was never activated, which frees its
+/// name for the next one who asks. What was recorded with it as the actor, its failed logins,
+/// stays without one. The username when it was removed.
+async fn turn_down(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    expected: Option<DateTime<Utc>>,
+) -> Result<Option<String>, sqlx::Error> {
+    let waits: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE id = $1 AND state = $2
+            AND ($3::timestamptz IS NULL OR updated_at = $3) FOR UPDATE",
+    )
+    .bind(id)
+    .bind(STATE_INACTIVE)
+    .bind(expected)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if waits.is_none() {
+        return Ok(None);
+    }
+    sqlx::query("UPDATE audit_log SET user_id = NULL WHERE user_id = $1")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query_scalar("DELETE FROM users WHERE id = $1 RETURNING username")
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await
+}
+
 /// Logical delete: the row moves to state `Deleted` and the username stays taken,
-/// so it cannot be registered again. A missing or already deleted row is a 404.
+/// so it cannot be registered again. A missing or already deleted row is a 404. One that
+/// waits for its activation is turned down instead ([`turn_down`]).
 async fn delete(
     State(state): State<AppState>,
     user: AuthUser,
@@ -660,9 +711,23 @@ async fn delete(
         "deleting an account holding",
     )
     .await?;
+    if let Some(username) = turn_down(&mut tx, id, expected).await? {
+        audit::record(
+            &mut *tx,
+            user.user_id,
+            "user.signup_refuse",
+            "user",
+            id,
+            serde_json::json!({ "username": username }),
+            ip.0.as_deref(),
+        )
+        .await?;
+        tx.commit().await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let deleted: Option<(Uuid, String)> = sqlx::query_as(
         "UPDATE users SET state = 'Deleted', updated_at = now()
-         WHERE id = $1 AND state <> 'Deleted'
+         WHERE id = $1 AND state = 'Active'
            AND ($2::timestamptz IS NULL OR updated_at = $2)
            AND (role <> ALL($3)
                 OR EXISTS (SELECT 1 FROM users other

@@ -355,6 +355,8 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/users", Tier::Administrator),
     ("PUT", "/users/{id}", Tier::Administrator),
     // Admin lock/unlock and password reset: the user-management tier.
+    // Gives an account that signed up its role.
+    ("PUT", "/users/{id}/activation", Tier::Administrator),
     ("PUT", "/users/{id}/lock", Tier::Administrator),
     ("PUT", "/users/{id}/password", Tier::Administrator),
     ("DELETE", "/users/{id}", Tier::Administrator),
@@ -531,6 +533,7 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         // the gate, so give the right shape pointing at nothing, and the request dies
         // **after** the gate.
         ("PUT", "/users/{id}/lock") => Some(json!({ "locked": true })),
+        ("PUT", "/users/{id}/activation") => Some(json!({ "role": "Operator" })),
         ("POST", "/robot-instances/{id}/counters/part-replacements") => {
             Some(json!({ "part": "authz-sweep" }))
         }
