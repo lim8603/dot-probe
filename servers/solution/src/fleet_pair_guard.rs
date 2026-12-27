@@ -24,12 +24,14 @@
 //! When no agent answers for the other fleet, a person who saw it stopped can say so
 //! ([`Word`]): to start the fleet that is left of a pair with automatic failover off, and to
 //! start or install one whose partner it no longer is. An agent that says it runs is believed
-//! over the person.
+//! over the person, asked now or by a report of just now: one that is not reached from here
+//! may still report.
 //!
 //! After a host boots its agent leaves the start of such a fleet to this server, which judges it
 //! here too ([`Action::Boot`]): what the host recorded may be from before the other fleet was
 //! started in its place. Nobody is there to give a word then, so a partner no agent answers for
-//! is taken for what it last was.
+//! is taken for what it last was. When both hosts were down, as after a power cut, the fleet that
+//! ran last goes first ([`pass`]): its ledger has the later records.
 //!
 //! Not every start passes here: an agent starts a program again on its own when it dies. What
 //! catches a pair set apart then is the witness, for one that keeps two databases, and the alarm
@@ -112,6 +114,20 @@ struct FleetRow {
 }
 
 impl FleetRow {
+    async fn read(pool: &PgPool, install: Uuid) -> ApiResult<Self> {
+        sqlx::query_as(
+            "SELECT si.host_name, si.fleet_pair_sent, p.id AS pair_id, p.ha, p.ha_db,
+                    p.lease_ttl_secs
+               FROM sw_instances si
+               LEFT JOIN fleet_pairs p ON si.id IN (p.main_install_id, p.backup_install_id)
+              WHERE si.id = $1",
+        )
+        .bind(install)
+        .fetch_optional(pool)
+        .await?
+        .ok_or(ApiError::NotFound)
+    }
+
     /// The settings saved for its pair.
     fn saved(&self) -> Option<PairSettings> {
         saved(
@@ -286,28 +302,36 @@ fn fits(mine: Stands, other: Stands, paired: bool) -> bool {
 enum Observed {
     Stopped,
     Running,
+    /// It does not say so when asked, and reported just now that the fleet runs.
+    ReportedRunning,
     /// No agent answered for it, or the agent cannot see whether it runs.
     Unknown,
 }
 
-async fn observe(pool: &PgPool, install: Uuid) -> Observed {
-    match row_of(pool, install).await {
+async fn observe(pool: &PgPool, install: Uuid) -> Result<Observed, sqlx::Error> {
+    Ok(match row_of(pool, install).await {
         None => Observed::Unknown,
         // Nothing of it was ever put on that host through its agent.
         Some(None) => Observed::Stopped,
-        Some(Some(managed)) => Observed::of(&managed),
-    }
+        Some(Some(managed)) => {
+            if let Some(heard) = Heard::in_answer(&managed) {
+                note(pool, install, heard).await?;
+            }
+            Observed::of(&managed)
+        }
+    })
 }
 
 /// Holds fleet `install` against a start from here while its agent still says, asked now, that
 /// it waits for this server to start it; `None` when it does not, or cannot be held.
 pub(crate) async fn while_it_awaits_its_start(pool: &PgPool, install: Uuid) -> Option<Claim> {
     let mut claim = Claim::default();
-    if !claim.add([install]) {
-        return None;
-    }
-    let managed = row_of(pool, install).await??;
-    managed.awaits_start.then_some(claim)
+    (claim.add([install]) && awaits_its_start(pool, install).await).then_some(claim)
+}
+
+/// Whether the agent of fleet `install` says, asked now, that the fleet waits to be started.
+async fn awaits_its_start(pool: &PgPool, install: Uuid) -> bool {
+    matches!(row_of(pool, install).await, Some(Some(managed)) if managed.awaits_start)
 }
 
 /// The row install `install`'s agent has for it now, `Some(None)` when it has none; `None` when
@@ -358,23 +382,90 @@ impl Observed {
     }
 }
 
-/// Whether an agent's row says its program runs; `None` when the agent cannot tell.
-pub(crate) fn heard_running(managed: &pb::ManagedSoftware) -> Option<bool> {
-    match Observed::of(managed) {
-        Observed::Running => Some(true),
-        Observed::Stopped => Some(false),
-        Observed::Unknown => None,
+/// How a program comes to be known to run or not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Heard {
+    /// Its agent says that it runs, or it is being started from here.
+    Running,
+    /// Its agent, asked now, says that it does not.
+    Stopped,
+    /// Its agent reported that it does not. The report may have been under way since before the
+    /// program was started.
+    ReportedStopped,
+    /// A person stopped it from here, or saw it stopped.
+    PutDown,
+}
+
+impl Heard {
+    /// What an agent's answer says of its program; `None` when the agent cannot tell, or the
+    /// program waits to be started after a boot, which says nothing of how it was before.
+    pub(crate) fn in_answer(managed: &pb::ManagedSoftware) -> Option<Self> {
+        match Observed::of(managed) {
+            Observed::Running => Some(Self::Running),
+            Observed::Stopped if !managed.awaits_start => Some(Self::Stopped),
+            _ => None,
+        }
+    }
+
+    /// Likewise what its report says.
+    pub(crate) fn in_report(managed: &pb::ManagedSoftware) -> Option<Self> {
+        Self::in_answer(managed).map(|heard| match heard {
+            Self::Stopped => Self::ReportedStopped,
+            heard => heard,
+        })
     }
 }
 
-/// Notes whether fleet `install` runs, known otherwise than from its agent's report.
-async fn note_running(pool: &PgPool, install: Uuid, runs: bool) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE sw_instances SET heard_running = $2 WHERE id = $1")
+/// SQL: whether an install was heard running within the last minute, four times what an agent
+/// lets pass between two reports. Then a report that it does not run may be the older one, and
+/// an agent that cannot be asked is taken to say what it reported.
+const JUST_HEARD_RUNNING: &str = "COALESCE(heard_running
+    AND heard_running_at BETWEEN now() - interval '1 minute' AND now(), false)";
+
+/// Notes what was heard of program `install`.
+///
+/// A report that it does not run waits until the program has not been heard running for a
+/// minute. The agent repeats it if it is so; if it was only late, believing it would have the
+/// pair's other fleet started beside this one.
+pub(crate) async fn note(pool: &PgPool, install: Uuid, heard: Heard) -> Result<(), sqlx::Error> {
+    let values = match heard {
+        Heard::Running => "heard_running = true, heard_running_at = now()",
+        Heard::Stopped => "heard_running = false",
+        Heard::ReportedStopped => &format!("heard_running = {JUST_HEARD_RUNNING}"),
+        Heard::PutDown => "heard_running = false, heard_running_at = NULL",
+    };
+    sqlx::query(&format!("UPDATE sw_instances SET {values} WHERE id = $1"))
         .bind(install)
-        .bind(runs)
         .execute(pool)
         .await?;
     Ok(())
+}
+
+async fn just_heard_running(pool: &PgPool, install: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "SELECT {JUST_HEARD_RUNNING} FROM sw_instances WHERE id = $1"
+    ))
+    .bind(install)
+    .fetch_one(pool)
+    .await
+}
+
+/// Whether fleet `other` still ran when `install` no longer did. Not told of two that were last
+/// heard running within a minute of each other, as two that wait for one lease are, nor of one a
+/// person stopped.
+async fn ran_last(pool: &PgPool, other: Uuid, install: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COALESCE(
+                    o.heard_running_at
+                        > COALESCE(me.heard_running_at, '-infinity') + interval '1 minute',
+                    false)
+           FROM sw_instances o, sw_instances me
+          WHERE o.id = $1 AND me.id = $2",
+    )
+    .bind(other)
+    .bind(install)
+    .fetch_one(pool)
+    .await
 }
 
 /// Whether fleet `install` was stopped when it was last known.
@@ -386,12 +477,14 @@ async fn last_known_stopped(pool: &PgPool, install: Uuid) -> Result<bool, sqlx::
 }
 
 /// The refusal of an action on the fleet on `host` beside `other`. `confirmable` = the same
-/// request goes through with `other` among its `confirmed_stopped`.
+/// request goes through with `other` among its `confirmed_stopped`. `by_report` = the agent of
+/// `other` reported just now that its fleet runs, and does not say so when asked.
 fn refused(
     code: &str,
     host: &str,
     other: &OtherRow,
     confirmable: bool,
+    by_report: bool,
     message: String,
 ) -> ApiError {
     ApiError::coded(
@@ -403,6 +496,7 @@ fn refused(
             ("other_install", other.id.to_string()),
             ("former", (!other.paired).to_string()),
             ("confirmable", confirmable.to_string()),
+            ("by_report", by_report.to_string()),
         ],
         message,
     )
@@ -414,8 +508,11 @@ pub(crate) enum Action {
     Start,
     Restart,
     Install,
-    /// The start its agent left to this server after the host booted.
-    Boot,
+    /// The start its agent left to this server after the host booted. `waited` = it has waited
+    /// as long as it does for the pair's other host to come up as well.
+    Boot {
+        waited: bool,
+    },
 }
 
 impl Action {
@@ -424,7 +521,7 @@ impl Action {
             Self::Start => "start",
             Self::Restart => "restart",
             Self::Install => "install",
-            Self::Boot => "boot",
+            Self::Boot { .. } => "boot",
         }
     }
 }
@@ -493,10 +590,15 @@ fn takes_a_word(action: Action, other: &OtherRow, failover_is_off: bool) -> bool
     match action {
         Action::Start => failover_is_off || !other.paired,
         Action::Install => !other.paired,
-        Action::Restart | Action::Boot => false,
+        Action::Restart | Action::Boot { .. } => false,
     }
 }
 
+/// Judges `action` on fleet `install` beside each fleet that may drive the same robots.
+///
+/// After a boot the fleet that ran last goes first ([`ran_last`]). With automatic failover off the
+/// other one is left to a person, as nothing hands the robots over on its own there; with it on
+/// the other one waits for it, but not for good.
 async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiResult<Passage> {
     let mut claim = Claim::default();
     // Software that is no fleet of a pair is held against nothing.
@@ -514,17 +616,7 @@ async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiR
             ));
         }
         // Read under the claim: an action that has just ended may have changed it.
-        let fleet: FleetRow = sqlx::query_as(
-            "SELECT si.host_name, si.fleet_pair_sent, p.id AS pair_id, p.ha, p.ha_db,
-                    p.lease_ttl_secs
-               FROM sw_instances si
-               LEFT JOIN fleet_pairs p ON si.id IN (p.main_install_id, p.backup_install_id)
-              WHERE si.id = $1",
-        )
-        .bind(install)
-        .fetch_optional(pool)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+        let fleet = FleetRow::read(pool, install).await?;
         others = others_of(pool, install).await?;
         // A pair saved meanwhile brings a fleet that is not held yet.
         if others.iter().all(|o| claim.0.contains(&o.id)) {
@@ -552,27 +644,54 @@ async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiR
             install: other.id,
             sent: has,
         };
-        if fits(mine, beside, other.paired) {
+        let fits = fits(mine, beside, other.paired);
+        let yields = match action {
+            Action::Boot { waited } => failover_is_off || !waited,
+            _ => false,
+        };
+        // Two that are no pair any more and may run side by side have nothing to do with each
+        // other.
+        let after_it =
+            yields && (other.paired || !fits) && ran_last(pool, other.id, install).await?;
+        if fits && !after_it {
+            continue;
+        }
+        let mut seen = observe(pool, other.id).await?;
+        if after_it && seen != Observed::Running {
+            return Err(goes_first(&fleet.host_name, other, &seen, failover_is_off));
+        }
+        if fits {
             continue;
         }
         let confirmable = takes_a_word(action, other, failover_is_off);
-        match observe(pool, other.id).await {
+        let after_a_boot = matches!(action, Action::Boot { .. });
+        // After a boot nobody is told to stop it, and what was heard before it says nothing yet.
+        if seen == Observed::Unknown && !after_a_boot && just_heard_running(pool, other.id).await? {
+            seen = Observed::ReportedRunning;
+        }
+        match seen {
             Observed::Stopped => {}
             Observed::Unknown if confirmable && word.stopped.contains(&other.id) => {
                 on_a_word.push(other);
             }
-            Observed::Unknown
-                if action == Action::Boot && last_known_stopped(pool, other.id).await? => {}
+            Observed::Unknown if after_a_boot && last_known_stopped(pool, other.id).await? => {}
             seen => return Err(must_stop_first(&fleet.host_name, other, &seen, confirmable)),
         }
     }
+    // A person may have stopped or started it while the others were asked, and the report this
+    // start goes by may be from before its wait ended.
+    if matches!(action, Action::Boot { .. }) && !awaits_its_start(pool, install).await {
+        return Err(ApiError::Validation(
+            "it no longer waits to be started".to_owned(),
+        ));
+    }
     for other in on_a_word {
         take_word(pool, install, action, &fleet, other, word).await?;
-        note_running(pool, other.id, false).await?;
+        note(pool, other.id, Heard::PutDown).await?;
     }
     // Before the agent is asked: its host may be cut off before it reports the start.
     if !others.is_empty() {
-        note_running(pool, install, true).await?;
+        note(pool, install, Heard::Running).await?;
     }
     Ok(Passage {
         _claim: claim,
@@ -582,6 +701,41 @@ async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiR
             .unwrap_or_default(),
         given: given.map(|sent| (sent, fleet.fleet_pair_sent)),
     })
+}
+
+/// Why the fleet on `host` is not started after its host booted: `other` ran last, and is not
+/// seen running yet. Only its own agent's report leads here, so no person reads it but in the
+/// log. As with one that runs its wait is over ([`codes::FLEET_PAIR_OTHER_RUNNING`]) when only
+/// a person starts it now.
+fn goes_first(host: &str, other: &OtherRow, seen: &Observed, failover_is_off: bool) -> ApiError {
+    let name = &other.host_name;
+    let answers = *seen == Observed::Stopped;
+    if answers && failover_is_off {
+        return refused(
+            codes::FLEET_PAIR_OTHER_RUNNING,
+            host,
+            other,
+            false,
+            false,
+            format!(
+                "the fleet on {name} ran last and is the one to go on, and automatic failover is \
+                 off — the one on {host} is started by a person"
+            ),
+        );
+    }
+    let what = if answers {
+        "is not started yet"
+    } else {
+        "its agent does not answer yet"
+    };
+    refused(
+        codes::FLEET_PAIR_OTHER_UNKNOWN,
+        host,
+        other,
+        false,
+        false,
+        format!("the fleet on {name} ran last and goes first, and {what}"),
+    )
 }
 
 /// The refusal of an action on the fleet on `host` while `other` is not seen stopped.
@@ -595,15 +749,22 @@ fn must_stop_first(host: &str, other: &OtherRow, seen: &Observed, confirmable: b
         "; the two were a pair, and a fleet that has nothing to do with the other one any more is \
          taken out of it by removing its install here and registering it again"
     };
-    if *seen == Observed::Running {
+    if matches!(seen, Observed::Running | Observed::ReportedRunning) {
+        let by_report = *seen == Observed::ReportedRunning;
+        let heard = if by_report {
+            " by what its agent reported just now, though it does not say so when asked from here"
+        } else {
+            ""
+        };
         return refused(
             codes::FLEET_PAIR_OTHER_RUNNING,
             host,
             other,
             false,
+            by_report,
             format!(
-                "the fleet on {name} is running, and the one on {host} would not wait for it on \
-                 these settings: both would drive the robots — stop the fleet on {name} \
+                "the fleet on {name} is running{heard}, and the one on {host} would not wait for \
+                 it on these settings: both would drive the robots — stop the fleet on {name} \
                  first{apart}"
             ),
         );
@@ -621,6 +782,7 @@ fn must_stop_first(host: &str, other: &OtherRow, seen: &Observed, confirmable: b
         host,
         other,
         confirmable,
+        false,
         format!(
             "whether the fleet on {name} runs is not known, and the one on {host} would not wait \
              for it on these settings: both would drive the robots — {way}{apart}"

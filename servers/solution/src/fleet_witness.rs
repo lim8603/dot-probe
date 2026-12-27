@@ -14,7 +14,8 @@
 //! it back — its database is the primary.
 //!
 //! A pair made from a solution's fleet installs has a main (host A): its first
-//! lease waits a while for the main before the backup may take it. See ADR-082.
+//! lease waits a while for the main before the backup may take it. One undone and made
+//! again has had its first lease ([`crate::solution_fleets`]). See ADR-082.
 //!
 //! A pair whose settings are given its hosts from here has its lease taken only while the
 //! other host was last given the settings of a pair that keeps its lease here. On any other

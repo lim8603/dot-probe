@@ -28,6 +28,7 @@ use probe_proto::agent::agent_reporting_service_server::AgentReportingService;
 use sqlx::PgPool;
 use tonic::{Request, Response, Status, Streaming};
 
+use crate::fleet_pair_guard::{self, Heard};
 use crate::message_codes as codes;
 
 /// Default address of the inbound surface. Clear of axum (8080), Fleet (21061)
@@ -71,6 +72,23 @@ fn state_label(state: i32) -> &'static str {
 /// A database error. **One failed frame does not end the stream** — the caller
 /// logs the reason and keeps receiving.
 pub async fn apply_frame(pool: &PgPool, frame: &pb::HealthReport) -> Result<u64, sqlx::Error> {
+    apply(pool, frame, Heard::in_report).await
+}
+
+/// Applies what an agent answers when it is asked, shaped as its report. Unlike a report it
+/// cannot be from before what this server knows already.
+pub(crate) async fn apply_answer(
+    pool: &PgPool,
+    answer: &pb::HealthReport,
+) -> Result<u64, sqlx::Error> {
+    apply(pool, answer, Heard::in_answer).await
+}
+
+async fn apply(
+    pool: &PgPool,
+    frame: &pb::HealthReport,
+    heard: fn(&pb::ManagedSoftware) -> Option<Heard>,
+) -> Result<u64, sqlx::Error> {
     // (1) Contact — every row of this host.
     //
     // **The key is `agent_id`** (ADR-030). Matching by name breaks two ways: two
@@ -101,10 +119,9 @@ pub async fn apply_frame(pool: &PgPool, frame: &pb::HealthReport) -> Result<u64,
     // it would do so quietly.
     let mut applied = 0;
     for managed in &frame.managed {
-        let result = sqlx::query(
+        let mut rows: Vec<uuid::Uuid> = sqlx::query_scalar(
             "UPDATE sw_instances si
-                SET state = $1, last_seen_at = now(), updated_at = now(),
-                    heard_running = COALESCE($5, si.heard_running)
+                SET state = $1, last_seen_at = now(), updated_at = now()
                FROM sw_instances ag,
                     sw_release_artifacts a
                     JOIN sw_releases r ON r.id = a.release_id
@@ -113,24 +130,23 @@ pub async fn apply_frame(pool: &PgPool, frame: &pb::HealthReport) -> Result<u64,
                 AND ag.agent_id = $2
                 AND (si.id = ag.id OR si.agent_instance_id = ag.id)
                 AND p.name = $3
-                AND r.version = $4",
+                AND r.version = $4
+             RETURNING si.id",
         )
         .bind(state_label(managed.state))
         .bind(&frame.agent_id)
         .bind(&managed.package_name)
         .bind(&managed.version)
-        .bind(crate::fleet_pair_guard::heard_running(managed))
-        .execute(pool)
+        .fetch_all(pool)
         .await?;
 
         // The same family at another version: the agent moved it (an install, or a rollback
         // it did on its own after a crash loop). The row follows to that release's build
         // for the same OS.
-        let result = if result.rows_affected() == 0 {
-            sqlx::query(
+        if rows.is_empty() {
+            rows = sqlx::query_scalar(
                 "UPDATE sw_instances si
-                    SET artifact_id = na.id, state = $1, last_seen_at = now(), updated_at = now(),
-                        heard_running = COALESCE($5, si.heard_running)
+                    SET artifact_id = na.id, state = $1, last_seen_at = now(), updated_at = now()
                    FROM sw_instances ag,
                         sw_release_artifacts ca
                         JOIN sw_releases cr ON cr.id = ca.release_id
@@ -143,26 +159,26 @@ pub async fn apply_frame(pool: &PgPool, frame: &pb::HealthReport) -> Result<u64,
                     AND p.name = $3
                     AND nr.package_id = p.id
                     AND nr.version = $4
-                    AND na.os = ca.os",
+                    AND na.os = ca.os
+                 RETURNING si.id",
             )
             .bind(state_label(managed.state))
             .bind(&frame.agent_id)
             .bind(&managed.package_name)
             .bind(&managed.version)
-            .bind(crate::fleet_pair_guard::heard_running(managed))
-            .execute(pool)
-            .await?
-        } else {
-            result
-        };
+            .fetch_all(pool)
+            .await?;
+        }
+        if rows.is_empty() {
+            rows = add_reported_install(pool, frame, managed).await?;
+        }
+        if let Some(heard) = heard(managed) {
+            for install in &rows {
+                fleet_pair_guard::note(pool, *install, heard).await?;
+            }
+        }
 
-        let result = if result.rows_affected() == 0 {
-            add_reported_install(pool, frame, managed).await?
-        } else {
-            result
-        };
-
-        if result.rows_affected() == 0 {
+        if rows.is_empty() {
             // Not a signed catalog build for this host's OS, or another build of a family
             // the host already has a row for. Left out, but not silently: someone has a
             // release to publish or a row to look at.
@@ -173,7 +189,7 @@ pub async fn apply_frame(pool: &PgPool, frame: &pb::HealthReport) -> Result<u64,
                 "agent reports software that is not in the ledger and is no catalog build for this host"
             );
         }
-        applied += result.rows_affected();
+        applied += rows.len() as u64;
     }
 
     // (3) Does the fingerprint still match — **asked without a round trip.**
@@ -213,8 +229,8 @@ async fn add_reported_install(
     pool: &PgPool,
     frame: &pb::HealthReport,
     managed: &pb::ManagedSoftware,
-) -> Result<sqlx::postgres::PgQueryResult, sqlx::Error> {
-    sqlx::query(
+) -> Result<Vec<uuid::Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
         "INSERT INTO sw_instances
             (artifact_id, host_name, host_address, host_kind, robot_instance_id, equipment_id,
              agent_instance_id, source, state, installed_at, last_seen_at, restart_policy)
@@ -232,14 +248,15 @@ async fn add_reported_install(
                   JOIN sw_release_artifacts sa ON sa.id = si.artifact_id
                   JOIN sw_releases sr ON sr.id = sa.release_id
                  WHERE si.agent_instance_id = ag.id AND sr.package_id = p.id)
-         ON CONFLICT DO NOTHING",
+         ON CONFLICT DO NOTHING
+         RETURNING id",
     )
     .bind(state_label(managed.state))
     .bind(&frame.agent_id)
     .bind(&managed.package_name)
     .bind(&managed.version)
     .bind(restart_policy_label(managed.restart_policy))
-    .execute(pool)
+    .fetch_all(pool)
     .await
 }
 
@@ -524,9 +541,10 @@ fn start_due(agent_id: &str) -> bool {
     true
 }
 
-/// How long after its agent's start a fleet still waits for a partner no agent answers for: both
-/// hosts and this server may be coming up after one power cut. Past it a start nobody asked for
-/// would come as a surprise to whoever works at that partner.
+/// How long after its agent's start a fleet still waits for a partner no agent answers for, or
+/// one that ran last and is to go first: both hosts and this server may be coming up after one
+/// power cut. Past it a start nobody asked for would come as a surprise to whoever works at that
+/// partner.
 const START_WAITS_FOR: std::time::Duration = std::time::Duration::from_mins(10);
 
 /// Why each waiting program was last not started, so that a wait is logged once.
@@ -548,6 +566,7 @@ pub async fn start_awaiting(pool: &PgPool, frame: &pb::HealthReport) {
             return;
         }
     };
+    let waited = frame.agent_uptime_secs >= START_WAITS_FOR.as_secs();
     for install in installs {
         let waits = frame
             .managed
@@ -558,7 +577,7 @@ pub async fn start_awaiting(pool: &PgPool, frame: &pb::HealthReport) {
         }
         // By the ledger, not by what the agent holds: a change it has not heard of counts.
         let ended = if install.autostart_enabled {
-            crate::entities::sw_operations::start_after_boot(pool, install.id).await
+            crate::entities::sw_operations::start_after_boot(pool, install.id, waited).await
         } else {
             Err(crate::error::ApiError::Validation(
                 "it is not to start on its own".to_owned(),
@@ -568,7 +587,7 @@ pub async fn start_awaiting(pool: &PgPool, frame: &pb::HealthReport) {
             || matches!(&ended, Err(crate::error::ApiError::Refused(refusal))
                 if refusal.code == codes::FLEET_PAIR_OTHER_RUNNING
                     || refusal.code == codes::FLEET_PAIR_OTHER_UNKNOWN
-                        && frame.agent_uptime_secs >= START_WAITS_FOR.as_secs());
+                        && waited);
         if over
             && let Err(e) =
                 crate::entities::sw_operations::give_up_start_after_boot(pool, install.id).await

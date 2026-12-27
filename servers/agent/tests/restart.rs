@@ -600,3 +600,68 @@ async fn a_program_that_asks_first_waits_to_be_started_after_a_boot() {
     let row = agent.managed_snapshot().await.remove(0);
     assert!(!row.awaits_start, "a person stopped it");
 }
+
+/// Whether program `p` waits to be started by the time `within` has passed.
+async fn waits(agent: &AgentControl, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    loop {
+        let waits = agent.managed_snapshot().await.remove(0).awaits_start;
+        if waits || Instant::now() >= deadline {
+            return waits;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// The agent restarts while a program waits to be started after a boot, or before its turn
+/// came: the program waits again, instead of staying down with nobody to say why. One started
+/// or stopped since does not, and neither does one that waited in an earlier boot.
+#[tokio::test]
+async fn a_wait_for_a_start_after_a_boot_outlives_the_agent() {
+    use probe_agent_server::autostart::Occasion;
+
+    const SOON: Duration = Duration::from_secs(5);
+    const NEVER: Duration = Duration::from_millis(500);
+
+    let mut fleet = entry("p", 60_000, 0, RestartPolicy::Off);
+    fleet.peer_port = 1;
+    fleet.autostart.enabled = true;
+    fleet.autostart.ask_first = true;
+    let up = |fleet: &ManagedEntry, data_dir: &Path, occasion| {
+        let agent = std::sync::Arc::new(agent_started_again(fleet.clone(), data_dir));
+        probe_agent_server::control::spawn_autostart(agent.clone(), occasion);
+        agent
+    };
+    let new_dir = || {
+        let dir = std::env::temp_dir().join(format!("probe-agent-waits-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("data dir");
+        dir
+    };
+
+    for verb in [pb::ControlVerb::ControlStart, pb::ControlVerb::ControlStop] {
+        let dir = new_dir();
+        assert!(waits(&up(&fleet, &dir, Occasion::HostBoot), SOON).await);
+        let agent = up(&fleet, &dir, Occasion::AgentRestart);
+        assert!(waits(&agent, SOON).await, "it still waits");
+        let ack = control(&agent, verb).await;
+        assert!(ack.accepted, "{}", ack.error_message);
+        assert!(!waits(&agent, NEVER).await);
+        let _ = agent.supervisor().stop("p").await;
+        let agent = up(&fleet, &dir, Occasion::AgentRestart);
+        assert!(!waits(&agent, NEVER).await, "ended by {verb:?}");
+    }
+
+    let dir = new_dir();
+    let mut late = fleet.clone();
+    late.autostart.start_delay_secs = 60;
+    drop(up(&late, &dir, Occasion::HostBoot));
+    let agent = up(&late, &dir, Occasion::AgentRestart);
+    assert!(waits(&agent, SOON).await, "its turn had yet to come");
+
+    // The next boot has nothing to start.
+    let mut off = fleet.clone();
+    off.autostart.enabled = false;
+    drop(up(&off, &dir, Occasion::HostBoot));
+    let agent = up(&fleet, &dir, Occasion::AgentRestart);
+    assert!(!waits(&agent, NEVER).await, "of an earlier boot");
+}

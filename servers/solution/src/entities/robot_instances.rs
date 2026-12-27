@@ -1084,6 +1084,9 @@ async fn delete(
             ),
         ));
     }
+    // Before any solution row: a promotion holds this and then locks the rows in another
+    // order than the one below.
+    crate::solution_fleets::lock(&mut tx).await?;
     // The assignments have no FK behind them (they are JSON). A save of one locks its
     // robots, so it has either committed by now or waits for this delete and is refused.
     // Every solution that names the robot is held, whatever it stands at: a start or a

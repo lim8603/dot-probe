@@ -19,7 +19,7 @@ use probe_proto::agent as pb;
 use probe_proto::agent::agent_control_service_server::AgentControlService;
 use tonic::{Request, Response, Status};
 
-use crate::autostart::{AutostartOptions, Launcher, Readiness};
+use crate::autostart::{AutostartOptions, Launcher, LeftToSolution, Occasion, Readiness};
 use crate::enrollment::{self, Enrollment, Owner};
 use crate::exec;
 use crate::identity::AgentIdentity;
@@ -76,7 +76,9 @@ pub struct AgentControl {
     /// Packages whose turn in the start sequence is still to come.
     upcoming: std::sync::Mutex<std::collections::BTreeSet<String>>,
     /// Packages whose turn came and that are left to Solution to start, each with the occasion.
-    awaiting: std::sync::Mutex<std::collections::BTreeMap<String, crate::autostart::Occasion>>,
+    awaiting: std::sync::Mutex<std::collections::BTreeMap<String, Occasion>>,
+    /// Those of this boot, with the ones whose turn is still to come, for this agent's next run.
+    left: std::sync::Arc<LeftToSolution>,
 }
 
 /// Packages being worked on, one piece of work each.
@@ -146,6 +148,7 @@ impl AgentControl {
     #[must_use]
     pub fn new(identity: AgentIdentity, supervisor: Supervisor) -> Self {
         let peers = PeerBook::from_registry(&supervisor.registry());
+        let left = std::sync::Arc::new(LeftToSolution::load(supervisor.data_dir()));
         Self {
             identity,
             started: Instant::now(),
@@ -158,6 +161,7 @@ impl AgentControl {
             busy: Busy::default(),
             upcoming: std::sync::Mutex::default(),
             awaiting: std::sync::Mutex::default(),
+            left,
         }
     }
 
@@ -312,6 +316,11 @@ impl AgentControl {
                 && tracked == SoftwareState::Unreachable
                 && !matches!(state, SoftwareState::Running | SoftwareState::Unresponsive)
                 && self.awaits_start(entry);
+            if tracked != SoftwareState::Unreachable
+                || matches!(state, SoftwareState::Running | SoftwareState::Unresponsive)
+            {
+                self.left.settle(package);
+            }
             rows.push((entry.clone(), state, work, awaits_start));
         }
 
@@ -645,11 +654,26 @@ pub fn spawn_watch(control: std::sync::Arc<AgentControl>) {
 ///
 /// A program a person or an install acts on first is left alone when its turn comes, as it is
 /// no longer something this agent run has not handled.
-pub fn spawn_autostart(
-    control: std::sync::Arc<AgentControl>,
-    occasion: crate::autostart::Occasion,
-) {
+///
+/// What a boot left to Solution still waits for it when the agent restarts, whether or not the
+/// program is one to start then: its turn is over, so it waits from the first.
+pub fn spawn_autostart(control: std::sync::Arc<AgentControl>, occasion: Occasion) {
     let groups = crate::autostart::plan(control.supervisor.registry().entries(), occasion);
+    if occasion == Occasion::HostBoot {
+        control.left.change(|left| {
+            *left = groups
+                .iter()
+                .flatten()
+                .filter(|step| control.asks_first(&step.package_name))
+                .map(|step| step.package_name.clone())
+                .collect();
+        });
+    } else {
+        for package in control.left.programs() {
+            tracing::info!(%package, "agent: still left to Solution to start after the last boot");
+            control.await_word(&package, Occasion::HostBoot);
+        }
+    }
     if groups.is_empty() {
         return;
     }
@@ -678,7 +702,7 @@ pub fn spawn_autostart(
 }
 
 impl Launcher for AgentControl {
-    fn wanted(&self, package_name: &str, occasion: crate::autostart::Occasion) -> bool {
+    fn wanted(&self, package_name: &str, occasion: Occasion) -> bool {
         self.supervisor
             .registry()
             .get(package_name)
@@ -692,11 +716,16 @@ impl Launcher for AgentControl {
             .is_some_and(|entry| entry.autostart.ask_first)
     }
 
-    fn await_word(&self, package_name: &str, occasion: crate::autostart::Occasion) {
+    fn await_word(&self, package_name: &str, occasion: Occasion) {
         self.awaiting
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(package_name.to_owned(), occasion);
+        if occasion == Occasion::HostBoot {
+            self.left.change(|left| {
+                left.insert(package_name.to_owned());
+            });
+        }
     }
 
     async fn already_running(&self, package_name: &str) -> Option<String> {
@@ -718,6 +747,14 @@ impl Launcher for AgentControl {
 
     fn turn_over(&self, package_name: &str) {
         self.upcoming().remove(package_name);
+        let waits = self
+            .awaiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(package_name);
+        if !waits {
+            self.left.settle(package_name);
+        }
     }
 
     async fn start(&self, package_name: &str) -> Result<(), String> {
@@ -1125,7 +1162,16 @@ impl AgentControlService for AgentControl {
         // Carried out to its end even if the caller goes away: cut off, a restart would leave the
         // program stopped and reported as about to start.
         let (supervisor, name) = (std::sync::Arc::clone(&self.supervisor), package.clone());
+        let left = std::sync::Arc::clone(&self.left);
         let outcome: Result<(), SuperviseError> = tokio::spawn(async move {
+            // A stop is meant to last, also past a restart of this agent. A program that was
+            // started is seen running then.
+            if matches!(
+                verb,
+                pb::ControlVerb::ControlStop | pb::ControlVerb::ControlForceStop
+            ) {
+                left.settle(&name);
+            }
             match verb {
                 pb::ControlVerb::ControlStart => supervisor.start(&name).await,
                 pb::ControlVerb::ControlStop => supervisor.stop(&name).await,

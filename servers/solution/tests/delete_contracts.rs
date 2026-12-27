@@ -277,6 +277,70 @@ async fn a_robot_of_a_solution_that_is_just_being_started_is_not_deleted() {
     }
 }
 
+/// A promotion holds the live solution it displaces and then writes the draft; a delete of a
+/// robot both name holds the two in the order of their ids. Neither ends in a deadlock.
+#[tokio::test]
+async fn a_robot_deleted_while_a_solution_is_promoted_waits_for_it() {
+    let Some(fx) = fixture().await else { return };
+    let (one, robot, model) = assigned(&fx.app, "del-promo").await;
+    let map = create(
+        &fx.app,
+        "/api/v1/maps",
+        json!({ "name": name("del-promo-map2") }),
+    )
+    .await;
+    let two = create(
+        &fx.app,
+        "/api/v1/solutions",
+        json!({
+            "name": name("del-promo-sol2"),
+            "map_id": map,
+            "robot_assignments": [{ "model_id": model, "instances": [robot] }]
+        }),
+    )
+    .await;
+    let mut both = [one, two].map(|id| Uuid::parse_str(&id).expect("solution id"));
+    both.sort_unstable();
+    let [draft, live] = both;
+    let stands = async |lifecycle: &str| {
+        sqlx::query("UPDATE solutions SET lifecycle = $2 WHERE id = $1")
+            .bind(live)
+            .bind(lifecycle)
+            .execute(&fx.pool)
+            .await
+            .expect("set how the solution stands");
+    };
+    stands("live").await;
+
+    let mut promoting = fx.pool.begin().await.expect("a transaction");
+    let holder = common::backend_pid(&mut promoting).await;
+    probe_solution_server::solution_fleets::lock(&mut promoting)
+        .await
+        .expect("as every promotion does");
+    sqlx::query("SELECT state FROM solutions WHERE id = $1 FOR UPDATE")
+        .bind(live)
+        .execute(&mut *promoting)
+        .await
+        .expect("the displaced one");
+    let rest_of_promotion = async {
+        common::wait_until_blocked_by(&fx.pool, holder).await;
+        let wrote = sqlx::query("UPDATE solutions SET updated_at = now() WHERE id = $1")
+            .bind(draft)
+            .execute(&mut *promoting)
+            .await;
+        if wrote.is_ok() {
+            promoting.commit().await.expect("commit");
+        }
+        wrote
+    };
+    let uri = format!("/api/v1/robot-instances/{robot}");
+    let ((code, body), wrote) = tokio::join!(delete(&fx.app, &uri), rest_of_promotion);
+    stands("retired").await;
+    assert!(wrote.is_ok(), "the promotion: {wrote:?}");
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["reason_code"], "robot_instance.assigned", "{body}");
+}
+
 /// Rule 1: a robot model is not deleted while instances exist or a solution
 /// assignment points at it.
 #[tokio::test]
