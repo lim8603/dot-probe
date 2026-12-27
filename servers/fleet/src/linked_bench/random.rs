@@ -10,6 +10,9 @@
 //! what the fleet leaves to one and would keep a robot standing: ending the pause a fleet
 //! started anew finds it in, and now and then taking a held payload off it.
 //!
+//! Two robots that drive into each other end a run. Where nothing could tell a fleet that one
+//! of them was there, that breaks no rule: such runs are counted apart, their seeds named.
+//!
 //! A failure names its seed. [`ONE_SEED`] runs that one alone.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -27,7 +30,7 @@ use uuid::Uuid;
 use super::robot::{Dials, OurRobot, OurSpec};
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
-use super::{Bench, CLAIM_WINDOW, Cut, HOLDS_WHEN_WITHDRAWN, Log, Site};
+use super::{Bench, CLAIM_WINDOW, Cut, HOLDS_WHEN_WITHDRAWN, Log, Site, UNFORESEEN};
 use crate::clock;
 use crate::fleet_core::tests::{link, node};
 
@@ -469,7 +472,8 @@ impl Play {
             self.bench.may_give_up |= handles(vda);
             self.order_then.insert(vda.id(), vda.events().order_id);
         }
-        self.bench.witness.excuse(robot.id(), true);
+        let witness = &self.bench.witness;
+        witness.is_taken_over(robot.id(), robot.is_out_of_reach());
         robot.is_driven_by_hand(true);
         robot.is_driven_to(place);
         self.taken_over[number] = Some((place, clock::now() + time));
@@ -496,7 +500,7 @@ impl Play {
             let robot = &self.bench.robots[number];
             if clear(at) >= GIVEN_BACK_CLEAR {
                 robot.is_driven_by_hand(false);
-                self.bench.witness.excuse(robot.id(), false);
+                self.bench.witness.is_given_back(robot.id());
                 self.taken_over[number] = None;
                 continue;
             }
@@ -817,21 +821,41 @@ fn play(seed: u64, lag: Duration) -> (Ends, String) {
     })
 }
 
+/// What became of a run.
+#[derive(Debug)]
+enum Played {
+    Ended(Ends),
+    /// Two robots drove into each other, and no fleet could know of it: how.
+    Unforeseen(String),
+    /// It broke a rule: which.
+    Broke(String),
+}
+
+fn judged(seed: u64, lag: Duration) -> Played {
+    match std::panic::catch_unwind(|| play(seed, lag).0) {
+        Ok(ends) => Played::Ended(ends),
+        Err(why) => {
+            let why = first_line(&*why);
+            match why.strip_prefix(UNFORESEEN) {
+                Some(how) => Played::Unforeseen(how.to_owned()),
+                None => Played::Broke(why),
+            }
+        }
+    }
+}
+
 /// Plays every run of `seeds` and fails with the seeds of those that broke a rule.
 fn play_all(seeds: Range<u64>, lag: Duration) {
     // Half the cores: the machine is shared.
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     let workers = (cores / 2).max(1) as u64;
-    let played: Vec<(u64, Result<Ends, String>)> = std::thread::scope(|scope| {
+    let played: Vec<(u64, Played)> = std::thread::scope(|scope| {
         let running: Vec<_> = (0..workers)
             .map(|worker| {
                 let mine = seeds.clone().filter(move |seed| seed % workers == worker);
                 scope.spawn(move || {
-                    mine.map(|seed| {
-                        let played = std::panic::catch_unwind(|| play(seed, lag).0);
-                        (seed, played.map_err(|why| first_line(&*why)))
-                    })
-                    .collect::<Vec<_>>()
+                    mine.map(|seed| (seed, judged(seed, lag)))
+                        .collect::<Vec<_>>()
                 })
             })
             .collect();
@@ -842,10 +866,11 @@ fn play_all(seeds: Range<u64>, lag: Duration) {
     });
     let mut all = Ends::new();
     let mut broken = Vec::new();
+    let mut unforeseen = Vec::new();
     let mut stuck = Vec::new();
     for (seed, played) in &played {
         match played {
-            Ok(ends) => {
+            Played::Ended(ends) => {
                 for (end, count) in ends {
                     *all.entry(end.clone()).or_default() += count;
                     if end.starts_with("stuck") {
@@ -853,10 +878,17 @@ fn play_all(seeds: Range<u64>, lag: Duration) {
                     }
                 }
             }
-            Err(why) => broken.push(format!("seed {seed}: {why}")),
+            Played::Unforeseen(how) => unforeseen.push(format!("seed {seed}: {how}")),
+            Played::Broke(why) => broken.push(format!("seed {seed}: {why}")),
         }
     }
     println!("{} runs: {all:#?}\n{}", played.len(), stuck.join("\n"));
+    println!(
+        "{} broke a rule; in {} two robots drove into each other and no fleet could know:\n{}",
+        broken.len(),
+        unforeseen.len(),
+        unforeseen.join("\n")
+    );
     assert!(
         broken.is_empty(),
         "{} of {} runs broke a rule:\n{}",
@@ -884,6 +916,19 @@ fn whatever_comes_together_the_work_ends_or_somebody_is_told() {
 #[test]
 fn whatever_comes_together_the_work_ends_with_a_ledger_that_writes_late() {
     play_all(1_002..1_014, Duration::from_millis(700));
+}
+
+/// In each a person brings a robot elsewhere while it is out of reach, and the fleet sends
+/// another there before it hears of the first again.
+#[test]
+fn a_crash_nothing_told_the_fleet_of_is_counted_apart() {
+    for seed in [1_745, 1_805] {
+        let played = judged(seed, Duration::ZERO);
+        assert!(
+            matches!(played, Played::Unforeseen(_)),
+            "seed {seed}: {played:?}"
+        );
+    }
 }
 
 #[test]

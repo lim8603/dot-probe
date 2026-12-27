@@ -55,7 +55,7 @@ use uuid::Uuid;
 
 use super::Log;
 use super::conduit::{ConduitPort, Message};
-use super::wire::{BenchRobot, STEP, Strays, Wire, off_way, step_by_hand};
+use super::wire::{BenchRobot, STEP, Strays, Wire, Word, off_way, step_by_hand};
 use crate::bundle_shelf::BundleShelf;
 use crate::clock;
 use crate::node_pairs::Footprint;
@@ -157,6 +157,8 @@ pub(super) struct Body {
     waiting: Vec<Message>,
     /// The last state that got to a fleet.
     heard: Option<pb::RobotState>,
+    /// When the last of anything got there.
+    heard_at: Option<Instant>,
     /// It takes a cancel and drives on.
     drives_on_when_cancelled: bool,
     /// How many cancels of the task it drives for it took.
@@ -248,6 +250,7 @@ impl OurRobot {
             out_of_reach: false,
             waiting: Vec::new(),
             heard: None,
+            heard_at: None,
             drives_on_when_cancelled: false,
             cancels_taken: 0,
             places_given: 0,
@@ -481,6 +484,16 @@ impl BenchRobot for OurRobot {
         body.dials_at = None;
         body.lose_messages();
         body.off.get_or_insert((clock::now(), false));
+    }
+
+    fn is_out_of_reach(&self) -> bool {
+        self.body().out_of_reach
+    }
+
+    fn last_word(&self) -> Option<Word> {
+        let body = self.body();
+        let place = body.heard.as_ref().map(|heard| (heard.x, heard.y));
+        body.heard_at.map(|at| Word { at, place })
     }
 
     fn regain_reach(&self) {
@@ -743,6 +756,7 @@ impl Body {
     pub(super) fn fleet_hears(&mut self, message: &Message) {
         let Some(seat) = &self.seat else { return };
         seat.reports.deliver(message.leaf, &message.payload);
+        self.heard_at = Some(clock::now());
         if message.leaf == "state" {
             let state = pb::RobotState::decode(message.payload.as_slice());
             self.heard = Some(state.expect("a state"));
