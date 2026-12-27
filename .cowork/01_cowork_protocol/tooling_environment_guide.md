@@ -140,7 +140,7 @@
 | `list` | 네 좌석의 세션 · 상태 · 열림(`open`) / 마감(`closed`) · 채팅 이름(자기 세션은 뺀다) |
 | `who <좌석>` | 그 좌석의 가장 최근 **열린** 세션 주소 |
 | `send <좌석> --subject S --body-file F [--type T]` | 메일을 보낸다(기본 `status`). 열린 세션이 없으면(전부 마감 포함) 보내지 않고 실패로 끝난다 |
-| `wake <좌석> --subject S --body-file F [--type T] [--agent A] [--effort E]` | 열린 세션이 있으면 가장 최근 것에 메일(기본 `dispatch`), 모두 마감이거나 없으면 그 좌석에 새 세션을 띄우고 본문을 첫 프롬프트로 준다(에이전트 = 위 표 · `--agent` 로 바꿈). **새 세션의 추론 강도는 언제나 높음(`high`)이다**(Master 2026-12-28) — 도구가 스스로 붙이고, `orca agent launch` 를 직접 쓸 때는 `--effort high` 를 적는다. 빠뜨리면 중간으로 뜬다 |
+| `wake <좌석> --subject S --body-file F [--type T] [--agent A] [--effort E]` | 열린 세션이 있으면 가장 최근 것에 메일(기본 `dispatch`), 모두 마감이거나 없으면 그 좌석에 새 세션을 띄우고 본문을 첫 프롬프트로 준다(에이전트 = 위 표 · `--agent` 로 바꿈). **새 세션의 추론 강도는 언제나 높음(`high`)이다**(Master 2026-12-28) — 도구가 스스로 붙이고, `orca agent launch` 를 직접 쓸 때는 `--model <id> --effort high` 를 함께 적는다(모델 없이 강도만 주면 Orca 가 거절한다). 빠뜨리면 Orca 의 기본값인 중간으로 뜬다 |
 | `hosts` | 짝지은 다른 PC(아래 §다른 PC)마다 작업 공간 · 떠 있는 에이전트 · 터미널. 닿지 않는 PC 는 이유를 적고 넘어간다 |
 | `name <좌석\|self> N` · `send` · `wake` 의 `--name N` | 좌석 채팅의 이름을 지금 하는 일로 바꾼다(아래 §세션 이름). `self` = 부른 세션 자신. **`--name` 은 받는 좌석의 이름이라 Forge 만 쓴다** — 다른 좌석이 쓰면 보내지 않고 거절한다(#512 Pulse 가 `send forge --name` 으로 Forge 이름을 바꾼 일 · 자기 이름은 `name self`). 이름 바꾸기가 거절돼도 메일 · 기동은 이미 나간 것이라 경고만 찍는다 |
 

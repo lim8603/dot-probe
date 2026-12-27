@@ -301,6 +301,17 @@ def cmd_send(args):
     send(args.seat, row, args)
 
 
+def thinking(agent, model, effort):
+    """The model and effort a session is launched with. Orca takes an effort only beside a
+    model, so one not named is the agent's default, asked for as it changes with each release."""
+    if not model:
+        known = [m for a in orca("agent", "models") if a["agent"] == agent for m in a["models"]]
+        model = next((m["id"] for m in known if m.get("isDefault")), None)
+        if not model:
+            sys.exit(f"seat: Orca names no default model for {agent}; pass --model")
+    return ["--model", model, "--effort", effort]
+
+
 def cmd_wake(args):
     refuse_foreign_name(args)
     row = pick(args.seat)
@@ -312,9 +323,7 @@ def cmd_wake(args):
         sys.exit(f"seat: {args.seat} has no session and no default agent; pass --agent")
     prompt = f"[{args.subject}]\n\n{body_with_develop(args.body_file)}"
     launch = ["agent", "launch", "--agent", agent, "--worktree", f"path:{seat_root(args.seat)}", "--prompt", prompt]
-    if args.model:
-        launch += ["--model", args.model]
-    launch += ["--effort", args.effort]
+    launch += thinking(agent, args.model, args.effort)
     result = orca(*launch)
     info = result.get("launch") or result
     outcome = info.get("outcome") or {}
