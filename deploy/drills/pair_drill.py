@@ -32,7 +32,7 @@ Scenes:
                  killed. The word is on record, and the main stays down when its host returns
   3a  one back   failover off, the running fleet's host goes down and returns: it starts
   3b  other back failover off, both go down, only the other host returns: its fleet is not
-                 started, and its wait ends after ten minutes, a constant of the product
+                 started, and waits for nothing, as the last records are not its own
   3c  both back  failover off, both go down and return, the other one first: only the one that
                  ran last starts
   3d  both, on   failover on, the backup stopped for over a minute before both go down: the main
@@ -49,15 +49,23 @@ Scenes:
                  and the alarm is gone
   6   handed back failover off, the main's fleet stopped and its agent answering: the backup is
                  started only on a person's word. Stopped in its turn it had the last records,
-                 so the main is refused, by hand and after both hosts booted, and does not start
-                 either when the backup is stopped after that. Turned on again,
-                 the main comes back as the standby, its database rewound onto the backup's,
-                 which drives all along and loses no order it said yes to
+                 so the main's start asks in its turn, its restart is refused, and it starts
+                 neither after both hosts booted nor when the backup is stopped after that. Turned
+                 on again, the main comes back as the standby, its database rewound onto the
+                 backup's, which drives all along, loses no order it said yes to and never says
+                 that both drive
+  7   both drive failover off, the main drives where its agent does not answer, and a person says
+                 that it is stopped: the backup starts beside it, which this scene alone means to
+                 bring about. Once the main's agent is heard the backup says that both drive. It
+                 takes its lease again and drives after its process is killed and after Solution
+                 was gone for longer than the lease lasts, the main heard to run all the while. The
+                 main stopped, the alarm is gone
 
 From the setup on both fleets are read every 0.2 s, and no scene passes with both driving at
-once. What could not be read is no evidence: it is counted apart, and a scene mostly unread is
-NOT REACHED. So is one that did not come to what it is for; neither is a pass. Exit 0 = every
-chosen scene passed.
+once, but for the time scene 7 has them do so. When both drove otherwise, or an order said yes to
+is lost, no further scene is played. What could not be read is no evidence: it is counted apart,
+and a scene mostly unread is NOT REACHED. So is one that did not come to what it is for; neither
+is a pass. Exit 0 = every chosen scene passed.
 
 With the data tier up:
 
@@ -148,15 +156,17 @@ OFF = ON | {"ha": "off"}
 
 RUNNING, UNKNOWN = "fleet_pair.other_running", "fleet_pair.other_unknown"
 TAKES_OVER, HELD_LAST = "fleet_pair.takes_over", "fleet_pair.other_held_last"
-# The product's own bounds, waited out here: how long a report that a fleet runs is believed,
-# and how long a fleet waits after a boot for the host that ran last.
-HEARD_SECS, WAITS_SECS = 60, 600
+# Waited out here: how long the product believes a report that a fleet runs,
+# and how long a fleet drives on without the renewal of its lease, a little more than that.
+HEARD_SECS, OUTLASTS_LEASE = 60, 20
 
 # What the fleet says of itself, by the codes of its alarms. The first stands while the main's
 # records are in its own database only. The second is told once, by a fleet that goes on with the
 # ledger of a run on another host.
 SAYS_ONE_COPY = "fleet_standby_lost"
 SAYS_PROMOTED = "fleet_host_switched"
+# Stands on the lease's holder while the other fleet is heard to drive without the lease.
+SAYS_BOTH_DRIVE = "fleet_pair_both_drive"
 # What it prints: its database is the primary now, it drives, commits wait for no standby.
 PRINTS_PROMOTED = "promoted this host's ledger database to primary"
 PRINTS_ACTIVE = "fleet: ACTIVE"
@@ -179,6 +189,11 @@ PROBE_FRESH = 1.0
 REHEARSAL_SECS = 600
 
 PASS, FAIL, UNREACHED = "PASS", "FAIL", "NOT REACHED"
+# Steps whose failure ends the run: robots driven by two fleets, or an order lost.
+APART = "never both driving"
+KEPT = "every order the main said yes to is on the backup"
+NONE_LOST = "no order the backup said yes to is lost"
+ENDS_THE_RUN = {APART, KEPT, NONE_LOST}
 STANDBY_PHASES = {"standby", "standby_incompatible", "standby_manual"}
 
 
@@ -518,6 +533,18 @@ def judge_lowered(code: str, was_up: bool, alarms: set[str] | None) -> tuple[str
     if not was_up or alarms is None:
         return UNREACHED, "it was not up before" if not was_up else "its alarms were not read"
     return (FAIL if code in alarms else PASS), f"{code} among {sorted(alarms)}: {code in alarms}"
+
+
+def judge_never_said(code: str, reads: list[set[str] | None]) -> tuple[str, str]:
+    """That alarm `code` was up in none of `reads`, the alarms read one after another; None = one
+    that was not read."""
+    said, unread = sum(code in r for r in reads if r is not None), sum(r is None for r in reads)
+    detail = f"{len(reads)} reads, {unread} unread"
+    if said:
+        return FAIL, f"{code} was up in {said} of {detail}"
+    if not reads or unread * 2 > len(reads):
+        return UNREACHED, f"too little was read: {detail}"
+    return PASS, f"{code} was up in none of {detail}"
 
 
 def judge_ended(orders: dict[str, str | None]) -> tuple[str, str]:
@@ -1052,6 +1079,9 @@ class Scene:
     name: str
     note: object
     steps: list[tuple[str, str, str]] = field(default_factory=list)
+    # From when to when the scene itself had both drive.
+    both_from: float = float("inf")
+    both_to: float = float("inf")
 
     def judge(self, step: str, judged: tuple[str, str]) -> bool:
         verdict, detail = judged
@@ -1061,6 +1091,13 @@ class Scene:
 
     def expect(self, step: str, holds: object, detail: str) -> bool:
         return self.judge(step, (PASS if holds else FAIL, detail))
+
+    def apart(self, samples: list[Sample]) -> list[Sample]:
+        """The `samples` in which nothing but a fault could have both drive."""
+        return [x for x in samples if not self.both_from <= x.at <= self.both_to]
+
+    def ends_the_run(self) -> list[str]:
+        return [step for step, verdict, _ in self.steps if verdict == FAIL and step in ENDS_THE_RUN]
 
     def skip(self, why: str, *steps: str) -> None:
         """Steps that cannot be seen as an earlier one did not come out."""
@@ -1083,7 +1120,7 @@ class Drill:
         self.user = ""
         self.owner: dict[str, str] = {}
         self.install: dict[str, str] = {}
-        self.package = self.version = self.solution = self.pair_id = ""
+        self.package = self.version = self.solution = self.pair_id = self.public_key = ""
         self.signing_key = REPO / "storages" / "local-stack" / "ota-signing.key"
         self.watch = Watch(lambda: token(self.key, self.user or str(uuid.uuid4()), "fleet_access"))
         self.relays = [Relay(RELAYED[side], PORTS[side]["grpc"],
@@ -1209,6 +1246,13 @@ class Drill:
         docker("exec", HOST[side], "sh", "-c", "kill -9 $(cat /host/agent.pid)")
         self.note(f"the agent of {side} ended; its host starts it again")
 
+    def answers(self, side: str, does: bool) -> None:
+        """Holds the agent of `side` still, so that it neither answers nor reports, or lets it go
+        on. Its fleet runs on either way."""
+        docker("exec", HOST[side], "sh", "-c",
+               f"kill -{'CONT' if does else 'STOP'} $(cat /host/agent.pid)")
+        self.note(f"the agent of {side} {'goes on' if does else 'is held still: its fleet runs on'}")
+
     # Orders
 
     def submit(self, side: str, name: str, place: str, timeout: float) -> str:
@@ -1271,9 +1315,14 @@ class Drill:
         except (OSError, ValueError, KeyError):
             return None
 
-    def says(self, side: str, code: str) -> tuple[str, str]:
-        self.wait(lambda: code in (self.alarms(side) or ()), 30, 1)
+    def says(self, side: str, code: str, within: float = 30) -> tuple[str, str]:
+        self.wait(lambda: code in (self.alarms(side) or ()), within, 1)
         return judge_says(code, self.alarms(side))
+
+    def alarms_until(self, over: threading.Event, side: str, reads: list[set[str] | None]) -> None:
+        while not over.is_set():
+            reads.append(self.alarms(side))
+            over.wait(1)
 
     def history(self, side: str) -> list[dict] | None:
         """The latest of the fleet's own history, where an alarm told once is found by its code."""
@@ -1312,7 +1361,6 @@ class Drill:
                   and self.watch.run_of(side) not in (None, before), 90)
         return judge_again(before, self.watch.run_of(side), self.watch.now()[side])
 
-    # Hosts
     # Hosts
 
     @staticmethod
@@ -1439,22 +1487,27 @@ class Drill:
 
     def start_solution(self, public_key: str) -> None:
         admin_sql(f'CREATE DATABASE "{owned_db(SOLUTION_DB)}"')
+        self.public_key = public_key
+        self.launch_solution()
+        self.user = self.sql("SELECT id FROM users WHERE role = 'Developer' LIMIT 1")
+        if not self.user:
+            raise RuntimeError("Solution seeded no developer account")
+
+    def launch_solution(self) -> None:
         env = {"DATABASE_URL": f"postgresql://probe:probe@127.0.0.1:5432/{SOLUTION_DB}",
                "BIND_ADDR": f"{self.bind}:{SOLUTION_HTTP}",
                "SOLUTION_AGENT_GRPC_ADDR": f"{self.bind}:{SOLUTION_AGENTS}",
                "SOLUTION_FLEET_GRPC_ADDR": f"{self.bind}:{SOLUTION_FLEETS}",
-               "OTA_PUBLIC_KEY": public_key, "OTA_STORAGE_ROOT": str(self.work / "ota"),
+               "OTA_PUBLIC_KEY": self.public_key, "OTA_STORAGE_ROOT": str(self.work / "ota"),
                "MAP_STORAGE_ROOT": str(self.work / "map"), "JWT_SECRET": self.key,
                "PROBE_AGENT_DISCOVERY_MDNS": "0", "RUST_LOG": "info"}
         if (REPO / "client" / "dist" / "index.html").is_file():
             env["PROBE_CONSOLE_DIR"] = str(REPO / "client" / "dist")
+        mark = self.h.mark("solution")
         self.h.launch("solution", BIN_DIR / "solution-serve.exe", env)
         self.tell_guard(f"solution {self.h.procs['solution'].pid}")
-        if not self.wait(lambda: self.h.saw("solution", "Solution server listening"), 90, 0.5):
+        if not self.wait(lambda: self.h.saw("solution", "Solution server listening", mark), 90, 0.5):
             raise RuntimeError("Solution did not come up: see solution.log")
-        self.user = self.sql("SELECT id FROM users WHERE role = 'Developer' LIMIT 1")
-        if not self.user:
-            raise RuntimeError("Solution seeded no developer account")
 
     def release(self, name: str, entries: dict[str, bytes]) -> tuple[str, str, str]:
         """Registers a Linux build of a new package: its package, release and artifact ids."""
@@ -1737,7 +1790,7 @@ class Drill:
             s.judge("the situation", (UNREACHED, str(e)))
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
             s.judge("the rest", (UNREACHED, f"broke off: {type(e).__name__}: {e}"))
-        s.judge("never both driving", judge_tally(tally(self.watch.since(began))))
+        s.judge(APART, judge_tally(tally(s.apart(self.watch.since(began)))))
         verdict = self.verdicts[name] = verdict_of(s.steps)
         self.note(f"{verdict} scene {name} ({time.monotonic() - began:.0f} s)")
         return verdict
@@ -1822,7 +1875,7 @@ class Drill:
         sender.join(15)
         yes = {name: at for at, name, went in sent if went == "taken"}
         held = self.wait(lambda: (got := self.orders_on("B")) and yes.keys() <= got and got, 10, 0.5)
-        s.judge("every order the main said yes to is on the backup", judge_on_backup(
+        s.judge(KEPT, judge_on_backup(
             set(yes), len(sent) - len(yes), held or self.orders_on("B"),
             max(0.0, cutting - max(yes.values())) if yes else None))
         # A report on its way when the power went may have come in after it.
@@ -1830,7 +1883,7 @@ class Drill:
         s.judge("nothing takes over by itself", judge_never_ran(self.watch.since(cut), "B"))
         s.judge("the start asks whether the other one was seen stopped", judge_refusal(
             *self.control("B", "Start"), UNKNOWN, confirmable="true", takes_over="true",
-            other_install=self.install["A"]))
+            last_records="other", other_install=self.install["A"]))
         started = self.host_clock("B")
         moved, again = "it says that the fleet moved", "it drives again after its process died"
         if self.taken_over(s, (moved, again)):
@@ -1888,14 +1941,10 @@ class Drill:
         back = time.monotonic()
         self.power_on("B")
         self.left_to_solution("B", mark)
-        s.expect("it waits", self.wait(lambda: self.awaits("B"), 30, 1), str(self.managed("B")))
-        if self.short:
-            raise NotReached("the wait's end after ten minutes is not waited for in a rehearsal")
-        time.sleep(max(0.0, WAITS_SECS - 60 - (time.monotonic() - back)))
-        s.expect("it still waits after nine minutes", self.awaits("B"), str(self.managed("B")))
-        over = self.wait(lambda: self.wait_over("B"), 150, 2)
-        s.expect("the wait ends", over, f"{time.monotonic() - back:.0f} s after its host returned")
-        time.sleep(30)
+        over = self.wait(lambda: self.wait_over("B"), 60, 1)
+        s.expect("it waits for no start, as the other one had the last records", over,
+                 f"{time.monotonic() - back:.0f} s after its host returned: {self.managed('B')}")
+        time.sleep(20 if self.short else 45)
         s.judge("it was never started", judge_never_ran(self.watch.since(back), "B"))
 
     def both_back(self, s: Scene) -> None:
@@ -2068,17 +2117,19 @@ class Drill:
         return name
 
     def handed_back(self, s: Scene) -> None:
-        later = ("the main is refused, as the backup had the last records",
+        later = ("the main's start asks, as the backup had the last records",
+                 "the main's restart is refused",
                  "the main does not start after both hosts booted",
                  "the main waits for no start any more",
                  "the main does not start when the backup is stopped", "the main is installed",
                  "the main stands by", "the main's database follows the backup's",
-                 "the backup drives all along", "no order the backup said yes to is lost")
+                 "the backup drives all along", NONE_LOST,
+                 "the backup never says that both drive")
         self.ready(self.turned_off, self.served, lambda: self.stop_fleet("A"))
         answered = self.control("B", "Start")
         if not s.judge("the start asks first though the main's agent says it is stopped",
                        judge_refusal(*answered, TAKES_OVER, takes_over="true",
-                                     other_install=self.install["A"])):
+                                     last_records="other", other_install=self.install["A"])):
             self.note("what follows does not depend on it: the backup is started all the same")
         if not self.taken_over(s, later):
             return
@@ -2091,8 +2142,15 @@ class Drill:
 
         self.stop_fleet("B")
         status, body = self.control("A", "Start")
-        if not s.judge(later[0], judge_refusal(status, body, HELD_LAST)) and status == 200:
+        if not s.judge(later[0], judge_refusal(
+                status, body, TAKES_OVER, takes_over="true", confirmable="true",
+                last_records="other", other_install=self.install["B"])) and status == 200:
             s.skip("the main was started on older records", *later[1:])
+            return
+        status, body = self.control("A", "Restart")
+        if not s.judge(later[1], judge_refusal(
+                status, body, HELD_LAST, confirmable="false", last_records="other")) and status == 200:
+            s.skip("the main was started on older records", *later[2:])
             return
         mark = {side: len(self.host_log(side)) for side in SIDES}
         self.power_off("A", "B")
@@ -2104,56 +2162,101 @@ class Drill:
         self.power_on("B")
         self.left_to_solution("B", mark["B"])
         time.sleep(20 if self.short else 45)
-        refused = s.judge(later[1], judge_never_ran(self.watch.since(back), "A"))
+        refused = s.judge(later[2], judge_never_ran(self.watch.since(back), "A"))
         if not refused and self.watch.now()["A"] != "absent":
-            s.skip("the main was started on older records", *later[2:])
+            s.skip("the main was started on older records", *later[3:])
             return
         if not self.drives("B", 30):
             self.note("the backup did not start by itself after the boot")
             self.control("B", "Start", "A")
         if not self.drives("B"):
-            s.skip("the backup does not drive after the boot", *later[2:])
+            s.skip("the backup does not drive after the boot", *later[3:])
             return
-        s.expect(later[2], self.wait(lambda: self.wait_over("A"), 30, 2), str(self.managed("A")))
+        s.expect(later[3], self.wait(lambda: self.wait_over("A"), 30, 2), str(self.managed("A")))
         self.stop_fleet("B")
         stopped = time.monotonic()
         time.sleep(15 if self.short else HEARD_SECS + 5)
-        if not s.judge(later[3], judge_never_ran(self.watch.since(stopped), "A")) \
+        if not s.judge(later[4], judge_never_ran(self.watch.since(stopped), "A")) \
                 and self.watch.now()["A"] != "absent":
-            s.skip("the main was started on older records", *later[4:])
+            s.skip("the main was started on older records", *later[5:])
             return
         self.control("B", "Start", "A")
         if not self.drives("B"):
-            s.skip("the backup does not drive again after its stop", *later[4:])
+            s.skip("the backup does not drive again after its stop", *later[5:])
             return
 
         run, began = self.watch.run_of("B"), time.monotonic()
         gone = threading.Event()
         sender = threading.Thread(target=self.orders_until, args=(gone, sent, "B"), daemon=True)
         sender.start()
+        reads: list[set[str] | None] = []
+        listener = threading.Thread(target=self.alarms_until, args=(gone, "B", reads), daemon=True)
+        listener.start()
         try:
             self.save(ON)
-            self.went(s, later[4], self.put("A"))
+            self.went(s, later[5], self.put("A"))
             stands = self.wait(lambda: self.watch.now()["A"] == "standby", 60)
-            s.expect(later[5], stands, f"{self.watch.now()['A']} · {self.last_word('A')}")
+            s.expect(later[6], stands, f"{self.watch.now()['A']} · {self.last_word('A')}")
             follows = self.wait(lambda: self.db.try_sql("A", "SELECT pg_is_in_recovery()") == "t"
                                 and self.streams("A"), 180, 1)
-            s.expect(later[6], follows, "in recovery: "
+            s.expect(later[7], follows, "in recovery: "
                      f"{self.db.try_sql('A', 'SELECT pg_is_in_recovery()')}, streaming: "
                      f"{self.streams('A')} · " + self.sql(
                          "SELECT coalesce(string_agg(kind || ' ' || how, ', '), 'no event') "
                          "FROM fleet_pair_events"))
-            time.sleep(5)
+            time.sleep(10)
         finally:
             gone.set()
             sender.join(15)
-        s.judge(later[7], judge_kept_driving(self.watch.since(began), "B", run, self.watch.run_of("B")))
+            listener.join(15)
+        s.judge(later[8], judge_kept_driving(self.watch.since(began), "B", run, self.watch.run_of("B")))
         yes = {name for _, name, went in sent if went == "taken"}
 
         def held() -> dict[str, set[str] | None]:
             return {side: self.orders_on(side) for side in ("B", "A")}
         self.wait(lambda: judge_nothing_lost(yes, held())[0] == PASS, 30, 1)
-        s.judge(later[8], judge_nothing_lost(yes, held()))
+        s.judge(later[9], judge_nothing_lost(yes, held()))
+        s.judge(later[10], judge_never_said(SAYS_BOTH_DRIVE, reads))
+
+    def driven_by_both(self, s: Scene) -> None:
+        says = "the backup says that both drive"
+        killed = "the backup drives again after its process died, the main heard to run"
+        returned = "it drives again after Solution was gone"
+        gone, on = "the main stopped, the alarm is gone", "the backup drives on"
+        self.ready(self.turned_off, lambda: self.heard_running("A"))
+        self.answers("A", False)
+        try:
+            time.sleep(HEARD_SECS + 5)
+            s.judge("the start asks whether the other one was seen stopped", judge_refusal(
+                *self.control("B", "Start"), UNKNOWN, confirmable="true", takes_over="true",
+                last_records="other"))
+            if self.watch.now()["A"] != "active":
+                raise NotReached(f"the main is {self.watch.now()['A']}, and was to drive on")
+            s.both_from = time.monotonic()
+            self.note("both are to drive from here: the person who says that A is stopped is wrong")
+            self.went(s, "on a person's word it starts", self.control("B", "Start", "A"))
+            both = self.wait(lambda: self.watch.now() == {"A": "active", "B": "active"}, 90)
+        finally:
+            self.answers("A", True)
+        if not both:
+            raise NotReached(f"the two do not both drive: {self.watch.now()} · {self.last_word('B')}")
+        heard = s.judge(says, self.says("B", SAYS_BOTH_DRIVE, 90))
+        if not s.judge(killed, self.drives_again("B", self.killed("B"))):
+            s.skip("the backup did not drive again", returned, gone, on)
+            return
+        s.judge("and says so again", self.says("B", SAYS_BOTH_DRIVE, 90))
+        run = self.watch.run_of("B")
+        self.h.stop("solution")
+        self.note("Solution is gone")
+        time.sleep(OUTLASTS_LEASE)
+        self.launch_solution()
+        again = s.judge(returned, self.drives_again("B", run))
+        up = self.says("B", SAYS_BOTH_DRIVE, 90)[0] == PASS
+        self.stop_fleet("A")
+        s.both_to = time.monotonic()
+        self.wait(lambda: judge_lowered(SAYS_BOTH_DRIVE, True, self.alarms("B"))[0] == PASS, 60, 1)
+        s.judge(gone, judge_lowered(SAYS_BOTH_DRIVE, heard and again and up, self.alarms("B")))
+        s.expect(on, self.watch.now() == {"A": "absent", "B": "active"}, str(self.watch.now()))
 
     # A person at the screens
 
@@ -2180,7 +2283,7 @@ class Drill:
                 self.note(f"not read: {e}")
             time.sleep(0.5)
         s.judge("the order of the screen", judge_order(seen))
-        s.judge("never both driving", judge_tally(tally(self.watch.since(began))))
+        s.judge(APART, judge_tally(tally(self.watch.since(began))))
         self.verdicts[s.name] = verdict_of(s.steps)
 
     # Ending
@@ -2254,16 +2357,17 @@ SCENES = {
     "1": Play("the settings turned on and off", Drill.settings, 2.5),
     "2": Play("failover off, the one that is left", Drill.left, 6.5),
     "3a": Play("failover off, the running host returns", Drill.one_back, 2.5),
-    "3b": Play("failover off, only the other host returns", Drill.other_back, 13.5),
+    "3b": Play("failover off, only the other host returns", Drill.other_back, 3.5),
     "3c": Play("failover off, both return", Drill.both_back, 4),
     "3d": Play("failover on, both return, one ran last", Drill.both_back_on, 5),
     "3e": Play("failover on, both return, both ran", Drill.both_ran, 3),
     "4": Play("the pair undone and made again", Drill.made_again, 4),
     "5": Play("failover off, the backup's host gone", Drill.backup_gone, 5.5),
     "6": Play("failover off, taken over and handed back", Drill.handed_back, 7),
+    "7": Play("failover off, both drive on a wrong word", Drill.driven_by_both, 6.5),
 }
 # The one that goes through most of what a scene is made of; the ten minutes take no other beside
-# it, and each other one by itself but the ten-minute wait.
+# it, and each other one by itself.
 REHEARSED = ["5"]
 SETUP_MINUTES = 3
 
@@ -2350,6 +2454,9 @@ def play(args: argparse.Namespace, names: list[str]) -> int:
                     drill.note(f"NOT REACHED scene {name}: it would end past the rehearsal's time")
                     continue
                 drill.scene(name)
+                if grave := drill.scenes[-1].ends_the_run():
+                    drill.note(f"no further scene is played: {', '.join(grave)}")
+                    break
     except KeyboardInterrupt:
         drill.note("interrupted: what was not played to its end is NOT REACHED")
     except Exception as e:  # noqa: BLE001 - whatever stopped it, what was made is taken down
