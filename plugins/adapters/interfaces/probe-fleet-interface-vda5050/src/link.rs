@@ -2151,7 +2151,7 @@ impl RobotLink {
             raise(
                 MAP_NOT_ENABLED,
                 false,
-                "the robot stands on another map than the fleet's current one, so it is given no work and its place is not known here - bring it back to that map, or switch it over on the robot",
+                "the robot stands on another map than the fleet's current one, so it is given no work and the others are kept from the place it says - switch it over on the robot, or take it off the roster if it is on another floor",
                 &[("variant", "elsewhere"), ("map", map), ("stands_on", on)],
             );
         } else if let Some(map) = map {

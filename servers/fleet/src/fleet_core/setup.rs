@@ -104,6 +104,7 @@ impl FleetCore {
             taken_off: HashMap::new(),
             places_kept: HashMap::new(),
             places_unsure: HashSet::new(),
+            places_on: HashMap::new(),
             places_said: HashMap::new(),
             new_place_after: crate::place_check::NEW_PLACE_AFTER,
             driving_on: HashSet::new(),

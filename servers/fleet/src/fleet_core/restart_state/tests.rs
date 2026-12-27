@@ -83,7 +83,17 @@ fn a_last_place_reads_back_across_the_word_kept_beside_it() {
         ),
     ] {
         let read: LastPlace = serde_json::from_value(row.clone()).unwrap();
-        assert_eq!(read, LastPlace { x, y, unsure, said });
+        let map = None;
+        assert_eq!(
+            read,
+            LastPlace {
+                x,
+                y,
+                unsure,
+                said,
+                map
+            }
+        );
         assert_eq!(serde_json::to_value(&read).unwrap(), row);
         let before: Before = serde_json::from_value(row).unwrap();
         assert_eq!(before, Before { x, y, unsure });

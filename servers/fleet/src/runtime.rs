@@ -4435,16 +4435,18 @@ impl FleetRuntime {
     }
 
     /// Whether people took the robot of `snapshot` off the floor, as far as the fleet can
-    /// tell: the solution in service does not name it, and it is not heard. A robot with
-    /// something held for it may be on its way yet, and one the console switched off stands
-    /// where it does. With no solution in service there is no roster to go by.
+    /// tell: the solution in service does not name it, and it is not heard, or says itself that
+    /// it is on another map. A robot with something held for it may be on its way yet, and one
+    /// the console switched off stands where it does. With no solution in service there is no
+    /// roster to go by.
     fn is_carried_off(&self, snapshot: &RobotSnapshot) -> bool {
         let robot = snapshot.robot_id;
-        snapshot.silent
-            && self.stop.is_none()
-            && self.serving.is_some()
-            && !self.is_named(robot)
-            && self.core.holds_nothing_for(robot)
+        let gone = if snapshot.placing.elsewhere {
+            self.core.holds_but_its_way(robot)
+        } else {
+            snapshot.silent && self.core.holds_nothing_for(robot)
+        };
+        gone && self.stop.is_none() && self.serving.is_some() && !self.is_named(robot)
     }
 
     /// Whether a roster names `robot`, or none was heard yet.

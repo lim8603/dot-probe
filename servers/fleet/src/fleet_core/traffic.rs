@@ -2130,7 +2130,8 @@ impl FleetCore {
     /// A robot heard again still on that task is told to stop it
     /// ([`Self::judge_reported_task`]) and keeps the way until it says it has.
     /// One heard again and not localized keeps it until it is: it may have
-    /// driven on, and stands somewhere on that way. One whose answer to the task is
+    /// driven on, and stands somewhere on that way, unless people say that it is not on this
+    /// floor ([`RobotInput::carried_off`]). One whose answer to the task is
     /// still out, or never came, keeps it until that is settled
     /// ([`Self::settle_unanswered`]): what it reports may be from before. One that may be on
     /// the task and not say so keeps it as well ([`Self::may_drive_unsaid`]).
@@ -2169,7 +2170,7 @@ impl FleetCore {
                 Some(input) => {
                     input.silent
                         || input.said_on() == Some(way.task)
-                        || input.place_now().is_none()
+                        || input.place_now().is_none() && !input.carried_off
                         || self.sent_unanswered(way.task) == Some(*robot)
                         || self.may_drive_unsaid(way.task, self.may_work_unsaid(input))
                 }
@@ -2210,9 +2211,14 @@ impl FleetCore {
 
     /// The [robots held for](Self::robots_held_for) but by a held order.
     pub(super) fn robots_waited_for(&self) -> impl Iterator<Item = Uuid> {
-        self.unheard_ways
-            .keys()
-            .chain(self.unanswered.values())
+        let ways = self.unheard_ways.keys().copied();
+        ways.chain(self.robots_with_work_waited_for())
+    }
+
+    /// Those of them that work is held for.
+    pub(super) fn robots_with_work_waited_for(&self) -> impl Iterator<Item = Uuid> {
+        self.unanswered
+            .values()
             .copied()
             .chain(self.robots_withdrawn_from())
             .chain(self.kept_waiting().map(|(_, robot)| robot))

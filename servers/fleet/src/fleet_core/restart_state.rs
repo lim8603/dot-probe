@@ -71,6 +71,10 @@ struct LastPlace {
     /// fleet that does not know this field: what the robot was known by is its way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     said: Option<(f64, f64)>,
+    /// The map the robot named with `x` and `y`. A run on another map keeps the others from the
+    /// place all the same, and measures nothing the robot says by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    map: Option<String>,
 }
 
 /// The kind of row holding what the fleet remembers of a robot's last
@@ -378,8 +382,13 @@ impl FleetCore {
         let said = self.places_said.get(&robot).copied();
         let stood = self.places_kept.get(&robot);
         if let Some(&(x, y)) = stood.filter(|_| !self.driving_on.contains(&robot)) {
-            let unsure = self.places_unsure.contains(&robot);
-            return Some(LastPlace { x, y, unsure, said });
+            return Some(LastPlace {
+                x,
+                y,
+                unsure: self.places_unsure.contains(&robot),
+                said,
+                map: self.places_on.get(&robot).cloned(),
+            });
         }
         let (x, y) = said?;
         Some(LastPlace {
@@ -387,6 +396,7 @@ impl FleetCore {
             y,
             unsure: true,
             said,
+            map: None,
         })
     }
 
@@ -420,12 +430,29 @@ impl FleetCore {
             let robot = input.robot_id;
             if input.place_now().is_some() {
                 self.places_unsure.remove(&robot);
-            } else if input.placing.unsure.is_some() && !self.places_kept.contains_key(&robot) {
+                self.note_map_of(robot, input.placing.map.as_ref());
+            } else if input.placing.unsure.is_some()
+                && (input.placing.at_its_word || !self.places_kept.contains_key(&robot))
+            {
                 self.places_unsure.insert(robot);
+                self.places_on.remove(&robot);
             }
             let kept = self.places_kept.entry(robot).or_insert((x, y));
             if (x - kept.0).hypot(y - kept.1) > NODE_AT_SLACK_M {
                 *kept = (x, y);
+            }
+        }
+    }
+
+    /// Notes the map `robot` named with the place it is believed at, or that it named none.
+    fn note_map_of(&mut self, robot: Uuid, map: Option<&String>) {
+        match map {
+            Some(map) if self.places_on.get(&robot) == Some(map) => {}
+            Some(map) => {
+                self.places_on.insert(robot, map.clone());
+            }
+            None => {
+                self.places_on.remove(&robot);
             }
         }
     }
@@ -524,6 +551,7 @@ impl FleetCore {
     pub fn known_of(&self, robot: Uuid) -> Known {
         let place = self.place_kept(robot);
         let place = place.filter(|_| !self.places_unsure.contains(&robot));
+        let map = self.places_on.get(&robot).filter(|_| place.is_some());
         let let_drive: Vec<String> = self.way_let(robot).map(str::to_owned).collect();
         let way = self.stretches_of(&let_drive);
         let way_untold = !self.draws(&let_drive);
@@ -531,6 +559,7 @@ impl FleetCore {
         let doubt = self.place_doubts.get(&robot).filter(|_| untold).cloned();
         Known {
             place,
+            map: map.cloned(),
             way,
             way_untold,
             doubt,
@@ -859,7 +888,13 @@ impl FleetCore {
                 // Kept until the robot says where it is, however long that takes: with
                 // no restart, its place would be kept as long.
                 LAST_PLACE => match serde_json::from_value::<LastPlace>(row.body) {
-                    Ok(LastPlace { x, y, unsure, said }) => {
+                    Ok(LastPlace {
+                        x,
+                        y,
+                        unsure,
+                        said,
+                        map,
+                    }) => {
                         if let Some(said) = said {
                             self.places_said.entry(robot).or_insert(said);
                             if unsure {
@@ -868,11 +903,13 @@ impl FleetCore {
                         }
                         if !self.places_kept.contains_key(&robot) {
                             self.places_kept.insert(robot, (x, y));
+                            self.note_map_of(robot, map.as_ref());
                             if unsure {
                                 self.places_unsure.insert(robot);
                             }
                         } else if !unsure && self.places_unsure.remove(&robot) {
                             self.places_kept.insert(robot, (x, y));
+                            self.note_map_of(robot, map.as_ref());
                         }
                     }
                     Err(e) => tracing::warn!(%robot, "fleet state: last place unreadable: {e}"),
