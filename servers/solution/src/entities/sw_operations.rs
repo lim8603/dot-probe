@@ -16,7 +16,7 @@
 //! # One writer for observed software state
 //!
 //! The `GetStatus` answer is reshaped into a health frame and handed to
-//! [`apply_frame`](crate::agent_reporting::apply_frame), the same statement the health stream
+//! [`apply_answer`](crate::agent_reporting::apply_answer), the same statement the health stream
 //! uses; two copies would drift as soon as only one was fixed. This module itself writes only
 //! the agent row's own liveness and the `Unreachable` marking of a host that did not answer.
 
@@ -35,7 +35,7 @@ use uuid::Uuid;
 use crate::agent_client::{ControlClient, Target, connect, resolve};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult, Refusal};
-use crate::fleet_pair_guard::{self, Action, Word};
+use crate::fleet_pair_guard::{self, Action, Heard, Word};
 use crate::message_codes as codes;
 use crate::page::json_with_etag;
 
@@ -85,7 +85,7 @@ async fn observe(pool: &sqlx::PgPool, target: &Target) -> Result<(), sqlx::Error
     };
     let status = status.into_inner();
 
-    crate::agent_reporting::apply_frame(
+    crate::agent_reporting::apply_answer(
         pool,
         &pb::HealthReport {
             envelope: None,
@@ -645,6 +645,9 @@ async fn control(
     };
 
     ask_agent(&mut client, &target, verb).await?;
+    if verb == pb::ControlVerb::ControlStop {
+        fleet_pair_guard::note(&state.pool, id, Heard::PutDown).await?;
+    }
 
     // A request being accepted is not the state having changed; ask again and record that.
     observe(&state.pool, &target).await?;
@@ -652,12 +655,14 @@ async fn control(
 }
 
 /// Starts fleet `id` for its host agent, which left that to this server after the host booted;
-/// refused where the pair's other fleet may drive the robots. See ADR-081.
+/// refused where the pair's other fleet may drive the robots or is to go first. `waited` = it
+/// has waited long enough for that one. See ADR-081.
 ///
 /// # Errors
 ///
-/// 409 when it may not run now, or its agent did not answer or refused; a database error.
-pub(crate) async fn start_after_boot(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<()> {
+/// 409 when it may not run now, or its agent did not answer or refused; an error when it waits
+/// no longer; a database error.
+pub(crate) async fn start_after_boot(pool: &sqlx::PgPool, id: Uuid, waited: bool) -> ApiResult<()> {
     let target = resolve(pool, id).await?;
     let Some(mut client) = connect(&target).await else {
         return Err(ApiError::coded(
@@ -670,7 +675,8 @@ pub(crate) async fn start_after_boot(pool: &sqlx::PgPool, id: Uuid) -> ApiResult
             ),
         ));
     };
-    let _passage = fleet_pair_guard::start(pool, id, Action::Boot, &Word::default()).await?;
+    let action = Action::Boot { waited };
+    let _passage = fleet_pair_guard::start(pool, id, action, &Word::default()).await?;
     ask_agent(&mut client, &target, pb::ControlVerb::ControlStart).await?;
     observe(pool, &target).await?;
     Ok(())
@@ -846,6 +852,7 @@ async fn force_stop_one(
         });
     }
 
+    fleet_pair_guard::note(&state.pool, id, Heard::PutDown).await?;
     // Even after a force-stop, state is written from observation: the agent recorded the slot as
     // `Stopped`, and observing again carries that onto the ledger.
     observe(&state.pool, &target).await?;

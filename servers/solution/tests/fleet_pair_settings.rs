@@ -50,6 +50,10 @@ struct FakeAgent {
     stages: Arc<Mutex<usize>>,
     /// It ends an install without saying how.
     unheard: Arc<Mutex<bool>>,
+    /// An answer for its status waits while this is held.
+    answers: Arc<tokio::sync::Mutex<()>>,
+    /// How often its status was asked for.
+    asked: Arc<Mutex<usize>>,
 }
 
 impl FakeAgent {
@@ -118,6 +122,8 @@ impl AgentControlService for FakeAgent {
         &self,
         _: Request<agent_pb::GetStatusRequest>,
     ) -> Result<Response<agent_pb::AgentStatus>, Status> {
+        *self.asked.lock().unwrap() += 1;
+        let _open = self.answers.lock().await;
         let program = self.program.lock().unwrap().clone();
         let program = program.ok_or_else(|| Status::unavailable("silent"))?;
         Ok(Response::new(agent_pb::AgentStatus {
@@ -212,6 +218,8 @@ async fn spawn_agent(package: &str) -> (FakeAgent, String) {
         staging: Arc::default(),
         stages: Arc::default(),
         unheard: Arc::default(),
+        answers: Arc::default(),
+        asked: Arc::default(),
     };
     fake.sees(agent_pb::SoftwareState::SoftwareRunning);
     let service = AgentControlServiceServer::new(fake.clone());
@@ -629,6 +637,7 @@ async fn a_change_that_would_have_both_drive_waits_until_the_other_fleet_is_stop
         other
             .agent
             .sees(agent_pb::SoftwareState::SoftwareUnreachable);
+        pair.a_while_later().await;
         ask(UNKNOWN).await;
         other.agent.silent();
         ask(UNKNOWN).await;
@@ -1181,6 +1190,7 @@ async fn a_person_who_saw_a_silent_partner_stopped_starts_the_fleet_that_is_left
     assert!(pair.said(&pair.backup).await.is_empty(), "nothing started");
 
     pair.main.agent.silent();
+    pair.a_while_later().await;
     let (status, body) = pair
         .control_saying(&pair.backup, "Start", &[&pair.main])
         .await;
@@ -1229,6 +1239,7 @@ async fn a_fleet_whose_partner_is_gone_is_set_to_run_alone_on_a_persons_word() {
     };
     pair.unpair().await;
     pair.main.agent.silent();
+    pair.a_while_later().await;
     let (status, body) = pair.ask(pair.backup.install, pair.package).await;
     refused(status, &body, UNKNOWN);
     assert_eq!(body["reason_params"]["confirmable"], "true", "{body}");
@@ -1695,6 +1706,7 @@ async fn a_host_that_comes_back_does_not_start_its_fleet_beside_the_one_started_
 
     // The main's host is gone, and a person starts the backup in its place.
     pair.main.agent.silent();
+    pair.a_while_later().await;
     let (status, body) = pair
         .control_saying(&pair.backup, "Start", &[&pair.main])
         .await;
@@ -1844,4 +1856,309 @@ async fn a_fleet_not_started_after_a_boot_is_left_to_a_person() {
     assert_eq!(pair.reports(&pair.main, 5).await, (false, false));
     pair.starts_on_its_own(&pair.main, true).await;
     assert_eq!(pair.reports(&pair.main, 9).await, (false, false));
+}
+
+impl Host {
+    /// What its agent reports now.
+    fn report(&self) -> agent_pb::HealthReport {
+        let program = self.agent.program.lock().unwrap().clone();
+        agent_pb::HealthReport {
+            agent_id: self.agent.agent_id.clone(),
+            host_name: "reporting".to_owned(),
+            managed: program.into_iter().collect(),
+            ..Default::default()
+        }
+    }
+
+    fn runs(&self) -> bool {
+        let program = self.agent.program.lock().unwrap();
+        program
+            .as_ref()
+            .is_some_and(|p| p.state() == agent_pb::SoftwareState::SoftwareRunning)
+    }
+}
+
+impl Paired {
+    /// A pair with automatic failover off on one database, both fleets stopped by a person
+    /// and both set to start on their own.
+    async fn off_and_stopped() -> Option<Self> {
+        let pair = Self::on(settings("builtin", "shared", 10)).await?;
+        let (status, body) = pair.save(settings("off", "shared", 10)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        pair.backup.stop();
+        for host in [&pair.main, &pair.backup] {
+            pair.install(host, pair.package).await;
+            assert_eq!(pair.control(host, "Stop").await.0, StatusCode::OK);
+            pair.starts_on_its_own(host, true).await;
+        }
+        Some(pair)
+    }
+
+    /// Lets the time pass in which what was last heard of the two fleets is news.
+    async fn a_while_later(&self) {
+        sqlx::query(
+            "UPDATE sw_instances SET heard_running_at = heard_running_at - interval '5 minutes'
+              WHERE id = ANY($1)",
+        )
+        .bind([self.main.install, self.backup.install])
+        .execute(&self.fx.pool)
+        .await
+        .unwrap();
+    }
+}
+
+/// A start after a boot is sent only to a fleet that still waits for it: a report from before
+/// its wait ended does not start it once the other fleet is stopped.
+#[tokio::test]
+async fn a_report_from_before_a_wait_ended_starts_nothing() {
+    let Some(pair) = Paired::off_and_stopped().await else {
+        return;
+    };
+    assert_eq!(pair.control(&pair.backup, "Start").await.0, StatusCode::OK);
+    let stale = booted(&pair.main);
+    assert_eq!(pair.reports(&pair.main, 5).await, (false, false), "over");
+    assert_eq!(pair.control(&pair.backup, "Stop").await.0, StatusCode::OK);
+    start_awaiting(&pair.fx.pool, &stale).await;
+    assert!(!pair.main.runs(), "nobody asked for it");
+    assert_eq!(pair.control(&pair.main, "Start").await.0, StatusCode::OK);
+}
+
+/// A person stops a fleet while its start after a boot is still being judged: it stays down.
+#[tokio::test]
+async fn a_stop_during_the_judgement_of_a_start_after_a_boot_holds() {
+    let Some(pair) = Paired::off_and_stopped().await else {
+        return;
+    };
+    let frame = booted(&pair.main);
+    let held = pair.backup.agent.answers.clone().lock_owned().await;
+    let before = *pair.backup.agent.asked.lock().unwrap();
+    let stop = async {
+        while *pair.backup.agent.asked.lock().unwrap() == before {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let (status, body) = pair.control(&pair.main, "Stop").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        drop(held);
+    };
+    tokio::join!(start_awaiting(&pair.fx.pool, &frame), stop);
+    assert!(!pair.main.runs(), "stopped by a person");
+}
+
+/// A report made before a fleet was started and applied after it does not make the fleet one
+/// that was last known to be stopped: the other one is not started beside it.
+#[tokio::test]
+async fn a_late_report_of_a_stop_does_not_outweigh_a_later_start() {
+    let Some(pair) = Paired::off_and_stopped().await else {
+        return;
+    };
+    let late = pair.main.report();
+    assert_eq!(pair.control(&pair.main, "Start").await.0, StatusCode::OK);
+    apply_frame(&pair.fx.pool, &late).await.unwrap();
+    pair.main.agent.silent();
+    assert!(!pair.runs_after_a_boot(&pair.backup).await, "beside it");
+}
+
+/// A fleet whose agent reports that it runs, but is not reached from here, runs: nobody's word
+/// starts the other one beside it. Once it has not been heard for a while a person's does.
+#[tokio::test]
+async fn a_fleet_just_reported_running_is_not_taken_for_stopped_on_a_persons_word() {
+    let Some(pair) = Paired::off_and_stopped().await else {
+        return;
+    };
+    assert_eq!(pair.control(&pair.main, "Start").await.0, StatusCode::OK);
+    apply_frame(&pair.fx.pool, &pair.main.report())
+        .await
+        .unwrap();
+    pair.main.agent.silent();
+    let (status, body) = pair
+        .control_saying(&pair.backup, "Start", &[&pair.main])
+        .await;
+    refused(status, &body, RUNNING);
+    assert_eq!(body["reason_params"]["by_report"], "true", "{body}");
+    assert_eq!(body["reason_params"]["confirmable"], "false", "{body}");
+    assert!(pair.said(&pair.backup).await.is_empty());
+
+    // Its host is gone.
+    pair.a_while_later().await;
+    let (status, body) = pair.control(&pair.backup, "Start").await;
+    refused(status, &body, UNKNOWN);
+    assert_eq!(body["reason_params"]["confirmable"], "true", "{body}");
+    let (status, body) = pair
+        .control_saying(&pair.backup, "Start", &[&pair.main])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// Both hosts come back after a power cut, automatic failover off: the fleet that ran is
+/// started, whichever host reports first, and the other one is left to a person, also when
+/// the one that ran does not come or is not to start on its own.
+#[tokio::test]
+async fn after_a_power_cut_the_fleet_that_ran_is_the_one_that_starts() {
+    for backup_ran in [false, true] {
+        for then in ["comes back", "comes back and stays down", "stays away"] {
+            println!("the backup ran: {backup_ran}, and {then}");
+            let Some(pair) = Paired::off_and_stopped().await else {
+                return;
+            };
+            let (ran, other) = if backup_ran {
+                (&pair.backup, &pair.main)
+            } else {
+                (&pair.main, &pair.backup)
+            };
+            assert_eq!(pair.control(ran, "Start").await.0, StatusCode::OK);
+            pair.a_while_later().await;
+            booted(other);
+            let mut first = booted(ran);
+            if then == "comes back and stays down" {
+                pair.starts_on_its_own(ran, false).await;
+                ran.stop();
+                first = ran.report();
+            }
+            // Its first report does not hide that it ran.
+            apply_frame(&pair.fx.pool, &first).await.unwrap();
+            if then == "stays away" {
+                ran.agent.silent();
+                assert_eq!(pair.reports(other, 5).await, (true, false), "it may come");
+                assert_eq!(pair.reports(other, 600).await, (false, false));
+            } else {
+                assert_eq!(pair.reports(other, 5).await, (false, false), "a person's");
+                let starts = then == "comes back";
+                assert_eq!(pair.reports(ran, 5).await, (false, starts));
+            }
+            assert!(!other.runs());
+        }
+    }
+}
+
+/// With automatic failover on the fleet that did not run waits for the one that did, but no
+/// longer than a while: the line must not stand for a host that does not come back.
+#[tokio::test]
+async fn after_a_power_cut_a_pair_that_fails_over_waits_a_while_for_the_fleet_that_ran() {
+    for comes_back in [true, false] {
+        let Some(pair) = Paired::on(settings("builtin", "shared", 10)).await else {
+            return;
+        };
+        pair.starts_on_its_own(&pair.main, true).await;
+        pair.starts_on_its_own(&pair.backup, true).await;
+        assert_eq!(pair.control(&pair.backup, "Stop").await.0, StatusCode::OK);
+        booted(&pair.backup);
+        booted(&pair.main);
+        if comes_back {
+            assert_eq!(pair.reports(&pair.backup, 5).await, (true, false));
+            assert_eq!(pair.reports(&pair.main, 5).await, (false, true));
+            assert_eq!(pair.reports(&pair.backup, 20).await, (false, true));
+        } else {
+            pair.main.agent.silent();
+            assert_eq!(pair.reports(&pair.backup, 599).await, (true, false));
+            assert_eq!(pair.reports(&pair.backup, 600).await, (false, true));
+        }
+    }
+}
+
+/// What two hosts that were down come to, by which of the two fleets ran last, which hosts come
+/// back and in which order, and what a person does then: with automatic failover off never two
+/// fleets, and none only where a person is to say so.
+///
+/// `ran` and `other` = the two fleets; `none known` = this server does not know which one ran,
+/// `ran` being then just the first of the two.
+#[tokio::test]
+async fn what_two_hosts_that_were_down_come_to() {
+    // How the two are set, what is known; then which run after ten minutes with both back, the
+    // one that ran reporting first, then the other one first, only that one back, only the
+    // other one back.
+    const BY_THEMSELVES: [(&str, &str, [&str; 4]); 4] = [
+        ("off", "ran", ["ran", "ran", "ran", "none"]),
+        ("off", "none known", ["ran", "other", "none", "none"]),
+        ("builtin", "ran", ["both", "both", "ran", "other"]),
+        ("builtin", "none known", ["both", "both", "ran", "other"]),
+    ];
+    for (ha, known, expected) in BY_THEMSELVES {
+        for (back, expected) in ["both", "both, other first", "ran", "other"]
+            .into_iter()
+            .zip(expected)
+        {
+            let case = format!("failover {ha}, known: {known}, back: {back}");
+            println!("{case}");
+            let Some(pair) = Paired::on(settings("builtin", "shared", 10)).await else {
+                return;
+            };
+            if ha == "off" {
+                pair.save(settings("off", "shared", 10)).await;
+                pair.backup.stop();
+                pair.install(&pair.main, pair.package).await;
+                pair.main.stop();
+                pair.install(&pair.backup, pair.package).await;
+            }
+            let (ran, other) = (&pair.main, &pair.backup);
+            for host in [ran, other] {
+                assert_eq!(pair.control(host, "Stop").await.0, StatusCode::OK);
+                pair.starts_on_its_own(host, true).await;
+            }
+            if known == "ran" {
+                assert_eq!(pair.control(ran, "Start").await.0, StatusCode::OK);
+                pair.a_while_later().await;
+            } else {
+                sqlx::query("UPDATE sw_instances SET heard_running = NULL WHERE id = ANY($1)")
+                    .bind([ran.install, other.install])
+                    .execute(&pair.fx.pool)
+                    .await
+                    .unwrap();
+            }
+            booted(ran);
+            booted(other);
+            let come: &[&Host] = match back {
+                "both" => &[ran, other],
+                "both, other first" => &[other, ran],
+                "ran" => {
+                    other.agent.silent();
+                    &[ran]
+                }
+                _ => {
+                    ran.agent.silent();
+                    &[other]
+                }
+            };
+            let time_passes = async || {
+                for uptime_secs in [5, 20, 600, 615] {
+                    for host in come {
+                        pair.reports(host, uptime_secs).await;
+                    }
+                }
+            };
+            let run = || match (ran.runs(), other.runs()) {
+                (true, true) => "both",
+                (true, false) => "ran",
+                (false, true) => "other",
+                (false, false) => "none",
+            };
+            time_passes().await;
+            assert_eq!(run(), expected, "{case}");
+            if ha != "off" {
+                continue;
+            }
+
+            // A person starts the fleet that is down: beside one that runs nobody can, and where
+            // none does it is all it takes.
+            for host in [ran, other] {
+                let absent = [ran, other]
+                    .into_iter()
+                    .find(|h| h.agent.program.lock().unwrap().is_none());
+                let absent: Vec<&Host> = absent.into_iter().collect();
+                if absent.iter().any(|h| h.install == host.install) {
+                    continue;
+                }
+                let one_runs = run() != "none";
+                let (status, body) = pair.control_saying(host, "Start", &absent).await;
+                let started = status == StatusCode::OK;
+                assert_eq!(started, !one_runs || host.runs(), "{case}: {body}");
+            }
+            assert!(["ran", "other"].contains(&run()), "{case}: {}", run());
+            // And stops it: the other one does not start by itself then.
+            time_passes().await;
+            let up = if ran.runs() { ran } else { other };
+            assert_eq!(pair.control(up, "Stop").await.0, StatusCode::OK);
+            time_passes().await;
+            assert_eq!(run(), "none", "{case}: stopped by a person");
+        }
+    }
 }
