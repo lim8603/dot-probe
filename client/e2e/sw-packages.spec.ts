@@ -361,7 +361,8 @@ test('software instance: a fleet starts beside one nobody can speak for only on 
     await seen.click();
     const question = page.getByRole('dialog');
     await expect(question).toContainText(`${other}의 관제가 아직 돌고 있으면 두 관제가 함께 로봇을 몹니다`);
-    await expect(question).toContainText('자동 시작');
+    // Its host cannot bring it back beside this one, so autostart is no part of the question.
+    await expect(question).not.toContainText('자동 시작');
     const go = question.getByRole('button', { name: '기동', exact: true });
     await expect(go).toBeDisabled();
     await question.getByRole('button', { name: '취소' }).click();

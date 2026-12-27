@@ -196,7 +196,7 @@
       "BRAKE_FAULT": "制动器报告故障（仍保持制动）",
       "LOCALIZATION_LOST": "定位丢失，机器人暂停直至定位恢复",
       "LOCALIZATION_INIT_TIMEOUT": "初始定位搜索超时",
-      "SAFETY_FIELD_SW_PROTECTIVE": "安全扫描仪的软件保护区域被侵入，机器人立即停止",
+      "SAFETY_FIELD_SW_PROTECTIVE": "安全扫描仪在保护区域内检测到障碍物，机器人已停止 — 障碍物移开后机器人会自行继续行驶",
       "SAFETY_FIELD_SET_UNCONFIRMED": "安全扫描仪未确认所选区域组",
       "SAFETY_SCANNER_COMM_LOSS": "与安全扫描仪的通信中断，区域状态未知",
       "OPERATING_SWITCH_COMM_LOSS": "与运行模式开关的通信中断，所选模式未知",
