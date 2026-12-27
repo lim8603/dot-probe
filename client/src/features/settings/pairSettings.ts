@@ -100,7 +100,7 @@ function lastHolder(pair: FleetPair): PairSide | null {
  * the settings of before and is not to be installed on the saved ones: what it needs is the other
  * host back as its standby. `null` when there is none. See ADR-081.
  */
-export function startedInPlace(pair: FleetPair & { alone_install_id?: string | null }, facts: PairFacts): PairSide | null {
+export function startedInPlace(pair: FleetPair, facts: PairFacts): PairSide | null {
   if (pair.settings?.ha !== 'off' || !pair.alone_install_id) return null;
   const side = pair.alone_install_id === pair.main_install_id ? 'main' : pair.alone_install_id === pair.backup_install_id ? 'backup' : null;
   return side !== null && activeSide(pair, facts) === side ? side : null;

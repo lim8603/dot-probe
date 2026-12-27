@@ -184,10 +184,8 @@ describe('what the fleets run on', () => {
 });
 
 describe('startedInPlace', () => {
-  const alone = (alone_install_id: string | null, over: Partial<FleetPair> = {}) => ({
-    ...pair({ settings: OFF, main_awaits_install: false, ...over }),
-    alone_install_id,
-  });
+  const alone = (alone_install_id: string | null, over: Partial<FleetPair> = {}) =>
+    pair({ settings: OFF, main_awaits_install: false, alone_install_id, ...over });
 
   it('names the fleet a person started in place of the other one while it drives', () => {
     expect(startedInPlace(alone('b'), facts(silent('Stopped'), runs('serving', ON)))).toBe('backup');
