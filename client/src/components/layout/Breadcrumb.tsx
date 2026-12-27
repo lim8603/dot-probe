@@ -5,11 +5,10 @@ import { NAV_SECTIONS, type NavKey } from './navConfig';
 import { fs } from '../../theme/tokens';
 
 /**
- * Entries whose menu word differs from the screen name; their last segment is `nav.page.<key>`. The
- * solution section menu says "Manage / Compare" while the screens are "Solution management /
- * Solution comparison".
+ * Entries whose menu word differs from the screen name; their last segment is `nav.page.<key>`. The menu
+ * says "Simulation" for what holds orders alone so far, and the screen says "Order simulation".
  */
-const PAGE_TITLED = ['solutions', 'compare'] as const;
+const PAGE_TITLED = ['orderSim', 'compare'] as const;
 type PageTitled = (typeof PAGE_TITLED)[number];
 const hasPageTitle = (key: NavKey): key is PageTitled =>
   (PAGE_TITLED as readonly string[]).includes(key);
@@ -17,11 +16,11 @@ const hasPageTitle = (key: NavKey): key is PageTitled =>
 /**
  * Breadcrumb: two segments, `<section> / <current screen>`.
  *
- * The last segment is the **screen name** and equals the page title: entries whose menu word is a
- * short word inside the section use `nav.page.<key>`. When the screen name equals the section word
+ * The last segment is the **screen name** and equals the page title: the entries of
+ * {@link PAGE_TITLED} use `nav.page.<key>`. When the screen name equals the section word
  * only one segment shows.
  *
- * Path segments are never listed raw: to an operator `/master/sw-packages` is "Master data /
+ * Path segments are never listed raw: to an operator `/master/sw-packages` is "System /
  * Software", not "master / sw-packages". Labels come from `NAV_SECTIONS`, the same source as the
  * SideNav, so they cannot disagree with the menu names.
  *

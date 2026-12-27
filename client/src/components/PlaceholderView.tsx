@@ -8,14 +8,13 @@ import { fs } from '../theme/tokens';
 
 /**
  * `common:nav.*` title keys for placeholder views, derived from the SideNav `NavKey` so the two
- * lists cannot drift. The solution entries use `nav.page.<key>` (the same set as Breadcrumb's
- * `PAGE_TITLED`) because their menu word differs from the screen name; the title equals the last
+ * lists cannot drift. A comparison uses `nav.page.<key>` (as in Breadcrumb's `PAGE_TITLED`) because its
+ * menu word differs from the screen name; the title equals the last
  * breadcrumb segment.
  */
 type NavTitleKey =
   | `nav.${NavKey | 'settings' | 'driving'}`
-  | `nav.page.${'solutions' | 'compare'}`
-  | `nav.section.${'operations' | 'solutions' | 'simulation' | 'master'}`;
+  | 'nav.page.compare';
 
 interface PlaceholderViewProps {
   titleKey: NavTitleKey;

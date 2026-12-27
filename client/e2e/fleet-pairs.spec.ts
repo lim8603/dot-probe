@@ -58,7 +58,7 @@ test('a pair in use reads who holds it, its standby database and its solutions, 
   );
 
   await page.goto('/fleet-pairs');
-  await expect(page.getByRole('heading', { name: '관제 짝', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '관제 이중화', exact: true })).toBeVisible();
   const row = (name: string) => page.getByRole('row').filter({ hasText: name });
 
   // Who holds the lease is named by role and host; nobody holding reads so.

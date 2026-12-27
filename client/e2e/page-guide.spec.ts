@@ -51,7 +51,7 @@ test('robots: a page without notices has no dot, and the caption is in the drawe
 
 test('settings: the ? in the same spot right of the title opens the same drawer', async ({ page }) => {
   await page.goto('/settings');
-  await expect(page.getByRole('heading', { name: '시스템 설정', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '설정', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '페이지 안내' }).click();
   const body = page.getByTestId('page-guide-body');
   await expect(body.getByText('무엇을 정하나')).toBeVisible();

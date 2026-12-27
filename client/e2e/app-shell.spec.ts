@@ -55,15 +55,14 @@ test('the breadcrumb follows section / screen', async ({ page }) => {
 
   await page.getByRole('link', { name: ko.nav.users, exact: true }).click();
   await page.waitForURL('**/master/users');
-  await expect(crumb).toContainText(ko.nav.section.master);
+  await expect(crumb).toContainText(ko.nav.section.system);
   await expect(crumb).toContainText(ko.nav.users);
 
-  // Solutions section: the menu says manage, the breadcrumb has two parts (solutions / solution management), and the title is the last part.
   await page.getByRole('link', { name: ko.nav.solutions, exact: true }).click();
   await page.waitForURL('**/solutions');
-  await expect(crumb).toContainText(ko.nav.section.solutions);
-  await expect(crumb).toContainText(ko.nav.page.solutions);
-  await expect(page.getByRole('heading', { name: ko.nav.page.solutions, exact: true })).toBeVisible();
+  await expect(crumb).toContainText(ko.nav.section.design);
+  await expect(crumb).toContainText(ko.nav.solutions);
+  await expect(page.getByRole('heading', { name: ko.nav.solutions, exact: true })).toBeVisible();
 
   // There is no promotion item; the gate tab in the solution detail does promotion. No deploy item
   // either: the software screen, the order dialog's update tab and the solution detail deploy. No
@@ -84,9 +83,9 @@ test('screens kept out of this release: no menu entry, and their address opens t
   for (const label of [ko.nav.compare, ko.nav.environment]) {
     await expect(desktopNav.getByRole('link', { name: label, exact: true })).toHaveCount(0);
   }
-  // Robots also appear under master data, so look only inside the simulation section.
+  // Robots also appear among the assets, so look only inside the section simulation is in.
   await expect(
-    desktopNav.locator('[data-nav-section="simulation"]').getByRole('link', { name: ko.nav.robotSim, exact: true }),
+    desktopNav.locator('[data-nav-section="design"]').getByRole('link', { name: ko.nav.robotSim, exact: true }),
   ).toHaveCount(0);
 
   for (const path of ['/solutions/compare', '/simulation/robots', '/simulation/environment']) {
@@ -106,40 +105,40 @@ test('SideNav collapse: labels go but navigation stays through tooltips', async 
   // Positive control: assert the label is there before collapsing. Without it, the
   // `toHaveCount(0)` below also passes when the scope is empty, for example while the selector
   // points at a class that does not exist.
-  await expect(desktopNav.getByText(ko.nav.section.master, { exact: true })).toBeVisible();
+  await expect(desktopNav.getByText(ko.nav.section.assets, { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: ko.nav.collapse }).click();
   // Collapsing removes the section labels; the links keep their accessible names (tooltips).
   await expect(page.getByRole('button', { name: ko.nav.expand })).toBeVisible();
-  await expect(desktopNav.getByText(ko.nav.section.master, { exact: true })).toHaveCount(0);
+  await expect(desktopNav.getByText(ko.nav.section.assets, { exact: true })).toHaveCount(0);
 
   await page.getByRole('button', { name: ko.nav.expand }).click();
   await expect(page.getByRole('link', { name: ko.nav.users, exact: true })).toBeVisible();
 });
 
-test('simulation is its own section, with the order simulation in it', async ({ page }) => {
+test('the menu goes from running the floor to the system, and simulation opens the order simulation', async ({ page }) => {
   await page.goto('/fleet');
   const desktopNav = page.locator('[data-nav="desktop"]');
-  await expect(desktopNav.getByText(ko.nav.section.simulation, { exact: true })).toBeVisible();
+  await expect(desktopNav.getByText(ko.nav.section.operations, { exact: true })).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/menu-admin.png` });
 
-  // Section order = operations / solutions / simulation / master data. The order follows
-  // the IA rule of descending use frequency, so a swap means the rule broke.
+  // The order follows the IA rule of descending use, so a swap means the rule broke.
   const labels = await desktopNav
     .locator('.MuiListSubheader-root')
     .allInnerTexts();
   expect(labels).toEqual([
     ko.nav.section.operations,
-    ko.nav.section.solutions,
-    ko.nav.section.simulation,
-    ko.nav.section.master,
-    // System (settings): the home of the Solution server's global values, at the bottom.
+    ko.nav.section.design,
+    ko.nav.section.assets,
+    ko.nav.section.work,
     ko.nav.section.system,
   ]);
 
-  const simulationList = desktopNav.locator('[data-nav-section="simulation"]');
-  await simulationList.getByRole('link', { name: ko.nav.orderSim, exact: true }).click();
+  await desktopNav.getByRole('link', { name: ko.nav.orderSim, exact: true }).click();
   await page.waitForURL('**/simulation/orders');
-  await expect(page.getByLabel(ko.nav.breadcrumb)).toContainText(ko.nav.section.simulation);
+  await expect(page.getByLabel(ko.nav.breadcrumb)).toContainText(ko.nav.section.design);
+  await expect(page.getByLabel(ko.nav.breadcrumb)).toContainText(ko.nav.page.orderSim);
+  await expect(page.getByRole('heading', { name: ko.nav.page.orderSim, exact: true })).toBeVisible();
 });
 
 test('back and forward are disabled with nowhere to go', async ({ page }) => {

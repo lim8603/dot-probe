@@ -178,7 +178,7 @@
     "add": "Add",
     "nameTaken": "A reservation of this name exists: the log could not tell the two apart"
   },
-  "title": "Virtual orders",
+  "title": "Order simulation",
   "settings": {
     "title": "Settings of all reservations",
     "cancelRate": "Cancel share",

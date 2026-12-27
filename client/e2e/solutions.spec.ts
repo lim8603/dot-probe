@@ -107,7 +107,7 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
   await standInFleetInstall(request, auth, 'e2e-stand-in-solutions');
 
   await page.goto('/solutions');
-  await expect(page.getByRole('heading', { name: '솔루션 관리', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '솔루션', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
 
   // ── Create: pick a background -> its version is filled in ──────────────
@@ -155,7 +155,7 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
   await page.getByRole('gridcell', { name: solName, exact: true }).click();
   const detail = page.getByTestId('solution-detail');
   await expect(detail.getByRole('heading', { name: solName })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '솔루션 관리', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '솔루션', exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/solutions\/[0-9a-f-]{36}$/);
   await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('시뮬레이션');
   // The background pin is a single slot in the first row of the compose tab.
@@ -289,7 +289,7 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
   await expect(removal).toBeHidden();
   await expect(detail.getByTestId('detail-editing')).toBeVisible();
   await detail.getByTestId('edit-toggle-save').click();
-  await removal.getByRole('checkbox', { name: '위 로봇을 현장에서 치웠습니다' }).check();
+  await removal.getByRole('checkbox', { name: '위 로봇을 주행 구역에서 치웠습니다' }).check();
   await removal.getByRole('button', { name: '빼고 저장' }).click();
   await expect(removal).toBeHidden();
   await expect(detail.getByText('배정된 로봇이 없습니다')).toBeVisible();

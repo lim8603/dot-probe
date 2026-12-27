@@ -9,7 +9,7 @@ The four seats are sibling checkouts of one parent folder, told apart by folder 
   python .cowork/tools/seat.py list
   python .cowork/tools/seat.py who <seat>
   python .cowork/tools/seat.py send <seat> --subject S --body-file F [--type T] [--name N]
-  python .cowork/tools/seat.py wake <seat> --subject S --body-file F [--type T] [--name N] [--agent A] [--model M]
+  python .cowork/tools/seat.py wake <seat> --subject S --body-file F [--type T] [--name N] [--agent A] [--model M] [--effort E]
   python .cowork/tools/seat.py name <seat|self> N [--session ID]
   python .cowork/tools/seat.py hosts
 
@@ -26,7 +26,9 @@ newest open session and launches a new one only when every session of the seat i
 `send` wakes the receiving session: Orca starts a new turn in a chat that had finished.
 `wake` sends when the seat has a session and otherwise launches one with the body as its
 prompt. The sage seat launches Codex by default: the reviewer must come from another vendor
-than the seats it reviews. `--agent` overrides the default.
+than the seats it reviews. `--agent` overrides the default. A launched session thinks at
+high effort unless `--effort` says otherwise: left out, Orca starts it at the agent's own
+default, which is lower.
 
 Seats always live on this machine. The other PCs are paired Orca servers that a seat borrows
 for its own work, so seat lookup never looks at them; `hosts` shows what each server is
@@ -299,6 +301,17 @@ def cmd_send(args):
     send(args.seat, row, args)
 
 
+def thinking(agent, model, effort):
+    """The model and effort a session is launched with. Orca takes an effort only beside a
+    model, so one not named is the agent's default, asked for as it changes with each release."""
+    if not model:
+        known = [m for a in orca("agent", "models") if a["agent"] == agent for m in a["models"]]
+        model = next((m["id"] for m in known if m.get("isDefault")), None)
+        if not model:
+            sys.exit(f"seat: Orca names no default model for {agent}; pass --model")
+    return ["--model", model, "--effort", effort]
+
+
 def cmd_wake(args):
     refuse_foreign_name(args)
     row = pick(args.seat)
@@ -310,8 +323,7 @@ def cmd_wake(args):
         sys.exit(f"seat: {args.seat} has no session and no default agent; pass --agent")
     prompt = f"[{args.subject}]\n\n{body_with_develop(args.body_file)}"
     launch = ["agent", "launch", "--agent", agent, "--worktree", f"path:{seat_root(args.seat)}", "--prompt", prompt]
-    if args.model:
-        launch += ["--model", args.model]
+    launch += thinking(agent, args.model, args.effort)
     result = orca(*launch)
     info = result.get("launch") or result
     outcome = info.get("outcome") or {}
@@ -377,6 +389,7 @@ def main():
         if name == "wake":
             s.add_argument("--agent")
             s.add_argument("--model")
+            s.add_argument("--effort", default="high")
         s.set_defaults(fn=fn)
     args = p.parse_args()
     args.fn(args)

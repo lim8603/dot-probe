@@ -45,7 +45,7 @@ test('protocol master-detail - read-only standard templates, create from templat
   const dialog = page.getByRole('dialog');
 
   await page.goto('/master/protocols');
-  await expect(page.getByRole('heading', { name: '규약', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '설비 규약', exact: true })).toBeVisible();
 
   // ── Standard templates: seeded, read-only ──────────────────────────────
   // A standard template keeps an English name and shows translated; the search finds it by either.

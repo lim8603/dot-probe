@@ -47,6 +47,13 @@ const NAMESPACES: Array<[string, Json, Json, Json]> = [
   ['simulation', koSimulation, enSimulation, zhSimulation],
 ];
 
+describe('the words of the Korean screens', () => {
+  // People who work where the product runs take the first word badly; the second names no page or group.
+  it.each(['현장', '기준정보'])('do not say %s', (word) => {
+    for (const [ns, ko] of NAMESPACES) expect(JSON.stringify(ko).includes(word), ns).toBe(false);
+  });
+});
+
 describe('locale key parity', () => {
   it.each(NAMESPACES)('%s: ko/en/zh have the same keys', (_ns, ko, en, zh) => {
     const koKeys = keyPaths(ko).sort();

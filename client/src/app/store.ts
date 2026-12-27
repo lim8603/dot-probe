@@ -9,8 +9,7 @@ import uiReducer, {
   bellWarningsToggled,
   THEME_MODE_STORAGE_KEY,
   navCollapseToggled,
-  navSectionOpened,
-  navSectionToggled,
+  navSectionsClosedSet,
   opsPanelCollapseToggled,
   themeModeSet,
   themeModeToggled,
@@ -96,7 +95,7 @@ listenerMiddleware.startListening({
 
 // Persist which SideNav sections are folded.
 listenerMiddleware.startListening({
-  matcher: isAnyOf(navSectionToggled, navSectionOpened),
+  actionCreator: navSectionsClosedSet,
   effect: (_action, api) => {
     const { navSectionsClosed } = (api.getState() as RootState).ui;
     if (typeof localStorage !== 'undefined') {

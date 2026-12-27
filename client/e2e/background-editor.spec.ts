@@ -147,7 +147,7 @@ test('background editor - three calibrations + undo + close confirmation + save 
 
   // ── Origin = picked on the map: the picked spot becomes (0, 0) ─────────────
   await editor.getByTestId('calibrate-pick-origin').click();
-  await expect(editor.getByTestId('background-editor-hint')).toHaveText('현장 원점(0, 0)이 될 자리를 클릭하세요');
+  await expect(editor.getByTestId('background-editor-hint')).toHaveText('좌표 원점(0, 0)이 될 자리를 클릭하세요');
   // Use the hall's opposite corner as origin; the first point (0, 0) stayed put when the scale changed.
   const corner = siteOf({ ...rotated, unit: 0.002 }, 10000, 6000);
   await clickSite(page, corner);

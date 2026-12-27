@@ -22,16 +22,17 @@ import {
 } from '../icons';
 import type { SvgIconProps } from '@mui/material';
 import type { ComponentType } from 'react';
-import type { Permission } from '../../features/auth/rbac';
+import type { Role } from '../../features/auth/authTypes';
+import { hasPermission, type Permission } from '../../features/auth/rbac';
 
 /**
- * SideNav section tree: operations, solutions, simulation, master data and system. Section
- * headers are non-clickable labels; every item sits at the same depth. Master data routes live
- * under `/master/*`.
+ * SideNav section tree, by what a person looks for: running the floor, building a line, its assets, the
+ * work, and the system. Every item sits at the same depth, and its name says what it is without the
+ * header, as the collapsed menu shows none. No section holds one item alone. Addresses do not follow
+ * the sections. See `ia_map.md`.
  *
- * Simulation is its own **access mode**: it feeds fake input into the world. Operations deal with
- * what happens; simulation makes things happen. The split is a safety boundary: fault injection on
- * an operations screen would get clicked on a real site.
+ * Simulation feeds made-up orders into the world, so it stands with building a line and not with
+ * running one; the server refuses it for a solution that is not a draft.
  */
 
 /** SideNav item key, 1:1 with the `common:nav.<key>` label (a literal union for type-safe `t()`). */
@@ -74,7 +75,7 @@ export interface NavItem {
 
 export interface NavSection {
   /** `common:nav.section.<key>` label key. */
-  key: 'operations' | 'solutions' | 'simulation' | 'master' | 'system';
+  key: 'operations' | 'design' | 'assets' | 'work' | 'system';
   items: NavItem[];
 }
 
@@ -88,67 +89,24 @@ export const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    key: 'solutions',
+    key: 'design',
     items: [
-      {
-        key: 'solutions',
-        path: '/solutions',
-        permission: 'solution:read',
-        Icon: FormatListBulleted,
-      },
-      {
-        key: 'compare',
-        path: '/solutions/compare',
-        permission: 'solution:read',
-        Icon: Compare,
-        unreleased: true,
-      },
       // No promote entry: promotion happens at the gate in solution detail, and a promotion request
       // queue has nothing to hold without an approval workflow. See ADR-065. No deploy entry either:
       // the software screen, the order dialog's update tab and solution detail already deploy.
-    ],
-  },
-  {
-    // A role without permission has every item filtered out and the section disappears; this shell
-    // leaves no disabled placeholders.
-    key: 'simulation',
-    items: [
-      {
-        key: 'orderSim',
-        path: '/simulation/orders',
-        permission: 'simulation:read',
-        Icon: Bolt,
-      },
-      {
-        // The map draws a robot as a filled arrowhead, so the menu uses the same shape. It differs from
-        // the master data `robots` (`SmartToy`) silhouette on purpose: a collapsed nav hides the section
-        // headers and leaves only tooltips, so identical glyphs could not be told apart.
-        key: 'robotSim',
-        path: '/simulation/robots',
-        permission: 'simulation:read',
-        Icon: Navigation,
-        unreleased: true,
-      },
-      {
-        key: 'environment',
-        path: '/simulation/environment',
-        permission: 'simulation:read',
-        Icon: Public,
-        unreleased: true,
-      },
-    ],
-  },
-  {
-    key: 'master',
-    items: [
-      {
-        key: 'organizations',
-        path: '/master/organizations',
-        permission: 'solution:read',
-        Icon: Apartment,
-      },
-      { key: 'users', path: '/master/users', permission: 'solution:read', Icon: Group },
+      { key: 'solutions', path: '/solutions', permission: 'solution:read', Icon: FormatListBulleted },
+      { key: 'compare', path: '/solutions/compare', permission: 'solution:read', Icon: Compare, unreleased: true },
       { key: 'backgrounds', path: '/master/backgrounds', permission: 'solution:read', Icon: MapIcon },
+      // Named after simulation as a whole, though it holds orders alone so far: robots and the
+      // environment are to join it as tabs, and the name is not to change then.
+      { key: 'orderSim', path: '/simulation/orders', permission: 'simulation:read', Icon: Bolt },
+      { key: 'robotSim', path: '/simulation/robots', permission: 'simulation:read', Icon: Navigation, unreleased: true },
+      { key: 'environment', path: '/simulation/environment', permission: 'simulation:read', Icon: Public, unreleased: true },
+    ],
+  },
+  {
+    key: 'assets',
+    items: [
       { key: 'robots', path: '/master/robots', permission: 'solution:read', Icon: SmartToy },
       // The editor's equipment placement tool uses `Memory`: the same word, but this is the **register**
       // (what was registered) and that is **one action placing it on the map**. The design split them on
@@ -156,35 +114,46 @@ export const NAV_SECTIONS: NavSection[] = [
       { key: 'equipments', path: '/master/equipments', permission: 'solution:read', Icon: Build },
       // Protocols follow equipment. See ADR-063.
       { key: 'protocols', path: '/master/protocols', permission: 'solution:read', Icon: Protocol },
-      { key: 'payloads', path: '/master/payloads', permission: 'solution:read', Icon: Inventory2 },
-      { key: 'payloadTags', path: '/master/payload-tags', permission: 'solution:read', Icon: Label },
-      {
-        key: 'workInstructions',
-        path: '/master/work-instructions',
-        permission: 'solution:read',
-        Icon: Assignment,
-      },
-      {
-        key: 'jobTemplates',
-        path: '/master/job-templates',
-        permission: 'solution:read',
-        Icon: Bookmarks,
-      },
-      { key: 'swPackages', path: '/master/sw-packages', permission: 'solution:read', Icon: Layers },
     ],
   },
   {
-    // System: Solution server global settings. Anyone may open it; the page gates changes with
-    // `settings:write` (read-only below administrator).
+    key: 'work',
+    items: [
+      // A template may name work instructions, yet one of fixed actions needs none, so it comes first.
+      { key: 'jobTemplates', path: '/master/job-templates', permission: 'solution:read', Icon: Bookmarks },
+      { key: 'workInstructions', path: '/master/work-instructions', permission: 'solution:read', Icon: Assignment },
+      { key: 'payloads', path: '/master/payloads', permission: 'solution:read', Icon: Inventory2 },
+      { key: 'payloadTags', path: '/master/payload-tags', permission: 'solution:read', Icon: Label },
+    ],
+  },
+  {
     key: 'system',
     items: [
-      { key: 'settings', path: '/settings', Icon: Settings },
+      { key: 'swPackages', path: '/master/sw-packages', permission: 'solution:read', Icon: Layers },
       // A pair is chosen by several solutions, not owned by one, so it is not reached from a
       // solution's detail. See ADR-082.
       { key: 'fleetPairs', path: '/fleet-pairs', permission: 'solution:read', Icon: Dns },
+      { key: 'users', path: '/master/users', permission: 'solution:read', Icon: Group },
+      { key: 'organizations', path: '/master/organizations', permission: 'solution:read', Icon: Apartment },
+      // Solution server global settings. Anyone may open it; the page gates changes with
+      // `settings:write` (read-only below administrator).
+      { key: 'settings', path: '/settings', Icon: Settings },
     ],
   },
 ];
+
+/** The entries of `section` that `role` sees in this release. */
+export function navItemsFor(section: NavSection, role: Role | undefined): NavItem[] {
+  return section.items.filter((item) => !item.unreleased && (!item.permission || hasPermission(role, item.permission)));
+}
+
+/**
+ * Sections that start folded for `role` until it folds or unfolds one itself: what a role that changes
+ * no definitions seldom opens. They are folded and not left out, as every role may read them.
+ */
+export function navSectionsFoldedFor(role: Role | undefined): NavSection['key'][] {
+  return hasPermission(role, 'solution:write') ? [] : ['assets', 'work', 'system'];
+}
 
 /** Whether `pathname` is an entry kept out of this release, or a page under one. */
 export function isUnreleasedPath(pathname: string): boolean {
