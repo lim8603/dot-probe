@@ -571,6 +571,8 @@ struct RobotActor {
     command_rx: mpsc::Receiver<Command>,
     /// The way the robot is let drive.
     way_rx: watch::Receiver<Vec<Stretch>>,
+    /// The map the fleet runs on.
+    map_rx: watch::Receiver<Option<String>>,
     /// The place to send the robot.
     pose_rx: watch::Receiver<Option<PoseOrder>>,
     /// The request the robot was sent last and what it says to it.
@@ -825,6 +827,10 @@ impl RobotActor {
             let way = self.way_rx.borrow_and_update().clone();
             self.session.is_let_drive(way);
         }
+        if self.map_rx.has_changed().unwrap_or(false) {
+            let map = self.map_rx.borrow_and_update().clone();
+            self.session.set_map(map);
+        }
         self.tend_pose();
         self.session
             .set_new_place_after(self.comms.new_place_wait());
@@ -1024,6 +1030,8 @@ pub struct FleetRuntime {
     /// Written by whoever keeps the counters, read by the tick for the alarm.
     counters_backlog_tx: Option<watch::Sender<crate::fleet_core::CountersBacklog>>,
     counters_backlog_rx: watch::Receiver<crate::fleet_core::CountersBacklog>,
+    /// The map the fleet runs on, for the robots' Actors.
+    map_tx: watch::Sender<Option<String>>,
     link_drops_tx: mpsc::Sender<crate::link_drops::LinkDrop>,
     /// Taken once by whoever keeps the link drops for the dead-spot map.
     link_drops_rx: Option<mpsc::Receiver<crate::link_drops::LinkDrop>>,
@@ -1642,6 +1650,7 @@ impl FleetRuntime {
             counters_rx: Some(counters_rx),
             counters_backlog_tx: Some(counters_backlog_tx),
             counters_backlog_rx,
+            map_tx: watch::channel(None).0,
             link_drops_tx,
             link_drops_rx: Some(link_drops_rx),
             estop_tx,
@@ -1757,6 +1766,16 @@ impl FleetRuntime {
             missions: blockers.missions.len(),
             charging: blockers.charging.len(),
         }
+    }
+
+    /// Tells each robot's Actor the map the fleet runs on, where that changed.
+    fn tell_map(&self) {
+        let map = self.core.layout().map(|layout| layout.map.clone());
+        self.map_tx.send_if_modified(|told| {
+            let changed = *told != map;
+            *told = map;
+            changed
+        });
     }
 
     /// Drop a reserved swap and keep the current world. Returns the hash that was
@@ -2368,8 +2387,10 @@ impl FleetRuntime {
 
     /// Tells the actor of each robot whose place is not believed yet where the fleet knows
     /// the robot to have been. A robot may be on the broker before the ledger is read back,
-    /// and before the world its way lies on is in.
+    /// and before the world its way lies on is in. Each hears of the map of that world first,
+    /// which a place has to be on.
     fn tell_where_known(&mut self) {
+        self.tell_map();
         self.known_untold = self.handles.iter().map(|handle| handle.robot_id).collect();
         self.tell_where_untold();
     }
@@ -3745,6 +3766,9 @@ impl FleetRuntime {
     pub fn register_robot(&mut self, mut session: RobotSession) -> Uuid {
         let robot_id = session.robot_id();
         session.was_on(self.core.known_of(robot_id), self.core.new_place_after());
+        self.tell_map();
+        let map_rx = self.map_tx.subscribe();
+        session.set_map(map_rx.borrow().clone());
         if self.handles.iter().any(|h| h.robot_id == robot_id) {
             tracing::warn!(%robot_id, "robot is already registered — the second session is dropped");
             return robot_id;
@@ -3788,6 +3812,7 @@ impl FleetRuntime {
             link_drops_tx: self.link_drops_tx.clone(),
             command_rx,
             way_rx,
+            map_rx,
             pose_rx,
             pose: None,
             pose_answers_tx: self.pose_answers_tx.clone(),

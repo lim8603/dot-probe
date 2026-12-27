@@ -4495,6 +4495,40 @@ fn an_order_that_has_not_gone_out_is_taken_back_and_not_called_off_at_the_robot(
     }
 }
 
+/// A robot may have several maps switched on. It is given work only on the one it stands on,
+/// and its alarm says where it is.
+#[test]
+fn a_robot_on_another_map_is_given_no_work() {
+    let map = |id: &str| json!({"mapId": id, "mapVersion": "1", "mapStatus": "ENABLED"});
+    let mut bench = Bench::new();
+    bench.state["maps"] = json!([map("floor-1"), map("floor-2")]);
+    bench.state["mobileRobotPosition"]["mapId"] = json!("floor-2");
+    bench.connect();
+    bench.factsheet(&["order.edges.trajectory"]);
+    bench.say();
+    bench.init(|_| {});
+    bench.say();
+    let robot = bench.report();
+    assert_eq!(robot.map_id.as_deref(), Some("floor-2"));
+    assert_eq!(robot.handover.layout_active.unwrap().layout, None);
+    let alarm = robot.alarms.iter().find(|a| a.code == MAP_NOT_ENABLED);
+    let params = &alarm.expect("it says why").params;
+    assert_eq!(params["variant"], "elsewhere");
+    assert_eq!(
+        (&*params["map"], &*params["stands_on"]),
+        ("floor-1", "floor-2")
+    );
+    let receipt = bench.dispatch(&task(&["A", "B"], 1));
+    assert_eq!(reason(receipt), MAP_NOT_ENABLED);
+
+    bench.state["mobileRobotPosition"]["mapId"] = json!("floor-1");
+    bench.say();
+    let robot = bench.report();
+    assert!(codes(&robot).is_empty());
+    let _ = bench.dispatch(&task(&["A", "B"], 1));
+    assert_eq!(bench.orders().len(), 1);
+}
+
 /// A robot is asked for its state no sooner than its least interval, and its report is a
 /// moment on its way. One back only as the fleet takes it for lost is lost again and again.
 #[test]

@@ -80,6 +80,41 @@ async fn a_robot_that_reports_seldom_goes_on_after_a_lost_report() {
     }
 }
 
+/// A robot with two maps switched on stands on the one that is not the fleet's: it is given
+/// no work, the fleet says why, and its place there holds nothing here.
+#[tokio::test(start_paused = true)]
+async fn a_robot_on_another_map_gets_no_work_and_holds_no_place() {
+    let log = Log::new();
+    // Above the way of the other, and beside it on the floor there.
+    let away = VdaRobot::new(&VdaSpec::new("VDA-01", (20.0, -10.0)), &log);
+    away.says_it_is_on(Some("upper"));
+    away.says_it_is_at(Some((10.0, 0.0)));
+    let here = VdaRobot::new(&VdaSpec::new("VDA-02", (-20.0, 0.0)), &log);
+    let robots = vec![
+        Arc::new(away.clone()) as Arc<dyn BenchRobot>,
+        Arc::new(here.clone()),
+    ];
+    let mut bench = Bench::new(crossing(), robots, log);
+    bench.start_fleet().await;
+    let pinned = |order: &str, to: &str, serial: &str| {
+        HostOrder::moving(order, to).pinned_to(Some(serial.to_owned()))
+    };
+    bench.submit(pinned("T-1", "K", "VDA-01"));
+    // Its way leads over where the first would stand, were it on this map.
+    bench.submit(pinned("T-2", "K", "VDA-02"));
+    bench
+        .until(PATIENCE, "the other goes through", |b| {
+            b.is_completed("T-2")
+        })
+        .await;
+    assert!(away.orders_got().is_empty(), "sent work on another map");
+    let told = alarms(&bench);
+    assert!(
+        told.iter().any(|code| code == "VDA5050_MAP_NOT_ENABLED"),
+        "{told:?}"
+    );
+}
+
 /// A person has a robot that says little by itself. The fleet asks nothing of it, as the
 /// standard has it, and does not take it for lost.
 #[tokio::test(start_paused = true)]

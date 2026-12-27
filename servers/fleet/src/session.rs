@@ -98,6 +98,8 @@ pub struct RobotSession {
     /// Gaps in the reports since the last [`Self::take_link_drops`].
     link_drops: Vec<LinkDrop>,
     place_check: PlaceCheck,
+    /// The map the fleet runs on; `None` with no world yet.
+    map: Option<String>,
 }
 
 /// Counts that tell whether a robot has been heard steadily since a given doubt
@@ -164,7 +166,14 @@ impl RobotSession {
             link_drop_gap: Duration::from_secs(LinkNotes::default().link_drop_gap_secs),
             link_drops: Vec::new(),
             place_check: PlaceCheck::default(),
+            map: None,
         }
+    }
+
+    /// The fleet runs on `map` from now on. A robot that says it stands on another gives no
+    /// place on this one: read as one, it would be kept from the others where nobody stands.
+    pub fn set_map(&mut self, map: Option<String>) {
+        self.map = map;
     }
 
     /// See [`LinkMarks`].
@@ -327,6 +336,45 @@ impl RobotSession {
         self.snapshot.settling = self.unsteady && !self.snapshot.silent;
     }
 
+    /// Folds one report into the snapshot. `answer_was_last` says that it came after the
+    /// answer to a dispatch, and so speaks for the robot in its place.
+    fn take_state(&mut self, mut state: RobotStateUpdated, answer_was_last: bool) {
+        let elsewhere = |(on, map)| on != map;
+        if state
+            .map_id
+            .as_ref()
+            .zip(self.map.as_ref())
+            .is_some_and(elsewhere)
+        {
+            state.localized = false;
+        }
+        if answer_was_last {
+            self.snapshot.answered = None;
+        }
+        self.note_link_drop(&state);
+        let said = Said::of(&state, self.snapshot.announced_top_mps());
+        let placing = self.place_check.take(&said, clock::now());
+        self.snapshot.apply_checked(&state, placing);
+        self.take_completions(&state.completed_tasks);
+        self.snapshot.handover.heard_wall_ms = Some(clock::wall_ms());
+        self.snapshot.handover.heard_utc_offset_s = Some(local_utc_offset_s());
+        self.snapshot.handover.heard_count += 1;
+        if state.battery.is_some() {
+            self.snapshot.handover.charge_said_count += 1;
+        }
+        self.snapshot.handover.heard_mono_ms = Some(monotonic_ms());
+        if let Some(task) = self.snapshot.current_task
+            && self.ended.contains(&task)
+        {
+            self.snapshot.current_task = None;
+        }
+        let now = clock::now();
+        self.last_heard = Some(now);
+        if self.unsteady && self.steady_from.is_none() {
+            self.steady_from = Some(now);
+        }
+    }
+
     /// Reconcile stage: drain all pending state updates and task events, folding
     /// the state into the snapshot and returning the task events for the core to
     /// apply to its missions.
@@ -345,33 +393,7 @@ impl RobotSession {
         let answer_was_last = std::mem::replace(&mut self.answer_is_last, true);
         loop {
             match self.state_rx.try_recv() {
-                Ok(state) => {
-                    if answer_was_last {
-                        self.snapshot.answered = None;
-                    }
-                    self.note_link_drop(&state);
-                    let said = Said::of(&state, self.snapshot.announced_top_mps());
-                    let placing = self.place_check.take(&said, clock::now());
-                    self.snapshot.apply_checked(&state, placing);
-                    self.take_completions(&state.completed_tasks);
-                    self.snapshot.handover.heard_wall_ms = Some(clock::wall_ms());
-                    self.snapshot.handover.heard_utc_offset_s = Some(local_utc_offset_s());
-                    self.snapshot.handover.heard_count += 1;
-                    if state.battery.is_some() {
-                        self.snapshot.handover.charge_said_count += 1;
-                    }
-                    self.snapshot.handover.heard_mono_ms = Some(monotonic_ms());
-                    if let Some(task) = self.snapshot.current_task
-                        && self.ended.contains(&task)
-                    {
-                        self.snapshot.current_task = None;
-                    }
-                    let now = clock::now();
-                    self.last_heard = Some(now);
-                    if self.unsteady && self.steady_from.is_none() {
-                        self.steady_from = Some(now);
-                    }
-                }
+                Ok(state) => self.take_state(state, answer_was_last),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.link_closed = true;
@@ -854,6 +876,32 @@ mod tests {
                 assert_eq!(!session.snapshot().settling, steady, "{case}");
             }
             assert_eq!(session.take_link_drops().len(), dropped, "{case}");
+        }
+    }
+
+    /// A place on another map is none on the fleet's, from the first report on: neither where
+    /// the robot is nor one still to be checked. What it says of its place on a map the fleet
+    /// has not named, or without naming one, is taken.
+    #[test]
+    fn a_place_on_another_map_is_no_place() {
+        for (map, on, placed) in [
+            (Some("floor"), Some("floor"), true),
+            (Some("floor"), Some("upper"), false),
+            (Some("floor"), None, true),
+            (None, Some("upper"), true),
+        ] {
+            let (session, _events, states) = session();
+            let mut session = session.with_first_place_checked();
+            session.set_map(map.map(str::to_owned));
+            let run_state = probe_fleet_interface::RobotRunState::Idle;
+            let mut state = RobotStateUpdated::new(session.robot_id(), 5.0, 0.0, 0.0, run_state);
+            state.map_id = on.map(str::to_owned);
+            states.send(state).unwrap();
+            session.reconcile();
+            let robot = session.snapshot();
+            let known = robot.localized || robot.placing.unsure.is_some();
+            assert_eq!(known, placed, "{on:?} on {map:?}");
+            assert_eq!(robot.last_place.is_some(), placed, "{on:?} on {map:?}");
         }
     }
 

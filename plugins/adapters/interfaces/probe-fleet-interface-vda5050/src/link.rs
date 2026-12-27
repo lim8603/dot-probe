@@ -40,7 +40,7 @@ use crate::order::{
     charges_for_order, cut_short_in, cut_short_once_still, finished_in, gives_up_in,
 };
 use crate::pose::{Given, INITIALIZE_POSITION, initialize_position};
-use crate::report::{Progress, has_map, robot_state};
+use crate::report::{Progress, has_map, robot_state, stands_on};
 use crate::work::{CHARGE, PICK, instant, task_actions};
 
 /// How long a dispatch waits for the robot to say it holds the order.
@@ -2095,14 +2095,23 @@ impl RobotLink {
                 &[("says", says), ("entered", &self.serial)],
             );
         }
-        if let Some(layout) = &self.active
-            && has_map(state, &layout.reference().map) != Some(true)
+        let map = self.active.as_ref().map(|layout| &layout.reference().map);
+        let map = map.filter(|map| has_map(state, map) != Some(true));
+        if let Some(map) = map
+            && let Some(on) = stands_on(state).filter(|on| on != map)
         {
             raise(
                 MAP_NOT_ENABLED,
                 false,
+                "the robot stands on another map than the fleet's current one, so it is given no work and its place is not known here - bring it back to that map, or switch it over on the robot",
+                &[("variant", "elsewhere"), ("map", map), ("stands_on", on)],
+            );
+        } else if let Some(map) = map {
+            raise(
+                MAP_NOT_ENABLED,
+                false,
                 "the robot does not have the fleet's current map switched on, so it is given no work - load the map on the robot or switch it on",
-                &[("map", &layout.reference().map)],
+                &[("map", map)],
             );
         }
         if let Some(facts) = self.facts.as_ref().filter(|_| self.reports_rarely()) {
