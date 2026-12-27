@@ -417,6 +417,26 @@ pub fn spawn_protection_alarms(
 /// standby, or a database state a person must settle.
 pub const DB_REJOINED_CODE: &str = "fleet_db_rejoined";
 
+/// Alarm code of a fleet that drives beside this one without waiting for the lease this one
+/// holds. It stands until the witness says that it is over; a run that loses the lease ends, and
+/// its alarms with it.
+pub const BOTH_DRIVE_CODE: &str = "fleet_pair_both_drive";
+
+/// What the witness says of the pair's other fleet: the text of [`BOTH_DRIVE_CODE`], or `None`
+/// once that one does not drive any more. The outer `None` = the notice is of something else.
+#[must_use]
+#[allow(clippy::option_option, reason = "of something else, over, or standing")]
+pub fn both_drive(
+    notice: &pb::PairNotice,
+) -> Option<Option<(String, std::collections::BTreeMap<String, String>)>> {
+    (notice.code == BOTH_DRIVE_CODE).then(|| {
+        let mut params: std::collections::BTreeMap<String, String> =
+            notice.params.clone().into_iter().collect();
+        let state = params.remove("state");
+        (state.as_deref() != Some("over")).then(|| (notice.message.clone(), params))
+    })
+}
+
 /// The alarm a witness notice raises, or `None` for a code this build does not know.
 #[must_use]
 pub fn notice_alarm(notice: &pb::PairNotice) -> Option<crate::fleet_core::FleetAlarmText> {
@@ -440,6 +460,15 @@ pub fn spawn_notice_alarms(desk: &'static NoticeDesk, commands: mpsc::Sender<Ser
     };
     tokio::spawn(async move {
         while let Some(notice) = notices.recv().await {
+            if let Some(text) = both_drive(&notice) {
+                let code = BOTH_DRIVE_CODE;
+                let sent = commands.send(ServerCommand::FleetDanger { code, text });
+                if sent.await.is_err() {
+                    return;
+                }
+                desk.raised(notice.id);
+                continue;
+            }
             let Some(alarm) = notice_alarm(&notice) else {
                 tracing::warn!(code = %notice.code, "replication: a witness notice of an unknown kind");
                 desk.raised(notice.id);

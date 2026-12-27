@@ -662,6 +662,12 @@ fn a_fleet_condition_stands_and_a_fleet_fact_is_only_noted() {
     assert_eq!(core.active_alarms().count(), 0);
     assert!(cleared(&core, "fleet_standby_lost"));
 
+    let text = Some(("m".to_owned(), BTreeMap::new()));
+    core.stand_fleet_alarm_at(AlarmGrade::Danger, "fleet_pair_both_drive", text);
+    let grades: Vec<_> = core.active_alarms().map(|a| a.grade).collect();
+    assert_eq!(grades, [AlarmGrade::Danger]);
+    core.stand_fleet_alarm_at(AlarmGrade::Danger, "fleet_pair_both_drive", None);
+
     core.note_fleet_event("fleet_unclean_stop", "m".to_owned(), BTreeMap::new());
     assert_eq!(core.active_alarms().count(), 0);
     assert!(core.event_log().events().iter().any(|e| matches!(e,

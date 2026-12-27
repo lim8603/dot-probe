@@ -2370,6 +2370,16 @@ impl FleetRuntime {
         self.core.stand_fleet_alarm(code, text);
     }
 
+    /// Raises a standing fleet alarm of grade `Danger`, or clears it with `None`.
+    pub fn stand_fleet_danger(
+        &mut self,
+        code: &str,
+        text: Option<(String, std::collections::BTreeMap<String, String>)>,
+    ) {
+        self.core
+            .stand_fleet_alarm_at(probe_alarm::AlarmGrade::Danger, code, text);
+    }
+
     /// See [`FleetCore::note_unreadable_orders`](crate::fleet_core::FleetCore::note_unreadable_orders).
     pub fn note_unreadable_orders(&mut self, orders: Vec<uuid::Uuid>) {
         self.core.note_unreadable_orders(orders);

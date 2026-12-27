@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use probe_fleet_server::replication::{self, DB_REJOINED_CODE};
+use probe_fleet_server::replication::{self, BOTH_DRIVE_CODE, DB_REJOINED_CODE};
 use probe_fleet_server::serve::ServerCommand;
 use probe_fleet_server::witness::NoticeDesk;
 use probe_proto::fleetsignal as pb;
@@ -99,6 +99,47 @@ async fn a_notice_the_loop_did_not_raise_is_not_acknowledged() {
         desk.to_acknowledge().is_empty(),
         "left for the witness to send to the next holder"
     );
+}
+
+/// The other fleet drives beside this one: that stands as an alarm of its own until the witness
+/// says that it is over, and each of the two notices is acknowledged.
+#[tokio::test]
+async fn a_fleet_that_drives_beside_this_one_stands_as_an_alarm_until_it_is_over() {
+    let desk: &'static NoticeDesk = Box::leak(Box::default());
+    let (tx, mut rx) = mpsc::channel(8);
+    replication::spawn_notice_alarms(desk, tx);
+    let told = |id, state: &str| pb::PairNotice {
+        id,
+        code: BOTH_DRIVE_CODE.to_owned(),
+        params: [
+            ("host", "host-b"),
+            ("other_host", "host-a"),
+            ("state", state),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect(),
+        message: "both drive".to_owned(),
+    };
+    for (id, state) in [(1, "active"), (2, "over")] {
+        desk.hand_on(vec![told(id, state)]);
+        let command = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await;
+        let Ok(Some(ServerCommand::FleetDanger { code, text })) = command else {
+            panic!("no standing alarm for {state}");
+        };
+        assert_eq!(code, BOTH_DRIVE_CODE);
+        if state == "over" {
+            assert!(text.is_none());
+        } else {
+            let (message, params) = text.expect("raised");
+            assert_eq!(message, "both drive");
+            assert_eq!(params["host"], "host-b");
+            assert_eq!(params["other_host"], "host-a");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(desk.to_acknowledge(), [id]);
+        desk.acknowledged(&[id]);
+    }
 }
 
 #[test]

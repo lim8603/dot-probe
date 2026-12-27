@@ -96,6 +96,12 @@ pub enum ServerCommand {
         /// Message and parameters while the condition lasts.
         text: Option<(String, std::collections::BTreeMap<String, String>)>,
     },
+    /// As [`Self::FleetCondition`], for one a person has to end at once: of grade `Danger`.
+    FleetDanger {
+        code: &'static str,
+        /// Message and parameters while the condition lasts.
+        text: Option<(String, std::collections::BTreeMap<String, String>)>,
+    },
     /// The unfinished orders a restore could not read.
     UnreadableOrders(Vec<Uuid>),
     /// Submit a mission; replies the new mission id or an error string.
@@ -1782,6 +1788,7 @@ async fn apply_command(
         }
         ServerCommand::FleetEvent { event, noted } => note_fleet_event(runtime, event, noted),
         ServerCommand::FleetCondition { code, text } => runtime.stand_fleet_alarm(code, text),
+        ServerCommand::FleetDanger { code, text } => runtime.stand_fleet_danger(code, text),
         ServerCommand::UnreadableOrders(orders) => runtime.note_unreadable_orders(orders),
         ServerCommand::BootQuarantine(decision) => runtime.note_boot_quarantine(decision),
         ServerCommand::Quarantine { orders, reply } => {
