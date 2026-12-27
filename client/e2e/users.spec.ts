@@ -1,5 +1,5 @@
 import { type Page } from '@playwright/test';
-import { ADMIN_USER, apiToken, loginAs, rowByName } from './helpers';
+import { ADMIN_USER, apiToken, firstActiveOrganizationName, loginAs, rowByName } from './helpers';
 import { expect, test } from './fixtures';
 
 /**
@@ -17,22 +17,6 @@ import { expect, test } from './fixtures';
 async function searchUsername(page: Page, username: string) {
   const search = page.getByPlaceholder('이름으로 검색…');
   await search.fill(username);
-}
-
-/**
- * The user form requires an organization (ADR-030). Pick an active one by name up front:
- * picking by position (nth) would quietly choose "unassigned" as soon as the option order
- * changes, and saving would be blocked.
- */
-async function firstActiveOrganizationName(request: Parameters<typeof apiToken>[0]) {
-  const token = await apiToken(request);
-  const res = await request.get('/api/v1/organizations?page=0&page_size=50&sort=name:asc', {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const body = (await res.json()) as { items: Array<{ name: string; state: string }> };
-  const active = body.items.find((o) => o.state === 'Active');
-  expect(active, 'the user form needs at least one active organization').toBeTruthy();
-  return active!.name;
 }
 
 test('user CRUD, 412 conflict and soft delete', async ({ page, request, cleanup }) => {

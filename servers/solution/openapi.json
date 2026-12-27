@@ -12,6 +12,26 @@
   "paths": {},
   "components": {
     "schemas": {
+      "Activate": {
+        "type": "object",
+        "description": "Body of `PUT /users/{id}/activation`: what an account that signed up is given.",
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string",
+            "description": "One the caller can assign."
+          }
+        }
+      },
       "AfterChargeSettings": {
         "type": "object",
         "description": "What a robot checks of itself after a charge.",
@@ -3080,9 +3100,14 @@
           "auth.invalid_credentials",
           "auth.user_gone",
           "auth.account_disabled",
+          "auth.awaiting_activation",
+          "auth.signups_full",
           "account.locked",
           "account.locked_after_failures",
           "user.username_reserved",
+          "user.username_invalid",
+          "user.awaiting_activation",
+          "user.not_awaiting_activation",
           "user.password_too_short",
           "user.password_too_long",
           "user.lock_self",
@@ -6315,6 +6340,29 @@
           }
         }
       },
+      "SignUp": {
+        "type": "object",
+        "description": "Body of `POST /auth/signup`, which needs no token.",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "contact": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Free-text contact (extension, phone, mail), so that an administrator can tell who\nasks; blank = none."
+          },
+          "password": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
       "Signal": {
         "type": "object",
         "description": "One signal line: its bit in the direction's byte and how it behaves.",
@@ -6383,6 +6431,18 @@
           "door_open",
           "door_closed"
         ]
+      },
+      "SignedUp": {
+        "type": "object",
+        "description": "The account that was asked for. It cannot sign in before an administrator activates it.",
+        "required": [
+          "username"
+        ],
+        "properties": {
+          "username": {
+            "type": "string"
+          }
+        }
       },
       "SimulationJob": {
         "type": "object",
@@ -9035,10 +9095,12 @@
             "description": "Organization the account belongs to. Nullable in the database: the console\nrequires it on the user form, but that is an operating policy, not a schema\ninvariant, and a NOT NULL here would force a sentinel organization onto every\nfuture import path."
           },
           "role": {
-            "type": "string"
+            "type": "string",
+            "description": "Of an `Inactive` account the lowest one, which it is not given: its activation names\nthe role."
           },
           "state": {
-            "type": "string"
+            "type": "string",
+            "description": "`Active`; `Inactive` = it signed up and waits for `PUT /users/{id}/activation`; or\n`Deleted`."
           },
           "updated_at": {
             "type": "string",

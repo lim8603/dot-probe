@@ -29,7 +29,7 @@ interface AuthState {
 }
 
 /**
- * Why a login failed.
+ * Why a login failed, or another request made before signing in.
  *
  * - `refused`: the server gave the reason a code (a wrong password, a locked or disabled account),
  *   so `message` is a whole sentence in the console's language.
@@ -38,7 +38,8 @@ interface AuthState {
  */
 export type LoginError = { kind: 'refused' | 'failed'; message: string } | { kind: 'noAnswer' };
 
-function loginErrorOf(error: unknown): LoginError {
+/** Sorts the failure of a request made before signing in. */
+export function loginErrorOf(error: unknown): LoginError {
   if (!(error instanceof ApiError)) return { kind: 'noAnswer' };
   return { kind: error.problem?.reason_code ? 'refused' : 'failed', message: error.message };
 }
@@ -179,6 +180,12 @@ const authSlice = createSlice({
     languageChosen(state, action: PayloadAction<SupportedLanguage>) {
       if (state.user) state.user.language = action.payload;
     },
+    /** The sign-in page is left, and with it why the last sign-in failed. */
+    loginErrorCleared(state) {
+      if (state.status !== 'error') return;
+      state.status = 'anonymous';
+      state.error = null;
+    },
     loggedOut(state) {
       state.token = null;
       state.refreshToken = null;
@@ -218,5 +225,5 @@ const authSlice = createSlice({
   },
 });
 
-export const { languageChosen, loggedOut } = authSlice.actions;
+export const { languageChosen, loggedOut, loginErrorCleared } = authSlice.actions;
 export default authSlice.reducer;

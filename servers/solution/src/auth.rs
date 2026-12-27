@@ -25,6 +25,7 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use probe_auth::TokenVerifier;
 pub use probe_auth::{Claims, TokenType};
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::app::AppState;
@@ -62,6 +63,18 @@ pub(crate) const MIN_MANAGER: &str = "Manager";
 /// development artifact reaching the shelf, which is why the ladder's top rung
 /// owns it.
 pub(crate) const MIN_DEVELOPER: &str = "Developer";
+
+/// The bottom of the ladder, which an account that signed up holds until it is activated.
+pub(crate) const LOWEST_ROLE: &str = "Operator";
+
+/// `users.state` of an account that may sign in.
+pub(crate) const STATE_ACTIVE: &str = "Active";
+
+/// `users.state` of an account that signed up and waits for an administrator to activate it.
+pub(crate) const STATE_INACTIVE: &str = "Inactive";
+
+/// The longest username, in characters: the column's width.
+pub(crate) const MAX_USERNAME_CHARS: usize = 100;
 
 /// Minimum accepted password length.
 pub(crate) const MIN_PASSWORD_LEN: usize = 8;
@@ -126,13 +139,28 @@ pub(crate) fn reserved_username(username: &str) -> bool {
         .any(|reserved| username.eq_ignore_ascii_case(reserved))
 }
 
-/// Reject reserved usernames with a single, shared validation error so the
-/// create and update paths cannot drift.
+/// Reject a username nobody could type at login again, blank, too long, or with spaces around
+/// it or control characters in it, and the reserved ones, with a single, shared validation
+/// error so the paths that take one cannot drift.
 ///
 /// # Errors
 ///
-/// [`ApiError::Validation`] if the username is reserved.
+/// [`ApiError::Validation`] if the username is of no use or reserved.
 pub(crate) fn validate_username(username: &str) -> ApiResult<()> {
+    if username.is_empty()
+        || username.trim() != username
+        || username.chars().any(char::is_control)
+        || username.chars().count() > MAX_USERNAME_CHARS
+    {
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::USER_USERNAME_INVALID,
+            [("max", MAX_USERNAME_CHARS.to_string())],
+            format!(
+                "a username has 1 to {MAX_USERNAME_CHARS} characters, with no space at either end"
+            ),
+        ));
+    }
     if reserved_username(username) {
         return Err(ApiError::coded(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -353,11 +381,13 @@ struct AuthRow {
 }
 
 /// Unauthenticated `/auth/*` routes — the only endpoints reachable without a
-/// token: obtaining one (`login`) and rotating one (`refresh`).
+/// token: obtaining one (`login`), rotating one (`refresh`) and asking for an account
+/// ([`crate::entities::signups`]).
 pub fn public_routes() -> Router<AppState> {
     Router::new()
         .route("/auth/login", post(login))
         .route("/auth/refresh", post(refresh))
+        .route("/auth/signup", post(crate::entities::signups::sign_up))
 }
 
 /// Authenticated `/auth/*` routes — mounted behind [`require_auth`].
@@ -765,6 +795,65 @@ fn issue_tokens(config: &AuthConfig, user_id: Uuid, role: &str) -> ApiResult<Tok
     })
 }
 
+/// Counts a failed login of account `id`, and locks it once there were as many as the policy
+/// allows.
+///
+/// # Errors
+///
+/// 423 when it locks the account; a database error.
+async fn count_failure(pool: &PgPool, auth: &AuthConfig, id: Uuid, ip: &ClientIp) -> ApiResult<()> {
+    // Atomically increment the failure counter (RETURNING the new value) so
+    // concurrent wrong-password attempts cannot race past the threshold via
+    // lost updates.
+    let failures: i32 = sqlx::query_scalar(
+        "UPDATE users SET failed_login_count = failed_login_count + 1, updated_at = now()
+         WHERE id = $1
+         RETURNING failed_login_count",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await?;
+
+    // A failed attempt against a real account is part of that account's
+    // history (the login lane of the user history view). An unknown username has
+    // no account to attribute it to and is not recorded.
+    let policy = auth_in_force(pool, auth).await?;
+    let locked = failures >= policy.max_failed_logins;
+    crate::entities::audit::record(
+        pool,
+        id,
+        "auth.login_failed",
+        "user",
+        id,
+        serde_json::json!({
+            "reason": if locked { "locked" } else { "invalid_password" },
+            "failures": failures,
+        }),
+        ip.0.as_deref(),
+    )
+    .await?;
+
+    if locked {
+        // Threshold reached — lock and reset the counter for the next window.
+        let until = Utc::now() + chrono::Duration::seconds(policy.lock_duration_secs);
+        sqlx::query(
+            "UPDATE users SET failed_login_count = 0, locked_until = $2, updated_at = now()
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(until)
+        .execute(pool)
+        .await?;
+        return Err(ApiError::coded(
+            StatusCode::LOCKED,
+            codes::ACCOUNT_LOCKED_AFTER_FAILURES,
+            [],
+            "too many failed attempts; account locked",
+        ));
+    }
+    Ok(())
+}
+
 /// `POST /api/v1/auth/login` — verify credentials, apply the lock policy, and
 /// issue a token pair.
 async fn login(
@@ -813,56 +902,19 @@ async fn login(
     }
 
     if !verify_password(&body.password, &row.password_hash).await {
-        // Atomically increment the failure counter (RETURNING the new value) so
-        // concurrent wrong-password attempts cannot race past the threshold via
-        // lost updates.
-        let failures: i32 = sqlx::query_scalar(
-            "UPDATE users SET failed_login_count = failed_login_count + 1, updated_at = now()
-             WHERE id = $1
-             RETURNING failed_login_count",
-        )
-        .bind(row.id)
-        .fetch_one(&state.pool)
-        .await?;
-
-        // A failed attempt against a real account is part of that account's
-        // history (the login lane of the user history view). An unknown username has
-        // no account to attribute it to and is not recorded.
-        let policy = auth_in_force(&state.pool, &state.auth).await?;
-        let locked = failures >= policy.max_failed_logins;
-        crate::entities::audit::record(
-            &state.pool,
-            row.id,
-            "auth.login_failed",
-            "user",
-            row.id,
-            serde_json::json!({
-                "reason": if locked { "locked" } else { "invalid_password" },
-                "failures": failures,
-            }),
-            ip.0.as_deref(),
-        )
-        .await?;
-
-        if locked {
-            // Threshold reached — lock and reset the counter for the next window.
-            let until = Utc::now() + chrono::Duration::seconds(policy.lock_duration_secs);
-            sqlx::query(
-                "UPDATE users SET failed_login_count = 0, locked_until = $2, updated_at = now()
-                 WHERE id = $1",
-            )
-            .bind(row.id)
-            .bind(until)
-            .execute(&state.pool)
-            .await?;
-            return Err(ApiError::coded(
-                StatusCode::LOCKED,
-                codes::ACCOUNT_LOCKED_AFTER_FAILURES,
-                [],
-                "too many failed attempts; account locked",
-            ));
-        }
+        count_failure(&state.pool, &state.auth, row.id, &ip).await?;
         return Err(invalid());
+    }
+
+    // Said only to one who knows the password, as whether the account exists is told to no one
+    // else.
+    if row.state != STATE_ACTIVE {
+        return Err(ApiError::coded(
+            StatusCode::FORBIDDEN,
+            codes::AUTH_AWAITING_ACTIVATION,
+            [],
+            "the account waits for an administrator to activate it",
+        ));
     }
 
     // Success — clear any failure state.
@@ -914,7 +966,7 @@ async fn refresh(
                 "user no longer exists",
             )
         })?;
-    if account_state == "Deleted" {
+    if account_state != STATE_ACTIVE {
         return Err(ApiError::coded(
             StatusCode::UNAUTHORIZED,
             codes::AUTH_ACCOUNT_DISABLED,

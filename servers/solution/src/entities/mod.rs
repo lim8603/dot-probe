@@ -35,6 +35,7 @@ pub mod robot_instances;
 pub mod robot_models;
 pub mod robot_settings;
 pub mod settings;
+pub mod signups;
 pub mod simulation_jobs;
 pub mod solution_overrides;
 pub mod solutions;

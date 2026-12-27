@@ -94,6 +94,7 @@ interface OrganizationFilterProps {
   value: string;
   onChange: (value: string) => void;
   label?: string;
+  disabled?: boolean;
 }
 
 /**
@@ -107,6 +108,7 @@ export function OrganizationFilter({
   value,
   onChange,
   label,
+  disabled,
 }: OrganizationFilterProps) {
   const { t } = useTranslation('solution');
   return (
@@ -116,6 +118,7 @@ export function OrganizationFilter({
       options={organizations.map((org) => ({ id: org.id, label: org.name }))}
       name={label ?? t('organizations.field.label')}
       noneLabel={t('organizations.filter.all')}
+      disabled={disabled}
       sx={FILTER_SX}
     />
   );

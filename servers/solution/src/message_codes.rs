@@ -75,9 +75,19 @@ pub const ROBOT_INSTANCE_HAS_INSTALL: &str = "robot_instance.has_install";
 pub const AUTH_INVALID_CREDENTIALS: &str = "auth.invalid_credentials";
 pub const AUTH_USER_GONE: &str = "auth.user_gone";
 pub const AUTH_ACCOUNT_DISABLED: &str = "auth.account_disabled";
+/// The password is right, and an administrator has yet to activate the account.
+pub const AUTH_AWAITING_ACTIVATION: &str = "auth.awaiting_activation";
+/// As many accounts wait for activation as may. Params: `max`.
+pub const AUTH_SIGNUPS_FULL: &str = "auth.signups_full";
 pub const ACCOUNT_LOCKED: &str = "account.locked";
 pub const ACCOUNT_LOCKED_AFTER_FAILURES: &str = "account.locked_after_failures";
 pub const USER_USERNAME_RESERVED: &str = "user.username_reserved";
+/// Blank, longer than `max` characters, or with a space at an end. Params: `max`.
+pub const USER_USERNAME_INVALID: &str = "user.username_invalid";
+/// It signed up and is activated first (`PUT /users/{id}/activation`), then changed.
+pub const USER_AWAITING_ACTIVATION: &str = "user.awaiting_activation";
+/// There is nothing to activate: the account is active.
+pub const USER_NOT_AWAITING_ACTIVATION: &str = "user.not_awaiting_activation";
 pub const USER_PASSWORD_TOO_SHORT: &str = "user.password_too_short";
 pub const USER_PASSWORD_TOO_LONG: &str = "user.password_too_long";
 pub const USER_LOCK_SELF: &str = "user.lock_self";
@@ -389,9 +399,14 @@ pub const ERRORS: &[&str] = &[
     AUTH_INVALID_CREDENTIALS,
     AUTH_USER_GONE,
     AUTH_ACCOUNT_DISABLED,
+    AUTH_AWAITING_ACTIVATION,
+    AUTH_SIGNUPS_FULL,
     ACCOUNT_LOCKED,
     ACCOUNT_LOCKED_AFTER_FAILURES,
     USER_USERNAME_RESERVED,
+    USER_USERNAME_INVALID,
+    USER_AWAITING_ACTIVATION,
+    USER_NOT_AWAITING_ACTIVATION,
     USER_PASSWORD_TOO_SHORT,
     USER_PASSWORD_TOO_LONG,
     USER_LOCK_SELF,

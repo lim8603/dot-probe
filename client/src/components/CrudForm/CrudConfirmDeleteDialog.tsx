@@ -1,4 +1,5 @@
-import ConfirmDeleteDialog from './ConfirmDeleteDialog';
+import { useState } from 'react';
+import ConfirmDeleteDialog, { type ConfirmDeleteDialogProps } from './ConfirmDeleteDialog';
 import type { UseCrudEditDialogResult } from '../../hooks/useCrudEditDialog';
 
 export interface CrudConfirmDeleteDialogProps<
@@ -12,6 +13,8 @@ export interface CrudConfirmDeleteDialogProps<
    * serial number or similar.
    */
   targetName?: (row: T) => string;
+  /** Words of a row whose delete means something else to a person; delete's own by default. */
+  words?: (row: T) => Pick<ConfirmDeleteDialogProps, 'title' | 'message' | 'caption' | 'confirmLabel'> | undefined;
   /** Called when the delete failed, with why; a view that can say what to do about it does so here. */
   onRefused?: (row: T, error: unknown) => void;
 }
@@ -23,10 +26,14 @@ export interface CrudConfirmDeleteDialogProps<
 export default function CrudConfirmDeleteDialog<
   T extends { id: string; updated_at: string },
   TUpsert,
->({ edit, targetName, onRefused }: CrudConfirmDeleteDialogProps<T, TUpsert>) {
+>({ edit, targetName, words, onRefused }: CrudConfirmDeleteDialogProps<T, TUpsert>) {
   const row = edit.deleting?.row;
-  const name = row
-    ? (targetName?.(row) ?? (row as { name?: string }).name ?? '')
+  // The row is let go the moment the dialog closes, while it is still fading out; the last one keeps
+  // the words from changing meanwhile.
+  const [shown, setShown] = useState(row);
+  if (row && row !== shown) setShown(row);
+  const name = shown
+    ? (targetName?.(shown) ?? (shown as { name?: string }).name ?? '')
     : '';
 
   const confirm = async () => {
@@ -41,6 +48,7 @@ export default function CrudConfirmDeleteDialog<
       onConfirm={() => void confirm()}
       onClose={edit.closeDelete}
       deleting={edit.removing}
+      {...(shown && words?.(shown))}
     />
   );
 }

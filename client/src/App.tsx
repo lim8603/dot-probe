@@ -15,6 +15,7 @@ import ReleasedRoute from './components/layout/ReleasedRoute';
 import PlaceholderView from './components/PlaceholderView';
 import NotificationHost from './features/ui/NotificationHost';
 import LoginPage from './features/auth/LoginPage';
+import SignUpPage from './features/auth/SignUpPage';
 import ProtectedRoute from './features/auth/ProtectedRoute';
 import FleetView from './features/fleet/FleetView';
 // The first screen is the monitor, so it and the sign-in page come with the app. The others are fetched
@@ -58,6 +59,7 @@ function AppRoutes() {
         <BrowserRouter>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/signup" element={<SignUpPage />} />
             <Route element={<AppShell />}>
               <Route index element={<Navigate to="/fleet" replace />} />
               {/* Operation */}

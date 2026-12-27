@@ -30,7 +30,7 @@ pub struct AuditEntry {
 /// ([`crate::auth::ClientIp`]); `None` when it is unknown.
 pub(crate) async fn record<'e, E>(
     executor: E,
-    user_id: Uuid,
+    user_id: impl Into<Option<Uuid>>,
     action: &str,
     target_type: &str,
     target_id: Uuid,
@@ -44,7 +44,7 @@ where
         "INSERT INTO audit_log (user_id, action, target_type, target_id, detail, ip_address)
          VALUES ($1, $2, $3, $4, $5, $6)",
     )
-    .bind(user_id)
+    .bind(user_id.into())
     .bind(action)
     .bind(target_type)
     .bind(target_id)

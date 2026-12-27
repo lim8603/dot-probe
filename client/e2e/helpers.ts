@@ -87,6 +87,22 @@ export async function apiToken(request: APIRequestContext): Promise<string> {
 }
 
 /**
+ * The user form requires an organization (ADR-030). Pick an active one by name up front:
+ * picking by position (nth) would quietly choose "unassigned" as soon as the option order
+ * changes, and saving would be blocked.
+ */
+export async function firstActiveOrganizationName(request: APIRequestContext) {
+  const token = await apiToken(request);
+  const res = await request.get('/api/v1/organizations?page=0&page_size=50&sort=name:asc', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const body = (await res.json()) as { items: Array<{ name: string; state: string }> };
+  const active = body.items.find((o) => o.state === 'Active');
+  expect(active, 'the user form needs at least one active organization').toBeTruthy();
+  return active!.name;
+}
+
+/**
  * Port of the fleet address the e2e console is built with. No fleet server runs there: specs
  * stub its socket and the routes they read, and whatever they leave alone is refused. It is not
  * the stack's 8081, so a run beside a stack never sends that fleet a request.

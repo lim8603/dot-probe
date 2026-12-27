@@ -37,7 +37,7 @@ impl axum::extract::FromRef<AppState> for AuthConfig {
 /// Build the full Solution-server router over the given state.
 ///
 /// Everything but `/health` is nested under `/api/v1`; everything there except
-/// `/auth/login` and `/auth/refresh` requires a valid access token.
+/// `/auth/login`, `/auth/refresh` and `/auth/signup` requires a valid access token.
 pub fn build_router(state: AppState) -> Router {
     // Master-data mutations require the solution-write tier (the server mirror
     // of the client `solution:write` permission). Reads stay open to every
@@ -94,11 +94,12 @@ pub fn build_router(state: AppState) -> Router {
     let simulation = entities::simulation_jobs::routes()
         .route_layer(middleware::from_fn(auth::require_simulation_domain));
 
-    // Everything except login/refresh sits behind the auth gate: users + all
+    // Everything except login/refresh/signup sits behind the auth gate: users + all
     // master-data CRUD require a valid access token.
     let protected = Router::new()
         .merge(auth::protected_routes())
         .merge(entities::users::routes())
+        .merge(entities::signups::routes())
         .merge(entities::solutions::routes())
         .merge(entities::solution_overrides::routes())
         .merge(entities::robot_instances::counters_write_routes())
