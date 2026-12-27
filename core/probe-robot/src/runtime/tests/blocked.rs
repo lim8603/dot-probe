@@ -242,3 +242,113 @@ fn another_alarms_pause_does_not_count_as_blocked() {
     drive(&mut rt, &protective_breach(), 1_000);
     assert_eq!(rt.grade, Some(AlarmGrade::Warning));
 }
+
+/// With nowhere to go, at the end of what it was let drive or held to a speed of 0, the
+/// robot is not blocked however long its field is breached. Let go on under the breach it
+/// is from then: what stops it is the field, though it has not moved since.
+#[test]
+fn a_robot_with_nowhere_to_go_is_blocked_only_once_it_is_let_go_on() {
+    for (by_cap, on_the_way) in [(false, false), (true, false), (true, true)] {
+        let mut rt = make_runtime();
+        let task = Uuid::new_v4();
+        rt.release_path(task, 1);
+        let path = vec![Waypoint::new(2.0, 0.0), Waypoint::new(50.0, 0.0)];
+        rt.start_path(task, path).0.unwrap();
+        if by_cap {
+            rt.release_path(task, 2);
+        }
+        drive(&mut rt, &ActiveAlarms::NONE, 2_000);
+        if on_the_way {
+            // The field stops it first, and the fleet holds it to 0 after.
+            drive(&mut rt, &protective_breach(), 1_000);
+        }
+        if by_cap {
+            rt.set_fleet_speed_cap(1, Some(0));
+        }
+        if !on_the_way {
+            drive(&mut rt, &ActiveAlarms::NONE, 20_000);
+        }
+        let what = format!("by cap {by_cap}, on the way {on_the_way}");
+        drive(&mut rt, &protective_breach(), RISES_MS + 20_000);
+        assert_eq!(rt.grade, Some(AlarmGrade::Warning), "{what}");
+
+        if by_cap {
+            rt.set_fleet_speed_cap(1, None);
+        } else {
+            rt.release_path(task, 2);
+        }
+        drive(&mut rt, &protective_breach(), RISES_MS - 2_000);
+        assert_eq!(rt.grade, Some(AlarmGrade::Warning), "{what}: let go on");
+        drive(&mut rt, &protective_breach(), 3_000);
+        assert_eq!(rt.grade, Some(AlarmGrade::Danger), "{what}: blocked");
+    }
+}
+
+/// Stopped by its field on any motion of its path, a turn on the spot and a turn a cancel
+/// waits on among them, the robot means to go on and is blocked.
+#[test]
+fn a_robot_its_field_stopped_mid_turn_is_blocked() {
+    for cancelled in [false, true] {
+        let mut rt = make_runtime();
+        turning(&mut rt);
+        if cancelled {
+            rt.cancel_task();
+        }
+        drive(&mut rt, &protective_breach(), RISES_MS + 1_000);
+        assert_eq!(rt.grade, Some(AlarmGrade::Danger), "cancelled {cancelled}");
+    }
+}
+
+/// A block that is over is forgotten once the robot has stood by, its field clear, for as
+/// long as a block takes to rise: the next one on the spot is a new one. A shorter rest,
+/// or one with the field breached, is still the same block.
+#[test]
+fn a_block_is_forgotten_after_a_long_rest_with_the_field_clear() {
+    for (rest_ms, breached, forgotten) in [
+        (RISES_MS + 1_000, false, true),
+        (RISES_MS - 1_000, false, false),
+        (RISES_MS + 1_000, true, false),
+    ] {
+        let mut rt = on_the_catalog();
+        drive(&mut rt, &protective_breach(), RISES_MS + 5_000);
+        rt.cancel_task();
+        let field = if breached {
+            protective_breach()
+        } else {
+            ActiveAlarms::NONE
+        };
+        drive(&mut rt, &field, rest_ms);
+        assert_eq!(rt.run_state(), RobotRunState::Idle);
+        go(&mut rt);
+        drive(&mut rt, &protective_breach(), 1_000);
+        let risen = rt.grade == Some(AlarmGrade::Danger);
+        assert_eq!(risen, !forgotten, "rest {rest_ms} ms, breached {breached}");
+    }
+}
+
+/// Neither the clear moments of a robot that stops and starts on the spot nor its rests
+/// between one task and the next add up to a rest.
+#[test]
+fn short_rests_do_not_add_up_to_one() {
+    let mut rt = on_the_catalog();
+    for _ in 0..8 {
+        drive(&mut rt, &protective_breach(), 20_000);
+        rt.cancel_task();
+        drive(&mut rt, &ActiveAlarms::NONE, 60_000);
+        go(&mut rt);
+    }
+    drive(&mut rt, &protective_breach(), 21_000);
+    assert_eq!(rt.grade, Some(AlarmGrade::Danger));
+}
+
+/// Held by its fleet for long with the field clear, the robot rests as an idle one does.
+#[test]
+fn a_long_hold_with_the_field_clear_forgets_a_block_too() {
+    let mut rt = on_the_catalog();
+    drive(&mut rt, &protective_breach(), 170_000);
+    rt.set_held(true);
+    drive(&mut rt, &ActiveAlarms::NONE, 600_000);
+    rt.set_held(false);
+    drive(&mut rt, &protective_breach(), 20_000);
+    assert_eq!(rt.grade, Some(AlarmGrade::Warning));
+}
