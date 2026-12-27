@@ -259,7 +259,7 @@ $headers.Authorization = "Bearer $($login.access_token)"
 $hostName = $env:COMPUTERNAME
 $serviceUrl = "$scheme`://127.0.0.1:21061"
 $package = Ensure "/sw-packages" "name" "$name-fleet" @{ name = "$name-fleet"; target_device_type = "server" }
-$instance = @(Api GET "/sw-instances?page=0&page_size=500").items |
+$instance = @(Api GET "/sw-instances?page=0&page_size=100&filter[host_name]=$([Uri]::EscapeDataString($hostName))").items |
     Where-Object { $_.host_name -eq $hostName -and $_.package_name -eq "$name-fleet" } |
     Select-Object -First 1
 if (-not $instance) {
@@ -534,7 +534,7 @@ if (-not @($versions.items).Count) {
 # --- 5) the solution, its layout, robots, promotion ------------------------------------------
 # The live solution that holds this host's fleet install, other than this one.
 function LiveOwner($exceptId) {
-    return @(Api GET "/solutions?page=0&page_size=500").items |
+    return @(Api GET "/solutions?page=0&page_size=100&filter[lifecycle]=live").items |
         Where-Object { $_.lifecycle -eq "live" -and $_.fleet_sw_instance_id -eq $instance.id -and $_.id -ne $exceptId } |
         Select-Object -First 1
 }
