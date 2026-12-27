@@ -29,16 +29,19 @@ spec.loader.exec_module(drill)
 
 
 class Ledger:
-    """The latch ledger as rows of (id, engaged), answering the drill's queries."""
+    """The latch ledger as rows of (id, engaged), answering the drill's queries. The
+    stops of the ids in `of_one` are each of one robot, the rest the whole fleet's."""
 
-    def __init__(self, rows):
+    def __init__(self, rows, of_one=()):
         self.rows = list(rows)
+        self.of_one = set(of_one)
 
     def sql(self, query):
         if query.startswith("SELECT coalesce(max(id), 0)"):
             return [[str(max((i for i, _ in self.rows), default=0))]]
         if query.startswith("SELECT engaged"):
-            return [["t" if self.rows[-1][1] else "f"]] if self.rows else []
+            rows = [r for r in self.rows if "robot_id IS NULL" not in query or r[0] not in self.of_one]
+            return [["t" if rows[-1][1] else "f"]] if rows else []
         if query.startswith("INSERT"):
             self.rows.append((max((i for i, _ in self.rows), default=0) + 1, True))
             return []
@@ -383,6 +386,12 @@ class LatchLedgerTest(unittest.TestCase):
         ledger = Ledger([(1, True)])
         with unittest.mock.patch.object(drill, "sql", ledger.sql):
             self.assertTrue(drill.Latch().engaged_before)
+
+    def test_a_stop_of_one_robot_is_not_the_fleets(self):
+        for fleets, engaged in (([], False), ([(1, False)], False), ([(1, True)], True)):
+            ledger = Ledger([*fleets, (2, True)], of_one=[2])
+            with unittest.mock.patch.object(drill, "sql", ledger.sql):
+                self.assertEqual(drill.Latch().engaged_before, engaged, fleets)
 
 
 if __name__ == "__main__":

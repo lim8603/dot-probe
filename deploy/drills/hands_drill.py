@@ -42,6 +42,14 @@ before they may, and a robot that stands says why (See ADR-018, ADR-088).
                 later, it goes on
   12 told right the same, told a place half a metre from where it stands: it is
                 found where it stands, not where it was pointed at, and goes on
+  13 blocked    something stands in CONDUIT-02's protective field for longer than
+                three minutes: it stops at once under a warning that rises to a
+                danger as the time is up. The field clear, it goes on by itself
+                after the resume hold and its order ends
+  14 sooner     the fleet is set to tell of a block as a danger after a minute.
+                The robot says it runs by that, and still does after a restart of
+                the fleet; blocked again, its alarm rises after that minute. Put
+                back, the robot runs by what it did before
 
 --run reboot, CONDUIT-01 a robot server of its own (handover-reboot.toml):
 
@@ -113,6 +121,8 @@ WITHIN_S = 90
 # How long a hand takes at most, s.
 BY_HAND_S = 180
 MANUAL, AUTOMATIC = "Manual", "Automatic"
+# How long a robot stands before its alarm, and before it is a danger.
+STALL = f"{FLEET_HTTP}/config/drive-stall"
 NOT_ONE_PICK = "picked its payload up {n} times"
 PICK_DONE = re.compile(r"fleet link: took task (\S+) \(pick\) of mission (\S+)")
 TASK_DONE = re.compile(r"fleet link: task (\S+) done")
@@ -137,6 +147,18 @@ REFUSES, WAITS = "after_charge.contactor", "start_up.first_pose_timeout_ms"
 # The side the robots hand payloads over that scene 9 saves with a payload aboard: the
 # left, where no port of the seed takes one from them.
 SIDE, OTHER_SIDE = "faces.transfer_mrad", [1571]
+# The alarm of a robot its protective field stopped, and after how long a fleet tells of it
+# as a danger: by default, and as scene 14 sets it. The default is never sent to a robot,
+# so only another value shows that what the fleet is set to reaches it.
+FIELD, DANGER_AFTER_S, SOONER_S = "SAFETY_FIELD_SW_PROTECTIVE", 180, 60
+# How early and how late the rise may show, s: the robot counts on its own clock, and its
+# reports and the fleet's frames each come some time after.
+RISE_EARLY_S, RISE_LATE_S = 2.0, 6.0
+# How long a robot blocked for more than 10 s stands once its field is clear, s: the resume
+# hold, its start warning inside it. Read off frames, it shows somewhat later than it is.
+GOES_AFTER_S, GOES_LATE_S = (2.5, 8.0), 60
+# How soon a breach shows, and the robot stands still, s.
+SHOWS_S = 5.0
 
 
 class HandsWorld(RestartWorld):
@@ -145,11 +167,22 @@ class HandsWorld(RestartWorld):
     def __init__(self, still_s: float):
         super().__init__(still_s)
         self.estop: dict = {}
+        # The robot traced, by serial, and what each frame says of it since: when, the grade
+        # of its field's alarm or None, where it is and how fast it drives.
+        self.traced: str | None = None
+        self.trace: list[tuple[float, str | None, float, float, float]] = []
+
+    def trace_from_now(self, serial: str) -> None:
+        self.traced, self.trace = serial, []
 
     def take(self, t: float, frame: dict) -> None:
         super().take(t, frame)
         if "robots" in frame:
             self.estop = frame.get("estop") or {}
+            r = self.robot.get(self.traced or "")
+            if r and frame.get("wall_time_ms"):
+                grade = self.standing.get((r["robot_id"], FIELD))
+                self.trace.append((frame["wall_time_ms"] / 1000, grade, r["x"], r["y"], abs(r.get("velocity") or 0.0)))
 
     def standing_for(self, serial: str) -> str | None:
         """Why the fleet says `serial` still stands after a stop; None when it says nothing."""
@@ -229,6 +262,51 @@ def judge_held_back(serial: str, moved_m: float, said: str | None, expected: set
     if said not in expected:
         failed.append(f"the fleet says {serial} stands for {said}, not {' or '.join(sorted(expected))}")
     return failed
+
+
+def judge_blocked(trace, blocked_at: float, cleared_at: float, danger_after_s: float) -> tuple[list[str], list[str]]:
+    """What failed of a robot blocked by its field from `blocked_at` to `cleared_at`, by its
+    `trace`, and why it was not blocked at all: it stands at once under a warning, which
+    rises to a danger once `danger_after_s` is over and not before, and with the field clear
+    the alarm goes and the robot sets off after the resume hold."""
+    blocked = [p for p in trace if blocked_at <= p[0] < cleared_at]
+    warned = next((p for p in blocked if p[1]), None)
+    if warned is None:
+        return [], [f"no {FIELD} was raised"]
+    failed = []
+    if warned[0] - blocked_at > SHOWS_S:
+        failed.append(f"{FIELD} was raised {warned[0] - blocked_at:.0f} s after the breach")
+    if warned[1] != "Warning":
+        failed.append(f"{FIELD} was raised as {warned[1]}, not as a warning")
+    if any(p[1] is None for p in blocked if p[0] > warned[0]):
+        failed.append(f"{FIELD} went down with the field still breached")
+    risen = next((p for p in blocked if p[1] == "Danger"), None)
+    if risen is None:
+        failed.append(f"{FIELD} never rose to a danger in {cleared_at - warned[0]:.0f} s")
+    elif not danger_after_s - RISE_EARLY_S <= risen[0] - warned[0] <= danger_after_s + RISE_LATE_S:
+        failed.append(f"{FIELD} rose after {risen[0] - warned[0]:.0f} s, not after {danger_after_s:.0f}")
+    still = [p for p in blocked if p[0] > warned[0] + 1.0]
+    far = max((math.dist(p[2:4], still[0][2:4]) for p in still), default=0.0)
+    if far > STOOD_M:
+        failed.append(f"it moved {far:.2f} m with its field breached")
+    after = [p for p in trace if p[0] >= cleared_at]
+    down = next((p for p in after if p[1] is None), None)
+    if down is None or down[0] - cleared_at > SHOWS_S:
+        failed.append(f"{FIELD} still stood {SHOWS_S:.0f} s after the field cleared")
+    went = next((p for p in after if p[4] > MOVING_MPS), None)
+    if went is None:
+        failed.append("it never went on with the field clear")
+    elif not GOES_AFTER_S[0] <= went[0] - cleared_at <= GOES_AFTER_S[1]:
+        failed.append(f"it went on {went[0] - cleared_at:.1f} s after the field cleared")
+    return failed, []
+
+
+def judge_told_danger_after(answer: dict, seconds: float) -> list[str]:
+    """What failed of a fleet's time for a block reaching a robot, by what is said of its
+    settings: it was sent, and the robot runs by it."""
+    wanted = round(seconds * 1000)
+    of = {k: ((answer.get(k) or {}).get("alarms") or {}).get("blocked_danger_ms") for k in ("sent", "in_force")}
+    return [f"a block is a danger after {ms} ms by what is {k}, not {wanted}" for k, ms in of.items() if ms != wanted]
 
 
 def judge_refused_cancel(refusal: str | None, state: str | None) -> list[str]:
@@ -735,6 +813,60 @@ def side_changed_laden(d: Hands) -> tuple[list[str], list[str]]:
     return failed, []
 
 
+def blocked(d: Hands, danger_after_s: float) -> tuple[list[str], list[str]]:
+    """CONDUIT-02's protective field breached on its way to its pick until its alarm should
+    have risen, then clear again."""
+    order = d.order(C2)
+    if not d.under_way(C2, False):
+        close([order])
+        return [], [f"{C2} was never on its way"]
+    robot = d.w.robot_id(C2)
+    d.w.trace_from_now(C2)
+    blocked_at = time.time()
+    sim_cause(robot, "field_breach", {"field": "protective"})
+    d.until(lambda: False, danger_after_s + RISE_LATE_S + SHOWS_S)
+    cleared_at = time.time()
+    sim_cause(robot, "field_breach", None)
+    d.until(lambda: d.w.robot[C2].get("velocity") and abs(d.w.robot[C2]["velocity"]) > MOVING_MPS, GOES_LATE_S)
+    trace, d.w.traced = d.w.trace, None
+    failed, gap = judge_blocked(trace, blocked_at, cleared_at, danger_after_s)
+    return failed + completed(d.settle({"order": order})), gap
+
+
+def blocked_by_default(d: Hands) -> tuple[list[str], list[str]]:
+    set_to = http("GET", STALL, token())["danger_after_s"]
+    if set_to != DANGER_AFTER_S:
+        return [], [f"the fleet tells of a block as a danger after {set_to} s, not the default {DANGER_AFTER_S}"]
+    return blocked(d, DANGER_AFTER_S)
+
+
+def blocked_sooner(d: Hands) -> tuple[list[str], list[str]]:
+    found = {k: v for k, v in http("GET", STALL, token()).items() if k in ("timeout_s", "danger_after_s")}
+    if found["danger_after_s"] in (SOONER_S, None) or found["timeout_s"] >= SOONER_S:
+        return [], [f"the fleet is set to {found}: a minute would show nothing or not be taken"]
+
+    def reached() -> list[str]:
+        d.until(lambda: not judge_told_danger_after(says(d, C2), SOONER_S), 30)
+        return judge_told_danger_after(says(d, C2), SOONER_S)
+
+    try:
+        http("PUT", STALL, token(), {**found, "danger_after_s": SOONER_S})
+        failed = reached()
+        d.restart()
+        failed += [f"after a restart, {f}" for f in reached()]
+        more, gap = blocked(d, SOONER_S)
+    finally:
+        http("PUT", STALL, token(), found)
+
+    def back() -> bool:
+        runs = (says(d, C2).get("in_force") or {}).get("alarms") or {}
+        return runs.get("blocked_danger_ms") == found["danger_after_s"] * 1000
+
+    if not d.until(back, 30):
+        failed.append(f"put back, a block is not a danger after {found['danger_after_s']} s again")
+    return failed + more, gap
+
+
 def switched_off(d: Hands) -> tuple[list[str], list[str]]:
     """CONDUIT-01 on its own, killed laden and started again with its payload."""
     robot = handover_drill.run_robot_of_its_own(fresh=True, boot=1)
@@ -780,6 +912,8 @@ HANDS = {
     9: ("settings", settings),
     11: ("told wrong", lambda d: told(d, WRONG_BY)),
     12: ("told right", lambda d: told(d, RIGHT_BY)),
+    13: ("blocked", blocked_by_default),
+    14: ("sooner", blocked_sooner),
 }
 REBOOT = {21: ("switched off", switched_off)}
 

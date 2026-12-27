@@ -217,7 +217,8 @@ class Latch:
     def __init__(self):
         rows = sql("SELECT coalesce(max(id), 0) FROM ledger.estop_latch")
         self.base = int(rows[0][0])
-        last = sql("SELECT engaged FROM ledger.estop_latch ORDER BY id DESC LIMIT 1")
+        # A stop of one robot is a row of the same table, and is not the fleet's.
+        last = sql("SELECT engaged FROM ledger.estop_latch WHERE robot_id IS NULL ORDER BY id DESC LIMIT 1")
         self.engaged_before = bool(last) and last[0][0] == "t"
 
     def engage(self) -> None:
