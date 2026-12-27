@@ -19,7 +19,8 @@ before they may, and a robot that stands says why (See ADR-018, ADR-088).
   6 stopped     the fleet's emergency stop with CONDUIT-01 laden on its way and
                 CONDUIT-02 sent to its pick, which the restart that reads it back
                 also puts the fleet's death into. The order whose payload is not
-                aboard yet ends, and says it was the stop; the laden one is held.
+                aboard yet ends, and the upstream is told that it was the stop and
+                that the payload is where it was; the laden one is held.
                 Released, nobody moves. Before the resume CONDUIT-01's key is
                 turned to manual and CONDUIT-02 has something in its protective
                 field: resumed, both stand and the fleet says why. Each cause
@@ -110,6 +111,7 @@ from boot_check_drill import close
 from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
 from fleet_restart_drill import Drill, RestartWorld, carry_named, completed, order_missions, sim_cause
 from link_loss_drill import C1, C2, CELLS, HOME_ORDER, NODES, ROBOT_SIM, declared_payload
+from order_upstream import Upstream, judge_told_of_stop
 from robot_sim_orders import ENDED, grpc
 
 # Where CONDUIT-01 is put by hand: its wait node, and a place no way leads from.
@@ -225,12 +227,12 @@ def judge_kept(state: str | None, others: list[str], picks: int, laden: bool) ->
     return failed
 
 
-def judge_off_net(kept_task: bool, moved_m: float, alarms: list[str]) -> list[str]:
-    """What failed of a robot given back where no way starts: it keeps its task, does not
+def judge_off_net(order_goes_on: bool, moved_m: float, alarms: list[str]) -> list[str]:
+    """What failed of a robot given back where no way starts: its order goes on, it does not
     set off, and an alarm says it stands."""
     failed = []
-    if not kept_task:
-        failed.append("it let its task go off the net")
+    if not order_goes_on:
+        failed.append("its order did not go on while it stood off the net")
     if moved_m > STOOD_M:
         failed.append(f"it drove {moved_m:.2f} m from a place no way starts at")
     if not alarms:
@@ -398,6 +400,7 @@ class Hands(Drill):
         super().__init__(args)
         self.homes = HOME_ORDER
         self.payload = declared_payload()
+        self.upstream = Upstream()
 
     def wait_for_robots(self) -> None:
         # The robot of a run of its own comes only with its scene.
@@ -519,6 +522,13 @@ class Hands(Drill):
 
     def run(self, scenes) -> int:
         self.wait_for_robots()
+        self.upstream.start()
+        try:
+            return self.play(scenes)
+        finally:
+            self.upstream.stop()
+
+    def play(self, scenes) -> int:
         failed: list[str] = []
         for number, (name, scene) in scenes.items():
             if self.args.scenes and number not in self.args.scenes:
@@ -575,7 +585,10 @@ def off_net(d: Hands) -> tuple[list[str], list[str]]:
     d.key(C1, False)
     # A path off the net back onto it is driven ten seconds after; see ADR-107.
     moved = d.watch(2 * WATCH_S + 10, (C1,))[C1]
-    failed = judge_off_net(bool(d.w.robot[C1].get("current_task")) or bool(held(C1, d)), moved, d.w.alarms_on(C1))
+    # The fleet calls the drive off and keeps the work for the robot, which shows no task meanwhile;
+    # that nobody else had it is judged at the end. See ADR-018.
+    under_way = grpc("GetOrderStatus", {"order_id": order}).get("state") == "ORDER_PROCESSING"
+    failed = judge_off_net(under_way, moved, d.w.alarms_on(C1))
     d.key(C1, True)
     if why := d.push(C1, ELSEWHERE):
         failed.append(f"it was not driven back: {why}")
@@ -625,6 +638,8 @@ def stopped(d: Hands) -> tuple[list[str], list[str]]:
     latch, gap = fleet_stop(d)
     try:
         failed = judge_ended_by_stop(grpc("GetOrderStatus", {"order_id": orders[C2]}))
+        d.until(lambda: not judge_told_of_stop(d.upstream.statuses, orders[C2]), 15)
+        failed += judge_told_of_stop(d.upstream.statuses, orders[C2])
         failed += judge_released(d.watch(3))
         if refused := d.stops("release"):
             return [f"the release was refused: {refused}"], gap
