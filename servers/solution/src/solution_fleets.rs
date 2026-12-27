@@ -21,7 +21,9 @@
 //!
 //! A retired solution's installs stay on its record and bind nothing. A pair made
 //! from installs that no other solution names any more is removed, unless a fleet
-//! still holds its lease.
+//! still holds its lease. Where its lease stood is kept on the two installs, and the
+//! same two made a pair again go on from there: which database has the later records
+//! does not change with a setting.
 //!
 //! One fleet serves one solution at a time, so a start is refused while another
 //! running or stopping solution uses the same install. Solutions that name no
@@ -41,12 +43,14 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use probe_fleet_interface::pair_settings::{HaMode, PairSettings};
+use probe_fleet_interface::pair_settings::{HaDb, HaMode, PairSettings};
+use serde::Deserialize;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult, Refusal};
 use crate::fleet_pair_settings::Sent;
+use crate::fleet_witness::{LeaseDb, StandbyDb};
 use crate::message_codes as codes;
 
 /// Transaction-scoped advisory lock key shared by every write that reads these rules.
@@ -115,8 +119,8 @@ pub async fn settle(
 ///
 /// A database error.
 pub async fn prune(conn: &mut PgConnection) -> ApiResult<()> {
-    sqlx::query(
-        "DELETE FROM fleet_pairs p
+    let unnamed: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT p.id FROM fleet_pairs p
           WHERE p.main_install_id IS NOT NULL AND p.holder_epoch IS NULL
             AND NOT EXISTS (
                 SELECT 1 FROM solutions s
@@ -124,6 +128,33 @@ pub async fn prune(conn: &mut PgConnection) -> ApiResult<()> {
                    AND s.fleet_sw_instance_id IN (p.main_install_id, p.backup_install_id)
                    AND s.fleet_backup_sw_instance_id IN (p.main_install_id, p.backup_install_id))",
     )
+    .fetch_all(&mut *conn)
+    .await?;
+    undo(conn, &unnamed).await
+}
+
+/// Removes `pairs`, but for one whose lease is held, and notes on their installs where the
+/// lease stood ([`Left`]).
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) async fn undo(conn: &mut PgConnection, pairs: &[Uuid]) -> ApiResult<()> {
+    sqlx::query(
+        "WITH gone AS (
+             DELETE FROM fleet_pairs WHERE id = ANY($1) AND holder_epoch IS NULL RETURNING *)
+         UPDATE sw_instances i
+            SET fleet_pair_left = jsonb_build_object(
+                    'pair_id', g.id, 'ha', g.ha, 'ha_db', g.ha_db,
+                    'holder', CASE lower(g.holder_host)
+                                  WHEN lower(g.main_host) THEN g.main_install_id
+                                  WHEN lower(g.backup_host) THEN g.backup_install_id END,
+                    'generation', g.generation, 'standby_db', g.standby_db,
+                    'lease_db', g.lease_db, 'lease_timeline', g.lease_timeline)
+           FROM gone g
+          WHERE i.id IN (g.main_install_id, g.backup_install_id)",
+    )
+    .bind(pairs)
     .execute(conn)
     .await?;
     Ok(())
@@ -486,27 +517,98 @@ fn truncated(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
-/// What the two installs were last given of a pair they were before: its id and its
-/// settings. Of one that was told since to run alone and one still on the pair's settings,
-/// the latter's.
+/// An undone pair and where its lease stood, as `sw_instances.fleet_pair_left` keeps it.
+#[derive(Clone, Debug, Deserialize)]
+struct Left {
+    pair_id: Uuid,
+    ha: Option<String>,
+    ha_db: Option<String>,
+    /// The install whose host held the lease last.
+    holder: Option<Uuid>,
+    generation: i64,
+    standby_db: String,
+    lease_db: String,
+    lease_timeline: Option<i64>,
+}
+
+impl Left {
+    /// Where the lease stands for the two that make the pair again, by what each was last
+    /// given; `None` = as for a new pair.
+    ///
+    /// One that was told to run alone since, or went to another pair, drove without this
+    /// lease: its records are the later ones. When both did nobody can tell whose are, and
+    /// the main goes first, which is a person's choice. Fleets on one database have the same
+    /// records, and those of a pair turned off drove without the lease all along.
+    fn carried_on(self, given: [(Uuid, Option<Sent>); 2]) -> Option<Self> {
+        let is = |value: &Option<String>, what: &str| value.as_deref() == Some(what);
+        if !is(&self.ha_db, HaDb::Replicated.as_str()) || is(&self.ha, HaMode::Off.as_str()) {
+            return Some(self);
+        }
+        let apart = |sent: Sent| {
+            sent.pair_id() != Some(self.pair_id)
+                || sent
+                    .possible()
+                    .chain([sent.named()])
+                    .any(|s| s.ha == HaMode::Off)
+        };
+        match given.map(|(install, sent)| sent.is_some_and(apart).then_some(install)) {
+            [None, None] => Some(self),
+            [Some(_), Some(_)] => None,
+            [Some(alone), None] | [None, Some(alone)] => {
+                let standby_db = StandbyDb::Unknown.as_str().to_owned();
+                if self.holder == Some(alone) {
+                    return Some(Self { standby_db, ..self });
+                }
+                // Not promoted by the lease: nothing is rewound onto its database on its own.
+                let (lease_db, lease_timeline) = LeaseDb::Pending { retaken: false }.columns();
+                Some(Self {
+                    holder: Some(alone),
+                    generation: self.generation + 1,
+                    standby_db,
+                    lease_db: lease_db.to_owned(),
+                    lease_timeline,
+                    ..self
+                })
+            }
+        }
+        // Held by a host that is neither of the two, nobody could take it.
+        .filter(|left| left.generation == 0 || left.holder.is_some())
+    }
+}
+
+/// The pair two installs were before.
+struct Before {
+    id: Uuid,
+    settings: PairSettings,
+    lease: Option<Left>,
+}
+
+/// What the two installs were last given of a pair they were before, and where its lease
+/// stood. Of one that was told since to run alone and one still on the pair's settings, the
+/// latter's settings.
 async fn known_before(
     conn: &mut PgConnection,
     main: Uuid,
     backup: Uuid,
-) -> ApiResult<Option<(Uuid, PairSettings)>> {
-    let mut given = Vec::new();
-    for (install, other) in [(main, backup), (backup, main)] {
-        let sent: Option<serde_json::Value> =
-            sqlx::query_scalar("SELECT fleet_pair_sent FROM sw_instances WHERE id = $1")
-                .bind(install)
-                .fetch_one(&mut *conn)
-                .await?;
-        given.extend(
-            Sent::read(sent.as_ref())
-                .filter(|sent| sent.other() == Some(other))
-                .and_then(|sent| Some((sent.pair_id()?, sent.named()))),
-        );
+) -> ApiResult<Option<Before>> {
+    let mut sent = [(main, None), (backup, None)];
+    let mut lefts = Vec::new();
+    for (install, sent) in &mut sent {
+        let (given, left): (Option<serde_json::Value>, Option<serde_json::Value>) = sqlx::query_as(
+            "SELECT fleet_pair_sent, fleet_pair_left FROM sw_instances WHERE id = $1",
+        )
+        .bind(*install)
+        .fetch_one(&mut *conn)
+        .await?;
+        *sent = Sent::read(given.as_ref());
+        lefts.extend(left.and_then(|left| serde_json::from_value::<Left>(left).ok()));
     }
+    let given: Vec<(Uuid, PairSettings)> = sent
+        .iter()
+        .zip([backup, main])
+        .filter_map(|((_, sent), other)| sent.filter(|sent| sent.other() == Some(other)))
+        .filter_map(|sent| Some((sent.pair_id()?, sent.named())))
+        .collect();
     let on = given.iter().find(|(_, s)| s.ha != HaMode::Off);
     let Some((pair, settings)) = on.or(given.first()).copied() else {
         return Ok(None);
@@ -515,14 +617,27 @@ async fn known_before(
         .bind(pair)
         .fetch_one(conn)
         .await?;
-    Ok((!taken).then_some((pair, settings)))
+    if taken {
+        return Ok(None);
+    }
+    let lease = lefts
+        .into_iter()
+        .find(|left| left.pair_id == pair)
+        .and_then(|left| left.carried_on(sent));
+    Ok(Some(Before {
+        id: pair,
+        settings,
+        lease,
+    }))
 }
 
 /// Inserts the pair named after its two hosts, with a short suffix when that name
-/// is taken. The main is host A and takes the first lease.
+/// is taken. The main is host A and takes the first lease of a pair that never was.
 ///
 /// Two that were a pair before are that pair again: under a new id and without its settings
 /// both fleets would go on asking for the lease of one that is gone, and stand by for good.
+/// Its lease goes on too: as a first one it would pass to the main, whatever its database
+/// has missed.
 async fn make_pair(
     conn: &mut PgConnection,
     main: Uuid,
@@ -531,7 +646,15 @@ async fn make_pair(
     backup_host: &str,
 ) -> ApiResult<()> {
     let before = known_before(&mut *conn, main, backup).await?;
-    let settings = before.map(|(_, settings)| settings);
+    let settings = before.as_ref().map(|before| before.settings);
+    let lease = before.as_ref().and_then(|before| before.lease.clone());
+    let holder_host = lease.as_ref().and_then(|lease| lease.holder).map(|holder| {
+        if holder == main {
+            main_host
+        } else {
+            backup_host
+        }
+    });
     let lease_ttl_secs = settings.and_then(|s| i32::try_from(s.lease_ttl_secs).ok());
     let base = format!("{main_host}/{backup_host}");
     for attempt in 0..3 {
@@ -547,8 +670,12 @@ async fn make_pair(
         };
         let made: Option<Uuid> = sqlx::query_scalar(
             "INSERT INTO fleet_pairs (name, main_host, backup_host, main_install_id,
-                                      backup_install_id, id, ha, ha_db, lease_ttl_secs)
-             VALUES ($1, $2, $3, $4, $5, COALESCE($6, gen_random_uuid()), $7, $8, $9)
+                                      backup_install_id, id, ha, ha_db, lease_ttl_secs,
+                                      holder_host, generation, standby_db, lease_db,
+                                      lease_timeline)
+             VALUES ($1, $2, $3, $4, $5, COALESCE($6, gen_random_uuid()), $7, $8, $9,
+                     $10, COALESCE($11, 0), COALESCE($12, 'unknown'), COALESCE($13, 'pending'),
+                     $14)
              ON CONFLICT (name) DO NOTHING
              RETURNING id",
         )
@@ -557,10 +684,15 @@ async fn make_pair(
         .bind(backup_host)
         .bind(main)
         .bind(backup)
-        .bind(before.map(|(id, _)| id))
+        .bind(before.as_ref().map(|before| before.id))
         .bind(settings.map(|s| s.ha.as_str()))
         .bind(settings.map(|s| s.ha_db.as_str()))
         .bind(lease_ttl_secs)
+        .bind(holder_host)
+        .bind(lease.as_ref().map(|lease| lease.generation))
+        .bind(lease.as_ref().map(|lease| lease.standby_db.as_str()))
+        .bind(lease.as_ref().map(|lease| lease.lease_db.as_str()))
+        .bind(lease.as_ref().and_then(|lease| lease.lease_timeline))
         .fetch_optional(&mut *conn)
         .await?;
         if let Some(id) = made {

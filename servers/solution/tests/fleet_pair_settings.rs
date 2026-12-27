@@ -1277,67 +1277,189 @@ async fn settings_are_not_in_doubt_before_the_install_is_asked_for() {
     assert_eq!(read["main_sent"], settings("builtin", "shared", 10));
 }
 
+impl Paired {
+    /// The pair in a database of its own, both fleets on `settings`: undoing pairs nobody
+    /// names undoes those of the other tests too.
+    async fn alone_on(settings: Value) -> Option<(Self, common::ScratchDb)> {
+        let (fx, db) = common::scratch_fixture().await?;
+        let pair = paired_in(fx).await;
+        pair.set(settings).await;
+        Some((pair, db))
+    }
+
+    /// Turns redundancy off in the solution, its fleets stopped and the lease given up.
+    async fn undo(&self) {
+        sqlx::query("UPDATE fleet_pairs SET holder_epoch = NULL WHERE id = $1")
+            .bind(self.pair)
+            .execute(&self.fx.pool)
+            .await
+            .unwrap();
+        let mut tx = self.fx.pool.begin().await.unwrap();
+        // No solution of this fixture names the two, so the pair goes.
+        solution_fleets::prune(&mut tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM fleet_pairs WHERE id = $1")
+            .bind(self.pair)
+            .fetch_one(&self.fx.pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "undone");
+    }
+
+    /// Turns redundancy on again with the same two, the backup as the main when `swapped`.
+    async fn make_again(&mut self, swapped: bool) {
+        let (mut main, mut backup) = (self.main.install, self.backup.install);
+        if swapped {
+            std::mem::swap(&mut main, &mut backup);
+        }
+        let mut tx = self.fx.pool.begin().await.unwrap();
+        solution_fleets::settle(&mut tx, Uuid::new_v4(), Some(main), Some(backup))
+            .await
+            .unwrap();
+        self.pair = sqlx::query_scalar("SELECT id FROM fleet_pairs WHERE main_install_id = $1")
+            .bind(main)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// The holder reports the other host's database so.
+    async fn standby_is(&self, state: &str) {
+        sqlx::query("UPDATE fleet_pairs SET standby_db = $2 WHERE id = $1")
+            .bind(self.pair)
+            .bind(state)
+            .execute(&self.fx.pool)
+            .await
+            .unwrap();
+    }
+}
+
+const BEHIND: &str = "standby_behind";
+
 /// Redundancy turned off in the solution and on again makes the pair both hosts were set
 /// for: its number and its settings go on, so neither fleet asks for the lease of a pair
-/// nobody knows.
+/// nobody knows, and so does its lease, whichever of the two is the main now.
 #[tokio::test]
 async fn a_pair_made_again_goes_on_as_the_one_its_hosts_know() {
-    // Of its own, as undoing pairs nobody names undoes those of the other tests too.
-    let Some((fx, _db)) = common::scratch_fixture().await else {
+    let on = settings("builtin", "replicated", 10);
+    let Some((mut pair, _db)) = Paired::alone_on(on.clone()).await else {
         return;
     };
-    let mut pair = paired_in(fx).await;
-    pair.set(settings("builtin", "replicated", 10)).await;
     let mut lease = Lease::of(&pair).await;
-    let epoch = Uuid::new_v4();
-    assert_eq!(lease.claim(&pair.main, epoch).await, "");
-    // Longer than the first lease of a new pair waits for its main.
-    lease.main_stays_silent().await;
+    assert_eq!(lease.claim(&pair.main, Uuid::new_v4()).await, "");
     let witness = lease.client;
-    sqlx::query("UPDATE fleet_pairs SET holder_epoch = NULL WHERE id = $1")
-        .bind(pair.pair)
-        .execute(&pair.fx.pool)
-        .await
-        .unwrap();
-
-    let mut tx = pair.fx.pool.begin().await.unwrap();
-    // No solution of this fixture names the two, so the pair goes.
-    solution_fleets::prune(&mut tx).await.unwrap();
-    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM fleet_pairs WHERE id = $1")
-        .bind(pair.pair)
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
-    assert_eq!(left, 0, "undone");
-    let (main, backup) = (pair.main.install, pair.backup.install);
-    // The other way round this time.
-    solution_fleets::settle(&mut tx, Uuid::new_v4(), Some(backup), Some(main))
-        .await
-        .unwrap();
-    let made: Uuid = sqlx::query_scalar("SELECT id FROM fleet_pairs WHERE main_install_id = $1")
-        .bind(backup)
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-
     let old = pair.pair;
-    pair.pair = made;
+    pair.undo().await;
+    // The other way round this time.
+    pair.make_again(true).await;
+    assert_eq!(pair.pair, old, "the number both hosts were given");
     let read = pair.read().await;
-    assert_eq!(made, old, "the number both hosts were given");
-    assert_eq!(read["settings"], settings("builtin", "replicated", 10));
+    assert_eq!(read["settings"], on);
     assert_eq!(read["main_awaits_install"], false);
     assert_eq!(read["backup_awaits_install"], false);
+    assert_eq!(read["generation"], 1, "its lease goes on");
     let mut lease = Lease {
         pair: &pair,
         client: witness,
     };
     assert_eq!(
-        lease.claim(&pair.main, Uuid::new_v4()).await,
-        "waiting_for_main",
-        "the backup of the pair made again"
+        lease.claim(&pair.backup, Uuid::new_v4()).await,
+        BEHIND,
+        "the main now, on a database nobody called synchronous"
     );
+    assert_eq!(lease.claim(&pair.main, Uuid::new_v4()).await, "");
+    // Once its database is, the lease passes to it as in any pair.
+    lease.lapse().await;
     assert_eq!(lease.claim(&pair.backup, Uuid::new_v4()).await, "");
+}
+
+/// A pair made again gives its lease to the host that held it last, whose database has what
+/// was written since the other one fell behind: not to the main because the pair looks new.
+#[tokio::test]
+async fn a_pair_made_again_is_not_given_to_the_host_that_fell_behind() {
+    let mut outcomes = Vec::new();
+    for (backup_held, swapped) in [(false, false), (false, true), (true, false), (true, true)] {
+        let on = settings("builtin", "replicated", 10);
+        let Some((mut pair, _db)) = Paired::alone_on(on).await else {
+            return;
+        };
+        let mut lease = Lease::of(&pair).await;
+        assert_eq!(lease.claim(&pair.main, Uuid::new_v4()).await, "");
+        if backup_held {
+            lease.lapse().await;
+            assert_eq!(lease.claim(&pair.backup, Uuid::new_v4()).await, "");
+        }
+        pair.standby_is("behind").await;
+        pair.undo().await;
+        pair.make_again(swapped).await;
+
+        let (last, behind) = if backup_held {
+            (&pair.backup, &pair.main)
+        } else {
+            (&pair.main, &pair.backup)
+        };
+        let mut lease = Lease::of(&pair).await;
+        let at_once = lease.claim(behind, Uuid::new_v4()).await;
+        lease.main_stays_silent().await;
+        let later = lease.claim(behind, Uuid::new_v4()).await;
+        let last = lease.claim(last, Uuid::new_v4()).await;
+        outcomes.push((backup_held, swapped, at_once, later, last));
+    }
+    let expected: Vec<_> = [(false, false), (false, true), (true, false), (true, true)]
+        .into_iter()
+        .map(|(held, swapped)| {
+            let behind = BEHIND.to_owned();
+            (held, swapped, behind.clone(), behind, String::new())
+        })
+        .collect();
+    assert_eq!(
+        outcomes, expected,
+        "(the backup held it last, made the other way round, \
+         the one behind at once, it later, the last holder)"
+    );
+}
+
+/// While the pair was undone one of its fleets ran alone: that one has the later records,
+/// whoever held the lease before. When both did, nobody can tell, and the main goes first.
+#[tokio::test]
+async fn a_fleet_that_ran_alone_meanwhile_is_the_one_the_pair_goes_on_with() {
+    for both in [false, true] {
+        let on = settings("builtin", "replicated", 10);
+        let Some((mut pair, _db)) = Paired::alone_on(on.clone()).await else {
+            return;
+        };
+        let mut lease = Lease::of(&pair).await;
+        assert_eq!(lease.claim(&pair.main, Uuid::new_v4()).await, "");
+        pair.standby_is("synchronous").await;
+        pair.undo().await;
+        pair.main.stop();
+        let command = pair.install(&pair.backup, pair.package).await;
+        assert_eq!(command.instance_overrides["FLEET_HA"], "off");
+        pair.backup.stop();
+        if both {
+            pair.install(&pair.main, pair.package).await;
+            pair.main.stop();
+        }
+
+        pair.make_again(false).await;
+        let (status, body) = pair.save(on).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        pair.install(&pair.backup, pair.package).await;
+        pair.backup.stop();
+        pair.install(&pair.main, pair.package).await;
+        let mut lease = Lease::of(&pair).await;
+        if both {
+            assert_eq!(
+                lease.claim(&pair.backup, Uuid::new_v4()).await,
+                "waiting_for_main"
+            );
+            assert_eq!(lease.claim(&pair.main, Uuid::new_v4()).await, "");
+        } else {
+            assert_eq!(lease.claim(&pair.main, Uuid::new_v4()).await, BEHIND);
+            assert_eq!(lease.claim(&pair.backup, Uuid::new_v4()).await, "");
+        }
+    }
 }
 
 /// What each action on one fleet comes to, by how the two are set and by what the other

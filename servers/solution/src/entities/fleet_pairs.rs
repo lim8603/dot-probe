@@ -547,10 +547,7 @@ async fn remove(
             format!("solution {solution} runs on this pair — turn its redundancy off first"),
         ));
     }
-    sqlx::query("DELETE FROM fleet_pairs WHERE id = $1 AND holder_epoch IS NULL")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    crate::solution_fleets::undo(&mut tx, &[id]).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
