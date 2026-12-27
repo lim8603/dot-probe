@@ -843,6 +843,18 @@ async fn look_at(
     })
 }
 
+/// Refuses a start after a boot that is not waited for any more: a person may have stopped or
+/// started the fleet while the others were asked, and the report the start goes by may be from
+/// before its wait ended.
+async fn still_awaits_its_start(pool: &PgPool, install: Uuid, action: Action) -> ApiResult<()> {
+    if matches!(action, Action::Boot { .. }) && !awaits_its_start(pool, install).await {
+        return Err(ApiError::Validation(
+            "it no longer waits to be started".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// Whether a fleet a person starts goes its own way beside `other`, which has the last records:
 /// the two are no pair any more, may run side by side, and `other` runs. It does not go on in
 /// the place of that one then.
@@ -880,19 +892,17 @@ async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiR
     };
     let off = |settings: Option<PairSettings>| settings.is_some_and(|s| s.ha == HaMode::Off);
     let failover_is_off = off(fleet.saved()) || off(mine.sent.and_then(|sent| sent.settings()));
-    let mut asked = last_records(&fleet, &others, install, mine.sent.as_ref());
-    if let Some((last, other)) = asked
-        && !(action == Action::Start || takes_a_word(action, other, failover_is_off))
-    {
-        return Err(held_last_elsewhere(&fleet.host_name, other, last));
-    }
+    let asked = last_records(&fleet, &others, install, mine.sent.as_ref());
     let own_way = match asked {
-        Some((_, other)) => goes_its_own_way(pool, &fleet, mine, other, action).await?,
+        Some((last, other)) => {
+            if !(action == Action::Start || takes_a_word(action, other, failover_is_off)) {
+                return Err(held_last_elsewhere(&fleet.host_name, other, last));
+            }
+            goes_its_own_way(pool, &fleet, mine, other, action).await?
+        }
         None => false,
     };
-    if own_way {
-        asked = None;
-    }
+    let asked = asked.filter(|_| !own_way);
     let goes_on_alone = action == Action::Start
         && fleet.is_left_to_a_person()
         && fleet.waits_here(mine.sent.as_ref());
@@ -948,23 +958,16 @@ async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiR
             }
         }
     }
-    // A person may have stopped or started it while the others were asked, and the report this
-    // start goes by may be from before its wait ended.
-    if matches!(action, Action::Boot { .. }) && !awaits_its_start(pool, install).await {
-        return Err(ApiError::Validation(
-            "it no longer waits to be started".to_owned(),
-        ));
-    }
+    still_awaits_its_start(pool, install, action).await?;
     for (other, takes_over) in on_a_word {
         take_word(pool, install, action, &fleet, other, takes_over, word).await?;
         note(pool, other.id, Heard::PutDown).await?;
     }
-    let drives = mine.sent.as_ref().is_some_and(may_drive_without_a_lease);
     if goes_on_alone {
         note_alone(pool, install).await?;
     }
     let starts = Starts {
-        drives,
+        drives: mine.sent.as_ref().is_some_and(may_drive_without_a_lease),
         on_a_word: asked.is_some(),
         own_way,
     };
