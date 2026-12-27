@@ -143,11 +143,8 @@ function ReadStops({
   // A robot's own stop outlasts the release and the resume of the others, so it is told beside them.
   const own = !engaged && left > 0;
   const stageWords = t(`estopStatus.stage.${stage}`, { count: resuming ? estop.standing.length - unanswered : left });
-  const words = [
-    stageWords,
-    own ? t('estopStatus.stage.robots', { count: left }) : null,
-    unanswered > 0 ? t('estopStatus.unanswered', { count: unanswered }) : null,
-  ]
+  const unansweredWords = unanswered > 0 ? t('estopStatus.unanswered', { count: unanswered }) : null;
+  const words = [stageWords, own ? t('estopStatus.stage.robots', { count: left }) : null, unansweredWords]
     .filter(Boolean)
     .join(' · ');
   const nameOf = (stop: EstopStop) =>
@@ -171,7 +168,10 @@ function ReadStops({
       >
         <WarningAmberIcon sx={{ fontSize: 16 }} />
         <Box component="span" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {stale ? t('estopStatus.stageStale', { stage: stageWords }) : words}
+          {/* Robots not known to stand come first, as the cell may be cut short. */}
+          {stale
+            ? t('estopStatus.stageStale', { stage: [unansweredWords, stageWords].filter(Boolean).join(' · ') })
+            : words}
         </Box>
         <OpenIcon sx={{ fontSize: 16 }} />
       </ButtonBase>

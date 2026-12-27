@@ -1186,9 +1186,10 @@ export default function FleetView() {
   const estopStale = connectionStatus !== 'connected' || silentMs !== null;
   const stopAnswerOf = useCallback(
     (robotId: string) => {
-      if (estopStale) return 'unseen';
       const robot = robots.find((r) => r.robotId === robotId);
-      return robot ? stopAnswer(estop, robot, liveAlarms) : 'none';
+      const answer = robot ? stopAnswer(estop, robot, liveAlarms) : 'none';
+      // One not known to stand is to be gone to all the same.
+      return estopStale && answer !== 'unanswered' ? 'unseen' : answer;
     },
     [estopStale, estop, robots, liveAlarms],
   );

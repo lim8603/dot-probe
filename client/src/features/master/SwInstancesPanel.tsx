@@ -506,6 +506,15 @@ export default function SwInstancesPanel({
     [t],
   );
 
+  /**
+   * Changes or closes the install form. A word that the other fleet was seen stopped would send the
+   * install as it was refused, so what offers it goes with the form it was asked from.
+   */
+  function editInstall(next: InstallDraft | null) {
+    setInstall(next);
+    if (refused?.ask.action === 'install' && refused.other.remedy === 'confirm') setNotice(null);
+  }
+
   function runVerb(verb: SwControlVerb) {
     if (!selected) return;
     const accepted = {
@@ -866,7 +875,7 @@ export default function SwInstancesPanel({
                   )}
                   {isAgentRow &&
                     opButton('install', t('software.ops.install'), gate.install, () =>
-                      setInstall({ of: selected.id, lockedPackage: false, packageId: '', version: '' }),
+                      editInstall({ of: selected.id, lockedPackage: false, packageId: '', version: '' }),
                     )}
                   {opButton(
                     'start',
@@ -884,7 +893,7 @@ export default function SwInstancesPanel({
                     } else runVerb('Stop');
                   })}
                   {opButton('update', t('software.ops.update'), gate.update, () =>
-                    setInstall({
+                    editInstall({
                       of: selected.id,
                       lockedPackage: true,
                       packageId: selected.package_id,
@@ -991,7 +1000,7 @@ export default function SwInstancesPanel({
                     <Stack direction="row" spacing={1.25} sx={{ flexWrap: 'wrap', gap: 1.25 }}>
                       <PickField
                         value={install.packageId}
-                        onChange={(id) => setInstall({ ...install, packageId: id, version: '' })}
+                        onChange={(id) => editInstall({ ...install, packageId: id, version: '' })}
                         options={packages.map((pkg) => ({ id: pkg.id, label: pkg.name }))}
                         name={t('software.package')}
                         label={t('software.package')}
@@ -1001,7 +1010,7 @@ export default function SwInstancesPanel({
                       {/* The install is asked by version, so the version is the value. */}
                       <PickField
                         value={install.version}
-                        onChange={(version) => setInstall({ ...install, version })}
+                        onChange={(version) => editInstall({ ...install, version })}
                         options={installableVersions.map((release) => ({ id: release.version, label: release.version }))}
                         name={t('swPackages.columns.version')}
                         label={t('swPackages.columns.version')}
@@ -1024,7 +1033,7 @@ export default function SwInstancesPanel({
                       >
                         {t('software.ops.installGo')}
                       </Button>
-                      <Button variant="outlined" color="inherit" onClick={() => setInstall(null)}>
+                      <Button variant="outlined" color="inherit" onClick={() => editInstall(null)}>
                         {t('common:action.cancel')}
                       </Button>
                     </Stack>

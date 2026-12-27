@@ -15,9 +15,11 @@ import {
   SETTING_FIELDS,
   appliedOf,
   boundsOf,
+  changedOnly,
   readSettings,
   stepped,
   textOf,
+  updateOf,
   withoutPart,
   type HeldConfig,
   type SettingField,
@@ -172,7 +174,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       setBanner('ok');
     };
     let inEffect = config;
-    let left = typed;
+    let left = changedOnly(typed, reading.changed);
     const inForce = (part: FleetConfigPart, value: unknown) => {
       inEffect = { ...inEffect, [part]: value } as HeldConfig;
       setConfig(inEffect);
@@ -180,18 +182,22 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     let sending: FleetConfigPart | null = null;
     try {
       // One part at a time: those saved before a failure are in force, and the rest stays typed.
-      for (const { part, body } of reading.updates) {
+      for (const { part } of reading.updates) {
         if (!canEdit[part]) continue;
         sending = part;
-        inForce(part, await putFleetConfig(base, token, part, body));
+        // Read again, as another person may have saved the values that go along unchanged.
+        const now = { ...inEffect, [part]: await getFleetConfig(base, token, part) } as HeldConfig;
+        inForce(part, await putFleetConfig(base, token, part, updateOf(now, left, part).body));
         left = withoutPart(left, part);
         setTyped(left);
       }
       applied();
     } catch (error) {
       // A save whose answer was lost may be in force all the same: the part is read again, and what
-      // is typed counts as not saved only where it still differs.
-      if (sending !== null) {
+      // is typed counts as not saved only where it still differs. A refusal is taken at its word: a
+      // retention the fleet applied but could not save reads as in force too.
+      const failure = fleetFailureOf(error);
+      if (sending !== null && failure.kind === 'noAnswer') {
         const part = sending;
         await getFleetConfig(base, token, part).then(
           (value) => inForce(part, value),
@@ -201,7 +207,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       const unsaved = readSettings(inEffect, left).changed.size;
       setSavedBefore(changedCount - unsaved);
       if (unsaved === 0) applied();
-      else setBanner(fleetFailureOf(error));
+      else setBanner(failure);
     } finally {
       setSaving(false);
     }

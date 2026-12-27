@@ -65,6 +65,13 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('sends a person to the dock and the robot that halted in it, which nothing here lets go of', () => {
+    const said = { ko: '로봇에서 푸십시오', en: 'reset it on the robot', zh: '在机器人上解除' } as const;
+    for (const [lng, words] of Object.entries(said)) {
+      expect(alarmSentence(tOf(lng), 'PIO_HALTED_IN_DOCK', null, 'server text'), lng).toContain(words);
+    }
+  });
+
   it('words a robot stranded on a link, naming the node nearest it, in every language', () => {
     for (const lng of ['ko', 'en', 'zh']) {
       const text = alarmSentence(tOf(lng), 'robot_stranded_on_link', { nearest: 'N-C3' }, 'server text');

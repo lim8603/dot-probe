@@ -60,7 +60,10 @@ export function stopOf(estop: EstopLive | null | undefined, robotId: string): Es
   return stops.find((s) => s.scope === 'robot' && s.robot_id === robotId) ?? stops.find((s) => s.scope === 'fleet') ?? null;
 }
 
-/** The alarms of a VDA 5050 robot that stands in a pause, which is what a stop is to it. */
+/**
+ * The alarms of a VDA 5050 robot that stands in a pause, which is what a stop is to it. They tell of
+ * one that stands only beside `paused`: they may be raised while it still brakes.
+ */
 const STANDS_BY_PAUSE: ReadonlySet<string> = new Set(['VDA5050_STOPPED_BY_PAUSE', 'VDA5050_PAUSED_AT_ROBOT']);
 
 /**
@@ -73,14 +76,15 @@ export type StopAnswer = 'none' | 'asked' | 'unanswered' | 'stands';
 
 export function stopAnswer(
   estop: EstopLive | null | undefined,
-  robot: Pick<Robot, 'robotId' | 'fault'>,
+  robot: Pick<Robot, 'robotId' | 'fault' | 'paused'>,
   alarms: readonly Pick<AlarmLive, 'code' | 'source'>[],
 ): StopAnswer {
   if (!stopOf(estop, robot.robotId)) return 'none';
   const told = estop?.standing.find((s) => s.robot_id === robot.robotId);
   if (told && GROUP_OF_REASON[told.reason] === 'unanswered') return 'unanswered';
   if (robot.fault === 'EmergencyStop') return 'stands';
-  return alarms.some((a) => STANDS_BY_PAUSE.has(a.code) && a.source === robot.robotId) ? 'stands' : 'asked';
+  const byPause = robot.paused === true && alarms.some((a) => STANDS_BY_PAUSE.has(a.code) && a.source === robot.robotId);
+  return byPause ? 'stands' : 'asked';
 }
 
 /**
