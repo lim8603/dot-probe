@@ -264,17 +264,17 @@ class Orders(unittest.TestCase):
         self.assertIsNone(drill.longest_commit([(0, 9)], None, 10, 20), "none since")
 
     def test_commits_may_stand_as_long_as_the_database_misses_its_standby(self):
-        self.assertEqual(drill.allowed_stall(5000), 7)
-        self.assertEqual(drill.allowed_stall(60000), 62)
+        self.assertEqual(drill.allowed_stall(5000), 8)
+        self.assertEqual(drill.allowed_stall(60000), 63)
         for unknown in (0, None):
             self.assertIsNone(drill.allowed_stall(unknown))
-        self.assertEqual(drill.judge_stall(6.9, 7)[0], drill.PASS)
-        self.assertEqual(drill.judge_stall(7.1, 7)[0], drill.FAIL)
-        self.assertEqual(drill.judge_stall(7.1, 62)[0], drill.PASS)
-        self.assertEqual(drill.judge_stall(None, 7)[0], drill.UNREACHED)
+        self.assertEqual(drill.judge_stall(7.9, 8)[0], drill.PASS)
+        self.assertEqual(drill.judge_stall(8.1, 8)[0], drill.FAIL)
+        self.assertEqual(drill.judge_stall(8.1, 63)[0], drill.PASS)
+        self.assertEqual(drill.judge_stall(None, 8)[0], drill.UNREACHED)
         self.assertEqual(drill.judge_stall(1, None)[0], drill.UNREACHED)
-        said = drill.judge_stall(6.9, 7)[1]
-        self.assertIn("6.9 s", said)
+        said = drill.judge_stall(7.9, 8)[1]
+        self.assertIn("7.9 s", said)
         self.assertIn("wal_sender_timeout 5 s", said)
 
     def test_new_orders_have_to_complete(self):

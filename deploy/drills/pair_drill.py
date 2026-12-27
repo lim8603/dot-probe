@@ -42,14 +42,15 @@ Scenes:
                  made again with the hosts the other way round, and the one behind starts
                  first: it does not take over, and the other one does with its later records
   5   backup gone failover off, the backup's host and its database go down: commits stand no longer
-                 than the database takes to miss its standby and two seconds, new orders are
+                 than the database takes to miss its standby and three seconds, new orders are
                  taken and completed, the main says that its records are in one place only, and
                  it starts again though its database still waits for a standby. Once the backup's
                  database is back it holds what was written meanwhile, commits wait for it again
                  and the alarm is gone
   6   handed back failover off, the main's fleet stopped and its agent answering: the backup is
                  started only on a person's word. Stopped in its turn it had the last records,
-                 so the main is refused, by hand and after both hosts booted. Turned on again,
+                 so the main is refused, by hand and after both hosts booted, and does not start
+                 either when the backup is stopped after that. Turned on again,
                  the main comes back as the standby, its database rewound onto the backup's,
                  which drives all along and loses no order it said yes to
 
@@ -162,8 +163,8 @@ PRINTS_ACTIVE = "fleet: ACTIVE"
 PRINTS_RELEASED = "emptied synchronous_standby_names"
 
 # How much longer than the database takes to miss its standby a commit may stand: how often the
-# fleet looks.
-RELEASED_WITHIN = 2.0
+# fleet looks (2 s), and the time it takes to end the wait (1 s).
+RELEASED_WITHIN = 3.0
 # How long the drill waits for one commit, one order taken and one order ended before it calls
 # them stopped for good. Its own bounds, not the product's.
 COMMIT_LIMIT, TAKEN_LIMIT, ENDED_LIMIT = 60, 60, 120
@@ -2068,7 +2069,9 @@ class Drill:
 
     def handed_back(self, s: Scene) -> None:
         later = ("the main is refused, as the backup had the last records",
-                 "the main does not start after both hosts booted", "the main is installed",
+                 "the main does not start after both hosts booted",
+                 "the main waits for no start any more",
+                 "the main does not start when the backup is stopped", "the main is installed",
                  "the main stands by", "the main's database follows the backup's",
                  "the backup drives all along", "no order the backup said yes to is lost")
         self.ready(self.turned_off, self.served, lambda: self.stop_fleet("A"))
@@ -2105,12 +2108,23 @@ class Drill:
         if not refused and self.watch.now()["A"] != "absent":
             s.skip("the main was started on older records", *later[2:])
             return
-        self.note(f"the main still waits to be started: {self.awaits('A')}")
         if not self.drives("B", 30):
             self.note("the backup did not start by itself after the boot")
             self.control("B", "Start", "A")
         if not self.drives("B"):
             s.skip("the backup does not drive after the boot", *later[2:])
+            return
+        s.expect(later[2], self.wait(lambda: self.wait_over("A"), 30, 2), str(self.managed("A")))
+        self.stop_fleet("B")
+        stopped = time.monotonic()
+        time.sleep(15 if self.short else HEARD_SECS + 5)
+        if not s.judge(later[3], judge_never_ran(self.watch.since(stopped), "A")) \
+                and self.watch.now()["A"] != "absent":
+            s.skip("the main was started on older records", *later[4:])
+            return
+        self.control("B", "Start", "A")
+        if not self.drives("B"):
+            s.skip("the backup does not drive again after its stop", *later[4:])
             return
 
         run, began = self.watch.run_of("B"), time.monotonic()
@@ -2119,12 +2133,12 @@ class Drill:
         sender.start()
         try:
             self.save(ON)
-            self.went(s, later[2], self.put("A"))
+            self.went(s, later[4], self.put("A"))
             stands = self.wait(lambda: self.watch.now()["A"] == "standby", 60)
-            s.expect(later[3], stands, f"{self.watch.now()['A']} · {self.last_word('A')}")
+            s.expect(later[5], stands, f"{self.watch.now()['A']} · {self.last_word('A')}")
             follows = self.wait(lambda: self.db.try_sql("A", "SELECT pg_is_in_recovery()") == "t"
                                 and self.streams("A"), 180, 1)
-            s.expect(later[4], follows, "in recovery: "
+            s.expect(later[6], follows, "in recovery: "
                      f"{self.db.try_sql('A', 'SELECT pg_is_in_recovery()')}, streaming: "
                      f"{self.streams('A')} · " + self.sql(
                          "SELECT coalesce(string_agg(kind || ' ' || how, ', '), 'no event') "
@@ -2133,13 +2147,13 @@ class Drill:
         finally:
             gone.set()
             sender.join(15)
-        s.judge(later[5], judge_kept_driving(self.watch.since(began), "B", run, self.watch.run_of("B")))
+        s.judge(later[7], judge_kept_driving(self.watch.since(began), "B", run, self.watch.run_of("B")))
         yes = {name for _, name, went in sent if went == "taken"}
 
         def held() -> dict[str, set[str] | None]:
             return {side: self.orders_on(side) for side in ("B", "A")}
         self.wait(lambda: judge_nothing_lost(yes, held())[0] == PASS, 30, 1)
-        s.judge(later[6], judge_nothing_lost(yes, held()))
+        s.judge(later[8], judge_nothing_lost(yes, held()))
 
     # A person at the screens
 
@@ -2246,7 +2260,7 @@ SCENES = {
     "3e": Play("failover on, both return, both ran", Drill.both_ran, 3),
     "4": Play("the pair undone and made again", Drill.made_again, 4),
     "5": Play("failover off, the backup's host gone", Drill.backup_gone, 5.5),
-    "6": Play("failover off, taken over and handed back", Drill.handed_back, 6.5),
+    "6": Play("failover off, taken over and handed back", Drill.handed_back, 7),
 }
 # The one that goes through most of what a scene is made of; the ten minutes take no other beside
 # it, and each other one by itself but the ten-minute wait.
