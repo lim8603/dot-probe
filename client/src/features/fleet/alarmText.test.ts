@@ -52,6 +52,19 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('words a robot that stands on another map apart from one whose map is not switched on, naming both maps', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      const said = (params: Record<string, string>) =>
+        alarmSentence(tOf(lng), 'VDA5050_MAP_NOT_ENABLED', { map: 'floor-1', ...params }, 'server text')!;
+      const away = said({ variant: 'elsewhere', stands_on: 'floor-2' });
+      expect(away, lng).toContain('floor-1');
+      expect(away, lng).toContain('floor-2');
+      const off = said({});
+      expect(off, lng).not.toBe('server text');
+      expect(off, lng).not.toBe(away);
+    }
+  });
+
   it('words a robot stranded on a link, naming the node nearest it, in every language', () => {
     for (const lng of ['ko', 'en', 'zh']) {
       const text = alarmSentence(tOf(lng), 'robot_stranded_on_link', { nearest: 'N-C3' }, 'server text');
