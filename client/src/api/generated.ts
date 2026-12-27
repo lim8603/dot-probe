@@ -1780,7 +1780,11 @@ export interface components {
         PairSettings: {
             /** @description Automatic failover. */
             ha: components["schemas"]["HaMode"];
-            /** @description Where the pair keeps its ledger. Not used while `ha` is `off`. */
+            /**
+             * @description Where the pair keeps its ledger. While `ha` is `off`, `replicated` says that the standby of
+             *     this fleet's database is the other host's, and the fleet keeps its synchronous list in
+             *     step with it.
+             */
             ha_db: components["schemas"]["HaDb"];
             /**
              * Format: int32

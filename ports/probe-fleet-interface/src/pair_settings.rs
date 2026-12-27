@@ -141,7 +141,9 @@ pub fn lease_ttl_from_env_value(raw: Option<&str>) -> Result<u32, String> {
 pub struct PairSettings {
     /// Automatic failover.
     pub ha: HaMode,
-    /// Where the pair keeps its ledger. Not used while `ha` is `off`.
+    /// Where the pair keeps its ledger. While `ha` is `off`, `replicated` says that the standby of
+    /// this fleet's database is the other host's, and the fleet keeps its synchronous list in
+    /// step with it.
     pub ha_db: HaDb,
     /// How long the lease lasts after a renewal, seconds: about how long nothing drives the
     /// robots once the active fleet is lost. Not used while `ha` is `off`.

@@ -3789,7 +3789,7 @@
           },
           "ha_db": {
             "$ref": "#/components/schemas/HaDb",
-            "description": "Where the pair keeps its ledger. Not used while `ha` is `off`."
+            "description": "Where the pair keeps its ledger. While `ha` is `off`, `replicated` says that the standby of\nthis fleet's database is the other host's, and the fleet keeps its synchronous list in\nstep with it."
           },
           "lease_ttl_secs": {
             "type": "integer",
