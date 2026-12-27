@@ -51,13 +51,15 @@ interface FilterSelectProps {
   onChange: (value: string) => void;
   /** The first option is "All ..." (value `''`), which names the axis. */
   children: ReactNode;
+  disabled?: boolean;
 }
 
 /** Filter select without a label; the chosen value ("All organizations" and so on) is the display. Long text is ellipsized. */
-export function FilterSelect({ label, value, onChange, children }: FilterSelectProps) {
+export function FilterSelect({ label, value, onChange, children, disabled }: FilterSelectProps) {
   return (
     <TextField
       select
+      disabled={disabled}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       sx={{ flex: '0 1 auto', minWidth: 88, maxWidth: 200 }}

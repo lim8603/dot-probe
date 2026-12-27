@@ -334,6 +334,7 @@
     },
     "states": {
       "Active": "Active",
+      "Inactive": "Waiting",
       "Locked": "Locked",
       "Deleted": "Deleted"
     },
@@ -355,10 +356,12 @@
     "validation": {
       "usernameRequired": "This field is required",
       "usernameReserved": "This name is reserved (admin and role names are not allowed)",
+      "usernameMax": "At most {{max}} characters",
       "passwordRequired": "This field is required",
       "passwordMin": "Must be at least {{min}} characters",
       "passwordMax": "Must not exceed {{max}} bytes",
       "noteMax": "A note is at most {{max}} characters",
+      "contactMax": "A contact is at most {{max}} characters",
       "organizationRequired": "Select an organization"
     },
     "filter": {
@@ -367,12 +370,23 @@
       "allStates": "All states"
     },
     "filterPlaceholder": "Search by name…",
+    "waiting": "{{count}} waiting for activation",
+    "activation": {
+      "title": "Activate account",
+      "done": "Account {{name}} activated."
+    },
+    "refusal": {
+      "title": "Decline account request",
+      "message": "Decline the account request of “{{name}}”?",
+      "caption": "The requested account is removed. The same username can be requested again."
+    },
     "detail": {
       "placeholderTitle": "Select a user",
       "updatedAt": "Updated",
       "failedLogins": "Failed logins",
       "lockedUntil": "Locked until",
       "contact": "Contact",
+      "askedAt": "Requested",
       "outOfReach": "A {{role}} account cannot be changed with {{viewer}} rights",
       "alreadyDeleted": "This account is already deleted",
       "selfBlocked": "You cannot delete or lock your own account",
@@ -383,7 +397,9 @@
     "actions": {
       "changePassword": "Change password",
       "lock": "Lock account",
-      "unlock": "Unlock"
+      "unlock": "Unlock",
+      "activate": "Activate",
+      "refuse": "Decline"
     },
     "password": {
       "title": "Change password",
@@ -415,6 +431,9 @@
         "user_password_change": "Password changed",
         "user_lock": "Account locked",
         "user_unlock": "Account unlocked",
+        "user_signup": "Account requested",
+        "user_activate": "Account activated",
+        "user_signup_refuse": "Account request declined",
         "solution_start": "Solution started",
         "solution_stop": "Solution stopped",
         "solution_promote": "Solution promoted",
@@ -3528,6 +3547,10 @@
           "s5": {
             "title": "Editing",
             "body": "The card opens read-only. Press Edit to change contact, role and organization, then save — changing the role changes the permission table with it. The username stays; the password is set separately with Change password."
+          },
+          "s6": {
+            "title": "Account requests",
+            "body": "Someone without an account requests one from the sign-in page. A requested account is waiting and cannot sign in. Once an administrator activates it with a role and an organization, it can. Declining removes the account and frees its username."
           }
         }
       },
@@ -4002,6 +4025,9 @@
     "user": {
       "username_taken": "This username is taken (deleted accounts keep theirs) — use another name",
       "username_reserved": "\"{{username}}\" is reserved — admin and role names cannot be used",
+      "username_invalid": "A username has at most {{max}} characters, is not blank and has no space at either end",
+      "awaiting_activation": "The account is waiting for activation — activate it first",
+      "not_awaiting_activation": "The account is active already",
       "password_too_short": "The password must be at least {{min}} characters",
       "password_too_long": "The password must not exceed {{max}} bytes",
       "lock_self": "You cannot lock your own account",
@@ -4078,7 +4104,9 @@
     "auth": {
       "invalid_credentials": "Invalid username or password",
       "user_gone": "The account no longer exists — sign in again",
-      "account_disabled": "The account is disabled — ask an administrator"
+      "account_disabled": "The account is disabled — ask an administrator",
+      "awaiting_activation": "The account is waiting for activation — you can sign in once an administrator activates it",
+      "signups_full": "{{max}} accounts already wait for activation, so no more can be requested — ask an administrator"
     },
     "account": {
       "locked": "The account is locked — try again later or ask an administrator",

@@ -334,6 +334,7 @@
     },
     "states": {
       "Active": "启用",
+      "Inactive": "待启用",
       "Locked": "已锁定",
       "Deleted": "已删除"
     },
@@ -355,10 +356,12 @@
     "validation": {
       "usernameRequired": "此项为必填项",
       "usernameReserved": "该名称为保留名称（不允许使用 admin 或角色名）",
+      "usernameMax": "最多 {{max}} 个字符",
       "passwordRequired": "此项为必填项",
       "passwordMin": "至少需要 {{min}} 个字符",
       "passwordMax": "不能超过 {{max}} 字节",
       "noteMax": "备注最多 {{max}} 个字符",
+      "contactMax": "联系方式最多 {{max}} 个字符",
       "organizationRequired": "请选择组织"
     },
     "filter": {
@@ -367,12 +370,23 @@
       "allStates": "全部状态"
     },
     "filterPlaceholder": "按名称搜索…",
+    "waiting": "{{count}} 个账户待启用",
+    "activation": {
+      "title": "启用账户",
+      "done": "已启用账户 {{name}}。"
+    },
+    "refusal": {
+      "title": "拒绝账户申请",
+      "message": "确定拒绝“{{name}}”的账户申请吗？",
+      "caption": "所申请的账户将被删除，可以用同一用户名重新申请。"
+    },
     "detail": {
       "placeholderTitle": "请选择用户",
       "updatedAt": "更新日期",
       "failedLogins": "登录失败次数",
       "lockedUntil": "锁定至",
       "contact": "联系方式",
+      "askedAt": "申请时间",
       "outOfReach": "{{role}}账户无法以{{viewer}}权限修改",
       "alreadyDeleted": "该账户已被删除",
       "selfBlocked": "不能删除或锁定自己的账户",
@@ -383,7 +397,9 @@
     "actions": {
       "changePassword": "修改密码",
       "lock": "锁定账户",
-      "unlock": "解除锁定"
+      "unlock": "解除锁定",
+      "activate": "启用",
+      "refuse": "拒绝"
     },
     "password": {
       "title": "修改密码",
@@ -415,6 +431,9 @@
         "user_password_change": "修改密码",
         "user_lock": "锁定账户",
         "user_unlock": "解除锁定",
+        "user_signup": "申请账户",
+        "user_activate": "启用账户",
+        "user_signup_refuse": "拒绝账户申请",
         "solution_start": "启动解决方案",
         "solution_stop": "停止解决方案",
         "solution_promote": "晋级解决方案",
@@ -3528,6 +3547,10 @@
           "s5": {
             "title": "编辑",
             "body": "卡片以只读打开。按「编辑」修改联系方式、角色、组织后保存 — 更改角色后权限表随之变化。用户名不可更改，密码通过「更改密码」单独设置。"
+          },
+          "s6": {
+            "title": "账户申请",
+            "body": "没有账户的人可在登录页面申请账户。申请的账户处于「待启用」状态，无法登录。管理员指定角色和组织并启用后即可登录。拒绝后该账户被删除，用户名可再次使用。"
           }
         }
       },
@@ -4002,6 +4025,9 @@
     "user": {
       "username_taken": "该用户名已被使用（包括已删除账户）——请使用其他名称",
       "username_reserved": "“{{username}}”是保留名称——不能使用 admin 或角色名称",
+      "username_invalid": "用户名最多 {{max}} 个字符，不能为空，首尾不能有空格",
+      "awaiting_activation": "该账户正在等待启用——请先启用",
+      "not_awaiting_activation": "该账户已启用",
       "password_too_short": "密码至少需要 {{min}} 个字符",
       "password_too_long": "密码不能超过 {{max}} 字节",
       "lock_self": "不能锁定自己的账户",
@@ -4078,7 +4104,9 @@
     "auth": {
       "invalid_credentials": "用户名或密码错误",
       "user_gone": "账户已不存在——请重新登录",
-      "account_disabled": "账户已停用——请联系管理员"
+      "account_disabled": "账户已停用——请联系管理员",
+      "awaiting_activation": "账户正在等待启用——管理员启用后即可登录",
+      "signups_full": "已有 {{max}} 个账户等待启用，无法继续申请——请联系管理员"
     },
     "account": {
       "locked": "账户已锁定——请稍后重试或联系管理员",

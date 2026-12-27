@@ -6,7 +6,6 @@ import {
   Box,
   Button,
   Chip,
-  ListSubheader,
   MenuItem,
   Stack,
   Table,
@@ -24,7 +23,7 @@ import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import PageGuide from '../../components/layout/PageGuide';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
-import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
+import MasterDetailShell, { type DetailAttribute } from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import EditToggleBar from '../../components/master/EditToggleBar';
@@ -42,11 +41,16 @@ import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
+import { passwordProblem, passwordWords, usernameProblem, usernameWords } from '../auth/accountRules';
 import { hasPermission, type Permission } from '../auth/rbac';
 import { ROLE_LADDER, normalizeRole, type Role } from '../auth/authTypes';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
+import ActivateUserDialog from './ActivateUserDialog';
+import RoleSelect from './RoleSelect';
+import { SERVER_ROLES } from './serverRoles';
+import { usePendingSignups } from './usePendingSignups';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useOrganizationFilter } from './useOrganizationFilter';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
@@ -57,18 +61,8 @@ type CreateUser = components['schemas']['CreateUser'];
 type UpdateUser = components['schemas']['UpdateUser'];
 type UserActivity = components['schemas']['UserActivity'];
 
-/** Server role values (`ROLES` in the server's auth module), highest first. */
-const ROLES = ['Developer', 'Administrator', 'Manager', 'Operator'] as const;
-
-/** Reserved usernames, same as the server (case-insensitive); checked in the form before the server's 422. */
-const RESERVED_USERNAMES = ['admin', 'administrator', 'developer', 'manager', 'operator'];
-
 /** Server limit on an account note (`NOTE_MAX_CHARS`), in characters. */
 const NOTE_MAX_CHARS = 1000;
-
-/** Server password policy (`validate_password`); both limits count bytes. */
-const MIN_PASSWORD_LEN = 8;
-const MAX_PASSWORD_BYTES = 72;
 
 /** Activity kinds, the same vocabulary as the server's `ACTIVITY_KINDS` (`?kind=`). `all` means no filter. */
 const ACTIVITY_KINDS = ['all', 'login', 'action', 'permission'] as const;
@@ -137,8 +131,6 @@ const PERMISSION_ROWS = Object.keys(PERMISSION_LABEL_KEYS) as Permission[];
 
 /** Columns in ascending ladder order (operator -> developer), so each role containing the ones below shows as the table's shape. */
 const ROLE_COLUMNS: readonly Role[] = [...ROLE_LADDER].reverse();
-/** Role options follow the table's column order, mapped to the server spelling. */
-const ROLE_OPTION_ORDER =ROLE_COLUMNS.map((column) => ROLES.find((role) => normalizeRole(role) === column)!);
 /** Role label keys written as literals over the server spelling (`users.roles.Operator`); a computed key would widen the type. */
 const ROLE_LABEL_KEYS = {
   developer: 'users.roles.Developer',
@@ -260,56 +252,6 @@ function UserPermissionMatrix({ role }: { role: string }) {
         </Box>
       ))}
     </Box>
-  );
-}
-
-/**
- * Role as a select, in the add dialog and in inline card editing alike. Roles above the viewer's
- * own are listed but cannot be picked, each marked "locked" in words rather than by colour. Why
- * they are locked is said at the foot of the open list, the moment a role is being chosen, not
- * under the field all the time: a locked role cannot be picked, so the form never refuses one.
- */
-function RoleSelect({
-  value,
-  onChange,
-  withinReach,
-  selfRoleLabel,
-}: {
-  value: string;
-  onChange: (role: (typeof ROLES)[number]) => void;
-  withinReach: (role: string) => boolean;
-  selfRoleLabel: string;
-}) {
-  const { t } = useTranslation('solution');
-  const anyLocked = ROLES.some((role) => !withinReach(role));
-  return (
-    <TextField
-      select
-      fullWidth
-      required
-      label={t('users.form.role')}
-      value={value}
-      onChange={(event) => onChange(event.target.value as (typeof ROLES)[number])}
-    >
-      {ROLE_OPTION_ORDER.map((role) => {
-        const locked = !withinReach(role);
-        return (
-          <MenuItem key={role} value={role} disabled={locked}>
-            {t(`users.roles.${role}`)}
-            {locked && (
-              <Box component="span" sx={{ ml: 0.75, fontSize: fs.badge, fontWeight: 700 }}>
-                {t('users.form.roleLocked')}
-              </Box>
-            )}
-          </MenuItem>
-        );
-      })}
-      {anyLocked && (
-        <ListSubheader data-role-lock-note sx={{ lineHeight: 1.5, py: 1, fontSize: fs.help, whiteSpace: 'normal', maxWidth: 320 }}>
-          {t('users.form.roleLockNote', { role: selfRoleLabel })}
-        </ListSubheader>
-      )}
-    </TextField>
   );
 }
 
@@ -484,21 +426,8 @@ function PasswordDialog({
       z
         .object({ password: z.string(), confirm: z.string() })
         .superRefine((values, ctx) => {
-          const bytes = new TextEncoder().encode(values.password).length;
-          if (bytes < MIN_PASSWORD_LEN) {
-            ctx.addIssue({
-              code: 'custom',
-              path: ['password'],
-              message: t('users.validation.passwordMin', { min: MIN_PASSWORD_LEN }),
-            });
-          }
-          if (bytes > MAX_PASSWORD_BYTES) {
-            ctx.addIssue({
-              code: 'custom',
-              path: ['password'],
-              message: t('users.validation.passwordMax', { max: MAX_PASSWORD_BYTES }),
-            });
-          }
+          const problem = passwordProblem(values.password);
+          if (problem) ctx.addIssue({ code: 'custom', path: ['password'], message: passwordWords(t, problem) });
           if (values.confirm !== values.password) {
             ctx.addIssue({ code: 'custom', path: ['confirm'], message: t('users.password.mismatch') });
           }
@@ -592,6 +521,9 @@ function PasswordDialog({
  * - An account cannot delete itself (row icon disabled); the server refuses it too (409).
  * - Reserved usernames (admin and the role names) are checked in the form before the server's
  *   422.
+ * - An account asked for from the sign-in page waits (`state=Inactive`) until it is activated or
+ *   turned down here. The role it holds meanwhile means nothing, so none is shown, and nothing else
+ *   of it can be changed. How many wait stands beside the title, as the default filter hides them.
  */
 export default function UsersView() {
   const { t } = useTranslation('solution');
@@ -600,6 +532,7 @@ export default function UsersView() {
   const canManage = usePermission('users:manage');
   const [passwordTarget, setPasswordTarget] = useState<User | null>(null);
   const [lockBusy, setLockBusy] = useState(false);
+  const [activating, setActivating] = useState<User | null>(null);
   const selfId = useAppSelector((s) => s.auth.user?.id);
   const selfRole = useAppSelector((s) => s.auth.user?.role);
   /**
@@ -617,7 +550,7 @@ export default function UsersView() {
   );
   /** Signed-in user's role name, for the line under locked chips and the out-of-reach reason. */
   const selfRoleLabel = t(
-    `users.roles.${ROLES.find((role) => normalizeRole(role) === selfRole) ?? 'Operator'}`,
+    `users.roles.${SERVER_ROLES.find((role) => normalizeRole(role) === selfRole) ?? 'Operator'}`,
   );
   // An account's password stays as it is when an update leaves it out.
   const crud = useCrudResource<User, CreateUser | UpdateUser, 'password'>('users', {
@@ -636,14 +569,14 @@ export default function UsersView() {
     () =>
       z
         .object({
-          username: z.string().trim().min(1, t('users.validation.usernameRequired')),
+          username: z.string().trim(),
           contact: z.string(),
           // Counted in characters like the server, not UTF-16 units: a Korean note would otherwise
           // be held to the same limit while an emoji counted twice.
           note: z
             .string()
             .refine((value) => [...value.trim()].length <= NOTE_MAX_CHARS, t('users.validation.noteMax', { max: NOTE_MAX_CHARS })),
-          role: z.enum(ROLES),
+          role: z.enum(SERVER_ROLES),
           password: z.string(),
           // Typed twice on create, so a slip in a field that shows only dots is caught here.
           passwordConfirm: z.string(),
@@ -657,37 +590,13 @@ export default function UsersView() {
           const name = values.username.trim();
           // Same as the server: a reserved name is allowed only when an existing account keeps its exact name.
           const keepsOwnName = mode === 'edit' && name === originalUsername;
-          if (RESERVED_USERNAMES.includes(name.toLowerCase()) && !keepsOwnName) {
-            ctx.addIssue({
-              code: 'custom',
-              path: ['username'],
-              message: t('users.validation.usernameReserved'),
-            });
-          }
-          if (mode === 'create' && values.password.length === 0) {
-            ctx.addIssue({
-              code: 'custom',
-              path: ['password'],
-              message: t('users.validation.passwordRequired'),
-            });
-          }
-          // Measured in bytes, the same unit as the server policy.
-          const passwordBytes = new TextEncoder().encode(values.password).length;
-          if (values.password.length > 0 && passwordBytes < MIN_PASSWORD_LEN) {
-            ctx.addIssue({
-              code: 'custom',
-              path: ['password'],
-              message: t('users.validation.passwordMin', { min: MIN_PASSWORD_LEN }),
-            });
-          }
-          if (passwordBytes > MAX_PASSWORD_BYTES) {
-            ctx.addIssue({
-              code: 'custom',
-              path: ['password'],
-              message: t('users.validation.passwordMax', { max: MAX_PASSWORD_BYTES }),
-            });
-          }
-          if (mode === 'create' && values.passwordConfirm !== values.password) {
+          const nameWrong = keepsOwnName ? null : usernameProblem(name);
+          if (nameWrong) ctx.addIssue({ code: 'custom', path: ['username'], message: usernameWords(t, nameWrong) });
+          // The card's edit asks for no password: it has its own action.
+          if (mode === 'edit') return;
+          const secretWrong = passwordProblem(values.password);
+          if (secretWrong) ctx.addIssue({ code: 'custom', path: ['password'], message: passwordWords(t, secretWrong) });
+          if (values.passwordConfirm !== values.password) {
             ctx.addIssue({ code: 'custom', path: ['passwordConfirm'], message: t('users.password.mismatch') });
           }
         }),
@@ -716,7 +625,7 @@ export default function UsersView() {
               username: data.username,
               contact: data.contact ?? '',
               note: data.note ?? '',
-              role: (ROLES as readonly string[]).includes(data.role)
+              role: (SERVER_ROLES as readonly string[]).includes(data.role)
                 ? (data.role as FormValues['role'])
                 : 'Operator',
               password: '',
@@ -739,7 +648,8 @@ export default function UsersView() {
   const [editingFor, setEditingFor] = useState<string | null>(null);
   const [inlineSaving, setInlineSaving] = useState(false);
   const editing = !!selected && editingFor === selected.id;
-  const canEditSelected = !!selected && canManage && selected.state !== 'Deleted' && withinReach(selected.role);
+  const waits = selected?.state === 'Inactive';
+  const canEditSelected = !!selected && canManage && selected.state === 'Active' && withinReach(selected.role);
   const startEdit = () => {
     if (!selected || !canEditSelected) return;
     resetForm(selected);
@@ -789,9 +699,26 @@ export default function UsersView() {
   // through the merging `crud.patchFilter`, so a debounced callback's stale closure cannot revert
   // another filter.
   const { patchFilter } = crud;
-  const onUsernameFilterChange = useDebouncedCallback((value: string) =>
-    patchFilter('username', value),
-  );
+  const onNameSearch = useDebouncedCallback((value: string) => patchFilter('username', value));
+  // The search field keeps its own text; a new key empties it.
+  const [searchKey, setSearchKey] = useState(0);
+  // An account that waits has neither a role nor an organization, so a filter on one goes when the
+  // list turns to them: it would hide every one.
+  const showsWaiting = crud.query.filters.state === 'Inactive';
+  const selectState = (state: string) => {
+    if (state === 'Inactive') {
+      patchFilter('role', '');
+      orgFilter.onChange('');
+    }
+    patchFilter('state', state);
+  };
+  const pending = usePendingSignups(canManage, crud.items);
+  const showEveryWaiting = () => {
+    // Through the debounce, so a name typed just before does not come back over it.
+    onNameSearch('');
+    setSearchKey((n) => n + 1);
+    selectState('Inactive');
+  };
 
   // The list carries only what is needed to pick a user; the created date is a detail attribute.
   const columns: GridColDef[] = useMemo(
@@ -802,7 +729,8 @@ export default function UsersView() {
         headerName: t('users.columns.role'),
         width: 110,
         // A role is plain metadata; the row's one chip is its state.
-        valueFormatter: (value: string) => t(`users.roles.${value}`, { defaultValue: value }),
+        valueFormatter: (value: string, row: User) =>
+          row.state === 'Inactive' ? '—' : t(`users.roles.${value}`, { defaultValue: value }),
       },
       {
         field: 'state',
@@ -810,8 +738,8 @@ export default function UsersView() {
         width: 100,
         renderCell: (params) => (
           <Chip
-            color={params.value === 'Active' ? 'success' : 'default'}
-            variant={params.value === 'Active' ? 'filled' : 'outlined'}
+            color={params.value === 'Active' ? 'success' : params.value === 'Inactive' ? 'warning' : 'default'}
+            variant={params.value === 'Deleted' ? 'outlined' : 'filled'}
             label={t(`users.states.${params.value}`, { defaultValue: String(params.value) })}
           />
         ),
@@ -852,6 +780,12 @@ export default function UsersView() {
     [crud, dispatch, t, tc],
   );
 
+  // Who asks is what the decision rests on, so the contact is read in full.
+  const waitingAttributes = (user: User): DetailAttribute[] => [
+    { label: t('users.detail.contact'), value: user.contact, wide: true },
+    { label: t('users.detail.askedAt'), value: formatDateTime(user.created_at) },
+  ];
+
   return (
     <Box sx={{ px: 3.5, py: 2, height: '100%', boxSizing: 'border-box' }}>
       <MasterDetailLayout
@@ -861,7 +795,19 @@ export default function UsersView() {
         list={
           <CrudTable
             title={t('users.title')}
-            titleAdornment={<PageGuide page="users" />}
+            titleAdornment={
+              <>
+                <PageGuide page="users" />
+                {pending > 0 && !showsWaiting && (
+                  <Chip
+                    color="warning"
+                    label={t('users.waiting', { count: pending })}
+                    onClick={showEveryWaiting}
+                    data-testid="users-waiting"
+                  />
+                )}
+              </>
+            }
             titleBadge={crud.total}
             fillHeight
             columns={columns}
@@ -873,14 +819,15 @@ export default function UsersView() {
             selectedRowId={selectedId}
             toolbarSlot={
               <>
-                <SearchField placeholder={t('users.filterPlaceholder')} onChange={onUsernameFilterChange} />
+                <SearchField key={searchKey} placeholder={t('users.filterPlaceholder')} onChange={onNameSearch} />
                 <FilterSelect
                   label={t('users.columns.role')}
                   value={crud.query.filters.role ?? ''}
                   onChange={(value) => patchFilter('role', value)}
+                  disabled={showsWaiting}
                 >
                   <MenuItem value="">{t('users.filter.allRoles')}</MenuItem>
-                  {ROLES.map((role) => (
+                  {SERVER_ROLES.map((role) => (
                     <MenuItem key={role} value={role}>
                       {t(`users.roles.${role}`)}
                     </MenuItem>
@@ -889,9 +836,10 @@ export default function UsersView() {
                 <FilterSelect
                   label={t('users.columns.state')}
                   value={crud.query.filters.state ?? ''}
-                  onChange={(value) => patchFilter('state', value)}
+                  onChange={selectState}
                 >
                   <MenuItem value="Active">{t('users.states.Active')}</MenuItem>
+                  <MenuItem value="Inactive">{t('users.states.Inactive')}</MenuItem>
                   <MenuItem value="Deleted">{t('users.states.Deleted')}</MenuItem>
                   <MenuItem value="">{t('users.filter.allStates')}</MenuItem>
                 </FilterSelect>
@@ -899,6 +847,7 @@ export default function UsersView() {
                   organizations={orgs.organizations}
                   value={orgFilter.value}
                   onChange={orgFilter.onChange}
+                  disabled={showsWaiting}
                 />
               </>
             }
@@ -925,8 +874,10 @@ export default function UsersView() {
             <MasterDetailShell
               title={selected.username}
               titleAdornment={
-                // One state chip, by precedence: deleted, locked, active.
-                selected.state !== 'Active' ? (
+                // One state chip, by precedence: waiting, deleted, locked, active.
+                waits ? (
+                  <Chip color="warning" label={t('users.states.Inactive')} />
+                ) : selected.state !== 'Active' ? (
                   <Chip
                     variant="outlined"
                     label={t(`users.states.${selected.state}`, { defaultValue: selected.state })}
@@ -962,6 +913,15 @@ export default function UsersView() {
                       </span>
                     </Tooltip>
                   </>
+                ) : canManage && waits ? (
+                  <>
+                    <Button variant="outlined" color="error" onClick={() => void edit.openDelete(selected.id)}>
+                      {t('users.actions.refuse')}
+                    </Button>
+                    <Button variant="contained" onClick={() => setActivating(selected)}>
+                      {t('users.actions.activate')}
+                    </Button>
+                  </>
                 ) : canManage && selected.state !== 'Deleted' ? (
                   // Higher-role account: a reason line instead of the actions (the server answers 403 from `require_role_within_reach`).
                   <Typography variant="caption" sx={{ fontWeight: 700, color: 'probe.textFaint', whiteSpace: 'nowrap' }}>
@@ -983,35 +943,37 @@ export default function UsersView() {
                 ) : undefined
               }
               extra={
-                <Box>
-                  <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
-                    {t('users.detail.note')}
-                  </Typography>
-                  {editing ? (
-                    <Controller
-                      name="note"
-                      control={form.control}
-                      render={({ field, fieldState }) => (
-                        <TextField
-                          {...field}
-                          fullWidth
-                          multiline
-                          minRows={2}
-                          maxRows={6}
-                          label={<HintLabel label={t('users.form.note')} hint={t('users.form.noteHelp', { max: NOTE_MAX_CHARS })} />}
-                          error={!!fieldState.error}
-                          helperText={fieldState.error?.message}
-                        />
-                      )}
-                    />
-                  ) : (
-                    <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-                      {selected.note || '—'}
+                waits ? undefined : (
+                  <Box>
+                    <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+                      {t('users.detail.note')}
                     </Typography>
-                  )}
-                </Box>
+                    {editing ? (
+                      <Controller
+                        name="note"
+                        control={form.control}
+                        render={({ field, fieldState }) => (
+                          <TextField
+                            {...field}
+                            fullWidth
+                            multiline
+                            minRows={2}
+                            maxRows={6}
+                            label={<HintLabel label={t('users.form.note')} hint={t('users.form.noteHelp', { max: NOTE_MAX_CHARS })} />}
+                            error={!!fieldState.error}
+                            helperText={fieldState.error?.message}
+                          />
+                        )}
+                      />
+                    ) : (
+                      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                        {selected.note || '—'}
+                      </Typography>
+                    )}
+                  </Box>
+                )
               }
-              attributes={[
+              attributes={waits ? waitingAttributes(selected) : [
                 {
                   label: t('users.detail.contact'),
                   value: selected.contact,
@@ -1087,14 +1049,18 @@ export default function UsersView() {
                 },
               ]}
             >
-              <Typography variant="subtitle2" sx={{ mb: 1.25 }}>
-                {t('users.rbac.title')}
-              </Typography>
-              {/* While editing, the matrix follows the draft role, so changing the role updates the table. */}
-              <UserPermissionMatrix key={selected.id} role={editing ? draftRole : selected.role} />
-              {/* Another account's activity (failed logins, role changes) is for Administrator and above; the server guards it too. */}
-              {(canManage || selected.id === selfId) && (
-                <UserActivityPanel key={`act-${selected.id}`} userId={selected.id} />
+              {!waits && (
+                <>
+                  <Typography variant="subtitle2" sx={{ mb: 1.25 }}>
+                    {t('users.rbac.title')}
+                  </Typography>
+                  {/* While editing, the matrix follows the draft role, so changing the role updates the table. */}
+                  <UserPermissionMatrix key={selected.id} role={editing ? draftRole : selected.role} />
+                  {/* Another account's activity (failed logins, role changes) is for Administrator and above; the server guards it too. */}
+                  {(canManage || selected.id === selfId) && (
+                    <UserActivityPanel key={`act-${selected.id}`} userId={selected.id} />
+                  )}
+                </>
               )}
             </MasterDetailShell>
           ) : null
@@ -1211,7 +1177,34 @@ export default function UsersView() {
         </Box>
       </CrudEditFormDialog>
 
-      <CrudConfirmDeleteDialog edit={edit} targetName={(row) => row.username} />
+      <CrudConfirmDeleteDialog
+        edit={edit}
+        targetName={(row) => row.username}
+        words={(row) =>
+          row.state === 'Inactive'
+            ? {
+                title: t('users.refusal.title'),
+                message: t('users.refusal.message', { name: row.username }),
+                caption: t('users.refusal.caption'),
+                confirmLabel: t('users.actions.refuse'),
+              }
+            : undefined
+        }
+      />
+      {activating && (
+        <ActivateUserDialog
+          key={activating.id}
+          user={activating}
+          organizations={orgs.organizations}
+          withinReach={withinReach}
+          selfRoleLabel={selfRoleLabel}
+          onClose={() => setActivating(null)}
+          onSettled={() => {
+            setActivating(null);
+            crud.refresh();
+          }}
+        />
+      )}
       <PasswordDialog
         user={passwordTarget}
         onClose={() => setPasswordTarget(null)}

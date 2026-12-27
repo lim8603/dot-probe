@@ -334,6 +334,7 @@
     },
     "states": {
       "Active": "활성",
+      "Inactive": "대기",
       "Locked": "잠금",
       "Deleted": "삭제됨"
     },
@@ -355,10 +356,12 @@
     "validation": {
       "usernameRequired": "필수 항목입니다",
       "usernameReserved": "예약된 이름입니다 (admin·역할명 사용 불가)",
+      "usernameMax": "{{max}}자까지입니다",
       "passwordRequired": "필수 항목입니다",
       "passwordMin": "{{min}}자 이상이어야 합니다",
       "passwordMax": "{{max}}바이트를 초과할 수 없습니다",
       "noteMax": "메모는 {{max}}자까지입니다",
+      "contactMax": "연락처는 {{max}}자까지입니다",
       "organizationRequired": "조직을 선택하세요"
     },
     "filter": {
@@ -367,12 +370,23 @@
       "allStates": "전체 상태"
     },
     "filterPlaceholder": "이름으로 검색…",
+    "waiting": "활성화 대기 {{count}}건",
+    "activation": {
+      "title": "계정 활성화",
+      "done": "{{name}} 계정을 활성화했습니다."
+    },
+    "refusal": {
+      "title": "계정 신청 거절",
+      "message": "‘{{name}}’의 계정 신청을 거절할까요?",
+      "caption": "신청한 계정이 지워집니다. 같은 아이디로 다시 신청할 수 있습니다."
+    },
     "detail": {
       "placeholderTitle": "사용자를 선택하세요",
       "updatedAt": "수정일",
       "failedLogins": "로그인 실패 횟수",
       "lockedUntil": "잠금 해제 시각",
       "contact": "연락처",
+      "askedAt": "신청 시각",
       "outOfReach": "{{role}} 계정은 {{viewer}} 권한으로 고칠 수 없습니다",
       "alreadyDeleted": "이미 삭제된 계정입니다",
       "selfBlocked": "자기 계정은 지우거나 잠글 수 없습니다",
@@ -383,7 +397,9 @@
     "actions": {
       "changePassword": "비밀번호 변경",
       "lock": "계정 잠금",
-      "unlock": "잠금 해제"
+      "unlock": "잠금 해제",
+      "activate": "활성화",
+      "refuse": "거절"
     },
     "password": {
       "title": "비밀번호 변경",
@@ -415,6 +431,9 @@
         "user_password_change": "비밀번호 변경",
         "user_lock": "계정 잠금",
         "user_unlock": "잠금 해제",
+        "user_signup": "계정 신청",
+        "user_activate": "계정 활성화",
+        "user_signup_refuse": "계정 신청 거절",
         "solution_start": "솔루션 시작",
         "solution_stop": "솔루션 정지",
         "solution_promote": "솔루션 승격",
@@ -3528,6 +3547,10 @@
           "s5": {
             "title": "편집",
             "body": "카드는 읽기로 열린다. 「편집」을 눌러 연락처 · 역할 · 조직을 고치고 저장한다 — 역할을 바꾸면 권한 표가 함께 바뀐다. 사용자명은 바꾸지 않고, 비밀번호는 「비밀번호 변경」으로 따로 정한다."
+          },
+          "s6": {
+            "title": "계정 신청",
+            "body": "계정이 없는 사람은 로그인 화면에서 계정을 신청한다. 신청한 계정은 「대기」이고 로그인할 수 없다. 관리자가 역할과 조직을 정해 활성화하면 그때부터 로그인할 수 있다. 거절하면 계정이 지워지고 그 아이디를 다시 쓸 수 있다."
           }
         }
       },
@@ -4002,6 +4025,9 @@
     "user": {
       "username_taken": "이미 쓰는 사용자명입니다(삭제된 계정의 이름 포함) — 다른 이름을 쓰세요",
       "username_reserved": "「{{username}}」은(는) 예약된 이름입니다 — admin · 역할 이름은 쓸 수 없습니다",
+      "username_invalid": "사용자명은 {{max}}자까지이고, 비워 두거나 앞뒤에 공백을 둘 수 없습니다",
+      "awaiting_activation": "활성화를 기다리는 계정입니다 — 먼저 활성화하세요",
+      "not_awaiting_activation": "이미 활성화된 계정입니다",
       "password_too_short": "비밀번호는 {{min}}자 이상이어야 합니다",
       "password_too_long": "비밀번호는 {{max}}바이트를 넘을 수 없습니다",
       "lock_self": "자기 계정은 잠글 수 없습니다",
@@ -4078,7 +4104,9 @@
     "auth": {
       "invalid_credentials": "아이디 또는 비밀번호가 맞지 않습니다",
       "user_gone": "계정이 더는 없습니다 — 다시 로그인하세요",
-      "account_disabled": "사용할 수 없는 계정입니다 — 관리자에게 문의하세요"
+      "account_disabled": "사용할 수 없는 계정입니다 — 관리자에게 문의하세요",
+      "awaiting_activation": "활성화를 기다리는 계정입니다 — 관리자가 활성화하면 로그인할 수 있습니다",
+      "signups_full": "활성화를 기다리는 계정이 {{max}}개라 더 신청할 수 없습니다 — 관리자에게 문의하세요"
     },
     "account": {
       "locked": "계정이 잠겼습니다 — 나중에 다시 시도하거나 관리자에게 문의하세요",
