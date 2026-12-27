@@ -812,7 +812,7 @@
       "title": "갈래 · {{name}}",
       "when": "조건 · 설비가 세우는 신호 {{signals}}"
     },
-    "title": "규약",
+    "title": "설비 규약",
     "filterPlaceholder": "이름으로 검색…",
     "list": {
       "refCount": "{{count}}곳",
@@ -943,7 +943,7 @@
     "use": "사용",
     "useOn": "사용",
     "useOff": "사용 안 함",
-    "useOverride": "설비 기준정보는 「{{unit}}」입니다",
+    "useOverride": "설비에 등록된 값은 「{{unit}}」입니다",
     "useRevert": "기준값",
     "direction": "방향",
     "directionHint": "운반물이 이 포트를 지나는 쪽 — 비우면 양방향",
@@ -1014,7 +1014,7 @@
     "sameForAll": "모든 자리에 같게"
   },
   "settings": {
-    "title": "시스템 설정",
+    "title": "설정",
     "readOnly": "읽기 전용",
     "readOnlyBanner": "읽기 전용 — 편집 권한이 없습니다",
     "note": {
@@ -1201,7 +1201,7 @@
     "title": "개체 추가 · {{owner}}",
     "prefix": "시리얼 접두어",
     "prefixHelp": "예: TOTE- (뒤에 번호가 붙습니다)",
-    "prefixDefaultHelp": "기본값은 <settingsLink>시스템 설정</settingsLink>에서 바꿉니다 — 여기서 고쳐 쓸 수 있습니다",
+    "prefixDefaultHelp": "기본값은 <settingsLink>설정</settingsLink>에서 바꿉니다 — 여기서 고쳐 쓸 수 있습니다",
     "prefixAsset": "자산번호 접두어",
     "startNo": "시작 번호",
     "startNoHelp": "0001 처럼 적으면 자릿수가 유지됩니다",
@@ -1759,7 +1759,7 @@
         "default": "승격 · 관제를 고르지 않음(서버 설정 주소) · {{time}}"
       }
     },
-    "title": "솔루션 관리",
+    "title": "솔루션",
     "filterPlaceholder": "이름으로 검색…",
     "filterAll": "전체",
     "updateAvailable": "업데이트 가능",
@@ -2388,7 +2388,7 @@
         "pass": "고정된 배경 버전 위에서 월드 IR 조립 확인됨"
       },
       "recorded_ports_current": {
-        "pass": "팩에 기록된 포트가 지금 설비 기준정보와 같습니다"
+        "pass": "팩에 기록된 포트가 지금 등록된 설비의 포트와 같습니다"
       },
       "pins_resolve": {
         "pass": "소프트웨어 · 규약 · 작업지시서 · 작업양식 · 릴리즈 고정 버전을 모두 찾았습니다"
@@ -2429,7 +2429,7 @@
     "noAutoPropagate": "자동 반영되지 않습니다 — 각 솔루션에서 '배경 업데이트'를 실행해야 합니다"
   },
   "backgrounds": {
-    "title": "배경",
+    "title": "배경 도면",
     "filterPlaceholder": "이름으로 검색…",
     "deleteBlocked": "솔루션 {{count}}개가 이 배경을 씁니다",
     "columns": {
@@ -2930,18 +2930,18 @@
         "distribute-h": "가로 등간격",
         "distribute-v": "세로 등간격"
       },
-      "masterData": "기준정보",
+      "masterData": "등록 정보",
       "equipmentType": "설비 타입",
       "delete": "삭제",
       "empty": "도면에서 고른 것의 속성이 여기에 보입니다",
       "instanceOpen": "열기",
-      "instanceHint": "이름 · 타입 · 속성은 기준정보에서 고칩니다",
+      "instanceHint": "이름 · 타입 · 속성은 「설비」 화면에서 고칩니다",
       "instanceGeneric": "범용 타입",
       "protocol": "규약",
       "protocolSelect": "규약",
       "protocolNone": "없음 (물리만)",
-      "protocolOpen": "기준정보에서 열기",
-      "protocolHint": "규약 본문은 기준정보에서 고칩니다 — 여기서는 참조와 타임아웃 오버라이드만",
+      "protocolOpen": "「설비 규약」에서 열기",
+      "protocolHint": "규약 본문은 「설비 규약」 화면에서 고칩니다 — 여기서는 참조와 타임아웃 오버라이드만",
       "protocolStages": "{{count}}단계",
       "protocolVersion": "v{{version}}",
       "protocolOverrides": "타임아웃 오버라이드",
@@ -2993,13 +2993,13 @@
       "placing": "{{name}} — 도면에서 놓을 자리를 누르세요",
       "loading": "설비 목록을 불러오는 중…",
       "loadFailed": "설비 목록을 불러오지 못했습니다: {{detail}}",
-      "empty": "등록된 설비가 없습니다 — 기준정보에서 먼저 등록하세요",
+      "empty": "등록된 설비가 없습니다 — 「설비」 화면에서 먼저 등록하세요",
       "unplaced": "미배치",
       "placedHere": "이 도면에 있음",
       "placedElsewhere": "{{name}}에 배치됨",
       "tipPlacedHere": "같은 설비를 두 번 놓을 수 없습니다",
       "tipElsewhere": "다른 솔루션에 배치된 설비입니다 — 이동형이면 그대로 고릅니다",
-      "register": "＋ 기준정보에서 등록"
+      "register": "＋ 설비 등록"
     }
   },
   "software": {
@@ -3310,7 +3310,7 @@
     }
   },
   "fleetPairs": {
-    "title": "관제 짝",
+    "title": "관제 이중화",
     "empty": "관제 짝이 없습니다",
     "columns": {
       "name": "이름",
@@ -3439,7 +3439,7 @@
       "former": "{{other}}의 관제와는 짝이 풀렸지만, 같은 짝이던 둘이 함께 돌면 같은 로봇을 몰 수 있습니다. 이제 서로 상관없는 관제면 {{host}}의 관제 설치본을 지우고 다시 등록하세요.",
       "orSeen": "{{other}}의 호스트를 살릴 수 없으면, 그곳에서 관제가 멈춘 것을 직접 확인한 뒤 이어 갈 수 있습니다.",
       "orTakeOver": "{{other}}의 관제를 다시 시작할 수 없으면, 빠진 주문이 있을 수 있음을 확인한 뒤 {{host}}에서 이어 갈 수 있습니다.",
-      "turnOffFirst": "{{other}}의 호스트를 살릴 수 없으면, 「관제 짝」 화면에서 자동 전환을 「끔」으로 저장한 뒤 {{host}}에서 다시 「기동」을 누르세요. 그러면 {{other}}의 관제가 멈춘 것을 확인하고 이어 갈 수 있습니다.",
+      "turnOffFirst": "{{other}}의 호스트를 살릴 수 없으면, 「관제 이중화」 화면에서 자동 전환을 「끔」으로 저장한 뒤 {{host}}에서 다시 「기동」을 누르세요. 그러면 {{other}}의 관제가 멈춘 것을 확인하고 이어 갈 수 있습니다.",
       "records": {
         "other": "마지막 기록은 {{other}}에 있어, {{host}}에서 이어 가면 빠지는 주문이 있을 수 있습니다.",
         "unknown": "마지막 기록이 두 호스트 가운데 어느 쪽에 있는지 알 수 없어, {{host}}에서 이어 가면 빠지는 주문이 있을 수 있습니다."
@@ -3606,7 +3606,7 @@
           },
           "s4": {
             "title": "전원과 규약",
-            "body": "전기 사양은 설치 도면이 든다. 규약은 이 화면이 든다 — 개체의 포트마다 고르고, 매체가 RF 인 규약에서만 통신 ID 칸이 선다. 규약 본문은 기준정보 「규약」에서 고친다."
+            "body": "전기 사양은 설치 도면이 든다. 규약은 이 화면이 든다 — 개체의 포트마다 고르고, 매체가 RF 인 규약에서만 통신 ID 칸이 선다. 규약 본문은 「설비 규약」 화면에서 고친다."
           },
           "s5": {
             "title": "방향과 접점 오프셋",
@@ -3782,7 +3782,7 @@
       "layoutEditor": {
         "notices": {},
         "sections": {
-          "s1": { "title": "배치", "body": "기준정보에 등록된 설비를 「배치」 칸에서 고른 뒤 도면을 누르면 그 자리에 놓인다. 편집기는 설비를 만들지 않는다 — 새 설비는 기준정보 > 설비에서 등록한다." },
+          "s1": { "title": "배치", "body": "등록된 설비를 「배치」 칸에서 고른 뒤 도면을 누르면 그 자리에 놓인다. 편집기는 설비를 만들지 않는다 — 새 설비는 「설비」 화면에서 등록한다." },
           "s2": { "title": "이동 잠금", "body": "열 때마다 이동이 잠긴다. 새로 놓기와 영역 꼭짓점 편집은 막지 않는다. 놓인 노드 · 설비를 끌어 옮기려면 머리 띠의 「이동 잠김」을 눌러 푼다." },
           "s3": { "title": "저장과 나가기", "body": "저장하면 도면에 그린 영역 · 노드 · 링크 · 포트 · 설비 배치가 새로 쓰인다. 저장하지 않은 변경이 있으면 닫기 · 새로 고침 앞에서 한 번 묻는다." },
           "s4": { "title": "편집할 수 있는 솔루션", "body": "초안 솔루션만 고칠 수 있다. 라이브 · 보관 솔루션은 읽기로 열리며, 고치려면 복사해 새 초안에서 고친다." }
@@ -4095,7 +4095,7 @@
       "software_install": "호스트의 소프트웨어 설치 · 업데이트는 관리자 이상만 할 수 있습니다",
       "software_register": "소프트웨어 패키지 등록은 개발자만 할 수 있습니다",
       "force_stop": "호스트 프로세스 강제 종료는 개발자만 할 수 있습니다",
-      "master_write": "기준정보 변경은 관리자 이상만 할 수 있습니다",
+      "master_write": "등록 정보는 관리자 이상만 바꿀 수 있습니다",
       "confirm_stop": "관제 확인 없이 정지를 확정하려면 관리자 이상이어야 합니다",
       "solution_operate": "솔루션 운영(시작 · 정지)은 매니저 이상만 할 수 있습니다",
       "override_write": "라이브 솔루션에서 대상을 켜고 끄려면 매니저 이상이어야 합니다",
@@ -4171,10 +4171,10 @@
       "curve_invalid": "링크 {{link}}의 곡선을 쓸 수 없습니다: {{reason}} — 편집기에서 곡선을 고치세요",
       "curve_detached": "링크 {{link}}의 곡선 끝이 노드 {{node}}에서 {{gap}}m 떨어져 있습니다 — 곡선은 출발 노드에서 시작해 도착 노드에서 끝나야 합니다",
       "curve_crosses_itself": "링크 {{link}}의 곡선이 스스로 교차합니다 — 편집기에서 곡선을 고치세요",
-      "unit_not_registered": "레이아웃에 놓인 설비 가운데 기준정보에 없는 것이 있습니다: {{units}} — 그 배치를 빼세요"
+      "unit_not_registered": "레이아웃에 놓인 설비 가운데 등록되지 않은 것이 있습니다: {{units}} — 그 배치를 빼세요"
     },
     "override": {
-      "robot_unknown": "기준정보에 없는 로봇입니다({{id}}) — 로봇을 먼저 등록하세요",
+      "robot_unknown": "등록되지 않은 로봇입니다({{id}}) — 로봇을 먼저 등록하세요",
       "live_only": "운영 중 켜고 끄기는 라이브 솔루션에서만 됩니다 — 초안은 레이아웃 편집기에서 바꾸세요",
       "fleet_state_unknown": "관제 상태를 읽지 못했습니다: {{reason}}"
     },
@@ -4182,10 +4182,10 @@
       "policy_invalid": "관제가 이 정책을 거절합니다: {{reason}} — 값을 고치기 전에는 관제가 인계를 받지 않습니다",
       "policy_unknown_keys": "어떤 관제 옵션도 아닌 키가 있습니다: {{keys}} — 관제는 정책을 받지만 이 키는 읽지 않습니다",
       "job_templates_without_steps": "단계가 없는 작업양식 {{count}}개: {{names}} — 관제가 실행할 단계를 하나 이상 넣어야 이 작업양식으로 주문을 받을 수 있습니다",
-      "payload_weight_missing": "무게가 없는 운반물 {{count}}개: {{names}} — 로봇은 짐의 무게로 가감속을 정하고 정격 초과도 무게로 판정합니다. 운반물 기준정보에 무게를 입력하세요",
+      "payload_weight_missing": "무게가 없는 운반물 {{count}}개: {{names}} — 로봇은 짐의 무게로 가감속을 정하고 정격 초과도 무게로 판정합니다. 「운반물」 화면에서 무게를 입력하세요",
       "payloads_not_declared": "이 솔루션이 나르는 운반물을 선언하지 않았습니다 — 구성 탭 「운반물」에서 고르세요",
-      "payload_size_missing": "넘어짐 한계를 계산할 수 없는 운반물 {{count}}개: {{names}} — 길이 · 폭과 높이(또는 무게 중심 높이)가 없으면 로봇은 이 짐의 넘어짐 한계 없이 다른 한계로만 달립니다. 운반물 기준정보에 입력하세요",
-      "model_stance_missing": "넘어짐 한계를 계산할 수 없는 로봇 모델 {{count}}개: {{names}} — 지지 폭 · 적재면 높이 · 차체 무게 중심 높이가 없으면 로봇은 짐을 싣고 옆으로 넘어지는 한계를 계산하지 않습니다. 로봇 모델 기준정보에 입력하세요",
+      "payload_size_missing": "넘어짐 한계를 계산할 수 없는 운반물 {{count}}개: {{names}} — 길이 · 폭과 높이(또는 무게 중심 높이)가 없으면 로봇은 이 짐의 넘어짐 한계 없이 다른 한계로만 달립니다. 「운반물」 화면에서 입력하세요",
+      "model_stance_missing": "넘어짐 한계를 계산할 수 없는 로봇 모델 {{count}}개: {{names}} — 지지 폭 · 적재면 높이 · 차체 무게 중심 높이가 없으면 로봇은 짐을 싣고 옆으로 넘어지는 한계를 계산하지 않습니다. 「로봇」 화면의 모델에 입력하세요",
       "no_carrying_model": "짐을 싣는 로봇이 배정되지 않았습니다",
       "job_templates_unusable_steps": "관제가 실행할 수 없는 단계가 있는 작업양식 {{count}}개: {{names}} — 모든 단계에 관제가 아는 동작과 대상이 있어야 관제가 이 작업양식을 설치합니다",
       "live_fleet_inherited": "지금 라이브 {{solution}}의 관제 {{fleet}}를 물려받습니다",
@@ -4193,7 +4193,7 @@
       "live_fleet_missing": "메인 관제를 고르지 않았습니다 — 라이브 솔루션은 메인 관제가 있어야 합니다",
       "live_fleet_missing_inherited": "지금 라이브 {{solution}}에 메인 관제가 없습니다 — 정지 상태에서 「관제 바꾸기」로 고른 뒤 승격하세요",
       "live_fleet_reserved": "{{host}}는 {{background}} 배경의 라이브 관제입니다({{solution}}) — 다른 관제를 고르세요",
-      "recorded_ports_changed": "되살릴 팩의 포트 {{count}}개가 그 뒤 설비 기준정보에서 바뀌었습니다: {{ports}} — 롤백은 기록된 팩 그대로 돕니다. 현장 설비를 실제로 옮기거나 바꿨다면 복제해 다시 그리세요",
+      "recorded_ports_changed": "되살릴 팩의 포트 {{count}}개가 그 뒤 「설비」 화면에서 바뀌었습니다: {{ports}} — 롤백은 기록된 팩 그대로 돕니다. 현장 설비를 실제로 옮기거나 바꿨다면 복제해 다시 그리세요",
       "recorded_ports_unknown": "비교할 기록된 팩이 없어 포트 변경을 확인하지 않았습니다",
       "no_doors": "경로 위에 문 규약을 쓰는 설비가 없습니다",
       "no_door_passers": "문 매체의 PIO 모듈을 가진 로봇 모델이 배정되지 않아, 문을 지나는 로봇이 없습니다",
@@ -4209,23 +4209,23 @@
       "and_more": "외 {{count}}개",
       "loaded_model": "{{model}} · 「{{payload}}」 적재",
       "overlay_unchecked": "오버레이가 먼저 구조 검증을 통과해야 합니다",
-      "no_dimensions": "배정 로봇 모델에 폭 · 깊이 치수가 없습니다 — 로봇 모델 기준정보에 입력하세요",
+      "no_dimensions": "배정 로봇 모델에 폭 · 깊이 치수가 없습니다 — 「로봇」 화면의 모델에 입력하세요",
       "no_robots": "배정된 로봇이 없습니다 — 로봇 탭에서 최소 한 대를 배정해야 라이브로 갈 수 있습니다",
       "too_few_nodes": "배정 로봇 {{robots}}대 > 켜진 노드 {{nodes}}개 — 로봇마다 설 자리(노드)가 있어야 합니다",
       "too_few_chargers": "충전기 {{chargers}}대 < 필요 {{need}}대 (로봇 {{robots}}대 × {{percent}}%) — 비율은 설정 `gate.charger_ratio` 로 바꿉니다",
       "no_driving_model": "주행하는 로봇 모델이 배정되지 않았습니다",
-      "deviation_limits_missing": "이탈 문턱이 없는 로봇 모델 {{count}}개: {{names}} — 로봇 모델 기준정보에 경로 이탈 거리와 헤딩 오차를 입력하세요",
+      "deviation_limits_missing": "이탈 문턱이 없는 로봇 모델 {{count}}개: {{names}} — 「로봇」 화면의 모델에 경로 이탈 거리와 헤딩 오차를 입력하세요",
       "no_swap_station": "배터리 교체장치가 배치되지 않았습니다 — 충전 방식 솔루션이면 충전기 수 검사가 대신합니다",
-      "model_cycle_missing": "가동 · 충전 시간이 없는 로봇 모델 {{count}}개: {{names}} — 로봇 모델 기준정보에 만충 가동 시간과 충전 시간을 입력하세요",
+      "model_cycle_missing": "가동 · 충전 시간이 없는 로봇 모델 {{count}}개: {{names}} — 「로봇」 화면의 모델에 만충 가동 시간과 충전 시간을 입력하세요",
       "station_spares_missing": "예비 배터리 수가 없는 교체장치 {{count}}개: {{names}} — 설비 타입 제원에 예비 배터리 수를 입력하세요",
       "unnamed_swap_station": "교체장치 (개체 미지정)",
       "too_few_spare_batteries": "예비 배터리 {{spares}}개 < 필요 {{need}}개 (로봇 {{units}}대 × 충전 시간 ÷ 가동 시간의 합) — 교체장치의 예비 배터리 수를 늘리거나 로봇 모델의 시간값을 확인하세요",
       "policy_unread": "정책을 읽을 수 없어 검사하지 않았습니다",
-      "payloads_gone": "선언한 운반물 {{count}}개가 기준정보에 없습니다 — 구성 탭 「운반물」에서 선언을 고치세요",
+      "payloads_gone": "선언한 운반물 {{count}}개가 등록되어 있지 않습니다 — 구성 탭 「운반물」에서 선언을 고치세요",
       "payloads_uncarried": "배정 로봇이 나를 수 없는 운반물 {{count}}개: {{payloads}} — 그 운반물을 다루는 로봇 모델을 배정하거나 선언에서 빼세요",
       "payload_no_forklift": "「{{name}}」(팔레트 — 포크 로봇 없음)",
       "payload_no_slot": "「{{name}}」(적재 자리가 있는 로봇 없음)",
-      "payload_handling_missing": "적재 방식이 없는 운반물 {{count}}개: {{names}} — 운반물 기준정보에 적재 방식을 입력하세요",
+      "payload_handling_missing": "적재 방식이 없는 운반물 {{count}}개: {{names}} — 「운반물」 화면에서 적재 방식을 입력하세요",
       "too_few_wait_nodes": "대기 가능 노드 {{nodes}}개 < 배정 로봇 {{robots}}대 — 노드 카드에서 「정비 · 대기 지점」을 켜거나 대기 영역을 그리세요",
       "links_duplicated": "같은 노드쌍에 링크가 둘 이상입니다 ({{count}}건): {{links}} — 하나만 남기세요",
       "links_zero_speed": "속도 제한이 0 인 링크 {{count}}개: {{links}} — 0 은 통행 불가입니다. 미지정이면 비워 두세요",
@@ -4259,13 +4259,13 @@
       "two_way_narrow": "「{{model}}」 두 대가 교행하기엔 좁은 양방향 링크 {{count}}쌍 (필요 {{need}} m): {{pairs}} — 링크 카드 「폭」으로 실측을 적거나 예외로 두세요",
       "two_way_width_unknown": "폭을 알 수 없는 양방향 링크 {{count}}쌍: {{pairs}} — 배경에 양쪽 벽이 없고 링크 카드 「폭」도 비어 있습니다",
       "drive_missing": "구동방식이 없는 로봇 모델 {{count}}개: {{names}} — 조향식이면 회전 반경도 함께 입력하세요",
-      "turning_radius_missing": "회전 반경이 없는 조향식 로봇 모델 {{count}}개: {{names}} — 로봇 모델 기준정보에 입력하세요",
+      "turning_radius_missing": "회전 반경이 없는 조향식 로봇 모델 {{count}}개: {{names}} — 「로봇」 화면의 모델에 입력하세요",
       "turns_too_tight": "「{{model}}」 회전 반경 {{radius}} m 가 돌지 못하는 꺾임 · 곡선 {{count}}곳: {{turns}} — 꺾임 앞뒤 링크를 늘리거나 곡선을 펴거나 예외로 두세요",
       "tight_turn": "{{node}} ({{from}}→{{node}}→{{to}}) 꺾임 {{angle}}° · 필요 {{need}} m > 링크 {{budget}} m",
       "door_narrow": "{{door}} {{opening}} m < {{model}} {{width}} m",
       "door_leaf_node": "{{node}} +{{distance}} m ({{door}}, {{model}})",
       "overlay_not_object": "오버레이가 객체가 아닙니다",
-      "placement_units_missing": "배치 {{ids}} 가 참조하는 설비 개체가 기준정보에 없습니다",
+      "placement_units_missing": "배치 {{ids}} 가 참조하는 설비 개체가 등록되어 있지 않습니다",
       "protocol_bodies_missing": "규약 본문이 고정되지 않은 포트 {{count}}: {{ports}}",
       "rf_ports_unaddressed": "통신 ID 없는 RF 포트 {{count}} — RF 규약은 로봇이 부를 주소가 있어야 합니다 (포트 {{ports}})",
       "ports_without_node": "접점 없는 포트 {{count}} — 켜진 포트는 로봇이 서는 노드를 알아야 합니다 (포트 {{ports}})",

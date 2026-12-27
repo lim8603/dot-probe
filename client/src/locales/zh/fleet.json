@@ -15,7 +15,7 @@
       "review": "{{robot}} — 确认位置和朝向"
     },
     "error": {
-      "unregistered": "基准信息中没有匹配 {{robot}} 的机器人。请先登记机器人。",
+      "unregistered": "没有与 {{robot}} 匹配的已登记机器人。请先登记机器人。",
       "saveFailed": "初始位置保存失败：{{detail}}"
     }
   },
@@ -54,7 +54,7 @@
     "standbyIncompatible": "已连接到无法接管的备用管控 · 不接收订单",
     "standbyIncompatibleNoOrders": "该备用管控无法接管：其版本与管控数据库的架构不匹配。需要更新哪一方请查看管控日志",
     "standbyManual": "已连接到不会自行接管的待机管控 · 不接收订单",
-    "standbyManualNoOrders": "该待机管控目前不会自行接管。其数据库可能落后，或两台主机的冗余设置不同 — 请恢复另一方管控，并在「冗余对」页面检查设置和待机数据库。若另一方无法恢复，请将自动切换保存为「关闭」，停止此管控后重新启动并确认",
+    "standbyManualNoOrders": "该待机管控目前不会自行接管。其数据库可能落后，或两台主机的冗余设置不同 — 请恢复另一方管控，并在「管控冗余」页面检查设置和待机数据库。若另一方无法恢复，请将自动切换保存为「关闭」，停止此管控后重新启动并确认",
     "streamBehind": "{{count}} 个订单事件已写入订单账本，但尚未发送到事件流（Redis）— 最早的一个已等待 {{s}} 秒。订单不会丢失：它们在账本中，事件流恢复接收后按顺序发送。",
     "ledgerStalled": "无法写入管控数据库 — 不接收新订单，未写入订单的机器人指令暂缓。数据库恢复响应后自动解除。",
     "ledgerStalledNoOrders": "管控数据库无法写入期间不接收新订单",
@@ -1079,7 +1079,7 @@
     "addOrder": "添加订单",
     "addMission": "添加任务",
     "addMissionWhy": "任务由订单生成 — 请在订单页签添加",
-    "registerRobotWhy": "机器人在基准信息中注册",
+    "registerRobotWhy": "机器人在「机器人」页面中登记",
     "registerRobot": "注册机器人",
     "markAllRead": "全部已读",
     "more": "更多",
@@ -1096,7 +1096,7 @@
     "timelineTitle": "暂无事件",
     "rosterTitle": "未收到机器人",
     "mapTitle": "尚无底图",
-    "mapDescription": "在主数据 > 底图中导入图纸后，将显示在实时地图上。"
+    "mapDescription": "在「底图」页面中导入图纸后，将显示在实时地图上。"
   },
   "event": {
     "SimulationStarted": "仿真开始",
@@ -1193,7 +1193,7 @@
     },
     "zoneTaxonomy": "分类：{{taxonomy}}",
     "portLevel": "第 {{level}} 层",
-    "robotNotRegistered": "该机器人未在基准信息中登记，无法启用或停用。请先登记机器人。",
+    "robotNotRegistered": "该机器人未登记，无法启用或停用。请先登记机器人。",
     "writeFailed": "无法更改启用状态：{{detail}}",
     "waitingForFleet": "正在等待管控就绪。",
     "unavailable": "不可用",

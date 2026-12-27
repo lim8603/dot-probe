@@ -31,7 +31,7 @@ test('add background: blank v1, version table, edit description, value binding, 
   // Fixed names, so first remove rows a crashed previous run left behind.
   await cleanup.reclaim();
   await page.goto('/master/backgrounds');
-  await expect(page.getByRole('heading', { name: '배경', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '배경 도면', exact: true })).toBeVisible();
 
   // The "PDF not yet supported" notice lives in the page-guide drawer, not the page body, so it is not checked here.
 

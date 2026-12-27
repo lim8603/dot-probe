@@ -812,7 +812,7 @@
       "title": "分支 · {{name}}",
       "when": "设备置位 {{signals}} 时走此分支"
     },
-    "title": "协议",
+    "title": "设备协议",
     "filterPlaceholder": "按名称搜索…",
     "list": {
       "refCount": "{{count}} 处",
@@ -943,7 +943,7 @@
     "use": "使用",
     "useOn": "使用",
     "useOff": "未使用",
-    "useOverride": "设备基础数据为「{{unit}}」",
+    "useOverride": "设备登记的值为「{{unit}}」",
     "useRevert": "基准值",
     "direction": "方向",
     "directionHint": "货物通过此端口的方向 — 留空表示双向",
@@ -1014,7 +1014,7 @@
     "sameForAll": "所有载货位相同"
   },
   "settings": {
-    "title": "系统设置",
+    "title": "设置",
     "readOnly": "只读",
     "readOnlyBanner": "只读 — 没有编辑权限",
     "note": {
@@ -1201,7 +1201,7 @@
     "title": "添加个体 · {{owner}}",
     "prefix": "序列号前缀",
     "prefixHelp": "例如 TOTE-（后面接编号）",
-    "prefixDefaultHelp": "默认值在<settingsLink>系统设置</settingsLink>中修改 — 也可在此直接改写",
+    "prefixDefaultHelp": "默认值在<settingsLink>设置</settingsLink>中修改 — 也可在此直接改写",
     "prefixAsset": "资产编号前缀",
     "startNo": "起始编号",
     "startNoHelp": "输入 0001 可保留位数",
@@ -1759,7 +1759,7 @@
         "default": "升级 · 未选择管控（服务器设置的地址） · {{time}}"
       }
     },
-    "title": "解决方案管理",
+    "title": "解决方案",
     "filterPlaceholder": "按名称搜索…",
     "filterAll": "全部",
     "updateAvailable": "可更新",
@@ -2388,7 +2388,7 @@
         "pass": "已在固定的背景版本上完成 World IR 组装"
       },
       "recorded_ports_current": {
-        "pass": "包中记录的端口与当前设备主数据一致"
+        "pass": "包中记录的端口与当前登记的设备端口一致"
       },
       "pins_resolve": {
         "pass": "软件、协议、作业指示、作业模板与发布的固定均可解析"
@@ -2429,7 +2429,7 @@
     "noAutoPropagate": "不会自动传播 — 需在各解决方案中执行「更新背景」"
   },
   "backgrounds": {
-    "title": "背景",
+    "title": "底图",
     "filterPlaceholder": "按名称搜索…",
     "deleteBlocked": "有 {{count}} 个解决方案使用此背景",
     "columns": {
@@ -2930,18 +2930,18 @@
         "distribute-h": "水平等距",
         "distribute-v": "垂直等距"
       },
-      "masterData": "基准信息",
+      "masterData": "登记信息",
       "equipmentType": "设备类型",
       "delete": "删除",
       "empty": "在图面上选择对象后，其属性显示在此处",
       "instanceOpen": "打开",
-      "instanceHint": "名称·类型·属性在基础数据中修改",
+      "instanceHint": "名称·类型·属性在「设备」页面中修改",
       "instanceGeneric": "通用类型",
       "protocol": "协议",
       "protocolSelect": "协议",
       "protocolNone": "无（仅物理）",
-      "protocolOpen": "在基础数据中打开",
-      "protocolHint": "协议正文在基础数据中修改 — 此处仅有引用和超时覆盖",
+      "protocolOpen": "在「设备协议」中打开",
+      "protocolHint": "协议正文在「设备协议」页面中修改 — 此处仅有引用和超时覆盖",
       "protocolStages": "{{count}} 个阶段",
       "protocolVersion": "v{{version}}",
       "protocolOverrides": "超时覆盖",
@@ -2993,13 +2993,13 @@
       "placing": "{{name}} — 请在图面上点击放置位置",
       "loading": "正在加载设备列表…",
       "loadFailed": "无法加载设备列表：{{detail}}",
-      "empty": "没有已登记的设备 — 请先在基础数据中登记",
+      "empty": "没有已登记的设备 — 请先在「设备」页面中登记",
       "unplaced": "未布置",
       "placedHere": "已在本图纸",
       "placedElsewhere": "已布置于 {{name}}",
       "tipPlacedHere": "同一设备不能放置两次",
       "tipElsewhere": "已布置在其他解决方案中 — 若为移动设备可直接选择",
-      "register": "＋ 在基础数据中登记"
+      "register": "＋ 登记设备"
     }
   },
   "software": {
@@ -3310,7 +3310,7 @@
     }
   },
   "fleetPairs": {
-    "title": "管控冗余对",
+    "title": "管控冗余",
     "empty": "没有管控冗余对",
     "columns": {
       "name": "名称",
@@ -3439,7 +3439,7 @@
       "former": "{{other}} 上的管控已不再与此管控成对，但曾成对的两个管控同时运行时可能驱动同一批机器人。若两者已无关联，请删除 {{host}} 上的管控安装并重新登记。",
       "orSeen": "若无法恢复主机 {{other}}，请在现场亲自确认其管控已停止，然后继续。",
       "orTakeOver": "若无法再次启动 {{other}} 上的管控，请确认可能缺少订单后，在 {{host}} 上接续。",
-      "turnOffFirst": "若无法恢复主机 {{other}}，请在「管控冗余对」页面将自动切换保存为「关闭」，然后在 {{host}} 上再次点击「启动」。届时可确认 {{other}} 上的管控已停止并接续。",
+      "turnOffFirst": "若无法恢复主机 {{other}}，请在「管控冗余」页面将自动切换保存为「关闭」，然后在 {{host}} 上再次点击「启动」。届时可确认 {{other}} 上的管控已停止并接续。",
       "records": {
         "other": "最后的记录在 {{other}} 上，若在 {{host}} 上接续，可能缺少订单。",
         "unknown": "无法得知最后的记录在哪台主机上，若在 {{host}} 上接续，可能缺少订单。"
@@ -3606,7 +3606,7 @@
           },
           "s4": {
             "title": "电源与协议",
-            "body": "电气规格由安装图纸承载。协议归本画面所有 — 按个体的每个端口选择，只有介质为 RF 的协议才会出现通信 ID 栏。协议正文在基础数据「协议」中修改。"
+            "body": "电气规格由安装图纸承载。协议归本画面所有 — 按个体的每个端口选择，只有介质为 RF 的协议才会出现通信 ID 栏。协议正文在「设备协议」页面中修改。"
           },
           "s5": {
             "title": "方向与接点偏移",
@@ -3782,7 +3782,7 @@
       "layoutEditor": {
         "notices": {},
         "sections": {
-          "s1": { "title": "放置", "body": "在「放置」页选择基础数据中已登记的设备，然后点击图面即放置于该处。编辑器不创建设备——新设备请在基础数据 > 设备中登记。" },
+          "s1": { "title": "放置", "body": "在「放置」页选择已登记的设备，然后点击图面即放置于该处。编辑器不创建设备——新设备请在「设备」页面中登记。" },
           "s2": { "title": "移动锁", "body": "每次打开编辑器时移动都会锁定。新放置和编辑区域顶点不受影响。要拖动已放置的节点和设备，请点击标题栏中的「移动已锁定」解锁。" },
           "s3": { "title": "保存与离开", "body": "保存会重新写入图面上的区域、节点、链路、端口和设备布置。有未保存的更改时，关闭或刷新前会询问一次。" },
           "s4": { "title": "可编辑的解决方案", "body": "只能修改草稿解决方案。在线和归档的解决方案以只读方式打开——要修改请复制为新草稿。" }
@@ -4095,7 +4095,7 @@
       "software_install": "只有管理员及以上角色可以在主机上安装或更新软件",
       "software_register": "只有开发者可以登记软件包",
       "force_stop": "只有开发者可以强制终止主机进程",
-      "master_write": "只有管理员及以上角色可以修改基础数据",
+      "master_write": "只有管理员及以上角色可以修改登记信息",
       "confirm_stop": "只有管理员及以上角色可以在没有管控确认的情况下确认停止",
       "solution_operate": "只有经理及以上角色可以运行解决方案",
       "override_write": "只有经理及以上角色可以在实机解决方案中启停对象",
@@ -4171,10 +4171,10 @@
       "curve_invalid": "链路 {{link}} 的曲线不可用：{{reason}}——请在编辑器中修改",
       "curve_detached": "链路 {{link}} 的曲线端点距节点 {{node}} {{gap}} m——曲线必须从起点节点开始、到终点节点结束",
       "curve_crosses_itself": "链路 {{link}} 的曲线与自身相交——请在编辑器中修改",
-      "unit_not_registered": "布局中有设备未在基础数据中登记：{{units}}——请移除这些放置"
+      "unit_not_registered": "布局中有未登记的设备：{{units}}——请移除这些放置"
     },
     "override": {
-      "robot_unknown": "基础数据中没有 ID 为 {{id}} 的机器人——请先登记",
+      "robot_unknown": "没有 ID 为 {{id}} 的已登记机器人——请先登记",
       "live_only": "只有实机解决方案支持运行中启停——草稿请在布局编辑器中修改",
       "fleet_state_unknown": "无法读取管控状态：{{reason}}"
     },
@@ -4182,10 +4182,10 @@
       "policy_invalid": "管控拒绝此策略：{{reason}} — 修正该值之前管控不会接受交接",
       "policy_unknown_keys": "存在不属于任何管控选项的键：{{keys}} — 管控接收策略但不读取这些键",
       "job_templates_without_steps": "{{count}} 个作业模板没有管控可执行的步骤：{{names}} — 至少添加一个步骤，才能用它接收订单",
-      "payload_weight_missing": "{{count}} 个载荷没有重量：{{names}} — 机器人按载荷重量决定加减速，并据此判断是否超载；请在载荷主数据中填写重量",
+      "payload_weight_missing": "{{count}} 个载荷没有重量：{{names}} — 机器人按载荷重量决定加减速，并据此判断是否超载；请在「载荷」页面中填写重量",
       "payloads_not_declared": "此方案未声明要搬运的载荷 — 请在“构成”页的“载荷”中选择",
-      "payload_size_missing": "{{count}} 个载荷无法计算倾覆极限：{{names}} — 没有长、宽和高（或重心高度）时，机器人只按其他极限行驶；请在载荷主数据中填写",
-      "model_stance_missing": "{{count}} 个机器人型号无法计算倾覆极限：{{names}} — 没有支撑宽度、载物面高度和车体重心高度时，机器人不计算载货侧翻极限；请在机器人型号主数据中填写",
+      "payload_size_missing": "{{count}} 个载荷无法计算倾覆极限：{{names}} — 没有长、宽和高（或重心高度）时，机器人只按其他极限行驶；请在「载荷」页面中填写",
+      "model_stance_missing": "{{count}} 个机器人型号无法计算倾覆极限：{{names}} — 没有支撑宽度、载物面高度和车体重心高度时，机器人不计算载货侧翻极限；请在「机器人」页面的型号中填写",
       "no_carrying_model": "没有分配承载货物的机器人",
       "job_templates_unusable_steps": "{{count}} 个作业模板含有管控无法执行的步骤：{{names}} — 每个步骤都需要已知的动作和目标，否则管控不会安装该模板",
       "live_fleet_inherited": "继承当前实机解决方案 {{solution}} 的管控 {{fleet}}",
@@ -4193,7 +4193,7 @@
       "live_fleet_missing": "未选择主管控 — 实机解决方案必须有主管控",
       "live_fleet_missing_inherited": "当前实机解决方案 {{solution}} 没有主管控 — 请在停止状态下用「更改管控」选择后再升级",
       "live_fleet_reserved": "{{host}} 是背景 {{background}} 的实机管控（{{solution}}）— 请选择其他管控",
-      "recorded_ports_changed": "要恢复的包中有 {{count}} 个端口此后在设备主数据中被更改：{{ports}} — 回滚按记录的包原样运行。如果现场设备确实被移动或更换，请复制后重新绘制",
+      "recorded_ports_changed": "要恢复的包中有 {{count}} 个端口此后在「设备」页面中被更改：{{ports}} — 回滚按记录的包原样运行。如果现场设备确实被移动或更换，请复制后重新绘制",
       "recorded_ports_unknown": "没有可比较的记录包，未检查端口变化",
       "no_doors": "路线上没有使用门协议的设备",
       "no_door_passers": "未分配带有门介质 PIO 模块的机器人型号，没有机器人通过门",
@@ -4209,23 +4209,23 @@
       "and_more": "另有 {{count}} 项",
       "loaded_model": "{{model}}（载有「{{payload}}」）",
       "overlay_unchecked": "叠加层须先通过结构校验",
-      "no_dimensions": "分配的机器人型号没有宽度和深度尺寸 — 请在机器人型号主数据中填写",
+      "no_dimensions": "分配的机器人型号没有宽度和深度尺寸 — 请在「机器人」页面的型号中填写",
       "no_robots": "没有分配机器人 — 请在机器人页签中至少分配一台，才能进入实机运行",
       "too_few_nodes": "分配机器人 {{robots}} 台 > 启用节点 {{nodes}} 个 — 每台机器人都需要一个可停靠的节点",
       "too_few_chargers": "充电桩 {{chargers}} 台 < 需要 {{need}} 台（机器人 {{robots}} 台 × {{percent}}%）— 比例可在设置 `gate.charger_ratio` 中更改",
       "no_driving_model": "未分配可行驶的机器人型号",
-      "deviation_limits_missing": "没有偏离限值的机器人型号 {{count}} 个：{{names}} — 请在机器人型号主数据中填写路径偏离距离和航向误差",
+      "deviation_limits_missing": "没有偏离限值的机器人型号 {{count}} 个：{{names}} — 请在「机器人」页面的型号中填写路径偏离距离和航向误差",
       "no_swap_station": "未放置换电站 — 若为充电方式的解决方案，由充电桩数量检查代替",
-      "model_cycle_missing": "缺少运行时间和充电时间的机器人型号 {{count}} 个：{{names}} — 请在机器人型号主数据中填写满电运行时间和充电时间",
+      "model_cycle_missing": "缺少运行时间和充电时间的机器人型号 {{count}} 个：{{names}} — 请在「机器人」页面的型号中填写满电运行时间和充电时间",
       "station_spares_missing": "缺少备用电池数的换电站 {{count}} 个：{{names}} — 请在设备类型参数中填写备用电池数",
       "unnamed_swap_station": "换电站（未指定设备个体）",
       "too_few_spare_batteries": "备用电池 {{spares}} 块 < 需要 {{need}} 块（{{units}} 台机器人的充电时间 ÷ 运行时间之和）— 请增加换电站的备用电池数，或核对机器人型号的时间值",
       "policy_unread": "无法读取策略，未检查",
-      "payloads_gone": "声明的载荷中有 {{count}} 个不在主数据中 — 请在“构成”页的“载荷”中修改声明",
+      "payloads_gone": "声明的载荷中有 {{count}} 个未登记 — 请在“构成”页的“载荷”中修改声明",
       "payloads_uncarried": "分配的机器人无法搬运的载荷 {{count}} 个：{{payloads}} — 请分配能搬运它们的机器人型号，或从声明中去掉",
       "payload_no_forklift": "「{{name}}」（托盘 — 没有叉车机器人）",
       "payload_no_slot": "「{{name}}」（没有带装载位的机器人）",
-      "payload_handling_missing": "缺少装载方式的载荷 {{count}} 个：{{names}} — 请在载荷主数据中填写装载方式",
+      "payload_handling_missing": "缺少装载方式的载荷 {{count}} 个：{{names}} — 请在「载荷」页面中填写装载方式",
       "too_few_wait_nodes": "可等待节点 {{nodes}} 个 < 分配机器人 {{robots}} 台 — 请在节点卡片中开启“维护 · 等待点”，或绘制等待区域",
       "links_duplicated": "同一节点对上有多条链路（{{count}} 处）：{{links}} — 请只保留一条",
       "links_zero_speed": "限速为 0 的链路 {{count}} 条：{{links}} — 0 表示禁止通行。不限速时请留空",
@@ -4259,13 +4259,13 @@
       "two_way_narrow": "两台「{{model}}」无法交会的狭窄双向链路 {{count}} 对（需要 {{need}} m）：{{pairs}} — 请在链路卡片的“宽度”中填写实测值，或设置例外",
       "two_way_width_unknown": "宽度未知的双向链路 {{count}} 对：{{pairs}} — 背景中两侧没有墙体，链路卡片的“宽度”也为空",
       "drive_missing": "缺少驱动方式的机器人型号 {{count}} 个：{{names}} — 若为转向驱动，请同时填写转弯半径",
-      "turning_radius_missing": "缺少转弯半径的转向式机器人型号 {{count}} 个：{{names}} — 请在机器人型号主数据中填写",
+      "turning_radius_missing": "缺少转弯半径的转向式机器人型号 {{count}} 个：{{names}} — 请在「机器人」页面的型号中填写",
       "turns_too_tight": "「{{model}}」转弯半径 {{radius}} m 无法通过的折弯或曲线 {{count}} 处：{{turns}} — 请加长折弯前后的链路、拉直曲线或设置例外",
       "tight_turn": "{{node}}（{{from}}→{{node}}→{{to}}）折弯 {{angle}}° · 需要 {{need}} m > 链路 {{budget}} m",
       "door_narrow": "{{door}} {{opening}} m < {{model}} {{width}} m",
       "door_leaf_node": "{{node}} +{{distance}} m（{{door}}，{{model}}）",
       "overlay_not_object": "叠加层不是对象",
-      "placement_units_missing": "布置 {{ids}} 引用的设备个体不在主数据中",
+      "placement_units_missing": "布置 {{ids}} 引用的设备个体未登记",
       "protocol_bodies_missing": "协议内容未固定的端口 {{count}} 个：{{ports}}",
       "rf_ports_unaddressed": "没有通信 ID 的 RF 端口 {{count}} 个 — RF 协议需要机器人可呼叫的地址（端口 {{ports}}）",
       "ports_without_node": "没有接触节点的端口 {{count}} 个 — 启用的端口必须指定机器人停靠的节点（端口 {{ports}}）",

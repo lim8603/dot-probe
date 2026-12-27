@@ -346,7 +346,16 @@ test.describe('simulation section - RBAC', () => {
     const nav = page.locator('[data-nav="desktop"]');
     // Positive control: other sections are visible, otherwise a wrong selector would pass.
     await expect(nav.getByText(common.nav.section.operations, { exact: true })).toBeVisible();
-    await expect(nav.getByText(common.nav.section.simulation, { exact: true })).toHaveCount(0);
+    // What this role seldom opens starts folded, and one it unfolds stays so after a reload.
+    const assets = nav.getByRole('button', { name: common.nav.section.assets, exact: true });
+    for (const folded of [common.nav.section.assets, common.nav.section.work, common.nav.section.system]) {
+      await expect(nav.getByRole('button', { name: folded, exact: true })).toHaveAttribute('aria-expanded', 'false');
+    }
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/menu-operator.png` });
+    await assets.click();
+    await page.reload();
+    await expect(nav.getByRole('link', { name: common.nav.robots, exact: true })).toBeVisible();
+    await expect(nav.getByRole('button', { name: common.nav.section.work, exact: true })).toHaveAttribute('aria-expanded', 'false');
     await expect(page.getByRole('link', { name: common.nav.orderSim, exact: true })).toHaveCount(0);
 
     // Entering by URL does not open it either: hiding a menu entry is not locking it.

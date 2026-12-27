@@ -6387,7 +6387,7 @@ test('emergency stop - gone from the head bar once no solution runs', async ({ p
   await page.goto('/fleet');
   const { cell } = estopParts(page);
   await expect(cell).toBeVisible();
-  await page.getByRole('link', { name: '관리' }).first().click();
+  await page.getByRole('link', { name: '솔루션', exact: true }).first().click();
   await expect(cell).toHaveCount(0);
   await page.route(/\/api\/v1\/solutions\?/, (route) => route.fulfill({ json: { items: [], page: 0, page_size: 100, total: 0 } }));
   await page.goBack();

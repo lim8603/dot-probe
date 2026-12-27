@@ -157,12 +157,15 @@ export default function SoftwareView() {
                 label={
                   <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
                     <span>{t(`software.tabs.${key}`)}</span>
-                    {counts[key] !== undefined && (
+                    {/* Its place is held until the count arrives: a tab that moves under a press drops it. */}
+                    {TAB_RESOURCE[key] && (
                       <Chip
                         aria-hidden
-                        label={counts[key]}
+                        label={counts[key] ?? ''}
                         sx={{
                           height: 18,
+                          minWidth: 34,
+                          visibility: counts[key] === undefined ? 'hidden' : undefined,
                           fontSize: fs.tag,
                           fontWeight: 700,
                           ...(tab === key && { bgcolor: 'probe.bgSelected', color: 'primary.main' }),

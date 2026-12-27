@@ -1,6 +1,6 @@
 # IA Map — Solution Client 정보구조
 
-> 클라이언트 정보구조(IA) 통합 1장 — 사이트맵 · SideNav 3섹션 트리 · 노드별 RBAC 가시성 · 서버/데이터소스. `design_decisions_solution_client.md` §1~13(#081~#086 확정)과 ADR-020/021/022를 캐노니컬로 정렬한 결과다.
+> 클라이언트 정보구조(IA) 통합 1장 — 사이트맵 · SideNav 5섹션 트리 · 노드별 RBAC 가시성 · 서버/데이터소스. `design_decisions_solution_client.md` §1~13(#081~#086 확정)과 ADR-020/021/022를 캐노니컬로 정렬한 결과다.
 
 ---
 
@@ -19,22 +19,23 @@
 
 ---
 
-## 1. IA 원칙 (4섹션 = 4접근모드)
+## 1. IA 원칙 (5 섹션 = 찾는 사람의 말)
 
-SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다. 섹션 헤더는 **비클릭 대분류 라벨**, 모든 항목은 **동일 뎁스(1레벨)**, 섹션 순서는 **사용 빈도 내림차순**.
+SideNav 는 **운영 / 설계 / 자산 / 작업 / 시스템** 5 섹션이다(TASK-273 · Master 12-27 안 C). 모든 항목은 **동일 뎁스(1레벨)**, 섹션 순서는 **여는 횟수 내림차순**(추정)이다.
 
-| 섹션 | 접근 모드 | 설명 |
-|------|-----------|------|
-| **운영** | within-one-solution 동작 | 하나의 라이브/솔루션 컨텍스트 안에서의 현재(관제)·미래(규칙)·과거(분석) |
-| **솔루션** | across-solutions 관리 | 솔루션들을 가로지르는 관리·비교·배포 (**승격은 한 솔루션의 상태**라 상세 탭으로 내려갔다 — ADR-071) |
-| **시뮬레이션** | 세계에 가짜 입력을 넣는다 | 상위 시스템(주문)·하위 장비(로봇)·그 사이의 세계(환경)를 우리가 대신 만든다 |
-| **기준정보** | 선택 불필요 전역 마스터 | 솔루션 컨텍스트 없이 접근하는 전역 마스터 데이터 ("무엇이 존재하는가") |
+| 섹션 | 무엇을 찾는가 |
+|------|------|
+| **운영** | 지금 도는 라인 — 관제 · 분석 |
+| **설계** | 라인을 만들고 시험하는 것 — 솔루션 · 배경 도면 · 시뮬레이션 |
+| **자산** | 등록해 두고 쓰는 것 — 로봇 · 설비 · 설비 규약 |
+| **작업** | 무엇을 어떻게 나르는가 — 작업양식 · 작업지시서 · 운반물 · 주행 프로파일 |
+| **시스템** | 이 제품을 돌리는 데 필요한 것 — 소프트웨어 · 관제 이중화 · 사용자 · 조직 · 설정 |
 
-- 근거: 초기 "3섹션=3서버" 정식화를 **"3섹션=3접근모드"**로 재정식화(#084 §9.1). 규칙처럼 데이터 소유(솔루션 서버)와 메뉴 배치(운영)가 갈리는 항목이 있어, 네비게이션은 서버가 아니라 **사용자 행위** 기준.
-- **시뮬레이션이 네 번째가 된 근거(#122 Master 확정, #124 구현)**: 운영이 *일어나는 일*을 다루는 데 반해 시뮬레이션은 *일어나게 만드는 일*을 다룬다. 이 구분은 취향이 아니라 **안전 경계**다 — 주문 폭주, 취소 주입, 설비 사용 불가 같은 조작이 운영 화면에 있으면 실사이트에서 눌린다(이월 B21). 순서상 기준정보 앞인 이유는 시운전·검증 국면에 집중적으로 쓰이기 때문.
-- **세로 길이**: 4섹션 19항목 + 헤더 4줄은 낮은 해상도에서 넘친다 → **섹션 헤더 sticky + 본문만 스크롤**(#124). 아코디언은 "모든 항목 동일 뎁스 1레벨" 원칙과 다투므로 채택하지 않았다.
+- **지킬 것**: 항목 이름은 섹션 없이도 뜻이 선다(접으면 섹션 이름이 툴팁에만 남는다) · 항목 하나짜리 섹션을 만들지 않는다 · 섹션 이름에 두 말을 잇지 않는다 · 같은 언어에서 같은 이름이 둘 없다 · 화면 문구에 「현장」을 쓰지 않는다. `navConfig.test.ts` 가 앞의 것과 역할별 메뉴를 잰다.
+- **주소는 섹션을 따르지 않는다**(`/master/…` 그대로). 메뉴를 다시 나눠도 링크가 끊기지 않는다.
+- **시뮬레이션은 운영에 두지 않는다**(#122): 운영은 *일어나는 일*을, 시뮬레이션은 *일어나게 만드는 일*을 다룬다. 초안이 아닌 솔루션의 시나리오 변경은 서버가 막는다(`simulation_not_draft`). 메뉴 이름은 「시뮬레이션」이고 화면 제목은 「주문 시뮬레이션」이다. 로봇 · 환경이 같은 화면의 탭으로 들어와도 메뉴 이름은 그대로다.
+- **접힘**: 섹션 헤더를 누르면 접히고, 역할마다 따로 기억한다(PC 하나를 여러 사람이 쓴다). 정의를 고칠 권한이 없는 역할(오퍼레이터 · 매니저)은 자산 · 작업 · 시스템이 접힌 채로 시작한다. 감추지는 않는다.
 - AppBar = 로고 · 언어 · 알림 · 사용자 (구 뷰 전환 탭 폐지 — SideNav 트리로 흡수).
-- "현장(Site)" 단어는 IA 전체에서 배제(#081). 배경 마스터 항목명 = **"배경"**(소스/표현 중립, §4 네이밍).
 
 ---
 
@@ -46,39 +47,40 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 /                                     → redirect → /fleet (인증 시) | /login
 /login                                로그인                          🟢
 ──────────────────────────────────────────────────────────────────────
-[AppShell]  (AppBar + SideNav 4섹션 + Main + StatusBar)
+[AppShell]  (AppBar + SideNav 5섹션 + Main + StatusBar)
 │
 ├─ 【운영】
-│  ├─ /fleet                          관제 (라이브 셀렉터 + 맵 + 운영현황)   🟢 Slice 0
+│  ├─ /fleet                          관제 (라이브 셀렉터 + 맵 + 운영현황)
 │  │  └─ /fleet/:solutionId/robot/:robotId   주행 뷰 (새 창)               ⛔TASK-061
-│  ├─ ~~/rules~~                      규칙 — **지움 #580**(상시 주문 규칙 = 가상 주문 `Schedule` 로 구현됨 · 정책 보기는 솔루션 상세 정책 탭)
-│  └─ /analysis                       분석 (Replay · 이벤트 로그 · 트렌드)   🟡→TASK-062
+│  └─ /analysis                       분석 (Replay · 이벤트 로그 · 트렌드)   →TASK-062
 │
-├─ 【솔루션】
-│  ├─ /solutions                      관리 (목록/상세)                     🟡→058E
-│  │  ├─ /solutions/:id               솔루션 상세 (탭: 구성/로봇배정/정책/**승격 게이트**/실행이력) 🟢058E
-│  │  └─ /solutions/:id/layout        레이아웃 편집기 (배경 핀 + 오버레이)   ⛔TASK-059
-│  ├─ /solutions/compare              비교 (Run Bundle 벤치마크 2~5)        ⚪ 공개 판 숨김 #580(공개 뒤 새 시드 · B60)
-│  │                                   ※ 승격 페이지는 **걷었다**(ADR-071) — 게이트는 상세 탭
-│  └─ ~~/solutions/deploy~~           배포 — **지움 #580**(같은 일 = 소프트웨어 화면 · 관제 업데이트 탭 · 솔루션 상세)
+├─ 【설계】
+│  ├─ /solutions                      솔루션 (목록/상세)
+│  │  ├─ /solutions/:id               솔루션 상세 (탭: 구성/로봇배정/정책/**승격 게이트**/실행이력)
+│  │  └─ /solutions/:id/layout        레이아웃 편집기 (배경 핀 + 오버레이)
+│  ├─ /solutions/compare              비교 — 공개 판 숨김 #580 · 돌아올 때는 솔루션 목록에서 둘을 골라 엶(메뉴 아님)
+│  ├─ /master/backgrounds             배경 도면 (버전 계열 마스터, CAD/BIM 임포트)
+│  ├─ /simulation/orders              시뮬레이션 (화면 제목 = 주문 시뮬레이션) — 관리자 이상
+│  ├─ /simulation/robots              로봇 시뮬레이션 — 공개 판 숨김 #580 · 돌아올 때는 같은 화면의 탭
+│  └─ /simulation/environment         환경 시뮬레이션 — 위와 같음
 │
-├─ 【시뮬레이션】  ← Developer/Administrator 만. 권한 없으면 섹션 자체가 부재
-│  ├─ /simulation/orders            가상 주문 (예약·최근 발행·대조)        🟢 ②-a
-│  ├─ /simulation/robots            가상 로봇 (대수·주행·고장)            🟡→MS-006 · 공개 판 숨김 #580
-│  └─ /simulation/environment       가상 환경 (설비 사용 불가·링크 차단)    🟡→이월 B21 · 공개 판 숨김 #580
+├─ 【자산】
+│  ├─ /master/robots                  로봇 (모델 → 인스턴스 2-tier)
+│  ├─ /master/equipments              설비 (타입 → 설치 유닛 2-tier)
+│  └─ /master/protocols               설비 규약 (조직 소유 · 버전 · ADR-063)
 │
-├─ 【기준정보】
-│  ├─ /master/organizations           조직 (용도 중립 그룹 라벨)            ⚪
-│  ├─ /master/users                   사용자                              ⚪058B
-│  ├─ /master/backgrounds             배경 (버전 계열 마스터, CAD/BIM 임포트) ⚪
-│  ├─ /master/robots                  로봇 (모델 → 인스턴스 2-tier)         ⚪058D
-│  ├─ /master/equipments              설비 (타입 → 설치 유닛 2-tier)        🟢058A 레퍼런스(단일 목록) → 058C 확장
-│  ├─ /master/payloads                운반물 (타입 → 개체 2-tier)           ⚪058D
-│  ├─ /master/work-instructions       작업지시서 (Pack 정의, 버전·승인)      ⛔TASK-137
-│  ├─ /master/job-templates           작업양식 (임무 골격, 버전)            ⛔후속
-│  └─ /master/sw-packages             소프트웨어 (버전 카탈로그 → 배포 인스턴스) ⚪058C
+├─ 【작업】
+│  ├─ /master/job-templates           작업양식 (임무 골격, 버전)
+│  ├─ /master/work-instructions       작업지시서 (Pack 정의, 버전)
+│  ├─ /master/payloads                운반물 (타입 → 개체 2-tier)
+│  └─ /master/payload-tags            주행 프로파일 (짐의 성질마다 주행 제한값)
 │
-└─ /settings                          사용자 설정/프로필                    🟡
+└─ 【시스템】
+   ├─ /master/sw-packages             소프트웨어 (패키지 · 릴리즈 · 설치본 · 발견)
+   ├─ /fleet-pairs                    관제 이중화 (ADR-081 · ADR-082)
+   ├─ /master/users                   사용자
+   ├─ /master/organizations           조직 (용도 중립 그룹 라벨)
+   └─ /settings                       설정 (솔루션 서버의 전역 값)
 ```
 
 - **MS-007 / TASK-058 §A–E 범위:** 공통 CRUD 프레임 + 기준정보 셸(058A) → 사용자(058B) → 설비·SW(058C) → 로봇·운반물(058D) → 솔루션 라이프사이클(058E). **작업지시서(TASK-137)·작업양식·배경 임포트 상세·레이아웃 편집기(TASK-059)·배포(OTA)·규칙 뷰는 범위 외/후속.**
@@ -87,40 +89,31 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 
 ---
 
-## 3. SideNav 4섹션 트리
+## 3. SideNav 5섹션 트리
 
-> 확정 트리(#084 §9.4, #086 §12 + 시뮬레이션 #124).
+| 섹션 (ko · en · zh) | 항목 (ko · en · zh) | 라우트 | i18n 키 |
+|------|------|--------------|---------------|
+| **운영** · Operations · 运营 | 관제 · Fleet · 管控 | `/fleet` | `nav.fleet` |
+| | 분석 · Analysis · 分析 | `/analysis` | `nav.analysis` |
+| **설계** · Design · 设计 | 솔루션 · Solutions · 解决方案 | `/solutions` | `nav.solutions` |
+| | 배경 도면 · Floor plans · 底图 | `/master/backgrounds` | `nav.backgrounds` |
+| | 시뮬레이션 · Simulation · 仿真 | `/simulation/orders` | `nav.orderSim` |
+| **자산** · Assets · 资产 | 로봇 · Robots · 机器人 | `/master/robots` | `nav.robots` |
+| | 설비 · Equipment · 设备 | `/master/equipments` | `nav.equipments` |
+| | 설비 규약 · Equipment protocols · 设备协议 | `/master/protocols` | `nav.protocols` |
+| **작업** · Work · 作业 | 작업양식 · Job templates · 作业模板 | `/master/job-templates` | `nav.jobTemplates` |
+| | 작업지시서 · Work instructions · 作业指导书 | `/master/work-instructions` | `nav.workInstructions` |
+| | 운반물 · Payloads · 载荷 | `/master/payloads` | `nav.payloads` |
+| | 주행 프로파일 · Drive profiles · 行驶配置 | `/master/payload-tags` | `nav.payloadTags` |
+| **시스템** · System · 系统 | 소프트웨어 · Software · 软件 | `/master/sw-packages` | `nav.swPackages` |
+| | 관제 이중화 · Fleet redundancy · 管控冗余 | `/fleet-pairs` | `nav.fleetPairs` |
+| | 사용자 · Users · 用户 | `/master/users` | `nav.users` |
+| | 조직 · Organizations · 组织 | `/master/organizations` | `nav.organizations` |
+| | 설정 · Settings · 设置 | `/settings` | `nav.settings` |
 
-| 섹션 | 항목 | 라우트(잠정) | i18n 키(잠정) | 비고 |
-|------|------|--------------|---------------|------|
-| **운영** | 관제 | `/fleet` | `nav.fleet` | 라이브 셀렉터 바 내장(뷰 내부) |
-| | ~~규칙~~ | ~~`/rules`~~ | — | **지움(#580 Master)** — 상시 주문 규칙(`OrderPattern`)은 가상 주문의 `Schedule`(`servers/order-sim/src/lib.rs`)로 구현되어 겹친다 · 관제가 쓰는 정책은 솔루션 상세 정책 탭이 저장값 · 적용값으로 보인다 |
-| | 분석 | `/analysis` | `nav.analysis` | 벤치마크 비교는 여기 아님(솔루션>비교, #086 §12) |
-| **솔루션** | 관리 | `/solutions` | `nav.solutions` | 목록 → 상세(탭) |
-| | 비교 | `/solutions/compare` | `nav.compare` | Run Bundle 벤치마크(2~5개) |
-| | ~~배포~~ | ~~`/solutions/deploy`~~ | — | **지움(#580 Master)** — 같은 일 = 기준정보 소프트웨어 화면 · 관제 소프트웨어 업데이트 탭 · 솔루션 상세. 설계의 예약 배포 · 「솔루션에서 채우기」 · 소속 솔루션 열 · 단계 진행 표시는 소프트웨어 화면 몫(공개 뒤) |
-| **시뮬레이션** | 가상 주문 | `/simulation/orders` | `nav.orderSim` | 상위 시스템(MES/WMS) 대역. 어휘는 **"주문"**(#123 확정 — "주문" 쓰지 않는다). 라벨 = **"가상 X"**(#137 Master 확정 — 아래 근거) |
-| | 가상 로봇 | `/simulation/robots` | `nav.robotSim` | 하위 장비 대역 — MS-006 까지 Placeholder |
-| | 가상 환경 | `/simulation/environment` | `nav.environment` | 세계 조작(설비 사용 불가·링크 차단). **거부 5종을 확률이 아니라 원인으로** 만드는 자리(이월 B21) |
-| **기준정보** | 조직 | `/master/organizations` | `nav.organizations` | 용도 중립 그룹 라벨(격리 아님) |
-| | 사용자 | `/master/users` | `nav.users` | |
-| | 배경 | `/master/backgrounds` | `nav.backgrounds` | 버전 계열 + 해시, 임포트(CAD/도면/BIM 소스 중립) |
-| | 로봇 | `/master/robots` | `nav.robots` | factsheet/능력 = 상세 탭(메뉴 아님) |
-| | 설비 | `/master/equipments` | `nav.equipments` | 충전소/도킹 스테이션 흡수(#084 §9.2) |
-| | 운반물 | `/master/payloads` | `nav.payloads` | |
-| | 작업지시서 | `/master/work-instructions` | `nav.workInstructions` | ⛔TASK-137까지 비활성 |
-| | 작업양식 | `/master/job-templates` | `nav.jobTemplates` | 임무 생성은 관제 핸드오프("관제에서 임무 생성 →", #086 §11) |
-| | 소프트웨어 | `/master/sw-packages` | `nav.swPackages` | 상위 시스템 연동(MES/WMS) 설정 흡수(#084 §9.2). ~~라벨 재검토 파킹~~ **해소(#137)** — 「SW 패키지」의 문제는 「패키지」가 아니라 **영문 약어 「SW」** 였다. 상세 안에서는 「패키지」가 그대로 산다 |
-
-- 기준정보 내부 순서 = 셋업 프로세스 순(유연) — 축의 존재가 본질(#084 §9.3).
-- 메뉴가 아닌 것(nested): 능력/Factsheet=로봇 상세 탭 · 역할/RBAC=사용자 내부 · 존/트래픽=솔루션 오버레이 · MissionGroup/편대=관제 작업 명령 내부 · PayloadInstance 런타임 추적=defer.
-- **시뮬레이션 항목 라벨 = 「가상 X」 (#137 Master 확정)** — 종전 `주문 시뮬레이션 / 로봇 시뮬레이션 / 환경`. 근거 셋:
-  ① **다른 세 섹션은 항목이 전부 대상 또는 행위**인데(관제·분석 / 비교·승격 / 조직·로봇) 시뮬레이션만 **도구의 이름**을 달고 있었다.
-  ② **접힘 상태가 라벨의 자기완결성을 요구한다** — 접히면 섹션 헤더가 통째로 사라지고 라벨은 툴팁으로만 남는다(`SideNav.tsx`). 게다가 `robotSim` 과 기준정보 `robots` 는 **아이콘이 둘 다 `SmartToy`** 라 툴팁만이 둘을 가른다. 그래서 셸 관용구대로 섹션명을 떼고 `주문·로봇·환경` 으로 가는 안은 **접힌 사이드바에서 구별 불가**가 되어 기각됐고, 반대로 종전 라벨의 「환경」은 **혼자 한정어가 없어 홀로 서지 못했다**.
-  ③ 「가상」이 **무엇이 가짜인지를 라벨 자체가 말한다** — §1 이 적은 안전 경계(*일어나는 일 vs 일어나게 만드는 일*)가 항목 라벨까지 내려온다.
-  **「관리」는 붙이지 않는다** — 이 화면들은 CRUD 목록이 아니라 실행 관측 + 조작이고(주문 시뮬레이션 뷰 = `/state` 폴링 · 실행 바 · 예약 편집), 「관리」는 기준정보의 어휘라 화면 성격을 잘못 예고하며 §1 이 세운 경계를 다시 지운다.
-  **ko 만 바꾼다** — `en`(`Order Simulation`)·`zh`(`订单仿真`)는 유지. 영문은 명사구로 읽혀 ①이 성립하지 않고, ②도 `Robots`↔`Robot Simulation` 으로 이미 갈린다. 코드 식별자(`simulation:read` · `/simulation/*` · `SIMULATION_ROLES` · `nav.orderSim`)는 **전부 그대로** — 바뀐 것은 화면 문자열뿐이다.
-  딸린 정정 1건: 실행 바가 `시뮬레이터: 주문 시뮬레이션` 이라 **라벨과 값이 어긋나 있었다** → 값을 `주문 시뮬레이터` 로(그 자리는 프로세스 정체를 가리키므로 「시뮬레이터」가 맞다).
+- 메뉴에 없는 것: 규칙(지움 #580 — 상시 주문 규칙은 주문 시뮬레이션의 예약 · 정책은 솔루션 상세) · 배포(지움 #580 — 소프트웨어 화면 · 관제 업데이트 탭 · 솔루션 상세) · 승격(솔루션 상세의 탭 — ADR-071) · 능력/Factsheet=로봇 상세 탭 · 역할/RBAC=사용자 내부 · 존/트래픽=솔루션 오버레이.
+- 앞으로 생길 화면: 주행 뷰 · 관제 영상 · 키오스크 = 관제에서 엶 · 되감기 · 벤치마크 = 분석의 탭 · 외부 연동의 접속 설정 = 시스템에 항목 하나.
+- 본문의 「배경」 · 「규약」 · 「관제 짝」(짝 하나를 가리킬 때)은 그대로 쓴다. 화면 안에서는 무엇인지 이미 안다.
 
 ---
 
