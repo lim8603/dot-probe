@@ -31,9 +31,12 @@ const AGREED_MS: u64 = 2_000;
 const AGREED_ESTIMATES: u32 = 5;
 /// How far apart the means of the two halves of [`AGREED_MS`] may be. A robot dragged or
 /// turned slowly keeps its estimates as near each other as their noise does, but not
-/// their means, half of that time apart.
+/// their means, once those lie half of that time apart ([`Offsets::apart_ms`]).
 const STILL_M: f64 = 0.02;
 const STILL_RAD: f64 = 0.01;
+/// How far apart in time the means are before they are compared: half of [`AGREED_MS`],
+/// as those of estimates that come evenly are.
+const APART_MS: f64 = 1_000.0;
 
 /// The wheels' pose as the localization is given it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -110,15 +113,28 @@ struct Offsets {
     x: f64,
     y: f64,
     theta: f64,
+    /// When each came, ms since the first.
+    ms: f64,
     count: f64,
 }
 
 impl Offsets {
-    fn add(&mut self, place: Pose, at: Pose) {
+    fn add(&mut self, place: Pose, at: Pose, ms: u64) {
         self.x += at.x - place.x;
         self.y += at.y - place.y;
         self.theta += probe_robot::delta_theta(place.theta, at.theta);
+        // Exact: a robot does not wait for its place for 285,000 years.
+        #[allow(clippy::cast_precision_loss)]
+        let ms = ms as f64;
+        self.ms += ms;
         self.count += 1.0;
+    }
+
+    /// How long after the mean time of `earlier` the mean time of these is, ms. Bunched
+    /// about the middle of the time, the two lie close however long that is, and a robot
+    /// on the move is hardly farther on from one to the other than its noise.
+    fn apart_ms(&self, earlier: &Self) -> f64 {
+        self.ms / self.count - earlier.ms / earlier.count
     }
 
     /// Whether the mean of these is where the mean of `other` is. Without an estimate on
@@ -251,17 +267,21 @@ impl PoseFollow {
         {
             settling.estimates = settling.estimates.saturating_add(1);
             let half = usize::from(settling.ms >= AGREED_MS / 2);
-            settling.halves[half].add(settling.place, at);
+            settling.halves[half].add(settling.place, at, settling.ms);
             if settling.ms < AGREED_MS || settling.estimates < AGREED_ESTIMATES {
                 return false;
             }
             let [before, since] = &settling.halves;
+            // Those still to come lie later, and bring the means apart.
+            if since.apart_ms(before) < APART_MS {
+                return false;
+            }
             if before.agrees_with(since) {
                 return true;
             }
         }
         let mut halves = [Offsets::default(); 2];
-        halves[0].add(at, at);
+        halves[0].add(at, at, 0);
         self.settling = Some(Settling {
             place: at,
             ms: 0,
@@ -488,6 +508,46 @@ mod tests {
             standing_for(&mut follow, &mut pose, 5_000, |_| down);
             assert!(!follow.unplaced() && pose.distance_to(&down) < 1e-9);
         }
+    }
+
+    /// Estimates that come bunched about the middle of the time say little of whether the
+    /// robot moves: it is not taken for put down on them, and is once they come from far
+    /// enough apart in time and agree.
+    #[test]
+    fn a_robot_dragged_is_not_put_down_on_estimates_bunched_in_time() {
+        // Exact: a few thousand milliseconds.
+        #[allow(clippy::cast_precision_loss)]
+        let dragged = |ms: u64| Pose::new(10.3, 5.0 + 0.045 * ms as f64 / 1_000.0, 0.0);
+        let bunched = |ms: u64| ms == 0 || (900..=1_080).contains(&ms) && ms.is_multiple_of(20);
+        let mut follow = PoseFollow::default();
+        let mut pose = HERE;
+        for ms in (0..=6_000).step_by(10) {
+            let heard = if bunched(ms % 2_000) {
+                found(dragged(ms), pose)
+            } else {
+                Heard::Nothing
+            };
+            match follow.follow(heard, pose, STANDS, 10) {
+                Follow::Relocate(at) => panic!("put down at {ms} ms, at {at:?}"),
+                Follow::Correct(at) | Follow::Carry(at) => pose = at,
+                Follow::Leave => {}
+            }
+        }
+        assert!(follow.unplaced());
+
+        let down = dragged(6_000);
+        for ms in (6_010..=12_000).step_by(10) {
+            let heard = if bunched(ms % 2_000) {
+                found(down, pose)
+            } else {
+                Heard::Nothing
+            };
+            match follow.follow(heard, pose, STANDS, 10) {
+                Follow::Correct(at) | Follow::Carry(at) | Follow::Relocate(at) => pose = at,
+                Follow::Leave => {}
+            }
+        }
+        assert!(!follow.unplaced() && pose.distance_to(&down) < 1e-9);
     }
 
     /// Put back where it stood, or lost on the way, a carried robot is still one.
