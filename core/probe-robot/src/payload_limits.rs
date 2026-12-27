@@ -412,6 +412,18 @@ impl PayloadLimits {
         self.applied().map_or(&[], |applied| &applied.bands)
     }
 
+    /// The most vibration bands [`Self::bands`] gives until other limits are set: those
+    /// applied, or those that wait for the robot to stand.
+    #[must_use]
+    pub fn most_bands(&self) -> usize {
+        [&self.applied, &self.waiting]
+            .into_iter()
+            .flatten()
+            .map(|carried| carried.limits.bands.len())
+            .max()
+            .unwrap_or(0)
+    }
+
     /// The jerk along the way applied, m/s³; infinite without one.
     #[must_use]
     pub fn jerk(&self) -> f64 {

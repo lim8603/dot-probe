@@ -1108,9 +1108,12 @@ impl RobotRuntime {
     /// Takes the motion kernel's limits for what the robot carries now, with their
     /// ceiling: those that narrow apply at once, those that widen once the robot
     /// stands. See ADR-099.
+    ///
+    /// Allocates and frees, so that the ticks that drive by them do not.
     pub fn set_drive_limits(&mut self, limits: CarriedLimits) {
         let standing = self.stands();
         self.payload.set(limits, standing);
+        self.path_follower.reserve_bands(self.payload.most_bands());
     }
 
     /// The payload limits the robot drives by now, each axis with its source;

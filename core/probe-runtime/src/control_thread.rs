@@ -2580,13 +2580,23 @@ mod tests {
         let (mut retire, _retired_reader) = rtrb::RingBuffer::new(8);
         let mut clears = inputs.estop_clears();
         let hardware = rt.hardware_limits();
-        // A payload's name in each limit's source, so the limits own memory to free.
-        let tuned_to = |speed: f64| {
+        // A payload's name in each limit's source, so the limits own memory to free, and
+        // speeds it shakes at, a number of their own in each.
+        let tuned_to = |speed: f64, shakes_at: &[f64]| {
             let mut settings = probe_fleet_interface::DriveSettings::default();
             settings.loads.resize_with(1, Default::default);
             settings.loads[0].payload = "glass".into();
             settings.loads[0].weight_kg = Some(0.0);
             settings.loads[0].pinned.limits.speed_mps = Some(speed);
+            let bands: Vec<_> = shakes_at
+                .iter()
+                .map(|low| {
+                    serde_json::json!({
+                        "low_mps": low, "high_mps": low + 0.01, "min_accel_mps2": 0.1,
+                    })
+                })
+                .collect();
+            settings.loads[0].pinned.bands = serde_json::from_value(bands.into()).unwrap();
             let mut composer = DriveComposer::new(hardware);
             composer.set_settings(Some(&settings));
             Box::new(
@@ -2596,7 +2606,11 @@ mod tests {
                     .unwrap(),
             )
         };
-        let (fast, slow, again) = (tuned_to(0.6), tuned_to(0.3), tuned_to(0.6));
+        let (fast, slow, again) = (
+            tuned_to(0.6, &[0.05]),
+            tuned_to(0.3, &[0.05, 0.08]),
+            tuned_to(0.6, &[0.03, 0.05, 0.08]),
+        );
         let speed = |rt: &RobotRuntime| {
             rt.drive_limits()
                 .and_then(|limits| limits.axes.speed_mps.as_ref())

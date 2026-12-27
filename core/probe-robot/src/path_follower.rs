@@ -1237,10 +1237,19 @@ impl PathFollower {
     /// leg's limit, a bend's or any other the robot slows into that lies inside
     /// one drops to its low end, as a target does, so a slowdown is planned onto
     /// no speed the robot may not hold. See ADR-099 D6.
+    ///
+    /// Allocates nothing for as many as [`Self::reserve_bands`] made room for.
     pub fn set_bands(&mut self, bands: &[VibrationBand]) {
         if self.bands != bands {
-            self.bands = bands.to_vec();
+            self.bands.clear();
+            self.bands.extend_from_slice(bands);
         }
+    }
+
+    /// Makes room for `count` speed bands, so that the control loop sets them without
+    /// allocating.
+    pub fn reserve_bands(&mut self, count: usize) {
+        self.bands.reserve(count.saturating_sub(self.bands.len()));
     }
 
     /// Sets whether the robot's way of travel is held while it slides round a bend
