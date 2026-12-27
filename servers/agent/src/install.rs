@@ -1271,6 +1271,7 @@ mod tests {
             start_delay_secs: 5,
             start_order: 10,
             after_agent_restart: true,
+            ask_first: true,
         };
         let (_, mut entry) = installed(chrono::Utc::now(), None);
         keep_operator_options(&mut entry, Some(&previous));

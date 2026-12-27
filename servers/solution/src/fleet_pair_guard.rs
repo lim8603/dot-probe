@@ -26,9 +26,14 @@
 //! start or install one whose partner it no longer is. An agent that says it runs is believed
 //! over the person.
 //!
-//! Not every start passes here: an agent starts its programs on its own after its host boots
-//! or when one dies. What catches a pair set apart then is the witness, for one that keeps two
-//! databases, and the alarm of a second fleet on one ledger, for one that shares it.
+//! After a host boots its agent leaves the start of such a fleet to this server, which judges it
+//! here too ([`Action::Boot`]): what the host recorded may be from before the other fleet was
+//! started in its place. Nobody is there to give a word then, so a partner no agent answers for
+//! is taken for what it last was.
+//!
+//! Not every start passes here: an agent starts a program again on its own when it dies. What
+//! catches a pair set apart then is the witness, for one that keeps two databases, and the alarm
+//! of a second fleet on one ledger, for one that shares it.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
@@ -308,26 +313,59 @@ async fn observe(pool: &PgPool, install: Uuid) -> Observed {
     {
         return Observed::Unknown;
     }
-    let fleet = status
+    status
         .managed
         .iter()
-        .find(|m| m.package_name == target.package_name);
-    match fleet {
+        .find(|m| m.package_name == target.package_name)
         // Nothing of it was ever put on that host through its agent.
-        None => Observed::Stopped,
-        Some(m) if !m.busy_with.is_empty() => Observed::Running,
-        Some(m) => match m.state() {
+        .map_or(Observed::Stopped, Observed::of)
+}
+
+impl Observed {
+    /// What an agent's row says of its program.
+    fn of(managed: &pb::ManagedSoftware) -> Self {
+        if !managed.busy_with.is_empty() {
+            return Self::Running;
+        }
+        match managed.state() {
             pb::SoftwareState::SoftwareStopped | pb::SoftwareState::SoftwareCrashLoop => {
-                Observed::Stopped
+                Self::Stopped
             }
             pb::SoftwareState::SoftwareRunning | pb::SoftwareState::SoftwareUnresponsive => {
-                Observed::Running
+                Self::Running
             }
             pb::SoftwareState::SoftwareUnreachable | pb::SoftwareState::Unspecified => {
-                Observed::Unknown
+                Self::Unknown
             }
-        },
+        }
     }
+}
+
+/// Whether an agent's row says its program runs; `None` when the agent cannot tell.
+pub(crate) fn heard_running(managed: &pb::ManagedSoftware) -> Option<bool> {
+    match Observed::of(managed) {
+        Observed::Running => Some(true),
+        Observed::Stopped => Some(false),
+        Observed::Unknown => None,
+    }
+}
+
+/// Notes whether fleet `install` runs, known otherwise than from its agent's report.
+async fn note_running(pool: &PgPool, install: Uuid, runs: bool) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE sw_instances SET heard_running = $2 WHERE id = $1")
+        .bind(install)
+        .bind(runs)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Whether fleet `install` was stopped when it was last known.
+async fn last_known_stopped(pool: &PgPool, install: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT COALESCE(NOT heard_running, false) FROM sw_instances WHERE id = $1")
+        .bind(install)
+        .fetch_one(pool)
+        .await
 }
 
 /// The refusal of an action on the fleet on `host` beside `other`. `confirmable` = the same
@@ -359,6 +397,8 @@ pub(crate) enum Action {
     Start,
     Restart,
     Install,
+    /// The start its agent left to this server after the host booted.
+    Boot,
 }
 
 impl Action {
@@ -367,6 +407,7 @@ impl Action {
             Self::Start => "start",
             Self::Restart => "restart",
             Self::Install => "install",
+            Self::Boot => "boot",
         }
     }
 }
@@ -435,7 +476,7 @@ fn takes_a_word(action: Action, other: &OtherRow, failover_is_off: bool) -> bool
     match action {
         Action::Start => failover_is_off || !other.paired,
         Action::Install => !other.paired,
-        Action::Restart => false,
+        Action::Restart | Action::Boot => false,
     }
 }
 
@@ -503,11 +544,18 @@ async fn pass(pool: &PgPool, install: Uuid, action: Action, word: &Word) -> ApiR
             Observed::Unknown if confirmable && word.stopped.contains(&other.id) => {
                 on_a_word.push(other);
             }
+            Observed::Unknown
+                if action == Action::Boot && last_known_stopped(pool, other.id).await? => {}
             seen => return Err(must_stop_first(&fleet.host_name, other, &seen, confirmable)),
         }
     }
     for other in on_a_word {
         take_word(pool, install, action, &fleet, other, word).await?;
+        note_running(pool, other.id, false).await?;
+    }
+    // Before the agent is asked: its host may be cut off before it reports the start.
+    if !others.is_empty() {
+        note_running(pool, install, true).await?;
     }
     Ok(Passage {
         _claim: claim,

@@ -17,6 +17,10 @@
 //! its recorded pid under its executable's name — is not started again. The next number still
 //! waits for a program that already runs to be ready, as it would for one this agent started: a
 //! program a person or an earlier agent run started may still be coming up. See ADR-048.
+//!
+//! One whose options say [`AutostartOptions::ask_first`] is not started here at all: when its turn
+//! comes the agent only reports that it waits, and Solution starts it. The next number waits for it
+//! as for any other, within the same bound.
 
 use std::time::Duration;
 
@@ -43,6 +47,11 @@ pub struct AutostartOptions {
     pub start_order: u32,
     /// After the agent restarts within one boot, start the program when it is not running.
     pub after_agent_restart: bool,
+    /// Leave the start to Solution when the turn comes. For a program that must not run beside
+    /// one on another host, which this host cannot see: what is recorded here may be from before
+    /// it went down. See ADR-081.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ask_first: bool,
 }
 
 impl AutostartOptions {
@@ -161,6 +170,8 @@ pub enum Outcome {
     Started,
     /// Started, not ready within the bound.
     NotReady,
+    /// Left to Solution to start.
+    AwaitsWord,
     /// Did not start, or died before it was ready; the reason.
     Failed(String),
 }
@@ -170,6 +181,10 @@ pub enum Outcome {
 pub trait Launcher {
     /// Whether the program's current options still ask for a start on `occasion`.
     fn wanted(&self, package_name: &str, occasion: Occasion) -> bool;
+    /// Whether Solution is to start the program rather than this agent.
+    fn asks_first(&self, package_name: &str) -> bool;
+    /// Reports from now on that the program's turn came on `occasion` and it waits to be started.
+    fn await_word(&self, package_name: &str, occasion: Occasion);
     /// Why the program must not be started again, or `None` to start it.
     fn already_running(
         &self,
@@ -211,6 +226,10 @@ pub async fn run<L: Launcher + Sync>(
                     bound_secs = bound.as_secs(),
                     "agent: started on its own but not ready in time — the next start order goes on"
                 ),
+                Outcome::AwaitsWord => tracing::info!(
+                    package = %step.package_name,
+                    "agent: left to Solution to start"
+                ),
                 Outcome::Failed(why) => {
                     tracing::warn!(package = %step.package_name, %why, "agent: could not start on its own");
                 }
@@ -243,6 +262,12 @@ async fn turn<L: Launcher + Sync>(
             );
         }
         return Outcome::Skipped(why);
+    }
+    if launcher.asks_first(package_name) {
+        launcher.await_word(package_name, occasion);
+        launcher.turn_over(package_name);
+        wait_ready(launcher, package_name, bound).await;
+        return Outcome::AwaitsWord;
     }
     let started = launcher.start(package_name).await;
     launcher.turn_over(package_name);
@@ -305,6 +330,7 @@ mod tests {
             start_delay_secs: delay,
             start_order: order,
             after_agent_restart,
+            ask_first: false,
         }
     }
 
@@ -398,6 +424,8 @@ mod tests {
             running: BTreeMap<String, String>,
             unwanted: Mutex<Vec<String>>,
             refuse: Vec<String>,
+            ask_first: Vec<String>,
+            awaiting: Mutex<Vec<(String, Occasion)>>,
             ready_after: BTreeMap<String, Duration>,
             no_lower_axis: Vec<String>,
             started: Mutex<Vec<(String, Duration)>>,
@@ -426,6 +454,15 @@ mod tests {
                     .expect("lock")
                     .iter()
                     .any(|n| n == package_name)
+            }
+            fn asks_first(&self, package_name: &str) -> bool {
+                self.ask_first.iter().any(|n| n == package_name)
+            }
+            fn await_word(&self, package_name: &str, occasion: Occasion) {
+                self.awaiting
+                    .lock()
+                    .expect("lock")
+                    .push((package_name.to_owned(), occasion));
             }
             async fn already_running(&self, package_name: &str) -> Option<String> {
                 self.running.get(package_name).cloned()
@@ -528,6 +565,26 @@ mod tests {
             assert!(matches!(outcomes["broken"], Outcome::Failed(_)));
             assert_eq!(outcomes["tools"], Outcome::Started);
             assert_eq!(fake.started_at("drive"), None);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn one_that_asks_first_is_left_to_solution_and_holds_the_next_order_until_the_bound()
+        {
+            let fake = Fake {
+                ask_first: vec!["fleet".to_owned()],
+                epoch: Some(tokio::time::Instant::now()),
+                ..Fake::default()
+            };
+            let groups = vec![vec![step("fleet", 0)], vec![step("tools", 0)]];
+            let outcomes = run(&fake, Occasion::HostBoot, groups, Duration::from_mins(1)).await;
+            assert_eq!(fake.started_at("fleet"), None);
+            assert_eq!(outcomes[0].1, Outcome::AwaitsWord);
+            assert_eq!(
+                *fake.awaiting.lock().expect("lock"),
+                [("fleet".to_owned(), Occasion::HostBoot)]
+            );
+            let tools = fake.started_at("tools").expect("tools started");
+            assert!(tools >= Duration::from_mins(1), "{tools:?}");
         }
 
         #[tokio::test(start_paused = true)]
