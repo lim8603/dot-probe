@@ -2,11 +2,10 @@
 //! waits that run too long.
 
 use super::{
-    Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeMap, BTreeSet,
+    Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeMap, BTreeSet, Blocked,
     DRIVE_STALLED_CODE, DriveWatch, FIELD_STOP_PUSH_AFTER_MS, FleetCore, HashMap, HashSet,
-    LONG_WAIT_AFTER_MS, ReportedAlarm, RobotFaultState, RobotInput, RobotRunState,
-    STOP_WAITING_CODE, Uuid, WORLD_SWAP_WAITING_CODE, WaitKind, alarm_params, body_reach,
-    wait_rings,
+    LONG_WAIT_AFTER_MS, RobotFaultState, RobotInput, RobotRunState, STOP_WAITING_CODE, Uuid,
+    WORLD_SWAP_WAITING_CODE, WaitKind, alarm_params, body_reach, wait_rings,
 };
 use crate::snapshot::{CIRCUIT_BREAKER, NOT_LOCALIZED, SILENT, UNCOMMANDED};
 use probe_fleet_interface::handover::{
@@ -27,6 +26,14 @@ const STALL_MOVE_M: f64 = 0.02;
 /// Radians a robot's heading must change to count as progress, two degrees:
 /// turning on the spot is driving too.
 const STALL_TURN_RAD: f64 = 2.0 * std::f64::consts::PI / 180.0;
+
+/// Metres a blocked robot must get from where it stopped to be blocked no
+/// longer: more than one that creeps on and stops again makes each time.
+pub(super) const STALL_CLEAR_M: f64 = 0.5;
+
+/// The alarm of a robot stopped by its software protective field, which drives
+/// on by itself once the field is clear.
+const SW_PROTECTIVE_FIELD_CODE: &str = "SAFETY_FIELD_SW_PROTECTIVE";
 
 impl FleetCore {
     /// Raises [`STOP_WAITING_CODE`] while a stop has waited past
@@ -220,6 +227,12 @@ impl FleetCore {
     /// no progress for the limit, and lower it once the robot moves again or
     /// stops being watched. See ADR-085.
     ///
+    /// It rises to `Danger` once the robot has stayed blocked for the danger
+    /// limit: from where it stopped it has not got [`STALL_CLEAR_M`], however
+    /// often it crept on or turned, so the alarm then stands until it has, or
+    /// the robot stops being watched, or its task changes. One people have taken
+    /// over does not rise: they are at it already. See ADR-079.
+    ///
     /// Watched = the fleet holds a route for the robot, or a move it holds back
     /// while the robot's first leg is held, or the drive shadow holds it on the way of work
     /// taken away from it (see [`Self::waits_to_set_off`]), or a person has the robot while
@@ -228,8 +241,9 @@ impl FleetCore {
     /// handshake; people having taken it over, those stand still, and it waits with its
     /// work in hand), charges (it has no way to drive, and the charge's
     /// own watch tells one that does not rise), is faulted or raises an alarm that refuses work
-    /// (that alarm already names the stop), or is silent (the comms alarm
-    /// does). Progress = its position moves by more than [`STALL_MOVE_M`] or its
+    /// (that alarm already names the stop), reports its software protective field, whatever
+    /// grade it gives that (a ring no robot can give way in apart), or is silent (the comms
+    /// alarm does). Progress = its position moves by more than [`STALL_MOVE_M`] or its
     /// heading by more than [`STALL_TURN_RAD`].
     ///
     /// A wait traffic holds the robot in counts: nothing ends it but another
@@ -238,7 +252,8 @@ impl FleetCore {
     /// to move why (see [`Self::say_who_is_stuck`]). A robot traffic lets go
     /// this tick (`let_go`) starts its watch over: it stands a moment longer
     /// before it sets off, with no hold left to name, and a wait that ended
-    /// just short of the limit would raise the alarm with no reason.
+    /// just short of the limit would raise the alarm with no reason. That does
+    /// not end the time it has been blocked, for it has not moved.
     ///
     /// A robot of a ring no robot can give way in (see [`Self::give_way`])
     /// stalls at once: nothing the fleet does moves it, and the limit would
@@ -260,54 +275,9 @@ impl FleetCore {
         let no_way_aside = self.in_rings_with_no_way_aside();
         for input in inputs {
             let robot = input.robot_id;
-            let taken_over = !input.automatic && !input.mode_unsaid;
-            let watched = (self.routes.contains_key(&robot)
-                || self.drives_unheld_release(input) && self.on_live_work(input)
-                || self.waits_to_set_off(robot)
-                || taken_over && self.work_waits_for(robot))
-                && (input.run_state != RobotRunState::Working || taken_over)
-                && !self.at_its_charge(input)
-                && !input.silent
-                && input.reported_fault == RobotFaultState::None
-                && !input
-                    .reported_alarms
-                    .iter()
-                    .any(ReportedAlarm::refuses_work);
-            if !watched {
-                self.drive_watch.remove(&robot);
-                lower.push(robot);
-                continue;
-            }
-            let here = DriveWatch {
-                task: self
-                    .route_heads
-                    .get(&robot)
-                    .map(|head| head.task)
-                    .or(input.reported_executing),
-                at: input.place(),
-                theta: input.theta,
-                since_ms: now_ms,
-            };
-            let watch = self.drive_watch.entry(robot).or_insert(here);
-            let turn = input.theta - watch.theta;
-            let turned = turn.sin().atan2(turn.cos()).abs();
-            let moved = match (here.at, watch.at) {
-                (Some(at), Some(was)) => (at.0 - was.0).hypot(at.1 - was.1) > STALL_MOVE_M,
-                (at, was) => at != was,
-            };
-            if watch.task != here.task
-                || let_go.contains(&robot)
-                || moved
-                || turned > STALL_TURN_RAD
-            {
-                *watch = here;
-                lower.push(robot);
-            } else if now_ms.saturating_sub(watch.since_ms) >= self.drive_stall_timeout_ms
-                || no_way_aside.contains(&robot)
-            {
-                stalled.push(robot);
-            } else {
-                lower.push(robot);
+            match self.judge_drive(input, let_go, no_way_aside.contains(&robot)) {
+                Some(grade) => stalled.push((robot, grade)),
+                None => lower.push(robot),
             }
         }
         let gone: Vec<Uuid> = self
@@ -327,8 +297,9 @@ impl FleetCore {
                 self.emit_alarm_transition(t);
             }
         }
-        for robot in stalled {
+        for (robot, grade) in stalled {
             let mut alarm = self.drive_stall_alarm(robot, &names, now_ms);
+            alarm.grade = grade;
             if !self.traffic_rings.contains_key(&robot) {
                 let mut holders = self.holders_of_wait(robot);
                 if holders.is_empty() {
@@ -340,6 +311,97 @@ impl FleetCore {
             if let Some(t) = self.alarms.raise(alarm) {
                 self.emit_alarm_transition(t);
             }
+        }
+    }
+
+    /// Whether `input`'s robot is one [`Self::watch_drive_stalls`] counts the
+    /// progress of. `no_way_aside` = it is in a ring no robot can give way in.
+    fn drive_watched(&self, input: &RobotInput, no_way_aside: bool) -> bool {
+        let robot = input.robot_id;
+        let taken_over = !input.automatic && !input.mode_unsaid;
+        // Its own alarm names a stop on the software protective field, but
+        // nothing the fleet does ends a ring that the stop is part of.
+        let in_field = input
+            .reported_alarms
+            .iter()
+            .any(|alarm| alarm.code == SW_PROTECTIVE_FIELD_CODE);
+        (self.routes.contains_key(&robot)
+            || self.drives_unheld_release(input) && self.on_live_work(input)
+            || self.waits_to_set_off(robot)
+            || taken_over && self.work_waits_for(robot))
+            && (input.run_state != RobotRunState::Working || taken_over)
+            && !self.at_its_charge(input)
+            && !input.silent
+            && input.reported_fault == RobotFaultState::None
+            && !input
+                .reported_alarms
+                .iter()
+                .any(|a| a.code != SW_PROTECTIVE_FIELD_CODE && a.refuses_work())
+            && (!in_field || no_way_aside)
+    }
+
+    /// Counts this tick into `input`'s robot's watch, and gives the grade its
+    /// stall alarm stands at, `None` where it does not stand.
+    fn judge_drive(
+        &mut self,
+        input: &RobotInput,
+        let_go: &[Uuid],
+        no_way_aside: bool,
+    ) -> Option<AlarmGrade> {
+        let robot = input.robot_id;
+        if !self.drive_watched(input, no_way_aside) {
+            self.drive_watch.remove(&robot);
+            return None;
+        }
+        let now_ms = self.clock.sim_time_ms();
+        let here = DriveWatch {
+            task: self
+                .route_heads
+                .get(&robot)
+                .map(|head| head.task)
+                .or(input.reported_executing),
+            at: input.place(),
+            theta: input.theta,
+            since_ms: now_ms,
+            blocked: None,
+        };
+        let watch = self.drive_watch.entry(robot).or_insert(here);
+        let turn = input.theta - watch.theta;
+        let turned = turn.sin().atan2(turn.cos()).abs();
+        let moved = match (here.at, watch.at) {
+            (Some(at), Some(was)) => (at.0 - was.0).hypot(at.1 - was.1) > STALL_MOVE_M,
+            (at, was) => at != was,
+        };
+        let new_task = watch.task != here.task;
+        let mut blocked = watch.blocked.filter(|b| !new_task && !b.left_by(here.at));
+        if let Some(blocked) = &mut blocked {
+            blocked.at = blocked.at.or(here.at);
+        }
+        // Position alone: one turning on the spot gets nowhere.
+        if new_task || !moved {
+            let stopped = if new_task { &here } else { &*watch };
+            blocked.get_or_insert(Blocked {
+                at: stopped.at,
+                since_ms: stopped.since_ms,
+            });
+        }
+        let start_over = new_task || let_go.contains(&robot) || moved || turned > STALL_TURN_RAD;
+        if start_over {
+            *watch = here;
+        }
+        watch.blocked = blocked;
+        let stood_ms = now_ms.saturating_sub(watch.since_ms);
+        let taken_over = !input.automatic && !input.mode_unsaid;
+        let blocked_long = !taken_over
+            && blocked.is_some_and(|b| {
+                now_ms.saturating_sub(b.since_ms) >= self.drive_stall_danger_after_ms
+            });
+        if blocked_long {
+            Some(AlarmGrade::Danger)
+        } else if !start_over && (stood_ms >= self.drive_stall_timeout_ms || no_way_aside) {
+            Some(AlarmGrade::Warning)
+        } else {
+            None
         }
     }
 

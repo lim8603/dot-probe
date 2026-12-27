@@ -3,9 +3,11 @@ use super::super::tests::{
     stall_ticks, standing, standing_across, tick, ticks_in_limit, with_serial,
 };
 use super::super::{
-    AlarmRecovery, BTreeMap, DEFAULT_TICK_DT_MS, DRIVE_STALLED_CODE, HashMap, Interrupt, NodeWait,
-    ReportedAlarm, RobotFaultState, RobotInput, RobotRunState, Uuid, WaitKind, ZoneWait,
+    AlarmGrade, AlarmRecovery, BTreeMap, DEFAULT_TICK_DT_MS, DRIVE_STALLED_CODE, FleetCore,
+    HashMap, Interrupt, NodeWait, ProbeEvent, ReportedAlarm, RobotFaultState, RobotInput,
+    RobotRunState, Uuid, WaitKind, ZoneWait,
 };
+use probe_fleet_interface::{AlarmGrade as WireAlarmGrade, AlarmRecovery as WireAlarmRecovery};
 
 /// A robot is not let onto a link across the way another robot was let
 /// on, though that one is still far behind: what was let on to it is its
@@ -367,4 +369,171 @@ fn a_ring_a_field_closes_beside_a_link_names_no_case() {
     assert_eq!(core.traffic_case(stopped), Some("TC-33"));
     core.field_waits.insert(near, stopped);
     assert_eq!(core.traffic_case(stopped), None);
+}
+
+/// Ticks in `n` seconds of the sim clock.
+fn seconds(n: usize) -> usize {
+    n * ticks_in_limit()
+}
+
+/// [`stall_core`], whose alarm stands after one second and rises to `Danger`
+/// after three.
+fn blocked_core() -> (FleetCore, Uuid) {
+    let (mut core, robot) = stall_core();
+    core.set_drive_stall_danger_after_ms(3_000);
+    (core, robot)
+}
+
+fn grade(core: &FleetCore, robot: Uuid) -> Option<AlarmGrade> {
+    standing(core, DRIVE_STALLED_CODE, robot).map(|alarm| alarm.grade)
+}
+
+/// The grades the stall alarm was raised at, and how often it was cleared,
+/// since the events were last taken.
+fn stall_events(core: &mut FleetCore) -> (Vec<String>, usize) {
+    let (mut raised, mut cleared) = (Vec::new(), 0);
+    for event in core.take_events() {
+        match event {
+            ProbeEvent::AlarmRaised {
+                alarm_code, grade, ..
+            } if alarm_code == DRIVE_STALLED_CODE => raised.push(grade),
+            ProbeEvent::AlarmCleared { alarm_code, .. } if alarm_code == DRIVE_STALLED_CODE => {
+                cleared += 1;
+            }
+            _ => {}
+        }
+    }
+    (raised, cleared)
+}
+
+#[test]
+fn a_stall_that_lasts_past_the_danger_limit_rises_to_danger_once() {
+    let (mut core, robot) = blocked_core();
+    let held = [input(robot, 1.0, 0.0, false)];
+    stall_ticks(&mut core, &held, seconds(2));
+    assert_eq!(grade(&core, robot), Some(AlarmGrade::Warning));
+    stall_ticks(&mut core, &held, seconds(3));
+    assert_eq!(grade(&core, robot), Some(AlarmGrade::Danger));
+    let expected = [AlarmGrade::Warning, AlarmGrade::Danger].map(|g| g.to_string());
+    assert_eq!(stall_events(&mut core), (expected.to_vec(), 0));
+}
+
+/// A robot that drives, stops and creeps on is blocked until it is half a metre
+/// from where it stopped: the two centimetres that lower the stall alarm do not
+/// start the longer count again.
+#[test]
+fn a_robot_that_creeps_stays_blocked_until_half_a_metre_on() {
+    let (mut core, robot) = blocked_core();
+    for x in [0.2, 0.5, 0.8, 1.1] {
+        stall_ticks(&mut core, &[input(robot, x, 0.0, false)], 1);
+    }
+    for step in 0..8 {
+        let creeping = input(robot, 1.1 + 0.06 * f64::from(step), 0.0, false);
+        stall_ticks(&mut core, &[creeping], seconds(1) / 2);
+    }
+    assert_eq!(grade(&core, robot), Some(AlarmGrade::Danger), "0.42 m on");
+
+    stall_events(&mut core);
+    stall_ticks(&mut core, &[input(robot, 1.56, 0.0, false)], 1);
+    assert_eq!(grade(&core, robot), Some(AlarmGrade::Danger), "a creep");
+    assert_eq!(stall_events(&mut core), (Vec::new(), 0));
+
+    stall_ticks(&mut core, &[input(robot, 1.65, 0.0, false)], 1);
+    assert_eq!(grade(&core, robot), None, "half a metre on");
+    stall_ticks(&mut core, &[input(robot, 1.65, 0.0, false)], seconds(2));
+    assert_eq!(grade(&core, robot), Some(AlarmGrade::Warning), "afresh");
+}
+
+#[test]
+fn turning_on_the_spot_is_no_way_made() {
+    let (mut core, robot) = blocked_core();
+    for step in 0..40 {
+        let turning = RobotInput {
+            theta: 0.1 * f64::from(step),
+            ..input(robot, 1.0, 0.0, false)
+        };
+        stall_ticks(&mut core, &[turning], 1);
+    }
+    assert_eq!(grade(&core, robot), Some(AlarmGrade::Danger));
+}
+
+/// Traffic letting a robot go starts only the stall limit over.
+#[test]
+fn a_robot_traffic_lets_go_stays_as_long_blocked() {
+    let (mut core, robot) = blocked_core();
+    let inputs = [input(robot, 1.0, 0.0, false)];
+    stall_ticks(&mut core, &inputs, seconds(2));
+    core.clock.tick().expect("a tick");
+    core.watch_drive_stalls(&inputs, &[robot]);
+    stall_ticks(&mut core, &inputs, seconds(1));
+    assert_eq!(grade(&core, robot), Some(AlarmGrade::Danger));
+}
+
+#[test]
+fn a_robot_a_person_has_taken_over_does_not_rise_to_danger() {
+    let (mut core, robot) = blocked_core();
+    let by_hand = [RobotInput {
+        automatic: false,
+        mode_unsaid: false,
+        ..input(robot, 1.0, 0.0, false)
+    }];
+    stall_ticks(&mut core, &by_hand, seconds(5));
+    assert_ne!(grade(&core, robot), Some(AlarmGrade::Danger));
+}
+
+#[test]
+fn a_new_task_and_a_time_unwatched_start_the_blocked_time_over() {
+    let (mut core, robot) = blocked_core();
+    let inputs = [input(robot, 1.0, 0.0, false)];
+    stall_ticks(&mut core, &inputs, seconds(5));
+    assert_eq!(grade(&core, robot), Some(AlarmGrade::Danger));
+    core.take_route(
+        robot,
+        Uuid::new_v4(),
+        vec!["A".into(), "B".into()],
+        (1.0, 0.0),
+    );
+    stall_ticks(&mut core, &inputs, seconds(2));
+    assert_eq!(grade(&core, robot), Some(AlarmGrade::Warning), "a new task");
+
+    let silent = [RobotInput {
+        silent: true,
+        ..inputs[0].clone()
+    }];
+    stall_ticks(&mut core, &silent, 1);
+    stall_ticks(&mut core, &inputs, seconds(2));
+    assert_eq!(grade(&core, robot), Some(AlarmGrade::Warning), "unwatched");
+}
+
+/// A robot that reports its software protective field names its own stop,
+/// whatever grade it gives it: the stall alarm does not stand over it, but
+/// for a ring of waits no robot can give way in.
+#[test]
+fn a_robot_stopped_by_its_software_protective_field_stalls_only_in_a_ring() {
+    for field_grade in [WireAlarmGrade::Warning, WireAlarmGrade::Danger] {
+        let (mut core, robot) = blocked_core();
+        let in_field = [RobotInput {
+            reported_alarms: vec![ReportedAlarm {
+                code: "SAFETY_FIELD_SW_PROTECTIVE".to_owned(),
+                grade: field_grade,
+                message: String::new(),
+                recovery: WireAlarmRecovery::Auto,
+                blocks_work: None,
+                category: None,
+                params: BTreeMap::new(),
+            }],
+            field_violation: true,
+            ..input(robot, 1.0, 0.0, false)
+        }];
+        stall_ticks(&mut core, &in_field, seconds(5));
+        assert_eq!(grade(&core, robot), None, "{field_grade:?}");
+
+        core.traffic_rings.insert(robot, vec![robot]);
+        core.rings_with_no_way_aside.insert(vec![robot]);
+        core.watch_drive_stalls(&in_field, &[]);
+        assert!(
+            alarm_on(&core, DRIVE_STALLED_CODE, robot),
+            "{field_grade:?}"
+        );
+    }
 }

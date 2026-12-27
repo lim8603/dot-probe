@@ -278,6 +278,12 @@ async fn the_update_time_limit_reads_for_anyone_and_changes_for_an_administrator
     assert_eq!(sw_update.timeout_mins(), 30);
 }
 
+/// A drive-stall limit as saved without a danger limit.
+#[derive(serde::Serialize)]
+struct WithoutDanger {
+    timeout_s: u64,
+}
+
 /// Anyone signed in reads the drive-stall limit and its range; only an
 /// administrator changes it, and only within the range.
 #[tokio::test]
@@ -327,6 +333,31 @@ async fn the_drive_stall_limit_reads_for_anyone_and_changes_for_an_administrator
     assert!(body.contains("\"timeout_s\":60"), "{body}");
     assert_eq!(drive_stall.timeout_s(), 60);
     assert_eq!(drive_stall.timeout_ms(), 60_000);
+
+    // A write that names no danger limit keeps the one in force.
+    assert!(body.contains("\"danger_after_s\":180"), "{body}");
+    assert!(body.contains("\"min_danger_after_s\":60"), "{body}");
+    assert!(body.contains("\"max_danger_after_s\":3600"), "{body}");
+    assert!(body.contains("\"default_danger_after_s\":180"), "{body}");
+    for refused in [
+        r#"{"timeout_s":60,"danger_after_s":59}"#,
+        r#"{"timeout_s":60,"danger_after_s":3601}"#,
+        r#"{"timeout_s":60,"danger_after_s":60}"#,
+        r#"{"timeout_s":200}"#,
+    ] {
+        let (status, body) = at("PUT", refused, Some("Administrator")).await;
+        assert_eq!(status, 400, "{refused}: {body}");
+    }
+    let (status, body) = at(
+        "PUT",
+        r#"{"timeout_s":200,"danger_after_s":600}"#,
+        Some("Administrator"),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"danger_after_s\":600"), "{body}");
+    let (_, body) = at("PUT", r#"{"timeout_s":90}"#, Some("Administrator")).await;
+    assert!(body.contains("\"danger_after_s\":600"), "{body}");
 }
 
 #[tokio::test]
@@ -700,7 +731,13 @@ async fn a_saved_change_is_applied_by_the_next_run() {
         fleet_settings::load(&ledger, fleet_settings::DRIVE_STALL)
             .await
             .unwrap();
-    assert_eq!(saved, Some(StoredDriveStall { timeout_s: 90 }));
+    assert_eq!(
+        saved,
+        Some(StoredDriveStall {
+            timeout_s: 90,
+            danger_after_s: 180
+        })
+    );
     let next_drive_stall = DriveStallConfig::default();
     fleet_settings::restore_drive_stall(&ledger, &next_drive_stall).await;
     assert_eq!(
@@ -708,6 +745,26 @@ async fn a_saved_change_is_applied_by_the_next_run() {
         90,
         "the next run judges a stalled robot by the saved limit"
     );
+
+    // A limit saved without a danger limit, as long as the default one or longer.
+    for (timeout_s, danger_after_s) in [(120, 180), (600, 601)] {
+        fleet_settings::save(
+            &ledger,
+            fleet_settings::DRIVE_STALL,
+            &WithoutDanger { timeout_s },
+        )
+        .await
+        .unwrap();
+        let next_drive_stall = DriveStallConfig::default();
+        fleet_settings::restore_drive_stall(&ledger, &next_drive_stall).await;
+        assert_eq!(
+            (
+                next_drive_stall.timeout_s(),
+                next_drive_stall.danger_after_s()
+            ),
+            (timeout_s, danger_after_s)
+        );
+    }
 
     let port = serve_run(
         Intake::Ledger(ledger.clone()),

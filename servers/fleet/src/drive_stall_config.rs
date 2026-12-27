@@ -1,11 +1,13 @@
 //! How long a robot holding a move may stand without progress before the fleet
-//! raises an alarm.
+//! raises an alarm, and how long it may stay blocked before the alarm rises to
+//! `Danger`.
 //!
-//! The alarm only makes a stop visible: nothing else changes for the robot. An
-//! administrator changes the limit from the console while the fleet runs and the
-//! next tick judges by it. It is kept in the fleet's own database, which a
-//! redundant pair replicates, so the fleet that takes over judges by the same
-//! value. See ADR-085.
+//! The alarm only makes a stop visible: nothing else changes for the robot, and
+//! its grade says how soon a person should see to it. An administrator changes
+//! the limits from the console while the fleet runs and the next tick judges by
+//! them. They are kept in the fleet's own database, which a redundant pair
+//! replicates, so the fleet that takes over judges by the same values. See
+//! ADR-085 and ADR-079.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -20,35 +22,64 @@ pub const MIN_TIMEOUT_S: u64 = 10;
 /// before anyone hears of it.
 pub const MAX_TIMEOUT_S: u64 = 600;
 
-/// A limit, in seconds, outside the accepted range.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("timeout_s must be between {MIN_TIMEOUT_S} and {MAX_TIMEOUT_S}, got {0}")]
-pub struct OutOfRange(pub u64);
+/// How long, in seconds, a robot stays blocked before its alarm rises to
+/// `Danger`, unless an administrator has set another.
+pub const DEFAULT_DANGER_AFTER_S: u64 = 180;
 
-/// Checks a limit in whole seconds against the accepted range.
+/// Shortest danger limit accepted, in seconds: an obstacle being cleared is
+/// given this long at least.
+pub const MIN_DANGER_AFTER_S: u64 = 60;
+
+/// Longest danger limit accepted, in seconds.
+pub const MAX_DANGER_AFTER_S: u64 = 3600;
+
+/// Limits, in seconds, that are not accepted.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Refused {
+    #[error("timeout_s must be between {MIN_TIMEOUT_S} and {MAX_TIMEOUT_S}, got {0}")]
+    Timeout(u64),
+    #[error(
+        "danger_after_s must be between {MIN_DANGER_AFTER_S} and {MAX_DANGER_AFTER_S}, got {0}"
+    )]
+    DangerAfter(u64),
+    #[error("danger_after_s ({danger_after_s}) must be longer than timeout_s ({timeout_s})")]
+    DangerNotLonger { timeout_s: u64, danger_after_s: u64 },
+}
+
+/// Checks both limits, in whole seconds, against their ranges and each other.
 ///
 /// # Errors
 ///
-/// [`OutOfRange`] outside [`MIN_TIMEOUT_S`]..=[`MAX_TIMEOUT_S`].
-pub fn check_s(seconds: u64) -> Result<(), OutOfRange> {
-    if (MIN_TIMEOUT_S..=MAX_TIMEOUT_S).contains(&seconds) {
-        Ok(())
+/// [`Refused`] for a limit outside its range, or a danger limit no longer than
+/// the alarm's.
+pub fn check_s(timeout_s: u64, danger_after_s: u64) -> Result<(), Refused> {
+    if !(MIN_TIMEOUT_S..=MAX_TIMEOUT_S).contains(&timeout_s) {
+        Err(Refused::Timeout(timeout_s))
+    } else if !(MIN_DANGER_AFTER_S..=MAX_DANGER_AFTER_S).contains(&danger_after_s) {
+        Err(Refused::DangerAfter(danger_after_s))
+    } else if danger_after_s <= timeout_s {
+        Err(Refused::DangerNotLonger {
+            timeout_s,
+            danger_after_s,
+        })
     } else {
-        Err(OutOfRange(seconds))
+        Ok(())
     }
 }
 
-/// The live limit, shared by the REST surface that writes it and the tick that
-/// reads it.
+/// The live limits, shared by the REST surface that writes them and the tick
+/// that reads them.
 #[derive(Debug)]
 pub struct DriveStallConfig {
     timeout_s: AtomicU64,
+    danger_after_s: AtomicU64,
 }
 
 impl Default for DriveStallConfig {
     fn default() -> Self {
         Self {
             timeout_s: AtomicU64::new(DEFAULT_TIMEOUT_S),
+            danger_after_s: AtomicU64::new(DEFAULT_DANGER_AFTER_S),
         }
     }
 }
@@ -66,14 +97,27 @@ impl DriveStallConfig {
         self.timeout_s().saturating_mul(1_000)
     }
 
-    /// Applies a limit in whole seconds; the next tick judges by it.
+    /// The current danger limit in whole seconds.
+    #[must_use]
+    pub fn danger_after_s(&self) -> u64 {
+        self.danger_after_s.load(Ordering::Relaxed)
+    }
+
+    /// The current danger limit in milliseconds.
+    #[must_use]
+    pub fn danger_after_ms(&self) -> u64 {
+        self.danger_after_s().saturating_mul(1_000)
+    }
+
+    /// Applies both limits in whole seconds; the next tick judges by them.
     ///
     /// # Errors
     ///
-    /// [`OutOfRange`] as [`check_s`]; nothing changes then.
-    pub fn apply_s(&self, seconds: u64) -> Result<(), OutOfRange> {
-        check_s(seconds)?;
-        self.timeout_s.store(seconds, Ordering::Relaxed);
+    /// [`Refused`] as [`check_s`]; nothing changes then.
+    pub fn apply_s(&self, timeout_s: u64, danger_after_s: u64) -> Result<(), Refused> {
+        check_s(timeout_s, danger_after_s)?;
+        self.timeout_s.store(timeout_s, Ordering::Relaxed);
+        self.danger_after_s.store(danger_after_s, Ordering::Relaxed);
         Ok(())
     }
 }
@@ -83,22 +127,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_to_thirty_seconds() {
+    fn defaults_to_thirty_seconds_and_three_minutes() {
         let config = DriveStallConfig::default();
         assert_eq!(config.timeout_s(), 30);
         assert_eq!(config.timeout_ms(), 30_000);
+        assert_eq!(config.danger_after_s(), 180);
+        assert_eq!(config.danger_after_ms(), 180_000);
     }
 
     #[test]
-    fn applies_a_value_in_range_and_refuses_one_outside() {
+    fn applies_values_in_range_and_refuses_the_rest() {
         let config = DriveStallConfig::default();
-        config.apply_s(10).expect("the minimum is accepted");
-        assert_eq!(config.timeout_s(), 10);
-        config.apply_s(600).expect("the maximum is accepted");
+        config.apply_s(10, 60).expect("the minimums are accepted");
+        assert_eq!((config.timeout_s(), config.danger_after_s()), (10, 60));
+        config
+            .apply_s(600, 3600)
+            .expect("the maximums are accepted");
 
-        for refused in [0, 9, 601] {
-            assert_eq!(config.apply_s(refused), Err(OutOfRange(refused)));
+        for (timeout_s, danger_after_s) in [
+            (0, 180),
+            (9, 180),
+            (601, 900),
+            (30, 59),
+            (30, 3601),
+            (90, 90),
+            (600, 180),
+        ] {
+            assert!(
+                config.apply_s(timeout_s, danger_after_s).is_err(),
+                "{timeout_s} {danger_after_s}"
+            );
         }
-        assert_eq!(config.timeout_s(), 600, "a refused value changes nothing");
+        assert_eq!(
+            (config.timeout_s(), config.danger_after_s()),
+            (600, 3600),
+            "a refused value changes nothing"
+        );
     }
 }
