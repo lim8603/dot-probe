@@ -492,7 +492,7 @@ impl ModelConfig {
         let table = self.alarm_table().unwrap_or_default();
         for spec in CATALOG {
             let held = table.resume_hold_ms(spec.code);
-            if table.grade(spec.code) != AlarmGrade::Danger || held == common {
+            if !table.pauses(spec.code) || held == common {
                 continue;
             }
             match alarms.codes.iter_mut().find(|c| c.code == spec.name) {

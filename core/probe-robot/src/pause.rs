@@ -1,4 +1,4 @@
-//! The Danger pause: stop while a pausing alarm is raised, move on once every one has
+//! The safety pause: stop while a pausing alarm is raised, move on once every one has
 //! stayed clear for its resume hold (ADR-079 Amendment 2).
 //!
 //! A pause is not a run state. The robot keeps its task and path, and the run axis keeps

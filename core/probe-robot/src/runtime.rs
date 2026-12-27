@@ -1854,9 +1854,7 @@ impl RobotRuntime {
     fn step_pause(&mut self, active: &ActiveAlarms, delta_ms: u64) -> Option<StopMode> {
         let pause = self.pause.step(self.alarm_table.pause(active), delta_ms);
         if pause.started
-            && let Some(code) = active
-                .iter()
-                .find(|code| self.alarm_table.grade(*code) == AlarmGrade::Danger)
+            && let Some(code) = active.iter().find(|code| self.alarm_table.pauses(*code))
         {
             self.pending_events
                 .push(RuntimeEvent::SafetyPaused { code });
@@ -8263,6 +8261,7 @@ mod tests {
         }
     }
 
+    mod blocked;
     mod drive_drill;
     mod field_flip;
     mod ladder_jerk;

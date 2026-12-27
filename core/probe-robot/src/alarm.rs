@@ -133,6 +133,12 @@ fn default_stop_mode(code: AlarmCode) -> StopMode {
     }
 }
 
+/// Codes that pause the robot by what they are, whatever grade they carry: the grade
+/// says how soon a person has to look, and a protective field stops the robot before
+/// anybody does. No grade a model or a fleet gives one takes the pause from it. See
+/// ADR-079.
+const PAUSES: ActiveAlarms = ActiveAlarms::of(&[codes::SAFETY_FIELD_SW_PROTECTIVE]);
+
 /// The warning-field codes, nearest first: bit `i` of a protective-stop device's
 /// warning fields raises entry `i`, and fields past the last raise the last.
 pub const WARNING_FIELDS: [AlarmCode; 4] = [
@@ -1011,13 +1017,22 @@ impl AlarmTable {
         active.iter().find(|code| self.grade(*code) == worst)
     }
 
-    /// The pause the raised `Danger` codes ask for, `None` when none is raised. A stop
-    /// grade is not a pause: it latches, and its own path handles it.
+    /// Whether `code` pauses the robot while raised: every code graded `Danger`, and one
+    /// that pauses it whatever its grade. A stop grade is not a pause: it latches, and
+    /// its own path handles it.
+    #[must_use]
+    pub fn pauses(&self, code: AlarmCode) -> bool {
+        let grade = self.grade(code);
+        grade == AlarmGrade::Danger || (PAUSES.contains(code) && !grade.is_full_stop())
+    }
+
+    /// The pause the raised pausing codes ask for ([`Self::pauses`]), `None` when none
+    /// is raised.
     #[must_use]
     pub fn pause(&self, active: &ActiveAlarms) -> Option<Pause> {
         active
             .iter()
-            .filter(|code| self.grade(*code) == AlarmGrade::Danger)
+            .filter(|code| self.pauses(*code))
             .map(|code| Pause {
                 mode: self.stop_modes[code.index()],
                 resume_hold_ms: self.resume_hold_ms[code.index()],
