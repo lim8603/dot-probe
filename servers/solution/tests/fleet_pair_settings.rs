@@ -1666,3 +1666,60 @@ async fn a_fleet_of_a_pair_is_told_to_ask_before_it_starts() {
     let third = third_host(&pair).await;
     assert!(!knows(third.install).await.unwrap());
 }
+
+impl Paired {
+    /// `host`'s agent, up for `uptime_secs`, reports what it holds now; whether its fleet still
+    /// waits to be started after that, and whether it runs.
+    async fn reports(&self, host: &Host, uptime_secs: u64) -> (bool, bool) {
+        let now = || host.agent.program.lock().unwrap().clone().unwrap();
+        let frame = agent_pb::HealthReport {
+            agent_id: host.agent.agent_id.clone(),
+            host_name: "booted".to_owned(),
+            managed: vec![now()],
+            agent_uptime_secs: uptime_secs,
+            ..Default::default()
+        };
+        start_awaiting(&self.fx.pool, &frame).await;
+        let after = now();
+        let runs = after.state() == agent_pb::SoftwareState::SoftwareRunning;
+        (after.awaits_start, runs)
+    }
+}
+
+/// A fleet that was not started after its host booted does not start by itself later, when a
+/// person stops the one that ran in its place or turns its own start on.
+#[tokio::test]
+async fn a_fleet_not_started_after_a_boot_is_left_to_a_person() {
+    let Some(pair) = Paired::on(settings("builtin", "shared", 10)).await else {
+        return;
+    };
+    assert_eq!(
+        pair.save(settings("off", "shared", 10)).await.0,
+        StatusCode::OK
+    );
+    pair.main.stop();
+    pair.install(&pair.backup, pair.package).await;
+    pair.backup
+        .agent
+        .sees(agent_pb::SoftwareState::SoftwareRunning);
+    pair.starts_on_its_own(&pair.main, true).await;
+
+    booted(&pair.main);
+    assert_eq!(pair.reports(&pair.main, 5).await, (false, false), "over");
+    assert_eq!(pair.control(&pair.backup, "Stop").await.0, StatusCode::OK);
+    assert_eq!(pair.reports(&pair.main, 9).await, (false, false));
+
+    // A partner nobody answers for, last known to run: for a while, not for good.
+    assert_eq!(pair.control(&pair.backup, "Start").await.0, StatusCode::OK);
+    pair.backup.agent.silent();
+    booted(&pair.main);
+    assert_eq!(pair.reports(&pair.main, 599).await, (true, false), "waits");
+    assert_eq!(pair.reports(&pair.main, 600).await, (false, false), "over");
+
+    pair.backup.stop();
+    pair.starts_on_its_own(&pair.main, false).await;
+    booted(&pair.main);
+    assert_eq!(pair.reports(&pair.main, 5).await, (false, false));
+    pair.starts_on_its_own(&pair.main, true).await;
+    assert_eq!(pair.reports(&pair.main, 9).await, (false, false));
+}

@@ -676,6 +676,24 @@ pub(crate) async fn start_after_boot(pool: &sqlx::PgPool, id: Uuid) -> ApiResult
     Ok(())
 }
 
+/// Ends the wait of fleet `id` for a start after its host booted: its agent holds it as stopped
+/// from then on, and only a person starts it. Nothing is done to one that no longer waits.
+///
+/// # Errors
+///
+/// Its agent did not answer or refused; a database error.
+pub(crate) async fn give_up_start_after_boot(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<()> {
+    let target = resolve(pool, id).await?;
+    // Held against a person's start: a stop that came after it would take the running fleet down.
+    let Some(_claim) = fleet_pair_guard::while_it_awaits_its_start(pool, id).await else {
+        return Ok(());
+    };
+    if let Some(mut client) = connect(&target).await {
+        ask_agent(&mut client, &target, pb::ControlVerb::ControlStop).await?;
+    }
+    Ok(())
+}
+
 /// Asks the host agent for `verb` on the target's program; an error unless it accepted.
 async fn ask_agent(
     client: &mut ControlClient,

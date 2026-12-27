@@ -70,7 +70,7 @@ fn under_way() -> std::sync::MutexGuard<'static, BTreeSet<Uuid>> {
 /// judged against, so that of two installs of one pair only one goes on. Held in memory, as
 /// an install takes minutes and may not keep a database connection.
 #[derive(Debug, Default)]
-struct Claim(Vec<Uuid>);
+pub(crate) struct Claim(Vec<Uuid>);
 
 impl Claim {
     /// Holds `installs` too. False, with nothing more held, when another action holds one of
@@ -291,9 +291,29 @@ enum Observed {
 }
 
 async fn observe(pool: &PgPool, install: Uuid) -> Observed {
-    let Ok(target) = resolve(pool, install).await else {
-        return Observed::Unknown;
-    };
+    match row_of(pool, install).await {
+        None => Observed::Unknown,
+        // Nothing of it was ever put on that host through its agent.
+        Some(None) => Observed::Stopped,
+        Some(Some(managed)) => Observed::of(&managed),
+    }
+}
+
+/// Holds fleet `install` against a start from here while its agent still says, asked now, that
+/// it waits for this server to start it; `None` when it does not, or cannot be held.
+pub(crate) async fn while_it_awaits_its_start(pool: &PgPool, install: Uuid) -> Option<Claim> {
+    let mut claim = Claim::default();
+    if !claim.add([install]) {
+        return None;
+    }
+    let managed = row_of(pool, install).await??;
+    managed.awaits_start.then_some(claim)
+}
+
+/// The row install `install`'s agent has for it now, `Some(None)` when it has none; `None` when
+/// no agent answers for it.
+async fn row_of(pool: &PgPool, install: Uuid) -> Option<Option<pb::ManagedSoftware>> {
+    let target = resolve(pool, install).await.ok()?;
     let asked = tokio::time::timeout(ASK_BOUND, async {
         let mut client = connect_to(&target.agent_address, None).await?;
         client
@@ -302,23 +322,20 @@ async fn observe(pool: &PgPool, install: Uuid) -> Observed {
             .ok()
     })
     .await;
-    let Ok(Some(reply)) = asked else {
-        return Observed::Unknown;
-    };
-    let status = reply.into_inner();
+    let status = asked.ok()??.into_inner();
     // The address may have passed to another host since the ledger learned it.
     if status
         .identity
         .is_none_or(|who| !who.agent_id.eq_ignore_ascii_case(&target.agent_id))
     {
-        return Observed::Unknown;
+        return None;
     }
-    status
-        .managed
-        .iter()
-        .find(|m| m.package_name == target.package_name)
-        // Nothing of it was ever put on that host through its agent.
-        .map_or(Observed::Stopped, Observed::of)
+    Some(
+        status
+            .managed
+            .into_iter()
+            .find(|m| m.package_name == target.package_name),
+    )
 }
 
 impl Observed {
