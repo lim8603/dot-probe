@@ -1110,7 +1110,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "With `Start`: the fleets, by install, that the caller has seen stopped at their hosts,\nwhere no agent answers for them. Each is one a 409 `fleet_pair.other_unknown` named in\n`other_install` with `confirmable` = `true`. It is put on record with the caller's name,\nand does not count against an agent that says the fleet runs."
+            "description": "With `Start`: the fleets, by install, that the caller has seen stopped at their hosts,\nwhere no agent answers for them or where the fleet started is to go on in their place.\nEach is one a 409 `fleet_pair.other_unknown` or `fleet_pair.takes_over` named in\n`other_install` with `confirmable` = `true`. It is put on record with the caller's name,\nand does not count against an agent that says the fleet runs."
           },
           "verb": {
             "type": "string",
@@ -1842,6 +1842,14 @@
           "updated_at"
         ],
         "properties": {
+          "alone_install_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The fleet install a person last started to go on alone while automatic failover was off:\nit is given the lease without the other host. `None` = none, or the other fleet has\ndriven or was started without the lease since."
+          },
           "backup_awaits_install": {
             "type": "boolean"
           },
@@ -1904,7 +1912,7 @@
           },
           "main_awaits_install": {
             "type": "boolean",
-            "description": "Whether the saved settings have yet to go to a host with an install. While one of the\ntwo still awaits it, the pair may not fail over. The install starts that host's fleet\nagain on them, also when it is of the version the fleet runs; where the two fleets may\nnot run together until both have them, it is refused while the other one is not stopped\n(409 `fleet_pair.other_running` or `fleet_pair.other_unknown`)."
+            "description": "Whether the saved settings have yet to go to a host with an install. While one of the\ntwo still awaits it, the pair may not fail over. The install starts that host's fleet\nagain on them, also when it is of the version the fleet runs; where the two fleets may\nnot run together until both have them, it is refused while the other one is not stopped\n(409 `fleet_pair.other_running` or `fleet_pair.other_unknown`). A fleet is not set to\nrun without the lease of a pair that keeps a database per host where the other host held\nthat lease last (409 `fleet_pair.other_held_last`): its database has the later records."
           },
           "main_db": {
             "oneOf": [
@@ -3155,6 +3163,8 @@
           "fleet_pair.no_installs",
           "fleet_pair.other_running",
           "fleet_pair.other_unknown",
+          "fleet_pair.takes_over",
+          "fleet_pair.other_held_last",
           "fleet_pair.under_way",
           "equipment_type.system_keeps_kind",
           "equipment_type.system_undeletable",

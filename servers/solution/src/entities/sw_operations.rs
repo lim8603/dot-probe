@@ -224,7 +224,8 @@ pub struct ControlRequest {
     /// `Start`, `Stop` or `Restart`.
     pub verb: String,
     /// With `Start`: the fleets, by install, that the caller has seen stopped at their hosts,
-    /// where no agent answers for them. Each is one a 409 `fleet_pair.other_unknown` named in
+    /// where no agent answers for them or where the fleet started is to go on in their place.
+    /// Each is one a 409 `fleet_pair.other_unknown` or `fleet_pair.takes_over` named in
     /// `other_install` with `confirmable` = `true`. It is put on record with the caller's name,
     /// and does not count against an agent that says the fleet runs.
     #[serde(default)]
