@@ -1924,7 +1924,7 @@ impl Seat {
                 pio.as_mut(),
                 (step, dock),
                 (charge_stop, docked, tell, landed),
-                (job.stays, &on_task),
+                (job.told.clone(), job.stays, &on_task),
             )
             .instrument(tracing::info_span!("port", robot = %self.robot(), task = %run.task));
         let ended = {
@@ -2028,7 +2028,7 @@ impl Seat {
             Tell,
             Tell,
         ),
-        (stays, on_task): (bool, &(dyn Fn() -> bool + Send + Sync)),
+        (told, stays, on_task): (LoadAboard, bool, &(dyn Fn() -> bool + Send + Sync)),
     ) -> Result<(), Ending> {
         if let Some(set_up) = &port.set_up {
             set_up(step).map_err(Ending::of)?;
@@ -2063,6 +2063,7 @@ impl Seat {
             payload_moves: Some(payload_moves),
             payload_landed: Some(payload_landed),
             in_dock: Some(&port.in_dock),
+            told,
             on_task: Some(on_task),
         };
         let ended = port_work::run(robot, step, dock, &docking).await;

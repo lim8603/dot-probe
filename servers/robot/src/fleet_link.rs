@@ -321,6 +321,8 @@ pub struct Job {
     /// The dock the handshake works the port through, as the layout draws it;
     /// `None` without a handshake.
     pub dock: Option<Dock>,
+    /// What the fleet says is aboard as the robot takes the task.
+    pub told: LoadAboard,
     /// What a pick is to read of the payload it takes on; `None` for nothing.
     pub scan: Option<ScanRequest>,
     /// The node the path leaves by a link out of it, when it has one.
@@ -1471,6 +1473,7 @@ impl Link {
             tuning: self.identity.docking.tuning,
             deviation: self.deviation,
             dock,
+            told: load_aboard_from_pb(msg.load.as_ref()),
             scan: msg
                 .scan
                 .as_ref()
@@ -1583,6 +1586,7 @@ impl Link {
             tuning: self.identity.docking.tuning,
             deviation: self.deviation,
             dock: None,
+            told: load_aboard_from_pb(msg.load.as_ref()),
             scan: None,
             leaves: None,
             stays: false,

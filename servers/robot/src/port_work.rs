@@ -60,7 +60,9 @@
 //!   ([`Executor::come_out_first`]): the fork's lift goes back to the height it comes in
 //!   at, or the conveyor stands still, before the robot drives. One standing anywhere
 //!   else inside the dock is refused ([`IN_THE_DOCK`]). What a robot left in a dock waits
-//!   for before a drive out of it is [`LeftInDock`]'s to say.
+//!   for before a drive out of it is [`LeftInDock`]'s to say, and where its payload has to
+//!   be known holds for work given again there too: it is judged once the equipment is
+//!   heard, and else the robot stands under `TRANSFER_LOAD_MISMATCH`.
 //! - **A pick or drop to finish from midway** ([`EquipmentStep::midway`]) is worked where
 //!   the robot stands docked ([`Executor::finish_midway`]): it neither drives in nor sends
 //!   the fork's lift to the height it comes in at, and no payload sensor is asked where the
@@ -578,6 +580,10 @@ pub struct PortWork {
     said: bool,
     /// Where the payload was as the handshake failed; `None` until it does.
     failed_in: Option<Phase>,
+    /// What the robot's last work left hanging in the dock this work begins in, and what the
+    /// fleet says is aboard for it; `None` when nothing may. See
+    /// [`goes_on_from`](Self::goes_on_from).
+    hangs: Option<(LeftInDock, LoadAboard)>,
     /// The dock, as the layout draws it.
     drawn: Dock,
     /// Where the robot stood as this work began, `(x, y)`, in front of the dock or in
@@ -739,6 +745,7 @@ impl PortWork {
             moved_off_way: false,
             said: false,
             failed_in: None,
+            hangs: None,
             drawn: dock.clone(),
             began: (at.x, at.y),
             turned_back: false,
@@ -1028,10 +1035,17 @@ impl PortWork {
             || self.steer_check.is_some_and(|s| s.holds())
     }
 
-    /// Tells the executor what this robot's own part asks of the run this cycle: to wait on
-    /// the charger for a check, or to end a transfer whose task the docked robot left.
-    fn tell_executor(&mut self, sensed: &Sensed<'_>) {
+    /// Tells the executor what this robot's own part asks of the run this cycle, the PIO
+    /// module having heard `pio`: to wait on the charger for a check, to stay in the dock
+    /// for a payload that may hang there, or to end a transfer whose task the docked robot
+    /// left.
+    fn tell_executor(&mut self, sensed: &Sensed<'_>, pio: Option<PioSample>) {
         self.executor.hold_departure(self.holds_departure());
+        let hangs = |(left, told): &(LeftInDock, LoadAboard)| {
+            left.payload_between(sensed.own_load, pio, told)
+        };
+        self.executor
+            .hold_in_dock(self.hangs.as_ref().is_some_and(hangs));
         if self.docked && sensed.left {
             self.executor.leave();
         }
@@ -1041,9 +1055,10 @@ impl PortWork {
     fn inputs(&mut self, sensed: &Sensed<'_>) -> Inputs {
         self.stayed &= self.on_dock;
         self.handled |= self.on_dock && mode_of(&sensed.duty) != Mode::Automatic;
+        let pio = self.pio(sensed.pio, sensed.now_ms);
         Inputs {
             now_ms: sensed.now_ms,
-            pio: self.pio(sensed.pio, sensed.now_ms),
+            pio,
             pio_current: !sensed.pio.stale,
             pio_read: sensed.pio.reads,
             own_load: sensed.own_load,
@@ -1076,7 +1091,7 @@ impl PortWork {
         let contactor_check = self.judge_contactor(sensed);
         let (check_steering, steer_check) = self.judge_steer(sensed);
         let inputs = self.inputs(sensed);
-        self.tell_executor(sensed);
+        self.tell_executor(sensed, inputs.pio);
         if let Some(transfer) = &mut self.transfer {
             transfer.reported = true;
         }
@@ -1598,15 +1613,29 @@ impl PortWork {
         let moved_nothing = self.charge.is_some() || self.failed_in == Some(Phase::Before);
         let as_found = self.on_dock && self.stayed && moved_nothing;
         before
-            .filter(|before| before.may_hang && as_found)
-            .map(|before| LeftInDock {
-                unheard: before.unheard || before.plan.peer != self.plan.peer,
-                ..before.clone()
-            })
+            .filter(|_| as_found)
+            .and_then(|before| self.still_hangs(before))
             .or_else(|| {
                 self.left_in_dock()
                     .filter(|_| self.failed_in.is_some() && self.charge.is_none())
             })
+    }
+
+    /// What `before` left hanging in the dock this work begins in, as this work can tell of
+    /// it; `None` when nothing may.
+    fn still_hangs(&self, before: &LeftInDock) -> Option<LeftInDock> {
+        before.may_hang.then(|| LeftInDock {
+            unheard: before.unheard || before.plan.peer != self.plan.peer,
+            ..before.clone()
+        })
+    }
+
+    /// The robot stands in the dock its last work ended in, `before` what that left it
+    /// with, and the fleet says `told` of what is aboard for this work: given again there,
+    /// it comes out of the dock first only as a drive would, once it is known where a
+    /// payload that may hang there is. See [`LeftInDock::stays`].
+    pub fn goes_on_from(&mut self, before: &LeftInDock, told: LoadAboard) {
+        self.hangs = self.still_hangs(before).map(|left| (left, told));
     }
 
     /// What the robot stands in the dock with, by this work alone; `None` once it is out.
@@ -2178,18 +2207,28 @@ impl LeftInDock {
         if self.lift.is_some_and(between) {
             return Some(StaysInDock::LiftBetween);
         }
-        let own = seen.own_load;
-        let material = self.plan.roles.material;
-        let port_tells = self.plan.signalled() && material != 0;
         // The material signal answers no line of the robot's: one heard before the lines
         // went down, a moment ago, still tells.
-        let at_port = seen
-            .pio
-            .sample
+        self.payload_between(seen.own_load, seen.pio.sample, &seen.told)
+            .then_some(StaysInDock::PayloadBetween)
+    }
+
+    /// Whether the payload may stand between the robot and the port, for all that the
+    /// robot's load sensor `own`, what the PIO module hears and the fleet's word `told` say.
+    /// See [`stays`](Self::stays).
+    fn payload_between(
+        &self,
+        own: Option<bool>,
+        heard: Option<PioSample>,
+        told: &LoadAboard,
+    ) -> bool {
+        let material = self.plan.roles.material;
+        let port_tells = self.plan.signalled() && material != 0;
+        let at_port = heard
             .filter(|_| port_tells && !self.unheard)
             .filter(|sample| sample.link == probe_device::PioLink::Connected)
             .map(|sample| self.plan.from_lines(sample.inputs) & material != 0);
-        let aboard = match &seen.told {
+        let aboard = match told {
             LoadAboard::Empty => Some(false),
             LoadAboard::Unknown => None,
             LoadAboard::Laden(_) => Some(true),
@@ -2202,7 +2241,7 @@ impl LeftInDock {
         } else {
             own.or(aboard).is_some()
         };
-        (disagree || (self.may_hang && !known)).then_some(StaysInDock::PayloadBetween)
+        disagree || (self.may_hang && !known)
     }
 }
 
@@ -2712,6 +2751,8 @@ pub struct Robot<'a> {
     /// What the robot's last work left it with in the dock that ended in: read as this
     /// work ends, and written over by what it leaves. See [`PortWork::stands_with`].
     pub in_dock: Option<&'a std::sync::Mutex<Option<LeftInDock>>>,
+    /// What the fleet says is aboard for this work.
+    pub told: LoadAboard,
     /// Whether the robot's link still holds the task the handshake is for; `None`
     /// for a handshake no link runs, which always does.
     pub on_task: Option<&'a (dyn Fn() -> bool + Send + Sync)>,
@@ -2763,6 +2804,7 @@ impl<'a> Robot<'a> {
             payload_moves: None,
             payload_landed: None,
             in_dock: None,
+            told: LoadAboard::Unknown,
             on_task: None,
         }
     }
@@ -2779,6 +2821,16 @@ impl<'a> Robot<'a> {
         if let Some(limit_ms) = self.checks_steer {
             work.check_steering_after_charge(limit_ms);
         }
+        if let Some(before) = self.left_in_dock() {
+            work.goes_on_from(&before, self.told.clone());
+        }
+    }
+
+    /// What the last work left the robot with in the dock it stands in still.
+    fn left_in_dock(&self) -> Option<LeftInDock> {
+        let at = self.motion.borrow().pose;
+        let kept = self.in_dock?.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.clone().filter(|before| before.holds(at))
     }
 }
 

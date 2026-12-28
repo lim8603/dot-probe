@@ -87,6 +87,29 @@ fn a_payload_astray_keeps_the_robot_in_the_dock() {
     }
 }
 
+/// A payload that may hang there for all the robot knows keeps it in the dock just as well,
+/// its device not put back either, though every sensor it reads is as before the transfer.
+#[test]
+fn a_robot_held_in_the_dock_does_not_come_out() {
+    let mut world = World::new(Direction::Receive, Script::default());
+    let mut executor = Executor::new(receive_plan(3), 0).unwrap();
+    executor.come_out_first();
+    executor.hold_in_dock(true);
+    while !executor.is_over() {
+        assert!(world.now < HOUR);
+        let step = executor.step(&world.inputs(), &mut world.events);
+        assert_eq!((step.drive, step.transfer), (None, None));
+        world.apply(&step);
+        world.advance();
+    }
+    let failure = world.finished().unwrap().unwrap_err();
+    assert_eq!(
+        (failure.phase, failure.cause, failure.payload),
+        (Phase::During, Cause::LoadMismatch, Payload::Unknown)
+    );
+    assert!(world.events.contains(&Event::PayloadAstray));
+}
+
 /// The transfer device is put back before the robot drives; one that does not get there
 /// keeps the robot in the dock.
 #[test]
