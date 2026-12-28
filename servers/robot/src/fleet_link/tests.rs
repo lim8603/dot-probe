@@ -4202,3 +4202,48 @@ fn the_work_the_link_holds_names_the_task_and_a_handshake_left_running() {
     link.end_handshake(one);
     assert_eq!(link.work(), None);
 }
+
+/// A robot that may not drive out of the dock it stands in refuses the drive that starts
+/// out of it, saying why, and no other.
+#[test]
+fn a_drive_out_of_a_dock_is_refused_while_the_robot_may_not_leave_it() {
+    use crate::port_work::StaysInDock;
+    let on = docked("f1");
+    let mut link = ready(&on);
+    link.sense_dock(Some(StaysInDock::PayloadBetween));
+    match link.offer(&navigate(&task(1), "m1", &["B", "A"], &on.0)) {
+        Dispatch::Refuse(reason) => assert_eq!(reason, StaysInDock::PayloadBetween.to_string()),
+        other => panic!("the drive out is refused, got {other:?}"),
+    }
+    link.sense_dock(None);
+    let out = take(&mut link, &navigate(&task(1), "m1", &["B", "A"], &on.0));
+    assert!(link.completed(out));
+    link.sense_dock(Some(StaysInDock::DeviceMoves));
+    take(&mut link, &navigate(&task(2), "m1", &["A", "B"], &on.0));
+}
+
+/// Work at the dock the robot stands in is taken from its contact node, where the robot
+/// comes out by itself, and refused by a route from the entry node, which would have it set
+/// off with a turn in the equipment.
+#[test]
+fn work_at_the_dock_the_robot_stands_in_is_taken_only_from_its_contact_node() {
+    let on = docked("f1");
+    let mut link = ready(&on);
+    let contact = link
+        .layouts
+        .node(Some(&bundle_ref(&on.0)), "B")
+        .expect("the contact node");
+    link.sense_pose(Pose::new(contact.0, contact.1, 0.0));
+    let work = pick(&task(1), Some(rf_protocol()), &on.0);
+    match link.offer(&work) {
+        Dispatch::Refuse(reason) => assert_eq!(reason, crate::port_work::IN_THE_DOCK),
+        other => panic!("the route from the entry node is refused, got {other:?}"),
+    }
+    let Dispatch::Take(job) = link.offer(&pb::DispatchRequest {
+        route: vec!["B".to_owned()],
+        ..work
+    }) else {
+        panic!("the pick given again is taken");
+    };
+    assert!(job.path.is_empty() && job.dock.is_some());
+}

@@ -269,6 +269,8 @@ struct SimRobot {
     device_queue: std::collections::VecDeque<(u64, DeviceCommand)>,
     /// The conveyor takes a run up and never moves.
     conveyor_never_runs: bool,
+    /// The conveyor runs, and goes on whatever it is told.
+    conveyor_runs_on: bool,
     /// The conveyor is still ending a run the other way when the transfer's run is
     /// sent.
     ends_a_run_before: bool,
@@ -406,6 +408,7 @@ impl SimRobot {
             device_lag_ms: 0,
             device_queue: std::collections::VecDeque::new(),
             conveyor_never_runs: false,
+            conveyor_runs_on: false,
             ends_a_run_before: false,
         }
     }
@@ -792,7 +795,7 @@ impl SimRobot {
         }
         self.mode = if let Some(lift) = &mut self.lift {
             lift.advance(&mut self.loaded, &self.material)
-        } else if self.conveyor.is_some() {
+        } else if self.conveyor.is_some() || self.conveyor_runs_on {
             RuntimeMode::Active
         } else {
             RuntimeMode::Idle
@@ -1390,8 +1393,11 @@ fn a_port_another_robot_is_working_answers_nothing_and_the_second_robot_moves_no
     assert!(!first.material.load(Ordering::Acquire), "taken once");
 }
 
+mod again;
 mod charge;
 mod fork;
+#[cfg(feature = "virtual")]
+mod on_a_robot;
 mod taken_over;
 
 impl SimLift {
@@ -1578,44 +1584,35 @@ fn a_robot_stopped_past_the_entry_node_on_the_entry_line_drives_straight_in() {
     );
 }
 
-/// A robot standing inside the dock, as after a halt there, is refused before
-/// anything moves: its way onto the entry node would start with a turn in the
-/// equipment. Within the entry node's arrival radius past it, it stands at the
-/// entry node.
+/// A robot standing inside the dock short of the contact node, as after a halt on its
+/// way in, or off the way out, as people left it, is refused before anything moves: its
+/// way onto the entry node would start with a turn in the equipment. Docked it is taken,
+/// and within the entry node's arrival radius past it, it stands at the entry node.
 #[test]
-fn a_robot_standing_inside_the_dock_is_refused_before_it_moves() {
+fn a_robot_standing_inside_the_dock_undocked_is_refused_before_it_moves() {
     let [transfer, _, _] = seeded_bodies();
     let spec = port(transfer, true);
     let dispatch = step(&spec, TransferDirection::Receive, 0);
-    let from = |x: f64| {
-        let at = Pose {
-            x,
-            y: 0.0,
-            theta: 0.0,
-        };
+    let from = |x: f64, y: f64, theta: f64| {
+        let at = Pose { x, y, theta };
         PortWork::start(&dispatch, at, &drawn_dock(), &DockingModel::default(), 0)
             .map(|work| work.is_some())
     };
+    let refused = || Err(IN_THE_DOCK.to_owned());
 
+    assert_eq!(from(DOCK.0, 0.0, 0.0), Ok(true), "docked");
+    assert_eq!(from(DOCK.0 / 2.0, 0.0, 0.0), refused(), "halfway in");
+    assert_eq!(from(DOCK.0, 0.1, 0.0), refused(), "beside the way out");
+    assert_eq!(from(DOCK.0, 0.0, 0.5), refused(), "turned in the dock");
     assert_eq!(
-        from(DOCK.0),
-        Err(IN_THE_DOCK.to_owned()),
-        "on the contact node"
-    );
-    assert_eq!(
-        from(DOCK.0 / 2.0),
-        Err(IN_THE_DOCK.to_owned()),
-        "halfway in"
-    );
-    assert_eq!(
-        from(0.15),
+        from(0.15, 0.0, 0.0),
         Ok(true),
         "within the entry node's arrival radius"
     );
 }
 
 /// An entry node drawn with an arrival radius past the contact node does not make a
-/// robot standing on the contact node one outside the dock.
+/// robot standing on the contact node one outside the dock: it comes out first.
 #[test]
 fn an_entry_radius_reaching_the_contact_does_not_let_a_robot_start_inside() {
     let [transfer, _, _] = seeded_bodies();
@@ -1627,17 +1624,12 @@ fn an_entry_radius_reaching_the_contact_does_not_let_a_robot_start_inside() {
         y: 0.0,
         theta: 0.0,
     };
-    assert_eq!(
-        PortWork::start(&dispatch, at(DOCK.0), &dock, &DockingModel::default(), 0)
-            .map(|work| work.is_some()),
-        Err(IN_THE_DOCK.to_owned()),
-    );
-    assert_eq!(
-        PortWork::start(&dispatch, at(0.15), &dock, &DockingModel::default(), 0)
-            .map(|work| work.is_some()),
-        Ok(true),
-        "at the entry node"
-    );
+    let in_dock = |x: f64| {
+        PortWork::start(&dispatch, at(x), &dock, &DockingModel::default(), 0)
+            .map(|work| work.expect("work at the port").on_dock())
+    };
+    assert_eq!(in_dock(DOCK.0), Ok(true));
+    assert_eq!(in_dock(0.15), Ok(false), "at the entry node");
 }
 
 /// A differential robot drives a fixed-heading dock link only along its heading:

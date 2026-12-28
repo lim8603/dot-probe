@@ -4626,25 +4626,14 @@ mod tests {
             .unwrap();
         assert!(fault_until(&process, |f| f != RobotFaultState::EmergencyStop).await);
 
-        // A fault the handshake reports stands, and refuses a reset, until the payload
-        // is marked no longer moving.
+        // A fault the handshake reports stands until a person resets, who has seen to
+        // the payload.
         handle.set_transferring(true);
         handle.report_transfer_fault();
         assert!(alarms_until(&process, |a| a.contains(codes::PIO_TRANSFER_FAULT)).await);
         assert!(fault_until(&process, |f| f == RobotFaultState::EmergencyStop).await);
-        process
-            .send_command(ControlCommand::ClearEmergencyStop { through: None })
-            .await
-            .unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        assert!(raised(codes::PIO_TRANSFER_FAULT));
-        assert_eq!(
-            process.async_handle.duty_rx.borrow().fault,
-            RobotFaultState::EmergencyStop,
-            "a reset while the payload is unresolved is refused"
-        );
-        handle.set_transferring(false);
-        assert!(alarms_until(&process, |a| !a.contains(codes::PIO_TRANSFER_FAULT)).await);
+        assert!(raised(codes::PIO_TRANSFER_FAULT), "no reset, still stopped");
         process
             .send_command(ControlCommand::ClearEmergencyStop { through: None })
             .await

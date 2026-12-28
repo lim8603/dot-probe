@@ -25,6 +25,16 @@
 //! - **After the transfer** the payload has arrived; a failure is reported, with
 //!   the lines held while the robot is still docked.
 //!
+//! # Begun in the dock
+//!
+//! A pick or drop done over finds the robot docked where the one before left it
+//! ([`Executor::come_out_first`]). With its lines down it puts its transfer device back
+//! to where it drives in with it, drives out to the entry node and begins at step 1 from
+//! there. It does so only while the load sensors read as before a transfer: a payload
+//! seen anywhere else may hang between the robot and the equipment, and driving would
+//! drag it. The run then ends where the robot stands ([`Event::PayloadAstray`]), and so
+//! does one whose device does not get back.
+//!
 //! # The robot out of automatic
 //!
 //! The robot drives only on automatic, and a switch turned away for a while ends no
@@ -213,6 +223,8 @@ pub enum TransferCommand {
     Run,
     /// Stop now.
     Stop,
+    /// Go back to where the robot drives into the dock with it, and stand still there.
+    Home,
 }
 
 /// An order with the id its reports answer to. A new order gets a new id, so a
@@ -408,6 +420,9 @@ pub enum Event {
     },
     /// The payload was moving when the handshake failed: an emergency.
     TransferFault(Cause),
+    /// Asked to come out of the dock first, the robot found the payload elsewhere than
+    /// where the transfer starts from, and stays.
+    PayloadAstray,
     /// A step outlasted its time, numbered as a failure numbers its step: waiting
     /// for the link, in the step, opening a charge contactor, backing out of the
     /// dock, or waiting for the equipment's lines to drop at the end. Each is that
@@ -421,6 +436,8 @@ pub enum Event {
 enum State {
     /// Waiting for the PIO link, since the given time.
     Connect { since: u64 },
+    /// Coming out of the dock the run began in, since the given time, the lines down.
+    ComeOut { stage: ComingOut, since: u64 },
     /// In a step.
     Run {
         index: usize,
@@ -465,6 +482,17 @@ enum State {
     LetGo { result: Result<(), Failure> },
     /// Over; the lines are down and the peer released.
     Finished,
+}
+
+/// How far a robot that comes out of the dock first has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ComingOut {
+    /// Reading where the payload is.
+    Look,
+    /// Its transfer device goes back to where the robot drives in with it.
+    Home,
+    /// It drives out.
+    Drive,
 }
 
 /// What follows once the robot is back at the entry node with the lines down.
@@ -572,6 +600,8 @@ pub struct Executor {
     /// and no drive back to the node has finished since. A docking that fails or
     /// stops partway still leaves the robot inside the equipment.
     away: bool,
+    /// See [`come_out_first`](Self::come_out_first).
+    out_first: bool,
     carry: Carry,
     /// The transfer order the device has reported running or done for: it ran,
     /// whatever it reports after.
@@ -649,6 +679,7 @@ impl Executor {
             branch: None,
             retries_used: 0,
             away: false,
+            out_first: false,
             carry: Carry::Idle,
             ran: None,
             peer,
@@ -673,6 +704,16 @@ impl Executor {
             read_at_round_trip: None,
             round_trip_ms: ANSWER_ROUND_TRIP_MS,
         })
+    }
+
+    /// Has a run that has yet to begin come out of the dock first, the robot standing
+    /// docked there. See the module documentation. Changes nothing in a run that moves no
+    /// payload.
+    pub fn come_out_first(&mut self) {
+        if self.plan.direction.is_some() && matches!(self.state, State::Connect { .. }) {
+            self.out_first = true;
+            self.away = true;
+        }
     }
 
     /// Counts a step's answer on a sample read once `round_trip_ms` has passed since
@@ -871,6 +912,9 @@ impl Executor {
         }
         match self.state {
             State::Connect { since } => self.connect(inputs, seen, since, events),
+            State::ComeOut { stage, since } => {
+                self.come_out(inputs, seen, stage, since, events);
+            }
             State::Run { .. } => self.run(inputs, seen, events),
             State::Retreat {
                 failure,
@@ -1195,13 +1239,128 @@ impl Executor {
     }
 
     fn connect(&mut self, inputs: &Inputs, seen: Seen, since: u64, events: &mut Vec<Event>) {
-        if seen.link_up {
+        if seen.link_up && self.out_first {
+            self.held = HeldStep::default();
+            self.state = State::ComeOut {
+                stage: ComingOut::Look,
+                since: inputs.now_ms,
+            };
+        } else if seen.link_up {
             self.enter(0, inputs.now_ms, events);
         } else if inputs.now_ms >= since.saturating_add(self.plan.steps[0].timeout_ms) {
             events.push(Event::TimedOut(0));
             let failure = self.failure(inputs, seen, 0, Cause::NoSignal);
             self.finish(Err(failure), events);
         }
+    }
+
+    /// Whether no load sensor sees the payload elsewhere than before the transfer. One
+    /// the robot or the protocol does not have sees nothing.
+    fn none_astray(&self, inputs: &Inputs, seen: Seen) -> bool {
+        let material = self.plan.roles.material;
+        self.plan.direction.is_none_or(|direction| {
+            inputs
+                .own_load
+                .is_none_or(|loaded| loaded == direction.loaded_before())
+                && (material == 0
+                    || !self.plan.signalled()
+                    || (seen.bits & material != 0) == direction.material_before())
+        })
+    }
+
+    /// Comes out of the dock the run began in. See [`Executor::come_out_first`].
+    ///
+    /// People taking the robot over have its transfer device, which is told to stop, and
+    /// may move the payload: once it is back on automatic it looks again.
+    fn come_out(
+        &mut self,
+        inputs: &Inputs,
+        seen: Seen,
+        stage: ComingOut,
+        since: u64,
+        events: &mut Vec<Event>,
+    ) {
+        let now = inputs.now_ms;
+        let mut failed = None;
+        let next = match stage {
+            _ if stage != ComingOut::Drive && !self.may_drive(inputs) => {
+                if stage == ComingOut::Home && inputs.mode == Mode::People {
+                    self.order_transfer(TransferCommand::Stop);
+                    ComingOut::Look
+                } else {
+                    stage
+                }
+            }
+            // Without an answer to the lines as they are now, the material signal may be
+            // the one of the run before.
+            ComingOut::Look | ComingOut::Home if !(seen.link_up && self.answers_lines(inputs)) => {
+                stage
+            }
+            ComingOut::Look | ComingOut::Home if !self.none_astray(inputs, seen) => {
+                return self.stay_astray(inputs, seen, events);
+            }
+            ComingOut::Look => {
+                self.order_transfer(TransferCommand::Home);
+                ComingOut::Home
+            }
+            ComingOut::Home => match self.transfer_progress(inputs) {
+                Some(Progress::Done) => {
+                    self.transfer = None;
+                    self.order_drive(DriveTo::EntryNode);
+                    ComingOut::Drive
+                }
+                Some(Progress::Failed(ActionFailure::PayloadAbsent)) => {
+                    return self.stay_astray(inputs, seen, events);
+                }
+                Some(Progress::Failed(why)) => {
+                    failed = Some(why.cause());
+                    stage
+                }
+                Some(Progress::Running) | None => stage,
+            },
+            ComingOut::Drive => match self.drive_progress(inputs) {
+                Some(Progress::Done) => {
+                    self.away = false;
+                    self.out_first = false;
+                    return self.enter(0, now, events);
+                }
+                Some(Progress::Failed(why)) => {
+                    failed = Some(why.cause());
+                    stage
+                }
+                Some(Progress::Running) | None => {
+                    self.may_drive(inputs);
+                    stage
+                }
+            },
+        };
+        let ours = self.plan.branches.iter().position(|b| !b.opposite);
+        let limit = self.plan.retreat_timeout_ms(ours) + self.held.ms(now);
+        if failed.is_none() && !self.held.now && now >= since.saturating_add(limit) {
+            events.push(Event::TimedOut(0));
+            failed = Some(if seen.link_up {
+                Cause::RobotAction
+            } else {
+                Cause::NoSignal
+            });
+        }
+        if let Some(cause) = failed {
+            let failure = self.failure(inputs, seen, 0, cause);
+            return self.halt(failure, events);
+        }
+        self.state = State::ComeOut { stage: next, since };
+    }
+
+    /// Ends a run that was to come out of the dock first where the robot stands: nobody
+    /// knows where the payload is.
+    fn stay_astray(&mut self, inputs: &Inputs, seen: Seen, events: &mut Vec<Event>) {
+        let failure = Failure {
+            phase: Phase::During,
+            payload: Payload::Unknown,
+            ..self.failure(inputs, seen, 0, Cause::LoadMismatch)
+        };
+        events.push(Event::PayloadAstray);
+        self.halt(failure, events);
     }
 
     #[allow(

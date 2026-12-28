@@ -232,9 +232,9 @@ pub struct SafetyInputs {
     /// A payload is moving in a handshake: written by the handshake's owner, read by the
     /// safety loop, which then stops the robot if the PIO link drops.
     transferring: std::sync::atomic::AtomicBool,
-    /// The handshake reported a failure while its payload moved; it stands while the
-    /// payload is still marked moving.
-    transfer_fault: std::sync::atomic::AtomicBool,
+    /// The number of the handshake's last report, among the work's, that it failed while
+    /// its payload moved; `0` for none, and once the payload is marked no longer moving.
+    transfer_fault: std::sync::atomic::AtomicU64,
     /// The equipment pauses the step of the handshake under way: written by the
     /// handshake, read by the safety loop.
     equipment_paused: std::sync::atomic::AtomicBool,
@@ -816,7 +816,7 @@ impl SafetyInputs {
                 pio_fitted: std::sync::atomic::AtomicBool::new(false),
                 pio_link: std::sync::atomic::AtomicU8::new(encode_link(None)),
                 transferring: std::sync::atomic::AtomicBool::new(false),
-                transfer_fault: std::sync::atomic::AtomicBool::new(false),
+                transfer_fault: std::sync::atomic::AtomicU64::new(0),
                 equipment_paused: std::sync::atomic::AtomicBool::new(false),
                 charger_live: std::sync::atomic::AtomicBool::new(false),
                 door_not_open: std::sync::atomic::AtomicBool::new(false),
@@ -1400,11 +1400,11 @@ impl SafetyInputs {
     }
 
     /// Says whether a payload is moving in a handshake. A payload no longer moving also
-    /// ends a reported transfer fault: people have sorted it out and closed the task.
+    /// ends a reported transfer fault.
     pub fn set_transferring(&self, transferring: bool) {
         if !transferring {
             self.transfer_fault
-                .store(false, std::sync::atomic::Ordering::Release);
+                .store(0, std::sync::atomic::Ordering::Release);
         }
         self.transferring
             .store(transferring, std::sync::atomic::Ordering::Release);
@@ -1417,12 +1417,16 @@ impl SafetyInputs {
     }
 
     /// Reports a handshake that failed while its payload moved. The robot stops as in an
-    /// E-Stop. The fault stands while the payload is marked moving, so a reset is refused
-    /// until people have sorted the payload out and the handshake's owner has said it no
-    /// longer moves. Wait-free.
+    /// E-Stop until a person resets after the report, which says they have seen to the
+    /// payload: from then it no longer counts as moving. A reset sent before the report
+    /// and carried out after it leaves the fault standing. Wait-free.
     pub fn report_transfer_fault(&self) {
+        let report = self
+            .work_reports
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            .saturating_add(1);
         self.transfer_fault
-            .store(true, std::sync::atomic::Ordering::Release);
+            .store(report, std::sync::atomic::Ordering::Release);
     }
 
     /// Says whether the equipment pauses the step of the handshake under way: while it
@@ -1755,6 +1759,7 @@ impl SafetyInputs {
             || self
                 .transfer_fault
                 .load(std::sync::atomic::Ordering::Acquire)
+                != 0
         {
             raw.raise(codes::PIO_TRANSFER_FAULT);
         }
@@ -1949,6 +1954,12 @@ impl SafetyInputs {
     /// The flags go down before the counts go up, so a reader that loads the
     /// counts first and sees this clear also sees them down.
     pub fn clear_estop_through(&self, through: ResetFrontier) {
+        let failed = self
+            .transfer_fault
+            .load(std::sync::atomic::Ordering::Acquire);
+        if (1..=through.work).contains(&failed) {
+            self.set_transferring(false);
+        }
         self.work_cleared_through
             .fetch_max(through.work, std::sync::atomic::Ordering::AcqRel);
         self.estop_cleared_through
@@ -4665,6 +4676,33 @@ mod tests {
                 codes::PIO_HALTED_IN_DOOR,
             ]
         );
+    }
+
+    /// A person's reset ends the transfer fault it was sent after, the payload no longer
+    /// counting as moving; one reported since stands.
+    #[test]
+    fn a_reset_ends_the_transfer_fault_reported_before_it_and_no_later_one() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        inputs.store_pio_link(Some(PioLink::Connected));
+        let raised = || inputs.standing_now().contains(codes::PIO_TRANSFER_FAULT);
+        inputs.set_transferring(true);
+        let before = inputs.frontier();
+        inputs.report_transfer_fault();
+
+        inputs.clear_estop_through(before);
+        assert!(raised(), "sent before the report");
+        assert!(inputs.is_transferring());
+
+        inputs.release_estop_through(inputs.frontier());
+        assert!(raised(), "a release is no person's reset");
+
+        inputs.clear_estop();
+        assert!(!raised());
+        assert!(!inputs.is_transferring(), "the person has seen to it");
+
+        inputs.set_transferring(true);
+        inputs.clear_estop();
+        assert!(inputs.is_transferring(), "a transfer under way goes on");
     }
 
     /// What the robot's work reports stands in the alarms a state frame and the
