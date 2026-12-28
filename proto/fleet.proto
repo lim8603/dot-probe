@@ -1,0 +1,899 @@
+syntax = "proto3";
+package probe.fleet;
+
+import "common.proto";
+import "order.proto";
+
+// ── FleetService ────────────────────────────────────────────────────
+// Provider: Fleet Server
+// Consumer: Solution Management Server
+
+service FleetService {
+  // Open a service session (ADR-084). The fleet issues a new session id and
+  // remembers it as its current session; a new session closes the one before.
+  // Refused FAILED_PRECONDITION while the previous solution is still stopping.
+  //
+  // Session rule: InitFleet, SyncFleet and ShutdownFleet carry the id in
+  // `envelope.session_id`, and the fleet takes only its current session's id
+  // (equal, not greater). Any other id is refused FAILED_PRECONDITION with the
+  // `stale_session` token in the message, and nothing of the request is applied:
+  // the sender records a refusal, not a delivery. A session ends with a new
+  // session, with a stop, and with a fleet restart (sessions live in memory).
+  // SyncFleet is taken only once the session's InitFleet has finished; before
+  // that it is refused with the `session_not_ready` token. The software-update
+  // outcomes are not session-checked: their hold ticket names what they close.
+  // An empty `session_id` is taken the way it was before sessions, with a
+  // warning, for one release (mixed versions).
+  rpc OpenSession(OpenSessionRequest) returns (OpenSessionResponse);
+
+  // Fleet start/stop (called by Solution Server)
+  rpc InitFleet(InitFleetRequest) returns (InitFleetResponse);
+  rpc ShutdownFleet(ShutdownFleetRequest) returns (ShutdownFleetResponse);
+
+  // Master-data reconciliation while the fleet runs (ADR-039)
+  rpc SyncFleet(SyncFleetRequest) returns (SyncFleetResponse);
+
+  // Run Bundle
+  rpc GetRunBundle(GetRunBundleRequest) returns (RunBundleResponse);
+  rpc ListRunBundles(ListRunBundlesRequest) returns (ListRunBundlesResponse);
+
+  // Work Instruction Pack (fetch from Solution Server, cache locally)
+  rpc FetchWorkInstructionPack(FetchPackRequest) returns (FetchPackResponse);
+
+  // Completion loopback, the reverse of the readiness signal in
+  // `fleet_signal.proto` (Fleet → Solution). Once Solution has installed the release
+  // on a parked robot, it tells the fleet to release the hold so the robot returns to
+  // the assignment pool. Solution already calls this port (`InitFleet`), so this rides
+  // the same channel rather than a new one.
+  rpc SoftwareUpdateInstalled(SoftwareUpdateInstalledRequest)
+      returns (SoftwareUpdateInstalledResponse);
+
+  // The other ends of a software update, beside `SoftwareUpdateInstalled`: the
+  // install failed (the host agent rolled itself back), or a person cancelled the
+  // update. A failed update keeps the robot held at its service point with an alarm
+  // until a person installs again or cancels it; a cancelled update cancels its
+  // order, not fails it, and returns the robot to the pool. Solution sends each until the fleet
+  // answers, so the fleet takes a repeat as the same news.
+  rpc SoftwareUpdateSettled(SoftwareUpdateSettledRequest)
+      returns (SoftwareUpdateSettledResponse);
+
+  // The fleet's copy of each robot's lifetime counters: every row of its
+  // report chain the robot sent that Solution has not yet taken (ADR-091).
+  // Solution reads it on a timer, checks the chain itself and names in its next
+  // request the rows it kept, which the fleet then deletes; the fleet judges
+  // nothing. Not session-checked: a row deleted is one Solution already holds,
+  // and one named that the fleet does not hold is ignored. Answered UNAVAILABLE
+  // while the fleet has no ledger to read
+  // (none configured, or not reached yet), and with no rows by a fleet that
+  // keeps nothing (a development run without a ledger).
+  rpc ListRobotCounters(ListRobotCountersRequest)
+      returns (ListRobotCountersResponse);
+
+  // Asks a robot for the rows of its counters' report chain after `after_seq`,
+  // oldest first: how Solution fills a gap in the chain it holds (ADR-091). The
+  // fleet asks the robot and relays its answer; it keeps nothing of it and
+  // judges nothing by it. A robot the fleet does not hear, or whose software
+  // does not carry the command, is answered at once without being asked.
+  rpc RobotCountersAfter(RobotCountersAfterRequest)
+      returns (RobotCountersAfterResponse);
+
+  // Tells a robot that a part of it was replaced: the part fitted under the
+  // name keeps what it counted, and the new one counts from zero (ADR-091).
+  // Solution sends it once a person records the replacement. The robot carries
+  // a `request_id` out once: sent again after an answer was lost, it answers
+  // with the rows it made the first time rather than replacing the part twice.
+  // The fleet relays the robot's answer, keeping nothing of it. A robot the
+  // fleet does not hear, or whose software does not carry the command, is
+  // answered at once without being asked. Not session-checked: who may record
+  // a replacement is Solution's to judge, and the request id makes a repeat
+  // harmless.
+  rpc ReplaceRobotPart(ReplaceRobotPartRequest)
+      returns (RobotCountersWriteResponse);
+
+  // Makes the robot's values at this moment its baseline, the factory's
+  // "since delivery" (ADR-091). Carried out once per `request_id`, relayed and
+  // answered as ReplaceRobotPart is.
+  rpc SetRobotBaseline(SetRobotBaselineRequest)
+      returns (RobotCountersWriteResponse);
+
+  // Gives a robot whose controller was replaced the counters it kept before
+  // (ADR-091 D5): the last row Solution holds of its chain, which the robot
+  // adds to what its new store counted and goes on from with a `restored`
+  // row. The robot takes it only into a chain that is its new store's own
+  // fresh start and not of the copy's line, once per `request_id`; otherwise
+  // it refuses. A restore names the controller it is meant for, and any other
+  // answers WRONG_CONTROLLER without carrying it out. The fleet relays it only
+  // to a robot whose announce carries `counters.restore_target`, so a robot
+  // that would ignore the target never gets it. Relayed and answered as
+  // ReplaceRobotPart is.
+  rpc RestoreRobotCounters(RestoreRobotCountersRequest)
+      returns (RobotCountersWriteResponse);
+}
+
+// ── Robot lifetime counters (ADR-091) ───────────────────────────────
+
+message ListRobotCountersRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // Robot ids (master-data robot instance ids). Empty = every robot the fleet
+  // holds a row for. A robot the fleet holds nothing for is left out of the
+  // answer. An id that is not a UUID refuses the call INVALID_ARGUMENT.
+  repeated string robot_ids = 2;
+  // The rows the asker kept from an earlier answer: the fleet deletes each
+  // before it answers, so a row is held until it is taken. Any robot's, not
+  // only those asked for now; one the fleet does not hold is ignored. A robot
+  // id that is not a UUID refuses the call INVALID_ARGUMENT.
+  repeated RobotCountersTaken taken = 3;
+}
+
+message ListRobotCountersResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // Every row not yet taken of the robots asked for, each robot's in the order
+  // the fleet received them, up to a limit for one answer.
+  repeated RobotCountersRow rows = 2;
+  // The controller each robot asked for is connected with now, as its
+  // announce on this connection names it: what a restore is aimed at. A robot
+  // the fleet does not hear, or that has not announced the boot it is on, is
+  // left out. See ADR-091.
+  repeated RobotCountersLink links = 3;
+  // More rows are held than one answer carries: ask again, naming the rows
+  // kept from this one.
+  bool more = 4;
+}
+
+// A row the asker kept, as the fleet listed it.
+message RobotCountersTaken {
+  string robot_id = 1;
+  uint64 seq = 2;
+  bytes hash = 3;
+}
+
+// The controller a robot is connected with now, by its announce.
+message RobotCountersLink {
+  string robot_id = 1;
+  // The identity of the chain its store keeps; empty from a robot that does
+  // not know identities.
+  string chain_id = 2;
+  // Its PC's hardware value, lowercase hyphenated UUID text; empty when the
+  // robot could not read one.
+  string host_id = 3;
+  // It carries restores aimed at a controller (`counters.restore_target`).
+  bool restore_target = 4;
+}
+
+// The controller a counters write is meant for: the robot refuses it
+// WRONG_CONTROLLER unless both match its own, an empty value counting as a
+// value. See ADR-091.
+message RobotCountersTarget {
+  string chain_id = 1;
+  string host_id = 2;
+}
+
+// One row of a robot's chain, as the robot sent it.
+message RobotCountersRow {
+  string robot_id = 1;
+  // The row's number in the robot's chain.
+  uint64 seq = 2;
+  // As the fleet stores it: `report`, `part_replaced`, `baseline`, or
+  // `kind_<n>` for a kind this fleet does not know.
+  string kind = 3;
+  // A CountersBody, byte for byte as the robot encoded it; `hash` is the
+  // robot's SHA-256 of these bytes. Never re-encoded, so the hash stays checkable.
+  bytes body = 4;
+  bytes hash = 5;
+  // When the fleet kept the row, Unix ms by the fleet's clock.
+  int64 fleet_received_at_ms = 6;
+}
+
+message RobotCountersAfterRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The master-data robot instance id. One that is not a UUID refuses the call
+  // INVALID_ARGUMENT.
+  string robot_id = 2;
+  // The rows after this number; 0 asks from the chain's first row.
+  uint64 after_seq = 3;
+  // At most this many rows; 0 = as many as the robot gives in one reply.
+  uint32 limit = 4;
+}
+
+// How a robot met a counters command.
+enum RobotCountersOutcome {
+  ROBOT_COUNTERS_OUTCOME_UNSPECIFIED = 0;
+  // Carried out: the rows are its answer.
+  ROBOT_COUNTERS_OUTCOME_DONE = 1;
+  // The robot's software does not carry the command.
+  ROBOT_COUNTERS_OUTCOME_UNSUPPORTED = 2;
+  // The fleet does not hear the robot, or it gave no answer in time.
+  ROBOT_COUNTERS_OUTCOME_NOT_CONNECTED = 3;
+  // The robot could not carry it out (its store failed); asking again may do.
+  ROBOT_COUNTERS_OUTCOME_FAILED = 4;
+  // The robot will not carry it out as given, and asking again with the same
+  // will not change that: a part it does not count, or the serial of the part
+  // already fitted. The reason says what.
+  ROBOT_COUNTERS_OUTCOME_REFUSED = 5;
+  // The write is meant for another controller than the one that answered:
+  // not carried out. Proves only that the target is not the controller
+  // connected when it answered.
+  ROBOT_COUNTERS_OUTCOME_WRONG_CONTROLLER = 6;
+}
+
+message RobotCountersAfterResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  RobotCountersOutcome outcome = 2;
+  // Why, when the outcome is not DONE; for people and logs.
+  string reason = 3;
+  // DONE: the rows oldest first, as the robot keeps them. The fleet keeps none
+  // of them, so `fleet_received_at_ms` is 0.
+  repeated RobotCountersRow rows = 4;
+  // Rows after the last one remain: ask again after it.
+  bool more = 5;
+}
+
+message ReplaceRobotPartRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The master-data robot instance id. One that is not a UUID refuses the call
+  // INVALID_ARGUMENT.
+  string robot_id = 2;
+  // The asker's id for this replacement, the same on every retry of it. An
+  // empty one refuses the call INVALID_ARGUMENT.
+  string request_id = 3;
+  // The part's name in the robot's model, as its counters carry it.
+  string part = 4;
+  // The new part's serial, when people know it.
+  optional string serial = 5;
+  // The controller it is meant for. Required.
+  RobotCountersTarget target = 6;
+}
+
+message SetRobotBaselineRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // As in ReplaceRobotPartRequest.
+  string robot_id = 2;
+  string request_id = 3;
+  RobotCountersTarget target = 4;
+}
+
+message RestoreRobotCountersRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // As in ReplaceRobotPartRequest.
+  string robot_id = 2;
+  string request_id = 3;
+  // The copy: the newest row Solution holds of the robot's chain before its
+  // new controller, as the robot sent it. `fleet_received_at_ms` is not read.
+  RobotCountersRow head = 4;
+  // The hash of that chain's first row, when Solution holds it: the robot
+  // refuses a copy of its own line with it.
+  optional bytes first_hash = 5;
+  reserved 6;
+  reserved "chain_id";
+  // The identity the restored row and the rows after it carry: Solution picks
+  // a fresh one for each restore request, the same on its retries, so a row
+  // names the restore it comes from. Required.
+  string continue_chain_id = 7;
+  // The controller the restore is meant for. Required.
+  RobotCountersTarget target = 8;
+  // The identity of the chain the copy is a row of, as Solution knows it even
+  // when the copy's body carries none: the robot refuses a copy of its own
+  // chain's line by it and `first_hash`. Empty when Solution knows none.
+  string copy_chain_id = 9;
+}
+
+message RobotCountersWriteResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  RobotCountersOutcome outcome = 2;
+  // Why, when the outcome is not DONE; for people and logs.
+  string reason = 3;
+  // DONE: the rows the command made, oldest first, the same on a repeat. A
+  // replacement may make two: a report of what the old part counted up to it,
+  // then the replacement. The fleet keeps none of them, so
+  // `fleet_received_at_ms` is 0.
+  repeated RobotCountersRow rows = 4;
+  // WRONG_CONTROLLER: the controller that answered, by its chain identity and
+  // hardware value, for people and logs.
+  string answered_chain_id = 5;
+  string answered_host_id = 6;
+}
+
+// The body of a counters chain row. It must stay wire-identical to the
+// `conduit` messages of the same names, which the robot encodes: Solution
+// decodes the robot's bytes with these without depending on the robot contract.
+message CountersBody {
+  uint64 seq = 1;
+  bytes prev_hash = 2;  // 32 zero bytes before the first row
+  string robot_id = 3;
+  int64 taken_ms = 4;   // the robot's wall clock when the values were taken, Unix ms
+  repeated CounterValue robot = 5;
+  repeated PartCounters parts = 6;
+  // The asker's id of the command that made the row: a part replacement, a
+  // baseline or a restore. Empty on a report.
+  string request_id = 7;
+  // The chain this row belongs to: a UUID the robot's store picks when it
+  // opens; a restored row and the rows after it carry the one the restore
+  // named. Empty from a robot that does not know it: the row is then told by
+  // number and hash alone. See ADR-091.
+  string chain_id = 8;
+  // The hardware value of the PC that wrote the row, lowercase hyphenated
+  // UUID text; empty when it could not read one.
+  string host_id = 9;
+}
+
+// Wire-identical to `conduit.CounterValue`.
+message CounterValue {
+  string item = 1;
+  double value = 2;
+  string unit = 3;
+  string source = 4;
+}
+
+// Wire-identical to `conduit.PartCounters`.
+message PartCounters {
+  string name = 1;
+  optional string serial = 2;
+  repeated CounterValue values = 3;
+}
+
+// ── Software-update completion loopback ─────────────────────────────
+
+message SoftwareUpdateInstalledRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  reserved 2;
+  reserved "robot_serial";
+  // The release that was installed. With the robot it names the exact
+  // park-and-hold mission to close (a robot can only hold one at a time, but
+  // the release keeps the loopback honest against a stale message).
+  string release_id = 3;
+  // The robot whose software-update order is done, by its instance id
+  // (`robot_instances.id`), as the fleet named it in its readiness signal.
+  string robot_id = 4;
+}
+
+message SoftwareUpdateInstalledResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // Whether the fleet found a held software-update for this robot+release and
+  // released it. False when there is nothing held to close — a stale or
+  // duplicate loopback, which the fleet ignores rather than erroring on.
+  bool released = 2;
+  // Set only when released = false: a short machine token, today only
+  // "no_held_update".
+  string reason = 3;
+}
+
+message SoftwareUpdateSettledRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  reserved 2;
+  reserved "robot_serial";
+  // The release the held robot (`robot_id`) is waiting to run: the same pair as
+  // the readiness signal and `SoftwareUpdateInstalledRequest`.
+  string release_id = 3;
+  SoftwareUpdateOutcome outcome = 4;
+  // Why the install failed, for the person who settles it. Empty when cancelled.
+  string reason = 5;
+  // The held robot's instance id (`robot_instances.id`).
+  string robot_id = 6;
+}
+
+message SoftwareUpdateSettledResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // Whether the fleet holds this robot for this release and took the outcome in.
+  // False when nothing is held for the pair: an update already settled or a
+  // stale message, which the fleet ignores rather than erroring on.
+  bool settled = 2;
+  // Set only when settled = false: "no_held_update" or "unknown_outcome".
+  string reason = 3;
+}
+
+// How a software update ended short of an install.
+enum SoftwareUpdateOutcome {
+  // A sender that sets nothing; the fleet refuses it ("unknown_outcome").
+  SOFTWARE_UPDATE_OUTCOME_UNSPECIFIED = 0;
+  // The install failed. The robot stays held for a person.
+  SOFTWARE_UPDATE_OUTCOME_FAILED = 1;
+  // A person cancelled the update. The order is cancelled and the robot returns.
+  SOFTWARE_UPDATE_OUTCOME_CANCELLED = 2;
+}
+
+// ── Enums ───────────────────────────────────────────────────────────
+
+enum EnvironmentProfile {
+  SIMULATION = 0;
+  SHADOW = 1;
+  CANARY = 2;
+  LIVE = 3;
+}
+
+enum StopMode {
+  GRACEFUL = 0;   // Finish the work in progress, then stop
+  IMMEDIATE = 1;  // Stop at once in the fastest safe state
+}
+
+// ── Service session (ADR-084) ───────────────────────────────────────
+
+message OpenSessionRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The solution the session serves.
+  string solution_id = 2;
+}
+
+message OpenSessionResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // The new session's id (UUID), to carry in `envelope.session_id`.
+  string session_id = 2;
+}
+
+// ── Fleet Start/Stop ────────────────────────────────────────────────
+
+// The session's first InitFleet installs its live layer and generation whatever
+// came before; a later InitFleet in the same session is ordered by generation
+// like SyncFleet. Refused `stale_session` outside the current session.
+message InitFleetRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+  bytes world_pack = 3;
+  string world_pack_hash = 4;
+  string policy_json = 5;
+  EnvironmentProfile profile = 6;
+  repeated RobotConfig robot_configs = 7;
+  // Job templates, delivered in the same hand-over as the roster. The fleet expands a
+  // `JobTemplate` order into the steps of the matching template here.
+  repeated JobTemplateConfig job_templates = 8;
+  reserved 9;
+  reserved "payloads";
+  // Live layer of the effective `enabled` flag, delivered in the same hand-over
+  // (ADR-068). Sending it at start is what restores state on restart: the fleet may be
+  // a fresh process that remembers nothing, and equipment under repair must come back
+  // still under repair. Empty = the site runs on design values.
+  repeated ObjectOverride overrides = 10;
+  // The sender's change count of that layer (see `OverrideSet.generation`). The
+  // session's first hand-over installs the layer whatever came before, and the
+  // count with it.
+  uint64 overrides_generation = 11;
+  // The payload types this solution declares, delivered in the same hand-over,
+  // each with its maximum exposure time. When a transport order names a declared
+  // type that has one, the fleet stamps acceptance time plus that duration as the
+  // deadline and ends the order as `DeadlineExceeded` once it passes. Absent = a
+  // Solution that does not send them: the fleet hands its robots no payloads to
+  // drive by, and stamps no deadline.
+  PayloadCatalog payload_catalog = 12;
+}
+
+// Every payload type a solution declares, whole (ADR-086 · ADR-099). Empty = it
+// declares none.
+message PayloadCatalog {
+  repeated PayloadConfig payloads = 1;
+}
+
+// One declared payload type, by the name orders carry it under.
+message PayloadConfig {
+  string name = 1;
+  optional double weight_kg = 2;          // absent = not recorded
+  optional double volume_m3 = 3;
+  optional uint32 length_mm = 4;
+  optional uint32 width_mm = 5;
+  optional uint32 height_mm = 6;
+  string handling = 7;                    // handling code (ADR-074); empty = none recorded
+  optional uint32 max_exposure_secs = 8;  // absent = no limit; never 0
+  optional uint32 cog_height_mm = 9;      // above its base; absent = half its height
+  // Limits and bands a person pinned on the payload; they stand above its tags.
+  DriveDeclared pinned = 10;
+  repeated PayloadTagPreset tags = 11;
+  // What becomes of the upstream's withdrawal of an order whose robot carries, or may
+  // carry, a payload of this type: `refuse_continue`, `refuse_wait` or `accept_hold`, as
+  // `payload_hold.on_cancel` of the policy, above which it stands. Empty = by the policy.
+  // So is a word the fleet does not know, and an alarm of the fleet names it.
+  string on_cancel = 12;
+}
+
+// A site-made payload tag with its presets, which apply live to every payload
+// carrying it.
+message PayloadTagPreset {
+  string name = 1;
+  DriveDeclared declared = 2;
+  optional double friction = 3;  // static friction between the load and the deck
+}
+
+// One value per motion axis (ADR-099); an absent axis says nothing about it.
+message DriveAxes {
+  optional double speed_mps = 1;
+  optional double accel_mps2 = 2;
+  optional double decel_mps2 = 3;            // normal deceleration; no load bounds a stop
+  optional double angular_accel_radps2 = 4;
+  optional double lateral_accel_mps2 = 5;
+  optional double jerk_mps3 = 6;             // along the path
+  optional double lateral_jerk_mps3 = 7;
+}
+
+// A speed range a payload shakes in when held there: a robot does not cruise
+// inside it and crosses it at no less than min_accel_mps2.
+message VibrationBand {
+  double low_mps = 1;
+  double high_mps = 2;
+  double min_accel_mps2 = 3;
+}
+
+// Limits and vibration bands declared at one place.
+message DriveDeclared {
+  DriveAxes limits = 1;
+  repeated VibrationBand bands = 2;
+}
+
+// A robot model's tuned empty profile and the body facts its gross mass and
+// tipping are worked out from.
+message DriveProfile {
+  DriveAxes tuned = 1;                     // the site's tuning; absent axis = the hardware's
+  optional double body_mass_kg = 2;        // without a load
+  optional uint32 support_width_mm = 3;    // between the outermost supporting wheels
+  optional uint32 deck_height_mm = 4;      // of the surface a load sits on
+  optional uint32 body_cog_height_mm = 5;  // of the empty body's centre of gravity
+  // Share of the theoretical tipping and sliding limits to drive by, above zero
+  // and at most 1; absent = the default.
+  optional double stability_margin = 6;
+}
+
+// One slot of a robot model's payload deck and the payloads it accepts, by name.
+// No names = the slot accepts any declared payload.
+message PayloadSlot {
+  string id = 1;
+  bool enabled = 2;
+  repeated string payloads = 3;
+}
+
+// A robot model's own limits for one payload, by the payload's name. They stand
+// above the payload's pinned numbers and tags, and replace gross-mass scaling
+// on the axes they set.
+message PayloadPairLimits {
+  string payload = 1;
+  DriveDeclared declared = 2;
+}
+
+// One row of the live layer (ADR-068). `enabled` has two layers: the design value
+// travels in the world IR and changes only on promotion; the override is set from the
+// live solution's control map and takes effect at once. Effective value = the
+// override when present, otherwise the design value.
+message ObjectOverride {
+  // zone|node|link|port|equipment|robot. The Solution DB CHECK constraint, the REST
+  // path and this field use the same six strings. The fleet drops only the rows whose
+  // kind it does not know; rejecting a whole push for one row would turn a
+  // forward-compatible extension into an outage.
+  string kind = 1;
+  // The object's id as the layout names it; for `robot`, the instance id
+  // (`robot_instances.id`). The fleet refuses a set whose robot row is not a UUID.
+  string object_id = 2;
+  bool enabled = 3;
+}
+
+// The whole live layer (ADR-068). The received list is the state: a merge could not
+// express "this override was removed".
+message OverrideSet {
+  repeated ObjectOverride overrides = 1;
+  // The sender's change count of this solution's layer when it read these rows.
+  // Sends can arrive out of order, so within a session the fleet keeps the layer
+  // of the highest count it has installed and answers a lower one without
+  // installing it (`applied = false`). 0 = a sender that does not count: always
+  // installed.
+  uint64 generation = 2;
+}
+
+message RobotConfig {
+  // The robot's instance id (`robot_instances.id`): what the fleet keeps the
+  // declaration under and what everything else names the robot by. A roster is
+  // refused when an entry has no UUID, or two entries share an id or a serial.
+  string robot_id = 1;
+  // The serial the robot goes by: what people read and an order names it by.
+  // It can be corrected, and the next roster carries the new one.
+  string serial_number = 2;
+  string manufacturer = 3;
+  repeated string capabilities = 4;
+  // How far a declared capability goes, by capability id: the text of a JSON object of
+  // named terms. A term named `max_…` or `min_…` is a number the robot takes up to, or
+  // down to, that value included; any other term is the one value, or the array of
+  // values, it takes. A name ends with its unit (`max_reach_mm`). For what no field of
+  // this message carries: weights, slots and drive limits have their own. A roster is
+  // refused when an entry is not such an object or names a capability the robot does
+  // not declare. The fleet does not match work by them yet (ADR-114).
+  map<string, string> capability_params = 5;
+  // The robot model's footprint (mm); 0 = not entered. The fleet judges a robot
+  // off the route network beyond 1.5 times the longer side.
+  uint32 width_mm = 6;
+  uint32 depth_mm = 7;
+  // The robot model's path deviation limits; 0 = not entered. The fleet hands
+  // them to the robot, which stops with PATH_DEVIATION beyond them.
+  uint32 path_deviation_mm = 8;
+  uint32 heading_deviation_deg = 9;
+  // The robot model's rated payload; absent = not entered.
+  optional double max_payload_kg = 10;
+  // The model's payload deck. Empty = the model names no slots.
+  repeated PayloadSlot slots = 11;
+  // Absent = a Solution that does not send it.
+  DriveProfile drive = 12;
+  repeated PayloadPairLimits pair_limits = 13;
+  // The robot's model (Solution `robot_models.id`). The fleet sends a robot to
+  // wait only where its model may (a wait node's or wait zone's `wait_models`).
+  // Empty = a Solution that does not send it: the robot waits only where every
+  // model may. See ADR-104.
+  string model_id = 14;
+  // How far the model's safety fields reach past the body's sides (mm). With
+  // the footprint it says which nodes traffic holds together. Absent = a
+  // Solution that does not send it: the fleet takes 300, the model's default.
+  // See ADR-105.
+  optional uint32 field_side_margin_mm = 15;
+  // How far the fields of one slowing to stand on a node reach past its body
+  // the way it comes in (mm). Absent = the side margin: a Solution that does
+  // not send it, or a model whose site did not enter it. See ADR-105.
+  optional uint32 field_front_margin_mm = 16;
+  // What the model sets on its robots beside the deviation limits and the drive.
+  // Absent = it sets none, or a Solution that does not send it. A value the fleet
+  // refuses leaves its group out and the rest of the roster stands. See ADR-088.
+  RobotModelSettings settings = 17;
+}
+
+// The robot settings of a model: field for field and number for number the groups
+// of conduit's RobotSettings, where each is described. 1 and 2 there are the
+// deviation limits and the drive settings, which the fleet makes from the fields
+// of RobotConfig.
+message RobotModelSettings {
+  reserved 1, 2;
+  StartWarningSettings start_warning = 3;
+  StartUpSettings start_up = 4;
+  AfterChargeSettings after_charge = 5;
+  DockTolerance docking = 6;
+  ForkSettings fork = 7;
+  PanelSettings panel = 8;
+  BatteryTemperature battery_temperature = 9;
+  AlarmSettings alarms = 10;
+  Faces faces = 11;
+  BrakingSettings braking = 12;
+  PreciseDriveSettings precise_drive = 13;
+}
+
+message StartWarningSettings {
+  optional uint32 standstill_ms = 1;
+  optional uint32 warning_ms = 2;
+}
+
+message StartUpSettings {
+  optional bool block_work_until_tested = 1;
+  optional uint32 first_pose_timeout_ms = 2;
+}
+
+message AfterChargeSettings {
+  optional bool contactor = 1;
+  optional bool steer = 2;
+  optional uint32 every_charges = 3;
+}
+
+message DockTolerance {
+  double position_m = 1;
+  double heading_rad = 2;
+}
+
+message PanelSettings {
+  optional uint32 long_press_ms = 1;
+}
+
+message BrakingSettings {
+  optional bool without_regen = 1;
+}
+
+message ForkSettings {
+  oneof leave {
+    uint32 leave_within_mm = 1;
+    bool leave_at_once = 2;
+  }
+  optional uint32 wait_ms = 3;
+  optional uint32 under_mm = 4;
+  optional uint32 over_mm = 5;
+}
+
+message BatteryTemperature {
+  sint32 warning_c = 1;
+  sint32 danger_c = 2;
+  sint32 emergency_c = 3;
+  sint32 low_c = 4;
+}
+
+message Faces {
+  FaceSet transfer = 1;
+  FaceSet charge = 2;
+}
+
+message FaceSet {
+  repeated sint32 angle_mrad = 1;
+}
+
+message PreciseDriveSettings {
+  optional uint32 align_urad = 1;
+  optional uint32 depart_urad = 2;
+  optional uint32 approach_zone_mm = 3;
+  optional uint32 creep_mmps = 4;
+  optional uint32 settle_mmps = 5;
+  optional uint32 stop_um = 6;
+  optional uint32 node_stop_um = 7;
+  optional uint32 arrive_offset_um = 8;
+}
+
+message AlarmSettings {
+  repeated AlarmSetting codes = 1;
+  optional uint32 resume_hold_ms = 2;
+}
+
+message AlarmSetting {
+  string code = 1;
+  string grade = 2;
+  optional uint32 debounce_ms = 3;
+  AlarmStop stop = 4;
+  optional uint32 resume_hold_ms = 5;
+  optional uint32 slow_permille = 6;
+  optional bool blocks_work = 7;
+}
+
+enum AlarmStop {
+  ALARM_STOP_UNSPECIFIED = 0;
+  ALARM_STOP_DECELERATE = 1;
+  ALARM_STOP_IMMEDIATE = 2;
+}
+
+// One job template: its id and ordered steps. A step `target` may hold a `{slot}`
+// placeholder that the `template_bindings` of a `JobTemplate` order fill. Steps use
+// the same `StepKind` vocabulary as `OrderService`.
+message JobTemplateConfig {
+  string template_id = 1;
+  repeated probe.order.OrderStep steps = 2;
+}
+
+message InitFleetResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  string fleet_id = 3;
+  string error_message = 4;
+}
+
+// Refused `stale_session` outside the current session; the session's own stop
+// may be asked again while it drains. A stop in an earlier session of another
+// solution than the current session's lets that solution go (its roster is
+// withdrawn) and leaves the current session alone.
+message ShutdownFleetRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string fleet_id = 2;
+  StopMode mode = 3;
+  // Who asked, as an immediate stop is recorded with. Absent where no person did, and
+  // from a Solution that does not say.
+  Actor requested_by = 4;
+}
+
+// A person signed in to Solution.
+message Actor {
+  string sub = 1;   // user id
+  string role = 2;  // the role they acted with
+}
+
+message ShutdownFleetResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  string error_message = 3;
+  // True once the fleet has let the solution go: nothing it started still runs
+  // and its roster is withdrawn. Until then the stop is draining, and asking
+  // again is safe (the answer is where it stands now).
+  bool released = 4;
+  // Missions still under way that the stop waits for.
+  repeated string blocking_missions = 5;
+}
+
+// ── Data reconciliation (ADR-039) ───────────────────────────────────
+// `InitFleet` is the lifecycle event; this is the master data catching up
+// with it, as often as the master data changes.
+
+// How a snapshot lands on a fleet that is already working.
+enum ApplyMode {
+  // Work already dispatched finishes on the old snapshot; new work uses the
+  // new one. No stop.
+  APPLY_DRAIN = 0;
+  // Stop dispatching, wait for the fleet to empty, then swap.
+  APPLY_QUIESCE = 1;
+}
+
+// Every robot this solution owns — not the site's, and not the set that can
+// be commanded right now (ADR-039 ③).
+message RobotRoster {
+  repeated RobotConfig robots = 1;
+}
+
+message SyncFleetRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string fleet_id = 2;
+  // Content hash of this scope's snapshot; equal to the last applied one
+  // means no-op, which is what makes re-syncing free.
+  string snapshot_hash = 3;
+  ApplyMode apply_mode = 4;
+  // One request replaces exactly one scope, whole. A scope enum beside a free payload
+  // would let "robots scope carrying a world" be expressible.
+  //
+  // The other scopes of ADR-039 (world, equipments, policy) are added when a running
+  // fleet must take them without a restart: today the world and the site policy
+  // arrive only with `InitFleet`. Declaring them first would put messages nobody
+  // fills into the contract.
+  oneof snapshot {
+    RobotRoster robots = 5;
+    // Sits beside the master-data scopes but comes from a different source: what the
+    // site has set right now (ADR-068), not master data. A manager taking equipment down
+    // for repair must reach the fleet at once.
+    OverrideSet overrides = 6;
+    // The same sets `InitFleet` carries, so an edit reaches a running fleet without a
+    // restart. Orders already admitted keep what they were admitted with.
+    JobTemplateSet job_templates = 7;
+    PayloadCatalog payload_catalog = 9;
+  }
+  reserved 8;
+  reserved "payloads";
+  // Where this snapshot stands among the sender's snapshots of the same scope
+  // for the same owner: the sender takes it from one rising sequence before it
+  // reads the rows the snapshot carries, so a snapshot read later never carries
+  // a smaller one. The fleet applies none at or below the last it applied for
+  // that owner and scope, so a snapshot held up on the network cannot undo a
+  // newer one. Must be above 0 for every scope but `overrides`, whose
+  // `OverrideSet.generation` orders it and which does not read this.
+  uint64 snapshot_order = 10;
+}
+
+message JobTemplateSet {
+  repeated JobTemplateConfig templates = 1;
+}
+
+// A sync outside the current session is not answered here but refused
+// (`stale_session`, or `session_not_ready` before the session's InitFleet ends).
+message SyncFleetResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool applied = 2;              // false = same hash, nothing done
+  uint32 added = 3;
+  uint32 updated = 4;
+  uint32 removed = 5;
+  uint32 deferred = 6;           // work still running under the old snapshot
+  string error_message = 7;
+}
+
+// ── Run Bundle ──────────────────────────────────────────────────────
+
+message GetRunBundleRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string run_bundle_id = 2;
+}
+
+message RunBundleResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  bytes run_bundle = 3;        // Serialized RunBundle
+  string error_message = 4;
+}
+
+message ListRunBundlesRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+  probe.common.Pagination pagination = 3;
+}
+
+message ListRunBundlesResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  probe.common.PaginatedResponse page_info = 2;
+  repeated RunBundleMeta items = 3;
+}
+
+message RunBundleMeta {
+  string run_bundle_id = 1;
+  string solution_id = 2;
+  string created_at = 3;  // ISO 8601
+  uint64 event_count = 4;
+  uint64 duration_ms = 5;
+}
+
+// ── Work Instruction Pack ───────────────────────────────────────────
+
+message FetchPackRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string pack_id = 2;
+  string pack_hash = 3;  // SHA-256, cache key
+}
+
+message FetchPackResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  bytes pack_data = 3;
+  string pack_hash = 4;
+}

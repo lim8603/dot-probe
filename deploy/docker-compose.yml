@@ -1,0 +1,159 @@
+# Probe data tier (dev)
+#
+# Brings up the persistence backends the Solution and Fleet servers (and later
+# recording work) depend on:
+#   - postgres   : Solution-server RDBMS (PostgreSQL 16, plain). data_model.md §2
+#   - influxdb   : Robot/sim sensor time-series (recording producer target). data_model.md §5.2
+#   - grafana    : Dashboards over influxdb + postgres
+#   - redis      : Fleet-server event pipeline (ADR-003 layer 2). data_model.md §4
+#
+# Usage:
+#   cp .env.example .env          # then edit secrets
+#   docker compose up -d
+#   docker compose ps             # all services should report (healthy)
+#
+# Connection (defaults from .env.example):
+#   postgres : postgresql://probe:probe@localhost:5432/probe_solution
+#   timescale: postgresql://probe:probe@localhost:5433/probe_fleet
+#   influxdb : http://localhost:8086   (org=probe, bucket=robot_telemetry)
+#   grafana  : http://localhost:3000   (admin / from .env)
+
+name: probe-data-tier
+
+services:
+  postgres:
+    # Plain PostgreSQL. The control (Fleet) server's TimescaleDB is the
+    # **separate, per-instance** `probe-timescale` service below (ADR-003,
+    # ADR-077) — it never shares this instance.
+    # A volume created by the earlier timescale image still carries
+    # `shared_preload_libraries = 'timescaledb'` — see deploy/README.md.
+    image: postgres:16
+    container_name: probe-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-probe}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-probe}
+      POSTGRES_DB: ${POSTGRES_DB:-probe_solution}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-probe} -d ${POSTGRES_DB:-probe_solution}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  influxdb:
+    image: influxdb:2.7.12
+    container_name: probe-influxdb
+    restart: unless-stopped
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUXDB_USERNAME:-probe}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUXDB_PASSWORD:-probe-influx-pw}
+      DOCKER_INFLUXDB_INIT_ORG: ${INFLUXDB_ORG:-probe}
+      DOCKER_INFLUXDB_INIT_BUCKET: ${INFLUXDB_BUCKET:-robot_telemetry}
+      DOCKER_INFLUXDB_INIT_RETENTION: ${INFLUXDB_RETENTION:-7d}
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUXDB_TOKEN:-probe-dev-token}
+    ports:
+      - "${INFLUXDB_PORT:-8086}:8086"
+    volumes:
+      - influxdb-data:/var/lib/influxdb2
+      - influxdb-config:/etc/influxdb2
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    container_name: probe-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Passed through to the provisioned datasources (see grafana/provisioning).
+      PROBE_INFLUXDB_TOKEN: ${INFLUXDB_TOKEN:-probe-dev-token}
+      PROBE_INFLUXDB_ORG: ${INFLUXDB_ORG:-probe}
+      PROBE_INFLUXDB_BUCKET: ${INFLUXDB_BUCKET:-robot_telemetry}
+      PROBE_POSTGRES_USER: ${POSTGRES_USER:-probe}
+      PROBE_POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-probe}
+      PROBE_POSTGRES_DB: ${POSTGRES_DB:-probe_solution}
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      influxdb:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  # Redis (data_model.md §4) — Fleet server event pipeline (ADR-003 layer 2).
+  # XADD fanout + XRANGE Live Rewind buffer. The Fleet server
+  # reaches it via REDIS_URL (e.g. redis://localhost:6379).
+  redis:
+    # Pinned to the exact version this repo is verified against (compose is the
+    # only supported dev-infra path, versions fully pinned).
+    # A floating `7-alpine` gave different machines different minors.
+    image: redis:7.4.10-alpine
+    container_name: probe-redis
+    restart: unless-stopped
+    # noeviction, not allkeys-lru: this Redis holds one bounded stream (the
+    # rewind buffer). LRU under pressure evicts whole keys - i.e. silently
+    # nukes the entire rewind window - while noeviction makes writes fail
+    # loudly (the Fleet raises fleet_rewind_tail_stalled until writes go through
+    # again; the recording is unaffected). Size REDIS_MAXMEMORY to the window
+    # instead; run-local-stack.ps1 refuses a stack it cannot hold. Every
+    # frame carries the live orders, missions and alarms whole, so roughly
+    # frames(5/s x window) x (3.5KB + 1.1KB x robots + 0.35KB x live orders
+    # + 0.11KB x missions + 0.42KB x alarms) x 1.4 slack: 50 robots with 200
+    # live orders fill about 0.7GB of the default 10-minute window.
+    command: ["redis-server", "--maxmemory", "${REDIS_MAXMEMORY:-1gb}", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Fleet-server TimescaleDB (ADR-003 Am.1, ADR-077): one instance per fleet,
+  # holding the order ledger (`ledger` schema) and, later, the ops history. The
+  # Fleet reaches it via FLEET_LEDGER_DATABASE_URL. Never shared with the
+  # Solution `postgres` above, so a stopped Solution does not stop order intake.
+  timescale:
+    image: timescale/timescaledb:2.30.1-pg16
+    container_name: probe-timescale
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${TIMESCALE_USER:-probe}
+      POSTGRES_PASSWORD: ${TIMESCALE_PASSWORD:-probe}
+      POSTGRES_DB: ${TIMESCALE_DB:-probe_fleet}
+    ports:
+      - "${TIMESCALE_PORT:-5433}:5432"
+    volumes:
+      - timescale-data:/var/lib/postgresql/data
+      # Runs once, on an empty volume only: creates `probe_fleet_test` for the
+      # ledger integration suite. Mounted as a file, not over the directory,
+      # which holds the image's own timescaledb install scripts.
+      - ./timescale/010_create_test_database.sql:/docker-entrypoint-initdb.d/010_create_test_database.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${TIMESCALE_USER:-probe} -d ${TIMESCALE_DB:-probe_fleet}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:
+  influxdb-data:
+  influxdb-config:
+  grafana-data:
+  redis-data:
+  timescale-data:

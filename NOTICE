@@ -1,0 +1,97 @@
+Probe — AMR fleet control and robot orchestration system
+Copyright (C) 2026 LIM SEUNG HYUN
+
+Licensed under either of
+
+  * Apache License, Version 2.0 (LICENSE-APACHE or
+    http://www.apache.org/licenses/LICENSE-2.0)
+  * MIT license (LICENSE-MIT or http://opensource.org/licenses/MIT)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in the work by you, as defined in the Apache-2.0
+license, shall be dual licensed as above, without any additional terms or
+conditions.
+
+
+================================================================================
+THIRD-PARTY ATTRIBUTIONS
+================================================================================
+
+This product bundles or depends on the following third-party components. Their
+licenses are their own and are not affected by the license of this program.
+
+--------------------------------------------------------------------------------
+Pretendard (font) — SIL Open Font License 1.1
+--------------------------------------------------------------------------------
+Copyright (c) 2021, Kil Hyung-jin (https://github.com/orioncactus/pretendard),
+with Reserved Font Name Pretendard.
+
+The web client bundles Pretendard Variable and ships the font files in its
+build output. The full OFL-1.1 text is included at:
+
+    licenses/OFL-1.1-Pretendard.txt
+
+Under OFL-1.1 the Reserved Font Name applies: a modified version of this font
+must not be distributed under the name "Pretendard".
+
+--------------------------------------------------------------------------------
+VDA 5050 JSON schemas — MIT License
+--------------------------------------------------------------------------------
+Copyright 2026 Verband der Automobilindustrie
+https://github.com/VDA5050/VDA5050 (release 3.0.1)
+
+The message schemas are kept unchanged for the tests of the VDA5050 adapter, with
+their license, in:
+
+    data/vda5050/3.0.1/
+
+Not redistributed as part of the running program.
+
+--------------------------------------------------------------------------------
+caniuse-lite — Creative Commons Attribution 4.0 International (CC-BY-4.0)
+--------------------------------------------------------------------------------
+Browser support data from the caniuse.com database.
+https://github.com/browserslist/caniuse-lite
+
+Build-time data only; not redistributed as part of the running program.
+
+--------------------------------------------------------------------------------
+spdx-exceptions — Creative Commons Attribution 3.0 (CC-BY-3.0)
+--------------------------------------------------------------------------------
+SPDX license exception identifiers, from the SPDX Workgroup.
+https://github.com/kemitchell/spdx-exceptions.json
+
+Build-time data only; not redistributed as part of the running program.
+
+--------------------------------------------------------------------------------
+lightningcss — Mozilla Public License 2.0 (MPL-2.0)
+--------------------------------------------------------------------------------
+https://github.com/parcel-bundler/lightningcss
+
+Build tooling. MPL-2.0 is a file-level copyleft: its obligations attach to
+modified MPL-licensed files. No file of this component has been modified.
+
+--------------------------------------------------------------------------------
+rumqttd — Apache License 2.0
+--------------------------------------------------------------------------------
+Copyright the rumqtt authors
+https://github.com/bytebeamio/rumqtt
+
+The fleet server embeds this MQTT broker. Its source is included at
+vendor/rumqttd, with the license text in vendor/rumqttd/LICENSE. Files we have
+modified carry a notice; vendor/README.md lists the changes.
+
+
+================================================================================
+NOTES
+================================================================================
+
+Dependency licenses were audited on 2026-08-05 across the Rust workspace
+(`cargo metadata --all-features`) and the npm tree. Strong copyleft
+(GPL / AGPL / LGPL) dependencies: none.
+
+Introducing a strong-copyleft dependency would bind what users of either
+license may do with the whole. Check before adding one — the `license` field in
+`cargo metadata --format-version 1 --all-features` answers it without installing.

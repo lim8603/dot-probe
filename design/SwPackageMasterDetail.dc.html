@@ -1,0 +1,2429 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<div style="{{ cWrap }}">
+  <div style="{{ pageHdr }}">
+    <div style="{{ hdrLeft }}">
+      <span style="{{ pageTitle }}">소프트웨어</span>
+      <span style="{{ guideWrap }}">
+        <button style="{{ guideBtn }}" style-hover="{{ guideBtnHover }}" onClick="{{ toggleGuide }}" title="페이지 안내">{{ guideIconEl }}</button>
+        <sc-if value="{{ guideUnread }}" hint-placeholder-val="{{ false }}">
+          <span style="{{ guideDot }}"></span>
+        </sc-if>
+      </span>
+    </div>
+    <div style="{{ tabsRow }}">
+      <sc-for list="{{ tabs }}" as="tb" hint-placeholder-count="3">
+        <button style="{{ tb._style }}" onClick="{{ tb._onClick }}">
+          <span style="{{ tb._iconStyle }}">{{ tb.icon }}</span>
+          {{ tb.label }}
+          <span style="{{ tb._badgeStyle }}">{{ tb.count }}</span>
+        </button>
+      </sc-for>
+    </div>
+  </div>
+
+  <sc-if value="{{ hasChips }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ chipRow }}">
+      <span style="{{ chipRowLabel }}">필터</span>
+      <sc-for list="{{ chips }}" as="c" hint-placeholder-count="1">
+        <span style="{{ filterChip }}">
+          <span style="{{ filterChipKey }}">{{ c.key }}</span>
+          {{ c.value }}
+          <button style="{{ filterChipX }}" onClick="{{ c._onClear }}" title="필터 해제">✕</button>
+        </span>
+      </sc-for>
+      <button style="{{ chipClearAll }}" onClick="{{ clearAllFilters }}">전체 해제</button>
+    </div>
+  </sc-if>
+
+  <div style="{{ bodyRow }}">
+
+    <!-- ============ ① 패키지 ============ -->
+    <sc-if value="{{ isPkgTab }}" hint-placeholder-val="{{ true }}">
+      <div style="{{ cLeft }}">
+        <div style="{{ hdr }}">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="{{ hdrTitle }}">패키지 목록</span>
+            <span style="{{ countBadge }}">{{ pkgTotal }}</span>
+          </div>
+          <button style="{{ addBtn }}" onClick="{{ openPkgAdd }}"><span style="font-size:15px; line-height:1;">+</span> 추가</button>
+        </div>
+        <div style="{{ rowsBox }}">
+        <div style="{{ pkgGridHead }}">
+          <div style="{{ headCell }}">계열</div>
+          <div style="{{ headCellCenter2 }}">릴리즈</div>
+          <div style="{{ headCellVer }}">최신 버전</div>
+          <div style="{{ headCellCenter2 }}">설치본</div>
+          <div style="{{ headCellRight }}">액션</div>
+        </div>
+          <sc-for list="{{ pkgRows }}" as="p" hint-placeholder-count="5">
+            <div style="{{ p._rowStyle }}" onClick="{{ p._onClick }}">
+              <div style="{{ monoNameStyle }}">{{ p.name }}</div>
+              <div style="{{ cellNumCenter }}">{{ p.relCount }}</div>
+              <div style="{{ verCell }}"><span style="{{ chipCap }}">{{ p.latest }}</span></div>
+              <div style="{{ cellNumCenter }}">{{ p.instCount }}</div>
+              <button style="{{ p._delStyle }}" title="{{ p.delTip }}" onClick="{{ p._onDel }}">{{ trashIconSm }}</button>
+            </div>
+          </sc-for>
+        </div>
+        <div style="{{ pager }}">
+          <span style="{{ pagerLabel }}">페이지당 6</span>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span style="{{ pagerLabel }}">{{ pkgRange }}</span>
+            <button style="{{ pkgPrevStyle }}" onClick="{{ pkgPrev }}">‹</button>
+            <button style="{{ pkgNextStyle }}" onClick="{{ pkgNext }}">›</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="{{ cRight }}">
+        <sc-if value="{{ noPkg }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ phWrap }}">
+            <div style="{{ phIcon }}">{{ phPkgIcon }}</div>
+            <div style="{{ phTitle }}">패키지를 선택하세요</div>
+          </div>
+        </sc-if>
+        <sc-if value="{{ hasPkg }}" hint-placeholder-val="{{ true }}">
+          <div style="{{ detHead }}">
+            <div style="display:flex; align-items:center; gap:10px; min-width:0; overflow:hidden;">
+              <div style="display:flex; align-items:center; gap:10px;">
+                <span style="{{ detTitleMono }}">{{ pkgName }}</span>
+                <span style="{{ chipCap }}">{{ pkgTargetLabel }}</span>
+              </div>
+              <sc-if value="{{ pkgReadOnly }}" hint-placeholder-val="{{ true }}">
+                <div style="{{ detSub }}">{{ pkgDesc }}</div>
+              </sc-if>
+            </div>
+            <div style="{{ detHeadBtns }}">
+              <button style="{{ pkgEditBtnStyle }}" onClick="{{ togglePkgEdit }}">{{ pkgEditBtnLabel }}</button>
+            </div>
+          </div>
+          <sc-if value="{{ pkgEditOpen }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ editBar }}">편집 중 — 설명 · 제조사 · 분류를 고칩니다. 이름은 패키지의 정체라 바꾸지 않고, 지원 OS 는 릴리즈가 선언한 값의 합집합입니다.</div>
+            <div style="{{ descEditWrap }}">
+              <label style="{{ assignLabel }}">설명</label>
+              <textarea style="{{ descEditInput }}" value="{{ pkgDesc }}" onChange="{{ onPkgDesc }}"></textarea>
+            </div>
+          </sc-if>
+          <div style="{{ attrBox }}">
+            <div>
+              <div style="{{ attrKey }}">제조사</div>
+              <sc-if value="{{ pkgEditOpen }}" hint-placeholder-val="{{ false }}">
+                <div style="position:relative;">
+                  <select style="{{ attrOrgSelect }}" value="{{ pkgMakerRaw }}" onChange="{{ onPkgMaker }}">
+                    <sc-for list="{{ pkgMakerOptions }}" as="o" hint-placeholder-count="8">
+                      <option value="{{ o.value }}" selected="{{ o.sel }}">{{ o.label }}</option>
+                    </sc-for>
+                  </select>
+                  <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
+                </div>
+              </sc-if>
+              <sc-if value="{{ pkgReadOnly }}" hint-placeholder-val="{{ true }}">
+                <div style="{{ attrVal }}">{{ pkgMakerValue }}</div>
+              </sc-if>
+            </div>
+            <div>
+              <div style="{{ attrKey }}">분류 (라벨)</div>
+              <sc-if value="{{ pkgEditOpen }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ attrChipRow }}">
+                  <sc-for list="{{ pkgTargetChips }}" as="tc" hint-placeholder-count="3">
+                    <span style="{{ tc._style }}" onClick="{{ tc._onClick }}">{{ tc.label }}</span>
+                  </sc-for>
+                </div>
+              </sc-if>
+              <sc-if value="{{ pkgReadOnly }}" hint-placeholder-val="{{ true }}">
+                <div style="{{ attrVal }}">{{ pkgTargetValue }}</div>
+              </sc-if>
+            </div>
+            <div>
+              <div style="{{ attrKey }}">지원 OS</div>
+              <div style="{{ attrVal }}">{{ pkgOsValue }}</div>
+            </div>
+            <sc-for list="{{ pkgAttrs }}" as="a" hint-placeholder-count="4">
+              <div>
+                <div style="{{ attrKey }}">{{ a.k }}<span style="{{ a._starStyle }}" aria-hidden="true">{{ a.star }}</span></div>
+                <div style="{{ a._valStyle }}">{{ a.v }}</div>
+              </div>
+            </sc-for>
+          </div>
+          <sc-if value="{{ pkgAsShow }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ asWrap }}">
+              <div style="{{ asHead }}">
+                <span style="{{ secTitleInline }}">자동 시작</span>
+                <span style="{{ chipMuted }}">{{ pkgAsScope }}</span>
+                <span style="flex:1;"></span>
+                <sc-if value="{{ pkgAsCanEdit }}" hint-placeholder-val="{{ false }}">
+                  <button style="{{ addBtnOutline }}" onClick="{{ pkgAsStartEdit }}">편집</button>
+                </sc-if>
+              </div>
+              <sc-for list="{{ pkgAsRows }}" as="r" hint-placeholder-count="4">
+                <div style="{{ asRowPkg }}">
+                  <div style="{{ asKey }}">{{ r.label }}</div>
+                  <div style="{{ asValCol }}">
+                    <sc-if value="{{ r.isBoolEdit }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asSeg }}">
+                        <sc-for list="{{ r.opts }}" as="o" hint-placeholder-count="2">
+                          <button style="{{ o._style }}" onClick="{{ o._onClick }}" aria-pressed="{{ o.on }}">{{ o.label }}</button>
+                        </sc-for>
+                      </div>
+                    </sc-if>
+                    <sc-if value="{{ r.isNumEdit }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asNumRow }}">
+                        <input type="number" style="{{ r._inputStyle }}" value="{{ r.numVal }}" min="{{ r.min }}" max="{{ r.max }}" onChange="{{ r.onNum }}"></input>
+                        <span style="{{ asUnit }}">{{ r.unit }}</span>
+                      </div>
+                    </sc-if>
+                    <sc-if value="{{ r.isRead }}" hint-placeholder-val="{{ true }}">
+                      <div style="{{ asValLine }}"><span style="{{ r._valStyle }}">{{ r.valText }}</span></div>
+                    </sc-if>
+                    <sc-if value="{{ r.hasErr }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asErr }}">{{ r.err }}</div>
+                    </sc-if>
+                    <sc-if value="{{ r.hasHint }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asHint }}">{{ r.hint }}</div>
+                    </sc-if>
+                  </div>
+                </div>
+              </sc-for>
+              <sc-if value="{{ pkgAsEditing }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ asFoot }}">
+                  <button style="{{ modalCancel }}" onClick="{{ asCancel }}">취소</button>
+                  <button style="{{ pkgAsSaveStyle }}" onClick="{{ pkgAsSave }}" disabled="{{ pkgAsSaveDisabled }}">저장</button>
+                </div>
+              </sc-if>
+            </div>
+          </sc-if>
+          <div style="{{ drillWrap }}">
+            <div style="{{ secTitle }}">이 패키지에서 내려가기</div>
+            <div style="{{ drillRow }}">
+              <button style="{{ drillBtn }}" onClick="{{ goReleasesOfPkg }}">
+                <span style="{{ drillIconStyle }}">{{ relIconEl }}</span>
+                <span style="{{ drillBtnMain }}">릴리즈 {{ pkgRelCount }}건 보기</span>
+                <span style="{{ drillBtnSub }}">버전 · hash · 서명</span>
+              </button>
+              <button style="{{ drillBtn }}" onClick="{{ goInstancesOfPkg }}">
+                <span style="{{ drillIconStyle }}">{{ instIconEl }}</span>
+                <span style="{{ drillBtnMain }}">설치본 {{ pkgInstCount }}건 보기</span>
+                <span style="{{ drillBtnSub }}">조직 · 호스트 · 상태</span>
+              </button>
+            </div>
+          </div>
+        </sc-if>
+      </div>
+    </sc-if>
+
+    <!-- ============ ② 릴리즈 ============ -->
+    <sc-if value="{{ isRelTab }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ cLeft }}">
+        <div style="{{ hdr }}">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="{{ hdrTitle }}">릴리즈 목록</span>
+            <span style="{{ countBadge }}">{{ relTotal }}</span>
+          </div>
+          <button style="{{ addBtn }}" onClick="{{ openRelAdd }}"><span style="font-size:15px; line-height:1;">+</span> 릴리즈 등록</button>
+        </div>
+        <div style="{{ rowsBox }}">
+        <div style="{{ relGridHead }}">
+          <div style="{{ headCell }}">패키지 · 버전</div>
+          <div style="{{ headCellCenter2 }}">서명</div>
+          <div style="{{ headCell }}">등록</div>
+          <div style="{{ headCellRight }}">액션</div>
+        </div>
+          <sc-for list="{{ relRows }}" as="r" hint-placeholder-count="6">
+            <div style="{{ r._rowStyle }}" onClick="{{ r._onClick }}">
+              <div>
+                <div style="{{ monoNameStyle }}">{{ r.pkgName }}</div>
+                <div style="{{ verLineStyle }}">{{ r.ver }}</div>
+              </div>
+              <div style="{{ sigCell }}"><span style="{{ r._sigStyle }}" title="{{ r.sigTip }}">{{ r._sigIcon }}</span></div>
+              <div style="{{ cellMuteStyle }}">{{ r.date }}</div>
+              <button style="{{ r._delStyle }}" title="{{ r.delTip }}" onClick="{{ r._onDel }}">{{ trashIconSm }}</button>
+            </div>
+          </sc-for>
+        </div>
+        <div style="{{ pager }}">
+          <span style="{{ pagerLabel }}">페이지당 6</span>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span style="{{ pagerLabel }}">{{ relRange }}</span>
+            <button style="{{ relPrevStyle }}" onClick="{{ relPrev }}">‹</button>
+            <button style="{{ relNextStyle }}" onClick="{{ relNext }}">›</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="{{ cRight }}">
+        <sc-if value="{{ noRel }}" hint-placeholder-val="{{ true }}">
+          <div style="{{ phWrap }}">
+            <div style="{{ phIcon }}">{{ phRelIcon }}</div>
+            <div style="{{ phTitle }}">릴리즈를 선택하세요</div>
+          </div>
+        </sc-if>
+        <sc-if value="{{ hasRel }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ detHead }}">
+            <div>
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <span style="{{ detTitleMono }}">{{ relTitle }}</span>
+                <span style="{{ immutableTag }}">발행 후 불변</span>
+                <span style="{{ relSigStyle }}">{{ relSigLabel }}</span>
+              </div>
+            </div>
+            <button style="{{ addBtnOutline }}" onClick="{{ goPkgOfRel }}">패키지 보기</button>
+          </div>
+          <div style="{{ attrBox }}">
+            <sc-for list="{{ relAttrs }}" as="a" hint-placeholder-count="6">
+              <div>
+                <div style="{{ attrKey }}">{{ a.k }}</div>
+                <div style="{{ a._valStyle }}">{{ a.v }}</div>
+              </div>
+            </sc-for>
+          </div>
+          <div style="{{ drillWrap }}">
+            <div style="{{ secHead }}">
+              <span style="{{ secTitleInline }}">아티팩트</span>
+              <span style="{{ chipMuted }}">OS별 파일 · 각자 hash · 서명</span>
+            </div>
+            <div style="{{ artTableHead }}">
+              <div style="{{ headCell }}">OS</div>
+              <div style="{{ headCell }}">크기</div>
+              <div style="{{ headCell }}">SHA-256</div>
+              <div style="{{ headCellCenter2 }}">서명</div>
+            </div>
+            <sc-for list="{{ artifacts }}" as="a" hint-placeholder-count="3">
+              <div style="{{ artRow }}">
+                <div style="{{ artOs }}">{{ a.os }}</div>
+                <div style="{{ cellMuteStyle }}">{{ a.size }}</div>
+                <div style="{{ artHash }}">{{ a.hash }}</div>
+                <div><span style="{{ a._sigStyle }}">{{ a.sigLabel }}</span></div>
+              </div>
+            </sc-for>
+
+            <div style="{{ secTitleNext }}">이 릴리즈가 도는 곳</div>
+            <div style="{{ drillRow }}">
+              <button style="{{ drillBtn }}" onClick="{{ goInstancesOfRel }}">
+                <span style="{{ drillIconStyle }}">{{ instIconEl }}</span>
+                <span style="{{ drillBtnMain }}">설치본 {{ relInstCount }}건 보기</span>
+                <span style="{{ drillBtnSub }}">이 버전이 설치된 호스트</span>
+              </button>
+            </div>
+            <div style="{{ secHeadNext }}">
+              <span style="{{ secTitleInline }}">릴리즈 노트</span>
+              <span style="{{ chipMuted }}">빌드 메타데이터 · 읽기 전용</span>
+            </div>
+            <sc-if value="{{ hasNotes }}" hint-placeholder-val="{{ true }}">
+              <div style="{{ notesBox }}">
+                <sc-for list="{{ relNotes }}" as="n" hint-placeholder-count="3">
+                  <div style="{{ noteItem }}">
+                    <span style="{{ noteBullet }}"></span>
+                    <span style="{{ noteText }}">{{ n.text }}</span>
+                  </div>
+                </sc-for>
+              </div>
+            </sc-if>
+            <sc-if value="{{ noNotes }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ notesEmpty }}">등록된 노트가 없습니다.</div>
+            </sc-if>
+
+          </div>
+        </sc-if>
+      </div>
+    </sc-if>
+
+    <!-- ============ ④ 업데이트 기록(GET /sw-update-signals) ============ -->
+    <sc-if value="{{ isUpdTab }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ cLeft }}">
+        <div style="{{ hdr }}">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="{{ hdrTitle }}">업데이트 기록</span>
+            <span style="{{ countBadge }}">{{ updTotal }}</span>
+          </div>
+        </div>
+        <div style="{{ rowsBox }}">
+          <div style="{{ updGridHead }}">
+            <div style="{{ headCell }}">로봇</div>
+            <div style="{{ headCell }}">릴리즈</div>
+            <div style="{{ headCell }}">상태</div>
+            <div style="{{ headCellRight }}">받은 시각</div>
+          </div>
+          <sc-for list="{{ updRows }}" as="u" hint-placeholder-count="6">
+            <div style="{{ u._rowStyle }}" onClick="{{ u._onClick }}">
+              <div style="{{ monoNameStyle }}">{{ u.robot }}</div>
+              <div style="{{ u._relStyle }}">{{ u.rel }}</div>
+              <div><span style="{{ u._statusStyle }}">{{ u.statusLabel }}</span></div>
+              <div style="{{ u._timeStyle }}">{{ u.received }}</div>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+
+      <div style="{{ cRight }}">
+        <div style="{{ detHead }}">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span style="{{ detTitleMono }}">{{ updTitle }}</span>
+            <span style="{{ updSelStatusStyle }}">{{ updSelStatus }}</span>
+          </div>
+          <sc-if value="{{ updCanAct }}" hint-placeholder-val="{{ true }}">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <sc-if value="{{ updShowRetry }}" hint-placeholder-val="{{ false }}">
+                <button style="{{ updRetryStyle }}" onClick="{{ onUpdRetry }}" disabled="{{ updBusy }}" title="{{ updBusyTip }}">다시 설치</button>
+              </sc-if>
+              <sc-if value="{{ updShowCancel }}" hint-placeholder-val="{{ false }}">
+                <button style="{{ updCancelStyle }}" onClick="{{ openUpdCancel }}" disabled="{{ updBusy }}" title="{{ updBusyTip }}">업데이트 취소</button>
+              </sc-if>
+            </div>
+          </sc-if>
+        </div>
+        <div style="{{ attrBox }}">
+          <sc-for list="{{ updAttrs }}" as="a" hint-placeholder-count="6">
+            <div>
+              <div style="{{ attrKey }}">{{ a.k }}</div>
+              <div style="{{ a._valStyle }}">{{ a.v }}</div>
+            </div>
+          </sc-for>
+        </div>
+        <sc-if value="{{ updFailShow }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ updFailBox }}">
+            <div style="{{ attrKey }}">실패 사유</div>
+            <div style="{{ updFailText }}">{{ updFailReason }}</div>
+          </div>
+        </sc-if>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ updConfirmOpen }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ updScrim }}" onClick="{{ closeUpdCancel }}">
+        <div style="{{ updDlg }}" onClick="{{ stopUpd }}">
+          <div style="{{ updDlgHead }}">업데이트 취소 — {{ updTitle }}</div>
+          <div style="{{ updDlgFoot }}">
+            <button style="{{ addBtnOutline }}" onClick="{{ closeUpdCancel }}">닫기</button>
+            <button style="{{ updDangerFill }}" onClick="{{ doUpdCancel }}">업데이트 취소</button>
+          </div>
+        </div>
+      </div>
+    </sc-if>
+
+    <!-- ============ ③ 설치본 ============ -->
+    <sc-if value="{{ isInstTab }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ cLeft }}">
+        <div style="{{ hdr }}">
+          <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+            <span style="{{ hdrTitle }}">소프트웨어 설치본</span>
+            <span style="{{ countBadge }}">{{ instTotal }}</span>
+          </div>
+          <div style="{{ viewSegRow }}">
+            <sc-for list="{{ viewSegs }}" as="v" hint-placeholder-count="2">
+              <button style="{{ v._style }}" onClick="{{ v._onClick }}">
+                {{ v.label }}<span style="{{ v._badgeStyle }}">{{ v.count }}</span>
+              </button>
+            </sc-for>
+          </div>
+          <sc-if value="{{ isDiscView }}" hint-placeholder-val="{{ false }}">
+            <button style="{{ discoverBtnStyle }}" onClick="{{ rescan }}">
+              <span style="display:flex;">{{ refreshIconEl }}</span>다시 검색
+            </button>
+          </sc-if>
+        </div>
+
+        <sc-if value="{{ isDiscView }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ foundSearchRow }}">
+            <span style="{{ instSearchIcon }}">{{ searchIconEl }}</span>
+            <input style="{{ instSearchInput }}" placeholder="호스트 이름 · 주소로 찾기" value="{{ foundQuery }}" onChange="{{ onFoundQuery }}" />
+            <sc-if value="{{ hasFoundQuery }}" hint-placeholder-val="{{ false }}">
+              <button style="{{ instSearchClear }}" onClick="{{ clearFoundQuery }}" title="검색어 지우기">✕</button>
+            </sc-if>
+          </div>
+
+          <div style="{{ rowsBox }}">
+          <div style="{{ foundGridHead }}">
+            <div style="{{ headCell }}">호스트</div>
+            <div style="{{ headCell }}">에이전트</div>
+            <div style="{{ headCell }}">상태</div>
+          </div>
+            <sc-for list="{{ foundHosts }}" as="f" hint-placeholder-count="6">
+              <div style="{{ f._rowStyle }}" onClick="{{ f._onClick }}">
+                <div>
+                  <div style="{{ foundNameStyle }}">{{ f.host }}</div>
+                  <div style="{{ foundAddrStyle }}">{{ f.addr }}</div>
+                </div>
+                <div style="{{ cellMuteStyle }}">{{ f.agent }}</div>
+                <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+                  <span style="{{ chipMuted }}">미등록</span>
+                  <sc-if value="{{ f.owned }}" hint-placeholder-val="{{ false }}">
+                    <span style="{{ ownChip }}" title="{{ f.ownChipText }}">{{ f.ownChipText }}</span>
+                  </sc-if>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+          <sc-if value="{{ noFoundRows }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ emptyRows }}">{{ noFoundRowsText }}</div>
+          </sc-if>
+          <button style="{{ manualRowStyle }}" onClick="{{ openManual }}">
+            <span style="{{ manualRowIcon }}">+</span>
+            <span style="{{ manualRowText }}">
+              <span style="{{ manualRowMain }}">주소로 직접 등록</span>
+            </span>
+          </button>
+          <div style="{{ pager }}">
+            <span style="{{ pagerLabel }}">페이지당 6</span>
+            <div style="display:flex; align-items:center; gap:10px;">
+              <span style="{{ pagerLabel }}">{{ foundRange }}</span>
+              <button style="{{ foundPrevStyle }}" onClick="{{ foundPrev }}">‹</button>
+              <button style="{{ foundNextStyle }}" onClick="{{ foundNext }}">›</button>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isRegView }}" hint-placeholder-val="{{ true }}">
+        <div style="{{ instSearchRow }}">
+          <span style="{{ instSearchIcon }}">{{ searchIconEl }}</span>
+          <input style="{{ instSearchInput }}" placeholder="호스트 · 개체 이름 · 주소 · 패키지로 찾기" value="{{ hostQuery }}" onChange="{{ onHostQuery }}" />
+          <sc-if value="{{ hasQuery }}" hint-placeholder-val="{{ false }}">
+            <button style="{{ instSearchClear }}" onClick="{{ clearQuery }}" title="검색어 지우기">✕</button>
+          </sc-if>
+        </div>
+
+        <div style="{{ instFilterRow }}">
+          <div style="{{ instSelectWrap }}">
+            <select style="{{ instSelect }}" onChange="{{ onOrgFilter }}">
+              <sc-for list="{{ orgFilterOptions }}" as="o" hint-placeholder-count="8">
+                <option value="{{ o.value }}" selected="{{ o.sel }}">{{ o.label }}</option>
+              </sc-for>
+            </select>
+            <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
+          </div>
+          <div style="{{ instSelectWrap }}">
+            <select style="{{ instSelect }}" onChange="{{ onPkgFilter }}">
+              <sc-for list="{{ pkgFilterOptions }}" as="o" hint-placeholder-count="6">
+                <option value="{{ o.value }}" selected="{{ o.sel }}">{{ o.label }}</option>
+              </sc-for>
+            </select>
+            <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
+          </div>
+          <div style="{{ instSelectWrap }}">
+            <select style="{{ instSelect }}" onChange="{{ onStatusFilter }}">
+              <sc-for list="{{ statusFilterOptions }}" as="o" hint-placeholder-count="4">
+                <option value="{{ o.value }}" selected="{{ o.sel }}">{{ o.label }}</option>
+              </sc-for>
+            </select>
+            <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
+          </div>
+          <sc-if value="{{ instFilterActive }}" hint-placeholder-val="{{ false }}">
+            <button style="{{ instClearBtn }}" onClick="{{ clearInstFilters }}">필터 해제</button>
+          </sc-if>
+        </div>
+
+        <div style="{{ rowsBox }}">
+        <div style="{{ instGridHead }}">
+          <div style="{{ instHeadOrg }}" onClick="{{ sortByOrg }}">조직 · 호스트 <span style="{{ arrowOrgStyle }}">{{ arrowChar }}</span></div>
+          <div style="{{ headCell }}">분류</div>
+          <div style="{{ headCell }}">패키지 · 버전</div>
+          <div style="{{ headCellCenter2 }}">상태</div>
+          <div style="{{ headCellCenter2 }}">자동 시작</div>
+          <div style="{{ instHeadInstalled }}" onClick="{{ sortByInstalled }}">설치 <span style="{{ arrowInstalledStyle }}">{{ arrowChar }}</span></div>
+        </div>
+          <sc-for list="{{ instRows }}" as="i" hint-placeholder-count="7">
+            <div style="{{ i._rowStyle }}" onClick="{{ i._onClick }}">
+              <div style="min-width:0;">
+                <div style="{{ orgNameStyle }}">{{ i.org }}</div>
+                <div style="{{ foundAddrStyle }}">{{ i.host }} · {{ i.addr }}</div>
+              </div>
+              <div style="min-width:0;">
+                <div style="{{ i._kindStyle }}">{{ i.kindLabel }}</div>
+                <div style="{{ i._entityStyle }}">{{ i.entityName }}</div>
+              </div>
+              <div style="min-width:0;">
+                <div style="{{ monoSmallStyle }}">{{ i.pkgName }}</div>
+                <div style="{{ verLineStyle }}">{{ i.verLine }}</div>
+              </div>
+              <div style="{{ sigCell }}"><span style="{{ i._statusStyle }}" title="{{ i.statusLabel }}">{{ i._statusIcon }}</span></div>
+              <div style="{{ asCell }}">
+                <div style="{{ i._asStyle }}">{{ i.asLabel }}</div>
+                <sc-if value="{{ i.asOwn }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ asCellSub }}">이 설치본만</div>
+                </sc-if>
+              </div>
+              <div style="{{ cellMuteStyle }}">{{ i.installed }}</div>
+            </div>
+          </sc-for>
+        </div>
+        <sc-if value="{{ noInstRows }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ emptyRows }}">조건에 맞는 설치본이 없습니다.</div>
+        </sc-if>
+        <div style="{{ pager }}">
+          <span style="{{ pagerLabel }}">페이지당 6</span>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span style="{{ pagerLabel }}">{{ instRange }}</span>
+            <button style="{{ instPrevStyle }}" onClick="{{ instPrev }}">‹</button>
+            <button style="{{ instNextStyle }}" onClick="{{ instNext }}">›</button>
+          </div>
+        </div>
+        </sc-if>
+      </div>
+
+      <div style="{{ cRight }}">
+        <sc-if value="{{ isDiscView }}" hint-placeholder-val="{{ false }}">
+          <sc-if value="{{ noCandidate }}" hint-placeholder-val="{{ true }}">
+            <div style="{{ phWrap }}">
+              <div style="{{ phIcon }}">{{ phInstIcon }}</div>
+              <div style="{{ phTitle }}">등록할 호스트를 고르세요</div>
+            </div>
+          </sc-if>
+          <sc-if value="{{ hasCandidate }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ detHead }}">
+              <div>
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                  <span style="{{ detTitle }}">{{ candidateTitle }}</span>
+                  <span style="{{ chipMuted }}">미등록</span>
+                </div>
+                <div style="{{ detSubMono }}">{{ candidateSub }}</div>
+              </div>
+            </div>
+            <div style="{{ regWrap }}">
+              <sc-if value="{{ selOwned }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ ownWarn }}">
+                  <div style="display:flex; align-items:flex-start; gap:8px;">
+                    <span style="{{ ownWarnIcon }}">{{ alertIconEl }}</span>
+                    <div style="display:flex; flex-direction:column; gap:3px; min-width:0;">
+                      <span style="{{ ownWarnTitle }}">{{ ownWarnTitleText }}</span>
+                      <span style="{{ ownWarnBody }}">가져오면 그 서버는 이 호스트를 더는 제어하지 못합니다.</span>
+                    </div>
+                  </div>
+                  <label style="{{ ownCheckRow }}">
+                    <input type="checkbox" checked="{{ takeOver }}" onChange="{{ onTakeOver }}" style="width:15px; height:15px; margin:0; accent-color:currentColor;"></input>
+                    <span>이 서버로 가져온다</span>
+                  </label>
+                </div>
+              </sc-if>
+              <div style="{{ secHead }}">
+                <span style="{{ secTitleInline }}">등록 정보</span>
+                <span style="{{ chipMuted }}">호스트당 한 번</span>
+              </div>
+              <div style="{{ regGrid }}">
+                <div style="{{ assignField }}">
+                  <label style="{{ assignLabel }}">이름</label>
+                  <input style="{{ manualInput }}" placeholder="{{ regNamePlaceholder }}" value="{{ regName }}" onChange="{{ onRegName }}" />
+                </div>
+                <sc-if value="{{ manualOpen }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ assignField }}">
+                    <label style="{{ assignLabel }}">주소</label>
+                    <input style="{{ manualInput }}" placeholder="예: 10.20.4.11:8443" value="{{ manualAddr }}" onChange="{{ onManualAddr }}" />
+                  </div>
+                </sc-if>
+                <div style="{{ assignField }}">
+                  <label style="{{ assignLabel }}">분류</label>
+                  <div style="{{ regSegRow }}">
+                    <sc-for list="{{ regKinds }}" as="k" hint-placeholder-count="3">
+                      <button style="{{ k._style }}" onClick="{{ k._onClick }}">{{ k.label }}</button>
+                    </sc-for>
+                  </div>
+                </div>
+              </div>
+              <div style="{{ regGrid }}">
+                <sc-if value="{{ regNeedsEntity }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ assignField }}">
+                    <label style="{{ assignLabel }}">{{ regEntityLabel }}</label>
+                    <div style="position:relative;">
+                      <select style="{{ assignSelect }}" onChange="{{ onRegEntity }}">
+                        <sc-for list="{{ regEntityOptions }}" as="o" hint-placeholder-count="5">
+                          <option value="{{ o.value }}" selected="{{ o.sel }}">{{ o.label }}</option>
+                        </sc-for>
+                      </select>
+                      <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
+                    </div>
+                  </div>
+                </sc-if>
+                <div style="{{ assignField }}">
+                  <label style="{{ assignLabel }}">조직</label>
+                  <div style="position:relative;">
+                    <select style="{{ assignSelect }}" onChange="{{ onAssignOrg }}">
+                      <sc-for list="{{ orgOptions }}" as="o" hint-placeholder-count="8">
+                        <option value="{{ o.value }}" selected="{{ o.sel }}">{{ o.label }}</option>
+                      </sc-for>
+                    </select>
+                    <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
+                  </div>
+                </div>
+              </div>
+              <div style="{{ regFoot }}">
+                <button style="{{ registerBtnStyle }}" onClick="{{ registerFound }}">{{ registerLabel }}</button>
+                <span style="{{ regHint }}">{{ regHintText }}</span>
+              </div>
+            </div>
+          </sc-if>
+        </sc-if>
+
+        <sc-if value="{{ isRegView }}" hint-placeholder-val="{{ true }}">
+        <sc-if value="{{ noInst }}" hint-placeholder-val="{{ true }}">
+          <div style="{{ phWrap }}">
+            <div style="{{ phIcon }}">{{ phInstIcon }}</div>
+            <div style="{{ phTitle }}">설치본을 선택하세요</div>
+          </div>
+        </sc-if>
+        <sc-if value="{{ hasInst }}" hint-placeholder-val="{{ false }}">
+          <sc-if value="{{ showNotice }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ noticeBar }}">{{ notice }}</div>
+          </sc-if>
+
+          <div style="{{ detHead }}">
+            <div>
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <span style="{{ detTitle }}">{{ instHost }}</span>
+                <span style="{{ instStatusStyle }}">{{ instStatusLabel }}</span>
+              </div>
+              <div style="{{ detSubMono }}">{{ instAddr }}</div>
+            </div>
+            <div style="{{ detHeadBtns }}">
+              <button style="{{ addBtnOutline }}" onClick="{{ goPkgOfInst }}">패키지 보기</button>
+              <button style="{{ editBtnStyle }}" onClick="{{ toggleEdit }}">{{ editBtnLabel }}</button>
+            </div>
+          </div>
+          <sc-if value="{{ editOpen }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ editBar }}">{{ editBarText }}</div>
+          </sc-if>
+
+          <div style="{{ attrBox }}">
+            <div>
+              <div style="{{ attrKey }}">조직</div>
+              <sc-if value="{{ orgComboOpen }}" hint-placeholder-val="{{ false }}">
+                <div style="position:relative;">
+                  <select style="{{ attrOrgSelect }}" onChange="{{ onChangeInstOrg }}">
+                    <sc-for list="{{ instOrgOptions }}" as="o" hint-placeholder-count="8">
+                      <option value="{{ o.value }}" selected="{{ o.sel }}">{{ o.label }}</option>
+                    </sc-for>
+                  </select>
+                  <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
+                </div>
+              </sc-if>
+              <sc-if value="{{ orgReadOnly }}" hint-placeholder-val="{{ true }}">
+                <div style="{{ attrVal }}">{{ instOrgValue }}</div>
+              </sc-if>
+            </div>
+            <sc-for list="{{ instAttrs }}" as="a" hint-placeholder-count="6">
+              <div>
+                <div style="{{ a._keyStyle }}">{{ a.k }}<span style="{{ a._starStyle }}" aria-hidden="true">{{ a.star }}</span></div>
+                <div style="{{ a._valStyle }}">{{ a.v }}</div>
+                <sc-if value="{{ a.hasLink }}" hint-placeholder-val="{{ false }}">
+                  <button style="{{ inheritLink }}" onClick="{{ a._onLink }}">{{ a.linkLabel }}</button>
+                </sc-if>
+              </div>
+            </sc-for>
+            <sc-if value="{{ showAutoRestart }}" hint-placeholder-val="{{ false }}">
+              <div>
+                <div style="{{ attrKey }}" title="{{ ttAutoRestart }}">자동 재기동</div>
+                <sc-if value="{{ autoRestartEdit }}" hint-placeholder-val="{{ false }}">
+                  <div style="position:relative;">
+                    <select style="{{ attrOrgSelect }}" onChange="{{ onAutoRestart }}">
+                      <sc-for list="{{ autoRestartOptions }}" as="o" hint-placeholder-count="3">
+                        <option value="{{ o.value }}" selected="{{ o.sel }}">{{ o.label }}</option>
+                      </sc-for>
+                    </select>
+                    <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
+                  </div>
+                </sc-if>
+                <sc-if value="{{ autoRestartRead }}" hint-placeholder-val="{{ true }}">
+                  <div style="{{ attrVal }}">{{ autoRestartLabel }}</div>
+                </sc-if>
+              </div>
+            </sc-if>
+          </div>
+
+          <sc-if value="{{ instAsShow }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ asWrap }}">
+              <div style="{{ asHead }}">
+                <span style="{{ secTitleInline }}">자동 시작</span>
+                <sc-if value="{{ instAsHasOv }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ chipMuted }}">{{ instAsOvLabel }}</span>
+                </sc-if>
+                <span style="flex:1;"></span>
+                <sc-if value="{{ instAsCanEdit }}" hint-placeholder-val="{{ false }}">
+                  <button style="{{ addBtnOutline }}" onClick="{{ instAsStartEdit }}">편집</button>
+                </sc-if>
+              </div>
+              <sc-for list="{{ instAsRows }}" as="r" hint-placeholder-count="4">
+                <div style="{{ asRowInst }}">
+                  <div style="{{ asKey }}">{{ r.label }}</div>
+                  <div style="{{ asValCol }}">
+                    <sc-if value="{{ r.isBoolEdit }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asSeg }}">
+                        <sc-for list="{{ r.opts }}" as="o" hint-placeholder-count="2">
+                          <button style="{{ o._style }}" onClick="{{ o._onClick }}" aria-pressed="{{ o.on }}">{{ o.label }}</button>
+                        </sc-for>
+                      </div>
+                    </sc-if>
+                    <sc-if value="{{ r.isNumEdit }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asNumRow }}">
+                        <input type="number" style="{{ r._inputStyle }}" value="{{ r.numVal }}" min="{{ r.min }}" max="{{ r.max }}" onChange="{{ r.onNum }}"></input>
+                        <span style="{{ asUnit }}">{{ r.unit }}</span>
+                      </div>
+                    </sc-if>
+                    <sc-if value="{{ r.isRead }}" hint-placeholder-val="{{ true }}">
+                      <div style="{{ asValLine }}">
+                        <span style="{{ r._valStyle }}">{{ r.valText }}</span>
+                        <sc-if value="{{ r.hasSrc }}" hint-placeholder-val="{{ true }}">
+                          <span style="{{ r._srcStyle }}">{{ r.srcLabel }}</span>
+                        </sc-if>
+                      </div>
+                    </sc-if>
+                    <sc-if value="{{ r.hasErr }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asErr }}">{{ r.err }}</div>
+                    </sc-if>
+                    <sc-if value="{{ r.hasBase }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asHint }}">{{ r.baseText }}</div>
+                    </sc-if>
+                    <sc-if value="{{ r.hasHint }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asHint }}">{{ r.hint }}</div>
+                    </sc-if>
+                  </div>
+                  <sc-if value="{{ r.showSw }}" hint-placeholder-val="{{ false }}">
+                    <button style="{{ asSwBtn }}" onClick="{{ r.onSw }}" aria-pressed="{{ r.swOn }}">
+                      <span style="{{ r._swTrack }}"><span style="{{ r._swKnob }}"></span></span>이 설치본만
+                    </button>
+                  </sc-if>
+                </div>
+              </sc-for>
+              <sc-if value="{{ instAsEditing }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ asFoot }}">
+                  <button style="{{ modalCancel }}" onClick="{{ asCancel }}">취소</button>
+                  <button style="{{ instAsSaveStyle }}" onClick="{{ instAsSave }}" disabled="{{ instAsSaveDisabled }}">저장</button>
+                </div>
+              </sc-if>
+            </div>
+          </sc-if>
+
+          <div style="{{ opsWrap }}">
+            <div style="{{ secTitle }}">원격 조작</div>
+            <div style="{{ opsRow }}">
+              <sc-for list="{{ opButtons }}" as="b" hint-placeholder-count="5">
+                <button style="{{ b._style }}" onClick="{{ b._onClick }}" title="{{ b.title }}" disabled="{{ b.disabled }}">
+                  <span style="display:flex;">{{ b.icon }}</span>{{ b.label }}
+                </button>
+              </sc-for>
+            </div>
+
+            <sc-if value="{{ installFormOpen }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ installWrap }}">
+                <div style="{{ installForm }}">
+                  <div style="{{ instSelectWrap }}">
+                    <select style="{{ instSelect }}" onChange="{{ onInstallPkg }}">
+                      <sc-for list="{{ installPkgOptions }}" as="o" hint-placeholder-count="4">
+                        <option value="{{ o.value }}" selected="{{ o.sel }}">{{ o.label }}</option>
+                      </sc-for>
+                    </select>
+                    <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
+                  </div>
+                  <div style="{{ instSelectWrap }}">
+                    <select style="{{ instSelect }}" onChange="{{ onInstallVer }}">
+                      <sc-for list="{{ installVerOptions }}" as="o" hint-placeholder-count="3">
+                        <option value="{{ o.value }}" selected="{{ o.sel }}">{{ o.label }}</option>
+                      </sc-for>
+                    </select>
+                    <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
+                  </div>
+                  <button style="{{ installGoStyle }}" onClick="{{ opInstall }}">설치</button>
+                </div>
+                <p style="{{ noteLine }}">{{ installOrderNote }}</p>
+                <p style="{{ noteLine }}">{{ prefillNote }}</p>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ isAgentInst }}" hint-placeholder-val="{{ true }}">
+              <div style="{{ hostSwWrap }}">
+                <div style="{{ secHeadNext }}">
+                  <span style="{{ secTitleInline }}">이 호스트에 설치된 소프트웨어</span>
+                  <span style="{{ countBadge }}">{{ hostSwCount }}</span>
+                  <span style="{{ chipMuted }}">원장 기준 *</span>
+                </div>
+                <div style="{{ hostSwTableHead }}">
+                  <div style="{{ headCell }}">패키지</div>
+                  <div style="{{ headCell }}">버전</div>
+                  <div style="{{ headCell }}">OS</div>
+                  <div style="{{ headCell }}">상태</div>
+                </div>
+                <sc-for list="{{ hostSwRows }}" as="h" hint-placeholder-count="3">
+                  <div style="{{ h._rowStyle }}" onClick="{{ h._onClick }}">
+                    <div style="{{ hostSwNameCell }}">
+                      <span style="{{ monoSmallStyle }}">{{ h.pkgName }}</span>
+                      <span style="{{ h._selfStyle }}">{{ h.selfTag }}</span>
+                    </div>
+                    <div style="{{ cellMuteStyle }}">{{ h.ver }}</div>
+                    <div style="{{ cellMuteStyle }}">{{ h.os }}</div>
+                    <div><span style="{{ h._statusStyle }}">{{ h.statusLabel }}</span></div>
+                  </div>
+                </sc-for>
+              </div>
+            </sc-if>
+
+          </div>
+
+          <div style="{{ drillWrap }}">
+            <div style="{{ secTitle }}">이 설치본이 속한 곳</div>
+            <div style="{{ drillRow }}">
+              <button style="{{ drillBtn }}" onClick="{{ goPkgOfInst }}">
+                <span style="{{ drillIconStyle }}">{{ pkgIconEl }}</span>
+                <span style="{{ drillBtnMain }}">{{ instPkgName }} 보기</span>
+                <span style="{{ drillBtnSub }}">분류 · 릴리즈 이력</span>
+              </button>
+              <button style="{{ drillBtn }}" onClick="{{ goSameHost }}">
+                <span style="{{ drillIconStyle }}">{{ instIconEl }}</span>
+                <span style="{{ drillBtnMain }}">같은 호스트 설치본 {{ hostSwCount }}건</span>
+                <span style="{{ drillBtnSub }}">{{ instHost }}</span>
+              </button>
+            </div>
+          </div>
+
+          </div>
+        </sc-if>
+        </sc-if>
+      </div>
+    </sc-if>
+
+  </div>
+
+  <sc-if value="{{ killOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ modalOverlay }}">
+      <div style="{{ modalCard }}">
+        <div style="{{ modalTitle }}">강제 종료</div>
+        <div style="{{ modalBody }}">{{ killTargetLine }}</div>
+        <div style="{{ modalWarn }}">{{ killWarnLine }}</div>
+        <div style="{{ modalActions }}">
+          <button style="{{ modalCancel }}" onClick="{{ closeKill }}">취소</button>
+          <button style="{{ modalGo }}" onClick="{{ confirmKill }}">강제 종료</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ asConfirmOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ modalOverlay }}">
+      <div style="{{ modalCard }}">
+        <div style="{{ asModalTitle }}">자동 시작 저장</div>
+        <div style="{{ modalBody }}">{{ asConfirmLead }}</div>
+        <div style="{{ asChgBox }}">
+          <sc-for list="{{ asConfirmChanges }}" as="c" hint-placeholder-count="2">
+            <div style="{{ asChgRow }}">
+              <span style="{{ asChgKey }}">{{ c.label }}</span>
+              <span style="{{ asChgFrom }}">{{ c.from }}</span>
+              <span style="{{ asChgFrom }}">→</span>
+              <span style="{{ asChgTo }}">{{ c.to }}</span>
+            </div>
+          </sc-for>
+        </div>
+        <sc-if value="{{ asConfirmKeepShow }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ asKeepBox }}">
+            <div style="{{ asKeepTitle }}">이 설치본만 다르게 둔 칸은 그대로입니다</div>
+            <sc-for list="{{ asConfirmKeep }}" as="k" hint-placeholder-count="1">
+              <div style="{{ asKeepRow }}"><span style="{{ asKeepHost }}">{{ k.host }}</span><span>{{ k.fields }}</span></div>
+            </sc-for>
+          </div>
+        </sc-if>
+        <div style="{{ modalActions }}">
+          <button style="{{ modalCancel }}" onClick="{{ asConfirmClose }}">취소</button>
+          <button style="{{ asGo }}" onClick="{{ asConfirmGo }}">저장</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+<sc-if value="{{ pkgAddOpen }}" hint-placeholder-val="{{ false }}">
+  <div style="{{ dlgScrim }}" onClick="{{ closePkgAdd }}">
+    <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+      <div style="{{ dlgHead }}">
+        <div style="{{ dlgTitle }}">패키지 추가</div>
+      </div>
+      <div style="{{ dlgBody }}">
+        <div style="{{ fieldCol }}">
+          <label style="{{ fieldLabel }}">이름 <span style="{{ reqStar }}">*</span></label>
+          <input style="{{ fieldInput }}" value="{{ newPkgName }}" onChange="{{ onNewPkgName }}" placeholder="예: probe-agent"></input>
+        </div>
+        <div style="{{ fieldCol }}">
+          <label style="{{ fieldLabel }}">조직 <span style="{{ reqStar }}">*</span></label>
+          <select style="{{ dlgSelect }}" onChange="{{ onNewPkgOrg }}">
+            <sc-for list="{{ orgOptions }}" as="o" hint-placeholder-count="8">
+              <option value="{{ o.value }}">{{ o.label }}</option>
+            </sc-for>
+          </select>
+        </div>
+        <div style="{{ fieldCol }}">
+          <label style="{{ fieldLabel }}">설명</label>
+          <input style="{{ fieldInput }}" value="{{ newPkgDesc }}" onChange="{{ onNewPkgDesc }}" placeholder="이 패키지가 무엇인지 한 줄"></input>
+        </div>
+      </div>
+      <div style="{{ dlgFoot }}">
+        <button style="{{ dlgCancelBtn }}" onClick="{{ closePkgAdd }}">취소</button>
+        <button style="{{ dlgPrimaryBtn }}" onClick="{{ closePkgAdd }}">추가</button>
+      </div>
+    </div>
+  </div>
+</sc-if>
+
+<sc-if value="{{ relAddOpen }}" hint-placeholder-val="{{ false }}">
+  <div style="{{ dlgScrim }}" onClick="{{ closeRelAdd }}">
+    <div style="{{ relMount }}" onClick="{{ stopClick }}">
+      <dc-import name="SwPackageUploadDialog" state="idle" dark="{{ dark }}" hint-size="100%,100%"></dc-import>
+    </div>
+  </div>
+</sc-if>
+
+<sc-if value="{{ showGuide }}" hint-placeholder-val="{{ false }}">
+  <div style="{{ guideScrim }}" onClick="{{ closeGuide }}"></div>
+  <div style="{{ guideDrawer }}">
+    <div style="{{ guideHead }}">
+      <span style="{{ guideHeadTitle }}">페이지 안내</span>
+      <button style="{{ guideCloseBtn }}" onClick="{{ closeGuide }}">✕</button>
+    </div>
+    <div style="{{ guideBody }}">
+      <sc-for list="{{ guideSections }}" as="g" hint-placeholder-count="3">
+        <div style="{{ guideSec }}">
+          <div style="{{ guideSecTitle }}">{{ g.title }}</div>
+          <div style="{{ guideSecBody }}">{{ g.body }}</div>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:900},&quot;autostartView&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;pkg&quot;,&quot;options&quot;:[&quot;pkg&quot;,&quot;inst&quot;,&quot;instEdit&quot;,&quot;none&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;role&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;administrator&quot;,&quot;options&quot;:[&quot;administrator&quot;,&quot;manager&quot;,&quot;developer&quot;,&quot;operator&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;discovery&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;found&quot;,&quot;options&quot;:[&quot;found&quot;,&quot;empty&quot;,&quot;many&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;발견&quot;},&quot;machineFilter&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;진입 필터&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.PACKAGES = this.buildPackages();
+    this.INSTANCES = this.buildInstances();
+    this.FOUND = [
+      { host: "dc-edge-07", addr: "10.20.9.31:8443", agent: "2.4.1" },
+      { host: "wh-node-12", addr: "10.31.2.8:8443", agent: "2.3.0", ownedElsewhere: true, ownerName: "probe-sol-02" },
+      { host: "sfk-gw-02", addr: "172.16.4.90:8443", agent: "2.4.1" },
+    ];
+    this.state = {
+      guide: props.guide === true, guideSeen: false,
+      tab: "pkg",
+      selPkg: "p0", selRel: null, selInst: null,
+      fPkg: null, fVer: null,
+      pkgPage: 0, relPage: 0, instPage: 0,
+      fOrg: "all", fStatus: "all", hostQuery: "", instSortKey: "installed", instSortDir: "desc",
+      fMachine: undefined, killOpen: false,
+      regName: null, regKind: null, regEntity: "",
+      installOpen: false, installPkg: "", installVer: "", editOpen: false,
+      instView: "reg", foundSel: null, foundQuery: "", foundPage: 0, assignOrg: "", manualOpen: false, manualHost: "", manualAddr: "",
+      instOrgOverride: {}, notice: "",
+      pkgEditOpen: false, pkgDescOverride: {}, pkgMakerOverride: {},
+      pkgTargetsOverride: {},
+      asPkg: this.AS_DEFAULT(), asOv: { i4: { delay: 30 }, i11: { enabled: false } }, asDraft: null, asConfirm: false,
+    };
+    const v = props.autostartView || "pkg";
+    if (v === "pkg") this.state.selPkg = "p1";
+    if (v === "inst" || v === "instEdit") { this.state.tab = "inst"; this.state.selInst = "i4"; }
+    if (v === "instEdit") this.state.asDraft = this.asDraftFor("inst", "i4");
+  }
+
+  // 자동 시작(ADR-048 A8) — 패키지 공통값 + 설치본 칸마다 덮어쓰기 · 에이전트가 띄우는 설치본만
+  AS_FIELDS() {
+    return [
+      { key: "enabled", label: "자동 시작", kind: "bool" },
+      { key: "delay", label: "시작 지연", kind: "num", min: 0, max: 3600, unit: "초" },
+      { key: "order", label: "시작 순서", kind: "num", min: 0, max: 9999, unit: "" },
+      { key: "afterAgent", label: "에이전트 재시작 뒤 자동 시작", kind: "bool" },
+    ];
+  }
+  AS_DEFAULT() {
+    return {
+      p1: { enabled: true, delay: 0, order: 10, afterAgent: true },
+      p2: { enabled: false, delay: 0, order: 0, afterAgent: false },
+      p3: { enabled: true, delay: 15, order: 20, afterAgent: false },
+      p4: { enabled: true, delay: 0, order: 0, afterAgent: true },
+    };
+  }
+  asPkgOf(pid) { return ((this.state && this.state.asPkg) || {})[pid] || { enabled: false, delay: 0, order: 0, afterAgent: false }; }
+  asApplies(inst) { return !!inst && inst.pkgId !== "p0" && !!this.agentOf(inst); }
+  asOvOf(id) { return ((this.state && this.state.asOv) || {})[id] || {}; }
+  asEff(inst) {
+    const p = this.asPkgOf(inst.pkgId), o = this.asOvOf(inst.id), r = {};
+    this.AS_FIELDS().forEach(f => { r[f.key] = o[f.key] != null ? o[f.key] : p[f.key]; });
+    return r;
+  }
+  asHasOv(inst) { const o = this.asOvOf(inst.id); return Object.keys(o).some(k => o[k] != null); }
+  asFmt(f, v) { return f.kind === "bool" ? (v ? "켬" : "끔") : (f.unit ? v + " " + f.unit : String(v)); }
+  asDraftFor(scope, id) {
+    if (scope === "pkg") {
+      const p = this.asPkgOf(id);
+      return { scope, id, vals: { enabled: p.enabled, delay: String(p.delay), order: String(p.order), afterAgent: p.afterAgent } };
+    }
+    const inst = this.INSTANCES.find(i => i.id === id), e = this.asEff(inst), o = this.asOvOf(id), sw = {};
+    this.AS_FIELDS().forEach(f => { sw[f.key] = o[f.key] != null; });
+    return { scope, id, sw, vals: { enabled: e.enabled, delay: String(e.delay), order: String(e.order), afterAgent: e.afterAgent } };
+  }
+  asNeighbors(order, others, prefix) {
+    if (!others.length) return "";
+    const before = others.filter(o => o.order < order), after = others.filter(o => o.order > order), same = others.filter(o => o.order === order);
+    const parts = [];
+    if (before.length) { const m = Math.max.apply(null, before.map(o => o.order)); parts.push("앞 " + before.filter(o => o.order === m).map(o => o.name).join(", ")); }
+    if (same.length) parts.push("함께 " + same.map(o => o.name).join(", "));
+    if (after.length) { const m = Math.min.apply(null, after.map(o => o.order)); parts.push("뒤 " + after.filter(o => o.order === m).map(o => o.name).join(", ")); }
+    return prefix + parts.join(" · ");
+  }
+  asListCell(i, t) {
+    if (!this.asApplies(i)) return { asLabel: "—", asOwn: false, _asStyle: "font-size:13px; color:" + t.textFaint + "; text-align:center;" };
+    const e = this.asEff(i);
+    return { asLabel: e.enabled ? "켬" : "끔", asOwn: this.asHasOv(i),
+      _asStyle: "font-size:13px; font-weight:" + (e.enabled ? 700 : 500) + "; color:" + (e.enabled ? t.text : t.textMute) + "; text-align:center;" };
+  }
+
+  asVals(t, dark, selPkgObj, selInstObj) {
+    const s = this.state, F = this.AS_FIELDS(), d = s.asDraft;
+    const canAs = (this.props.role || "administrator") === "administrator";
+    const segBtn = (on) => "height:30px; padding:0 14px; font:inherit; font-size:12.5px; font-weight:" + (on ? 700 : 500) + "; cursor:pointer; border-radius:4px; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? t.rowSel : t.paper) + "; color:" + (on ? t.primary : t.textMute) + ";";
+    const inputSt = (bad) => "width:100%; max-width:110px; min-width:0; height:30px; box-sizing:border-box; padding:0 9px; border-radius:4px; border:1px solid " + (bad ? t.error : t.border) + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-variant-numeric:tabular-nums;";
+    const valSt = (faint) => "font-size:13.5px; font-weight:" + (faint ? 500 : 600) + "; color:" + (faint ? t.textMute : t.text) + "; font-variant-numeric:tabular-nums;";
+    const parse = (f, v) => {
+      if (f.kind === "bool") return v;
+      const str = String(v).trim();
+      if (!/^\d+$/.test(str)) return NaN;
+      const n = Number(str);
+      return n >= f.min && n <= f.max ? n : NaN;
+    };
+    const setVal = (k, v) => this.setState(p => ({ asDraft: Object.assign({}, p.asDraft, { vals: Object.assign({}, p.asDraft.vals, { [k]: v }) }) }));
+    const blank = { hasSrc: false, srcLabel: "", _srcStyle: "", hasBase: false, baseText: "", showSw: false, swOn: false, onSw: null, _swTrack: "", _swKnob: "" };
+    const editRow = (f, val, ex) => {
+      const bad = f.kind === "num" && isNaN(parse(f, val));
+      return Object.assign({}, blank, {
+        label: f.label, isBoolEdit: f.kind === "bool", isNumEdit: f.kind === "num", isRead: false,
+        opts: f.kind === "bool" ? [true, false].map(b => ({ label: b ? "켬" : "끔", on: val === b, _style: segBtn(val === b), _onClick: () => setVal(f.key, b) })) : [],
+        numVal: f.kind === "num" ? val : "", min: f.min || 0, max: f.max || 0, unit: f.unit || "", onNum: (e) => setVal(f.key, e.target.value),
+        _inputStyle: inputSt(bad), hasErr: bad, err: bad ? f.min + "–" + f.max : "", valText: "", _valStyle: "",
+      }, ex);
+    };
+    const readRow = (f, v, faint, ex) => Object.assign({}, blank, {
+      label: f.label, isBoolEdit: false, isNumEdit: false, isRead: true, opts: [], numVal: "", min: 0, max: 0, unit: "", onNum: null,
+      _inputStyle: "", hasErr: false, err: "", valText: this.asFmt(f, v), _valStyle: valSt(faint),
+    }, ex);
+    const hintOf = (order, enabled, others, prefix) => (!enabled || isNaN(order)) ? "" : this.asNeighbors(order, others, prefix);
+    const primaryBtn = (ok) => "flex:none; white-space:nowrap; border-radius:4px; padding:8px 16px; font:inherit; font-size:13px; font-weight:600; cursor:" + (ok ? "pointer" : "not-allowed") + "; border:1px solid " + (ok ? t.primary : t.border) + "; background:" + (ok ? t.primary : t.chipBg) + "; color:" + (ok ? t.onPrimary : t.textMute) + ";";
+
+    // 패키지 공통값
+    const pid = selPkgObj && selPkgObj.id !== "p0" ? selPkgObj.id : null;
+    const pEd = !!d && d.scope === "pkg" && d.id === pid;
+    const pCur = pid ? this.asPkgOf(pid) : null;
+    const pkgHosts = pid ? this.INSTANCES.filter(i => i.pkgId === pid && this.asApplies(i)) : [];
+    const otherPkgs = pid ? this.PACKAGES.filter(p => p.id !== "p0" && p.id !== pid).map(p => Object.assign({ name: p.name }, this.asPkgOf(p.id))).filter(x => x.enabled) : [];
+    const pOrder = pEd ? parse(F[2], d.vals.order) : (pCur ? pCur.order : 0);
+    const pEnabled = pEd ? d.vals.enabled : (pCur ? pCur.enabled : false);
+    const pkgAsRows = pid ? F.map(f => {
+      const hint = f.key === "order" ? hintOf(pOrder, pEnabled, otherPkgs, "다른 패키지 — ") : "";
+      const ex = { hasHint: !!hint, hint };
+      return pEd ? editRow(f, d.vals[f.key], ex) : readRow(f, pCur[f.key], false, ex);
+    }) : [];
+    const pParsed = pEd ? F.reduce((o, f) => { o[f.key] = parse(f, d.vals[f.key]); return o; }, {}) : {};
+    const pValid = pEd && F.every(f => f.kind === "bool" || !isNaN(pParsed[f.key]));
+    const pChanges = pEd ? F.filter(f => pParsed[f.key] !== pCur[f.key]) : [];
+    const pCanSave = pValid && pChanges.length > 0;
+    const keep = pEd ? pkgHosts.map(i => {
+      const o = this.asOvOf(i.id);
+      const fs = pChanges.filter(f => o[f.key] != null).map(f => f.label);
+      return fs.length ? { host: i.host, fields: fs.join(" · ") } : null;
+    }).filter(Boolean) : [];
+
+    // 설치본 덮어쓰기
+    const instShow = this.asApplies(selInstObj);
+    const iid = instShow ? selInstObj.id : null;
+    const iEd = !!d && d.scope === "inst" && d.id === iid;
+    const iBase = instShow ? this.asPkgOf(selInstObj.pkgId) : null;
+    const iOv = iid ? this.asOvOf(iid) : {};
+    const iEff = instShow ? this.asEff(selInstObj) : null;
+    const hostOthers = instShow ? this.INSTANCES.filter(i => i.host === selInstObj.host && i.id !== iid && this.asApplies(i))
+      .map(i => Object.assign({ name: (this.pkgOf(i.pkgId) || {}).name }, this.asEff(i))).filter(x => x.enabled) : [];
+    const iOrder = iEd ? (d.sw.order ? parse(F[2], d.vals.order) : iBase.order) : (iEff ? iEff.order : 0);
+    const iEnabled = iEd ? (d.sw.enabled ? d.vals.enabled : iBase.enabled) : (iEff ? iEff.enabled : false);
+    const srcChip = (own) => "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11px; font-weight:600; white-space:nowrap; box-sizing:border-box; " +
+      (own ? "background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + t.primary + ";" : "background:" + t.chipBg + "; color:" + t.chipText + "; border:1px solid transparent;");
+    const swTrack = (on) => "position:relative; display:inline-block; width:30px; height:16px; border-radius:8px; box-sizing:border-box; flex:none; background:" + (on ? t.primary : t.chipBg) + "; border:1px solid " + (on ? t.primary : t.border) + ";";
+    const swKnob = (on) => "position:absolute; top:1px; left:" + (on ? "15px" : "1px") + "; width:12px; height:12px; border-radius:50%; background:" + (on ? t.onPrimary : t.textMute) + ";";
+    const swSet = (k) => this.setState(p => {
+      const dd = p.asDraft, on = !dd.sw[k], vals = Object.assign({}, dd.vals);
+      if (on) { const b = this.asPkgOf(selInstObj.pkgId)[k]; vals[k] = typeof b === "number" ? String(b) : b; }
+      return { asDraft: Object.assign({}, dd, { sw: Object.assign({}, dd.sw, { [k]: on }), vals }) };
+    });
+    const instAsRows = instShow ? F.map(f => {
+      const hint = f.key === "order" ? hintOf(iOrder, iEnabled, hostOthers, "이 호스트 — ") : "";
+      const own = iEd ? !!d.sw[f.key] : iOv[f.key] != null;
+      const ex = {
+        hasHint: !!hint, hint, hasSrc: !iEd, srcLabel: own ? "이 설치본만" : "공통값", _srcStyle: srcChip(own),
+        hasBase: own, baseText: "공통값 " + this.asFmt(f, iBase[f.key]),
+        showSw: iEd, swOn: own, onSw: () => swSet(f.key), _swTrack: swTrack(own), _swKnob: swKnob(own),
+      };
+      if (iEd && own) return editRow(f, d.vals[f.key], ex);
+      return readRow(f, iEd ? iBase[f.key] : iEff[f.key], !own, ex);
+    }) : [];
+    const iParsed = iEd ? F.reduce((o, f) => { o[f.key] = d.sw[f.key] ? parse(f, d.vals[f.key]) : null; return o; }, {}) : {};
+    const iValid = iEd && F.every(f => iParsed[f.key] === null || f.kind === "bool" || !isNaN(iParsed[f.key]));
+    const iChanged = iEd && F.some(f => iParsed[f.key] !== (iOv[f.key] != null ? iOv[f.key] : null));
+    const iCanSave = iValid && iChanged;
+    const ovCount = Object.keys(iOv).filter(k => iOv[k] != null).length;
+
+    return {
+      asWrap: "padding:16px 20px 18px; border-bottom:1px solid " + t.border + "; flex:none;",
+      asHead: "display:flex; align-items:center; gap:9px; min-height:30px; margin:0 0 4px;",
+      asRowPkg: "display:grid; grid-template-columns:minmax(96px,180px) minmax(0,1fr); gap:12px; align-items:start; padding:9px 0; border-bottom:1px solid " + t.borderSoft + ";",
+      asRowInst: "display:grid; grid-template-columns:minmax(96px,180px) minmax(120px,1fr) auto; gap:12px; align-items:start; padding:9px 0; border-bottom:1px solid " + t.borderSoft + ";",
+      asKey: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; line-height:1.4; padding:7px 0; min-width:0; overflow-wrap:break-word;",
+      asValCol: "display:flex; flex-direction:column; gap:4px; min-width:0;",
+      asValLine: "display:flex; align-items:center; gap:8px; min-height:30px; flex-wrap:wrap;",
+      asSeg: "display:flex; gap:6px;",
+      asNumRow: "display:flex; align-items:center; gap:8px; min-width:0;",
+      asUnit: "font-size:12.5px; color:" + t.textMute + ";",
+      asErr: "font-size:11.5px; font-weight:600; color:" + t.errInk + ";",
+      asHint: "font-size:11.5px; color:" + t.textMute + "; line-height:1.5;",
+      asFoot: "display:flex; justify-content:flex-end; gap:8px; padding-top:14px;",
+      asSwBtn: "display:inline-flex; align-items:center; gap:8px; height:30px; padding:0 2px; background:transparent; border:none; font:inherit; font-size:12.5px; font-weight:600; color:" + t.text + "; cursor:pointer; white-space:nowrap;",
+      asCell: "min-width:0; display:flex; flex-direction:column; align-items:center;",
+      asCellSub: "font-size:10.5px; font-weight:600; color:" + t.primary + "; margin-top:2px; white-space:nowrap;",
+      asCancel: () => this.setState({ asDraft: null }),
+
+      pkgAsShow: !!pid,
+      pkgAsScope: "호스트 " + pkgHosts.length + "대",
+      pkgAsCanEdit: !!pid && canAs && !pEd,
+      pkgAsStartEdit: () => this.setState({ asDraft: this.asDraftFor("pkg", pid) }),
+      pkgAsRows, pkgAsEditing: pEd,
+      pkgAsSaveDisabled: !pCanSave, pkgAsSaveStyle: primaryBtn(pCanSave),
+      pkgAsSave: () => pCanSave && this.setState({ asConfirm: true }),
+
+      asConfirmOpen: pEd && !!s.asConfirm,
+      asModalTitle: "font-size:17px; font-weight:600; color:" + t.text + ";",
+      asConfirmLead: pid ? selPkgObj.name + " 를 가진 호스트 " + pkgHosts.length + "대에 곧바로 보냅니다." : "",
+      asConfirmChanges: pChanges.map(f => ({ label: f.label, from: this.asFmt(f, pCur[f.key]), to: this.asFmt(f, pParsed[f.key]) })),
+      asChgBox: "display:flex; flex-direction:column; gap:6px; padding:10px 12px; border:1px solid " + t.border + "; border-radius:6px; background:" + t.cardBg + ";",
+      asChgRow: "display:grid; grid-template-columns:minmax(0,1fr) auto auto auto; gap:8px; align-items:center; font-size:13px;",
+      asChgKey: "color:" + t.textMute + "; font-weight:600;",
+      asChgFrom: "color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      asChgTo: "color:" + t.text + "; font-weight:700; font-variant-numeric:tabular-nums;",
+      asConfirmKeepShow: keep.length > 0, asConfirmKeep: keep,
+      asKeepBox: "display:flex; flex-direction:column; gap:4px; padding:10px 12px; border-radius:6px; background:" + t.chipBg + ";",
+      asKeepTitle: "font-size:12.5px; font-weight:600; color:" + t.text + ";",
+      asKeepRow: "display:flex; gap:8px; font-size:12.5px; color:" + t.textMute + ";",
+      asKeepHost: "font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace; color:" + t.text + ";",
+      asConfirmClose: () => this.setState({ asConfirm: false }),
+      asGo: primaryBtn(true),
+      asConfirmGo: () => this.setState(p => ({ asPkg: Object.assign({}, p.asPkg, { [pid]: Object.assign({}, pParsed) }), asDraft: null, asConfirm: false })),
+
+      instAsShow: instShow,
+      instAsHasOv: !iEd && ovCount > 0, instAsOvLabel: "이 설치본만 " + ovCount + "칸",
+      instAsCanEdit: instShow && canAs && !iEd,
+      instAsStartEdit: () => this.setState({ asDraft: this.asDraftFor("inst", iid) }),
+      instAsRows, instAsEditing: iEd,
+      instAsSaveDisabled: !iCanSave, instAsSaveStyle: primaryBtn(iCanSave),
+      instAsSave: () => iCanSave && this.setState(p => ({
+        asOv: Object.assign({}, p.asOv, { [iid]: Object.assign({}, iParsed) }), asDraft: null,
+        notice: selInstObj.host + " 의 자동 시작을 저장했습니다.",
+      })),
+    };
+  }
+
+  // 조직은 하나의 명부이고 역할이 둘이다 — 소유자와 제조사(ADR-030 Amendment 1).
+  // 벤더가 자기 시설 로봇을 소유할 수 있으므로 소유자 콤보에서 제조사를 거르지 않는다.
+  // 검수용 — 한 번에 100대가 응답하는 현장(discovery="many")
+  FOUND_MANY() {
+    if (this._foundMany) return this._foundMany;
+    const zones = ["dc", "wh", "sfk", "oh", "f1"];
+    const arr = [];
+    for (let i = 0; i < 118; i++) {
+      const z = zones[i % zones.length];
+      arr.push({
+        host: z + "-node-" + String(101 + i),
+        addr: "10." + (20 + (i % 5)) + "." + (i % 250) + "." + (10 + (i % 40)) + ":8443",
+        agent: i % 7 === 0 ? "2.3.0" : "2.4.1",
+      });
+    }
+    this._foundMany = arr;
+    return arr;
+  }
+
+  ORGS() {
+    return ["1공장 운영팀", "그린로지스틱스", "델타 물류센터", "물류사업부", "비로보틱스", "설비보전팀", "스마트팩토리 코리아", "오션허브 터미널", "파워차지", "프로브 시스템즈"];
+  }
+
+  // 패키지의 제조사 — 만든 회사. 소유자와 다른 축이다.
+  MAKERS() {
+    return { p0: "프로브 시스템즈", p1: "프로브 시스템즈", p2: "프로브 시스템즈", p3: "프로브 시스템즈", p4: "비로보틱스" };
+  }
+
+  ROBOTS() { return ["R-014", "R-018", "R-033", "R-110", "R-112"]; }
+  EQUIPMENT() { return ["포장 설비 P-3", "충전기 C-01", "분류 컨베이어 V2-1"]; }
+
+  TARGETS() {
+    return { server: "서버", robot_controller: "로봇 컨트롤러", charger_fw: "충전기 펌웨어" };
+  }
+
+  OSLABEL() { return { linux: "Linux", windows: "Windows", macos: "macOS" }; }
+
+  buildPackages() {
+    return [
+      { id: "p0", name: "probe-agent", targets: ["server", "robot_controller"], first: "2025-11-04",
+        desc: "호스트에 상주하며 다른 패키지의 설치·기동·정지를 대행합니다.",
+        releases: [
+          { ver: "2.4.1", date: "2026-06-28 14:02", by: "developer",
+            notes: ["원격 설치 요청의 재시도 간격을 지수 백오프로 바꿨습니다.", "에이전트가 응답하지 않을 때 마지막 상태를 60초간 유지합니다.", "설치 로그를 호스트별로 분리해 남깁니다."],
+            builds: [
+              { os: "linux", hash: "9b1a7c4e02d5…7e4f", size: "48.2 MB", sig: "verified" },
+              { os: "windows", hash: "4c77e1b60a92…20ad", size: "51.4 MB", sig: "verified" },
+              { os: "macos", hash: "a3e05f7712cb…9c15", size: "49.8 MB", sig: "verified" },
+            ] },
+          { ver: "2.3.0", date: "2026-05-14 10:20", by: "developer",
+            notes: ["브로드캐스트 응답에 호스트 이름을 함께 싣습니다.", "기동·정지 요청의 처리 순서를 보장합니다."],
+            builds: [
+              { os: "linux", hash: "22c81f60ab93…d901", size: "47.6 MB", sig: "verified" },
+              { os: "windows", hash: "6b12aa4530ef…88fa", size: "50.7 MB", sig: "verified" },
+              { os: "macos", hash: "df3491c0e885…770b", size: "49.1 MB", sig: "verified" },
+            ] },
+          { ver: "2.2.5", date: "2026-03-02 16:45", by: "admin",
+            notes: ["첫 공개 버전입니다."],
+            builds: [
+              { os: "linux", hash: "e75a3308cc41…1b6c", size: "46.9 MB", sig: "verified" },
+              { os: "windows", hash: "1a4560ff23b7…c3d2", size: "49.8 MB", sig: "verified" },
+            ] },
+        ] },
+      { id: "p1", name: "fleet-control", targets: ["server"], first: "2025-09-19",
+        desc: "현장 로봇의 위치·상태를 수집하고 임무를 배차하는 관제 서비스입니다.",
+        releases: [
+          { ver: "3.1.0", date: "2026-06-20 09:12", by: "developer",
+            notes: ["임무 배차 대기열을 조직 단위로 분리했습니다.", "되감기 구간 조회가 최대 24시간까지 늘었습니다.", "주문 수신 실패 시 알람을 남깁니다."],
+            builds: [
+              { os: "linux", hash: "0f3d55a1e7b2…c2a8", size: "132.4 MB", sig: "verified" },
+              { os: "windows", hash: "8ba1c07de432…4e63", size: "138.9 MB", sig: "verified" },
+            ] },
+          { ver: "3.0.2", date: "2026-04-11 13:51", by: "developer",
+            notes: ["장시간 운영 시 위치 갱신이 밀리던 문제를 고쳤습니다."],
+            builds: [
+              { os: "linux", hash: "7a9042bd18cf…44be", size: "131.1 MB", sig: "verified" },
+              { os: "windows", hash: "c5d83b90a614…9012", size: "137.2 MB", sig: "verified" },
+            ] },
+        ] },
+      { id: "p2", name: "order-sim", targets: ["server"], first: "2026-01-08",
+        desc: "외부 주문을 흉내 내어 관제로 발행합니다. 현장 없이 흐름을 검증할 때 씁니다.",
+        releases: [
+          { ver: "1.2.0", date: "2026-06-05 11:30", by: "developer",
+            notes: ["주문 발행 간격을 초 단위로 지정할 수 있습니다.", "예약 발행을 철회할 수 있습니다."],
+            builds: [
+              { os: "linux", hash: "b81044e39a76…9f2e", size: "22.8 MB", sig: "verified" },
+              { os: "windows", hash: "2f6690ac1d55…70cc", size: "24.1 MB", sig: "verified" },
+              { os: "macos", hash: "91be07cc4a20…d4a7", size: "23.5 MB", sig: "verified" },
+            ] },
+          { ver: "1.1.4", date: "2026-02-18 15:07", by: "developer", notes: [],
+            builds: [
+              { os: "linux", hash: "3d67aa02b5e1…a015", size: "22.3 MB", sig: "unverified" },
+            ] },
+        ] },
+      { id: "p3", name: "robot-sim", targets: ["server"], first: "2026-01-08",
+        desc: "가상 로봇을 띄워 주행·충전 동작을 재현합니다.",
+        releases: [
+          { ver: "1.0.3", date: "2026-06-30 08:15", by: "developer",
+            notes: ["가상 로봇의 충전 동작을 재현합니다.", "배경 한 장에 로봇 40대까지 띄울 수 있습니다."],
+            builds: [
+              { os: "linux", hash: "5e2190fd7c33…c7aa", size: "64.0 MB", sig: "verified" },
+              { os: "windows", hash: "aa1975c2e806…3b58", size: "67.2 MB", sig: "verified" },
+              { os: "macos", hash: "7c02d4a91bb7…e991", size: "65.6 MB", sig: "verified" },
+            ] },
+        ] },
+      { id: "p4", name: "robot-drive", targets: ["robot_controller"], first: "2025-08-02",
+        desc: "로봇 컨트롤러에서 도는 주행 스택입니다. 경로계획과 국지회피를 담당합니다.",
+        releases: [
+          { ver: "4.2.0", date: "2026-06-28 17:40", by: "developer",
+            notes: ["좁은 통로에서의 국지회피 경로가 짧아졌습니다.", "충전 복귀 판단에 잔여 임무량을 반영합니다.", "컨트롤러 재부팅 후 초기 위치 복원이 빨라졌습니다."],
+            builds: [
+              { os: "linux", hash: "c104ab7e59d2…8830", size: "88.7 MB", sig: "verified" },
+            ] },
+          { ver: "4.1.3", date: "2026-05-02 12:24", by: "admin",
+            notes: ["교차 지점에서 두 대가 동시에 멈추던 문제를 고쳤습니다."],
+            builds: [
+              { os: "linux", hash: "ff2360d9014a…5b71", size: "88.1 MB", sig: "verified" },
+            ] },
+        ] },
+    ];
+  }
+
+  buildInstances() {
+    // 상태 5종 — agent 가 OS 프로세스 목록을 보고 구분한다(#145).
+    // running / stopped / no_response(프로세스는 있는데 응답 없음) / disconnected(agent 자체 안 닿음) / unknown(아직 안 물어봤음)
+    const raw = [
+      ["그린로지스틱스", "gl-ctrl-01", "10.20.4.11:8443", "p0", "2.4.1", "2026-05-12 09:41", "running", "linux", "server", ""],
+      ["그린로지스틱스", "gl-ctrl-01", "10.20.4.11:8443", "p1", "3.1.0", "2026-06-21 10:03", "running", "linux", "server", ""],
+      ["그린로지스틱스", "gl-sim-02", "10.20.4.24:8443", "p2", "1.2.0", "2026-06-06 14:22", "stopped", "windows", "server", ""],
+      ["델타 물류센터", "dl-ctrl-01", "10.31.7.5:8443", "p0", "2.3.0", "2026-04-02 08:10", "running", "linux", "server", ""],
+      ["델타 물류센터", "dl-ctrl-01", "10.31.7.5:8443", "p1", "3.0.2", "2026-04-12 11:55", "no_response", "linux", "server", ""],
+      ["스마트팩토리 코리아", "sfk-edge-03", "172.16.4.31:8443", "p0", "2.4.1", "2026-06-29 16:18", "running", "linux", "server", ""],
+      ["스마트팩토리 코리아", "nuc-9f14", "172.16.9.14:8443", "p4", "4.2.0", "2026-06-30 09:02", "running", "linux", "robot", "R-014"],
+      ["스마트팩토리 코리아", "nuc-9f18", "172.16.9.18:8443", "p4", "4.1.3", "2026-05-03 13:40", "no_response", "linux", "robot", "R-018"],
+      ["오션허브 터미널", "oh-ctrl-01", "10.44.1.9:8443", "p0", "2.4.1", "2026-06-14 10:31", "running", "windows", "server", ""],
+      ["오션허브 터미널", "nuc-a933", "10.44.9.33:8443", "p4", "4.1.3", "2026-05-06 09:20", "disconnected", "linux", "robot", "R-033"],
+      ["1공장 운영팀", "f1-node-01", "192.168.10.4:8443", "p0", "2.2.5", "2026-03-09 15:12", "running", "windows", "server", ""],
+      ["1공장 운영팀", "f1-node-01", "192.168.10.4:8443", "p3", "1.0.3", "2026-07-01 09:44", "crash_loop", "windows", "server", ""],
+      ["그린로지스틱스", "gl-sim-02", "10.20.4.24:8443", "p0", "2.4.1", "2026-06-06 14:00", "unknown", "windows", "server", ""],
+      ["스마트팩토리 코리아", "nuc-9f14", "172.16.9.14:8443", "p0", "2.4.1", "2026-06-30 08:55", "running", "linux", "robot", "R-014"],
+      ["스마트팩토리 코리아", "nuc-9f18", "172.16.9.18:8443", "p0", "2.3.0", "2026-05-03 13:30", "running", "linux", "robot", "R-018"],
+      ["오션허브 터미널", "nuc-a933", "10.44.9.33:8443", "p0", "2.4.1", "2026-05-06 09:10", "disconnected", "linux", "robot", "R-033"],
+      ["1공장 운영팀", "f1-conv-02", "192.168.10.22:8443", "p0", "2.4.1", "2026-07-02 11:08", "running", "linux", "equipment", "분류 컨베이어 V2-1"],
+      // 발견이 닿지 않아 손으로 등록한 설치본 — 가리킬 agent 가 없어 조직을 직접 든다
+      ["물류사업부", "hq-ops-01", "10.60.1.7:8443", "p1", "3.1.0", "2026-07-04 09:15", "unknown", "linux", "server", ""],
+      ["델타 물류센터", "dl-ctrl-01", "10.31.7.5:8443", "p3", "1.0.3", "2026-07-02 10:20", "running", "linux", "server", ""],
+    ];
+    return raw.map((r, i) => ({
+      id: "i" + i, org: r[0], host: r[1], addr: r[2], pkgId: r[3], ver: r[4], installed: r[5], status: r[6], os: r[7],
+      hostKind: r[8], entity: r[9],
+    }));
+  }
+
+  palette() {
+    return this.props.dark ? {
+      paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#121212", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
+      rowSel: "rgba(66,165,245,.14)", rowSelBar: "#42A5F5",
+      headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc", cardBg: "#1a1a1a",
+      success: "#66BB6A", warn: "#FFB74D", error: "#EF5350",
+    } : {
+      paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
+      rowSel: "rgba(21,101,192,.08)", rowSelBar: "#1565C0",
+      headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64", cardBg: "#fafbfc",
+      success: "#2E7D32", warn: "#EF6C00", error: "#D32F2F",
+    };
+  }
+
+  get UPDS() {
+    return [
+      { id: "u1", robot: "AMR-0012", rel: "probe-agent 2.4.1", status: "installing", received: "10-07 09:12", started: "09:13", ended: null, fleet: "반영 대기" },
+      { id: "u2", robot: "AMR-0007", rel: "probe-agent 2.4.1", status: "failed", received: "10-07 09:12", started: "09:13", ended: "09:31", fleet: "옛 판 그대로", reason: "결과 시한(20분) 안에 설치 보고 없음" },
+      { id: "u3", robot: "AMR-0003", rel: "probe-agent 2.4.1", status: "pending", received: "10-07 09:12", started: null, ended: null, fleet: "반영 대기" },
+      { id: "u4", robot: "AMR-0001", rel: "probe-agent 2.4.0", status: "installed", received: "10-06 18:02", started: "18:03", ended: "18:09", fleet: "반영됨" },
+      { id: "u5", robot: "AMR-0005", rel: "probe-agent 2.4.0", status: "cancelled", received: "10-06 18:02", started: null, ended: "18:04", fleet: "옛 판 그대로" },
+    ];
+  }
+
+  updVals(t, dark, rowStyle, headCell, attrKey, attrVal) {
+    const s = this.state;
+    const list = s.upds || this.UPDS;
+    const sel = list.filter(u => u.id === s.updSel)[0] || list[0];
+    const cols = "grid-template-columns:minmax(0,0.9fr) minmax(0,1.2fr) 84px 92px;";
+    const LABEL = { pending: "대기", installing: "설치 중", installed: "설치됨", failed: "실패", cancelled: "취소됨" };
+    // 취소 ≠ 실패 — 취소는 회색 테두리, 실패만 빨강 채움
+    const chip = (st) => "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:700; white-space:nowrap; " + ({
+      pending: "background:" + t.chipBg + "; color:" + t.chipText + ";",
+      installing: "background:" + t.primary + "; color:" + t.onPrimary + ";",
+      installed: "background:" + t.success + "; color:" + t.onSuccess + ";",
+      failed: "background:" + t.error + "; color:" + t.onError + ";",
+      cancelled: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + ";",
+    })[st];
+    const mono = "font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;";
+    const busy = sel.status === "installing";
+    const btnBase = "white-space:nowrap; border-radius:4px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:600; background:" + t.paper + ";";
+    const setStatus = (st) => this.setState(p => ({ updConfirm: false, upds: (p.upds || this.UPDS).map(u => u.id === sel.id ? Object.assign({}, u, { status: st }) : u) }));
+    return {
+      updTotal: String(list.length),
+      updGridHead: "display:grid; position:sticky; top:0; z-index:2; " + cols + " gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      updRows: list.map(u => ({
+        robot: u.robot, rel: u.rel, statusLabel: LABEL[u.status], received: u.received,
+        _rowStyle: rowStyle(cols, u.id === sel.id),
+        _relStyle: "font-size:12.5px; color:" + t.text + "; " + mono + " white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+        _statusStyle: chip(u.status),
+        _timeStyle: "text-align:right; font-size:12px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+        _onClick: () => this.setState({ updSel: u.id }),
+      })),
+      updTitle: sel.robot + " · " + sel.rel,
+      updSelStatus: LABEL[sel.status], updSelStatusStyle: chip(sel.status),
+      updCanAct: this.props.role !== "operator",
+      updShowRetry: sel.status === "failed" || busy,
+      updShowCancel: sel.status === "pending" || sel.status === "failed" || busy,
+      updBusy: busy,
+      updBusyTip: busy ? "설치가 진행 중입니다" : "",
+      updRetryStyle: btnBase + "color:" + (busy ? t.textFaint : t.primary) + "; border:1px solid " + (busy ? t.border : t.primary) + "; cursor:" + (busy ? "not-allowed" : "pointer") + ";",
+      updCancelStyle: btnBase + "color:" + (busy ? t.textFaint : t.text) + "; border:1px solid " + t.border + "; cursor:" + (busy ? "not-allowed" : "pointer") + ";",
+      onUpdRetry: () => { if (!busy) setStatus("pending"); },
+      openUpdCancel: () => { if (!busy) this.setState({ updConfirm: true }); },
+      closeUpdCancel: () => this.setState({ updConfirm: false }),
+      stopUpd: (e) => e && e.stopPropagation && e.stopPropagation(),
+      doUpdCancel: () => setStatus("cancelled"),
+      updConfirmOpen: !!s.updConfirm,
+      updAttrs: [
+        { k: "받은 시각", v: sel.received }, { k: "설치 시작", v: sel.started || "—" }, { k: "끝난 시각", v: sel.ended || "—" },
+        { k: "관제 반영", v: sel.fleet },
+      ].map(a => Object.assign(a, { _valStyle: attrVal + " font-variant-numeric:tabular-nums;" })),
+      updFailShow: sel.status === "failed",
+      updFailReason: sel.reason || "",
+      updFailBox: "display:flex; flex-direction:column; gap:6px; padding:16px 20px; border-bottom:1px solid " + t.border + ";",
+      updFailText: "font-size:13px; font-weight:600; color:" + t.errInk + ";",
+      updScrim: "position:absolute; inset:0; z-index:40; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.38);",
+      updDlg: "width:420px; max-width:90%; display:flex; flex-direction:column; border-radius:10px; border:1px solid " + t.border + "; background:" + t.paper + "; box-shadow:0 18px 48px rgba(0,0,0,.3); overflow:hidden;",
+      updDlgHead: "padding:18px 20px; font-size:14.5px; font-weight:600; color:" + t.text + ";",
+      updDlgFoot: "display:flex; justify-content:flex-end; gap:8px; padding:12px 20px; border-top:1px solid " + t.border + "; background:" + t.headBg + ";",
+      updDangerFill: "white-space:nowrap; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; background:" + t.error + "; color:" + t.onError + ";",
+    };
+  }
+
+  icon(name, size) {
+    const s = size || 14;
+    const svg = (children) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }, children);
+    const svgFill = (children) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "currentColor" }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    const rc = (x, y, w, h, rx, k) => React.createElement("rect", { key: k, x: x, y: y, width: w, height: h, rx: rx });
+    if (name === "check-circle") return svg([React.createElement("circle", { key: "c", cx: 12, cy: 12, r: 9 }), p("m8.5 12.2 2.4 2.4 4.6-4.8", "a")]);
+    if (name === "alert-triangle") return svg([p("M12 4.5 21 19.5H3z", "a"), p("M12 10v4", "b"), p("M12 17h.01", "c")]);
+    if (name === "play-circle") return svg([React.createElement("circle", { key: "c", cx: 12, cy: 12, r: 9 }), p("M10.2 8.6 15.5 12l-5.3 3.4z", "a")]);
+    if (name === "stop-circle") return svg([React.createElement("circle", { key: "c", cx: 12, cy: 12, r: 9 }), rc(9, 9, 6, 6, 1, "a")]);
+    if (name === "plug-off") return svg([p("M6.3 6.3 3 3", "z"), p("M9 5V2", "a"), p("M15 5V2", "b"), p("M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6z", "c"), p("M12 17v5", "d")]);
+    // 반복 죽음(CrashLoop) — 두 화살 고리 + 느낌표. 무응답(삼각) · 연결 끊김(플러그)과 실루엣이 갈린다
+    if (name === "sync-problem") return svg([p("M3 12a9 9 0 0 1 15.4-6.4L21 8", "a"), p("M21 3v5h-5", "b"), p("M21 12a9 9 0 0 1-15.4 6.4L3 16", "c"), p("M8 16H3v5", "d"), p("M12 8.5v4", "e"), p("M12 15.5h.01", "f")]);
+    if (name === "help-circle") return svg([React.createElement("circle", { key: "c", cx: 12, cy: 12, r: 9 }), p("M9.6 9.3a2.5 2.5 0 0 1 4.9.8c0 1.7-2.5 2.2-2.5 3.9", "a"), p("M12 17.5h.01", "b")]);
+    if (name === "layers") return svg([p("m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z", "a"), p("m6.08 9.5-3.48 1.59a1 1 0 0 0 0 1.81l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.82L17.92 9.5", "b")]);
+    if (name === "history") return svg([p("M3 3v5h5", "a"), p("M3.05 13A9 9 0 1 0 6 5.3L3 8", "b"), p("M12 7v5l4 2", "c")]);
+    if (name === "tag") return svg([p("M12.6 2.6a2 2 0 0 0-1.4-.6H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.2 8.2a2 2 0 0 0 2.8 0l7.2-7.2a2 2 0 0 0 0-2.8Z", "a"), p("M7 7h.01", "b")]);
+    if (name === "server") return svg([rc(2, 3, 20, 8, 2, "a"), rc(2, 13, 20, 8, 2, "b"), p("M6 7h.01", "c"), p("M6 17h.01", "d")]);
+    if (name === "search") return svg([React.createElement("circle", { key: "c", cx: 11, cy: 11, r: 7 }), p("m20 20-3.5-3.5", "b")]);
+    if (name === "chevron") return svg([p("m6 9 6 6 6-6", "a")]);
+    if (name === "play") return svgFill([p("M8 5v14l11-7Z", "a")]);
+    if (name === "stop") return svgFill([rc(6, 6, 12, 12, 1.5, "a")]);
+    if (name === "download") return svg([p("M12 3v12", "a"), p("m7 10 5 5 5-5", "b"), p("M4 19h16", "c")]);
+    if (name === "update") return svg([p("M21 12a9 9 0 1 1-3-6.7", "a"), p("M21 4v5h-5", "b")]);
+    if (name === "trash") return svg([p("M3 6h18", "a"), p("M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "b"), p("M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "c")]);
+    if (name === "lock") return svg([rc(3, 11, 18, 10, 2, "a"), p("M7 11V7a5 5 0 0 1 10 0v4", "b")]);
+    if (name === "refresh") return svg([p("M3 12a9 9 0 0 1 15.3-6.4L21 8", "a"), p("M21 3v5h-5", "b"), p("M21 12a9 9 0 0 1-15.3 6.4L3 16", "c"), p("M3 21v-5h5", "d")]);
+    if (name === "kill") return svg([p("M12 2v10", "a"), p("M18.4 6.6a9 9 0 1 1-12.8 0", "b")]);
+    if (name === "os-linux") return svgFill([
+      p("M12 2.2c2.1 0 3.4 1.6 3.4 3.9 0 1.4.4 2.2 1.4 3.4 1.3 1.6 2 3.2 2 5 0 3.3-2.9 6.1-6.8 6.1S5.2 17.8 5.2 14.5c0-1.8.7-3.4 2-5 1-1.2 1.4-2 1.4-3.4 0-2.3 1.3-3.9 3.4-3.9Z", "body"),
+      React.createElement("circle", { key: "e1", cx: 10.3, cy: 7.4, r: 1.05, fill: "#fff" }),
+      React.createElement("circle", { key: "e2", cx: 13.7, cy: 7.4, r: 1.05, fill: "#fff" }),
+      p("M12 8.6c.9 0 1.7.5 1.7 1.1s-.8 1.1-1.7 1.1-1.7-.5-1.7-1.1.8-1.1 1.7-1.1Z", "beak"),
+    ]);
+    if (name === "os-windows") return svgFill([
+      p("M3 5.6 10.6 4.5v7.1H3Z", "a"), p("M11.8 4.3 21 3v8.6h-9.2Z", "b"),
+      p("M3 12.8h7.6v7.1L3 18.8Z", "c"), p("M11.8 12.8H21V21l-9.2-1.3Z", "d"),
+    ]);
+    if (name === "os-macos") return svgFill([
+      p("M12 7.1c1.6-1.5 4.1-1.4 5.5.3 1.5 1.8 1.3 5.2-.6 7.9-1 1.5-2.3 2.7-3.4 2.7-.6 0-1-.2-1.5-.4-.5.2-.9.4-1.5.4-1.1 0-2.4-1.2-3.4-2.7-1.9-2.7-2.1-6.1-.6-7.9 1.4-1.7 3.9-1.8 5.5-.3Z", "body"),
+      p("M12.4 5.9c-.2-1.4.7-2.7 2-3.1.3 1.4-.6 2.8-2 3.1Z", "leaf"),
+    ]);
+    return svg([]);
+  }
+
+  // 상태 아이콘 — 색이 아니라 도형이 뜻을 가른다(툴팁이 낱말을 든다)
+  statusGlyph(kind) {
+    if (kind === "running") return "play-circle";
+    if (kind === "stopped") return "stop-circle";
+    if (kind === "no_response") return "alert-triangle";
+    if (kind === "disconnected") return "plug-off";
+    if (kind === "crash_loop") return "sync-problem";
+    return "help-circle";
+  }
+
+  statusColor(kind, t) {
+    if (kind === "running") return t.success;
+    if (kind === "stopped") return t.textMute;
+    if (kind === "no_response") return "#D32F2F";
+    if (kind === "disconnected") return "#F57C00";
+    if (kind === "crash_loop") return "#D32F2F";
+    return t.textFaint;
+  }
+
+  statusChip(kind, t) {
+    const base = "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:11.5px; font-weight:600; white-space:nowrap;";
+    if (kind === "running") return base + " background:" + t.success + "; color:" + t.onSuccess + ";";
+    if (kind === "no_response") return base + " background:" + t.warn + "; color:" + t.onWarning + ";";
+    if (kind === "disconnected" || kind === "crash_loop") return base + " background:" + t.error + "; color:" + t.onError + ";";
+    if (kind === "unknown") return base + " background:transparent; color:" + t.textMute + "; border:1px dashed " + t.textFaint + ";";
+    return base + " background:" + t.chipBg + "; color:" + t.chipText + ";";
+  }
+
+  // 상태 5종 × 조작 — design-context §기동·정지 의 최종표。
+  // 닫는 것은 감추지 않고 흔리게 둔다 — 버튼 자리가 흔들리면 「정지」를 손이 기억하지 못한다.
+  opsMatrix(st) {
+    const M = {
+      unknown:      { check: 2, start: 1, stop: 1, kill: 0, update: 1, install: 1, remove: 1 },
+      running:      { check: 1, start: 0, stop: 1, kill: 0, update: 1, install: 1, remove: 1 },
+      stopped:      { check: 1, start: 1, stop: 0, kill: 0, update: 1, install: 1, remove: 1 },
+      no_response:  { check: 1, start: 0, stop: 0, kill: 1, update: 0, install: 0, remove: 0 },
+      disconnected: { check: 1, start: 0, stop: 0, kill: 0, update: 0, install: 0, remove: 0 },
+      // 반복 죽음 = 다시 띄우기를 멈춘 상태 · 「기동」이 푼다 → 채움
+      crash_loop:   { check: 1, start: 2, stop: 0, kill: 0, update: 1, install: 1, remove: 1 },
+    };
+    return M[st] || M.unknown;
+  }
+
+  opReason(st, op) {
+    if (st === "disconnected") return "연결이 끊겨 원격 조작을 할 수 없습니다 — 먼저 연결을 고치세요";
+    if (st === "running" && op === "start") return "이미 실행 중입니다";
+    if (st === "stopped" && op === "stop") return "이미 정지 상태입니다";
+    if (st === "crash_loop" && op === "stop") return "다시 띄우기를 멈춰 돌고 있지 않습니다";
+    if (st === "no_response") {
+      if (op === "start") return "프로세스가 남아 있어 두 번 뜨게 됩니다 — 강제 종료 후 다시 시도";
+      if (op === "stop" || op === "update") return "응답이 없어 안전을 물을 수 없습니다 — 강제 종료 후 다시 시도";
+      return "응답이 없는 호스트에는 설치·제거를 하지 않습니다";
+    }
+    if (op === "kill") return "무응답일 때만 쓸 수 있습니다 — 정상 정지를 먼저 쓰세요";
+    return "";
+  }
+
+  pkgOf(id) { return this.PACKAGES.find(p => p.id === id) || null; }
+
+  // 패키지 분류 = 이 소프트웨어가 어느 종류 호스트에 깔리는가. 설치 관문이 아니라 라벨이다.
+  // 호스트 분류(서버/로봇/설비)는 다른 것 — 그것은 승인이 정한다.
+  targetLabel(p) {
+    const T = this.TARGETS();
+    return (p && p.targets ? p.targets : []).map(x => T[x]).join(" · ");
+  }
+
+  // 조직 = 소유자. 붙는 자리는 호스트 하나 = 그 호스트의 probe-agent 행이고, 같은 호스트의
+  // 다른 설치본은 거기서 상속받아 읽기만 한다(ADR-030 Amendment 1). 만든 회사는 제조사 축이
+  // 따로 든다 — 소유와 제조를 겹쳐 두었던 것이 「조직이 섞인다」를 만들었다.
+  // 예외 하나 — 가리킬 agent 가 없는 수동 등록 설치본은 조직을 직접 든다.
+  agentOf(inst) {
+    return this.INSTANCES.find(x => x.host === inst.host && x.pkgId === "p0") || null;
+  }
+  orgSelfHeld(inst) {
+    return !!inst && (inst.pkgId === "p0" || !this.agentOf(inst));
+  }
+  orgOwnerOf(inst) {
+    return this.orgSelfHeld(inst) ? inst : this.agentOf(inst);
+  }
+  instOrg(inst) {
+    inst = this.orgOwnerOf(inst) || inst;
+    const o = this.state.instOrgOverride[inst.id];
+    return o !== undefined ? o : inst.org;
+  }
+  selectInst(id) {
+    this.setState({ selInst: id, notice: "", installOpen: false, installPkg: "", installVer: "", editOpen: false });
+  }
+
+  renderVals() {
+    // 페이지 안내 = 우측 드로어(A 정합 · 판단 C) · 꼭 봐야 하는 안내가 있는 페이지는 「?」에 점이 붙는다
+
+    const t = this.palette();
+    const s = this.state;
+    const dark = !!this.props.dark;
+    const TARGETS = this.TARGETS();
+    const STATUS = { running: "실행 중", stopped: "정지", no_response: "무응답", disconnected: "연결 끊김", crash_loop: "반복 죽음", unknown: "알 수 없음" };
+    const MACHINE = { server: "서버", robot: "로봇", equipment: "설비" };
+    const machineChip = s.fMachine !== undefined ? s.fMachine : (this.props.machineFilter || "");
+    const q = (s.hostQuery || "").trim().toLowerCase();
+
+    const OSL = this.OSLABEL();
+    const osTextOf = (r) => r.builds.map(b => OSL[b.os]).join(" · ");
+    const allReleases = [];
+    this.PACKAGES.forEach(p => p.releases.forEach(r => allReleases.push({ ...r, pkgId: p.id, pkgName: p.name, targetLabel: this.targetLabel(p), id: p.id + "-" + r.ver })));
+
+    const relFiltered = allReleases.filter(r => !s.fPkg || r.pkgId === s.fPkg);
+    const instFiltered = this.INSTANCES
+      .filter(i => (!s.fPkg || i.pkgId === s.fPkg) && (!s.fVer || i.ver === s.fVer))
+      .filter(i => s.fOrg === "all" || this.instOrg(i) === s.fOrg)
+      .filter(i => s.fStatus === "all" || i.status === s.fStatus)
+      .filter(i => !machineChip || i.entity === machineChip)
+      .filter(i => {
+        if (!q) return true;
+        const p = this.pkgOf(i.pkgId);
+        return [i.host, i.addr, this.instOrg(i), i.entity, MACHINE[i.hostKind], p ? p.name : "", i.ver]
+          .join(" ").toLowerCase().includes(q);
+      })
+      .sort((a, b) => {
+        const av = s.instSortKey === "org" ? this.instOrg(a) + a.host : a.installed;
+        const bv = s.instSortKey === "org" ? this.instOrg(b) + b.host : b.installed;
+        const cmp = av < bv ? -1 : av > bv ? 1 : 0;
+        return s.instSortDir === "asc" ? cmp : -cmp;
+      });
+
+    const PAGE = 6;
+    const clampPage = (page, len) => Math.min(page, Math.max(0, Math.ceil(len / PAGE) - 1));
+    const pageOf = (arr, page) => arr.slice(page * PAGE, page * PAGE + PAGE);
+    const rangeOf = (len, page) => (len === 0 ? 0 : page * PAGE + 1) + "–" + Math.min(page * PAGE + PAGE, len) + " / " + len;
+    const pkgPage = clampPage(s.pkgPage, this.PACKAGES.length);
+    const relPage = clampPage(s.relPage, relFiltered.length);
+    const instPage = clampPage(s.instPage, instFiltered.length);
+
+    // ---------- tabs ----------
+    const tabBase = "display:inline-flex; align-items:center; gap:7px; padding:8px 14px; border:none; background:transparent; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer; border-bottom:2px solid transparent; color:" + t.textMute + ";";
+    const tabOn = "display:inline-flex; align-items:center; gap:7px; padding:8px 14px; border:none; background:transparent; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer; border-bottom:2px solid " + t.primary + "; color:" + t.primary + ";";
+    const badge = (on) => "display:inline-flex; align-items:center; height:18px; padding:0 6px; border-radius:9px; font-size:11px; font-weight:700; background:" + (on ? (dark ? "rgba(66,165,245,.18)" : "rgba(21,101,192,.10)") : t.chipBg) + "; color:" + (on ? t.primary : t.chipText) + ";";
+    const tabs = [
+      { key: "pkg", label: "패키지", icon: this.icon("layers", 15), count: this.PACKAGES.length },
+      { key: "rel", label: "릴리즈", icon: this.icon("tag", 15), count: relFiltered.length },
+      { key: "inst", label: "설치본", icon: this.icon("server", 15), count: instFiltered.length },
+      { key: "upd", label: "업데이트 기록", icon: this.icon("history", 15), count: (s.upds || this.UPDS).length },
+    ].map(tb => ({
+      ...tb,
+      _style: s.tab === tb.key ? tabOn : tabBase,
+      _iconStyle: "display:flex;",
+      _badgeStyle: badge(s.tab === tb.key),
+      _onClick: () => this.setState({ tab: tb.key }),
+    }));
+
+    // ---------- filter chips ----------
+    const chips = [];
+    if (s.fPkg) chips.push({ key: "패키지", value: (this.pkgOf(s.fPkg) || {}).name, _onClear: () => this.setState({ fPkg: null, fVer: null, relPage: 0, instPage: 0 }) });
+    if (s.fVer) chips.push({ key: "버전", value: s.fVer, _onClear: () => this.setState({ fVer: null, instPage: 0 }) });
+    if (machineChip) chips.push({
+      key: this.INSTANCES.some(i => i.entity === machineChip && i.hostKind === "equipment") ? "설비" : "로봇",
+      value: machineChip,
+      _onClear: () => this.setState({ fMachine: "", instPage: 0 }),
+    });
+
+    // ---------- shared styles ----------
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
+    // 행 액션 휴지통 공통 기하 28×28(다른 원장과 같은 벌 · 2026-09-16 마스터)
+    const rowTrash = (off) => "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (off ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (off ? t.textFaint : "#D32F2F") + "; cursor:" + (off ? "default" : "pointer") + ";";
+    const gridCols = {
+      pkg: "grid-template-columns:minmax(0,1.7fr) 52px minmax(88px,0.9fr) minmax(0,0.6fr) 56px;",
+      rel: "grid-template-columns:minmax(0,1fr) 44px 108px 56px;",
+      inst: "grid-template-columns:minmax(0,1.35fr) minmax(0,0.95fr) minmax(0,1fr) 44px 64px 96px;",
+    };
+    const foundCols = "grid-template-columns:minmax(0,1.7fr) minmax(0,0.7fr) minmax(0,0.7fr);";
+    const rowStyle = (cols, sel) => "display:grid; " + cols + " align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + (sel ? t.rowSelBar : "transparent") + ";" + (sel ? " background:" + t.rowSel + ";" : "");
+    const chipCap = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + "; white-space:nowrap;";
+    const chipMuted = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;";
+    const sigMark = (ok) => "display:inline-flex; align-items:center; justify-content:center; color:" + (ok ? t.success : t.warnInk) + ";";
+    const sigChip = (ok) => "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:600; background:" + (ok ? (dark ? "rgba(102,187,106,.18)" : "rgba(46,125,50,.10)") : (dark ? "rgba(255,183,77,.18)" : "rgba(239,108,0,.10)")) + "; color:" + (ok ? t.success : t.warnInk) + ";";
+    const attrKey = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; margin-bottom:4px;";
+    const attrVal = "font-size:13.5px; font-weight:500; color:" + t.text + "; overflow-wrap:break-word;";
+    const attrValMono = "font-size:12.5px; font-weight:500; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace; overflow-wrap:break-word;";
+    const attrValPending = "font-size:13px; font-weight:500; color:" + t.textFaint + "; font-style:italic;";
+    const pagerBtn = (enabled) => "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (enabled ? t.text : t.textFaint) + "; font-size:16px; line-height:1; cursor:" + (enabled ? "pointer" : "default") + "; display:flex; align-items:center; justify-content:center;";
+    const opBtn = (tone) => {
+      const c = tone === "primary" ? t.primary : tone === "danger" ? t.error : t.textMute;
+      const bc = tone === "primary" ? (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") : tone === "danger" ? c : t.border;
+      return "display:inline-flex; align-items:center; gap:6px; background:" + t.paper + "; color:" + c + "; border:1px solid " + bc + "; border-radius:4px; padding:8px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;";
+    };
+
+    // ---------- ① packages ----------
+    const selPkgObj = this.pkgOf(s.selPkg);
+    const instCountOf = (pid) => this.INSTANCES.filter(i => i.pkgId === pid).length;
+    const pkgRows = pageOf(this.PACKAGES, pkgPage).map(p => ({
+      name: p.name, targetLabel: this.targetLabel(p), relCount: p.releases.length,
+      latest: p.releases[0].ver, instCount: instCountOf(p.id),
+      _rowStyle: rowStyle(gridCols.pkg, p.id === s.selPkg),
+      _onClick: () => this.setState({ selPkg: p.id, pkgEditOpen: false }),
+      // 삭제 = 행 끝 휴지통 하나(2026-09-16 마스터) · 설치본이 있으면 색을 걷고 사유는 툴팁(409)
+      delTip: instCountOf(p.id) ? ("설치본 " + instCountOf(p.id) + "건이 남아 지울 수 없습니다") : "이 패키지를 지웁니다",
+      _delStyle: rowTrash(!!instCountOf(p.id)),
+      _onDel: (e) => { if (e) e.stopPropagation(); },
+    }));
+    // 「한글 이름」은 걷었다 (S-4, Master #146) — 계약에 없고 생기지도 않는다.
+    // 언어 축(ko·en·zh)이라 칸 하나로는 답이 안 서고, 별칭이 필요해지면 그때 alias 로 선다.
+    const pkgMaker = selPkgObj
+      ? (s.pkgMakerOverride[selPkgObj.id] !== undefined ? s.pkgMakerOverride[selPkgObj.id] : (this.MAKERS()[selPkgObj.id] || ""))
+      : "";
+    const pkgDesc = selPkgObj
+      ? (s.pkgDescOverride[selPkgObj.id] !== undefined ? s.pkgDescOverride[selPkgObj.id] : selPkgObj.desc)
+      : "";
+    // 배너 앞 세 칸 = 제조사 · 분류 · 지원 OS(2026-09-16 마스터) — 편집이 여는 것도 이 셋이다.
+    // 분류 · 지원 OS 는 값이 여럿이라 칩 켜고 끄기로 고친다(패키지가 선언하는 값이고 릴리즈가 상속한다).
+    const pkgTargets = selPkgObj
+      ? ((s.pkgTargetsOverride || {})[selPkgObj.id] || selPkgObj.targets || [])
+      : [];
+    const pkgOsDefault = selPkgObj
+      ? Array.from(new Set(selPkgObj.releases.reduce((acc, r) => acc.concat(r.builds.map(b => b.os)), [])))
+      : [];
+    const toggleIn = (name, key, list, v) => this.setState(p => {
+      const cur = (p[name] || {})[key] || list;
+      const nx = cur.indexOf(v) >= 0 ? cur.filter(x => x !== v) : cur.concat([v]);
+      return { [name]: Object.assign({}, p[name], { [key]: nx }) };
+    });
+    const attrChip = (on) => "display:inline-flex; align-items:center; height:26px; padding:0 10px; border-radius:13px; font-size:12px; font-weight:700; cursor:pointer; box-sizing:border-box; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : "transparent") + "; color:" + (on ? t.primary : t.textMute) + ";";
+    const pkgAttrs = selPkgObj ? [
+      { k: "릴리즈 수", v: selPkgObj.releases.length + "건", star: "", _starStyle: "", _valStyle: attrVal },
+      { k: "최신 버전", v: selPkgObj.releases[0].ver, star: "", _starStyle: "", _valStyle: attrVal },
+      { k: "최초 등록", v: selPkgObj.first, star: "", _starStyle: "", _valStyle: attrVal },
+      { k: "설치본 수", v: instCountOf(selPkgObj.id) + "건", star: "", _starStyle: "", _valStyle: attrVal },
+    ] : [];
+
+    // ---------- ② releases ----------
+    const osBadge = "display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:5px; background:" + t.chipBg + "; color:" + t.chipText + ";";
+    const OSGLYPH = { linux: this.icon("os-linux", 14), windows: this.icon("os-windows", 13), macos: this.icon("os-macos", 14) };
+    const relRows = pageOf(relFiltered, relPage).map(r => {
+      const allOk = r.builds.every(b => b.sig === "verified");
+      return {
+        pkgName: r.pkgName, ver: r.ver, date: r.date,
+        osList: r.builds.map(b => ({ label: OSL[b.os], glyph: OSGLYPH[b.os], _style: osBadge })),
+        // 서명 = 초록 체크 동그라미 / 주의 삼각(2026-09-16 마스터 22) — 도형이 갈리고 뜻은 툴팁이 든다
+        sigTip: allOk ? "서명 모두 검증됨" : "서명 일부 미검증",
+        _sigStyle: sigMark(allOk),
+        _sigIcon: allOk ? this.icon("check-circle", 17) : this.icon("alert-triangle", 17),
+        _rowStyle: rowStyle(gridCols.rel, r.id === s.selRel),
+        _onClick: () => this.setState({ selRel: r.id }),
+        // 발행 후 불변이라 고치는 일은 없고, 지우는 것만 있다 — 깔린 설치본이 있으면 막는다
+        delTip: this.INSTANCES.filter(i => i.pkgId === r.pkgId && i.ver === r.ver).length
+          ? ("이 버전을 쓰는 설치본 " + this.INSTANCES.filter(i => i.pkgId === r.pkgId && i.ver === r.ver).length + "건이 있어 지울 수 없습니다")
+          : "이 릴리즈를 지웁니다",
+        _delStyle: rowTrash(this.INSTANCES.filter(i => i.pkgId === r.pkgId && i.ver === r.ver).length > 0),
+        _onDel: (e) => { if (e) e.stopPropagation(); },
+      };
+    });
+    const selRelObj = allReleases.find(r => r.id === s.selRel) || null;
+    const relAttrs = selRelObj ? [
+      { k: "패키지", v: selRelObj.pkgName, _valStyle: attrVal },
+      { k: "분류 (패키지에서 상속)", v: selRelObj.targetLabel, _valStyle: attrVal },
+      { k: "지원 OS", v: osTextOf(selRelObj), _valStyle: attrVal },
+      { k: "아티팩트", v: selRelObj.builds.length + "건", _valStyle: attrVal },
+      { k: "등록 시각", v: selRelObj.date, _valStyle: attrVal },
+      { k: "등록자", v: selRelObj.by, _valStyle: attrVal },
+    ] : [];
+    const artifacts = selRelObj ? selRelObj.builds.map(b => ({
+      os: OSL[b.os], size: b.size, hash: b.hash,
+      sigLabel: b.sig === "verified" ? "검증됨" : "미검증",
+      _sigStyle: sigChip(b.sig === "verified"),
+    })) : [];
+    const relInstCount = selRelObj ? this.INSTANCES.filter(i => i.pkgId === selRelObj.pkgId && i.ver === selRelObj.ver).length : 0;
+
+    // ---------- ③ instances ----------
+    const instRows = pageOf(instFiltered, instPage).map(i => {
+      const p = this.pkgOf(i.pkgId);
+      return {
+        org: this.instOrg(i), host: i.host, addr: i.addr, pkgName: p ? p.name : "", ver: i.ver,
+        installed: i.installed, statusLabel: STATUS[i.status], verLine: i.ver + " · " + OSL[i.os],
+        kindLabel: MACHINE[i.hostKind] || "—", entityName: i.entity || "—",
+        _kindStyle: "min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:600; color:" + t.text + ";",
+        _entityStyle: "min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; margin-top:2px; color:" + (i.entity ? t.textMute : t.textFaint) + ";",
+        // 상태 = 아이콘(2026-09-16 마스터 23) — 실행 · 정지 · 무응답 · 연결 끊김 · 알 수 없음이 서로 다른 도형이고 낱말은 툴팁이 든다
+        _statusStyle: "display:inline-flex; align-items:center; justify-content:center; color:" + this.statusColor(i.status, t) + ";",
+        _statusIcon: this.icon(this.statusGlyph(i.status), 17),
+        ...this.asListCell(i, t),
+        _rowStyle: rowStyle(gridCols.inst, i.id === s.selInst),
+        _onClick: () => this.selectInst(i.id),
+      };
+    });
+    const selInstObj = this.INSTANCES.find(i => i.id === s.selInst) || null;
+    const selInstPkg = selInstObj ? this.pkgOf(selInstObj.pkgId) : null;
+    const isAgentInst = !!selInstObj && selInstObj.pkgId === "p0";
+    const hostInsts = selInstObj ? this.INSTANCES.filter(i => i.host === selInstObj.host) : [];
+    const installedVerOf = {};
+    hostInsts.forEach(i => { installedVerOf[i.pkgId] = i.ver; });
+    const hostAgent = selInstObj ? this.agentOf(selInstObj) : null;
+    const installPkgList = this.PACKAGES.filter(p => p.id !== "p0");
+    const installPkgId = s.installPkg || installPkgList[0].id;
+    const installPkgObj = this.pkgOf(installPkgId);
+    const hostOs = selInstObj ? selInstObj.os : "linux";
+    const installVerList = installPkgObj ? installPkgObj.releases.filter(r => r.builds.some(b => b.os === hostOs)).map(r => r.ver) : [];
+    const installVer = s.installVer || installVerList[0] || "";
+    const relNotes = selRelObj && selRelObj.notes ? selRelObj.notes : [];
+    const starStyle = "color:" + t.warnInk + "; margin-left:2px;";
+    const instAttrs = selInstObj ? [
+      { k: "패키지", v: selInstPkg.name, star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal },
+      { k: "버전", v: selInstObj.ver, star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal },
+      { k: "분류", v: MACHINE[selInstObj.hostKind] + (selInstObj.entity ? " · " + selInstObj.entity : ""), star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal },
+      { k: "호스트 OS", v: OSL[selInstObj.os], star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal },
+      { k: "설치 시각", v: selInstObj.installed, star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal },
+      // 조직을 상속받는 설치본은 고치는 자리가 그 호스트의 agent 다 — 가는 길을 에이전트 칸 아래에 둔다(마스터)
+      {
+        k: "에이전트", v: "probe-agent", star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal,
+        hasLink: !!selInstObj && !this.orgSelfHeld(selInstObj),
+        linkLabel: "에이전트 설치본으로 이동",
+        _onLink: () => { const a = selInstObj && this.agentOf(selInstObj); if (a) this.selectInst(a.id); },
+      },
+    ] : [];
+
+    // 자동 재기동(TASK-193 R12) — 에이전트가 띄우는 설치본만(에이전트 행 · 에이전트 없는 행은 칸 없음)
+    const AUTO_RESTART = [
+      { value: "off", label: "끔" },
+      { value: "restart", label: "재기동" },
+      { value: "restart_rollback", label: "재기동 + 자동 롤백" },
+    ];
+    const showAutoRestart = !!selInstObj && !isAgentInst && !!this.agentOf(selInstObj);
+    const autoRestartVal = selInstObj ? ((s.autoRestart || {})[selInstObj.id] || "restart") : "restart";
+
+    const orgList = this.ORGS();
+
+    const hostSwCols = "grid-template-columns:minmax(0,1.3fr) minmax(0,0.7fr) minmax(0,0.7fr) minmax(0,0.8fr);";
+    const hostSwRowStyle = (sel) => "display:grid; " + hostSwCols + " gap:8px; align-items:center; padding:9px 12px; border:1px solid " + t.border + "; border-top:none; cursor:pointer; background:" + (sel ? t.rowSel : t.paper) + ";";
+    const hostSwRows = hostInsts.map(i => {
+      const p = this.pkgOf(i.pkgId);
+      const self = !!selInstObj && i.id === selInstObj.id;
+      return {
+        pkgName: p ? p.name : "", ver: i.ver, os: OSL[i.os], statusLabel: STATUS[i.status],
+        selfTag: self ? "자기 자신" : "",
+        _selfStyle: self ? chipMuted : "display:none;",
+        _statusStyle: this.statusChip(i.status, t),
+        _rowStyle: hostSwRowStyle(self),
+        _onClick: () => this.selectInst(i.id),
+      };
+    });
+    // 브로드캐스트가 안 닿는 현장(서브넷·방화벽·L2 경계)과 한 번에 100대가 응답하는 현장을
+    // 둘 다 검수에서 볼 수 있어야 하므로 상태를 prop 으로 뺐다(found / empty / many).
+    const discoveryMode = this.props.discovery ?? "found";
+    const found = discoveryMode === "empty" ? [] : (discoveryMode === "many" ? this.FOUND_MANY() : this.FOUND);
+    // 목록이 길어지면 고르는 일이 검색이 된다 — 이름·주소로 좁히고, 목록 자체는 높이를 고정한다.
+    const fq = (s.foundQuery || "").trim().toLowerCase();
+    const foundShown = fq
+      ? found.map((f, i) => ({ f: f, i: i })).filter(x => (x.f.host + " " + x.f.addr).toLowerCase().indexOf(fq) >= 0)
+      : found.map((f, i) => ({ f: f, i: i }));
+    const foundPage = clampPage(s.foundPage || 0, foundShown.length);
+    const foundHosts = pageOf(foundShown, foundPage).map(({ f, i }) => ({
+      host: f.host, addr: f.addr, agent: f.agent,
+      owned: !!f.ownedElsewhere, ownChipText: "다른 서버 소속 · " + (f.ownerName || ""),
+      _rowStyle: rowStyle(foundCols, s.foundSel === i && !s.manualOpen),
+      _onClick: () => this.setState({ foundSel: i, manualOpen: false, regName: null, regKind: null, regEntity: "", takeOver: false }),
+    }));
+
+    const inputBase = "width:100%; box-sizing:border-box; height:34px; padding:0 12px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;";
+    const selectBase = inputBase + " padding-right:30px; appearance:none; -webkit-appearance:none; cursor:pointer;";
+
+    // ---------- 상태별 조작 허용 ----------
+    const st = selInstObj ? selInstObj.status : "unknown";
+    const gate = this.opsMatrix(st);
+    const btnStyle = (tone, level, filled) => {
+      const c = tone === "primary" ? t.primary : tone === "danger" ? t.error : t.textMute;
+      const bc = tone === "primary" ? (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") : tone === "danger" ? c : t.border;
+      const base = "display:inline-flex; align-items:center; gap:6px; border-radius:4px; padding:8px 14px; font:inherit; font-size:13px; font-weight:600; white-space:nowrap; ";
+      if (!level) return base + "background:" + t.paper + "; color:" + t.textFaint + "; border:1px solid " + t.border + "; opacity:.5; cursor:not-allowed;";
+      if (filled || level === 2) return base + "background:" + c + "; color:" + (c === t.primary ? t.onPrimary : c === t.error ? t.onError : (dark ? "#121212" : "#ffffff")) + "; border:1px solid " + c + "; cursor:pointer;";
+      return base + "background:" + t.paper + "; color:" + c + "; border:1px solid " + bc + "; cursor:pointer;";
+    };
+    const mkBtn = (op, label, icon, tone, level, filled, onClick) => ({
+      label: label, icon: icon, disabled: !level,
+      title: level ? "" : this.opReason(st, op),
+      _style: btnStyle(tone, level, filled),
+      _onClick: level ? onClick : () => {},
+    });
+    const machineOfHost = hostInsts.find(i => i.entity) || null;
+    const machineLine = machineOfHost ? machineOfHost.entity + " (" + MACHINE[machineOfHost.hostKind] + ")" : "";
+    const opButtons = [
+      mkBtn("check", "상태 확인 *", this.icon("refresh", 15), "primary", gate.check, gate.check === 2,
+        () => this.setState({ notice: "agent 에 상태를 물었습니다 — 응답이 오면 칩이 바뀝니다." })),
+    ];
+    if (isAgentInst) opButtons.push(mkBtn("install", "패키지 설치", this.icon("download", 15), "primary", gate.install, true,
+      () => this.setState(p => ({ installOpen: !p.installOpen }))));
+    opButtons.push(mkBtn("start", "기동", this.icon("play", 15), "primary", gate.start, gate.start === 2,
+      () => this.setState({ notice: "기동 요청을 보냈습니다." })));
+    opButtons.push(mkBtn("stop", "정지", this.icon("stop", 13), "danger", gate.stop, false,
+      () => this.setState({ notice: "정지 요청을 보냈습니다 — 아래 축이 안전을 먼저 묻고 거부할 수 있습니다." })));
+    opButtons.push(mkBtn("kill", "강제 종료 *", this.icon("kill", 15), "danger", gate.kill, true,
+      () => this.setState({ killOpen: true })));
+    opButtons.push(mkBtn("update", "업데이트", this.icon("update", 15), "mute", gate.update, false,
+      () => this.setState({ notice: "최신 릴리즈로 업데이트를 요청했습니다." })));
+    if (selInstObj && !isAgentInst) opButtons.push(mkBtn("remove", "제거 *", this.icon("trash", 15), "danger", gate.remove, false,
+      () => this.setState({ notice: "이 설치본의 제거를 에이전트에 요청했습니다." })));
+
+    // ---------- 설치 목록은 호스트 분류가 유도한다 — 막는 것이 아니라 순서만 바꿈 ----------
+    const segStyle = (on) => "display:inline-flex; align-items:center; height:34px; box-sizing:border-box; padding:0 15px; border-radius:4px; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : t.paper) + "; color:" + (on ? t.primary : t.textMute) + "; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; white-space:nowrap;";
+    const hostKind = selInstObj ? selInstObj.hostKind : "server";
+    const kindFit = { server: "server", robot: "robot_controller", equipment: "charger_fw" }[hostKind];
+    const fitsHost = (p) => (p.targets || []).indexOf(kindFit) >= 0;
+
+    // ---------- 승인(등록) 폼 — 분류·개체는 호스트당 한 번, 여기서 정한다 ----------
+    const selFound = (s.foundSel !== null && found[s.foundSel]) ? found[s.foundSel] : null;
+    // F-1R — 이름은 프리필이고 사람이 고칠 수 있다. 복제된 이미지로 만든 기계들은 OS 이름이
+    // 같을 수 있어 갈라 줄 자리가 필요하고, 승인이 그 유일한 자리다.
+    const regName = s.regName !== null ? s.regName : (selFound ? selFound.host : "");
+    const regKind = s.regKind !== null ? s.regKind : (/^r-?\d/i.test(regName) ? "robot" : "server");
+    const entityList = regKind === "equipment" ? this.EQUIPMENT() : this.ROBOTS();
+    const regEntity = s.regEntity || (entityList.indexOf(regName.toUpperCase()) >= 0 ? regName.toUpperCase() : "");
+    const regKinds = [
+      { key: "server", label: "서버" },
+      { key: "robot", label: "로봇" },
+      { key: "equipment", label: "설비" },
+    ].map(k => ({
+      label: k.label,
+      _style: segStyle(regKind === k.key),
+      _onClick: () => this.setState({ regKind: k.key, regEntity: "" }),
+    }));
+    const regNeedsEntity = regKind !== "server";
+    // ADR-047 Am.2 — 다른 서버에 등록된 호스트는 「가져온다」 확인 전까지 승인이 꺼진다(take_over)
+    const selOwned = !s.manualOpen && !!(selFound && selFound.ownedElsewhere);
+    const canRegister = (s.foundSel !== null || s.manualOpen) && !!s.assignOrg && !!regName && (!regNeedsEntity || !!regEntity) && (!selOwned || !!s.takeOver);
+
+    return {
+      cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:640px; background:" + t.paper + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; border:1px solid " + t.border + ";",
+      pageHdr: "display:flex; align-items:center; gap:20px; padding:14px 20px 0; border-bottom:1px solid " + t.border + "; flex:none; flex-wrap:wrap;",
+      hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0; padding-bottom:10px;",
+      // 제목은 hdrLeft 의 아래 여백만 쓴다 — 제 padding 을 겹쳐 두어 탭보다 위로 떠 있었다(마스터)
+      pageTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
+      tabsRow: "display:flex; align-items:center; gap:4px; margin-bottom:-1px;",
+      tabs: tabs,
+      layerHintStyle: "margin-left:auto; padding-bottom:12px; font-size:11.5px; color:" + t.textFaint + "; letter-spacing:.01em;",
+
+      hasChips: chips.length > 0, chips: chips,
+      chipRow: "display:flex; align-items:center; gap:8px; padding:10px 20px; border-bottom:1px solid " + t.borderSoft + "; background:" + t.cardBg + "; flex:none; flex-wrap:wrap;",
+      chipRowLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;",
+      filterChip: "display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 6px 0 10px; border-radius:13px; font-size:12px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
+      filterChipKey: "font-size:10.5px; font-weight:700; opacity:.7;",
+      filterChipX: "width:16px; height:16px; display:flex; align-items:center; justify-content:center; border:none; border-radius:50%; background:transparent; color:inherit; font-size:10px; cursor:pointer; padding:0;",
+      chipClearAll: "background:transparent; border:none; color:" + t.textMute + "; font:inherit; font-size:12px; font-weight:600; cursor:pointer; padding:0 4px;",
+      clearAllFilters: () => this.setState({ fPkg: null, fVer: null, relPage: 0, instPage: 0 }),
+
+      bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:20px; overflow-x:auto;",
+      cLeft: "width:452px; flex:none; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      cRight: "flex:1; min-width:400px; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+
+      hdr: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:14px 16px; border-bottom:1px solid " + t.border + "; flex:none;",
+      hdrTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
+      addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      addBtnOutline: "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+
+      headCell: headCell,
+      headCellRight: headCell + " text-align:right;",
+      headCellCenter2: headCell + " text-align:center;",
+      headCellVer: headCell + " padding-left:20px;",
+      verCell: "padding-left:20px;",
+      sigCell: "display:flex; align-items:center; justify-content:center;",
+      rowsBox: "flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; scrollbar-gutter:stable;",
+      monoNameStyle: "font-size:13px; font-weight:600; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      monoSmallStyle: "font-size:12.5px; font-weight:600; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      subLabelStyle: "font-size:11.5px; color:" + t.textFaint + "; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      verLineStyle: "font-size:11.5px; color:" + t.textMute + "; margin-top:2px; font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      orgNameStyle: "font-size:13px; font-weight:600; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      cellMuteStyle: "font-size:12.5px; color:" + t.textMute + "; font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      cellNumStyle: "font-size:13px; font-weight:600; color:" + t.textMute + "; text-align:right; font-variant-numeric:tabular-nums;",
+      cellNumCenter: "font-size:13px; font-weight:700; color:" + t.text + "; text-align:center; font-variant-numeric:tabular-nums;",
+      chipCap: chipCap, chipMuted: chipMuted,
+      ownChip: "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; background:" + (dark ? "rgba(255,183,77,.14)" : "#FFF3E0") + "; color:" + t.warnInk + ";",
+      selOwned: selOwned, takeOver: !!s.takeOver,
+      onTakeOver: (e) => this.setState({ takeOver: e.target.checked }),
+      alertIconEl: this.icon("alert-triangle", 16),
+      ownWarn: "display:flex; flex-direction:column; gap:10px; padding:12px 14px; border-radius:6px; border:1px solid " + (dark ? "rgba(255,183,77,.4)" : "#FFCC80") + "; background:" + (dark ? "rgba(255,183,77,.08)" : "#FFF8EE") + ";",
+      ownWarnIcon: "display:flex; flex:none; margin-top:1px; color:" + t.warnInk + ";",
+      ownWarnTitle: "font-size:13px; font-weight:700; color:" + t.warnInk + "; line-height:1.5;",
+      ownWarnTitleText: selOwned ? "이 호스트는 다른 서버 「" + selFound.ownerName + "」에 등록돼 있습니다" : "",
+      ownWarnBody: "font-size:12.5px; color:" + t.text + "; line-height:1.6;",
+      ownCheckRow: "display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:700; color:" + t.text + "; cursor:pointer;",
+
+      isPkgTab: s.tab === "pkg", isRelTab: s.tab === "rel", isInstTab: s.tab === "inst", isUpdTab: s.tab === "upd",
+      ...this.updVals(t, dark, rowStyle, headCell, attrKey, attrVal),
+
+      // 제목 열과 본문 열이 같은 세로선에 서야 한다 — 행의 gap 16px · 왼쪽 선택 띠 3px 를 머리도 그대로 든다(마스터)
+      pkgGridHead: "display:grid; position:sticky; top:0; z-index:2; " + gridCols.pkg + " gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
+      relGridHead: "display:grid; position:sticky; top:0; z-index:2; " + gridCols.rel + " gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
+      instGridHead: "display:grid; position:sticky; top:0; z-index:2; " + gridCols.inst + " gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; border-top:1px solid " + t.borderSoft + "; flex:none;",
+      pkgRows: pkgRows, relRows: relRows, instRows: instRows,
+      pkgTotal: this.PACKAGES.length, relTotal: relFiltered.length, instTotal: instFiltered.length,
+
+      pager: "display:flex; align-items:center; justify-content:space-between; padding:10px 16px; border-top:1px solid " + t.border + "; flex:none;",
+      pagerLabel: "font-size:12px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      pkgRange: rangeOf(this.PACKAGES.length, pkgPage),
+      pkgPrevStyle: pagerBtn(pkgPage > 0), pkgNextStyle: pagerBtn((pkgPage + 1) * PAGE < this.PACKAGES.length),
+      pkgPrev: () => pkgPage > 0 && this.setState({ pkgPage: pkgPage - 1 }),
+      pkgNext: () => (pkgPage + 1) * PAGE < this.PACKAGES.length && this.setState({ pkgPage: pkgPage + 1 }),
+      relRange: rangeOf(relFiltered.length, relPage),
+      relPrevStyle: pagerBtn(relPage > 0), relNextStyle: pagerBtn((relPage + 1) * PAGE < relFiltered.length),
+      relPrev: () => relPage > 0 && this.setState({ relPage: relPage - 1 }),
+      relNext: () => (relPage + 1) * PAGE < relFiltered.length && this.setState({ relPage: relPage + 1 }),
+      instRange: rangeOf(instFiltered.length, instPage),
+
+      instFilterRow: "display:flex; align-items:center; gap:8px; padding:10px 16px; border-bottom:1px solid " + t.borderSoft + "; flex:none;",
+      instSelectWrap: "position:relative; flex:1; min-width:0;",
+      instSelect: "width:100%; height:30px; box-sizing:border-box; padding:0 26px 0 10px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
+      hostQuery: s.hostQuery,
+      onHostQuery: (e) => this.setState({ hostQuery: e.target.value, instPage: 0 }),
+      orgFilterOptions: [{ value: "all", label: "전체 조직", sel: s.fOrg === "all" }].concat(orgList.map(o => ({ value: o, label: o, sel: s.fOrg === o }))),
+      onOrgFilter: (e) => this.setState({ fOrg: e.target.value, instPage: 0 }),
+      pkgFilterOptions: [{ value: "all", label: "전체 패키지", sel: !s.fPkg }].concat(this.PACKAGES.map(p => ({ value: p.id, label: p.name, sel: s.fPkg === p.id }))),
+      onPkgFilter: (e) => this.setState({ fPkg: e.target.value === "all" ? null : e.target.value, fVer: null, instPage: 0 }),
+      statusFilterOptions: [
+        { value: "all", label: "전체 상태", sel: s.fStatus === "all" },
+        { value: "running", label: "실행 중", sel: s.fStatus === "running" },
+        { value: "stopped", label: "정지", sel: s.fStatus === "stopped" },
+        { value: "no_response", label: "무응답", sel: s.fStatus === "no_response" },
+        { value: "disconnected", label: "연결 끊김", sel: s.fStatus === "disconnected" },
+        { value: "crash_loop", label: "반복 죽음", sel: s.fStatus === "crash_loop" },
+        { value: "unknown", label: "알 수 없음", sel: s.fStatus === "unknown" },
+      ],
+      onStatusFilter: (e) => this.setState({ fStatus: e.target.value, instPage: 0 }),
+      instFilterActive: s.fOrg !== "all" || s.fStatus !== "all" || !!s.fPkg || !!s.fVer || !!machineChip || !!q,
+      instClearBtn: "flex:none; background:transparent; border:none; color:" + t.primary + "; font:inherit; font-size:12px; font-weight:600; cursor:pointer; padding:0 2px; white-space:nowrap;",
+      clearInstFilters: () => this.setState({ fOrg: "all", fStatus: "all", fPkg: null, fVer: null, fMachine: "", hostQuery: "", instPage: 0 }),
+
+      instSearchRow: "position:relative; display:flex; align-items:center; padding:10px 16px 0; flex:none;",
+      foundSearchRow: "position:relative; display:flex; align-items:center; padding:10px 16px 12px; flex:none;",
+      instSearchIcon: "position:absolute; left:26px; display:flex; color:" + t.textFaint + "; pointer-events:none;",
+      instSearchInput: inputBase + " height:32px; padding-left:32px; padding-right:30px;",
+      instSearchClear: "position:absolute; right:24px; width:18px; height:18px; display:flex; align-items:center; justify-content:center; border:none; border-radius:50%; background:transparent; color:" + t.textMute + "; font-size:11px; cursor:pointer; padding:0;",
+      hasQuery: !!q,
+      clearQuery: () => this.setState({ hostQuery: "", instPage: 0 }),
+      noInstRows: instFiltered.length === 0,
+      emptyRows: "padding:26px 16px; text-align:center; font-size:12.5px; color:" + t.textFaint + ";",
+      instHeadOrg: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
+      instHeadInstalled: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
+      arrowOrgStyle: "font-size:10px; color:" + (s.instSortKey === "org" ? t.primary : "transparent") + ";",
+      arrowInstalledStyle: "font-size:10px; color:" + (s.instSortKey === "installed" ? t.primary : "transparent") + ";",
+      arrowChar: s.instSortDir === "asc" ? "▲" : "▼",
+      sortByOrg: () => this.setState({ instSortKey: "org", instSortDir: s.instSortKey === "org" && s.instSortDir === "asc" ? "desc" : "asc", instPage: 0 }),
+      sortByInstalled: () => this.setState({ instSortKey: "installed", instSortDir: s.instSortKey === "installed" && s.instSortDir === "desc" ? "asc" : "desc", instPage: 0 }),
+      instPrevStyle: pagerBtn(instPage > 0), instNextStyle: pagerBtn((instPage + 1) * PAGE < instFiltered.length),
+      instPrev: () => instPage > 0 && this.setState({ instPage: instPage - 1 }),
+      instNext: () => (instPage + 1) * PAGE < instFiltered.length && this.setState({ instPage: instPage + 1 }),
+
+      phWrap: "flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:40px;",
+      phIcon: "width:64px; height:64px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:" + (dark ? "#262626" : "#f1f3f5") + "; color:" + t.textFaint + "; margin-bottom:16px;",
+      phTitle: "font-size:16px; font-weight:600; color:" + t.textMute + "; margin-bottom:6px;",
+      phSub: "font-size:13px; color:" + t.textFaint + "; max-width:300px; line-height:1.6;",
+      phPkgIcon: this.icon("layers", 28), phRelIcon: this.icon("tag", 28), phInstIcon: this.icon("server", 28),
+
+      detHead: "display:flex; align-items:center; justify-content:space-between; gap:14px; padding:10px 20px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + "; flex:none;",
+      detTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
+      detTitleMono: "font-size:19px; font-weight:600; color:" + t.text + ";",
+      detSub: "font-size:13px; color:" + t.textMute + "; margin-top:6px; max-width:520px; line-height:1.6;",
+      detSubMono: "font-size:12.5px; color:" + t.textMute + "; margin-top:6px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;",
+
+      attrBox: "display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + t.cardBg + "; flex:none;",
+      attrKey: attrKey, attrVal: attrVal,
+      attrKeyRow: attrKey + " display:flex; align-items:center; gap:6px;",
+      attrOrgSelect: "width:100%; box-sizing:border-box; height:32px; padding:0 26px 0 9px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13.5px; font-weight:500; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
+      listLegend: "margin:0; padding:8px 16px 0; font-size:11px; color:" + t.textFaint + "; line-height:1.5;",
+      pkgIconEl: this.icon("layers", 16),
+      instPkgName: selInstPkg ? selInstPkg.name : "",
+      goSameHost: () => selInstObj && this.setState({ fPkg: null, fVer: null, fMachine: "", fOrg: "all", fStatus: "all", hostQuery: selInstObj.host, instPage: 0 }),
+
+      drillWrap: "flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; padding:18px 20px 20px;",
+      // 세 탭의 상세가 같은 리듬을 갖도록 구역 머리를 한 벌로 통일했다.
+      // 첫 구역은 0, 이어지는 구역은 24px — 표든 버튼이든 노트든 간격이 같다.
+      secTitle: "font-size:13px; font-weight:600; color:" + t.text + "; letter-spacing:.01em; margin:0 0 10px;",
+      secTitleNext: "font-size:13px; font-weight:600; color:" + t.text + "; letter-spacing:.01em; margin:24px 0 10px;",
+      secTitleInline: "font-size:13px; font-weight:600; color:" + t.text + "; letter-spacing:.01em;",
+      secHead: "display:flex; align-items:center; gap:9px; flex-wrap:wrap; margin:0 0 10px;",
+      secHeadNext: "display:flex; align-items:center; gap:9px; flex-wrap:wrap; margin:24px 0 10px;",
+      notesBox: "display:flex; flex-direction:column; gap:7px; padding:12px 14px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + ";",
+      noteItem: "display:flex; align-items:flex-start; gap:9px;",
+      noteBullet: "flex:none; width:5px; height:5px; border-radius:50%; margin-top:7px; background:" + t.textFaint + ";",
+      noteText: "font-size:13px; color:" + t.text + "; line-height:1.65;",
+      notesEmpty: "padding:14px; border:1px dashed " + t.border + "; border-radius:8px; font-size:12.5px; color:" + t.textFaint + "; background:" + t.paper + ";",
+      hasNotes: relNotes.length > 0, noNotes: !!selRelObj && relNotes.length === 0,
+      relNotes: relNotes.map(n => ({ text: n })),
+      noteStack: "margin-top:auto; padding-top:16px; display:flex; flex-direction:column; gap:5px;",
+      drillRow: "display:flex; gap:10px; flex-wrap:wrap;",
+      drillBtn: "display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-width:200px; text-align:left; padding:12px 14px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + "; font:inherit; cursor:pointer;",
+      drillIconStyle: "display:flex; color:" + t.primary + "; margin-bottom:4px;",
+      drillBtnMain: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
+      drillBtnSub: "font-size:11.5px; color:" + t.textFaint + ";",
+      relIconEl: this.icon("tag", 16), instIconEl: this.icon("server", 16),
+      noteLine: "margin:0; font-size:11.5px; color:" + t.textFaint + "; line-height:1.6; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      legendLine: "display:flex; gap:6px; margin:16px 0 0; font-size:11.5px; color:" + t.textFaint + "; line-height:1.6; max-width:560px;",
+
+      noPkg: !selPkgObj, hasPkg: !!selPkgObj,
+      pkgName: selPkgObj ? selPkgObj.name : "", pkgDesc: pkgDesc,
+      pkgTargetLabel: pkgTargets.map(x => this.TARGETS()[x]).join(" · "), pkgAttrs: pkgAttrs,
+      attrChipRow: "display:flex; flex-wrap:wrap; gap:6px; margin-top:5px;",
+      pkgTargetValue: pkgTargets.map(x => this.TARGETS()[x]).join(" · ") || "지정 없음",
+      pkgTargetChips: Object.keys(this.TARGETS()).map(k => ({
+        label: this.TARGETS()[k],
+        _style: attrChip(pkgTargets.indexOf(k) >= 0),
+        _onClick: () => { if (selPkgObj) toggleIn("pkgTargetsOverride", selPkgObj.id, selPkgObj.targets || [], k); },
+      })),
+      // 지원 OS = 유도값(#203 구현 답) — 릴리즈 아티팩트마다 선언한 `os` 의 합집합이라 패키지에 적는 칸이 없다.
+      // 그래서 배너 순서(제조사 · 분류 · 지원 OS)는 그대로 두고 편집이 여는 것은 앞의 둘뿐이다.
+      pkgOsValue: pkgOsDefault.map(o => this.OSLABEL()[o]).join(" · ") || "지정 없음",
+      pkgOsNote: "margin-top:3px; font-size:11px; font-weight:600; color:" + t.textFaint + ";",
+      // 패키지에서 사람이 정하는 값은 설명과 제조사 둘뿐이다 — 이름·분류는 정체라 열지 않는다.
+      pkgEditOpen: !!s.pkgEditOpen && !!selPkgObj,
+      pkgReadOnly: !s.pkgEditOpen || !selPkgObj,
+      pkgEditBtnLabel: s.pkgEditOpen ? "완료" : "편집",
+      pkgEditBtnStyle: s.pkgEditOpen
+        ? "white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:1px solid " + t.primary + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;"
+        : "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      togglePkgEdit: () => this.setState(p => ({ pkgEditOpen: !p.pkgEditOpen })),
+      descEditWrap: "display:flex; flex-direction:column; gap:5px; padding:14px 20px; border-bottom:1px solid " + t.border + "; background:" + t.cardBg + "; flex:none;",
+      descEditInput: "width:100%; box-sizing:border-box; min-height:64px; resize:vertical; padding:9px 12px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; line-height:1.6;",
+      onPkgDesc: (e) => selPkgObj && this.setState(p => ({ pkgDescOverride: { ...p.pkgDescOverride, [selPkgObj.id]: e.target.value } })),
+      pkgMakerValue: pkgMaker || "미지정",
+      pkgMakerRaw: pkgMaker,
+      pkgMakerOptions: [{ value: "", label: "미지정", sel: !pkgMaker }].concat(orgList.map(o => ({ value: o, label: o, sel: pkgMaker === o }))),
+      onPkgMaker: (e) => selPkgObj && this.setState(p => ({ pkgMakerOverride: { ...p.pkgMakerOverride, [selPkgObj.id]: e.target.value } })),
+      pkgRelCount: selPkgObj ? selPkgObj.releases.length : 0,
+      pkgInstCount: selPkgObj ? instCountOf(selPkgObj.id) : 0,
+      goReleasesOfPkg: () => this.setState({ tab: "rel", fPkg: s.selPkg, fVer: null, selRel: null, relPage: 0 }),
+      goInstancesOfPkg: () => this.setState({ tab: "inst", fPkg: s.selPkg, fVer: null, selInst: null, instPage: 0 }),
+
+      noRel: !selRelObj, hasRel: !!selRelObj,
+      relTitle: selRelObj ? selRelObj.pkgName + " " + selRelObj.ver : "",
+      relSubLine: selRelObj ? selRelObj.date + " 등록" : "",
+      relAttrs: relAttrs, relInstCount: relInstCount,
+      immutableTag: "display:inline-flex; align-items:center; height:20px; padding:0 9px; border-radius:10px; font-size:11px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + ";",
+      relSigStyle: selRelObj ? sigChip(selRelObj.builds.every(b => b.sig === "verified")) : "",
+      relSigLabel: selRelObj ? (selRelObj.builds.every(b => b.sig === "verified") ? "서명 모두 검증됨" : "서명 일부 미검증") : "",
+      artifacts: artifacts,
+      osCell: "display:flex; align-items:center; gap:4px;",
+
+      artTableHead: "display:grid; grid-template-columns:minmax(0,0.8fr) minmax(0,0.6fr) minmax(0,1.4fr) minmax(0,0.7fr); gap:8px; padding:8px 12px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
+      artRow: "display:grid; grid-template-columns:minmax(0,0.8fr) minmax(0,0.6fr) minmax(0,1.4fr) minmax(0,0.7fr); gap:8px; align-items:center; padding:9px 12px; border:1px solid " + t.border + "; border-top:none; background:" + t.paper + ";",
+      artOs: "font-size:13px; font-weight:600; color:" + t.text + ";",
+      artHash: "font-size:11.5px; color:" + t.textMute + "; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      goPkgOfRel: () => selRelObj && this.setState({ tab: "pkg", selPkg: selRelObj.pkgId }),
+      goInstancesOfRel: () => selRelObj && this.setState({ tab: "inst", fPkg: selRelObj.pkgId, fVer: selRelObj.ver, selInst: null, instPage: 0 }),
+
+      noInst: !selInstObj, hasInst: !!selInstObj,
+      instHost: selInstObj ? selInstObj.host : "", instAddr: selInstObj ? selInstObj.addr : "",
+      instStatusStyle: selInstObj ? this.statusChip(selInstObj.status, t) : "",
+      instStatusLabel: selInstObj ? STATUS[selInstObj.status] : "",
+      instAttrs: instAttrs,
+      goPkgOfInst: () => selInstObj && this.setState({ tab: "pkg", selPkg: selInstObj.pkgId }),
+
+      opsWrap: "padding:18px 20px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      opsRow: "display:flex; gap:8px; flex-wrap:wrap;",
+      opButtons: opButtons,
+      installIconEl: this.icon("download", 15), playIconEl: this.icon("play", 15), stopIconEl: this.icon("stop", 13), updateIconEl: this.icon("update", 15), trashIconEl: this.icon("trash", 15), trashIconSm: this.icon("trash", 14),
+      installWrap: "margin-top:12px; display:flex; flex-direction:column; gap:8px;",
+      installToggleStyle: "display:inline-flex; align-items:center; gap:6px; background:" + t.primary + "; color:" + t.onPrimary + "; border:1px solid " + t.primary + "; border-radius:4px; padding:8px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;",
+      installForm: "display:flex; align-items:center; gap:8px; padding:12px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + ";",
+      installGoStyle: "flex:none; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; height:30px; padding:0 14px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
+      installOpen: !!s.installOpen,
+      installFormOpen: !!s.installOpen && isAgentInst,
+      toggleInstall: () => this.setState(p => ({ installOpen: !p.installOpen })),
+      installPkgOptions: installPkgList.slice().sort((a, b) => (fitsHost(b) ? 1 : 0) - (fitsHost(a) ? 1 : 0)).map(p => ({
+        value: p.id,
+        label: p.name + (installedVerOf[p.id] ? "  — 설치됨 " + installedVerOf[p.id] : "") + (fitsHost(p) ? "  · 이 분류용" : ""),
+        sel: installPkgId === p.id,
+      })),
+      prefillNote: hostAgent
+        ? "설치본의 조직은 이 호스트 probe-agent 의 조직(" + this.instOrg(hostAgent) + ")으로 미리 채워지고, 등록 뒤 바꿀 수 있습니다"
+        : "설치본의 조직은 등록 뒤 바꿀 수 있습니다",
+
+      hostSwWrap: "margin:0;",
+      hostSwCount: hostInsts.length,
+      hostSwTableHead: "display:grid; " + hostSwCols + " gap:8px; padding:8px 12px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
+      hostSwNameCell: "display:flex; align-items:center; gap:8px; min-width:0;",
+      hostSwRows: hostSwRows,
+      hostSwLegend: "margin:10px 0 0; font-size:11.5px; color:" + t.textFaint + "; line-height:1.6;",
+      onInstallPkg: (e) => this.setState({ installPkg: e.target.value, installVer: "" }),
+      installVerOptions: installVerList.map(v => ({ value: v, label: v, sel: installVer === v })),
+      onInstallVer: (e) => this.setState({ installVer: e.target.value }),
+      opInstall: () => this.setState({
+        notice: (installPkgObj ? installPkgObj.name : "") + " " + installVer + " 설치를 이 호스트에 요청했습니다.",
+        installOpen: false,
+      }),
+      installOrderNote: machineLine
+        ? "이 호스트는 " + machineLine + " 라 그 분류에 맞는 패키지를 위로 올렸습니다 — 나머지도 고를 수 있습니다"
+        : "서버 호스트라 서버용 패키지를 위로 올렸습니다 — 나머지도 고를 수 있습니다",
+
+      regBox: "display:flex; flex-direction:column; gap:10px; padding:12px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.paper + ";",
+      regHead: "display:flex; align-items:center; gap:8px; flex-wrap:wrap;",
+      regTitle: "font-size:12.5px; font-weight:600; color:" + t.text + ";",
+      regGrid: "display:grid; grid-template-columns:minmax(0,1fr); gap:14px;",
+      regSegRow: "display:flex; gap:6px; flex-wrap:wrap;",
+      regKinds: regKinds,
+      regName: regName,
+      onRegName: (e) => this.setState({ regName: e.target.value }),
+      regNeedsEntity: regNeedsEntity,
+      regEntityLabel: regKind === "equipment" ? "설비 개체" : "로봇 개체",
+      regEntityOptions: [{ value: "", label: "개체를 고르세요", sel: !regEntity }]
+        .concat(entityList.map(o => ({ value: o, label: o, sel: regEntity === o }))),
+      onRegEntity: (e) => this.setState({ regEntity: e.target.value }),
+      regFoot: "display:flex; flex-direction:column; align-items:stretch; gap:10px; padding-top:4px; border-top:1px solid " + t.borderSoft + ";",
+      regHint: "font-size:11px; color:" + t.textFaint + "; line-height:1.5;",
+      regHintText: regNeedsEntity
+        ? "이름은 agent 가 알린 OS 호스트명입니다 — 고쳐 쓸 수 있습니다 · 개체는 호스트당 한 번만 고릅니다"
+        : "이름은 agent 가 알린 OS 호스트명입니다 — 고쳐 쓸 수 있습니다 · 서버는 고를 개체가 없습니다",
+      registerLabel: s.manualOpen ? "주소로 등록" : "설치본으로 등록",
+      manualBtnLabel: s.manualOpen ? "발견 목록으로 돌아가기" : "주소로 직접 등록",
+
+
+      ...this.asVals(t, dark, selPkgObj, selInstObj),
+      killOpen: !!s.killOpen,
+      closeKill: () => this.setState({ killOpen: false }),
+      confirmKill: () => this.setState({ killOpen: false, notice: "강제 종료를 요청했습니다 — 끝나면 상태가 「정지」로 내려옵니다." }),
+      killTargetLine: selInstObj
+        ? (machineLine ? machineLine + " 위의 " : "") + (selInstPkg ? selInstPkg.name : "") + " " + selInstObj.ver + " 를 강제 종료합니다."
+        : "",
+      killWarnLine: machineLine
+        ? "이 설치본은 " + machineLine + " 에 붙어 있습니다 — 관제에 안전 조건(위치 · 전원 · 작업 · 모드)을 먼저 묻습니다 *"
+        : "어느 기계에도 붙어 있지 않은 호스트입니다 — 관제 질의 없이 곧바로 종료합니다",
+      modalOverlay: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.42); padding:24px;",
+      modalCard: "width:460px; max-width:100%; display:flex; flex-direction:column; gap:10px; padding:22px; border-radius:10px; background:" + t.paper + "; border:1px solid " + t.border + "; box-shadow:0 12px 40px rgba(0,0,0,.28);",
+      modalTitle: "font-size:17px; font-weight:600; color:" + t.errInk + ";",
+      modalBody: "font-size:14px; font-weight:500; color:" + t.text + "; line-height:1.6;",
+      modalWarn: "font-size:12.5px; color:" + t.warnInk + "; line-height:1.6;",
+      modalNote: "font-size:12px; color:" + t.textMute + "; line-height:1.65;",
+      modalActions: "display:flex; justify-content:flex-end; gap:8px; margin-top:6px;",
+      modalCancel: "flex:none; white-space:nowrap; background:" + t.paper + "; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:8px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      modalGo: "flex:none; white-space:nowrap; background:" + t.error + "; color:" + t.onError + "; border:1px solid " + t.error + "; border-radius:4px; padding:8px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      opRemove: () => this.setState({ notice: "이 설치본의 제거를 에이전트에 요청했습니다." }),
+      opsLegendText: isAgentInst
+        ? "* 상태 확인 · 강제 종료 · 원격 조작 API 는 계약 준비 중 · 버튼은 상태에 따라 열리고 닫힙니다(닫힌 사유는 버튼에 대면 나옵니다)"
+        : "이 호스트에 새 패키지를 올리는 것과 제거는 probe-agent 에서만 합니다 · * 상태 확인 · 제거 · 원격 조작 API 는 계약 준비 중",
+      opStart: () => this.setState({ notice: "기동 요청을 보냈습니다." }),
+      opStop: () => this.setState({ notice: "정지 요청을 보냈습니다." }),
+      opUpdate: () => this.setState({ notice: "최신 릴리즈로 업데이트를 요청했습니다." }),
+      opsLegend: "display:flex; gap:6px; margin:24px 0 0; font-size:11.5px; color:" + t.textFaint + "; line-height:1.6; max-width:520px;",
+      guideWrap: "position:relative; display:flex; align-items:center; flex:none;",
+      guideBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:50%; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; cursor:pointer;",
+      guideBtnHover: "border-color:" + t.primary + "; color:" + t.primary + ";",
+      guideIconEl: React.createElement("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
+        React.createElement("circle", { cx: 12, cy: 12, r: 10 }),
+        React.createElement("path", { d: "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" }),
+        React.createElement("path", { d: "M12 17h.01" })),
+      guideDot: "position:absolute; top:-1px; right:-1px; width:7px; height:7px; border-radius:50%; background:" + t.primary + "; border:1.5px solid " + t.paper + ";",
+      guideUnread: !s.guideSeen,
+      showGuide: !!s.guide,
+      closeGuide: () => this.setState({ guide: false }),
+      // 패키지 등록 다이얼로그(#195 A 9.1) — 코드 `software.packages.form` 과 같은 칸 셋
+      pkgAddOpen: !!s.pkgAddOpen,
+      openPkgAdd: () => this.setState({ pkgAddOpen: true }),
+      closePkgAdd: () => this.setState({ pkgAddOpen: false }),
+      newPkgName: s.newPkgName || "", onNewPkgName: (e) => this.setState({ newPkgName: e.target.value }),
+      newPkgDesc: s.newPkgDesc || "", onNewPkgDesc: (e) => this.setState({ newPkgDesc: e.target.value }),
+      onNewPkgOrg: (e) => this.setState({ newPkgOrg: e.target.value }),
+      // 「릴리즈 등록」 = 이미 있는 업로드 다이얼로그를 부른다
+      relAddOpen: !!s.relAddOpen,
+      openRelAdd: () => this.setState({ relAddOpen: true }),
+      closeRelAdd: () => this.setState({ relAddOpen: false }),
+      relMount: "width:720px; max-width:100%; max-height:100%; overflow:auto; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3);",
+      stopClick: (e) => e.stopPropagation(),
+      dlgScrim: "position:absolute; inset:0; z-index:26; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      dlgCard: "width:420px; max-width:100%; max-height:100%; overflow:auto; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3);",
+      dlgHead: "padding:18px 20px 12px;",
+      dlgTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
+      dlgSub: "font-size:12.5px; color:" + t.textMute + "; margin-top:4px;",
+      dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:14px;",
+      dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      dlgFootNote: "flex:1; min-width:0; margin-right:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
+      dlgCancelBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgPrimaryBtn: "background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 10px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      fieldCol: "display:flex; flex-direction:column; gap:6px;",
+      fieldLabel: "font-size:12.5px; font-weight:600; color:" + t.textMute + ";",
+      fieldInput: "width:100%; box-sizing:border-box; height:34px; padding:0 11px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:500;",
+      reqStar: "color:" + t.errInk + "; font-size:12px;",
+      guideScrim: "position:absolute; inset:0; z-index:24; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      guideDrawer: "position:absolute; top:0; right:0; bottom:0; z-index:25; width:380px; max-width:86%; display:flex; flex-direction:column; background:" + t.paper + "; border-left:1px solid " + t.border + "; box-shadow:-12px 0 32px rgba(0,0,0,.18);",
+      guideHead: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:15px 18px; border-bottom:1px solid " + t.border + "; flex:none;",
+      guideHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      guideCloseBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; font-size:12px; cursor:pointer;",
+      guideBody: "flex:1; overflow:auto; padding:16px 18px 22px; display:flex; flex-direction:column; gap:18px;",
+      guideSec: "display:flex; flex-direction:column; gap:5px;",
+      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.03em;",
+      guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
+      guideSections: [
+        { title: "세 층", body: "패키지는 계열, 릴리즈는 버전, 설치본은 그 호스트에 실제로 깔린 것이다. 설치 · 기동 · 정지 · 업데이트는 설치본 탭 한 곳에서만 한다." },
+        { title: "원격 조작", body: "버튼은 관측된 상태에 따라 열리고 닫힌다. 닫힌 버튼은 그 자리에서 사유를 말한다 — 강제 종료는 무응답일 때만 열린다." },
+        { title: "소유 조직", body: "조직은 그 호스트의 probe-agent 한 곳에서 정하고, 같은 호스트의 다른 설치본은 그것을 물려받는다." },
+      ],
+      toggleGuide: () => this.setState({ guide: !s.guide, guideSeen: true }),
+      showNotice: !!s.notice, notice: s.notice,
+      noticeBar: "padding:10px 20px; font-size:12.5px; font-weight:500; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") + "; color:" + t.primary + "; border-bottom:1px solid " + t.border + "; flex:none;",
+
+      orgAssignRow: "display:flex; align-items:center; gap:12px; flex-wrap:wrap;",
+      orgHelpWrap: "position:relative; display:inline-flex; align-items:center;",
+      orgHelpBtn: "width:20px; height:20px; display:flex; align-items:center; justify-content:center; padding:0; border-radius:50%; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.4)") + "; background:transparent; color:" + t.primary + "; font:inherit; font-size:11.5px; font-weight:700; cursor:help;",
+      orgTooltip: "position:absolute; left:26px; top:50%; transform:translateY(-50%); z-index:5; width:250px; padding:9px 11px; border-radius:6px; background:" + (dark ? "#3a3a3a" : "rgba(33,33,33,.94)") + "; color:#fff; font-size:11.5px; font-weight:400; line-height:1.6; box-shadow:0 4px 14px rgba(0,0,0,.22);",
+      // 편집 모드에서 실제로 열리는 것은 조직 하나이고, 그것도 소유가 이 행에 붙을 때만이다.
+      // 상속받는 행은 편집을 눌러도 값이 그대로다 — 고치는 자리는 그 호스트의 agent 한 곳.
+      orgComboOpen: !!selInstObj && this.orgSelfHeld(selInstObj) && !!s.editOpen,
+      orgReadOnly: !!selInstObj && !(this.orgSelfHeld(selInstObj) && !!s.editOpen),
+      editOpen: !!s.editOpen,
+      showAutoRestart: showAutoRestart,
+      autoRestartEdit: showAutoRestart && !!s.editOpen,
+      autoRestartRead: showAutoRestart && !s.editOpen,
+      autoRestartLabel: (AUTO_RESTART.find(o => o.value === autoRestartVal) || AUTO_RESTART[1]).label,
+      autoRestartOptions: AUTO_RESTART.map(o => ({ value: o.value, label: o.label, sel: o.value === autoRestartVal })),
+      onAutoRestart: (e) => { const v = e.target.value; const id = selInstObj && selInstObj.id; this.setState(p => ({ autoRestart: Object.assign({}, p.autoRestart, { [id]: v }) })); },
+      ttAutoRestart: "스스로 죽으면 다시 띄웁니다 · 10분 안 3번을 넘으면 멈추고 「반복 죽음」 · 자동 롤백 = 설치 1시간 안의 새 버전이면 직전 버전으로 한 번 되돌림",
+      editBtnLabel: s.editOpen ? "완료" : "편집",
+      editBtnStyle: s.editOpen
+        ? "white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:1px solid " + t.primary + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;"
+        : "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      toggleEdit: () => this.setState(p => ({ editOpen: !p.editOpen })),
+      detHeadBtns: "display:flex; align-items:center; gap:8px; flex:none;",
+      editBar: "padding:9px 20px; font-size:12px; color:" + t.textMute + "; background:" + t.cardBg + "; border-bottom:1px solid " + t.border + "; flex:none; line-height:1.6;",
+      editBarText: showAutoRestart ? "편집 중" : selInstObj && this.orgSelfHeld(selInstObj)
+        ? "편집 중 — 이 화면에서 고칠 수 있는 것은 조직 하나입니다. 패키지·버전·분류·상태는 설치와 관측이 정합니다."
+        : "편집 중 — 이 설치본은 조직을 그 호스트의 agent 에서 상속받으므로 여기서 고칠 것이 없습니다.",
+      orgSelfHeld: !!selInstObj && this.orgSelfHeld(selInstObj),
+      orgInherited: !!selInstObj && !this.orgSelfHeld(selInstObj),
+      inheritNote: "margin-top:5px; font-size:11px; color:" + t.textFaint + "; line-height:1.5;",
+      inheritLink: "margin-top:4px; padding:0; background:transparent; border:none; color:" + t.primary + "; font:inherit; font-size:11.5px; font-weight:600; cursor:pointer; text-align:left;",
+      goAgentInst: () => {
+        const a = selInstObj && this.agentOf(selInstObj);
+        if (a) this.selectInst(a.id);
+      },
+      orgEditable: !!selInstObj, isAgentInst: isAgentInst, isOtherInst: !!selInstObj && !isAgentInst,
+      instOrgValue: selInstObj ? this.instOrg(selInstObj) : "",
+      instOrgOptions: orgList.map(o => ({ value: o, label: o, sel: selInstObj ? this.instOrg(selInstObj) === o : false })),
+      onChangeInstOrg: (e) => selInstObj && this.setState(p => ({
+        instOrgOverride: { ...p.instOrgOverride, [selInstObj.id]: e.target.value },
+        notice: "조직을 " + e.target.value + " 로 바꿨습니다.",
+      })),
+
+
+      discoverBtnStyle: "display:inline-flex; align-items:center; gap:6px; white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      searchIconEl: this.icon("search", 14),
+      foundHosts: foundHosts, hasFound: found.length > 0, noFound: found.length === 0,
+      foundQuery: s.foundQuery || "",
+      hasFoundQuery: !!fq,
+      clearFoundQuery: () => this.setState({ foundQuery: "", foundPage: 0 }),
+      onFoundQuery: (e) => this.setState({ foundQuery: e.target.value, foundPage: 0, foundSel: null }),
+      foundGridHead: "display:grid; position:sticky; top:0; z-index:2; " + foundCols + " gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; border-top:1px solid " + t.borderSoft + "; flex:none;",
+      noFoundRows: foundShown.length === 0,
+      noFoundRowsText: found.length === 0
+        ? "응답한 호스트가 없습니다 — 브로드캐스트는 서브넷·방화벽·L2 경계를 넘지 못합니다. 주소를 알면 아래에서 직접 등록하세요."
+        : "검색어에 맞는 호스트가 없습니다.",
+      foundRange: rangeOf(foundShown.length, foundPage),
+      foundPrevStyle: pagerBtn(foundPage > 0),
+      foundNextStyle: pagerBtn((foundPage + 1) * PAGE < foundShown.length),
+      foundPrev: () => foundPage > 0 && this.setState({ foundPage: foundPage - 1 }),
+      foundNext: () => (foundPage + 1) * PAGE < foundShown.length && this.setState({ foundPage: foundPage + 1 }),
+
+      // 등록됨 / 발견됨 — 같은 자리에서 갈아끼운다. 선택이 하나만 살아 있도록 서로를 지운다.
+      isRegView: s.instView !== "disc",
+      isDiscView: s.instView === "disc",
+      // 하나의 스위치로 읽히도록 테두리를 공유한 세그먼트 — 버튼 둘이 아니라 한 덩어리다.
+      viewSegRow: "display:inline-flex; padding:2px; border-radius:6px; background:" + (dark ? "#262626" : "#f1f3f5") + "; border:1px solid " + t.border + "; flex:none;",
+      viewSegs: [
+        { key: "reg", label: "등록됨", count: instFiltered.length },
+        { key: "disc", label: "발견됨", count: found.length },
+      ].map(v => {
+        const on = (s.instView === "disc") === (v.key === "disc");
+        return {
+          label: v.label, count: v.count,
+          _style: "display:inline-flex; align-items:center; gap:6px; white-space:nowrap; height:28px; padding:0 12px; border:none; border-radius:4px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; background:" + (on ? t.paper : "transparent") + "; color:" + (on ? t.primary : t.textMute) + "; box-shadow:" + (on ? "0 1px 2px rgba(0,0,0,.10)" : "none") + ";",
+          _badgeStyle: "display:inline-flex; align-items:center; height:17px; padding:0 6px; border-radius:9px; font-size:11px; font-weight:700; background:" + (on ? (dark ? "rgba(66,165,245,.24)" : "rgba(21,101,192,.12)") : "transparent") + "; color:" + (on ? t.primary : t.textFaint) + ";",
+          _onClick: () => this.setState({ instView: v.key === "disc" ? "disc" : "reg", selInst: v.key === "disc" ? null : s.selInst, foundSel: null, manualOpen: false, notice: "", editOpen: false }),
+        };
+      }),
+      rescan: () => this.setState({ foundSel: null, foundPage: 0, foundQuery: "", notice: "" }),
+      refreshIconEl: this.icon("refresh", 14),
+
+      noCandidate: s.foundSel === null && !s.manualOpen,
+      hasCandidate: s.foundSel !== null || !!s.manualOpen,
+      candidateTitle: s.manualOpen ? "주소로 직접 등록" : (selFound ? selFound.host : ""),
+      candidateSub: s.manualOpen ? "발견 목록에 없는 호스트" : (selFound ? selFound.addr + " · probe-agent " + selFound.agent : ""),
+      regWrap: "flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:14px; padding:18px 20px 20px;",
+      foundNameStyle: "font-size:13px; font-weight:600; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;",
+      foundAddrStyle: "font-size:11.5px; color:" + t.textFaint + "; margin-top:2px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      emptyFound: "padding:14px; border:1px dashed " + t.border + "; border-radius:6px; background:" + t.paper + ";",
+      emptyFoundTitle: "font-size:13px; font-weight:600; color:" + t.textMute + "; margin-bottom:4px;",
+      emptyFoundSub: "font-size:11.5px; color:" + t.textFaint + "; line-height:1.6;",
+
+      assignRow: "display:flex; align-items:flex-end; gap:10px;",
+      assignField: "flex:1; min-width:0; display:flex; flex-direction:column; gap:5px;",
+      assignLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;",
+      assignSelect: selectBase,
+      selectChevron: "position:absolute; right:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
+      chevronIconEl: this.icon("chevron", 14),
+      orgOptions: [{ value: "", label: "조직을 고르세요", sel: s.assignOrg === "" }].concat(orgList.map(o => ({ value: o, label: o, sel: s.assignOrg === o }))),
+      onAssignOrg: (e) => this.setState({ assignOrg: e.target.value }),
+      registerBtnStyle: "width:100%; background:" + (canRegister ? t.primary : (dark ? "#3a3a3a" : "#bdbdbd")) + "; color:#fff; border:none; border-radius:4px; height:34px; padding:0 14px; font:inherit; font-size:13px; font-weight:600; cursor:" + (canRegister ? "pointer" : "default") + ";",
+      registerFound: () => canRegister && this.setState({
+        notice: regName + " 를 " + MACHINE[regKind] + (regEntity ? " · " + regEntity : "") + " · " + s.assignOrg + " 으로 등록했습니다.",
+        instView: "reg", foundSel: null, manualOpen: false, foundQuery: "", foundPage: 0,
+        regName: null, regKind: null, regEntity: "",
+      }),
+
+      manualRow: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding-top:10px; border-top:1px solid " + t.borderSoft + ";",
+      manualLabel: "font-size:12px; color:" + t.textMute + ";",
+      manualBtn: "background:transparent; border:none; color:" + t.primary + "; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; padding:0;",
+      // 수동 등록은 발견 목록의 또 하나의 후보처럼 고른다 — 선택이 한 자리에서만 산다.
+      openManual: () => this.setState({ manualOpen: true, foundSel: null, regName: null, regKind: null, regEntity: "", manualAddr: "" }),
+      manualRowStyle: "display:flex; align-items:center; gap:10px; width:100%; box-sizing:border-box; text-align:left; padding:11px 16px; border:none; border-top:1px dashed " + t.border + "; border-left:3px solid " + (s.manualOpen ? t.rowSelBar : "transparent") + "; background:" + (s.manualOpen ? t.rowSel : t.paper) + "; font:inherit; cursor:pointer; flex:none;",
+      manualRowIcon: "flex:none; display:flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:5px; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") + "; color:" + t.primary + "; font-size:15px; font-weight:600; line-height:1;",
+      manualRowText: "display:flex; flex-direction:column; gap:2px; min-width:0;",
+      manualRowMain: "font-size:13px; font-weight:600; color:" + (s.manualOpen ? t.primary : t.text) + ";",
+      manualRowSub: "font-size:11.5px; color:" + t.textFaint + ";",
+      regNamePlaceholder: s.manualOpen ? "호스트 이름" : "agent 가 알린 호스트명",
+      manualOpen: s.manualOpen,
+      manualForm: "display:flex; gap:8px; align-items:center;",
+      manualInput: inputBase,
+      manualAddr: s.manualAddr,
+      onManualAddr: (e) => this.setState({ manualAddr: e.target.value }),
+      discoverLegend: "margin:0; font-size:11px; color:" + t.textFaint + "; line-height:1.5;",
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,91 @@
+syntax = "proto3";
+package probe.ordersim;
+
+import "common.proto";
+import "order.proto";
+
+// ── OrderSimSyncService ─────────────────────────────────────────────
+// Provider: Order Simulation Server
+// Consumer: Solution Management Server
+//
+// Second consumer of the SyncFleet idiom (ADR-039 → ADR-043): whole snapshot,
+// hash no-op, push on save. Its own package: the robot simulator is a different
+// simulator (virtual robots, fidelity) and gets its own contract when it leaves
+// the fleet process (MS-006, ADR-070).
+
+service OrderSimSyncService {
+  // Replace the simulator's scenario — the active simulation job's execution
+  // settings and reservations — without a restart. Same hash = no-op.
+  rpc SyncSimulation(SyncSimulationRequest) returns (SyncSimulationResponse);
+}
+
+message SyncSimulationRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The solution this scenario belongs to. The simulator binds to the first
+  // solution that syncs it and refuses others — one instance, one solution
+  // (rebinding is a restart, not a request).
+  string solution_id = 2;
+  // Content hash of the snapshot; equal to the last applied one means no-op,
+  // which is what makes re-syncing on every save free.
+  string snapshot_hash = 3;
+  // Absent = the solution has no active scenario: the simulator clears to an
+  // empty reservation set (publishes nothing) rather than running a stale one.
+  optional SimulationSnapshot snapshot = 4;
+}
+
+message SimulationSnapshot {
+  string job_id = 1;
+  string job_name = 2;
+  // Execution settings (ADR-043 — DB is the SSOT; env/file are the unadopted
+  // fallback).
+  double rate = 3;
+  uint64 seed = 4;
+  double cancel_rate = 5;
+  // In list order. Order is part of publication determinism (BR-004): the
+  // seeded RNG is drawn per reservation in sequence, so a reordered list is a
+  // different scenario even with identical rows.
+  repeated ReservationRule reservations = 6;
+  // Where a payload goes when the fleet refuses to withdraw its order, for a robot has
+  // it: the simulator asks for it with ChangeOrderDestination. Named as an order's
+  // destination is. Empty = back to where the order took the payload from.
+  string cancel_destination = 7;
+  // When each reservation publishes first after a start or a reset. UNSPECIFIED = as the
+  // simulator itself is set up (ORDER_SIM_START).
+  FirstFiring first_firing = 8;
+}
+
+// When a reservation publishes first after a start or a reset.
+enum FirstFiring {
+  FIRST_FIRING_UNSPECIFIED = 0;
+  // One period out.
+  FIRST_FIRING_ONE_PERIOD_OUT = 1;
+  // At a moment drawn evenly over its first period: a site already in its steady state.
+  FIRST_FIRING_SPREAD = 2;
+}
+
+message ReservationRule {
+  string name = 1;
+  string origin = 2;
+  string destination = 3;
+  string payload_type = 4;
+  uint64 period_secs = 5;
+  uint64 jitter_secs = 6;
+  // As SubmitOrderRequest.priority: absent = NORMAL.
+  optional probe.order.OrderPriority priority = 7;
+  // Absent = run forever.
+  optional uint64 limit = 8;
+  bool paused = 9;
+  // JSON object text, empty = none (ADR-036 — a string, not Struct, for the
+  // same reason SubmitOrderRequest.extra_json is).
+  string extra_json = 10;
+  // Reuses the order vocabulary — these rules become SubmitOrderRequest.steps
+  // verbatim, and a second StepKind would drift from the first.
+  repeated probe.order.OrderStep steps = 11;
+}
+
+message SyncSimulationResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool applied = 2;              // false = same hash, nothing done
+  uint32 reservations = 3;       // rules now in force
+  string error_message = 4;
+}

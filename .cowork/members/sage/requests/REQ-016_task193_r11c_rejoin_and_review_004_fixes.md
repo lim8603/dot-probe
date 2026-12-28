@@ -1,0 +1,10 @@
+# REQ-016 TASK-193 R11c 옛 주 DB 자동 복귀 · 리뷰 004 수정 검토
+
+| 항목 | 내용 |
+| --- | --- |
+| 요청자 | 주 세션 #227 (리뷰 004 처리 · TASK-193 R11c) |
+| 범위 | `8af1d523..5716cc17` 의 코드 커밋 — ① 리뷰 004 수정 `b46a2193`(짝의 리스 길이: `proto/fleet_signal.proto` `BeatRequest.ttl_ms` · `servers/fleet/src/pair.rs` · `servers/solution/src/fleet_witness.rs` · `0088_fleet_pair_lease_length.sql`) · `d50a0d09`(`servers/solution/src/serve.rs` 감시자 입구 mTLS) ② `27742a23`(`servers/agent/src/files.rs` 원자적 쓰기와 그 사용처) ③ `c3bf0bde`(`proto/agent.proto` `SetDatabaseRole` · `servers/agent/src/dbrole.rs` · `dbwatch.rs` · `control.rs`) ④ `91e3585c`(`servers/fleet/migrations/0007_db_rejoins.sql` · `replication.rs` `spawn_rejoin_alarms`) ⑤ `1774af8d`(`servers/solution/src/fleet_pair_databases.rs` · `entities/fleet_pairs.rs` · `0089_fleet_pair_databases.sql`) ⑥ `5716cc17`(`deploy/drills/r11c_rejoin.py`). 주석만 바꾼 `7c0e95f8` 는 제외. 설계 근거 = TASK-193 §20 「R11c 설계(#227)」 · 「R11c 결과」 · ADR-081 D9(#227 개정) · 리뷰 004 처리 절 |
+| 렌즈 | **데이터를 버리는 길**(옛 주 DB 가 아닌데 되감는 경우가 있는가 — 타임라인 판정 · 두 번 확인 · 한쪽이 답하지 않을 때 · 승격 직후 · 분할 · 활성 관제가 아직 그 DB 에 쓰는 경우) · **복귀가 실패한 뒤의 상태**(다시 받기 기본 경로의 옆으로 옮기기 · 되돌리기 · 멈춘 채 남는 DB · 재시도 억제가 풀리는 조건) · 버린 범위 기록의 정확성(`old_end_lsn` 을 읽는 때 · `pg_rewind` 출력 해석 · 「no rewind required」) · 알람을 잃거나 두 번 올리는 길 · 비밀(Solution 원장의 DB URL · 응답 가림 · 로그) · 에이전트 역할 입구의 권한(`refusal_for`) · 리뷰 004 R1 수정이 두 관제 동시 활성을 모든 경로에서 막는가(놓은 리스는 길이가 달라도 넘긴다) · 원자적 쓰기의 Windows 동작(`rename` 덮어쓰기 · sync) |
+| 배경 | ① 에이전트는 DB 사실만으로 판정한다: 두 DB 가 모두 주 DB 이고 상대 타임라인이 크면 옛 주 DB(`pg_promote` 가 타임라인을 올린다) ② 역할은 Solution 짝 행이 쥐고 내려 주며 에이전트는 디스크에 두고 Solution 없이 판정한다 ③ 복귀 기록은 새 주 DB 원장 `ledger.db_rejoins` 에 쓰고 활성 관제가 알람을 올린 뒤 표시한다 ④ Solution 쪽은 서브에이전트가 구현했다 |
+| 기준점 | `5716cc17` — 이 앞의 코드 변경은 REQ-001 ~ 016 과 리뷰 001 ~ 004 로 모두 보냈다 |
+| 알려진 한계 | 드릴은 되감기 성공 경로만 지난다(다시 받기 · 에이전트 B 없음) · 드릴 DB 는 컨테이너라 명령 덮어쓰기(`docker stop --signal SIGINT` 등)를 쓴다 · 기본 명령(`pg_ctl` 등)은 실물 호스트에서 돌려 보지 않았다(Linux 에서 root 로 돌면 `pg_rewind` 가 거부한다 — R9 에서 서비스 계정 · 덮어쓰기 안내) · DB 비밀번호가 Solution 원장에 평문 · 짝을 지워도 종료 역할을 보내지 않는다 · 버린 바이트에는 커밋 아닌 WAL 도 섞인다 |

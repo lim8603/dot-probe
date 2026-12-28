@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body { margin: 0; }
+a { color: #1565C0; } a:hover { color: #0D47A1; }
+</style>
+</helmet>
+<div style="{{ wrap }}">
+  <div style="{{ headRow }}">
+    <span style="{{ headTitle }}">작업 스텝</span>
+    <sc-if value="{{ isEdit }}" hint-placeholder-val="{{ true }}">
+      <button style="{{ addBtn }}" onClick="{{ onAdd }}">{{ plusIcon }}스텝 추가</button>
+    </sc-if>
+  </div>
+
+  <sc-if value="{{ isReadonly }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ lockBanner }}">{{ lockIcon }}승인된 지시서는 편집할 수 없습니다 — 새 버전을 만드세요</div>
+  </sc-if>
+
+  <sc-if value="{{ isEmpty }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ emptyBox }}">
+      <span style="{{ emptyIconWrap }}">{{ emptyIcon }}</span>
+      <div style="{{ emptyText }}">스텝을 추가해 지시서를 구성하세요</div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ isPopulated }}" hint-placeholder-val="{{ true }}">
+    <div style="{{ listBox }}">
+      <sc-for list="{{ steps }}" as="s" hint-placeholder-count="4">
+        <div style="{{ s._rowStyle }}">
+          <div style="{{ s._cardStyle }}">
+            <span style="{{ s._dragIconWrap }}">{{ dragIcon }}</span>
+            <span style="{{ s._seqBadge }}">{{ s.seq }}</span>
+            <sc-if value="{{ s._hasType }}" hint-placeholder-val="{{ true }}">
+              <span style="{{ s._typeChip }}">{{ s.typeLabel }}</span>
+            </sc-if>
+            <span style="{{ s._summary }}">{{ s.body }}</span>
+            <div style="{{ s._actionsWrap }}">
+              <button style="{{ s._editBtn }}" onClick="{{ s._toggleExpand }}" title="편집">{{ pencilIcon }}</button>
+              <sc-if value="{{ isEdit }}" hint-placeholder-val="{{ true }}">
+                <button style="{{ s._delBtn }}" onClick="{{ s._onDelete }}" title="삭제">{{ trashIcon }}</button>
+              </sc-if>
+            </div>
+          </div>
+
+          <sc-if value="{{ s._expanded }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ s._expandBox }}">
+              <div style="{{ fieldRow }}">
+                <div style="{{ fieldColSm }}">
+                  <label style="{{ label }}">카테고리 (선택)</label>
+                  <select style="{{ selectSm }}" value="{{ s.type }}" onChange="{{ s._onTypeChange }}" disabled="{{ isReadonly }}">
+                    <option value="">— 없음 —</option>
+                    <option value="move">이동</option>
+                    <option value="perceive">인식</option>
+                    <option value="manipulate">조작</option>
+                    <option value="verify">확인</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style="{{ fieldColFull }}">
+                <label style="{{ label }}">지시 본문 <span style="{{ req }}">필수</span></label>
+                <textarea style="{{ bodyTextarea }}" value="{{ s.body }}" onChange="{{ s._onBody }}" placeholder="지정된 랙 앞에 정차하고 QR 코드를 스캔하여 위치를 확인한다." disabled="{{ isReadonly }}" rows="3"></textarea>
+                <div style="{{ charCount }}">{{ s._charCount }}자 · 로봇이 자연어로 해석해 수행합니다</div>
+              </div>
+
+
+            </div>
+          </sc-if>
+        </div>
+        <sc-if value="{{ s._showPlaceholder }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ dragPlaceholder }}">{{ dragPlaceholderText }}</div>
+        </sc-if>
+      </sc-for>
+    </div>
+  </sc-if>
+
+  <div style="{{ footerCaption }}">{{ footerText }}</div>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:760,&quot;height&quot;:760},&quot;mode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;edit&quot;,&quot;options&quot;:[&quot;edit&quot;,&quot;readonly&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dragState&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;idle&quot;,&quot;options&quot;:[&quot;idle&quot;,&quot;dragging&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;stepCount&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;populated&quot;,&quot;options&quot;:[&quot;populated&quot;,&quot;empty&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    const seeded = this.seedSteps(props.stepCount);
+    this.state = { steps: seeded, expandedId: seeded.length ? 2 : null };
+  }
+
+  seedSteps(stepCount) {
+    if (stepCount === "empty") return [];
+    return [
+      { id: 1, type: "move", body: "지정된 랙 앞에 정차하고 QR 코드를 스캔하여 위치를 확인한다." },
+      { id: 2, type: "manipulate", body: "적재함을 개방하고 대상 품목을 픽업한다. 파손 위험 품목은 저속 모드로 전환한다." },
+      { id: 3, type: "verify", body: "품목 수량과 라벨을 대조하고 이상 시 관제에 보고한다." },
+      { id: 4, type: "", body: "완료 후 원위치로 복귀하고 대기 상태로 전환한다." },
+    ];
+  }
+
+  componentDidUpdate(prevProps) {
+    if (prevProps.stepCount !== this.props.stepCount) {
+      const seeded = this.seedSteps(this.props.stepCount);
+      this.setState({ steps: seeded, expandedId: seeded.length ? 2 : null });
+    }
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
+      inputBg: "#242424", headBg: "#242424", chipBg: "#333",
+      move: "#42A5F5", moveBg: "rgba(66,165,245,.14)",
+      perceive: "#BA68C8", perceiveBg: "rgba(186,104,200,.16)",
+      manipulate: "#FFB74D", manipulateBg: "rgba(255,183,77,.16)",
+      verify: "#66BB6A", verifyBg: "rgba(102,187,106,.14)",
+      error: "#EF5350",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
+      inputBg: "#ffffff", headBg: "#fafafa", chipBg: "#eceff1",
+      move: "#1565C0", moveBg: "rgba(21,101,192,.08)",
+      perceive: "#8E24AA", perceiveBg: "rgba(142,36,170,.08)",
+      manipulate: "#EF6C00", manipulateBg: "rgba(239,108,0,.08)",
+      verify: "#2E7D32", verifyBg: "rgba(46,125,50,.08)",
+      error: "#D32F2F",
+    };
+  }
+
+  icon(name, size, color) {
+    const s = size || 15;
+    const svg = (children, sw) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: color || "currentColor", strokeWidth: sw || 2, strokeLinecap: "round", strokeLinejoin: "round", style: { flex: "none" } }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    const c = (cx, cy, r, k) => React.createElement("circle", { key: k, cx: cx, cy: cy, r: r });
+    if (name === "plus") return svg([p("M12 5v14", "a"), p("M5 12h14", "b")]);
+    if (name === "grip") return svg([c(9, 6, 1.3, "a"), c(15, 6, 1.3, "b"), c(9, 12, 1.3, "c"), c(15, 12, 1.3, "d"), c(9, 18, 1.3, "e"), c(15, 18, 1.3, "f")], 0);
+    if (name === "pencil") return svg([p("M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z", "a")]);
+    if (name === "trash") return svg([p("M3 6h18", "a"), p("M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "b"), p("M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "c")]);
+    if (name === "lock") return svg([React.createElement("rect", { key: "r", x: 3, y: 11, width: 18, height: 11, rx: 2 }), p("M7 11V7a5 5 0 0 1 10 0v4", "b")]);
+    if (name === "layers") return svg([p("m12 2 9 5-9 5-9-5 9-5Z", "a"), p("m3 12 9 5 9-5", "b")]);
+    if (name === "clip") return svg([p("M21.44 11.05 12.25 20.24a5.5 5.5 0 0 1-7.78-7.78l9.19-9.19a3.67 3.67 0 0 1 5.19 5.19L9.66 17.65a1.83 1.83 0 0 1-2.59-2.59l8.49-8.49", "a")]);
+    return svg([]);
+  }
+
+  typeMeta(t, type) {
+    const map = {
+      move: { label: "이동", fg: t.move, bg: t.moveBg },
+      perceive: { label: "인식", fg: t.perceive, bg: t.perceiveBg },
+      manipulate: { label: "조작", fg: t.manipulate, bg: t.manipulateBg },
+      verify: { label: "확인", fg: t.verify, bg: t.verifyBg },
+    };
+    return map[type] || null;
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const isEdit = (this.props.mode ?? "edit") === "edit";
+    const isReadonly = !isEdit;
+    const dragging = (this.props.dragState ?? "idle") === "dragging";
+    const list = this.state.steps;
+
+    const btnBase = "display:inline-flex; align-items:center; gap:6px; white-space:nowrap; border-radius:4px; padding:0 13px; height:32px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;";
+
+    const steps = list.map((s, i) => {
+      const meta = this.typeMeta(t, s.type);
+      const isDraggedRow = dragging && i === 1;
+      const expanded = this.state.expandedId === s.id && isEdit;
+      return {
+        seq: i + 1, typeLabel: meta ? meta.label : "", body: s.body || "",
+        type: s.type,
+        _hasType: !!meta,
+        _expanded: expanded,
+        _charCount: (s.body || "").length,
+        _showPlaceholder: dragging && i === 2,
+        _rowStyle: "display:flex; flex-direction:column;",
+        _cardStyle: "display:flex; align-items:center; gap:10px; padding:11px 14px; background:" + t.paper + "; border:1px solid " + t.borderSoft + "; border-radius:8px; margin-bottom:8px;" +
+          (isDraggedRow ? " box-shadow:0 8px 20px rgba(0,0,0,.22); transform:rotate(-0.6deg) scale(1.01); opacity:.97; border-color:" + t.primary + ";" : ""),
+        _dragIconWrap: "flex:none; display:flex; color:" + t.textFaint + ";" + (isEdit ? " cursor:grab;" : " opacity:.35;"),
+        _seqBadge: "flex:none; width:22px; height:22px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:" + t.chipBg + "; color:" + t.textMute + "; font-size:11.5px; font-weight:700; font-variant-numeric:tabular-nums;",
+        _typeChip: meta ? ("flex:none; display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:11.5px; font-weight:700; background:" + meta.bg + "; color:" + meta.fg + ";") : "",
+        _summary: "flex:1; min-width:0; font-size:13px; color:" + t.textMute + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+        _actionsWrap: "flex:none; display:flex; align-items:center; gap:2px;",
+        _editBtn: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border:none; background:transparent; color:" + t.textMute + "; border-radius:4px; cursor:pointer;",
+        _delBtn: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border:none; background:transparent; color:" + t.errInk + "; border-radius:4px; cursor:pointer;",
+        _toggleExpand: () => this.setState(st => ({ expandedId: st.expandedId === s.id ? null : s.id })),
+        _onDelete: () => this.setState(st => ({ steps: st.steps.filter(x => x.id !== s.id) })),
+        _onTypeChange: (e) => this.setState(st => ({ steps: st.steps.map(x => x.id === s.id ? Object.assign({}, x, { type: e.target.value }) : x) })),
+        _onBody: (e) => this.setState(st => ({ steps: st.steps.map(x => x.id === s.id ? Object.assign({}, x, { body: e.target.value }) : x) })),
+        _expandBox: "display:flex; flex-direction:column; gap:12px; padding:14px 16px; margin:-4px 0 8px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + "; border-radius:8px;",
+      };
+    });
+
+    return {
+      wrap: "display:flex; flex-direction:column; width:100%; box-sizing:border-box; background:" + t.pageBg + "; padding:20px; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; min-height:100%; gap:12px;",
+      headRow: "display:flex; align-items:center; justify-content:space-between;",
+      headTitle: "font-size:15px; font-weight:700; color:" + t.text + ";",
+      isEdit: isEdit,
+      addBtn: btnBase + " border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + ";",
+      onAdd: () => this.setState(st => {
+        const id = Date.now();
+        return { steps: st.steps.concat([{ id: id, type: "", body: "" }]), expandedId: id };
+      }),
+      plusIcon: this.icon("plus", 14),
+
+      isReadonly: isReadonly,
+      lockBanner: "display:flex; align-items:center; gap:7px; font-size:12.5px; color:" + t.textFaint + "; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px; padding:9px 13px;",
+      lockIcon: this.icon("lock", 13),
+
+      isEmpty: list.length === 0, isPopulated: list.length > 0,
+      emptyBox: "display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; padding:44px 20px; border:1.5px dashed " + t.border + "; border-radius:8px; background:" + t.paper + ";",
+      emptyIconWrap: "color:" + t.textFaint + "; display:flex;",
+      emptyIcon: this.icon("layers", 26),
+      emptyText: "font-size:13.5px; color:" + t.textFaint + ";",
+
+      listBox: "display:flex; flex-direction:column;",
+      steps: steps,
+      dragIcon: this.icon("grip", 15),
+      pencilIcon: this.icon("pencil", 14),
+      trashIcon: this.icon("trash", 14),
+      clipIcon: this.icon("clip", 13),
+      dragPlaceholder: "display:flex; align-items:center; justify-content:center; height:44px; border:1.5px dashed " + t.primary + "; border-radius:8px; background:" + (this.props.dark ? "rgba(66,165,245,.08)" : "rgba(21,101,192,.05)") + "; margin-bottom:8px; font-size:11.5px; color:" + t.primary + ";",
+      dragPlaceholderText: "여기에 놓으면 순번이 재배정됩니다",
+
+      fieldRow: "display:flex; gap:14px; flex-wrap:wrap;",
+      fieldColSm: "display:flex; flex-direction:column; gap:5px; width:160px;",
+      fieldColFull: "display:flex; flex-direction:column; gap:5px;",
+      label: "font-size:11.5px; font-weight:600; color:" + t.textMute + "; display:flex; align-items:center; gap:6px;",
+      req: "font-size:10px; font-weight:700; color:" + t.primary + "; background:" + (this.props.dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") + "; padding:1px 6px; border-radius:3px;",
+      selectSm: "width:100%; box-sizing:border-box; height:34px; padding:0 10px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.inputBg + "; color:" + t.text + "; font:inherit; font-size:13px;",
+      bodyTextarea: "width:100%; box-sizing:border-box; padding:10px 12px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.inputBg + "; color:" + t.text + "; font:inherit; font-size:13.5px; line-height:1.55; resize:vertical; min-height:70px;",
+      charCount: "font-size:11px; color:" + t.textFaint + ";",
+
+      attachRow: "display:flex; align-items:center; gap:10px;",
+      attachBtn: "display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 12px; border-radius:4px; border:1px dashed " + t.border + "; background:transparent; color:" + t.textFaint + "; font:inherit; font-size:12px; font-weight:600; cursor:not-allowed; white-space:nowrap;",
+      attachHint: "font-size:11.5px; color:" + t.textFaint + ";",
+      hashNote: "font-size:11.5px; color:" + t.textFaint + ";",
+
+      footerCaption: "font-size:12px; color:" + t.textFaint + "; margin-top:2px;",
+      footerText: "총 " + list.length + " 스텝" + (isEdit ? " · 저장 시 해시 갱신" : ""),
+    };
+  }
+}
+
+</script>
+</body>
+</html>

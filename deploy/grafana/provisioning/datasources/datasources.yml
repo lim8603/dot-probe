@@ -1,0 +1,28 @@
+# Grafana datasource provisioning.
+# Values are interpolated from the container environment (see docker-compose.yml).
+apiVersion: 1
+
+datasources:
+  - name: Probe InfluxDB
+    type: influxdb
+    access: proxy
+    url: http://influxdb:8086
+    jsonData:
+      version: Flux
+      organization: ${PROBE_INFLUXDB_ORG}
+      defaultBucket: ${PROBE_INFLUXDB_BUCKET}
+    secureJsonData:
+      token: ${PROBE_INFLUXDB_TOKEN}
+
+  - name: Probe PostgreSQL
+    type: postgres
+    access: proxy
+    url: postgres:5432
+    user: ${PROBE_POSTGRES_USER}
+    database: ${PROBE_POSTGRES_DB}
+    jsonData:
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: true
+    secureJsonData:
+      password: ${PROBE_POSTGRES_PASSWORD}

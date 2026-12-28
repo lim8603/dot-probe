@@ -1,0 +1,659 @@
+{
+  "geometry": {},
+  "semantic": {
+    "zones": [
+      {
+        "id": "Z-WORK-A",
+        "label": "라인사이드 A",
+        "polygon": {
+          "vertices": [
+            [
+              22,
+              23
+            ],
+            [
+              52,
+              23
+            ],
+            [
+              52,
+              25.5
+            ],
+            [
+              22,
+              25.5
+            ]
+          ]
+        },
+        "tags": [
+          "work"
+        ]
+      },
+      {
+        "id": "Z-WORK-B",
+        "label": "라인사이드 B",
+        "polygon": {
+          "vertices": [
+            [
+              22,
+              16
+            ],
+            [
+              52,
+              16
+            ],
+            [
+              52,
+              18.5
+            ],
+            [
+              22,
+              18.5
+            ]
+          ]
+        },
+        "tags": [
+          "work"
+        ]
+      },
+      {
+        "id": "Z-ROUTE-C",
+        "label": "중앙 통로",
+        "polygon": {
+          "vertices": [
+            [
+              15,
+              19
+            ],
+            [
+              52,
+              19
+            ],
+            [
+              52,
+              23
+            ],
+            [
+              15,
+              23
+            ]
+          ]
+        },
+        "tags": [
+          "route"
+        ]
+      },
+      {
+        "id": "Z-CHARGE",
+        "label": "충전 스테이션",
+        "polygon": {
+          "vertices": [
+            [
+              43,
+              0.5
+            ],
+            [
+              55,
+              0.5
+            ],
+            [
+              55,
+              6
+            ],
+            [
+              43,
+              6
+            ]
+          ]
+        },
+        "tags": [
+          "charge"
+        ]
+      },
+      {
+        "id": "Z-RESTRICT",
+        "label": "U-리턴 설비",
+        "polygon": {
+          "vertices": [
+            [
+              52,
+              13
+            ],
+            [
+              59.5,
+              13
+            ],
+            [
+              59.5,
+              28
+            ],
+            [
+              52,
+              28
+            ]
+          ]
+        },
+        "tags": [
+          "restricted"
+        ]
+      }
+    ],
+    "equipments": [
+      {
+        "id": "EQ-CH1",
+        "label": "충전기 1",
+        "equipment_type": "Charger",
+        "pose": {
+          "x": 45,
+          "y": 2,
+          "theta": 1.5707963267948966
+        },
+        "properties": {}
+      },
+      {
+        "id": "EQ-CH2",
+        "label": "충전기 2",
+        "equipment_type": "Charger",
+        "pose": {
+          "x": 49,
+          "y": 2,
+          "theta": 1.5707963267948966
+        },
+        "properties": {}
+      },
+      {
+        "id": "EQ-CH3",
+        "label": "충전기 3",
+        "equipment_type": "Charger",
+        "pose": {
+          "x": 53,
+          "y": 2,
+          "theta": 1.5707963267948966
+        },
+        "properties": {}
+      },
+      {
+        "id": "EQ-RACK-N",
+        "label": "창고 북 랙",
+        "equipment_type": "Rack",
+        "pose": {
+          "x": 11.7,
+          "y": 30,
+          "theta": 0
+        },
+        "properties": {}
+      },
+      {
+        "id": "EQ-RACK-S",
+        "label": "창고 남 랙",
+        "equipment_type": "Rack",
+        "pose": {
+          "x": 11.7,
+          "y": 10,
+          "theta": 0
+        },
+        "properties": {}
+      }
+    ],
+    "ports": [
+      {
+        "id": "P-WH-N-1F",
+        "label": "창고 북 랙 1층",
+        "node_id": "N-RACK-N",
+        "level": 1,
+        "direct_comm": {
+          "protocol_id": "std-signal-less-transfer"
+        },
+        "equip_id": "EQ-RACK-N",
+        "contact_offset": {
+          "x": 400,
+          "y": 0,
+          "z": 300
+        }
+      },
+      {
+        "id": "P-WH-N-2F",
+        "label": "창고 북 랙 2층",
+        "node_id": "N-RACK-N",
+        "level": 2,
+        "direct_comm": {
+          "protocol_id": "std-signal-less-transfer"
+        },
+        "equip_id": "EQ-RACK-N",
+        "contact_offset": {
+          "x": 400,
+          "y": 0,
+          "z": 1300
+        }
+      },
+      {
+        "id": "P-WH-S",
+        "label": "창고 남 랙",
+        "node_id": "N-RACK-S",
+        "level": 1,
+        "direct_comm": {
+          "protocol_id": "std-signal-less-transfer"
+        },
+        "equip_id": "EQ-RACK-S",
+        "contact_offset": {
+          "x": 400,
+          "y": 0,
+          "z": 300
+        }
+      },
+      {
+        "id": "P-SHIP",
+        "label": "출하 포트",
+        "node_id": "N-SHIP",
+        "level": 1
+      }
+    ]
+  },
+  "operational": {},
+  "navigation": {
+    "route_nodes": [
+      {
+        "id": "N-WH-N",
+        "label": "창고 북 (랙 진입)",
+        "position": {
+          "x": 14,
+          "y": 30,
+          "theta": -1.5707963267948966
+        },
+        "constraints": []
+      },
+      {
+        "id": "N-RACK-N",
+        "label": "창고 북 랙 (도크)",
+        "position": {
+          "x": 12.5,
+          "y": 30,
+          "theta": 0
+        },
+        "constraints": [
+          "dock",
+          "no-rotation"
+        ]
+      },
+      {
+        "id": "N-WH-S",
+        "label": "창고 남 (랙 진입)",
+        "position": {
+          "x": 14,
+          "y": 10,
+          "theta": 1.5707963267948966
+        },
+        "constraints": []
+      },
+      {
+        "id": "N-RACK-S",
+        "label": "창고 남 랙 (도크)",
+        "position": {
+          "x": 12.5,
+          "y": 10,
+          "theta": 0
+        },
+        "constraints": [
+          "dock",
+          "no-rotation"
+        ]
+      },
+      {
+        "id": "N-DOOR-S",
+        "label": "남문",
+        "position": {
+          "x": 18,
+          "y": 10,
+          "theta": 0
+        },
+        "constraints": []
+      },
+      {
+        "id": "N-DOOR-N",
+        "label": "북문",
+        "position": {
+          "x": 18,
+          "y": 30,
+          "theta": 0
+        },
+        "constraints": []
+      },
+      {
+        "id": "N-W",
+        "label": "서측 분기",
+        "position": {
+          "x": 18,
+          "y": 21,
+          "theta": 0
+        },
+        "constraints": []
+      },
+      {
+        "id": "N-C1",
+        "label": "라인 중앙 1",
+        "position": {
+          "x": 30,
+          "y": 21,
+          "theta": 0
+        },
+        "constraints": []
+      },
+      {
+        "id": "N-C2",
+        "label": "라인 중앙 2",
+        "position": {
+          "x": 44,
+          "y": 21,
+          "theta": 0
+        },
+        "constraints": []
+      },
+      {
+        "id": "N-C3",
+        "label": "라인 중앙 3",
+        "position": {
+          "x": 51,
+          "y": 21,
+          "theta": 0
+        },
+        "constraints": []
+      },
+      {
+        "id": "N-S1",
+        "label": "남 회랑 1",
+        "position": {
+          "x": 32,
+          "y": 8,
+          "theta": 0
+        },
+        "constraints": []
+      },
+      {
+        "id": "N-S2",
+        "label": "남 회랑 2",
+        "position": {
+          "x": 46,
+          "y": 8,
+          "theta": 0
+        },
+        "constraints": []
+      },
+      {
+        "id": "N-CH1",
+        "label": "충전 도크 1",
+        "service_point": true,
+        "position": {
+          "x": 45,
+          "y": 4.5,
+          "theta": -1.5707963267948966
+        },
+        "constraints": []
+      },
+      {
+        "id": "N-CH2",
+        "label": "충전 도크 2",
+        "service_point": true,
+        "position": {
+          "x": 49,
+          "y": 4.5,
+          "theta": -1.5707963267948966
+        },
+        "constraints": []
+      },
+      {
+        "id": "N-CH3",
+        "label": "충전 도크 3",
+        "service_point": true,
+        "position": {
+          "x": 53,
+          "y": 4.5,
+          "theta": -1.5707963267948966
+        },
+        "constraints": []
+      },
+      {
+        "id": "N-N1",
+        "label": "북 회랑 1",
+        "position": {
+          "x": 36,
+          "y": 34,
+          "theta": 0
+        },
+        "constraints": []
+      },
+      {
+        "id": "N-N2",
+        "label": "북 회랑 2",
+        "position": {
+          "x": 52,
+          "y": 34,
+          "theta": 0
+        },
+        "constraints": []
+      },
+      {
+        "id": "N-SHIP",
+        "label": "출하장",
+        "position": {
+          "x": 55.5,
+          "y": 32.5,
+          "theta": 0
+        },
+        "constraints": []
+      }
+    ],
+    "route_links": [
+      {
+        "id": "L-RING-1",
+        "from": "N-WH-S",
+        "to": "N-WH-N"
+      },
+      {
+        "id": "L-RING-1~r",
+        "from": "N-WH-N",
+        "to": "N-WH-S"
+      },
+      {
+        "id": "L-RING-2",
+        "from": "N-WH-N",
+        "to": "N-DOOR-N"
+      },
+      {
+        "id": "L-RING-2~r",
+        "from": "N-DOOR-N",
+        "to": "N-WH-N"
+      },
+      {
+        "id": "L-RING-3",
+        "from": "N-DOOR-N",
+        "to": "N-W"
+      },
+      {
+        "id": "L-RING-3~r",
+        "from": "N-W",
+        "to": "N-DOOR-N"
+      },
+      {
+        "id": "L-RING-4",
+        "from": "N-W",
+        "to": "N-DOOR-S"
+      },
+      {
+        "id": "L-RING-4~r",
+        "from": "N-DOOR-S",
+        "to": "N-W"
+      },
+      {
+        "id": "L-RING-5",
+        "from": "N-DOOR-S",
+        "to": "N-WH-S"
+      },
+      {
+        "id": "L-RING-5~r",
+        "from": "N-WH-S",
+        "to": "N-DOOR-S"
+      },
+      {
+        "id": "L-S-1",
+        "from": "N-DOOR-S",
+        "to": "N-S1"
+      },
+      {
+        "id": "L-S-1~r",
+        "from": "N-S1",
+        "to": "N-DOOR-S"
+      },
+      {
+        "id": "L-S-2",
+        "from": "N-S1",
+        "to": "N-S2"
+      },
+      {
+        "id": "L-S-2~r",
+        "from": "N-S2",
+        "to": "N-S1"
+      },
+      {
+        "id": "L-CH-1",
+        "from": "N-S2",
+        "to": "N-CH1"
+      },
+      {
+        "id": "L-CH-1~r",
+        "from": "N-CH1",
+        "to": "N-S2"
+      },
+      {
+        "id": "L-CH-2",
+        "from": "N-S2",
+        "to": "N-CH2"
+      },
+      {
+        "id": "L-CH-2~r",
+        "from": "N-CH2",
+        "to": "N-S2"
+      },
+      {
+        "id": "L-CH-3",
+        "from": "N-S2",
+        "to": "N-CH3"
+      },
+      {
+        "id": "L-CH-3~r",
+        "from": "N-CH3",
+        "to": "N-S2"
+      },
+      {
+        "id": "L-C-1",
+        "from": "N-W",
+        "to": "N-C1"
+      },
+      {
+        "id": "L-C-1~r",
+        "from": "N-C1",
+        "to": "N-W"
+      },
+      {
+        "id": "L-C-2",
+        "from": "N-C1",
+        "to": "N-C2"
+      },
+      {
+        "id": "L-C-2~r",
+        "from": "N-C2",
+        "to": "N-C1"
+      },
+      {
+        "id": "L-C-3",
+        "from": "N-C2",
+        "to": "N-C3"
+      },
+      {
+        "id": "L-C-3~r",
+        "from": "N-C3",
+        "to": "N-C2"
+      },
+      {
+        "id": "L-N-1",
+        "from": "N-DOOR-N",
+        "to": "N-N1"
+      },
+      {
+        "id": "L-N-1~r",
+        "from": "N-N1",
+        "to": "N-DOOR-N"
+      },
+      {
+        "id": "L-N-2",
+        "from": "N-N1",
+        "to": "N-N2"
+      },
+      {
+        "id": "L-N-2~r",
+        "from": "N-N2",
+        "to": "N-N1"
+      },
+      {
+        "id": "L-N-3",
+        "from": "N-N2",
+        "to": "N-SHIP"
+      },
+      {
+        "id": "L-N-3~r",
+        "from": "N-SHIP",
+        "to": "N-N2"
+      },
+      {
+        "id": "L-RACK-N",
+        "from": "N-WH-N",
+        "to": "N-RACK-N",
+        "drive": {
+          "precise": true
+        }
+      },
+      {
+        "id": "L-RACK-N~r",
+        "from": "N-RACK-N",
+        "to": "N-WH-N",
+        "drive": {
+          "orientation": 3.141592653589793,
+          "precise": true
+        }
+      },
+      {
+        "id": "L-RACK-S",
+        "from": "N-WH-S",
+        "to": "N-RACK-S",
+        "drive": {
+          "precise": true
+        }
+      },
+      {
+        "id": "L-RACK-S~r",
+        "from": "N-RACK-S",
+        "to": "N-WH-S",
+        "drive": {
+          "orientation": 3.141592653589793,
+          "precise": true
+        }
+      }
+    ]
+  },
+  "protocols": [
+    {
+      "id": "std-signal-less-transfer",
+      "version": 1,
+      "medium": "NONE",
+      "body": {
+        "signals": { "robot_to_equipment": [], "equipment_to_robot": [] },
+        "stages": [
+          { "name": "로봇 도킹", "expect": [], "output": [], "timeout_s": 300, "action": "dock" },
+          { "name": "로봇 이재", "expect": [], "output": [], "timeout_s": 60, "action": "transfer" },
+          { "name": "로봇 이재 완료", "expect": [], "output": [], "timeout_s": 60, "action": "transfer_done" },
+          { "name": "로봇 언도킹", "expect": [], "output": [], "timeout_s": 300, "action": "undock" }
+        ]
+      },
+      "digest": "27e797e03fefca57947e5b8b6446eddbfec62f518dc29b77a5816cc4f74ea12d"
+    }
+  ]
+}

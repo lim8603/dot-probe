@@ -1,0 +1,21 @@
+[package]
+name = "probe-handshake"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "The robot's side of an equipment port's protocol: a pure, synchronous state machine that runs one handshake from a resolved protocol."
+
+[dependencies]
+probe-device = { path = "../../ports/probe-device" }
+probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
+probe-world = { path = "../probe-world" }
+thiserror.workspace = true
+
+[dev-dependencies]
+probe-world = { path = "../probe-world", features = ["seeded-protocols"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

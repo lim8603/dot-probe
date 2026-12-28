@@ -1,0 +1,182 @@
+{
+  "app": {
+    "brand": "Probe",
+    "brandSub": "Fleet Console",
+    "alarms": "活动报警",
+    "alarmsNoWarnings": "活动报警 · 不含警告",
+    "softwareUnknown": "软件安装状态未知（Solution 服务器无应答）",
+    "bellExcludesWarnings": "报警数不含警告"
+  },
+  "nav": {
+    "section": {
+      "operations": "运营",
+      "design": "设计",
+      "assets": "资产",
+      "work": "作业",
+      "system": "系统"
+    },
+    "fleet": "管控",
+    "analysis": "分析",
+    "solutions": "解决方案",
+    "compare": "比较",
+    "orderSim": "仿真",
+    "robotSim": "机器人",
+    "environment": "环境",
+    "organizations": "组织",
+    "users": "用户",
+    "backgrounds": "底图",
+    "robots": "机器人",
+    "equipments": "设备",
+    "protocols": "设备协议",
+    "payloads": "载荷",
+    "payloadTags": "行驶配置",
+    "workInstructions": "作业指导书",
+    "jobTemplates": "作业模板",
+    "swPackages": "软件",
+    "settings": "设置",
+    "fleetPairs": "管控冗余",
+    "driving": "驾驶",
+    "collapse": "收起菜单",
+    "expand": "展开菜单",
+    "back": "后退",
+    "forward": "前进",
+    "page": {
+      "orderSim": "订单仿真",
+      "compare": "解决方案比较"
+    },
+    "breadcrumb": "当前位置"
+  },
+  "connection": {
+    "connected": "管控服务器已连接",
+    "connecting": "正在连接管控服务器",
+    "disconnected": "管控服务器已断开",
+    "refused": "管控服务器拒绝认证"
+  },
+  "language": "语言",
+  "theme": {
+    "toggleLight": "切换到浅色模式",
+    "toggleDark": "切换到深色模式"
+  },
+  "error": {
+    "title": "出现问题",
+    "description": "渲染此视图时发生错误。",
+    "retry": "重试",
+    "notFetched": "无法加载此页面",
+    "notFetchedWhy": "与服务器的连接已中断，或服务器已更新。",
+    "serverSilent": "服务器没有响应。连接恢复后请重试。",
+    "toMonitor": "前往管控"
+  },
+  "placeholder": {
+    "comingSoon": "即将推出"
+  },
+  "pendingContract": {
+    "value": "契约尚未提供",
+    "legend": "* 契约准备中"
+  },
+  "user": {
+    "menu": "用户菜单"
+  },
+  "typeSwap": {
+    "generic": "通用 · 系统提供"
+  },
+  "action": {
+    "actions": "操作",
+    "close": "关闭",
+    "add": "添加",
+    "edit": "编辑",
+    "delete": "删除",
+    "cancel": "取消",
+    "save": "保存",
+    "copy": "复制",
+    "copied": "已复制",
+    "more": "更多"
+  },
+    "file": {
+      "pick": "选择文件",
+      "none": "未选择文件",
+      "replace": "替换",
+      "remove": "移除文件"
+    },
+  "crud": {
+    "created": "已创建。",
+    "updated": "已保存。",
+    "deleted": "已删除。",
+    "failed": "请求失败：{{detail}}",
+    "listFailed": "无法加载列表：{{detail}}",
+    "saving": "保存中…",
+    "conflictTitle": "其他用户已先修改了此项目",
+    "conflictCaption": "重新加载将丢弃正在输入的内容。",
+    "conflictReload": "重新加载最新内容",
+    "deleteTitle": "确认删除",
+    "deleteMessage": "确定删除“{{name}}”吗？",
+    "deleteCaption": "如有其他数据引用，删除将被拒绝。",
+    "lastEdited": "最后修改：{{when}}",
+    "choose": "请选择…",
+    "noMatch": "没有匹配的项目。",
+    "chooseFirst": "尚未选择：{{fields}}"
+  },
+  "empty": {
+    "title": "尚无任何项目",
+    "filtered": "没有符合条件的项目",
+    "unread": "列表内容未知",
+    "description": "添加项目后，将在此列表中显示。"
+  },
+  "detail": {
+    "compose": "构成",
+    "editing": "编辑中",
+    "advanced": "更多属性（{{count}}）"
+  },
+  "editBar": {
+    "label": "保存栏",
+    "inPlace": "没有解决方案固定 v{{version}}，将原地保存",
+    "pinned": "{{count}} 个解决方案固定了此版本 → 保存后为 v{{next}}",
+    "always": "保存后为 v{{next}}"
+  },
+  "versions": {
+    "tab": "版本",
+    "loading": "正在加载版本…",
+    "error": "无法加载版本：{{detail}}",
+    "empty": "没有版本记录",
+    "current": "当前",
+    "column": {
+      "version": "版本",
+      "publishedAt": "发布时间",
+      "publishedBy": "发布者",
+      "origin": "来源",
+      "references": "引用"
+    },
+    "origin": {
+      "save": "保存",
+      "restored": "从 v{{from}} 恢复",
+      "import": "导入",
+      "importFormat": "导入 · {{format}}",
+      "editor": "编辑器",
+      "blank": "空白背景"
+    },
+    "restore": "恢复",
+    "restoreAction": "恢复",
+    "restoreTitle": "恢复到 v{{version}}",
+    "restoreSub": "将该版本的内容作为新版本重新发布。当前版本仍保留在记录中。",
+    "restoreConfirm": "恢复后将成为 v{{next}}，来源将记为「从 v{{from}} 恢复」。",
+    "restoreConfirmInPlace": "没有解决方案固定 v{{head}}，将原地恢复，来源将记为「从 v{{from}} 恢复」。",
+    "restored": "已将 v{{from}} 恢复为 v{{to}}。"
+  },
+  "status": {
+    "robots": "{{online}} 台机器人在线 · {{charging}} 台充电中",
+    "latency": "延迟 {{ms}}ms",
+    "latencyUnknown": "延迟 —",
+    "build": "v{{version}} · {{clock}}"
+  },
+  "pickOrType": {
+    "none": "无"
+  },
+  "minimap": {
+    "tip": "小地图",
+    "collapse": "收起小地图",
+    "expand": "展开小地图"
+  },
+  "perf": {
+    "save": "保存 JSON",
+    "reset": "重新计时"
+  }
+}

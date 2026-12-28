@@ -1,0 +1,53 @@
+[package]
+name = "probe-robot-sim-server"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Drive simulation server: runs many virtual robots in one process, each assembled exactly as the robot server assembles one."
+
+[[bin]]
+name = "robot-sim-serve"
+path = "src/main.rs"
+
+[features]
+# The simulator's entrance may be served without TLS: compiled only with this feature.
+insecure-plaintext = ["probe-tls/insecure-plaintext"]
+
+[dependencies]
+axum = { workspace = true }
+probe-auth = { path = "../../core/probe-auth" }
+probe-device-link-virtual = { path = "../../plugins/devices/links/probe-device-link-virtual" }
+probe-device-safety-scanner-virtual = { path = "../../plugins/devices/scanners/probe-device-safety-scanner-virtual" }
+probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit" }
+probe-math = { path = "../../core/probe-math" }
+probe-robot = { path = "../../core/probe-robot" }
+probe-robot-server = { path = "../robot" }
+probe-runtime = { path = "../../core/probe-runtime" }
+probe-tls = { path = "../../core/probe-tls", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+toml = "0.8"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+jsonwebtoken = { workspace = true }
+# The fleet's side of the link, and a broker in the test process for both to reach.
+probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
+probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit" }
+probe-world = { path = "../../core/probe-world", features = ["seeded-protocols"] }
+rumqttd = { workspace = true }
+# The entrance's router, called in the test process.
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+# The door drill dials the running simulator's entrance over TLS with a site it
+# issues.
+probe-tls = { path = "../../core/probe-tls", features = ["issue"] }
+tokio-rustls = { workspace = true }
+
+[lints]
+workspace = true

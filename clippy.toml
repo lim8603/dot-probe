@@ -1,0 +1,7 @@
+# Test code may unwrap freely: a panic there *is* the failure report, and
+# threading a Result through every assertion buys nothing. This covers `#[test]`
+# functions and `#[cfg(test)]` items, so the `unwrap_used` / `expect_used` deny
+# in `[workspace.lints.clippy]` lands only on production paths — which is the
+# whole point of the gate.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

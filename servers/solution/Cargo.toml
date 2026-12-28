@@ -1,0 +1,161 @@
+[package]
+name = "probe-solution-server"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Solution (site) management server (hexagon): master data CRUD, solution lifecycle, OTA and world packs."
+
+[lib]
+name = "probe_solution_server"
+path = "src/lib.rs"
+
+# Binaries are named `<server>-<verb>`. Cargo drops every crate's binaries into
+# the same `target/debug/`, so a bare verb like `serve` is both unattributable in
+# a process list and one `[[bin]]` declaration away from being overwritten by
+# another crate.
+[[bin]]
+name = "solution-migrate"
+path = "src/bin/migrate.rs"
+
+[[bin]]
+name = "solution-serve"
+path = "src/bin/serve.rs"
+
+# Same server plus the test-only forced-delete routes. `required-features` is
+# what makes this safe: a default `cargo build`/`cargo test` skips the target
+# entirely, so it can never be rebuilt without the feature and can never
+# overwrite `solution-serve`. Were one binary to serve both roles, `cargo test`
+# would silently produce a feature-less server that came up looking healthy.
+[[bin]]
+name = "solution-serve-test"
+path = "src/bin/serve_test.rs"
+required-features = ["test-support"]
+
+[[bin]]
+name = "solution-openapi"
+path = "src/bin/openapi.rs"
+
+# The side that **creates** signatures. A tool rather than a server, but it lives
+# in this crate to keep the key format and the signed bytes **one file away from
+# the verifying side** — split apart, one side would eventually change alone.
+[[bin]]
+name = "solution-sign-package"
+path = "src/bin/sign_package.rs"
+
+# Lays a reference seed out from its spec (ADR-100).
+[[bin]]
+name = "solution-seed"
+path = "src/bin/seed.rs"
+
+[features]
+# Test-only forced deletion — see `src/test_support.rs`.
+#
+# NEVER enable this for a shipped build. It compiles in routes that bypass the
+# logical delete, the single-live protection and the organization RESTRICT
+# guard. Being a cargo feature rather than a runtime flag is the point: with it
+# off, the code is not in the binary at all, so no misconfiguration can turn it
+# on.
+#
+# Release builds must therefore NOT use `--all-features` — that would pull this
+# in. Build shipped artifacts with the default feature set.
+test-support = []
+
+# Local development without certificates (ADR-041). Same rule as
+# `test-support`: with it off, no configuration can make this binary listen in
+# the clear, because the code that decides to do so is not compiled in.
+insecure-plaintext = ["probe-tls/insecure-plaintext"]
+
+[dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal", "fs"] }
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json", "migrate"] }
+axum = { workspace = true, features = ["multipart"] }
+# Serves the console's static build (`client/dist`) with an SPA index fallback
+# when PROBE_CONSOLE_DIR is set — the gateway-less deployment shape (ADR-059).
+tower-http = { version = "0.6", features = ["fs"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# Names every wrong value of a robot model's settings; axum already pulls it.
+serde_path_to_error = "0.1"
+uuid = { workspace = true }
+chrono = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+ed25519-dalek = { workspace = true }
+# Only for `solution-sign-package` key generation — OS entropy (`OsRng`).
+# Adds no crate to the tree: sqlx already pulls `rand`.
+rand = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+jsonwebtoken = { workspace = true }
+probe-auth = { path = "../../core/probe-auth" }
+# The REST error body (ADR-076).
+probe-rest = { path = "../../core/probe-rest", features = ["axum"] }
+bcrypt = { workspace = true }
+ipnet = { workspace = true }
+utoipa = { workspace = true }
+# The integration reference sheet as xlsx — the export on a live solution's detail.
+rust_xlsxwriter = { workspace = true }
+probe-world = { path = "../../core/probe-world", features = ["openapi"] }
+# Drive limits are saved only in the shape, and within the bounds, the robot
+# reads them by (ADR-099).
+probe-motion = { path = "../../core/probe-motion" }
+# The robot's alarm catalog and the rule of what a fleet may set of it: a robot model's
+# alarm settings are saved only as the robot takes them (ADR-079, ADR-088).
+probe-robot = { path = "../../core/probe-robot" }
+# Transport security — one place decides whether a surface listens over TLS
+# (ADR-041). `issue` is off: the certificate generator is a separate binary and
+# rcgen has no business in a shipped server.
+probe-tls = { path = "../../core/probe-tls", default-features = false, features = ["grpc"] }
+# For the capability catalogue only (ADR-038). The vocabulary lives beside the
+# `Capabilities` type that adapters report, so master data validates against the
+# same list the Fleet allocates on — three copies would meet only by spelling.
+probe-fleet-interface = { path = "../../ports/probe-fleet-interface", features = ["openapi"] }
+# Solution starts the fleet, so it speaks the fleet's gRPC (ADR-038 §InitFleet).
+probe-proto = { path = "../../proto/probe-proto" }
+# Consumes the inbound health stream — tonic's `Streaming` is a `Stream`, so it
+# needs the adapter.
+futures-util = { workspace = true }
+# Streams release bytes in chunks — an mpsc turned into a server stream.
+tokio-stream = { workspace = true }
+# The agent discovery payload rides UDP, not gRPC, so this edge encodes and
+# decodes the protobuf itself.
+prost = { workspace = true }
+# The browsing half of the second discovery path (ADR-047 §1); the agent
+# advertises with the same crate.
+mdns-sd = "0.20"
+# `tls-ring` — TLS/mTLS for the outbound gRPC clients and the inbound agent and
+# Fleet surfaces (ADR-041).
+tonic = { workspace = true, features = ["tls-ring"] }
+dxf = { workspace = true }
+tiny-skia = { workspace = true }
+# The site knowledge pack and seed specs are TOML, the idiom robot model files
+# already use, so a person can note why a value is what it is (ADR-100).
+toml = "0.8"
+
+[dev-dependencies]
+probe-world = { path = "../../core/probe-world", features = ["seeded-protocols"] }
+# The discovery loop is an integration between two crates, and a hand-rolled
+# responder in the test would only prove our decoder agrees with our encoder.
+# Standing the real agent up is what catches the two sides drifting.
+probe-agent-server = { path = "../agent", features = ["serve"] }
+# A robot model's settings are followed from the save to the robot through the fleet
+# itself, its broker and a conduit robot: two readings of one message would not show a
+# value either of them drops.
+probe-fleet-server = { path = "../fleet", features = ["serve"] }
+probe-robot-server = { path = "../robot" }
+probe-runtime = { path = "../../core/probe-runtime" }
+probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit", features = ["embedded-broker"] }
+probe-scheduler-greedy = { path = "../../plugins/strategies/orchestration/probe-scheduler-greedy" }
+probe-router-astar = { path = "../../plugins/strategies/orchestration/probe-router-astar" }
+probe-traffic-basic = { path = "../../plugins/strategies/orchestration/probe-traffic-basic" }
+rumqttd = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+
+[lints]
+workspace = true

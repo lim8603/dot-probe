@@ -1,0 +1,20 @@
+[package]
+name = "probe-proto"
+version = "0.1.0"
+description = "Protobuf/gRPC service definitions for Probe"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+prost.workspace = true
+prost-types.workspace = true
+tonic.workspace = true
+
+[build-dependencies]
+tonic-build.workspace = true
+
+# Workspace lints are intentionally not applied: the crate is tonic-build
+# generated code that does not conform to clippy pedantic. It is the only
+# workspace member exempt from `[workspace.lints.clippy]`.

@@ -1,0 +1,31 @@
+# A wireless field for robot-sim-serve --signal over the dev stack's map
+# (deploy/run-local-stack.ps1 -Signal), laid for the link loss drill
+# (deploy/drills/link_loss_drill.py): two Wi-Fi access points west and east of
+# the hub CH (19, 20), no racks, so every robot reads its link everywhere on the
+# map and none fades on its own; the drill fades a link through robot-sim's
+# entrance. A robot driving from N1 (14, 30) east to the corners (x 32 to 34)
+# roams from the west point to the east one. See ADR-110.
+#
+# Every node of the map, the curve seed's corners included, reads above -70 dBm,
+# well clear of the drop line. The numbers are the drill's, not a site's.
+
+path_loss_exponent = 3.0
+noise_floor_dbm = -95.0
+drop_below_dbm = -85.0
+jitter_db = 2.0
+
+[[ap]]
+x = 10.0
+y = 20.0
+tx_dbm = -30.0
+medium = "wifi"
+attach_id = "02:00:00:00:00:11"
+band = "ch36"
+
+[[ap]]
+x = 30.0
+y = 20.0
+tx_dbm = -30.0
+medium = "wifi"
+attach_id = "02:00:00:00:00:12"
+band = "ch149"

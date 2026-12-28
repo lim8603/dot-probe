@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+
+<div style="{{ cWrap }}">
+
+  <div style="{{ liveBar }}">
+    <span style="{{ liveBarLabel }}">솔루션</span>
+    <div style="{{ liveDropdownWrap }}">
+      <button style="{{ liveDropdownBtn }}" onClick="{{ onToggleLiveDropdown }}">
+        <span style="{{ liveDropdownBtnDot }}"></span>
+        <span style="{{ liveDropdownBtnLabel }}">{{ liveSelLabel }}</span>
+        <span style="{{ liveDropdownChevron }}">{{ chevronIconEl }}</span>
+      </button>
+      <sc-if value="{{ liveOpen }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ liveDropdownBackdrop }}" onClick="{{ onCloseLiveDropdown }}"></div>
+        <div style="{{ liveDropdownPopover }}">
+          <div style="{{ liveSearchWrap }}">
+            <input style="{{ liveSearchInput }}" placeholder="솔루션 검색…" value="{{ liveQuery }}" onChange="{{ onLiveSearchChange }}"></input>
+          </div>
+          <div style="{{ liveDropdownList }}">
+            <sc-for list="{{ filteredLives }}" as="lv" hint-placeholder-count="3">
+              <div style="{{ lv._rowStyle }}" onClick="{{ lv._onClick }}">
+                <span>{{ lv.label }}</span>
+                <span style="{{ lv._badgeStyle }}">Live</span>
+              </div>
+            </sc-for>
+            <sc-if value="{{ noLiveResults }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ liveDropdownEmpty }}">검색 결과가 없습니다.</div>
+            </sc-if>
+          </div>
+        </div>
+      </sc-if>
+    </div>
+  </div>
+
+  <div style="{{ tabBar }}">
+    <sc-for list="{{ tabs }}" as="tb" hint-placeholder-count="3">
+      <div style="{{ tb._style }}" onClick="{{ tb._onClick }}">{{ tb.label }}</div>
+    </sc-for>
+  </div>
+
+  <div style="{{ body }}">
+
+    <!-- ============ REPLAY ============ -->
+    <sc-if value="{{ isReplay }}" hint-placeholder-val="{{ true }}">
+      <div style="{{ replayGrid }}">
+        <div style="{{ bundleCol }}">
+          <div style="{{ colHeadTitle }}">Run Bundle</div>
+          <div style="{{ bundleHeadRow }}">
+            <div style="{{ headCellSm }}">시드</div>
+            <div style="{{ headCellSm }}">날짜</div>
+            <div style="{{ headCellSm }}">플러그인</div>
+            <div style="{{ headCellSm }}">처리량</div>
+          </div>
+          <div style="{{ bundleRowsBox }}">
+            <sc-for list="{{ bundles }}" as="b" hint-placeholder-count="4">
+              <div style="{{ b._rowStyle }}" onClick="{{ b._onClick }}">
+                <div style="{{ cellStrong }}">{{ b.seed }}</div>
+                <div style="{{ cellMute }}">{{ b.date }}</div>
+                <div style="{{ cellMute }}">{{ b.plugins }}</div>
+                <div style="{{ cellStrong }}">{{ b.throughput }}</div>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+
+        <div style="{{ mapCol }}">
+          <div style="{{ mapCanvas }}">
+            <div style="{{ mapGridBg }}"></div>
+            <sc-for list="{{ mapZones }}" as="z" hint-placeholder-count="2">
+              <div style="{{ z._style }}"><span style="{{ zoneLabelStyle }}">{{ z.label }}</span></div>
+            </sc-for>
+            <sc-for list="{{ mapDots }}" as="d" hint-placeholder-count="6">
+              <div style="{{ d._style }}" title="{{ d.title }}"></div>
+            </sc-for>
+            <div style="{{ mapCaption }}">{{ selBundleLabel }} 재생 중 · sim_time {{ simTimeLabel }}</div>
+          </div>
+
+          <div style="{{ timelineBox }}">
+            <div style="{{ timelineTrack }}">
+              <sc-for list="{{ eventMarkers }}" as="m" hint-placeholder-count="3">
+                <div style="{{ m._style }}" title="{{ m.label }}"></div>
+              </sc-for>
+              <input style="{{ timelineRange }}" type="range" min="0" max="100" value="{{ simTime }}" onChange="{{ onScrub }}"></input>
+            </div>
+            <div style="{{ controlsRow }}">
+              <button style="{{ ctrlBtn }}" onClick="{{ onStepBack }}">⏮</button>
+              <button style="{{ playBtn }}" onClick="{{ onPlayToggle }}">{{ playLabel }}</button>
+              <button style="{{ ctrlBtn }}" onClick="{{ onStepFwd }}">⏭</button>
+              <div style="{{ speedGroup }}">
+                <sc-for list="{{ speeds }}" as="sp" hint-placeholder-count="4">
+                  <div style="{{ sp._style }}" onClick="{{ sp._onClick }}">{{ sp.label }}</div>
+                </sc-for>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div style="{{ kpiCol }}">
+          <div style="{{ colHeadTitle }}">KPI</div>
+          <div style="{{ kpiChartCard }}">
+            <div style="{{ kpiChartTitle }}">처리량 <span style="{{ legendDotBlue }}"></span></div>
+            <svg width="100%" height="60" viewBox="0 0 220 60" preserveAspectRatio="none" style="display:block;">
+              <polyline points="{{ throughputPoints }}" fill="none" stroke="{{ primaryColor }}" stroke-width="2.5"></polyline>
+            </svg>
+          </div>
+          <div style="{{ kpiChartCard }}">
+            <div style="{{ kpiChartTitle }}">가동률 <span style="{{ legendDotTeal }}"></span></div>
+            <svg width="100%" height="60" viewBox="0 0 220 60" preserveAspectRatio="none" style="display:block;">
+              <polyline points="{{ utilPoints }}" fill="none" stroke="#00897B" stroke-width="2.5"></polyline>
+            </svg>
+          </div>
+        </div>
+      </div>
+    </sc-if>
+
+    <!-- ============ EVENT LOG ============ -->
+    <sc-if value="{{ isEventLog }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ filterRow }}">
+        <div style="{{ filterChipGroup }}">
+          <sc-for list="{{ eventTypeChips }}" as="ec" hint-placeholder-count="5">
+            <div style="{{ ec._style }}" onClick="{{ ec._onClick }}">{{ ec.label }}</div>
+          </sc-for>
+        </div>
+        <input style="{{ robotFilterInput }}" placeholder="로봇 ID 검색…" value="{{ robotFilter }}" onChange="{{ onRobotFilterChange }}"></input>
+        <select style="{{ timeRangeSelect }}" value="{{ timeRange }}" onChange="{{ onTimeRangeChange }}">
+          <option value="1h">최근 1시간</option>
+          <option value="24h">최근 24시간</option>
+          <option value="7d">최근 7일</option>
+        </select>
+      </div>
+
+      <div style="{{ eventLogGrid }}">
+        <div style="{{ eventLogCol }}">
+          <div style="{{ eventHeadRow }}">
+            <div style="{{ headCellSm }}">sim_time</div>
+            <div style="{{ headCellSm }}">event_type</div>
+            <div style="{{ headCellSm }}">robot_id</div>
+            <div style="{{ headCellSm }}">요약</div>
+          </div>
+          <div style="{{ eventRowsBox }}">
+            <sc-for list="{{ filteredEvents }}" as="ev" hint-placeholder-count="6">
+              <div style="{{ ev._rowStyle }}" onClick="{{ ev._onClick }}">
+                <div style="{{ cellMute }}">{{ ev.simTime }}</div>
+                <div><span style="{{ ev._typeChip }}">{{ ev.type }}</span></div>
+                <div style="{{ cellStrong }}">{{ ev.robotId }}</div>
+                <div style="{{ cellMute }}">{{ ev.summary }}</div>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+        <sc-if value="{{ hasEventSel }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ jsonPanel }}">
+            <div style="{{ jsonPanelTitle }}">이벤트 상세</div>
+            <pre style="{{ jsonPre }}">{{ selEventJson }}</pre>
+          </div>
+        </sc-if>
+      </div>
+    </sc-if>
+
+    <!-- ============ TREND ============ -->
+    <sc-if value="{{ isTrend }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ trendKpiRow }}">
+        <sc-for list="{{ trendKpis }}" as="k" hint-placeholder-count="4">
+          <div style="{{ kpiCard }}">
+            <div style="{{ kpiCardLabel }}">{{ k.label }}</div>
+            <div style="{{ kpiCardValue }}">{{ k.value }}</div>
+          </div>
+        </sc-for>
+        <button style="{{ reportBtn }}" onClick="{{ onSaveReport }}">리포트 저장 (CSV/PDF)</button>
+      </div>
+      <sc-if value="{{ showNotice }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ noticeBar }}">{{ notice }}</div>
+      </sc-if>
+      <div style="{{ trendChartsRow }}">
+        <div style="{{ trendChartCard }}">
+          <div style="{{ kpiChartTitle }}">알람 트렌드 (시간대별 · 심각도별)</div>
+          <div style="{{ stackChartRow }}">
+            <sc-for list="{{ alarmBars }}" as="ab" hint-placeholder-count="8">
+              <div style="{{ stackBarCol }}">
+                <div style="{{ stackBarWrap }}">
+                  <div style="{{ ab._critStyle }}"></div>
+                  <div style="{{ ab._warnStyle }}"></div>
+                </div>
+                <div style="{{ stackBarLabel }}">{{ ab.hour }}</div>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+        <div style="{{ trendChartCard }}">
+          <div style="{{ kpiChartTitle }}">작업 트렌드 (완료/실패)</div>
+          <svg width="100%" height="90" viewBox="0 0 320 90" preserveAspectRatio="none" style="display:block;">
+            <polyline points="{{ taskDonePoints }}" fill="none" stroke="#2E7D32" stroke-width="2.5"></polyline>
+            <polyline points="{{ taskFailPoints }}" fill="none" stroke="#D32F2F" stroke-width="2.5"></polyline>
+          </svg>
+          <div style="{{ legendRow }}"><span style="{{ legendDotGreen }}"></span>완료 <span style="{{ legendDotRed }}"></span>실패</div>
+        </div>
+      </div>
+    </sc-if>
+
+    <!-- ============ 주문 종결(TASK-169) — GET /orders/endings?days=N · 원천값 그대로 ============ -->
+    <sc-if value="{{ isEndings }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ endHead }}">
+        <div style="{{ speedGroup }}">
+          <sc-for list="{{ endDays }}" as="dy" hint-placeholder-count="4">
+            <div style="{{ dy._style }}" onClick="{{ dy._onClick }}">{{ dy.label }}</div>
+          </sc-for>
+        </div>
+      </div>
+      <sc-if value="{{ ledgerDown }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ endDown }}">원장에 닿지 않습니다</div>
+      </sc-if>
+      <sc-if value="{{ ledgerUp }}" hint-placeholder-val="{{ true }}">
+        <div style="{{ endStateRow }}">
+          <sc-for list="{{ endStates }}" as="es" hint-placeholder-count="5">
+            <div style="{{ kpiCard }}">
+              <div style="{{ kpiCardLabel }}">{{ es.label }}</div>
+              <div style="{{ kpiCardValue }}">{{ es.value }}</div>
+            </div>
+          </sc-for>
+        </div>
+        <div style="{{ endGrid }}">
+          <div style="{{ endCard }}">
+            <div style="{{ colHeadTitle }}">종결 사유</div>
+            <div style="{{ endHeadRow }}">
+              <div style="{{ headCellSm }}"></div>
+              <sc-for list="{{ endStateHeads }}" as="hd" hint-placeholder-count="5"><div style="{{ endHeadNum }}">{{ hd }}</div></sc-for>
+            </div>
+            <sc-for list="{{ endReasonRows }}" as="er" hint-placeholder-count="12">
+              <div style="{{ endRow }}">
+                <div style="{{ cellStrong }}">{{ er.label }}</div>
+                <sc-for list="{{ er.cells }}" as="c" hint-placeholder-count="5"><div style="{{ c._style }}">{{ c.v }}</div></sc-for>
+              </div>
+            </sc-for>
+          </div>
+          <div style="{{ endSide }}">
+            <div style="{{ endCard }}">
+              <div style="{{ colHeadTitle }}">운반물 위치</div>
+              <div style="{{ endHeadRow }}">
+                <div style="{{ headCellSm }}"></div>
+                <sc-for list="{{ endStateHeads }}" as="hd" hint-placeholder-count="5"><div style="{{ endHeadNum }}">{{ hd }}</div></sc-for>
+              </div>
+              <sc-for list="{{ endPayloadRows }}" as="ep" hint-placeholder-count="5">
+                <div style="{{ endRow }}">
+                  <div style="{{ cellStrong }}">{{ ep.label }}</div>
+                  <sc-for list="{{ ep.cells }}" as="c" hint-placeholder-count="5"><div style="{{ c._style }}">{{ c.v }}</div></sc-for>
+                </div>
+              </sc-for>
+            </div>
+            <div style="{{ endCard }}">
+              <div style="{{ colHeadTitle }}">취소 시점</div>
+              <sc-for list="{{ endCancelRows }}" as="ec2" hint-placeholder-count="2">
+                <div style="{{ endRow2 }}">
+                  <div style="{{ cellStrong }}">{{ ec2.label }}</div>
+                  <div style="{{ ec2._style }}">{{ ec2.v }}</div>
+                </div>
+              </sc-for>
+            </div>
+            <div style="{{ endCard }}">
+              <div style="{{ colHeadTitle }}">사람의 조치</div>
+              <div style="{{ endActHeadRow }}">
+                <div style="{{ headCellSm }}">멈춘 원인</div>
+                <sc-for list="{{ endActHeads }}" as="hd" hint-placeholder-count="3"><div style="{{ endHeadNum }}">{{ hd }}</div></sc-for>
+              </div>
+              <sc-for list="{{ endActRows }}" as="ea" hint-placeholder-count="9">
+                <div style="{{ endActRow }}">
+                  <div style="{{ cellStrong }}">{{ ea.label }}</div>
+                  <sc-for list="{{ ea.cells }}" as="c" hint-placeholder-count="3"><div style="{{ c._style }}">{{ c.v }}</div></sc-for>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+    </sc-if>
+
+  </div>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1200,&quot;height&quot;:760},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;},&quot;ledger&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;ok&quot;,&quot;unreachable&quot;],&quot;default&quot;:&quot;ok&quot;,&quot;tsType&quot;:&quot;&#39;ok&#39; | &#39;unreachable&#39;&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.SOLUTIONS = [
+      { key: "1f", label: "1층 피킹" },
+      { key: "2f", label: "2층 반송" },
+      { key: "b1", label: "B1 자동창고" },
+    ];
+    this.BUNDLES = [
+      { id: "b1", seed: "SD-2291", date: "2026-07-13", plugins: "A* + 규칙B", throughput: "412/h" },
+      { id: "b2", seed: "SD-2288", date: "2026-07-10", plugins: "A* + 규칙A", throughput: "388/h" },
+      { id: "b3", seed: "SD-2274", date: "2026-07-05", plugins: "Dijkstra", throughput: "356/h" },
+    ];
+    this.EVENTS = [
+      { simTime: "00:12:04", type: "MissionStarted", robotId: "R-014", summary: "표준 피킹 임무 시작" },
+      { simTime: "00:15:41", type: "TaskFailed", robotId: "R-021", summary: "적재 확인 실패 · 재시도" },
+      { simTime: "00:22:09", type: "BatteryLow", robotId: "R-033", summary: "배터리 12% · 충전소 이동" },
+      { simTime: "00:31:55", type: "ZoneCongestion", robotId: "R-018", summary: "1F-C 혼잡도 임계 초과" },
+      { simTime: "00:40:12", type: "MissionStarted", robotId: "R-030", summary: "반송 임무 시작" },
+      { simTime: "00:48:37", type: "RobotError", robotId: "R-041", summary: "모터 과열 경고" },
+      { simTime: "00:55:02", type: "MissionStarted", robotId: "R-014", summary: "긴급 피킹 임무 시작" },
+    ];
+    this.state = {
+      liveSel: this.SOLUTIONS[0].key, liveDropdownOpen: false, liveQuery: "",
+      tab: "replay",
+      selBundleId: this.BUNDLES[0].id,
+      simTime: 30, playing: false, speed: 1,
+      eventFilters: {}, robotFilter: "", timeRange: "24h", selEventIdx: null,
+      notice: "", endDays: 7,
+    };
+    // 7일 기준 원장 모양 — 열 = 완료 · 부분 완료 · 실패 · 취소 · 기한 초과
+    this.END_REASONS = [
+      ["정상 완료", [1180, 0, 0, 0, 0]], ["상위 취소", [0, 0, 0, 14, 0]], ["기한 초과", [0, 0, 0, 0, 6]],
+      ["운영자 취소", [0, 0, 0, 9, 0]], ["태스크 실패", [0, 3, 11, 0, 0]], ["비상정지", [4, 0, 2, 0, 0]],
+      ["circuit breaker", [0, 0, 5, 0, 0]], ["재시작 뒤 로봇 미회수", [1, 0, 2, 0, 0]], ["솔루션 정지", [0, 0, 0, 3, 0]],
+      ["월드 교체", [0, 0, 0, 2, 0]], ["사람 정리", [2, 0, 3, 0, 0]], ["관제 연속 재시작", [0, 0, 1, 0, 0]],
+    ];
+    this.END_PAYLOAD = [
+      ["출발지", [0, 0, 6, 20, 3]], ["로봇 위", [0, 1, 4, 2, 1]], ["도착지", [1187, 2, 0, 0, 0]],
+      ["지정 위치", [0, 0, 9, 4, 1]], ["모름", [0, 0, 5, 2, 1]],
+    ];
+    this.END_CANCEL = [["할당 전", 17], ["할당 뒤", 11]];
+    // 열 = 재개 · 정리 · 다시 운반
+    this.END_ACTS = [
+      ["비상정지", [9, 3, 1]], ["태스크 실패", [2, 4, 2]], ["circuit breaker", [0, 5, 1]],
+      ["상위 취소", [0, 6, 3]], ["기한 초과", [0, 2, 1]], ["재시작 뒤 로봇 미회수", [1, 2, 0]],
+      ["솔루션 정지", [2, 1, 0]], ["운영자 취소", [0, 2, 0]], ["관제 연속 재시작", [1, 1, 0]],
+    ];
+    this._timer = null;
+  }
+
+  componentWillUnmount() { if (this._timer) clearInterval(this._timer); }
+
+  icon(name, size) {
+    const s = size || 14;
+    const svg = (children) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    if (name === "chevron-down") return svg([p("m6 9 6 6 6-6", "a")]);
+    return svg([]);
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
+      headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc", success: "#66BB6A",
+      rowHover: "#262626", rowSel: "rgba(66,165,245,.14)", rowSelBar: "#42A5F5",
+      mapBg: "#181c1f", mapLine: "rgba(255,255,255,.05)",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", onSuccess: "#121212", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
+      headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64", success: "#2E7D32",
+      rowHover: "#f7f9fc", rowSel: "rgba(21,101,192,.08)", rowSelBar: "#1565C0",
+      mapBg: "#eef1f4", mapLine: "rgba(0,0,0,.05)",
+    };
+  }
+
+  startTimer(t) {
+    if (this._timer) clearInterval(this._timer);
+    this._timer = setInterval(() => {
+      this.setState(p => {
+        if (!p.playing) return p;
+        const next = p.simTime + p.speed;
+        if (next >= 100) return { ...p, simTime: 100, playing: false };
+        return { ...p, simTime: next };
+      });
+    }, 200);
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const s = this.state;
+    const dark = !!this.props.dark;
+    if (!this._timer) this.startTimer(t);
+
+    const liveOpen = !!s.liveDropdownOpen;
+    const liveQuery = s.liveQuery || "";
+    const rowBase = "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 10px; border-radius:6px; cursor:pointer; font-size:13px; color:" + t.text + ";";
+    const rowActive = "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 10px; border-radius:6px; cursor:pointer; font-size:13px; font-weight:700; color:" + t.primary + "; background:" + (dark ? "rgba(66,165,245,.14)" : "rgba(21,101,192,.08)") + ";";
+    const rowBadge = "display:inline-flex; align-items:center; height:16px; padding:0 6px; border-radius:8px; font-size:10px; font-weight:700; background:" + (dark ? "rgba(46,125,50,.28)" : "rgba(46,125,50,.12)") + "; color:" + t.success + ";";
+    const lives = this.SOLUTIONS.map(lv => ({
+      key: lv.key, label: lv.label,
+      _rowStyle: lv.key === s.liveSel ? rowActive : rowBase, _badgeStyle: rowBadge,
+      _onClick: () => this.setState({ liveSel: lv.key, liveDropdownOpen: false, liveQuery: "" }),
+    }));
+    const liveSelLabel = (this.SOLUTIONS.find(lv => lv.key === s.liveSel) || {}).label || "";
+    const filteredLives = lives.filter(lv => lv.label.toLowerCase().indexOf(liveQuery.toLowerCase()) !== -1);
+
+    const tabDefs = [{ key: "replay", label: "Replay" }, { key: "eventlog", label: "이벤트 로그" }, { key: "trend", label: "트렌드" }, { key: "endings", label: "주문 종결" }];
+    const tabBaseStyle = "padding:13px 2px; font-size:14px; font-weight:500; color:" + t.textMute + "; border-bottom:2px solid transparent; cursor:pointer;";
+    const tabActiveStyle = "padding:13px 2px; font-size:14px; font-weight:600; color:" + t.primary + "; border-bottom:2px solid " + t.primary + "; cursor:pointer;";
+    const tabs = tabDefs.map(td => ({ label: td.label, _style: td.key === s.tab ? tabActiveStyle : tabBaseStyle, _onClick: () => this.setState({ tab: td.key }) }));
+
+    const headCellSm = "font-size:11px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;";
+    const cellStrong = "font-size:12.5px; font-weight:600; color:" + t.text + ";";
+    const cellMute = "font-size:12.5px; color:" + t.textMute + ";";
+
+    // ---- REPLAY ----
+    const bundleRowBase = "display:grid; grid-template-columns:0.9fr 1fr 1.1fr 0.8fr; gap:6px; align-items:center; padding:9px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
+    const bundleRowSel = "display:grid; grid-template-columns:0.9fr 1fr 1.1fr 0.8fr; gap:6px; align-items:center; padding:9px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+    const bundles = this.BUNDLES.map(b => ({
+      seed: b.seed, date: b.date, plugins: b.plugins, throughput: b.throughput,
+      _rowStyle: b.id === s.selBundleId ? bundleRowSel : bundleRowBase,
+      _onClick: () => this.setState({ selBundleId: b.id }),
+    }));
+    const selBundle = this.BUNDLES.find(b => b.id === s.selBundleId) || this.BUNDLES[0];
+
+    const zoneStyle = "position:absolute; border:2px solid " + (dark ? "#EF5350" : "#D32F2F") + "; border-radius:4px; display:flex; align-items:center; justify-content:center; background:" + (dark ? "rgba(239,83,80,.08)" : "rgba(211,47,47,.05)") + ";";
+    const mapZones = [
+      { label: "1F-A", style: zoneStyle + " left:10%; top:20%; width:24%; height:28%;" },
+      { label: "1F-C", style: zoneStyle + " left:58%; top:10%; width:26%; height:24%;" },
+    ].map(z => ({ label: z.label, _style: z.style }));
+    const zoneLabelStyle = "font-size:11px; font-weight:700; color:" + (dark ? "#EF5350" : "#D32F2F") + ";";
+
+    const frame = Math.floor((s.simTime / 100) * 2); // 0,1,2 snapshot frames
+    const robotFrames = [
+      [{ x: 16, y: 34, status: "이동중" }, { x: 62, y: 20, status: "대기" }, { x: 30, y: 60, status: "충전중" }, { x: 70, y: 55, status: "이동중" }, { x: 45, y: 40, status: "이동중" }],
+      [{ x: 24, y: 30, status: "이동중" }, { x: 66, y: 24, status: "이동중" }, { x: 32, y: 58, status: "대기" }, { x: 74, y: 50, status: "충전중" }, { x: 50, y: 44, status: "이동중" }],
+      [{ x: 33, y: 26, status: "대기" }, { x: 70, y: 30, status: "이동중" }, { x: 36, y: 55, status: "이동중" }, { x: 78, y: 46, status: "이동중" }, { x: 55, y: 48, status: "충전중" }],
+    ];
+    const statusColor = (st2) => st2 === "이동중" ? "#42A5F5" : st2 === "충전중" ? "#F57C00" : "#9e9e9e";
+    const mapDots = robotFrames[frame].map((r, i) => ({
+      title: "R-0" + (14 + i * 6) + " · " + r.status,
+      _style: "position:absolute; left:" + r.x + "%; top:" + r.y + "%; width:9px; height:9px; margin:-4.5px; border-radius:50%; background:" + statusColor(r.status) + "; box-shadow:0 0 0 2px " + t.mapBg + ";",
+    }));
+
+    const eventMarkerDefs = [{ pct: 15, label: "MissionStarted" }, { pct: 42, label: "TaskFailed" }, { pct: 78, label: "MissionStarted" }];
+    const eventMarkers = eventMarkerDefs.map(m => ({ label: m.label, _style: "position:absolute; left:" + m.pct + "%; top:0; width:2px; height:100%; background:" + t.primary + "; opacity:.55;" }));
+
+    const speeds = [1, 2, 5, 10].map(sp => ({
+      label: sp + "x",
+      _style: "padding:5px 10px; font-size:12px; font-weight:600; border-radius:5px; cursor:pointer; background:" + (s.speed === sp ? t.primary : "transparent") + "; color:" + (s.speed === sp ? "#fff" : t.textMute) + ";",
+      _onClick: () => this.setState({ speed: sp }),
+    }));
+
+    const pointsFor = (arr) => arr.map((v, i) => (i * (220 / (arr.length - 1))).toFixed(1) + "," + (60 - v * 0.5).toFixed(1)).join(" ");
+    const throughputSeries = [30, 42, 38, 55, 48, 60, 52];
+    const utilSeries = [40, 44, 50, 46, 58, 62, 66];
+
+    // ---- EVENT LOG ----
+    const typeDefs = ["MissionStarted", "TaskFailed", "RobotError", "BatteryLow", "ZoneCongestion"];
+    const chipBase = "padding:5px 11px; font-size:12px; font-weight:600; border-radius:12px; cursor:pointer; border:1px solid " + t.border + "; color:" + t.textMute + ";";
+    const chipOn = "padding:5px 11px; font-size:12px; font-weight:600; border-radius:12px; cursor:pointer; border:1px solid " + t.primary + "; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") + "; color:" + t.primary + ";";
+    const eventTypeChips = typeDefs.map(td => ({
+      label: td, _style: s.eventFilters[td] ? chipOn : chipBase,
+      _onClick: () => this.setState(p => ({ eventFilters: { ...p.eventFilters, [td]: !p.eventFilters[td] } })),
+    }));
+    const activeTypes = typeDefs.filter(td => s.eventFilters[td]);
+    const filteredEvents0 = this.EVENTS.filter(ev =>
+      (activeTypes.length === 0 || activeTypes.indexOf(ev.type) !== -1) &&
+      (!s.robotFilter || ev.robotId.toLowerCase().indexOf(s.robotFilter.toLowerCase()) !== -1)
+    );
+    const eventRowBase = "display:grid; grid-template-columns:0.9fr 1.2fr 0.8fr 1.6fr; gap:8px; align-items:center; padding:9px 12px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + ";";
+    const eventRowSel = "display:grid; grid-template-columns:0.9fr 1.2fr 0.8fr 1.6fr; gap:8px; align-items:center; padding:9px 12px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + t.rowSel + ";";
+    const filteredEvents = filteredEvents0.map((ev, idx) => ({
+      simTime: ev.simTime, type: ev.type, robotId: ev.robotId, summary: ev.summary,
+      _typeChip: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:4px; font-size:11px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + ";",
+      _rowStyle: idx === s.selEventIdx ? eventRowSel : eventRowBase,
+      _onClick: () => this.setState({ selEventIdx: idx }),
+    }));
+    const selEvent = s.selEventIdx != null ? filteredEvents0[s.selEventIdx] : null;
+
+    // ---- TREND ----
+    const trendKpis = [
+      { label: "총 임무", value: "1,204" },
+      { label: "평균 처리시간", value: "6.4분" },
+      { label: "가동률", value: "82%" },
+      { label: "오류율", value: "1.8%" },
+    ];
+    const alarmHours = ["00", "03", "06", "09", "12", "15", "18", "21"];
+    const alarmData = [[1, 2], [0, 1], [2, 4], [1, 3], [3, 5], [1, 2], [0, 3], [1, 1]];
+    const alarmBars = alarmHours.map((h, i) => ({
+      hour: h,
+      _critStyle: "width:22px; height:" + (alarmData[i][0] * 8) + "px; background:#D32F2F; border-radius:2px 2px 0 0;",
+      _warnStyle: "width:22px; height:" + (alarmData[i][1] * 8) + "px; background:#F57C00; border-radius:0 0 2px 2px;",
+    }));
+    const taskDoneSeries = [60, 68, 72, 65, 80, 76, 84];
+    const taskFailSeries = [8, 6, 10, 5, 4, 7, 3];
+    const pointsFor2 = (arr, h) => arr.map((v, i) => (i * (320 / (arr.length - 1))).toFixed(1) + "," + (h - v * (h / 100)).toFixed(1)).join(" ");
+
+    // ---- 주문 종결 ----
+    const sc = s.endDays / 7;
+    const n = (v) => Math.round(v * sc);
+    const numCell = (v) => ({ v: v.toLocaleString(), _style: "text-align:right; font-size:12.5px; font-variant-numeric:tabular-nums; font-weight:" + (v ? 700 : 400) + "; color:" + (v ? t.text : t.textFaint) + ";" });
+    const matRows = (rows) => rows.map(r => ({ label: r[0], cells: r[1].map(v => numCell(n(v))) }));
+    const stateHeads = ["완료", "부분 완료", "실패", "취소", "기한 초과"];
+    const stateTotals = stateHeads.map((_, i) => this.END_REASONS.reduce((a, r) => a + n(r[1][i]), 0));
+    const endCols = "grid-template-columns:minmax(120px,1.6fr) repeat(5, minmax(52px,1fr)); gap:8px;";
+    const actCols = "grid-template-columns:minmax(120px,1.6fr) repeat(3, minmax(52px,1fr)); gap:8px;";
+    const endRowBase = "display:grid; align-items:center; padding:8px 12px; border-bottom:1px solid " + t.borderSoft + ";";
+
+    return {
+      isEndings: s.tab === "endings",
+      ledgerUp: this.props.ledger !== "unreachable", ledgerDown: this.props.ledger === "unreachable",
+      endHead: "display:flex; align-items:center; gap:12px; margin-bottom:16px;",
+      endDays: [1, 7, 30, 90].map(d => ({
+        label: d + "일",
+        _style: "padding:5px 12px; font-size:12px; font-weight:600; border-radius:5px; cursor:pointer; background:" + (s.endDays === d ? t.primary : "transparent") + "; color:" + (s.endDays === d ? t.onPrimary : t.textMute) + ";",
+        _onClick: () => this.setState({ endDays: d }),
+      })),
+      endDown: "padding:40px 0; text-align:center; font-size:13px; font-weight:600; color:" + t.errInk + "; border:1px solid " + t.border + "; border-radius:8px;",
+      endStateRow: "display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:12px; margin-bottom:16px;",
+      endStates: stateHeads.map((h, i) => ({ label: h, value: stateTotals[i].toLocaleString() })),
+      endGrid: "display:grid; grid-template-columns:minmax(460px,1.2fr) minmax(420px,1fr); gap:16px; align-items:start; min-width:900px;",
+      endSide: "display:flex; flex-direction:column; gap:16px;",
+      endCard: "border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      endHeadRow: "display:grid; " + endCols + " padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      endActHeadRow: "display:grid; " + actCols + " padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      endHeadNum: "text-align:right; font-size:11px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap;",
+      endRow: endRowBase + endCols,
+      endActRow: endRowBase + actCols,
+      endRow2: endRowBase + "grid-template-columns:1fr auto; gap:8px;",
+      endStateHeads: stateHeads,
+      endActHeads: ["재개", "정리", "다시 운반"],
+      endReasonRows: matRows(this.END_REASONS),
+      endPayloadRows: matRows(this.END_PAYLOAD),
+      endCancelRows: this.END_CANCEL.map(r => ({ label: r[0], ...numCell(n(r[1])) })),
+      endActRows: matRows(this.END_ACTS),
+
+      cWrap: "display:flex; flex-direction:column; height:100%; min-height:640px; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
+
+      liveBar: "display:flex; align-items:center; gap:16px; padding:12px 20px; border-bottom:1px solid " + t.border + "; background:" + t.headBg + "; flex:none;",
+      liveBarLabel: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.05em; flex:none;",
+      liveDropdownWrap: "position:relative;",
+      liveDropdownBtn: "display:flex; align-items:center; gap:8px; height:32px; padding:0 10px 0 12px; border-radius:7px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600; cursor:pointer; min-width:170px; justify-content:space-between;",
+      liveDropdownBtnDot: "width:7px; height:7px; border-radius:50%; background:" + t.success + "; flex:none;",
+      liveDropdownBtnLabel: "flex:1; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      liveDropdownChevron: "display:flex; color:" + t.textFaint + "; flex:none;",
+      chevronIconEl: this.icon("chevron-down", 14),
+      liveOpen: liveOpen, liveQuery: liveQuery, liveSelLabel: liveSelLabel,
+      onToggleLiveDropdown: () => this.setState(p => ({ liveDropdownOpen: !p.liveDropdownOpen, liveQuery: "" })),
+      onCloseLiveDropdown: () => this.setState({ liveDropdownOpen: false, liveQuery: "" }),
+      onLiveSearchChange: (e) => this.setState({ liveQuery: e.target.value }),
+      liveDropdownBackdrop: "position:fixed; inset:0; z-index:15; background:transparent;",
+      liveDropdownPopover: "position:absolute; top:calc(100% + 6px); left:0; z-index:20; width:260px; max-height:320px; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:9px; box-shadow:0 10px 28px rgba(0,0,0,.22); overflow:hidden;",
+      liveSearchWrap: "flex:none; padding:8px; border-bottom:1px solid " + t.border + ";",
+      liveSearchInput: "width:100%; height:30px; padding:0 9px; border-radius:6px; border:1px solid " + t.border + "; background:" + (dark ? "#141414" : "#f5f5f5") + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none; box-sizing:border-box;",
+      liveDropdownList: "flex:1; overflow-y:auto; padding:4px;",
+      liveDropdownEmpty: "padding:16px 10px; text-align:center; font-size:12.5px; color:" + t.textFaint + ";",
+      filteredLives: filteredLives, noLiveResults: filteredLives.length === 0,
+
+      tabBar: "display:flex; gap:24px; padding:0 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      tabs: tabs,
+      isReplay: s.tab === "replay", isEventLog: s.tab === "eventlog", isTrend: s.tab === "trend",
+
+      body: "flex:1; overflow:auto; padding:20px;" /* h+v scroll when narrow */,
+
+      replayGrid: "display:grid; grid-template-columns:minmax(280px,320px) minmax(320px,1fr) 260px; gap:16px; height:100%; min-width:900px;",
+      bundleCol: "display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      colHeadTitle: "font-size:13px; font-weight:700; color:" + t.text + "; padding:10px 12px; border-bottom:1px solid " + t.border + "; background:" + t.headBg + ";",
+      bundleHeadRow: "display:grid; grid-template-columns:0.9fr 1fr 1.1fr 0.8fr; gap:6px; padding:8px 10px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      headCellSm: headCellSm,
+      bundleRowsBox: "flex:1; overflow:auto;",
+      bundles: bundles,
+      cellStrong: cellStrong, cellMute: cellMute,
+
+      mapCol: "display:flex; flex-direction:column; gap:12px;",
+      mapCanvas: "flex:1; min-height:220px; position:relative; overflow:hidden; background:" + t.mapBg + "; border:1px solid " + t.border + "; border-radius:8px;",
+      mapGridBg: "position:absolute; inset:0; background-image:linear-gradient(" + t.mapLine + " 1px, transparent 1px), linear-gradient(90deg, " + t.mapLine + " 1px, transparent 1px); background-size:24px 24px;",
+      mapZones: mapZones, zoneLabelStyle: zoneLabelStyle,
+      mapDots: mapDots,
+      mapCaption: "position:absolute; left:12px; bottom:10px; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
+      selBundleLabel: selBundle.seed,
+      simTimeLabel: s.simTime + "%",
+
+      timelineBox: "display:flex; flex-direction:column; gap:10px; padding:12px; border:1px solid " + t.border + "; border-radius:8px; background:" + (dark ? "#1a1a1a" : "#fafbfc") + ";",
+      timelineTrack: "position:relative; height:20px;",
+      eventMarkers: eventMarkers,
+      timelineRange: "width:100%; margin:0; position:relative; z-index:2;",
+      simTime: s.simTime,
+      onScrub: (e) => this.setState({ simTime: Number(e.target.value), playing: false }),
+
+      controlsRow: "display:flex; align-items:center; gap:8px;",
+      ctrlBtn: "width:32px; height:32px; border-radius:6px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font-size:13px; cursor:pointer;",
+      onStepBack: () => this.setState(p => ({ simTime: Math.max(0, p.simTime - 5), playing: false })),
+      onStepFwd: () => this.setState(p => ({ simTime: Math.min(100, p.simTime + 5), playing: false })),
+      playBtn: "flex:1; height:32px; border-radius:6px; border:none; background:" + t.primary + "; color:" + t.onPrimary + "; font-size:13px; font-weight:600; cursor:pointer;",
+      playLabel: s.playing ? "⏸ Pause" : "▶ Play",
+      onPlayToggle: () => this.setState(p => ({ playing: !p.playing })),
+      speedGroup: "display:flex; gap:2px; padding:2px; border-radius:7px; background:" + (dark ? "#262626" : "#eef0f2") + ";",
+      speeds: speeds,
+
+      kpiCol: "display:flex; flex-direction:column; gap:12px;",
+      kpiChartCard: "padding:12px; border:1px solid " + t.border + "; border-radius:8px; background:" + (dark ? "#1a1a1a" : "#fafbfc") + ";",
+      kpiChartTitle: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; margin-bottom:6px; display:flex; align-items:center; gap:6px;",
+      legendDotBlue: "width:7px; height:7px; border-radius:50%; background:" + t.primary + ";",
+      legendDotTeal: "width:7px; height:7px; border-radius:50%; background:#00897B;",
+      primaryColor: t.primary,
+      throughputPoints: pointsFor(throughputSeries),
+      utilPoints: pointsFor(utilSeries),
+
+      filterRow: "display:flex; align-items:center; gap:14px; margin-bottom:16px; flex-wrap:wrap;",
+      filterChipGroup: "display:flex; gap:6px; flex-wrap:wrap;",
+      eventTypeChips: eventTypeChips,
+      robotFilterInput: "height:32px; padding:0 10px; border-radius:6px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; outline:none; width:160px;",
+      robotFilter: s.robotFilter,
+      onRobotFilterChange: (e) => this.setState({ robotFilter: e.target.value }),
+      timeRangeSelect: "height:32px; padding:0 10px; border-radius:6px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; outline:none;",
+      timeRange: s.timeRange,
+      onTimeRangeChange: (e) => this.setState({ timeRange: e.target.value }),
+
+      eventLogGrid: "display:grid; grid-template-columns:" + (selEvent ? "1fr 320px" : "1fr") + "; gap:16px;",
+      eventLogCol: "border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      eventHeadRow: "display:grid; grid-template-columns:0.9fr 1.2fr 0.8fr 1.6fr; gap:8px; padding:9px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      eventRowsBox: "max-height:480px; overflow:auto;",
+      filteredEvents: filteredEvents,
+      hasEventSel: !!selEvent,
+      jsonPanel: "border:1px solid " + t.border + "; border-radius:8px; padding:14px; background:" + (dark ? "#1a1a1a" : "#fafbfc") + "; max-height:480px; overflow:auto;",
+      jsonPanelTitle: "font-size:12.5px; font-weight:700; color:" + t.text + "; margin-bottom:8px;",
+      jsonPre: "font-family:'SF Mono', Consolas, monospace; font-size:12px; color:" + t.textMute + "; white-space:pre-wrap; margin:0;",
+      selEventJson: selEvent ? JSON.stringify(selEvent, null, 2) : "",
+
+      trendKpiRow: "display:flex; align-items:stretch; gap:12px; margin-bottom:16px;",
+      kpiCard: "flex:1; padding:14px 16px; border:1px solid " + t.border + "; border-radius:8px; background:" + (dark ? "#1a1a1a" : "#fafbfc") + ";",
+      kpiCardLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; margin-bottom:6px;",
+      kpiCardValue: "font-size:20px; font-weight:700; color:" + t.text + ";",
+      trendKpis: trendKpis,
+      reportBtn: "flex:none; background:transparent; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:6px; padding:0 18px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      onSaveReport: () => this.setState({ notice: "리포트가 생성되었습니다 · 다운로드가 시작됩니다." }),
+      showNotice: !!s.notice, notice: s.notice,
+      noticeBar: "margin-bottom:16px; padding:10px 14px; font-size:12.5px; font-weight:500; border-radius:6px; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") + "; color:" + t.primary + ";",
+
+      trendChartsRow: "display:grid; grid-template-columns:1fr 1fr; gap:16px;",
+      trendChartCard: "padding:14px 16px; border:1px solid " + t.border + "; border-radius:8px; background:" + (dark ? "#1a1a1a" : "#fafbfc") + ";",
+      stackChartRow: "display:flex; align-items:flex-end; gap:10px; height:100px; margin-top:8px;",
+      stackBarCol: "display:flex; flex-direction:column; align-items:center; gap:6px; flex:1;",
+      stackBarWrap: "display:flex; flex-direction:column; align-items:center; justify-content:flex-end; height:80px;",
+      alarmBars: alarmBars,
+      stackBarLabel: "font-size:10.5px; color:" + t.textFaint + ";",
+      taskDonePoints: pointsFor2(taskDoneSeries, 90),
+      taskFailPoints: pointsFor2(taskFailSeries, 90),
+      legendRow: "display:flex; align-items:center; gap:6px; font-size:11.5px; color:" + t.textMute + "; margin-top:8px;",
+      legendDotGreen: "width:7px; height:7px; border-radius:50%; background:#2E7D32; margin-right:2px;",
+      legendDotRed: "width:7px; height:7px; border-radius:50%; background:#D32F2F; margin:0 2px 0 10px;",
+    };
+  }
+}
+
+</script>
+</body>
+</html>

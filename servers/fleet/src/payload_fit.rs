@@ -1,0 +1,213 @@
+//! Whether a robot can carry an order's payload: a slot of its model takes the
+//! payload type and it bears the payload's weight. The fleet judges it when an
+//! order comes in and before it gives a mission to a robot. See ADR-086.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use probe_fleet_interface::policy::LadenCancel;
+use uuid::Uuid;
+
+/// The capability a mission carrying `payload` asks for, and a robot that can
+/// carry it is given for the allocation. Never declared by a robot.
+#[must_use]
+pub fn capability(payload: &str) -> String {
+    format!("payload:{payload}")
+}
+
+/// What a robot's model carries, as its roster declares it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Carrier {
+    /// The payload types its slots take; `None` = any declared one.
+    pub accepts: Option<BTreeSet<String>>,
+    /// Its rated payload, kg; `None` = not recorded, and weight is not judged.
+    pub max_payload_kg: Option<f64>,
+}
+
+/// What a declared payload type says about itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DeclaredPayload {
+    /// Its weight, kg; `None` = not recorded, and weight is not judged.
+    pub weight_kg: Option<f64>,
+    /// The longest it may stay exposed, seconds; `None` = no limit.
+    pub max_exposure_secs: Option<u64>,
+    /// What becomes of the upstream's withdrawal while it is aboard; `None` = by the
+    /// site's policy.
+    pub on_cancel: Option<LadenCancel>,
+}
+
+/// The payload facts the fleet judges by: what the serving solutions declare
+/// and what each robot carries.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PayloadFacts {
+    /// Declared payload types by name. `None` = no solution has sent its
+    /// declaration, and payload types are not judged; an empty map = it
+    /// declares none.
+    pub declared: Option<BTreeMap<String, DeclaredPayload>>,
+    /// Each robot's carrier facts, by robot id.
+    pub carriers: HashMap<Uuid, Carrier>,
+}
+
+impl PayloadFacts {
+    /// Whether payload types are judged and `payload` is not among the declared
+    /// ones: an order naming it is refused.
+    #[must_use]
+    pub fn unknown(&self, payload: &str) -> bool {
+        self.declared
+            .as_ref()
+            .is_some_and(|declared| !declared.contains_key(payload))
+    }
+
+    /// The longest `payload` may stay exposed, seconds. `None` for a type that
+    /// sets no limit and for one not declared: only a declared type has a
+    /// deadline.
+    #[must_use]
+    pub fn max_exposure_secs(&self, payload: &str) -> Option<u64> {
+        self.declared.as_ref()?.get(payload)?.max_exposure_secs
+    }
+
+    /// What `payload` itself says becomes of the upstream's withdrawal while it is
+    /// aboard. `None` for a type that leaves it to the site's policy and for one
+    /// not declared.
+    #[must_use]
+    pub fn on_cancel(&self, payload: &str) -> Option<LadenCancel> {
+        self.declared.as_ref()?.get(payload)?.on_cancel
+    }
+
+    /// Whether `robot` can carry `payload`: a slot takes it and the robot bears
+    /// its weight. A robot no roster describes is not judged, and carries it. Nor
+    /// is a payload not declared: one that left the declaration after its order
+    /// came in still finds a robot rather than waiting for none.
+    #[must_use]
+    pub fn carries(&self, robot: Uuid, payload: &str) -> bool {
+        let Some(weight) = self
+            .declared
+            .as_ref()
+            .and_then(|d| d.get(payload))
+            .map(|d| d.weight_kg)
+        else {
+            return true;
+        };
+        let Some(carrier) = self.carriers.get(&robot) else {
+            return true;
+        };
+        let takes = carrier
+            .accepts
+            .as_ref()
+            .is_none_or(|names| names.contains(payload));
+        let bears = match (weight, carrier.max_payload_kg) {
+            (Some(weight), Some(rated)) => weight <= rated,
+            _ => true,
+        };
+        takes && bears
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn weighing(weight_kg: Option<f64>) -> DeclaredPayload {
+        DeclaredPayload {
+            weight_kg,
+            ..DeclaredPayload::default()
+        }
+    }
+
+    const LIFT: Uuid = Uuid::from_u128(1);
+    const SMALL: Uuid = Uuid::from_u128(2);
+    const STRANGER: Uuid = Uuid::from_u128(3);
+
+    fn facts() -> PayloadFacts {
+        PayloadFacts {
+            declared: Some(BTreeMap::from([
+                ("roll".to_owned(), weighing(Some(800.0))),
+                ("cart".to_owned(), weighing(Some(300.0))),
+                ("loose".to_owned(), weighing(None)),
+            ])),
+            carriers: HashMap::from([
+                (
+                    LIFT,
+                    Carrier {
+                        accepts: Some(BTreeSet::from(["roll".to_owned()])),
+                        max_payload_kg: Some(1500.0),
+                    },
+                ),
+                (
+                    SMALL,
+                    Carrier {
+                        accepts: None,
+                        max_payload_kg: Some(600.0),
+                    },
+                ),
+            ]),
+        }
+    }
+
+    /// A robot carries what a slot takes and it bears; another robot's
+    /// payload, or one too heavy for it, it does not.
+    #[test]
+    fn a_robot_carries_what_its_slot_takes_and_it_bears() {
+        let facts = facts();
+        assert!(facts.carries(LIFT, "roll"));
+        assert!(!facts.carries(LIFT, "cart"), "its slot takes rolls only");
+        assert!(facts.carries(SMALL, "cart"), "any slot, light enough");
+        assert!(!facts.carries(SMALL, "roll"), "800 kg over its 600");
+        assert!(facts.carries(SMALL, "loose"), "no weight, not judged");
+        assert!(facts.carries(STRANGER, "roll"), "not described");
+    }
+
+    /// Without a declaration nothing is judged; with one, an undeclared type
+    /// is unknown at intake and not judged once work goes to robots.
+    #[test]
+    fn only_a_declaration_makes_payload_types_judged() {
+        let none = PayloadFacts::default();
+        assert!(!none.unknown("roll"));
+        assert!(none.carries(LIFT, "cart"));
+
+        let facts = facts();
+        assert!(facts.unknown("drum"));
+        assert!(facts.carries(LIFT, "drum"));
+
+        let declares_none = PayloadFacts {
+            declared: Some(BTreeMap::new()),
+            ..PayloadFacts::default()
+        };
+        assert!(declares_none.unknown("roll"));
+    }
+
+    /// A declared type's exposure limit reads back; one without a limit and one
+    /// not declared have none, and nothing declared means nothing is stamped.
+    #[test]
+    fn only_a_declared_type_has_an_exposure_limit() {
+        let mut facts = facts();
+        facts.declared.as_mut().unwrap().insert(
+            "wafer".to_owned(),
+            DeclaredPayload {
+                max_exposure_secs: Some(300),
+                ..DeclaredPayload::default()
+            },
+        );
+        assert_eq!(facts.max_exposure_secs("wafer"), Some(300));
+        assert_eq!(facts.max_exposure_secs("roll"), None, "declared, no limit");
+        assert_eq!(facts.max_exposure_secs("drum"), None, "not declared");
+        assert_eq!(PayloadFacts::default().max_exposure_secs("wafer"), None);
+    }
+
+    /// What a declared type says of a withdrawal reads back; one that says nothing
+    /// and one not declared leave it to the site.
+    #[test]
+    fn only_a_declared_type_says_what_becomes_of_a_withdrawal() {
+        let mut facts = facts();
+        facts.declared.as_mut().unwrap().insert(
+            "wafer".to_owned(),
+            DeclaredPayload {
+                on_cancel: Some(LadenCancel::RefuseWait),
+                ..DeclaredPayload::default()
+            },
+        );
+        assert_eq!(facts.on_cancel("wafer"), Some(LadenCancel::RefuseWait));
+        assert_eq!(facts.on_cancel("roll"), None, "declared, says nothing");
+        assert_eq!(facts.on_cancel("drum"), None, "not declared");
+        assert_eq!(PayloadFacts::default().on_cancel("wafer"), None);
+    }
+}

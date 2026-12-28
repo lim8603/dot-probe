@@ -1,0 +1,152 @@
+syntax = "proto3";
+package probe.managedsw;
+
+// ── ManagedSoftwareService ──────────────────────────────────────────
+// Provider: the managed software — often a third party
+// Consumer: probe-agent
+//
+// This file is the ENTIRE contract a vendor implements (ADR-048 §Decision 5).
+//
+// It imports nothing on purpose. `agent.proto` is our internal remote-command
+// surface — Stage, Install, Control, Rollback — and it must not travel with the
+// document we hand out. A single `import "common.proto"` would make the vendor
+// fetch our envelope, and from there the whole vocabulary follows. What a
+// vendor needs to correlate a call is one opaque id, so that is what it gets.
+//
+// Everything else an integration needs — install folder, unpack, post-install
+// script, which executable to start, how long a stop may take — is manifest
+// DATA, not code. A vendor implements the three required calls, optionally
+// RequestStop, and writes a manifest.
+//
+// The agent is a delegate, not an errand runner (ADR-048). It calls QuerySafety
+// because it will honour a refusal: BR-AGT-01 says it never proceeds when the
+// safety condition is unmet. Saying `safe = false` genuinely stops the update.
+
+service ManagedSoftwareService {
+  // "May I take you down right now?" The agent asks before it stops, restarts,
+  // or updates you. Answer honestly — a refusal is respected, not overridden.
+  rpc QuerySafety(SafetyQuery) returns (SafetyVerdict);
+
+  // Host CPU/memory/disk, pushed by the agent that shares your host. This is
+  // for your own self-protection: shed load, stop accepting work, flush early.
+  // Nothing is expected back but an acknowledgement.
+  rpc PushHostHealth(HostHealth) returns (HostHealthAck);
+
+  // "Are you up and serving?" Asked after a start and after an install. Note
+  // that answering at all proves the process exists; what this call is really
+  // asking is whether you are READY, which only you can know.
+  rpc Alive(AliveQuery) returns (AliveReply);
+
+  // Optional. "Stop the way you stop cleanly, then exit." Asked after
+  // QuerySafety said yes. Answer at once and exit on your own; the agent waits
+  // up to grace_secs for your process to end and kills it after that. Not
+  // implementing it is an answer: UNIMPLEMENTED means an immediate kill, as it
+  // always was.
+  rpc RequestStop(StopRequest) returns (StopAck);
+}
+
+// ── QuerySafety ─────────────────────────────────────────────────────
+
+message SafetyQuery {
+  // Opaque correlation id. Echo it back if you log; do not parse it.
+  string request_id = 1;
+  // The package the agent believes it is talking to. If this is not you, refuse
+  // — one endpoint serves one piece of software.
+  string package_name = 2;
+  // Why the agent is asking. "Safe to stop" and "safe to be gone for four
+  // minutes" are different questions, so they are not the same call.
+  Intent intent = 3;
+  // How long the agent expects you to be unavailable. 0 means it does not know.
+  uint32 expected_downtime_secs = 4;
+}
+
+enum Intent {
+  INTENT_UNSPECIFIED = 0;
+  INTENT_STOP = 1;
+  INTENT_RESTART = 2;
+  INTENT_UPDATE = 3;
+}
+
+message SafetyVerdict {
+  string request_id = 1;
+  bool safe = 2;
+  // Required when `safe` is false. An operator reads this verbatim, so name the
+  // thing in the way that person would name it ("3 orders in flight"), not the
+  // way your code names it ("state != IDLE").
+  string reason = 3;
+  // "Ask again in N seconds." 0 means you have no estimate — the agent will
+  // fall back to its own retry policy, which is coarser than yours.
+  uint32 retry_after_secs = 4;
+  // Optional. A stable code for `reason` with the values it names, so a console
+  // can word the refusal in the operator's language. Leave it empty and the
+  // operator reads `reason` as written. See ADR-048.
+  string reason_code = 5;
+  map<string, string> reason_params = 6;
+}
+
+// ── PushHostHealth ──────────────────────────────────────────────────
+
+message HostHealth {
+  string request_id = 1;
+  double cpu_percent = 2;
+  uint64 memory_total_bytes = 3;
+  uint64 memory_used_bytes = 4;
+  uint64 disk_total_bytes = 5;
+  uint64 disk_free_bytes = 6;
+  uint64 host_uptime_secs = 7;
+  // Share of swap in use, 0 to 100. Absent when the host has no swap.
+  optional double swap_in_use_percent = 8;
+  // Share of the last 10 s in which some task waited for memory (Linux PSI `some avg10`),
+  // 0 to 100. It rises before the kernel kills anything: the early sign of a host running
+  // short, and the cue to shed load. Absent where the platform does not measure it, and
+  // from an agent too old to send it; absent is "not known", never 0.
+  optional double memory_pressure_percent = 9;
+}
+
+message HostHealthAck {
+  string request_id = 1;
+  bool accepted = 2;
+  // How often you want this. 0 means "the agent decides". Advisory: an agent that
+  // honours it treats it as a floor (it may push less often, never more). The
+  // current agent does not read it yet and pushes at its own interval.
+  uint32 preferred_interval_secs = 3;
+}
+
+// ── Alive ───────────────────────────────────────────────────────────
+
+message AliveQuery {
+  string request_id = 1;
+}
+
+message AliveReply {
+  string request_id = 1;
+  // False while you are still loading. Say so rather than not answering: an
+  // unanswered call and a "not yet" are the same silence to the agent, and it
+  // has to treat silence as failure.
+  bool ready = 2;
+  // Your own version string, as you would print it. The agent compares this to
+  // what it just installed — a start that succeeds while running the old build
+  // is the failure mode this field exists to catch.
+  string version = 3;
+  // Free text for an operator. Empty is fine when ready is true.
+  string detail = 4;
+}
+
+// ── RequestStop (optional) ──────────────────────────────────────────
+
+message StopRequest {
+  string request_id = 1;
+  // As in SafetyQuery: if this is not you, answer accepted = false.
+  string package_name = 2;
+  Intent intent = 3;
+  // How long the agent waits for your process to exit before it kills it.
+  uint32 grace_secs = 4;
+}
+
+message StopAck {
+  string request_id = 1;
+  // False means "kill me now" — the agent does not wait.
+  bool accepted = 2;
+  // Free text for an operator.
+  string detail = 3;
+}

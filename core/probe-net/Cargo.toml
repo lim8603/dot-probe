@@ -1,0 +1,38 @@
+[package]
+name = "probe-net"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Outbound TCP connects that fail the same way on every OS: a refusal at once, silence retried each second up to the caller's deadline."
+
+[dependencies]
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+# `test-util`: a slow name lookup is checked on a paused clock.
+tokio = { workspace = true, features = ["test-util"] }
+proptest.workspace = true
+
+# Windows-only: the per-socket `SIO_TCP_INITIAL_RTO` control that turns off the
+# SYN retransmissions Windows also sends after a refusal. Pinned to the version
+# the graph already holds.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
+
+[lints.rust]
+# One Windows socket control (`windows::no_syn_retransmissions`) needs an
+# `unsafe` call. The workspace `unsafe_code = "forbid"` cannot be overridden by
+# `#[allow(unsafe_code)]`, so this crate opts out of the workspace tables,
+# downgrades the lint to `deny` and allows it only on that function.
+unsafe_code = "deny"
+
+[lints.clippy]
+# `priority = -1` so the two named lints below outrank the groups.
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Mirrors `[workspace.lints.clippy]`, which opting out of the workspace tables drops.
+unwrap_used = "deny"
+expect_used = "deny"

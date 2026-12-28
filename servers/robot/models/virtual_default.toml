@@ -1,0 +1,146 @@
+# Default Robot Server model — a fully-virtual robot for Simulation-First boot.
+#
+# `robot-serve` reads this (or a path passed as argv[1]) and assembles the robot
+# via the algorithm and device factories. Every device is virtual, so it boots
+# with no hardware.
+
+[robot]
+name = "virtual-default"
+control_interval_ms = 20
+
+# What the robot checks at start-up by commanding or moving (ADR-090). Every model
+# carries this section; the checks that move nothing (every device answers within
+# its first-answer time) run on every start whatever it says. A step this build
+# cannot carry out is refused at start-up.
+[self_test]
+brake = "none"                 # none | feedback | holding_torque
+brake_release_test = false     # release and engage again; needs an IMU fitted and brake = "feedback"
+# level_limit_deg = 2.0        # how far from level it may run, with brake_release_test = true
+main_contactor = "none"        # plc | open_request | none
+localization_motion = "none"   # none | rotate_in_place
+# block_work_until_tested = false
+
+# Real-time settings (ADR-078). Omitted means mode = "auto": on a PREEMPT_RT
+# kernel the safety, device I/O and control threads run SCHED_FIFO with locked
+# memory (pinned to the isolated CPUs, if any); elsewhere they run as ordinary
+# threads. A field robot's model sets mode = "required", which refuses to start
+# without real time.
+# [realtime]
+# mode = "auto"              # auto | required | off
+# safety_priority = 80
+# device_io_priority = 75
+# control_priority = 70
+# cpus = []                  # empty = the kernel's isolated CPUs
+
+# Alarm overrides (ADR-079). The catalog sets each code's grade and debounce;
+# a model changes them per code. An unknown code stops the start.
+# [alarms.BATTERY_SOC_WARNING]
+# grade = "Danger"           # Caution | Warning | Danger | Emergency | Critical
+# debounce_ms = 200
+
+# The cell temperatures the battery's alarms are raised at, °C. The slowing of the drive
+# and what the fleet is told follow them; the battery's own protection does not.
+# [battery_temperature]
+# warning_c = 50
+# danger_c = 55
+# emergency_c = 60
+# low_c = -10                # the emergency on the cold side
+
+# A simulated robot (ADR-011). "localization" simulates the pose itself: it is
+# always found and the localization algorithm below does not run. "sensor" would
+# run that algorithm on simulated sensors; no simulated scanner exists yet.
+# How the robot drives a link drawn as a curve (ADR-096). Without it the robot
+# drives none and does not say it follows curves, so the fleet plans round them.
+[curve_drive]
+lateral_accel_mps2 = 0.5   # a bend of curvature k at no more than √(0.5 / k) m/s
+# join_offset_m = 0.01     # how far inside a join the robot may run as it turns in
+
+[simulation]
+level = "localization"
+# Where the simulated robot starts, in the layout's frame (m, rad); the origin when
+# absent. Set it on a node of the layout, or the fleet's routes cannot start.
+# start = { x = 14.0, y = 30.0, theta = 0.0 }
+
+[algorithms.localization]
+type = "reflector"          # builtin reflector strategy (feature = "reflector")
+# initial_pose_timeout_s = 180   # overrides the algorithm's own first-pose timeout
+
+[algorithms.navigation]
+type = "stub"               # mppi assembly is a follow-up (complex constructor)
+
+[algorithms.perception]
+type = "stub"               # no traversal-grid PerceptionPort plugin yet
+
+# The robot's BMS: the safety thread grades the battery from its frames. It drains
+# 0.001 % a device cycle (50 ms), about 50 minutes from here to the caution band.
+# It charges at a charger only on a model that also fits a virtual_contactor and a
+# virtual_pio, gaining charge_per_cycle a cycle (its drain when absent).
+[[devices]]
+id = "battery_main"
+type = "virtual_battery"
+initial_soc = 0.85
+drain_per_cycle = 0.00001
+# Drains drain_per_cycle each read at full draw, driving at full_draw_mps,
+# and idle_drain_per_cycle standing; in proportion to the speed between.
+# Assumed: about 2 A standing (computer, scanners, controllers) against
+# 20 A driving flat out on a 48 V pack.
+idle_drain_per_cycle = 0.000001
+full_draw_mps = 1.5
+# While the lift or conveyor moves, work_share of the full draw more (a share,
+# 0 to 1, capped at the full draw with driving). Assumed: a 10 A transfer motor.
+work_share = 0.5
+# Any device: a garbled or late answer is asked again this many times (0 to 10)
+# within the cycle before the link is dropped and made again.
+# request_retries = 3
+# Any device: how long it may take to answer for the first time, in seconds (1 to
+# 600; its driver's own time when absent, 60 by default), counted from when its
+# power is up: "control" (default) with the robot, "main_contactor" once the main
+# contactor is reported closed. Past it the robot faults until restarted.
+# first_answer_s = 60
+# power = "control"
+# Any virtual device: answers nothing for this many seconds from start (1 to 600),
+# as a device slow to come up; within first_answer_s the robot waits for it.
+# silent_at_boot_s = 10
+
+# An IMU on a robot standing level and still, read by the localization; it declares
+# an accelerometer and orientation, no gyroscope.
+# [[devices]]
+# id = "imu"
+# type = "virtual_imu"
+
+# Direct-control attachment sub-runtime on a virtual lift.
+[attachment]
+id = "fork-1"
+type = "virtual_lift"
+control = "direct"
+rate_m_s = 2.0          # ~0.5 s to the up end-stop (Active → Holding within the demo)
+up_limit_m = 1.0
+# load_sensor = true    # senses a payload on the fork; a fork needs it
+# loaded = false        # carries a payload at start
+
+# The lift as a fork that works ports (ADR-094): it needs load_sensor above. Heights
+# in mm, a port's from the floor at its contact node to its load surface; a pick
+# comes in under_mm below it and lifts to over_mm above, a drop the other way.
+# [fork]
+# lowered_mm = 80        # the fork's top above the floor at the down end-stop
+# raised_mm = 1080       # and at the up end-stop (here up_limit_m higher)
+# under_mm = 30
+# over_mm = 50
+# tolerance_mm = 4       # a height this close counts as reached
+# leave_within_mm = 0    # leave the entry node only this close; absent leaves at once
+# wait_s = 30            # how long to wait there for it before the robot stops under an alarm
+
+# Payload sensors that check the upstream at equipment that trades no signals (ADR-085),
+# one per layer and each read where its layer stands: virtual_payload_scan from the
+# entry node, before the robot drives in (a distance sensor, a camera, a scanner at
+# the fork's tip); virtual_fork_seat once the fork is in, before it lifts (a switch at
+# the fork's root). A pick finding no payload, or a drop the place taken, fails before
+# the payload moves. Without them the upstream's word stands, up to the load sensor
+# on the fork once the transfer is done. Both read the port a simulated robot faces.
+# [[devices]]
+# id = "payload_scan"
+# type = "virtual_payload_scan"
+#
+# [[devices]]
+# id = "fork_seat"
+# type = "virtual_fork_seat"

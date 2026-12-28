@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    a { color: #1565C0; }
+    a:hover { color: #0D47A1; }
+    @keyframes ping { 0% { transform: scale(1); opacity: .55; } 70%, 100% { transform: scale(2.6); opacity: 0; } }
+    @keyframes drift { from { background-position: 0 0; } to { background-position: 40px 40px; } }
+  </style>
+</helmet>
+<div style="display:flex; min-height:100vh; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; background:#F5F5F5; color:#212121;">
+
+  <!-- Left: branded control-room panel -->
+  <div style="position:relative; flex:1.1; overflow:hidden; background:linear-gradient(150deg,#0D47A1 0%,#123772 55%,#101827 100%); color:#fff; display:flex; flex-direction:column; padding:48px;">
+    <div style="position:absolute; inset:0; background-image:radial-gradient(rgba(255,255,255,.10) 1px, transparent 1.4px); background-size:40px 40px; animation:drift 14s linear infinite; pointer-events:none;"></div>
+    <!-- 장식용 점멸 도트. 지금은 고정 3개(순수 장식)이며 어떤 실시간 값도 읽지 않는다.
+         Master 의도(#141): 훗날 온라인 로봇 대수에 비례해 개수를 바꾸는 이스터에그로 살릴 수 있게 남겨 둔다.
+         그때 계약이 붙기 전까지는 이 화면이 로그인 전이라 대수를 단정하는 문구는 두지 않는다. -->
+    <div style="position:absolute; top:20%; left:62%; width:10px; height:10px;">
+      <span style="position:absolute; inset:0; border-radius:50%; background:#66BB6A; animation:ping 2.6s ease-out infinite;"></span>
+      <span style="position:absolute; inset:0; border-radius:50%; background:#66BB6A;"></span>
+    </div>
+    <div style="position:absolute; top:34%; left:28%; width:10px; height:10px;">
+      <span style="position:absolute; inset:0; border-radius:50%; background:#FFB74D; animation:ping 3.4s ease-out infinite .8s;"></span>
+      <span style="position:absolute; inset:0; border-radius:50%; background:#FFB74D;"></span>
+    </div>
+    <div style="position:absolute; top:46%; left:80%; width:10px; height:10px;">
+      <span style="position:absolute; inset:0; border-radius:50%; background:#42A5F5; animation:ping 3s ease-out infinite 1.6s;"></span>
+      <span style="position:absolute; inset:0; border-radius:50%; background:#42A5F5;"></span>
+    </div>
+
+    <div style="position:relative; display:flex; align-items:center; gap:12px;">
+      <div style="width:34px; height:34px; border-radius:8px; background:#fff; display:flex; align-items:center; justify-content:center;">
+        <div style="width:14px; height:14px; border-radius:50%; border:3px solid #1565C0;"></div>
+      </div>
+      <span style="font-size:16px; font-weight:600; letter-spacing:.02em;">Probe</span>
+    </div>
+
+    <div style="position:relative; margin-top:auto;">
+      <h1 style="font-size:38px; font-weight:600; line-height:1.2; margin:0 0 14px; letter-spacing:-.01em;">Fleet Console</h1>
+      <p style="font-size:15px; line-height:1.6; color:rgba(255,255,255,.72); margin:0; max-width:380px;">현장 로봇의 위치와 상태를 실시간으로 관제하고, 초기 위치 지정부터 이상 대응까지 한 화면에서 처리합니다.</p>
+    </div>
+
+    <div style="position:relative; margin-top:40px; font-size:12px; color:rgba(255,255,255,.5);">© 2026 LIM SEUNG HYUN</div>
+  </div>
+
+  <!-- Right: login card -->
+  <div style="flex:1; display:flex; align-items:center; justify-content:center; padding:40px;">
+    <div style="width:100%; max-width:360px;">
+      <h2 style="font-size:26px; font-weight:600; margin:0 0 6px; letter-spacing:-.01em;">로그인</h2>
+      <p style="font-size:14px; color:#666; margin:0 0 32px;">관제 콘솔에 접속하려면 계정 정보를 입력하세요.</p>
+
+      <label style="display:block; font-size:13px; font-weight:600; color:#424242; margin-bottom:7px;">아이디</label>
+      <input type="text" value="{{ username }}" onChange="{{ onUsername }}"
+        style="{{ userFieldStyle }}" onFocus="{{ focusUser }}" onBlur="{{ blurUser }}" />
+
+      <label style="display:block; font-size:13px; font-weight:600; color:#424242; margin:20px 0 7px;">비밀번호</label>
+      <div style="{{ pwWrapStyle }}">
+        <input type="{{ pwType }}" value="{{ password }}" onChange="{{ onPassword }}" placeholder="••••••••"
+          style="flex:1; border:none; outline:none; background:transparent; font:inherit; font-size:15px; color:#212121; padding:0;"
+          onFocus="{{ focusPw }}" onBlur="{{ blurPw }}" />
+        <button type="button" onClick="{{ togglePw }}" style="border:none; background:transparent; cursor:pointer; color:#757575; font-size:13px; font-weight:500; padding:0 2px;">{{ pwLabel }}</button>
+      </div>
+
+      <button type="button" onClick="{{ submit }}"
+        style="width:100%; margin-top:26px; background:#1565C0; color:#fff; border:none; border-radius:4px; padding:13px; font:inherit; font-size:15px; font-weight:600; cursor:pointer; letter-spacing:.01em;"
+        style-hover="width:100%; margin-top:26px; background:#0D47A1; color:#fff; border:none; border-radius:4px; padding:13px; font:inherit; font-size:15px; font-weight:600; cursor:pointer; letter-spacing:.01em;">
+        로그인
+      </button>
+
+      <div style="display:flex; align-items:center; gap:12px; margin:26px 0;">
+        <div style="flex:1; height:1px; background:#e0e0e0;"></div>
+        <span style="font-size:12px; color:#737373;">또는</span>
+        <div style="flex:1; height:1px; background:#e0e0e0;"></div>
+      </div>
+
+      <!-- SSO: 아직 배선하지 않았다(onClick 없음). 지울 대상이 아니라 나중에 솔루션 전역 옵션에서
+           켜지는 기능이라 자리를 미리 잡아 둔 것이다 (#140). -->
+      <button type="button"
+        style="width:100%; background:#fff; color:#1565C0; border:1px solid rgba(21,101,192,.5); border-radius:4px; padding:12px; font:inherit; font-size:14px; font-weight:500; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:9px;"
+        style-hover="width:100%; background:rgba(21,101,192,.04); color:#1565C0; border:1px solid rgba(21,101,192,.5); border-radius:4px; padding:12px; font:inherit; font-size:14px; font-weight:500; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:9px;">
+        <span style="width:16px; height:16px; border-radius:3px; border:2px solid #00796B; display:inline-block;"></span>
+        SSO 로 계속하기
+      </button>
+
+      <p style="text-align:center; font-size:13px; color:#757575; margin:28px 0 0;">계정이 없나요? <a href="./Signup.dc.html" style="color:#1565C0; text-decoration:none; font-weight:600;">신규 사용자 등록 요청</a></p>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = { username: "", password: "", showPw: false, focus: "" };
+
+  field(focused) {
+    return "width:100%; border:1px solid " + (focused ? "#1565C0" : "#c4c4c4") +
+      "; box-shadow:" + (focused ? "0 0 0 3px rgba(21,101,192,.12)" : "none") +
+      "; border-radius:4px; padding:12px 13px; font:inherit; font-size:15px; color:#212121; outline:none; background:#fff; transition:border-color .12s, box-shadow .12s;";
+  }
+  pwWrap(focused) {
+    return "display:flex; align-items:center; gap:8px; width:100%; border:1px solid " + (focused ? "#1565C0" : "#c4c4c4") +
+      "; box-shadow:" + (focused ? "0 0 0 3px rgba(21,101,192,.12)" : "none") +
+      "; border-radius:4px; padding:12px 13px; background:#fff; transition:border-color .12s, box-shadow .12s;";
+  }
+
+  renderVals() {
+    const s = this.state;
+    return {
+      username: s.username,
+      password: s.password,
+      pwType: s.showPw ? "text" : "password",
+      pwLabel: s.showPw ? "숨기기" : "표시",
+      userFieldStyle: this.field(s.focus === "user"),
+      pwWrapStyle: this.pwWrap(s.focus === "pw"),
+      onUsername: (e) => this.setState({ username: e.target.value }),
+      onPassword: (e) => this.setState({ password: e.target.value }),
+      togglePw: () => this.setState(p => ({ showPw: !p.showPw })),
+      focusUser: () => this.setState({ focus: "user" }),
+      blurUser: () => this.setState({ focus: "" }),
+      focusPw: () => this.setState({ focus: "pw" }),
+      blurPw: () => this.setState({ focus: "" }),
+      submit: () => {},
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,182 @@
+{
+  "app": {
+    "brand": "Probe",
+    "brandSub": "Fleet Console",
+    "alarms": "활성 알람",
+    "alarmsNoWarnings": "활성 알람 · 경고 제외",
+    "softwareUnknown": "소프트웨어 설치본 상태 모름(솔루션 서버 응답 없음)",
+    "bellExcludesWarnings": "알람 수에서 경고 제외"
+  },
+  "nav": {
+    "section": {
+      "operations": "운영",
+      "design": "설계",
+      "assets": "자산",
+      "work": "작업",
+      "system": "시스템"
+    },
+    "fleet": "관제",
+    "analysis": "분석",
+    "solutions": "솔루션",
+    "compare": "비교",
+    "orderSim": "시뮬레이션",
+    "robotSim": "로봇",
+    "environment": "환경",
+    "organizations": "조직",
+    "users": "사용자",
+    "backgrounds": "배경 도면",
+    "robots": "로봇",
+    "equipments": "설비",
+    "protocols": "설비 규약",
+    "payloads": "운반물",
+    "payloadTags": "주행 프로파일",
+    "workInstructions": "작업지시서",
+    "jobTemplates": "작업양식",
+    "swPackages": "소프트웨어",
+    "settings": "설정",
+    "fleetPairs": "관제 이중화",
+    "driving": "주행",
+    "collapse": "메뉴 접기",
+    "expand": "메뉴 펼치기",
+    "back": "뒤로 가기",
+    "forward": "앞으로 가기",
+    "page": {
+      "orderSim": "주문 시뮬레이션",
+      "compare": "솔루션 비교"
+    },
+    "breadcrumb": "현재 위치"
+  },
+  "connection": {
+    "connected": "관제 서버 연결됨",
+    "connecting": "관제 서버 연결 중",
+    "disconnected": "관제 서버 끊김",
+    "refused": "관제 서버 인증 거절"
+  },
+  "language": "언어",
+  "theme": {
+    "toggleLight": "라이트 모드로 전환",
+    "toggleDark": "다크 모드로 전환"
+  },
+  "error": {
+    "title": "문제가 발생했습니다",
+    "description": "화면을 표시하는 중 오류가 발생했습니다.",
+    "retry": "다시 시도",
+    "notFetched": "화면을 받지 못했습니다",
+    "notFetchedWhy": "서버와의 통신이 끊겼거나, 서버가 새 버전으로 바뀌었습니다.",
+    "serverSilent": "서버가 답하지 않습니다. 통신이 돌아오면 다시 시도하세요.",
+    "toMonitor": "관제로"
+  },
+  "placeholder": {
+    "comingSoon": "준비 중"
+  },
+  "pendingContract": {
+    "value": "계약 준비 중",
+    "legend": "* 계약 준비 중"
+  },
+  "user": {
+    "menu": "사용자 메뉴"
+  },
+  "typeSwap": {
+    "generic": "범용 · 시스템 제공"
+  },
+  "action": {
+    "actions": "액션",
+    "close": "닫기",
+    "add": "추가",
+    "edit": "편집",
+    "delete": "삭제",
+    "cancel": "취소",
+    "save": "저장",
+    "copy": "복사",
+    "copied": "복사됨",
+    "more": "더 보기"
+  },
+    "file": {
+      "pick": "파일 선택",
+      "none": "선택된 파일이 없습니다",
+      "replace": "교체",
+      "remove": "파일 빼기"
+    },
+  "crud": {
+    "created": "생성되었습니다.",
+    "updated": "저장되었습니다.",
+    "deleted": "삭제되었습니다.",
+    "failed": "요청이 실패했습니다: {{detail}}",
+    "listFailed": "목록을 불러오지 못했습니다: {{detail}}",
+    "saving": "저장 중…",
+    "conflictTitle": "다른 사용자가 이 항목을 먼저 수정했습니다",
+    "conflictCaption": "불러오면 입력 중인 값은 초기화됩니다.",
+    "conflictReload": "최신 내용 다시 불러오기",
+    "deleteTitle": "삭제 확인",
+    "deleteMessage": "‘{{name}}’을(를) 삭제할까요?",
+    "deleteCaption": "다른 데이터가 참조 중이면 삭제가 거부됩니다.",
+    "lastEdited": "마지막 수정: {{when}}",
+    "choose": "고르기…",
+    "noMatch": "일치하는 항목이 없습니다.",
+    "chooseFirst": "아직 고르지 않은 칸: {{fields}}"
+  },
+  "empty": {
+    "title": "아직 등록된 항목이 없습니다",
+    "filtered": "조건에 맞는 항목이 없습니다",
+    "unread": "목록을 알 수 없습니다",
+    "description": "먼저 항목을 추가하면 여기에 목록이 표시됩니다."
+  },
+  "detail": {
+    "compose": "구성",
+    "editing": "편집 중",
+    "advanced": "세부 속성 {{count}}개"
+  },
+  "editBar": {
+    "label": "저장 막대",
+    "inPlace": "고정한 솔루션이 없어 v{{version}} 제자리에서 저장됩니다",
+    "pinned": "고정한 솔루션 {{count}}곳 → 저장하면 v{{next}}",
+    "always": "저장하면 v{{next}}"
+  },
+  "versions": {
+    "tab": "버전",
+    "loading": "버전을 불러오는 중…",
+    "error": "버전을 불러오지 못했습니다: {{detail}}",
+    "empty": "버전 기록이 없습니다",
+    "current": "현재",
+    "column": {
+      "version": "버전",
+      "publishedAt": "발행 시각",
+      "publishedBy": "발행자",
+      "origin": "출처",
+      "references": "참조"
+    },
+    "origin": {
+      "save": "저장",
+      "restored": "v{{from}} 에서 복원",
+      "import": "임포트",
+      "importFormat": "임포트 · {{format}}",
+      "editor": "편집기",
+      "blank": "빈 배경"
+    },
+    "restore": "되돌리기",
+    "restoreAction": "되돌리기",
+    "restoreTitle": "v{{version}} 로 되돌리기",
+    "restoreSub": "그 버전의 내용을 새 버전으로 복원합니다. 지금 버전은 기록에 그대로 남습니다.",
+    "restoreConfirm": "되돌리면 v{{next}} 이 됩니다 — 출처에 「v{{from}} 에서 복원」이 적힙니다.",
+    "restoreConfirmInPlace": "고정한 솔루션이 없어 v{{head}} 제자리에서 복원됩니다 — 출처에 「v{{from}} 에서 복원」이 적힙니다.",
+    "restored": "v{{from}} 을 v{{to}} 으로 복원했습니다."
+  },
+  "status": {
+    "robots": "로봇 {{online}}대 온라인 · {{charging}}대 충전 중",
+    "latency": "지연 {{ms}}ms",
+    "latencyUnknown": "지연 —",
+    "build": "v{{version}} · {{clock}}"
+  },
+  "pickOrType": {
+    "none": "없음"
+  },
+  "minimap": {
+    "tip": "미니맵",
+    "collapse": "미니맵 접기",
+    "expand": "미니맵 펼치기"
+  },
+  "perf": {
+    "save": "JSON 저장",
+    "reset": "다시 재기"
+  }
+}

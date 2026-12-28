@@ -1,0 +1,183 @@
+[package]
+name = "probe-fleet-server"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Fleet Server: orchestration domain (Mission, Task DAG, Order), tick runtime, and serve edges"
+
+[dependencies]
+probe-fleet-interface = { path = "../../ports/probe-fleet-interface", features = ["openapi"] }
+probe-orchestration = { path = "../../ports/probe-orchestration" }
+probe-charger = { path = "../../ports/probe-charger" }
+probe-host-interface = { path = "../../ports/probe-host-interface" }
+probe-event = { path = "../../core/probe-event" }
+probe-motion = { path = "../../core/probe-motion" }
+probe-world = { path = "../../core/probe-world" }
+probe-clock = { path = "../../core/probe-clock" }
+# The REST error body (ADR-076). Ungated: the OpenAPI export names it.
+probe-rest = { path = "../../core/probe-rest" }
+# Standing active-alarm store, the robot fault axis (ADR-054). Pulls
+# probe-robot for `AlarmGrade`; the fleet translates the contract's own
+# `AlarmGrade` into it when folding a robot report into the manager.
+probe-alarm = { path = "../../core/probe-alarm" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+# Realtime-channel wire contract export (ADR-025). Ungated so the OpenAPI
+# drift guard compiles in the default build.
+utoipa = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+# gRPC and WebSocket edges (ADR-015). Feature-gated so the orchestration
+# domain still builds and tests without protoc.
+probe-proto = { path = "../../proto/probe-proto", optional = true }
+# `tls-ring`: mTLS between Solution/order-sim and Fleet (ADR-041). ring matches
+# the workspace rustls backend, so a binary carries one crypto implementation.
+tonic = { workspace = true, optional = true, features = ["tls-ring"] }
+axum = { workspace = true, features = ["ws"], optional = true }
+# Transport security for the gRPC and WebSocket surfaces (ADR-041). `grpc` adds
+# the client-side endpoint helper the fleet-to-Solution signal forwarder uses to
+# pick its scheme from the TLS material; server transport is in the default
+# surface.
+probe-tls = { path = "../../core/probe-tls", default-features = false, features = ["grpc"], optional = true }
+# The two surfaces fail differently (tonic vs hyper), so the select! arms need a
+# common error type to meet in.
+anyhow = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+# `/ws` handshake authentication (ADR-029): `probe-auth` verifies the Solution
+# Server's access tokens; `jsonwebtoken` is named only for its error kinds.
+jsonwebtoken = { workspace = true, optional = true }
+probe-auth = { path = "../../core/probe-auth", optional = true }
+# Concrete plugins and logging the `serve` binary wires (the library itself stays
+# plugin-agnostic; these are also dev-dependencies for tests).
+probe-scheduler-greedy = { path = "../../plugins/strategies/orchestration/probe-scheduler-greedy", optional = true }
+probe-router-astar = { path = "../../plugins/strategies/orchestration/probe-router-astar", optional = true }
+probe-traffic-basic = { path = "../../plugins/strategies/orchestration/probe-traffic-basic", optional = true }
+probe-fleet-interface-stub = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-stub", optional = true }
+# conduit MQTT transport (ADR-052, ADR-053): the fleet adapter that reaches
+# out-of-process robots through an MQTT broker, plus the embeddable broker
+# itself. The broker runs inside Fleet, on its own thread, when
+# CONDUIT_MQTT_LISTEN is set, and Fleet reaches it over an in-process link
+# (`embedded-broker`). `validate-tenant-prefix` makes the broker keep each robot's
+# certificate inside its own topics; it implies `verify-client-cert`, which
+# rumqttd turns off by default and without which client certificates are not
+# enforced at all.
+probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit", features = ["embedded-broker"], optional = true }
+# The roster's robot settings are read as conduit's message from their bytes.
+prost = { workspace = true, optional = true }
+# The channel of the robots that speak VDA 5050, on the same broker (ADR-052).
+probe-fleet-interface-vda5050 = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-vda5050", features = ["embedded-broker"], optional = true }
+rumqttd = { workspace = true, features = ["validate-tenant-prefix"], optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+# Event streaming (ADR-003): the port seam and the Redis driver the
+# `fleet-serve` binary wires, for real-time fanout and the Live Rewind buffer.
+probe-event-stream = { path = "../../ports/probe-event-stream", optional = true }
+probe-event-stream-redis = { path = "../../plugins/adapters/eventstream/probe-event-stream-redis", optional = true }
+# Live Rewind segment recorder (ADR-042). Not behind a port: the recorder's
+# contract is the MCAP file format (Foxglove-openable), so there is no second
+# implementation to abstract over. It is a serve-edge sink like the WebSocket
+# fanout, not a swappable driver like Redis.
+mcap = { workspace = true, optional = true }
+# Response compression on the replay reads (ADR-042), the same move as zstd in
+# storage: repeated full-frame JSON compresses ~20:1, so the window transfer is
+# priced by its span, not by frame verbosity. Already in the tree transitively;
+# this only turns its compression features on.
+tower-http = { version = "0.6", features = ["compression-gzip", "compression-zstd"], optional = true }
+# The ops-history index (ADR-056) until it moves to the `history` schema
+# (ADR-077). `serve`-only; `bundled` compiles SQLite in, so there is no system
+# libsqlite3 to install.
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+# The order ledger's TimescaleDB (ADR-077). `serve`-only, with the feature set
+# the Solution server already compiles, so the tree gains no crate.
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json", "migrate"], optional = true }
+# The host's local time: calendar-day windows of the ops-history timeline
+# (ADR-056) and the UTC offset a robot's is compared with (ADR-088).
+chrono = { workspace = true }
+
+[features]
+# `serve` pulls in the gRPC FleetService and WebSocket fanout (needs protoc) and
+# the concrete plugins the `fleet-serve` binary wires.
+serve = [
+    "dep:probe-proto",
+    "dep:tonic",
+    "dep:axum",
+    "probe-rest/axum",
+    "dep:futures-util",
+    "dep:jsonwebtoken",
+    "dep:probe-auth",
+    "dep:probe-scheduler-greedy",
+    "dep:probe-router-astar",
+    "dep:probe-traffic-basic",
+    "dep:probe-fleet-interface-stub",
+    "dep:probe-fleet-interface-conduit",
+    "dep:prost",
+    "dep:probe-fleet-interface-vda5050",
+    "dep:rumqttd",
+    "dep:tracing-subscriber",
+    "dep:probe-event-stream",
+    "dep:probe-event-stream-redis",
+    "dep:mcap",
+    "dep:tower-http",
+    "dep:probe-tls",
+    "dep:anyhow",
+    "dep:sqlx",
+    "dep:rusqlite",
+]
+
+# Local development without certificates (ADR-041). See the note on the same
+# feature in servers/solution/Cargo.toml.
+insecure-plaintext = ["probe-tls/insecure-plaintext"]
+
+# Drill hooks, never in a shipped build: `FLEET_TEST_STALL_FILE` hangs the fleet
+# loop while the file it names exists (TASK-193 R10a drill).
+test-support = []
+
+[dev-dependencies]
+# `test-util`: the fleet runs on a paused clock in its own tests.
+tokio = { workspace = true, features = ["test-util"] }
+proptest.workspace = true
+probe-scheduler-greedy = { path = "../../plugins/strategies/orchestration/probe-scheduler-greedy" }
+probe-router-astar = { path = "../../plugins/strategies/orchestration/probe-router-astar" }
+probe-traffic-basic = { path = "../../plugins/strategies/orchestration/probe-traffic-basic" }
+probe-fleet-interface-stub = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-stub" }
+# conduit adapter (ADR-052): the conduit tests put stand-in MQTT robots on the
+# fleet's own broker, the restart-recovery tracer among them deriving the
+# recovery policy from the capabilities they declare, so they need the hub and
+# the broker itself.
+probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit", features = ["embedded-broker"] }
+# The virtual VDA 5050 robots, written without a look at the adapter they test.
+probe-fleet-interface-vda5050 = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-vda5050", features = ["embedded-broker"] }
+probe-vda-robot-server = { path = "../vda-robot" }
+# One of our robots on the linked bench: its own link to the fleet decides all it says.
+probe-robot-server = { path = "../robot", default-features = false }
+probe-robot = { path = "../../core/probe-robot" }
+probe-runtime = { path = "../../core/probe-runtime" }
+rumqttd = { workspace = true, features = ["validate-tenant-prefix"] }
+tracing-subscriber = { workspace = true }
+tokio-tungstenite = { workspace = true }
+futures-util = { workspace = true }
+# The bundle listener test dials it over real mTLS with certificates it issues.
+probe-tls = { path = "../../core/probe-tls", features = ["issue"] }
+tokio-rustls = { workspace = true }
+# The steady-heap test counts the bytes the fleet keeps allocated, and stands
+# a stream that keeps nothing in for Redis.
+stats_alloc = "0.1"
+async-trait = { workspace = true }
+# The counters body's two copies (the robot contract's and the one Solution
+# decodes with) are checked wire-identical by encoding one and decoding the other.
+prost = { workspace = true }
+
+[[bin]]
+name = "fleet-serve"
+path = "src/bin/serve.rs"
+required-features = ["serve"]
+
+[[bin]]
+name = "fleet-openapi"
+path = "src/bin/openapi.rs"
+
+[lints]
+workspace = true

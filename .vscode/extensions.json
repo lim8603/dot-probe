@@ -1,0 +1,28 @@
+{
+  // Recommended extensions for this workspace (#120). VSCode offers these on
+  // first open. settings.json stays machine-specific (gitignored) — see
+  // .cowork/04_implementation/dev_environment_guide.md §1-4 for the PROTOC
+  // snippet every machine needs.
+  // ESLint extension is deliberately absent: lint runs through `npm run lint`
+  // only, so the gate and the editor share one verdict source.
+  // markdown-mermaid (#142): the visualization policy makes Mermaid the default
+  // for every diagram, and VSCode's built-in preview does not render it — ADRs
+  // full of `graph TB` show up as code blocks. GitHub's web view renders them
+  // natively, so this is the gap for anyone reading in the editor.
+  // protobuf-vsc (#155): proto/*.proto (common, solution, fleet, agent, order,
+  // ordersim, simulation, managed_sw) are the tonic-build gRPC contract source.
+  // Without this they open as plaintext — no highlighting, no go-to-definition.
+  // Replaces zxh404.vscode-proto3, which is deprecated and no longer installable;
+  // its store page points here (drblury.protobuf-vsc, "Protobuf VSC").
+  // even-better-toml (#153): rust-analyzer covers Rust source but not TOML.
+  // This adds Cargo.toml / rust-toolchain.toml schema validation and formatting.
+  "recommendations": [
+    "rust-lang.rust-analyzer",
+    "ms-playwright.playwright",
+    "docker.docker",
+    "anthropic.claude-code",
+    "bierner.markdown-mermaid",
+    "drblury.protobuf-vsc",
+    "tamasfe.even-better-toml"
+  ]
+}

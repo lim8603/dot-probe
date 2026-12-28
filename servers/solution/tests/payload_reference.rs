@@ -1,0 +1,249 @@
+//! Robot ↔ payload reference in the master data (ADR-086 D1 · D2): a payload's
+//! name is unique, a robot slot names only payloads that exist, and an equipment
+//! type's ports name none.
+//!
+//! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+mod common;
+use common::{router, send};
+
+/// One enabled slot, `A1`, taking `payload_ids`.
+fn one_slot(payload_ids: &[Value]) -> Value {
+    json!({
+        "rows": 1, "cols": 1, "levels": 1,
+        "cells": [{ "id": "A1", "row": 0, "col": 0, "level": 0, "payload_ids": payload_ids }]
+    })
+}
+
+async fn payload(app: &axum::Router, stem: &str) -> Value {
+    let (status, created) = send(
+        app,
+        "POST",
+        "/api/v1/payloads",
+        Some(json!({ "name": common::name(stem) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    created
+}
+
+#[tokio::test]
+async fn a_payload_name_is_used_once() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let first = payload(&app, "tote").await;
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/v1/payloads",
+        Some(json!({ "name": first["name"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    // Renaming another payload onto the name is refused the same way.
+    let second = payload(&app, "tote").await;
+    let (status, body) = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/payloads/{}", second["id"].as_str().unwrap()),
+        Some(json!({ "name": first["name"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+}
+
+/// What becomes of the upstream's withdrawal while the payload is aboard is kept with
+/// its type: a word that is none of the choices is refused and changes nothing, a save
+/// of the row as it was read keeps it beside every other value, and `null` gives it back
+/// to the solution's policy.
+#[tokio::test]
+async fn a_payload_keeps_what_becomes_of_a_withdrawal() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let plain = payload(&app, "tote").await;
+    assert_eq!(plain["on_cancel"], Value::Null, "by the policy");
+
+    let path = format!("/api/v1/payloads/{}", plain["id"].as_str().unwrap());
+    let set = json!({
+        "name": plain["name"], "weight_kg": 12.5, "max_exposure_secs": 90, "handling": "fork_stacked",
+        "height_mm": 800, "cog_height_mm": 300, "drive_limits": { "limits": { "speed_mps": 0.8 } },
+        "on_cancel": "refuse_wait",
+    });
+    let (status, saved) = send(&app, "PUT", &path, Some(set)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["on_cancel"], "refuse_wait");
+
+    for word in ["ask_first", "", "RefuseWait"] {
+        let mut body = saved.clone();
+        body["on_cancel"] = json!(word);
+        let (status, refused) = send(&app, "PUT", &path, Some(body.clone())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        body["name"] = json!(common::name("other"));
+        let (status, refused) = send(&app, "POST", "/api/v1/payloads", Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    }
+
+    // As the reference loader sends it: the whole row, one value changed.
+    let mut body = saved.clone();
+    body["weight_kg"] = json!(13.0);
+    let (status, again) = send(&app, "PUT", &path, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    body["updated_at"] = again["updated_at"].clone();
+    assert_eq!(again, body, "every other value is as it was");
+
+    body["on_cancel"] = Value::Null;
+    let (status, given_back) = send(&app, "PUT", &path, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{given_back}");
+    assert_eq!(given_back["on_cancel"], Value::Null);
+    assert_eq!(given_back["max_exposure_secs"], 90);
+}
+
+#[tokio::test]
+async fn a_robot_slot_names_only_payloads_that_exist() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let known = payload(&app, "foup").await;
+
+    let (status, created) = send(
+        &app,
+        "POST",
+        "/api/v1/robot-models",
+        Some(json!({
+            "name": common::name("slot-amr"),
+            "payload_slots": one_slot(&[known["id"].clone()])
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(
+        created["payload_slots"]["cells"][0]["payload_ids"],
+        json!([known["id"]])
+    );
+
+    let unknown = Uuid::new_v4().to_string();
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/v1/robot-models",
+        Some(json!({
+            "name": common::name("slot-amr"),
+            "payload_slots": one_slot(&[json!(unknown)])
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.to_string().contains(&unknown), "{body}");
+
+    // An empty list means any payload, as every slot before the field did.
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/v1/robot-models",
+        Some(json!({ "name": common::name("slot-amr"), "payload_slots": one_slot(&[]) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let ids = &body["payload_slots"]["cells"][0]["payload_ids"];
+    assert!(ids.is_null() || ids == &json!([]), "{body}");
+}
+
+#[tokio::test]
+async fn an_equipment_type_port_names_no_payload() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let known = payload(&app, "magazine").await;
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/v1/equipment-types",
+        Some(json!({
+            "name": common::name("port-type"),
+            "kind": "Charger",
+            "ports": one_slot(&[known["id"].clone()])
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/v1/equipment-types",
+        Some(json!({
+            "name": common::name("port-type"),
+            "kind": "Charger",
+            "ports": one_slot(&[])
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
+/// A payload type a live solution declares keeps its name: orders name it. Its
+/// other values still change, and a type only a draft declares is renamed.
+#[tokio::test]
+async fn a_payload_a_live_solution_declares_keeps_its_name() {
+    let Some(fx) = common::fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let tote = payload(&fx.app, "tote").await;
+    let id = tote["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/v1/payloads/{id}");
+    let map_id: Uuid = sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
+        .bind(common::name("payload-map"))
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    let (status, sol) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(json!({ "name": common::name("payload-sol"), "map_id": map_id, "payload_ids": [id] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{sol}");
+
+    let renamed = common::name("crate");
+    let (status, body) = send(&fx.app, "PUT", &path, Some(json!({ "name": renamed }))).await;
+    assert_eq!(status, StatusCode::OK, "a draft's type is renamed: {body}");
+
+    sqlx::query("UPDATE solutions SET lifecycle = 'live' WHERE id = $1::uuid")
+        .bind(sol["id"].as_str().unwrap())
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &path,
+        Some(json!({ "name": common::name("bin") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &path,
+        Some(json!({ "name": renamed, "weight_kg": 12.5 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "its other values change: {body}");
+    assert_eq!(body["weight_kg"], 12.5);
+}

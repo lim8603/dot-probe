@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<div style="{{ cWrap }}">
+  <div style="{{ pageHdr }}">
+    <div style="{{ hdrLeft }}">
+      <span style="{{ pageTitle }}">배경</span>
+      <span style="{{ guideWrap }}">
+        <button style="{{ guideBtn }}" style-hover="{{ guideBtnHover }}" onClick="{{ toggleGuide }}" title="페이지 안내">{{ guideIconEl }}</button>
+        <sc-if value="{{ guideUnread }}" hint-placeholder-val="{{ false }}">
+          <span style="{{ guideDot }}"></span>
+        </sc-if>
+      </span>
+    </div>
+  </div>
+  <sc-if value="{{ listMode }}" hint-placeholder-val="{{ true }}">
+  <div style="{{ bodyRow }}">
+
+  <!-- ================= LEFT : BACKGROUNDS ================= -->
+  <div style="{{ cLeft }}">
+    <div style="{{ hdr }}">
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span style="{{ hdrTitle }}">배경 목록</span>
+        <span style="{{ countBadge }}">{{ bgTotal }}</span>
+      </div>
+      <button style="{{ addBtn }}" onClick="{{ openAdd }}"><span style="font-size:15px; line-height:1;">+</span> 추가</button>
+    </div>
+
+    <div style="{{ filterRow }}">
+      <div style="{{ searchWrap }}">
+        <span style="{{ searchIconWrap }}">{{ searchIconEl }}</span>
+        <input style="{{ searchInput }}" placeholder="이름 · 층" value="{{ query }}" onChange="{{ onQuery }}"></input>
+      </div>
+      <dc-import name="OrgCombo" value="{{ orgFilterValue }}" options="{{ activeOrgsList }}" all-label="전체 조직" width="180px" dark="{{ dark }}" on-select="{{ onOrgFilterSelect }}" hint-size="180px,30px"></dc-import>
+    </div>
+
+<div style="{{ rowsBox }}">
+    <div style="{{ gridHead }}">
+      <div style="{{ headCellSort }}" onClick="{{ sortName }}">이름 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
+      <div style="{{ headCell }}">조직</div>
+      <div style="{{ headCell }}">최신 버전</div>
+      <div style="{{ headCellRight }}">액션</div>
+    </div>
+      <sc-for list="{{ bgs }}" as="m" hint-placeholder-count="5">
+        <div style="{{ m._rowStyle }}" onClick="{{ m._onClick }}">
+          <div style="min-width:0;">
+            <div style="{{ mNameStyle }}">{{ m.name }}</div>
+            <div style="{{ mMetaStyle }}">{{ m.floor }} · {{ m.format }}</div>
+          </div>
+          <div style="{{ m._orgStyle }}">{{ m.org }}</div>
+          <div><span style="{{ chipPrimary }}">{{ m.currentVersion }}</span></div>
+          <div style="{{ m._delCell }}">
+            <button style="{{ m._delBtn }}" onClick="{{ m._onDel }}" title="{{ m.delTip }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+
+    <div style="{{ pager }}">
+      <span style="{{ pagerLabel }}">페이지당 5</span>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span style="{{ pagerLabel }}">{{ bgRange }}</span>
+        <button style="{{ pagerBtnPrev }}" onClick="{{ prevBgPage }}">‹</button>
+        <button style="{{ pagerBtnNext }}" onClick="{{ nextBgPage }}">›</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= RIGHT : DETAIL ================= -->
+  <div style="{{ cRight }}">
+    <sc-if value="{{ noSelection }}" hint-placeholder-val="{{ true }}">
+      <div style="{{ phWrap }}">
+        <div style="{{ phIcon }}">{{ phIconEl }}</div>
+        <div style="{{ phTitle }}">배경을 선택하세요</div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ hasSelection }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ header }}">
+        <div style="{{ nameRow }}">
+          <span style="{{ name }}">{{ selName }}</span>
+          <span style="{{ chipPrimary }}">현재 {{ selVersion }}</span>
+          <span style="{{ eyebrow }}">{{ selMeta }}</span>
+        </div>
+        <div style="{{ headerActions }}">
+          <button style="{{ secondaryBtn }}" onClick="{{ openEditor }}">편집기 열기</button>
+          <button style="{{ primaryBtn }}" onClick="{{ onPublish }}">{{ publishIcon }}파일로 새 버전</button>
+        </div>
+      </div>
+
+      <sc-if value="{{ showNotice }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ noticeBar }}">{{ notice }}</div>
+      </sc-if>
+
+      <div style="{{ tabRow }}">
+        <sc-for list="{{ tabs }}" as="tb" hint-placeholder-count="2">
+          <div style="{{ tb._style }}" onClick="{{ tb._onClick }}">{{ tb.label }}<span style="{{ tb._badge }}">{{ tb.count }}</span></div>
+        </sc-for>
+      </div>
+
+      <sc-if value="{{ onCompose }}" hint-placeholder-val="{{ true }}">
+      <div style="{{ scroll }}">
+
+        <div style="{{ propCard }}">
+          <div style="{{ propRow }}"><span style="{{ propLabel }}">조직</span><span style="{{ propValue }}">{{ selOrg }}</span></div>
+          <div style="{{ propRow }}"><span style="{{ propLabel }}">원본 소스</span><span style="{{ propValue }}">{{ selSourceFile }}</span></div>
+          <div style="{{ propRow }}"><span style="{{ propLabel }}">포맷</span><span style="{{ propValue }}">{{ selFormat }}</span></div>
+          <div style="{{ propRow }}"><span style="{{ propLabel }}">좌표계</span><span style="{{ propValue }}">{{ selCrs }}</span></div>
+          <div style="{{ propRow }}"><span style="{{ propLabel }}">원점</span><span style="{{ propValue }}">{{ selOrigin }}</span></div>
+          <div style="{{ propRow }}"><span style="{{ propLabel }}">스케일</span><span style="{{ propValue }}">{{ selScale }}</span></div>
+        </div>
+
+        <div style="{{ canvasWrap }}">
+          <div style="{{ canvasGridBg }}"></div>
+          <div style="{{ canvasCaption }}">배경 미리보기 · 팬 · 줌</div>
+          <div style="{{ canvasToolbar }}">
+            <button style="{{ toolBtn }}" title="확대">{{ zoomInIcon }}</button>
+            <button style="{{ toolBtn }}" title="축소">{{ zoomOutIcon }}</button>
+            <button style="{{ toolBtn }}" title="화면 맞춤">{{ fitIcon }}</button>
+          </div>
+        </div>
+
+      </div>
+      </sc-if>
+
+      <sc-if value="{{ onRefs }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ verTabWrap }}">
+          <div style="{{ refTable }}">
+            <div style="{{ refHeadRow }}">
+              <span style="{{ refTh }}">솔루션</span>
+              <span style="{{ refThC }}">상태</span>
+              <span style="{{ refThR }}">핀 버전</span>
+            </div>
+            <sc-for list="{{ refRows }}" as="rf" hint-placeholder-count="3">
+              <div style="{{ refRow }}">
+                <span style="{{ rf._linkStyle }}" onClick="{{ rf._onClick }}">{{ rf.solution }}</span>
+                <span style="{{ rf._lifeStyle }}">{{ rf.life }}</span>
+                <span style="{{ rf._verStyle }}">{{ rf.version }}</span>
+              </div>
+            </sc-for>
+            <sc-if value="{{ refEmpty }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ refEmptyBox }}">참조하는 솔루션이 없습니다</div>
+            </sc-if>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ onVersions }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ verTabWrap }}">
+          <div style="{{ verHeadRow }}">
+            <span style="{{ verTh }}">버전</span>
+            <span style="{{ verTh }}">발행 시각</span>
+            <span style="{{ verTh }}">발행자</span>
+            <span style="{{ verTh }}">출처</span>
+            <span style="{{ verThC }}">참조</span>
+            <span style="{{ verThR }}"></span>
+          </div>
+          <sc-for list="{{ verRows }}" as="vr" hint-placeholder-count="3">
+            <div style="{{ vr._row }}">
+              <div style="{{ verVerCell }}">
+                <span style="{{ vr._verStyle }}">{{ vr.ver }}</span>
+                <sc-if value="{{ vr.isCurrent }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ verCurChip }}">현재</span>
+                </sc-if>
+              </div>
+              <span style="{{ verDateCell }}">{{ vr.at }}</span>
+              <span style="{{ vr._byStyle }}">{{ vr.by }}</span>
+              <span style="{{ vr._srcStyle }}">{{ vr.src }}</span>
+              <span style="{{ verRefCell }}">{{ vr.refText }}</span>
+              <div style="{{ verActCell }}">
+                <sc-if value="{{ vr.canRevert }}" hint-placeholder-val="{{ false }}">
+                  <button style="{{ revertBtn }}" onClick="{{ vr._onRevert }}" title="이 버전으로 되돌리기 — 그 배경을 새 버전으로 복원합니다">{{ rollbackIcon14 }}</button>
+                </sc-if>
+                <button style="{{ vEditBtn }}" onClick="{{ openEditor }}" title="편집기 열기">{{ editIcon14 }}</button>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-if>
+    </sc-if>
+  </div>
+</div>
+  </sc-if>
+
+  <div style="{{ editorPane }}">
+    <dc-import name="BackgroundEditor" dark="{{ dark }}" map-name="{{ editorMapName }}" from-version="{{ editorFromVersion }}" on-close="{{ closeEditor }}" hint-size="100%,100%" style="width:100%; height:100%;"></dc-import>
+  </div>
+
+
+  <sc-if value="{{ revertOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closeRevert }}">
+      <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">{{ revertTitle }}</div>
+          <div style="{{ dlgSub }}">{{ revertSub }}</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ revertConfirmBox }}">{{ revertConfirmText }}</div>
+        </div>
+        <div style="{{ dlgFootD }}">
+          <span style="{{ dlgFootNoteD }}">{{ revertFoot }}</span>
+          <button style="{{ dlgCancelD }}" onClick="{{ closeRevert }}">취소</button>
+          <button style="{{ dlgPrimaryD }}" onClick="{{ doRevert }}">되돌리기</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ publishOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closePublish }}">
+      <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">파일로 새 버전</div>
+          <div style="{{ dlgSub }}">{{ publishSub }}</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ fieldColD }}">
+            <label style="{{ fieldLabelD }}">원본 파일 <span style="{{ reqStarD }}">필수</span></label>
+            <div style="{{ fileRow }}">
+              <span style="{{ pubFileNameStyle }}">{{ pubFileName }}</span>
+              <button style="{{ filePickBtn }}" onClick="{{ onPickPubFile }}">{{ uploadIcon }}파일 선택</button>
+            </div>
+            <span style="{{ publishTileNote }}">{{ publishTileText }}</span>
+          </div>
+          <div style="{{ dlgNoteD }}">{{ publishFileNote }}</div>
+        </div>
+        <div style="{{ dlgFootD }}">
+          <span style="{{ dlgFootNoteD }}">{{ publishFoot }}</span>
+          <button style="{{ dlgCancelD }}" onClick="{{ closePublish }}">취소</button>
+          <button style="{{ dlgPrimaryD }}" onClick="{{ doPublish }}" disabled="{{ publishBlocked }}">발행</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ addOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closeAdd }}">
+      <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">배경 추가</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ dlgRowD }}">
+            <div style="{{ fieldColGrowD }}">
+              <label style="{{ fieldLabelD }}">이름 <span style="{{ reqStarD }}">필수</span></label>
+              <input style="{{ fieldInputD }}" placeholder="예: 3F 창고"></input>
+            </div>
+            <div style="{{ fieldColFloorD }}">
+              <label style="{{ fieldLabelD }}">층</label>
+              <input style="{{ fieldInputD }}" placeholder="3F"></input>
+            </div>
+          </div>
+          <div style="{{ fieldColD }}">
+            <label style="{{ fieldLabelD }}">조직</label>
+            <select style="{{ fieldSelectD }}">
+              <sc-for list="{{ addOrgOptions }}" as="ao" hint-placeholder-count="7">
+                <option value="{{ ao.value }}">{{ ao.label }}</option>
+              </sc-for>
+            </select>
+          </div>
+          <div style="{{ fieldColD }}">
+            <label style="{{ fieldLabelD }}">배경 설명</label>
+            <input style="{{ fieldInputD }}" value="{{ addDesc }}" onChange="{{ onAddDesc }}" placeholder="이 배경이 어디인지 — 예: 3공장 3층 자동화 창고"></input>
+          </div>
+          <div style="{{ fieldColD }}">
+            <label style="{{ fieldLabelD }}">원본 파일</label>
+            <div style="{{ fileRow }}">
+              <span style="{{ fileNameStyle }}">{{ addFileName }}</span>
+              <sc-if value="{{ srcIsFile }}" hint-placeholder-val="{{ false }}">
+                <button style="{{ fileClearBtn }}" onClick="{{ onClearFile }}" title="파일 빼기">✕</button>
+              </sc-if>
+              <button style="{{ filePickBtn }}" onClick="{{ onPickFile }}">{{ uploadIcon }}파일 선택</button>
+            </div>
+          </div>
+          <div style="{{ fieldColD }}">
+            <div style="{{ sizeLabelRow }}">
+              <label style="{{ fieldLabelD }}">크기</label>
+              <sc-if value="{{ srcIsFile }}" hint-placeholder-val="{{ true }}">
+                <span style="{{ lockTag }}">분석값 · 잠김</span>
+              </sc-if>
+            </div>
+            <div style="{{ dlgRowD }}">
+              <div style="{{ axisColD }}">
+                <div style="{{ unitWrapD }}">
+                  <span style="{{ axisTagD }}">W</span>
+                  <input style="{{ sizeInputStyle }}" value="{{ sizeW }}" onChange="{{ onSizeW }}" placeholder="0.0" disabled="{{ srcIsFile }}"></input>
+                  <span style="{{ unitTagD }}">m</span>
+                </div>
+              </div>
+              <div style="{{ axisColD }}">
+                <div style="{{ unitWrapD }}">
+                  <span style="{{ axisTagD }}">H</span>
+                  <input style="{{ sizeInputStyle }}" value="{{ sizeH }}" onChange="{{ onSizeH }}" placeholder="0.0" disabled="{{ srcIsFile }}"></input>
+                  <span style="{{ unitTagD }}">m</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div style="{{ fieldColD }}">
+            <label style="{{ fieldLabelD }}">원점</label>
+            <div style="{{ dlgRowD }}">
+              <div style="{{ axisColD }}">
+                <div style="{{ unitWrapD }}">
+                  <span style="{{ axisTagD }}">X</span>
+                  <input style="{{ axisInputD }}" placeholder="0"></input>
+                  <span style="{{ unitTagD }}">m</span>
+                </div>
+              </div>
+              <div style="{{ axisColD }}">
+                <div style="{{ unitWrapD }}">
+                  <span style="{{ axisTagD }}">Y</span>
+                  <input style="{{ axisInputD }}" placeholder="0"></input>
+                  <span style="{{ unitTagD }}">m</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div style="{{ fieldColD }}">
+            <label style="{{ fieldLabelD }}">스케일</label>
+            <div style="{{ scaleRowD }}">
+              <span style="{{ scaleFixedD }}">1 px =</span>
+              <div style="{{ axisColD }}">
+                <div style="{{ unitWrapD }}">
+                  <input style="{{ scaleInputD }}" placeholder="1"></input>
+                  <span style="{{ unitTagD }}">cm</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style="{{ dlgFootD }}">
+          <span style="{{ dlgFootNoteD }}">{{ addFootNote }}</span>
+          <button style="{{ dlgCancelD }}" onClick="{{ closeAdd }}">취소</button>
+          <button style="{{ dlgPrimaryD }}" onClick="{{ onAddNext }}">{{ addPrimaryLabel }}</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ importOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closeImport }}">
+      <div style="{{ wizardCard }}" onClick="{{ stopClick }}">
+        <dc-import name="BackgroundImportWizard" dark="{{ dark }}" hint-size="100%,720px" style="width:100%;"></dc-import>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ showGuide }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ guideScrim }}" onClick="{{ closeGuide }}"></div>
+    <div style="{{ guideDrawer }}">
+      <div style="{{ guideHead }}">
+        <span style="{{ guideHeadTitle }}">페이지 안내</span>
+        <button style="{{ guideCloseBtn }}" onClick="{{ closeGuide }}">✕</button>
+      </div>
+      <div style="{{ guideBody }}">
+        <sc-for list="{{ guideSections }}" as="g" hint-placeholder-count="3">
+          <div style="{{ guideSec }}">
+            <div style="{{ guideSecTitle }}">{{ g.title }}</div>
+            <div style="{{ guideSecBody }}">{{ g.body }}</div>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1240,&quot;height&quot;:760},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;preselect&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;표시&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.BGS = this.buildBgs();
+    const firstByName = [...this.BGS].sort((a, b) => a.name < b.name ? -1 : 1)[0];
+    this.state = {
+      selected: props.preselect === false ? null : firstByName.id,
+      tab: "compose", revertOpen: false, revertVer: "", revertFrom: "", revertNote: "",
+      bgPage: 0,
+      guide: props.guide === true,
+      addDesc: "", addFile: "", sizeW: "", sizeH: "",
+      sortKey: "name",
+      sortDir: "asc",
+      notice: "",
+      orgFilter: "all",
+    };
+  }
+
+  activeOrgs() {
+    return ["1공장 운영팀", "그린로지스틱스", "델타 물류센터", "물류사업부", "설비보전팀", "스마트팩토리 코리아", "오션허브 터미널"];
+  }
+
+  buildBgs() {
+    return [
+      { id: "b0", name: "Zone-A 창고", floor: "1F", format: "CAD (DWG)", org: "그린로지스틱스",
+        sourceFile: "zone-a-warehouse-2026-06.dwg", crs: "로컬 좌표계 · m", origin: "(0, 0)", scale: "1px = 1cm",
+        versions: [
+          { ver: "v3", date: "2026-06-28", hash: "a1f9…c2e4", note: "적재 랙 3열 증설 · 통로 폭 재측정", use: "현재 사용중", useKind: "current" },
+          { ver: "v2", date: "2026-05-12", hash: "7b3e…9d10", note: "충전 스테이션 2기 이동", use: "이전 (일부 핀)", useKind: "prev" },
+          { ver: "v1", date: "2026-03-02", hash: "0c44…e7a9", note: "초기 도면 임포트", use: "미사용", useKind: "none" },
+        ],
+        solutions: [
+          { name: "Zone-A 피킹 라인", life: "Live", pin: "v3" },
+          { name: "Zone-A 리프트 반송", life: "Live", pin: "v2" },
+          { name: "Zone-A 야간 정리", life: "Draft", pin: "v3" },
+        ] },
+      { id: "b1", name: "2공장 반송 라인", floor: "2F", format: "BIM (IFC)", org: "1공장 운영팀",
+        sourceFile: "plant2-conveyor-2026-05.ifc", crs: "로컬 좌표계 · m", origin: "(120, 40)", scale: "1px = 2cm",
+        versions: [
+          { ver: "v2", date: "2026-05-20", hash: "4d8e…1a33", note: "컨베이어 분기 추가", use: "현재 사용중", useKind: "current" },
+          { ver: "v1", date: "2026-02-11", hash: "9f01…bb7c", note: "초기 도면 임포트", use: "미사용", useKind: "none" },
+        ],
+        solutions: [
+          { name: "2공장 컨베이어 연동", life: "Live", pin: "v2" },
+          { name: "2공장 파일럿", life: "Draft", pin: "v1" },
+        ] },
+      { id: "b2", name: "델타 물류 A동", floor: "1F", format: "CAD (DXF)", org: "델타 물류센터",
+        sourceFile: "delta-blockA-2026-04.dxf", crs: "로컬 좌표계 · m", origin: "(0, 0)", scale: "1px = 1.5cm",
+        versions: [
+          { ver: "v4", date: "2026-04-30", hash: "2c77…5e19", note: "A동 출하 도크 확장", use: "현재 사용중", useKind: "current" },
+          { ver: "v3", date: "2026-03-15", hash: "88aa…d402", note: "안전 펜스 구간 갱신", use: "이전 (일부 핀)", useKind: "prev" },
+          { ver: "v2", date: "2026-01-20", hash: "f10b…9c3e", note: "초기 도면 임포트", use: "미사용", useKind: "none" },
+        ],
+        solutions: [
+          { name: "델타 A동 피킹", life: "Live", pin: "v4" },
+          { name: "델타 A동 입고", life: "Live", pin: "v3" },
+          { name: "델타 A동 야간점검", life: "Draft", pin: "v4" },
+        ] },
+      { id: "b3", name: "오션허브 T2 터미널", floor: "1F", format: "CAD (DWG)", org: "오션허브 터미널",
+        sourceFile: "oceanhub-t2-2025-11.dwg", crs: "로컬 좌표계 · m", origin: "(50, 10)", scale: "1px = 1cm",
+        versions: [
+          { ver: "v1", date: "2025-11-08", hash: "6b19…70fd", note: "초기 도면 임포트", use: "현재 사용중", useKind: "current" },
+        ],
+        solutions: [
+          { name: "오션허브 야간 정리", life: "Live", pin: "v1" },
+        ] },
+      { id: "b4", name: "세종 유통센터 B1", floor: "B1", format: "BIM (IFC)", org: "",
+        sourceFile: "sejong-b1-2025-09.ifc", crs: "로컬 좌표계 · m", origin: "(0, 0)", scale: "1px = 1cm",
+        versions: [
+          { ver: "v2", date: "2025-09-22", hash: "d033…8a1f", note: "B1 픽업 존 재배치", use: "현재 사용중", useKind: "current" },
+          { ver: "v1", date: "2025-06-09", hash: "77cd…2b90", note: "초기 도면 임포트", use: "미사용", useKind: "none" },
+        ],
+        solutions: [
+          { name: "세종 B1 재고 이동", life: "Draft", pin: "v1" },
+        ] },
+    ];
+  }
+
+  icon(name, size) {
+    const s = size || 15;
+    const svg = (children) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    const rc = (x, y, w, h, rx, k) => React.createElement("rect", { key: k, x: x, y: y, width: w, height: h, rx: rx });
+    switch (name) {
+      case "plus": return svg([p("M12 5v14", "a"), p("M5 12h14", "b")]);
+      case "rollback": return svg([p("M3 8v5h5", "a"), p("M3.5 13a8.5 8.5 0 1 0 2.2-6.4L3 9", "b"), p("M12 8v4l3 2", "c")]);
+      case "edit": return svg([p("M12 20h9", "a"), p("M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z", "b")]);
+      case "minus": return svg([p("M5 12h14", "a")]);
+      case "maximize": return svg([p("M8 3H5a2 2 0 0 0-2 2v3", "a"), p("M16 3h3a2 2 0 0 1 2 2v3", "b"), p("M21 16v3a2 2 0 0 1-2 2h-3", "c"), p("M8 21H5a2 2 0 0 1-2-2v-3", "d")]);
+      case "upload": return svg([p("M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "a"), p("M17 8l-5-5-5 5", "b"), p("M12 3v12", "c")]);
+      case "compare": return svg([rc(3, 3, 18, 18, 2, "a"), p("M12 3v18", "b")]);
+      case "lock": return svg([rc(3, 11, 18, 11, 2, "a"), p("M7 11V7a5 5 0 0 1 10 0v4", "b")]);
+      case "search": return svg([React.createElement("circle", { key: "a", cx: 11, cy: 11, r: 7 }), p("m20 20-3.5-3.5", "b")]);
+      case "chevronDown": return svg([p("m6 9 6 6 6-6", "a")]);
+      case "map": return svg([p("M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z", "a"), p("M15 5.764v15", "b"), p("M9 3.236v15", "c")]);
+      default: return svg([]);
+    }
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
+      rowHover: "#262626", rowSel: "rgba(66,165,245,.14)", rowSelBar: "#42A5F5",
+      headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc", cardBg: "#1a1a1a",
+      success: "#66BB6A", warn: "#F57C00", mapBg: "#181c1f", mapLine: "rgba(255,255,255,.05)",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", onSuccess: "#121212", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
+      headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64", cardBg: "#fafbfc",
+      success: "#2E7D32", warn: "#F57C00", mapBg: "#eef1f4", mapLine: "rgba(0,0,0,.05)",
+      rowHover: "#f7f9fc", rowSel: "rgba(21,101,192,.08)", rowSelBar: "#1565C0",
+    };
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const s = this.state;
+    const dark = !!this.props.dark;
+
+    const chipDefault = "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; background:" + (dark ? "#3a3a3a" : "#e0e0e0") + "; color:" + (dark ? "#ddd" : "rgba(0,0,0,.75)") + ";";
+    const chipPrimary = "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";";
+    const chipSuccess = "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; background:" + t.success + "; color:" + t.onSuccess + ";";
+    const chipWarn = "display:inline-flex; align-items:center; height:22px; padding:0 10px; border-radius:11px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(245,124,0,.18)" : "rgba(245,124,0,.12)") + "; color:" + t.warnInk + "; white-space:nowrap;";
+
+    const alive = this.BGS.filter(m => !(s.deleted || {})[m.id]);
+    const orgFiltered = s.orgFilter === "all" ? alive : alive.filter(m => m.org === s.orgFilter);
+    const q = (s.query || "").trim().toLowerCase();
+    const matched = q ? orgFiltered.filter(m => (m.name + " " + (m.floor || "")).toLowerCase().indexOf(q) !== -1) : orgFiltered;
+    const sorted = [...matched].sort((a, b) => {
+      const cmp = a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+      return s.sortDir === "asc" ? cmp : -cmp;
+    });
+    const PAGE = 5;
+    const bStart = s.bgPage * PAGE;
+    const pageBgs = sorted.slice(bStart, bStart + PAGE);
+
+    const rowBase = "display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1.1fr) minmax(0,0.7fr) 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
+    const rowSel = "display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1.1fr) minmax(0,0.7fr) 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+
+    const bgs = pageBgs.map(m => ({
+      id: m.id, name: m.name, floor: m.floor, format: m.format, org: m.org || "미지정",
+      _orgStyle: "font-size:12.5px; color:" + (m.org ? t.textMute : t.textFaint) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      currentVersion: m.versions[0].ver,
+      _rowStyle: m.id === s.selected ? rowSel : rowBase,
+      _onClick: () => this.setState({ selected: m.id, notice: "" }),
+      // 행 삭제 — 참조 솔루션이 남아 있으면 비활성 + 사유(규약 §6 ⓑ) · 격자 안 액션 = 아이콘 버튼 28×28(기준정보 공통)
+      delTip: (m.solutions || []).length ? "참조 솔루션 " + m.solutions.length + "곳이 있어 지울 수 없습니다" : "이 배경을 지웁니다 — 버전 계열도 함께 지워집니다",
+      _delCell: "display:flex; align-items:center; justify-content:flex-end;",
+      _delBtn: "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + ((m.solutions || []).length ? t.borderSoft : t.border) + "; background:" + t.paper + "; color:" + ((m.solutions || []).length ? t.textFaint : "#D32F2F") + "; cursor:" + ((m.solutions || []).length ? "default" : "pointer") + ";",
+      _onDel: (e) => { e.stopPropagation(); if ((m.solutions || []).length) return; this.setState(p => ({ deleted: Object.assign({}, p.deleted, { [m.id]: true }), selected: p.selected === m.id ? null : p.selected })); },
+    }));
+
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;";
+    const arrow = (active) => "font-size:10px; color:" + (active ? t.primary : "transparent") + ";";
+    const pagerBtn = (enabled) => "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (enabled ? t.text : t.textFaint) + "; font-size:16px; line-height:1; cursor:" + (enabled ? "pointer" : "default") + "; display:flex; align-items:center; justify-content:center;";
+    const bEnd = Math.min(bStart + PAGE, sorted.length);
+    const hasPrev = s.bgPage > 0;
+    const hasNext = bEnd < sorted.length;
+
+    const sel = this.BGS.find(m => m.id === s.selected) || null;
+    const tab = s.tab || "compose";
+    const warnC = t.warn || t.warnText || (dark ? "#FFB74D" : "#EF6C00");
+    const pinCount = sel ? (sel.solutions || []).filter(r => !(r.life === "Draft" || r.life === "초안")).length : 0;
+    const curV = sel ? (parseInt(String(sel.versions[0].ver).replace("v", ""), 10) || 1) : 1;
+    const VBY = ["김운영", "박제어", "최관리"];
+    let versions = [], refRows = [], solCount = 0;
+    if (sel) {
+      versions = sel.versions.map((v, i) => ({
+        ver: v.ver, at: v.date, by: VBY[i % VBY.length], src: i === sel.versions.length - 1 ? "임포트" : "편집기",
+        refText: i === 0 && pinCount ? String(pinCount) : "—",
+        isCurrent: v.useKind === "current" || i === 0,
+        canRevert: i > 0,
+        _byStyle: "font-size:12.5px; font-weight:600; color:" + t.text + "; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+        _srcStyle: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+        _row: "display:grid; grid-template-columns:68px 98px 74px minmax(0,1fr) 42px 146px; gap:10px; align-items:center; padding:11px 14px; border:1px solid " + t.border + "; border-top:none; background:" + (v.useKind === "current" ? (dark ? "rgba(66,165,245,.06)" : "rgba(21,101,192,.04)") : "transparent") + ";",
+        _verStyle: "font-size:13px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
+        _onRevert: () => this.setState({ revertOpen: true, revertVer: v.ver }),
+      }));
+      refRows = sel.solutions.map(r => {
+        const draft = r.life === "Draft" || r.life === "초안";
+        const outdated = r.pin !== sel.versions[0].ver;
+        return {
+          solution: r.name, life: r.life,
+          version: draft ? "예정" : (r.pin + (outdated ? " ↑" : "")),
+          _linkStyle: "font-size:12.5px; font-weight:600; color:" + t.primary + "; cursor:pointer; text-decoration:underline; text-underline-offset:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+          _lifeStyle: "justify-self:center; display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:10.5px; font-weight:700; white-space:nowrap; background:" + (draft ? "transparent" : t.chipBg) + "; color:" + (draft ? t.textFaint : t.chipText) + "; border:1px " + (draft ? "dashed " + t.border : "solid transparent") + ";",
+          _verStyle: "text-align:right; font-size:12px; font-weight:700; font-variant-numeric:tabular-nums; color:" + (outdated && !draft ? t.warnText : t.textFaint) + ";" + (draft ? " font-style:italic;" : ""),
+          _onClick: () => {},
+        };
+      });
+      solCount = sel.solutions.length;
+    }
+
+    const zoneStyle = "position:absolute; border:2px solid " + t.primary + "; border-radius:4px; display:flex; align-items:center; justify-content:center; background:" + (dark ? "rgba(66,165,245,.08)" : "rgba(21,101,192,.05)") + ";";
+
+    return {
+      cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:600px; background:" + t.paper + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; border:1px solid " + t.border + ";",
+      pageHdr: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
+      pageTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
+      bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:20px; overflow-x:auto;",
+      cLeft: "width:452px; flex:none; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      cRight: "flex:1; min-width:430px; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+
+      hdr: "display:flex; align-items:center; justify-content:space-between; padding:10px 16px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + "; gap:8px;",
+      hdrTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
+      addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      importBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:6px 12px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      uploadIcon: this.icon("upload", 13),
+      refTable: "flex:1; display:flex; flex-direction:column; min-height:120px; border:1px solid " + t.border + "; border-radius:7px; overflow:hidden; background:" + t.paper + ";",
+      refHeadRow: "display:grid; grid-template-columns:minmax(0,1fr) 62px 58px; gap:8px; padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
+      refTh: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.03em;",
+      refThC: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.03em; text-align:center;",
+      refThR: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.03em; text-align:right;",
+      refRow: "display:grid; grid-template-columns:minmax(0,1fr) 62px 58px; gap:8px; align-items:center; padding:9px 12px; border-bottom:1px solid " + t.borderSoft + "; flex:none;",
+      refEmptyBox: "flex:1; display:flex; align-items:center; justify-content:center; padding:26px 12px; text-align:center; font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
+      refRows: refRows,
+      refEmpty: !!sel && refRows.length === 0,
+      // 원본 = 파일 칸 하나(마스터) — 고르면 가져오기 · 분석값으로 크기 잠김, 비우면 빈 배경 · 크기 직접 입력
+      srcIsFile: !!s.addFile,
+      srcIsBlank: !s.addFile,
+      onClearFile: () => this.setState({ addFile: "", sizeW: "", sizeH: "" }),
+      fileClearBtn: "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; border:none; border-radius:5px; background:transparent; color:" + t.textMute + "; font:inherit; font-size:13px; cursor:pointer;",
+      addDesc: s.addDesc || "", onAddDesc: (e) => this.setState({ addDesc: e.target.value }),
+      // 문구가 왼쪽 · 버튼이 오른쪽(#195 A 3.1) — 작업지시서 · 작업양식 파일 행도 같은 배치
+      fileRow: "display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0;",
+      filePickBtn: "flex:none; white-space:nowrap; display:inline-flex; align-items:center; gap:5px; background:transparent; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:5px; padding:7px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
+      onPickFile: () => this.setState({ addFile: "floor3-2026-09.dwg", sizeW: "48.0", sizeH: "31.5" }),
+      addFileName: s.addFile || "선택된 파일이 없습니다",
+      fileNameStyle: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + (s.addFile ? t.text : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (s.addFile ? "" : " font-style:italic;"),
+      sizeLabelRow: "display:flex; align-items:center; gap:8px;",
+      lockTag: "display:inline-flex; align-items:center; height:18px; padding:0 7px; border-radius:9px; font-size:10.5px; font-weight:700; background:" + t.chipBg + "; color:" + t.chipText + ";",
+      sizeW: s.sizeW || "", onSizeW: (e) => this.setState({ sizeW: e.target.value.replace(/[^0-9.]/g, "") }),
+      sizeH: s.sizeH || "", onSizeH: (e) => this.setState({ sizeH: e.target.value.replace(/[^0-9.]/g, "") }),
+      sizeInputStyle: "width:100%; min-width:0; box-sizing:border-box; height:34px; padding:0 9px; border-radius:0; border:1px solid " + t.border + "; border-left:none; border-right:none; background:" + (s.addFile ? t.headBg : t.paper) + "; color:" + (s.addFile ? t.textMute : t.text) + "; font:inherit; font-size:13.5px; text-align:right; font-variant-numeric:tabular-nums; outline:none;",
+      addFootNote: "",
+      addPrimaryLabel: s.addFile ? "다음" : "추가",
+      onAddNext: () => {
+        if (s.addFile) { this.setState({ addOpen: false, importOpen: true }); return; }
+        this.setState({ addOpen: false, notice: "빈 배경이 v1 로 만들어졌습니다." });
+      },
+      guideWrap: "position:relative; display:flex; align-items:center; flex:none;",
+      guideBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:50%; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; cursor:pointer;",
+      guideBtnHover: "border-color:" + t.primary + "; color:" + t.primary + ";",
+      guideIconEl: React.createElement("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
+        React.createElement("circle", { cx: 12, cy: 12, r: 10 }),
+        React.createElement("path", { d: "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" }),
+        React.createElement("path", { d: "M12 17h.01" })),
+      guideDot: "position:absolute; top:-1px; right:-1px; width:7px; height:7px; border-radius:50%; background:" + t.primary + "; border:1.5px solid " + t.paper + ";",
+      guideUnread: false,
+      showGuide: !!s.guide,
+      toggleGuide: () => this.setState({ guide: !s.guide }),
+      closeGuide: () => this.setState({ guide: false }),
+      guideScrim: "position:absolute; inset:0; z-index:24; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      guideDrawer: "position:absolute; top:0; right:0; bottom:0; z-index:25; width:380px; max-width:86%; display:flex; flex-direction:column; background:" + t.paper + "; border-left:1px solid " + t.border + "; box-shadow:-12px 0 32px rgba(0,0,0,.18);",
+      guideHead: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:15px 18px; border-bottom:1px solid " + t.border + "; flex:none;",
+      guideHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      guideCloseBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; font-size:12px; cursor:pointer;",
+      guideBody: "flex:1; overflow:auto; padding:16px 18px 22px; display:flex; flex-direction:column; gap:18px;",
+      guideSec: "display:flex; flex-direction:column; gap:5px;",
+      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.03em;",
+      guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
+      guideSections: [
+        { title: "배경과 버전", body: "배경은 하나이고 발행 버전이 여럿이다. 편집기에서 고친 결과를 발행하면 새 버전이 서고 옛 버전은 그대로 남는다." },
+        { title: "배경 설명 · 버전 출처", body: "배경 설명은 이 배경이 어디인지 말한다(고정). 버전에는 사람이 적는 설명이 없다 — 발행자와 출처(임포트 · 편집기 · 복원)만 기록된다." },
+        { title: "추가", body: "파일이면 원본을 고르고 레이어 매핑 · 발행으로 이어진다 — 크기는 분석값으로 채워지고 잠긴다. 빈 배경이면 크기 · 원점 · 스케일을 손으로 적는다." },
+        { title: "편집과 되돌리기", body: "배경은 카드에서 고치지 않는다 — 「편집기 열기」를 누르면 페이지가 편집기로 바뀌고, 편집기의 「저장」이 새 버전을 만든다. 파일을 다시 올리는 것은 「파일로 새 버전」이다. 「버전」 탭에서 옛 버전을 새 버전으로 되돌릴 수도 있다." },
+        { title: "참조 솔루션", body: "「참조」 탭이 든다 — 이 배경을 핀한 솔루션과 핀 버전이다. 핀이 최신보다 낮으면 화살표가 붙는다 — 재핀은 솔루션 상세에서 한다." },
+      ],
+      onImport: () => this.setState({ importOpen: true, notice: "" }), _onImportOld: () => this.setState({ notice: "임포트 · CAD/BIM 원본 파일을 업로드하면 타일 및 CRS를 자동 추출합니다." }),
+
+      filterRow: "display:flex; align-items:center; gap:8px; padding:10px 16px 12px; border-bottom:1px solid " + t.borderSoft + ";",
+      searchWrap: "position:relative; flex:1; min-width:0;",
+      searchInput: "width:100%; box-sizing:border-box; height:30px; padding:0 10px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; font-weight:600;",
+      searchIconWrap: "position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
+      query: s.query || "",
+      onQuery: (e) => this.setState({ query: e.target.value, bgPage: 0 }),
+      filterLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; flex:none;",
+      filterCtrlWrap: "position:relative; flex:1; min-width:0; max-width:260px;",
+      filterSelect: "width:100%; box-sizing:border-box; height:30px; padding:0 26px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
+      filterSearchIcon: "position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
+      filterChevron: "position:absolute; right:8px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
+      searchIconEl: this.icon("search", 13),
+      chevronIconEl: this.icon("chevronDown", 13),
+      orgOptions: [{ value: "all", label: "전체 조직", sel: s.orgFilter === "all" }].concat(this.activeOrgs().map(o => ({ value: o, label: o, sel: s.orgFilter === o }))),
+      onOrgFilter: (e) => this.setState({ orgFilter: e.target.value, bgPage: 0 }),
+      activeOrgsList: this.activeOrgs(),
+      orgFilterValue: s.orgFilter === "all" ? "" : s.orgFilter,
+      onOrgFilterSelect: (v) => this.setState({ orgFilter: v || "all", bgPage: 0 }),
+      orgFilterActive: s.orgFilter !== "all",
+      onClearOrgFilter: () => this.setState({ orgFilter: "all", bgPage: 0 }),
+      filterClearBtn: "flex:none; background:transparent; border:none; color:" + t.primary + "; font:inherit; font-size:12px; font-weight:600; cursor:pointer; padding:0;",
+
+      gridHead: "display:grid; position:sticky; top:0; z-index:2; grid-template-columns:minmax(0,1.6fr) minmax(0,1.1fr) minmax(0,0.7fr) 56px; gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      headCell: headCell,
+      headCellRight: headCell + " text-align:right;",
+      headCellSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
+      arrowName: arrow(s.sortKey === "name"), arrowNameChar: s.sortDir === "asc" ? "▲" : "▼",
+      sortName: () => this.setState({ sortKey: "name", sortDir: s.sortDir === "asc" ? "desc" : "asc", bgPage: 0 }),
+
+      rowsBox: "flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; scrollbar-gutter:stable;",
+      bgs: bgs,
+      mNameStyle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
+      mMetaStyle: "font-size:11.5px; color:" + t.textFaint + "; margin-top:2px;",
+      mOrgStyle: "font-size:12.5px; color:" + t.textMute + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      chipPrimary: chipPrimary,
+
+      pager: "display:flex; align-items:center; justify-content:space-between; padding:10px 16px; border-top:1px solid " + t.border + ";",
+      pagerLabel: "font-size:12px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      bgRange: (sorted.length === 0 ? 0 : bStart + 1) + "–" + bEnd + " / " + sorted.length,
+      pagerBtnPrev: pagerBtn(hasPrev), pagerBtnNext: pagerBtn(hasNext),
+      prevBgPage: () => hasPrev && this.setState({ bgPage: s.bgPage - 1 }),
+      nextBgPage: () => hasNext && this.setState({ bgPage: s.bgPage + 1 }),
+
+      bgTotal: sorted.length,
+      noSelection: !sel, hasSelection: !!sel,
+
+      phWrap: "flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:40px;",
+      phIcon: "width:64px; height:64px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:" + (dark ? "#262626" : "#f1f3f5") + "; color:" + t.textFaint + "; margin-bottom:16px;",
+      phIconEl: this.icon("map", 28),
+      phTitle: "font-size:16px; font-weight:600; color:" + t.textMute + "; margin-bottom:6px;",
+      phSub: "font-size:13px; color:" + t.textFaint + "; max-width:280px; line-height:1.6;",
+
+      header: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding:10px 20px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + "; background:" + (dark ? "#1a1a1a" : "#fafbfc") + "; flex:none;",
+      eyebrow: "min-width:0; font-size:12.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      nameRow: "flex:1; min-width:0; display:flex; align-items:center; gap:10px; overflow:hidden;",
+      name: "flex:none; font-size:16px; font-weight:600; color:" + t.text + "; white-space:nowrap;",
+      headerActions: "display:flex; align-items:center; gap:8px; flex:none;",
+      secondaryBtn: "display:inline-flex; align-items:center; gap:7px; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:6px; padding:8px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      primaryBtn: "display:inline-flex; align-items:center; gap:7px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:6px; padding:8px 15px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      publishIcon: this.icon("upload", 14),
+      onPublish: () => this.setState({ publishOpen: true, notice: "" }),
+      publishOpen: !!s.publishOpen && !!sel,
+      closePublish: () => this.setState({ publishOpen: false }),
+      stopClick: (e) => e.stopPropagation(),
+      publishSub: sel ? sel.name + " · 현재 " + sel.versions[0].ver : "",
+      publishDiffBox: "display:flex; flex-direction:column; gap:5px; padding:10px 12px; border-radius:5px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
+      publishDiffRow: "font-size:12.5px; font-weight:600; color:" + t.text + "; line-height:1.5;",
+      // 편집기가 센 것만 — 사람이 적는 사유는 없다
+      dlgNoteD: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; line-height:1.6; padding:9px 11px; border-radius:6px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
+      publishTileNote: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; line-height:1.5;",
+      publishTileText: "올리면 타일이 다시 생성됩니다 — 몇 분 걸릴 수 있습니다.",
+      publishBlocked: false,
+      publishFoot: sel ? "올리면 v" + (parseInt(String(sel.versions[0].ver).slice(1), 10) + 1) + " 이 됩니다 — 발행 후에는 고칠 수 없습니다" : "",
+      publishFileHint: sel ? sel.sourceFile : "",
+      // 「파일로 새 버전」 = 파일 임포트 전용(D-B3) — 편집 결과 발행은 편집기 「저장」 하나
+      pubFileName: s.pubFile || "선택된 파일이 없습니다",
+      pubFileNameStyle: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + (s.pubFile ? t.text : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (s.pubFile ? "" : " font-style:italic;"),
+      onPickPubFile: () => this.setState({ pubFile: sel ? sel.sourceFile : "floor1-2026-09.dwg" }),
+      publishFileNote: "편집기에서 고친 결과는 편집기 「저장」이 새 버전으로 만듭니다 — 이 다이얼로그는 파일을 다시 올릴 때만 씁니다",
+      doPublish: () => this.setState({ publishOpen: false, notice: "새 버전이 발행되었습니다 — 핀한 솔루션은 「업데이트 가능」으로 표시됩니다." }),
+
+      addOpen: !!s.addOpen,
+      openAdd: () => this.setState({ addOpen: true, notice: "", addFile: "", sizeW: "", sizeH: "" }),
+      closeAdd: () => this.setState({ addOpen: false }),
+      addOrgOptions: [{ value: "", label: "미지정" }].concat(this.activeOrgs ? this.activeOrgs().map(o => ({ value: o, label: o })) : []),
+
+      headCellR: headCell + " text-align:right;",
+      vActionCell: "text-align:right;",
+      vEditBtn: "flex:none; width:28px; height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; white-space:nowrap; border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + "; border-radius:4px; cursor:pointer;",
+      rollbackIcon14: this.icon("rollback", 14),
+      editIcon14: this.icon("edit", 14),
+      // 편집기 = 페이지를 교체하는 전면 화면(D-B1) — 카드형 임베드 폐지
+      editorOpen: !!s.editorOpen,
+      listMode: !s.editorOpen,
+      editorPane: s.editorOpen ? "flex:1; min-height:0; display:flex; padding:20px; box-sizing:border-box;" : "display:none;",
+      openEditor: (e) => { if (e) e.stopPropagation(); this.setState({ editorOpen: true, notice: "" }); },
+      closeEditor: () => this.setState({ editorOpen: false }),
+      editorFromVersion: sel ? sel.versions[0].ver : "v1",
+      editorMapName: sel ? sel.name : "",
+      editorCard: "width:1100px; max-width:100%; height:100%; max-height:100%; display:flex; border-radius:10px; overflow:hidden; box-shadow:0 12px 36px rgba(0,0,0,.35);",
+      importOpen: !!s.importOpen,
+      closeImport: () => this.setState({ importOpen: false }),
+      wizardCard: "width:960px; max-width:100%; max-height:100%; overflow:auto; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.35);",
+
+      dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      dlgCard: "width:460px; max-width:100%; max-height:100%; overflow:auto; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3);",
+      dlgHead: "display:flex; flex-direction:column; gap:5px; padding:18px 20px 12px;",
+      dlgTitle: "font-size:16px; font-weight:700; color:" + t.text + ";",
+      dlgSub: "font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
+      dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:12px;",
+      dlgRowD: "display:flex; align-items:flex-end; gap:10px; flex-wrap:wrap;",
+      fieldColD: "display:flex; flex-direction:column; gap:5px;",
+      fieldColGrowD: "flex:1; min-width:150px; display:flex; flex-direction:column; gap:5px;",
+      fieldColFloorD: "width:88px; flex:none; display:flex; flex-direction:column; gap:5px;",
+      axisColD: "flex:1; min-width:88px;",
+      fieldLabelD: "display:flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
+      reqStarD: "font-size:10px; font-weight:700; color:" + t.primary + "; border:1px solid " + t.primary + "; border-radius:3px; padding:0 4px;",
+      fieldInputD: "box-sizing:border-box; width:100%; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;",
+      fieldSelectD: "box-sizing:border-box; width:100%; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; cursor:pointer;",
+      fieldArea: "box-sizing:border-box; width:100%; min-height:74px; padding:9px 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; line-height:1.5; resize:vertical; outline:none;",
+      unitWrapD: "display:flex; align-items:stretch; min-width:0;",
+      axisTagD: "flex:none; display:flex; align-items:center; justify-content:center; min-width:26px; padding:0 6px; border:1px solid " + t.border + "; border-radius:5px 0 0 5px; background:" + t.headBg + "; color:" + t.textMute + "; font-size:12px; font-weight:700;",
+      unitTagD: "flex:none; display:flex; align-items:center; padding:0 8px; border:1px solid " + t.border + "; border-radius:0 5px 5px 0; background:" + t.headBg + "; color:" + t.textMute + "; font-size:11.5px; font-weight:700;",
+      axisInputD: "width:100%; min-width:0; box-sizing:border-box; height:34px; padding:0 8px; border-radius:0; border:1px solid " + t.border + "; border-left:none; border-right:none; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; text-align:right; font-variant-numeric:tabular-nums; outline:none;",
+      scaleInputD: "width:100%; min-width:0; box-sizing:border-box; height:34px; padding:0 8px; border-radius:5px 0 0 5px; border:1px solid " + t.border + "; border-right:none; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; text-align:right; font-variant-numeric:tabular-nums; outline:none;",
+      scaleRowD: "display:flex; align-items:center; gap:8px;",
+      scaleFixedD: "flex:none; font-size:13px; font-weight:600; color:" + t.textMute + ";",
+      dlgFootD: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      dlgFootNoteD: "flex:1; min-width:0; margin-right:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
+      dlgCancelD: "flex:none; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgPrimaryD: "flex:none; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      showNotice: !!s.notice, notice: s.notice,
+      noticeBar: "padding:10px 20px; font-size:12.5px; font-weight:500; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") + "; color:" + t.primary + "; border-bottom:1px solid " + t.border + "; flex:none;",
+
+      scroll: "flex:1; overflow-y:auto; padding:20px;",
+
+      // 미리보기 = 비율 기반(#195 A 3.2.4) — 가로에 맞춰 세로가 따라오고 최소 높이만 든다
+      canvasWrap: "width:100%; min-width:0; aspect-ratio:16 / 10; min-height:220px; position:relative; overflow:hidden; background:" + t.mapBg + "; border:1px solid " + t.border + "; border-radius:10px; margin-bottom:24px;",
+      canvasGridBg: "position:absolute; inset:0; background-image:linear-gradient(" + t.mapLine + " 1px, transparent 1px), linear-gradient(90deg, " + t.mapLine + " 1px, transparent 1px); background-size:28px 28px;",
+      canvasCaption: "position:absolute; left:14px; bottom:14px; font-size:12px; font-weight:600; color:" + t.textFaint + ";",
+      canvasToolbar: "position:absolute; top:14px; left:14px; display:flex; flex-direction:column; gap:6px; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; padding:6px;",
+      toolBtn: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border-radius:5px; border:none; background:transparent; color:" + t.textMute + "; cursor:pointer;",
+      zoomInIcon: this.icon("plus"), zoomOutIcon: this.icon("minus"), fitIcon: this.icon("maximize"),
+
+      propsCol: "width:100%;",
+      propCard: "display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:16px 20px; padding:14px 20px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + "; margin-bottom:18px;",
+      propRow: "display:flex; flex-direction:column; gap:4px; min-width:0;",
+      propLabel: "font-size:11.5px; font-weight:600; color:" + t.textMute + "; letter-spacing:.03em;",
+      propValue: "font-size:14px; font-weight:500; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      propDivider: "height:1px; background:" + t.border + "; margin:2px 0;",
+
+      vSectionWrap: "margin-bottom:28px;",
+      vHeadRow: "display:flex; align-items:center; gap:9px; margin-bottom:6px;",
+      sectionTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      immutableTag: "display:inline-flex; align-items:center; gap:5px; height:20px; padding:0 9px; border-radius:10px; font-size:11.5px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + ";",
+      lockIcon: this.icon("lock", 12),
+      vCaption: "font-size:12px; color:" + t.textFaint + "; margin-bottom:12px; line-height:1.5;",
+      verRows: versions,
+      tabRow: "flex:none; display:flex; gap:2px; padding:0 20px; border-bottom:1px solid " + t.border + ";",
+      tabs: [{ k: "compose", label: "구성", count: "" }, { k: "versions", label: "버전", count: sel ? String(sel.versions.length) : "" }, { k: "refs", label: "참조", count: String(solCount) }].map(tb => {
+        const on = tab === tb.k;
+        return {
+          label: tb.label, count: tb.count,
+          _style: "display:flex; align-items:center; gap:6px; padding:10px 13px; margin-bottom:-1px; cursor:pointer; font-size:12.5px; font-weight:700; color:" + (on ? t.primary : t.textMute) + "; border-bottom:2px solid " + (on ? t.primary : "transparent") + ";",
+          _badge: tb.count ? "font-size:10.5px; font-weight:700; padding:1px 6px; border-radius:9px; background:" + t.chipBg + "; color:" + t.chipText + ";" : "display:none;",
+          _onClick: () => this.setState({ tab: tb.k }),
+        };
+      }),
+      onCompose: tab === "compose",
+      onVersions: tab === "versions",
+      // 참조 솔루션 = 셋째 탭(구성은 이 배경이 무엇인가 · 참조는 누가 쓰는가)
+      onRefs: tab === "refs",
+      verTabWrap: "flex:1; min-height:0; overflow-y:auto; padding:16px 20px 20px;",
+      verHeadRow: "display:grid; grid-template-columns:68px 98px 74px minmax(0,1fr) 42px 146px; gap:10px; align-items:center; padding:10px 14px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
+      verTh: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.03em;",
+      verThC: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-align:center;",
+      verThR: "",
+      verVerCell: "display:flex; align-items:center; gap:6px; min-width:0;",
+      verCurChip: "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:9px; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.09)") + "; color:" + t.primary + ";",
+      verDateCell: "font-size:12px; font-weight:600; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      verRefCell: "font-size:12px; font-weight:700; color:" + t.textFaint + "; text-align:center; font-variant-numeric:tabular-nums;",
+      verActCell: "display:flex; justify-content:flex-end; gap:6px;",
+      // 버전 행 액션 = 아이콘 한 벌 28×28(2026-09-16 마스터) — 뜻은 툴팁이 든다
+      revertBtn: "flex:none; width:28px; height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; white-space:nowrap; border:1px solid " + t.border + "; background:transparent; color:" + t.primary + "; border-radius:4px; cursor:pointer;",
+
+      revertOpen: !!s.revertOpen,
+      revertTitle: (s.revertVer || "") + " 로 되돌리기",
+      revertSub: "그 버전의 배경을 새 버전으로 복원합니다. 지금 버전은 기록에 그대로 남습니다.",
+      revertFromNote: s.revertFrom || "",
+      revertOldNote: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; padding:9px 11px; border-radius:5px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
+      revertNote: s.revertNote || "",
+      revertConfirmBox: "font-size:12.5px; font-weight:600; color:" + t.text + "; line-height:1.6; padding:11px 13px; border-radius:5px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
+      revertConfirmText: "되돌리면 v" + (curV + 1) + " 이 됩니다 — 출처에 " + (s.revertVer || "") + " 이 적힙니다.",
+      revertFoot: "",
+      closeRevert: () => this.setState({ revertOpen: false }),
+      doRevert: () => this.setState({ revertOpen: false, tab: "versions" }),
+      vTableHead: "display:grid; grid-template-columns:minmax(0,0.6fr) minmax(0,0.9fr) minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr) 62px; gap:8px; padding:10px 14px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
+      vDateCell: "font-size:13px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      hashText: "font-size:12.5px; color:" + t.textFaint + "; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;",
+
+      sectionHead2: "display:flex; align-items:center; gap:9px; margin-bottom:12px;",
+
+      solCount: solCount,
+      chipWarn: chipWarn,
+
+      headCell: headCell,
+      cellStrong: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
+      cellMute: "font-size:13.5px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+
+      selName: sel ? sel.name : "", selOrg: sel ? (sel.org || "미지정") : "",
+      selMeta: sel ? (sel.floor + " · " + sel.format) : "",
+      selVersion: sel ? sel.versions[0].ver : "",
+      selSourceFile: sel ? sel.sourceFile : "", selFormat: sel ? sel.format : "",
+      selCrs: sel ? sel.crs : "", selOrigin: sel ? sel.origin : "", selScale: sel ? sel.scale : "",
+    };
+  }
+}
+
+</script>
+</body>
+</html>

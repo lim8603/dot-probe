@@ -1,0 +1,115 @@
+# First-hand testimony (`M-##`), with its date and whether the memory is certain.
+#
+# [[testimony]]
+# id = "M-07"
+# statement = "..."
+# value = 1.0
+# unit = "m"
+# applies_to = { size_class = ["large"] }
+# date = 2026-10-24
+# uncertain = true
+
+[[testimony]]
+id = "M-07"
+statement = "셀 구조란 설비가 컨베이어 · OHT · RGV 에 이어지지 않고 독립적으로 놓여 있어, 설비 사이 반송을 공정물류 이송 로봇이 맡는 구조다(반도체 클러스터 툴과 다르다)."
+applies_to = { universal = true }
+date = 2026-10-14
+
+[[testimony]]
+id = "M-08"
+statement = "안전 대기 지점은 로봇이 일이 없거나 소프트웨어 업데이트 중일 때 길을 막지 않도록 가 있는 곳이며, 보통 그 용도의 노드를 따로 정해 둔다."
+applies_to = { universal = true }
+date = 2026-10-14
+
+[[testimony]]
+id = "M-09"
+statement = "설비 앞 노드의 위치는 로봇 종류와 작업 방식이 정한다: 컨베이어 이재형은 설비에 거의 닿게 붙이고, 모바일 매니퓰레이터는 팔이 닿는 거리에서 설비 옆에 세우며, 포크리프트형은 포크가 물건을 들 수 있게 진입시킨다."
+applies_to = { universal = true }
+date = 2026-10-14
+
+[[testimony]]
+id = "M-10"
+statement = "대기 노드는 설비마다 딸린 것이 아니라 현장 전역에 둔다(전역 대기 노드의 수와 위치 규칙은 증언에 없다)."
+applies_to = { universal = true }
+date = 2026-10-14
+
+[[testimony]]
+id = "M-11"
+statement = "설비 바로 앞에서 로봇이 회전하면 설비와 부딪히므로, 설비 앞 노드는 회전 공간을 고려해 놓아야 한다."
+applies_to = { universal = true }
+date = 2026-10-14
+
+[[testimony]]
+id = "M-12"
+statement = "설비 앞에서 껐다 켠 로봇이 하던 명령을 잊은 채 새 명령을 받아 회전하다 설비와 부딪친 사례가 있었고, 그 뒤 로봇이 설비 노드 근처인지 확인하는 검사를 넣었다(원인은 배치가 아니라 재기동 뒤 상태 소실과 위치 무검사다)."
+applies_to = { universal = true }
+date = 2026-10-14
+
+[[testimony]]
+id = "M-13"
+statement = "노드 · 링크를 직각으로만 그리면 이동 로봇이 꺾일 때마다 멈추지만, 곡선(호)으로 그리면 멈추지 않고 지나가 택타임을 줄일 수 있다(호의 반경 값은 증언에 없다)."
+applies_to = { universal = true }
+date = 2026-10-16
+
+[[testimony]]
+id = "M-14"
+statement = "외곽 경로나 여유 공간이 있는 중간 부분은 교행할 수 있게 만들어 두면 크게 돌아가는 길을 막을 수 있다(폭 값은 증언에 없다)."
+applies_to = { universal = true }
+date = 2026-10-16
+
+[[testimony]]
+id = "M-15"
+statement = "가운데를 가로지르는 교행 통로 사이사이에 곡선으로 돌아 나갈 수 있는 길을 열어 두면 경로 자유도가 높아지며, 경로는 택타임을 줄이도록 설계한다(U턴 길의 반경 · 간격은 증언에 없다)."
+applies_to = { universal = true }
+date = 2026-10-16
+
+[[testimony]]
+id = "M-17"
+statement = "보통 지게차형 이동 로봇은 공정 구역과 다른 구역에서 다니도록 구역을 나누는 것이 일반적이다."
+applies_to = { size_class = ["forklift"] }
+date = 2026-10-24
+
+[[testimony]]
+id = "M-18"
+statement = "이차전지 셀 공장의 롤 운반 로봇은 캔틸레버형이 아니라 리프트형이며, 롤 축을 좌우로 눕혀 로봇 위 받침에 싣고 롤 축과 나란한 긴 면을 앞세워 설비로 들어간다."
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+date = 2026-10-24
+
+[[testimony]]
+id = "M-20"
+statement = "롤 운반 로봇은 리프트를 올린 채 정면으로 설비에 들어가 리프트를 내려 롤을 설비의 걸쇠에 걸어 두고 뒤로 빠지며, 가져올 때는 들어가 리프트를 올려 걸쇠에서 들어 올린다."
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+date = 2026-10-24
+
+[[testimony]]
+id = "M-21"
+statement = "진공 오븐에는 롤 운반 로봇이 캐리어 없이 롤을 직접 넣으며, 오븐은 앞면으로 넣고 뒷면으로 빼는 관통형이다."
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode", "cell_assembly"] }
+date = 2026-10-24
+
+[[testimony]]
+id = "M-22"
+statement = "이차전지 공정의 양극 구역과 음극 구역 사이를 오가는 통로에는 스피드 도어가 있었다."
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+date = 2026-10-24
+
+[[testimony]]
+id = "M-23"
+statement = "로봇 동선에는 전실과 에어샤워가 없고 사람만 지나며, 로봇도 다니는 설비 반입 동선에는 클린룸 때문에 평소 닫아 두고 설비를 들일 때만 여는 문이 있었다."
+applies_to = { industry = ["secondary_battery"] }
+date = 2026-10-24
+
+[[testimony]]
+id = "M-24"
+statement = "공정 라인 하나의 롤 교체는 대략 한 시간마다 일어난다."
+value = 1
+unit = "h"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+date = 2026-10-24
+uncertain = true
+
+[[testimony]]
+id = "M-26"
+statement = "차선이 만나는 자리마다 교차로 구역을 둘 필요는 없다: 그림자(로봇이 곧 지나갈 자리) 제어가 있으면 두 로봇의 그림자가 겹칠 때 속도 조절과 우선순위로 풀어, 모든 교차 지점을 교차로 구역으로 만들지 않고도 운영할 수 있었다(그것만으로 충분한 까닭과, 구역을 둔 자리와 두지 않은 자리를 가르는 기준은 증언에 없다)."
+applies_to = { universal = true }
+date = 2026-11-11

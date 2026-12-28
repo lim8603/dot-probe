@@ -1,0 +1,17 @@
+[package]
+name = "probe-orchestration"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Fleet orchestration Port traits — Scheduler, Planner, Traffic (ADR-015 §6, ADR-016 R2)."
+
+[dependencies]
+probe-fleet-interface = { path = "../probe-fleet-interface" }
+serde = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

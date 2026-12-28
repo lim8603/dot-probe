@@ -1,0 +1,11 @@
+# REQ-040 TASK-193 L11 콘솔 · 복제 계약 (메인) + 리뷰 2026-10-05 003 수정 · 가상 BMS (메인 · Pulse)
+
+| 항목 | 내용 |
+| --- | --- |
+| 요청자 | 주 세션 #252. REQ-039 범위(`2b424850..9c9e2122`)는 리뷰 2026-10-05 003 이 봤다 — 이 요청은 그 뒤 |
+| 범위 | **① 메인 서버** `914b6971`(`POST /solutions/{id}/clone` 이 조직 · 시뮬레이터 둘 · 관제 둘을 받아 생성 규칙 `check_shape` · `check_live_reserved` · `settle` 으로 한 트랜잭션에 저장 · openapi · `generated.ts`) · `4c8f842d` + `77b66994`(리뷰 003 R5 — `StopAsked` 셋 · 공유 `settle_asked`) **② 메인 클라이언트** `f153ecc7`(TASK-193 L11 = 디자인 회신 35: `LifecycleChip` · 초안 낱말 「시뮬레이션」 · 관제 선택기 = 실행 중 솔루션 전체 두 묶음 · 다른 라이브의 관제 줄 흐리게 · 관제 카드 출처 줄 · 추가 다이얼로그 출발점 + 복제 판 · 행 · 상세 복제 = 다이얼로그 · 되감기 「실시간」) **③ Pulse 리뷰 003 R1 ~ R4**(`pulse/review-2026-10-05-003` merge `6545eaf2`) `2aa96ac2` · `c7e46f8c` · `94adfcd7` · `13cc715b` · `f3ce930d` **④ Pulse 가상 BMS**(`pulse/virtual-bms` merge `4116a5a7`) `9ebb0955` · `11858272`(`Cargo.lock` = 경로 크레이트 하나) |
+| 렌즈 | **복제 계약**: ① `organization_id` 생략과 `null` 이 둘 다 원본의 조직(명시적으로 비우는 길 없음) ② 시뮬레이터 칸은 생성과 같이 종류 검사 없이 저장 · 같은 시뮬레이터를 두 솔루션이 고르는 것 ③ 관제 짝 규칙이 복제에서도 생성과 같은 순서로 걸리는가(`settle` 의 409 와 복제본 생성의 원자성). **R5**: ④ `Unasked` 가 「관제 없음」과 「`shutdown_fleet` 가 그사이 정지 아님을 읽음」을 함께 덮는 것 — 후자는 옛 버전으로 확정을 시도해 무해하게 실패하는가 ⑤ `FleetReleased` 신호의 `mark_stopped`(버전 없음)는 그대로(신호 방향 세션화 후속). **L11 화면**: ⑥ 선택기가 시뮬레이션까지 담으면서 `pickLive` 의 기본 선택(라이브 먼저) · 시뮬레이션 솔루션의 `fleet-console` 주소 · 다른 솔루션 알람 집계 ⑦ 복제 다이얼로그의 관제 거절이 칸 아래로 가고 그 밖의 오류는 알림 · 원본을 바꾸면 이름 · 조직을 덮어쓰는 것 ⑧ 출처 줄이 최신 `solution.promote` 기록만 읽는 것(롤백도 같은 기록) ⑨ 다이얼로그 안 스위치 줄을 `FormControlLabel` 없이 그린 접근성. **Pulse(#251 로그)**: R1 ~ R4 처리 = `review_2026-10-05_003.md` §처리 · ㊵ 기본 모델 소모량 변경 · 장치 배터리가 끊기면 `BMS_COMMUNICATION_LOST`(Danger · 일시정지)가 기본 가상 로봇에도 걸린다 ㊶ 가상 BMS 의 팩 전압 · 전류는 표시용 근사(셀 전압 · 온도 능력 없음 → 열 감시는 기본 25 °C) |
+| 배경 | 처리 절 = `review_2026-10-05_003.md` §처리 · TASK-193 §22 L11 · `design/design-context.md` 요청 35 회신 · ADR-082 · ADR-079 Am.4 |
+| 기준점 | `9c9e2122` |
+| 알려진 한계 | 고치기 전 실패는 변이로만 · R4 의 실 OS 스케줄러 거절 미실행 · R2 의 process 수준 barrier 시험 없음 · CI 미실행(10 월 잔여 부족 — 로컬 게이트만) · e2e 는 실 관제 없이(`solution-serve-test` 하나) |
+| 재현 테스트 | 순서 · 경합이 얽힌 지적은 재현 테스트 초안을 보고서에 함께 적어 주세요(PROP-006 D5). 도우미 = `tests/solution_overrides.rs` `transition` · `an_ask_settles_only_the_stop_it_read` · `tests/solution_fleet_installs.rs` `seed_fleet` · `promote` · `refusal` |

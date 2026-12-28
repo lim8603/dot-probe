@@ -1,0 +1,344 @@
+<!--
+  Progress Report — 렌더 셸 (중간보고 양식)
+  ============================================================================
+  사용법 · 실측 절차 · 섹션 구성은 progress_report_template.md 를 먼저 읽는다.
+  이 파일은 복사해서 {{TOKEN}} 만 치환한다. 스타일은 건드리지 않는다.
+
+  치환 토큰
+  ---------------------------------------------------------------------------
+  머리말   {{PROJECT}} {{TAGLINE}} {{REPORT_DATE}} {{PHASE}} {{STATUS}}
+           {{SESSION}} {{COMMITS}} {{WEEKS}} {{TOOLCHAIN}} {{HEAD_SHA}}
+  논지     {{THESIS}}                                   (HTML 허용, 3~4문장)
+  머릿수   {{N_CRATES}} {{K_RUST}} {{K_TS}} {{PCT_TASK}} {{TASK_DONE}}
+           {{TASK_TOTAL}} {{MS_DONE}} {{MS_TOTAL}}
+  규모     {{AREA_*}} 행 — 영역마다 크레이트/파일/lines/막대% (반복)
+           {{SUM_CRATES}} {{SUM_FILES}} {{SUM_LINES}}
+  원장     {{N_ADR}} {{N_MIGRATION}} {{N_PROTO}} {{N_TESTFILE}} {{N_MOCKUP}}
+           {{N_SESSION}} {{FIRST_COMMIT_DATE}}
+  스택     칩 1개 = 1행. class 로 3단계를 표기한다
+             (없음) = 코드에 실사용 / .part = 인프라만 / .decl = 선언만·코드 0
+  진척     .ms 행 1개 = Milestone 1건. class: .done / .live / (없음)=미착수
+  검증     {{V_*}} — 스위트별 수치. 0 이어야 하는 칸은 <em class="ok">
+  판단     {{NOTE_1}} ~ {{NOTE_6}} — 유일하게 산문이 들어가는 자리
+  꼬리말   {{FRAMEWORK_VER}} {{TEAM}}
+
+  막대 폭 = 그 영역 lines ÷ 최대 영역 lines × 100 (%). 최대 영역이 100%.
+  ============================================================================
+-->
+<title>{{PROJECT}} — 프로젝트 중간보고</title>
+<style>
+  :root{
+    font-size: 12px;
+    --paper:#fcfcfa;
+    --surface:#f2f4f0;
+    --surface-2:#e9ece6;
+    --ink:#15191a;
+    --ink-2:#4a5250;
+    --ink-3:#7b8280;
+    --rule:#d6dbd4;
+    --rule-2:#e8ebe5;
+    --accent:#0d5c46;
+    --accent-soft:#e0eee7;
+    --amber:#8f5f07;
+    --amber-soft:#f5ecd8;
+    --slate:#8f9793;
+    --slate-soft:#e6e9e4;
+    --sans:-apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif;
+    --mono:ui-monospace,"Cascadia Mono","Consolas","D2Coding",monospace;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --paper:#0f1413; --surface:#171d1b; --surface-2:#1e2523;
+      --ink:#e7ece9; --ink-2:#a5afab; --ink-3:#7a8481;
+      --rule:#2b3331; --rule-2:#1e2523;
+      --accent:#4fc59e; --accent-soft:#143028;
+      --amber:#dda94b; --amber-soft:#2c2412;
+      --slate:#79837f; --slate-soft:#212827;
+    }
+  }
+  :root[data-theme="dark"]{
+    --paper:#0f1413; --surface:#171d1b; --surface-2:#1e2523;
+    --ink:#e7ece9; --ink-2:#a5afab; --ink-3:#7a8481;
+    --rule:#2b3331; --rule-2:#1e2523;
+    --accent:#4fc59e; --accent-soft:#143028;
+    --amber:#dda94b; --amber-soft:#2c2412;
+    --slate:#79837f; --slate-soft:#212827;
+  }
+
+  body{
+    background:var(--paper); color:var(--ink);
+    font-family:var(--sans); font-size:1rem; line-height:1.5;
+    -webkit-font-smoothing:antialiased; padding:2.5rem 1.25rem 4rem;
+  }
+  .sheet{max-width:64rem;margin:0 auto;display:flex;flex-direction:column;gap:1.15rem;}
+
+  /* ── masthead ─────────────────────────────── */
+  .masthead{display:flex;align-items:flex-end;justify-content:space-between;gap:1.5rem;
+    padding-bottom:.7rem;border-bottom:2px solid var(--ink);}
+  .eyebrow{font-family:var(--mono);font-size:.72rem;letter-spacing:.14em;
+    text-transform:uppercase;color:var(--ink-3);margin-bottom:.2rem;}
+  h1{font-size:2.15rem;font-weight:750;letter-spacing:-.02em;line-height:1;text-wrap:balance;}
+  h1 .sub{font-size:.95rem;font-weight:450;letter-spacing:0;color:var(--ink-2);margin-left:.6rem;}
+  .stamp{text-align:right;flex:none;font-family:var(--mono);font-size:.72rem;
+    line-height:1.55;color:var(--ink-3);letter-spacing:.02em;}
+  .stamp b{display:inline-flex;align-items:center;gap:.35rem;color:var(--accent);
+    font-weight:700;letter-spacing:.06em;}
+  .lamp{width:.5rem;height:.5rem;border-radius:50%;background:var(--accent);
+    box-shadow:0 0 0 .18rem var(--accent-soft);}
+
+  .thesis{font-size:.95rem;line-height:1.6;color:var(--ink-2);max-width:58rem;}
+  .thesis strong{color:var(--ink);font-weight:650;}
+
+  /* ── headline figures ─────────────────────── */
+  .figures{display:grid;grid-template-columns:repeat(5,1fr);
+    border:1px solid var(--rule);background:var(--surface);}
+  .fig{padding:.6rem .75rem .55rem;border-right:1px solid var(--rule);
+    display:flex;flex-direction:column;gap:.05rem;}
+  .fig:last-child{border-right:0;}
+  .fig dt{font-family:var(--mono);font-size:.66rem;letter-spacing:.1em;
+    text-transform:uppercase;color:var(--ink-3);}
+  .fig dd{font-family:var(--mono);font-size:1.5rem;font-weight:700;line-height:1.15;
+    letter-spacing:-.02em;font-variant-numeric:tabular-nums;}
+  .fig dd small{font-size:.72rem;font-weight:500;color:var(--ink-3);margin-left:.15rem;}
+
+  /* ── section frame ────────────────────────── */
+  h2{font-family:var(--mono);font-size:.7rem;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--ink);padding-bottom:.3rem;margin-bottom:.55rem;border-bottom:1px solid var(--rule);
+    display:flex;justify-content:space-between;align-items:baseline;}
+  h2 span{color:var(--ink-3);letter-spacing:.06em;text-transform:none;font-size:.68rem;}
+  .cols{display:grid;grid-template-columns:1fr 1.22fr;gap:1.5rem;align-items:start;}
+
+  /* ── tables ───────────────────────────────── */
+  table{width:100%;border-collapse:collapse;font-size:.8rem;}
+  th,td{text-align:left;padding:.22rem .4rem .22rem 0;vertical-align:baseline;}
+  thead th{font-family:var(--mono);font-size:.65rem;letter-spacing:.08em;text-transform:uppercase;
+    color:var(--ink-3);font-weight:500;border-bottom:1px solid var(--rule-2);padding-bottom:.28rem;}
+  tbody tr{border-bottom:1px solid var(--rule-2);}
+  tbody tr:last-child{border-bottom:0;}
+  .num{font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:right;padding-right:0;}
+  .path{font-family:var(--mono);font-size:.74rem;color:var(--ink-2);}
+  tfoot td{font-family:var(--mono);font-weight:700;border-top:1.5px solid var(--rule);padding-top:.3rem;}
+
+  .bar{height:.28rem;background:var(--accent);display:block;border-radius:1px;}
+  .bar.b2{background:var(--slate);}
+  .barcell{width:5.5rem;padding-right:.5rem;}
+
+  /* ── stack list ───────────────────────────── */
+  .stack{display:flex;flex-direction:column;gap:.28rem;}
+  .grp{display:grid;grid-template-columns:5.6rem 1fr;gap:.6rem;align-items:baseline;}
+  .grp > .lbl{font-family:var(--mono);font-size:.66rem;letter-spacing:.08em;
+    text-transform:uppercase;color:var(--ink-3);padding-top:.1rem;}
+  .chips{display:flex;flex-wrap:wrap;gap:.25rem .3rem;}
+  .chip{display:inline-flex;align-items:center;gap:.3rem;font-size:.74rem;line-height:1.35;
+    padding:.1rem .38rem .12rem;border:1px solid var(--rule);background:var(--surface);white-space:nowrap;}
+  .chip .v{font-family:var(--mono);font-size:.68rem;color:var(--ink-3);font-variant-numeric:tabular-nums;}
+  .mark{width:.42rem;height:.42rem;flex:none;border:1px solid var(--accent);background:var(--accent);}
+  .chip.part{border-color:var(--amber);background:var(--amber-soft);}
+  .chip.part .mark{border-color:var(--amber);background:linear-gradient(135deg,var(--amber) 50%,transparent 50%);}
+  .chip.decl{border-style:dashed;border-color:var(--slate);background:transparent;color:var(--ink-3);}
+  .chip.decl .mark{border-color:var(--slate);background:transparent;}
+  .legend{display:flex;gap:.9rem;flex-wrap:wrap;font-family:var(--mono);font-size:.66rem;
+    color:var(--ink-3);margin-top:.45rem;padding-top:.4rem;border-top:1px dotted var(--rule);}
+  .legend span{display:inline-flex;align-items:center;gap:.3rem;}
+
+  /* ── milestones ───────────────────────────── */
+  .ms-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:.1rem 1.4rem;}
+  .ms{display:grid;grid-template-columns:3.3rem 1fr 2.4rem 2.2rem;gap:.45rem;align-items:center;
+    padding:.2rem 0;border-bottom:1px solid var(--rule-2);font-size:.76rem;}
+  .ms code{font-family:var(--mono);font-size:.7rem;color:var(--ink-2);letter-spacing:-.01em;}
+  .ms .name{color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .track{height:.3rem;background:var(--slate-soft);position:relative;overflow:hidden;}
+  .track i{position:absolute;inset:0 auto 0 0;background:var(--slate);}
+  .ms.done .track i{background:var(--accent);}
+  .ms.live .track i{background:var(--amber);}
+  .ms.live .name{font-weight:650;}
+  .pct{font-family:var(--mono);font-size:.7rem;text-align:right;
+    font-variant-numeric:tabular-nums;color:var(--ink-2);}
+
+  /* ── verify strip ─────────────────────────── */
+  .verify{display:flex;flex-wrap:wrap;gap:0;border:1px solid var(--rule);background:var(--surface);}
+  .verify div{flex:1 1 auto;padding:.4rem .6rem;border-right:1px solid var(--rule);
+    font-family:var(--mono);font-size:.72rem;font-variant-numeric:tabular-nums;}
+  .verify div:last-child{border-right:0;}
+  .verify b{display:block;font-size:.62rem;letter-spacing:.1em;text-transform:uppercase;
+    color:var(--ink-3);font-weight:500;}
+  .verify em{font-style:normal;font-size:.95rem;font-weight:700;}
+  .ok{color:var(--accent);}
+
+  /* ── notes ────────────────────────────────── */
+  .notes{font-size:.76rem;line-height:1.55;color:var(--ink-2);
+    display:grid;grid-template-columns:1fr 1fr;gap:.15rem 1.5rem;}
+  .notes p{padding-left:.85rem;text-indent:-.85rem;}
+  .notes b{color:var(--ink);font-weight:650;}
+  .notes .path{font-size:.72rem;}
+
+  footer{display:flex;justify-content:space-between;gap:1rem;font-family:var(--mono);
+    font-size:.66rem;color:var(--ink-3);border-top:1px solid var(--rule);
+    padding-top:.4rem;letter-spacing:.02em;}
+
+  @media (max-width:760px){
+    .cols{grid-template-columns:1fr;}
+    .figures{grid-template-columns:repeat(2,1fr);}
+    .fig{border-bottom:1px solid var(--rule);}
+    .ms-grid{grid-template-columns:1fr;}
+    .notes{grid-template-columns:1fr;}
+  }
+
+  /* A4 세로 1페이지. 행이 늘면 print font-size 를 0.2px 씩 낮춘다 */
+  @page{size:A4;margin:11mm 12mm;}
+  @media print{
+    :root{font-size:8.1px;}
+    body{padding:0;background:#fff;color:#15191a;}
+    .sheet{max-width:none;gap:.9rem;}
+  }
+</style>
+
+<div class="sheet">
+
+  <header class="masthead">
+    <div>
+      <div class="eyebrow">Project Summary / 실측 기준 {{REPORT_DATE}}</div>
+      <h1>{{PROJECT}}<span class="sub">{{TAGLINE}}</span></h1>
+    </div>
+    <div class="stamp">
+      <b><span class="lamp"></span>{{PHASE}} · {{STATUS}}</b><br>
+      세션 {{SESSION}} · 커밋 {{COMMITS}} · {{WEEKS}}주차<br>
+      {{TOOLCHAIN}} · 단일 워크스페이스
+    </div>
+  </header>
+
+  <p class="thesis">{{THESIS}}</p>
+
+  <dl class="figures">
+    <div class="fig"><dt>Crates</dt><dd>{{N_CRATES}}</dd></div>
+    <div class="fig"><dt>Rust</dt><dd>{{K_RUST}}<small>K lines</small></dd></div>
+    <div class="fig"><dt>TypeScript</dt><dd>{{K_TS}}<small>K lines</small></dd></div>
+    <div class="fig"><dt>Task 완료</dt><dd>{{PCT_TASK}}<small>% · {{TASK_DONE}}/{{TASK_TOTAL}}</small></dd></div>
+    <div class="fig"><dt>Milestone</dt><dd>{{MS_DONE}}<small>/{{MS_TOTAL}} Done</small></dd></div>
+  </dl>
+
+  <div class="cols">
+
+    <!-- ═══ 규모 — 영역마다 <tr> 하나. 막대 폭 = lines 비율 ═══ -->
+    <section>
+      <h2>규모 <span>find + wc, {{REPORT_DATE}} 실측</span></h2>
+      <table>
+        <thead>
+          <tr><th>영역</th><th></th><th class="num">크레이트</th><th class="num">파일</th><th class="num">lines</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="path">{{AREA_PATH}}</span> {{AREA_LABEL}}</td>
+            <td class="barcell"><i class="bar" style="width:{{AREA_BAR}}%"></i></td>
+            <td class="num">{{AREA_CRATES}}</td><td class="num">{{AREA_FILES}}</td><td class="num">{{AREA_LINES}}</td>
+          </tr>
+          <!-- Rust 영역 반복 후, 프론트엔드는 .bar.b2 (다른 색) 로 구분 -->
+          <tr>
+            <td><span class="path">client/src</span> React</td>
+            <td class="barcell"><i class="bar b2" style="width:{{FE_BAR}}%"></i></td>
+            <td class="num">—</td><td class="num">{{FE_FILES}}</td><td class="num">{{FE_LINES}}</td>
+          </tr>
+        </tbody>
+        <tfoot>
+          <tr><td>합계</td><td></td><td class="num">{{SUM_CRATES}}</td><td class="num">{{SUM_FILES}}</td><td class="num">{{SUM_LINES}}</td></tr>
+        </tfoot>
+      </table>
+
+      <div style="margin-top:.8rem">
+        <h2>산출 원장 <span>설계·계약 자산</span></h2>
+        <table>
+          <tbody>
+            <tr><td>ADR (설계 결정 기록)</td><td class="num">{{N_ADR}}건</td><td class="path">ADR-001 ~ {{ADR_LAST}}</td></tr>
+            <tr><td>DB 마이그레이션</td><td class="num">{{N_MIGRATION}}건</td><td class="path">0001 ~ {{MIGRATION_LAST}}</td></tr>
+            <tr><td>Protobuf 계약</td><td class="num">{{N_PROTO}}개</td><td class="path">{{PROTO_NAMES}}</td></tr>
+            <tr><td>Rust 통합 테스트 파일</td><td class="num">{{N_TESTFILE}}개</td><td class="path">tests/</td></tr>
+            <tr><td>디자인 시안 (캔버스 사본)</td><td class="num">{{N_MOCKUP}}장</td><td class="path">*.dc.html</td></tr>
+            <tr><td>세션 로그</td><td class="num">{{N_SESSION}}회</td><td class="path">{{FIRST_COMMIT_DATE}} ~</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ═══ 스택 — 칩 class 로 3단계. 판정 근거는 template.md §⑤ ═══ -->
+    <section>
+      <h2>기술 스택 <span>선언이 아니라 코드에 있는 것</span></h2>
+      <div class="stack">
+        <div class="grp">
+          <div class="lbl">Runtime</div>
+          <div class="chips">
+            <span class="chip"><i class="mark"></i>{{DEP}} <span class="v">{{VER}}</span></span>
+          </div>
+        </div>
+        <div class="grp">
+          <div class="lbl">Data</div>
+          <div class="chips">
+            <span class="chip"><i class="mark"></i>{{DEP}} <span class="v">{{VER}}</span></span>
+            <span class="chip part"><i class="mark"></i>{{DEP}} <span class="v">{{VER}} · {{왜 부분인가}}</span></span>
+          </div>
+        </div>
+        <div class="grp">
+          <div class="lbl">보안·기록</div>
+          <div class="chips"><span class="chip"><i class="mark"></i>{{DEP}} <span class="v">{{VER}}</span></span></div>
+        </div>
+        <div class="grp">
+          <div class="lbl">Frontend</div>
+          <div class="chips"><span class="chip"><i class="mark"></i>{{DEP}} <span class="v">{{VER}}</span></span></div>
+        </div>
+        <div class="grp">
+          <div class="lbl">검증</div>
+          <div class="chips"><span class="chip"><i class="mark"></i>{{DEP}} <span class="v">{{VER}}</span></span></div>
+        </div>
+        <div class="grp">
+          <div class="lbl">프로토콜</div>
+          <div class="chips">
+            <span class="chip decl"><i class="mark"></i>{{DEP}} <span class="v">선언만</span></span>
+          </div>
+        </div>
+      </div>
+      <div class="legend">
+        <span><i class="mark"></i>코드에 실사용</span>
+        <span><i class="mark" style="background:linear-gradient(135deg,var(--amber) 50%,transparent 50%);border-color:var(--amber)"></i>부분 — 인프라만 서 있음</span>
+        <span><i class="mark" style="background:transparent;border-color:var(--slate)"></i>문서 선언만 · 코드 0</span>
+      </div>
+    </section>
+  </div>
+
+  <!-- ═══ 진척 — .done 완료 / .live 진행 중 / class 없음 미착수 ═══ -->
+  <section>
+    <h2>진척 — Milestone {{MS_TOTAL}} <span>{{PHASE}} Phase · Intent {{N_INTENT}}종 전부 Approved · task_registry 실측</span></h2>
+    <div class="ms-grid">
+      <div class="ms done"><code>{{MS_ID}}</code><span class="name">{{MS_NAME}}</span><span class="track"><i style="width:100%"></i></span><span class="pct">{{d}}/{{t}}</span></div>
+      <div class="ms live"><code>{{MS_ID}}</code><span class="name">{{MS_NAME}}</span><span class="track"><i style="width:{{PCT}}%"></i></span><span class="pct">{{d}}/{{t}}</span></div>
+      <div class="ms"><code>{{MS_ID}}</code><span class="name">{{MS_NAME}}</span><span class="track"><i style="width:{{PCT}}%"></i></span><span class="pct">{{d}}/{{t}}</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>최근 검증 <span>세션 {{V_SESSION}} 전 스위트 실행 결과</span></h2>
+    <div class="verify">
+      <div><b>{{V_LABEL}}</b><em>{{V_COUNT}}</em></div>
+      <div><b>clippy · rustfmt</b><em class="ok">0</em></div>
+      <div><b>tsc -b · eslint</b><em class="ok">0</em></div>
+      <div><b>워킹트리</b><em class="ok">clean</em></div>
+    </div>
+  </section>
+
+  <!-- ═══ 판단이 들어가는 유일한 자리 ═══ -->
+  <section>
+    <h2>지금 위치와 앞을 막는 것</h2>
+    <div class="notes">
+      <p><b>진행 축 —</b> {{NOTE_1}}</p>
+      <p><b>이월 백로그 —</b> {{NOTE_2}}</p>
+      <p><b>⚠ </b>{{NOTE_3}}</p>
+      <p><b>⚠ </b>{{NOTE_4}}</p>
+      <p><b>⚠ </b>{{NOTE_5}}</p>
+      <p><b>{{NOTE_6_LABEL}} —</b> {{NOTE_6}}</p>
+    </div>
+  </section>
+
+  <footer>
+    <span>{{PROJECT}} · AI-Human Cowork 프레임워크 {{FRAMEWORK_VER}} · 팀 {{TEAM}}</span>
+    <span>실측 {{REPORT_DATE}} · {{BRANCH}} @ {{HEAD_SHA}}</span>
+  </footer>
+
+</div>

@@ -1,0 +1,103 @@
+//! Integration: `WorldPack` → `WorldModel` → `RouteGraph` end-to-end.
+
+use probe_world::{WorldModel, WorldPackHash};
+
+use crate::fixtures::{sample_ir_json, sample_world_pack};
+
+#[test]
+fn world_pack_to_model_full_pipeline() {
+    let pack = sample_world_pack();
+
+    // 1. Compute hash — deterministic.
+    let hash = pack.compute_hash();
+    assert_eq!(hash.0.len(), 64);
+
+    // 2. Load world model from pack.
+    let model = pack.load_world_model().unwrap();
+
+    // 3. Zone queries.
+    assert!(model.zone_by_id("zone-loading").is_some());
+    assert!(model.zone_by_id("zone-charging").is_some());
+    assert!(model.zone_at_point(15.0, 15.0).is_some());
+
+    // 4. Equipment queries.
+    assert!(model.equipment_by_id("charger-1").is_some());
+    assert_eq!(model.equipments_by_type("charger").len(), 1);
+    assert_eq!(model.equipments_by_type("door").len(), 1);
+
+    // 5. Port queries, and the contact node it routes through.
+    assert!(model.port_by_id("dock-1").is_some());
+    assert_eq!(model.port_node("dock-1"), Some("N-dock"));
+
+    // 6. Geometry queries.
+    assert!(model.is_walkable(50.0, 50.0));
+    assert!(model.is_obstacle(50.0, 50.0)); // pillar at center
+    assert!(!model.is_obstacle(10.0, 10.0));
+
+    // 7. Route graph built.
+    let graph = model.route_graph().unwrap();
+    assert_eq!(graph.node_count(), 4);
+}
+
+#[test]
+fn pathfinding_across_world() {
+    let pack = sample_world_pack();
+    let model = pack.load_world_model().unwrap();
+
+    // Dock → Charger (via center).
+    let path = model.shortest_path("N-dock", "N-charger").unwrap();
+    assert_eq!(path.node_ids.first().unwrap(), "N-dock");
+    assert_eq!(path.node_ids.last().unwrap(), "N-charger");
+    assert!(path.total_cost > 0.0);
+
+    // Dock → Exit (direct forward link is shorter).
+    let path_direct = model.shortest_path("N-dock", "N-exit").unwrap();
+    let path_via_center = {
+        // Cost through center would be longer.
+        let a = model
+            .shortest_path("N-dock", "N-center")
+            .unwrap()
+            .total_cost;
+        let b = model
+            .shortest_path("N-center", "N-exit")
+            .unwrap()
+            .total_cost;
+        a + b
+    };
+    assert!(path_direct.total_cost <= path_via_center);
+}
+
+#[test]
+fn world_pack_hash_changes_with_content() {
+    let pack1 = sample_world_pack();
+    let mut pack2 = sample_world_pack();
+    pack2.manifest.version = "2.0".into();
+
+    assert_ne!(pack1.compute_hash(), pack2.compute_hash());
+}
+
+#[test]
+fn world_model_json_roundtrip() {
+    let model = WorldModel::from_json(sample_ir_json()).unwrap();
+    let json = serde_json::to_string(&model).unwrap();
+    let restored = WorldModel::from_json(&json).unwrap();
+
+    // Verify core structure survived roundtrip.
+    assert_eq!(
+        restored.route_graph().unwrap().node_count(),
+        model.route_graph().unwrap().node_count()
+    );
+    assert!(restored.zone_by_id("zone-loading").is_some());
+    assert!(restored.equipment_by_id("charger-1").is_some());
+}
+
+#[test]
+fn world_pack_hash_from_bytes_matches_sha256() {
+    let data = b"probe integration test data";
+    let h1 = WorldPackHash::from_bytes(data);
+    let h2 = WorldPackHash::from_bytes(data);
+    assert_eq!(h1, h2);
+    // Different data → different hash.
+    let h3 = WorldPackHash::from_bytes(b"different data");
+    assert_ne!(h1, h3);
+}

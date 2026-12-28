@@ -1,0 +1,49 @@
+# cargo-deny: license and dependency-ban gates. Advisories stay with cargo-audit
+# (.cargo/audit.toml), whose verdicts carry their reasoning.
+#
+#   cargo deny check licenses bans sources
+
+[graph]
+all-features = true
+
+[licenses]
+# Permissive licenses only. Probe is MIT OR Apache-2.0 (ADR-045): a copyleft
+# dependency would bind what users of either license may do with the whole.
+# Our own crates are skipped as private.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+# One crypto backend: ring (ADR-041). A second one would split the TLS provider
+# and double the audited surface.
+deny = [
+    { crate = "aws-lc-rs", reason = "ring is the only crypto backend (ADR-041)" },
+    { crate = "aws-lc-sys", reason = "ring is the only crypto backend (ADR-041)" },
+    { crate = "openssl", reason = "ring is the only crypto backend (ADR-041)" },
+    { crate = "openssl-sys", reason = "ring is the only crypto backend (ADR-041)" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

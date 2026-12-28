@@ -1,0 +1,18 @@
+[package]
+name = "probe-alarm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Alarm management — active alarm tracking and raise/clear transitions"
+
+[dependencies]
+probe-robot = { path = "../probe-robot" }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

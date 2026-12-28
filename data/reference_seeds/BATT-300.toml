@@ -1,0 +1,435 @@
+# Reference seed spec: a single-floor secondary battery cell plant run by 300
+# robots on five process lines side by side, sixty robots each (`bay_robots`
+# at most 67, as in BATT-200): the lines of the 200-robot plant, five of them,
+# at 675 m2 a robot, each line with its own perimeters, spine and wall
+# pockets. The cross aisles at the ends and at the zone edges no boundary
+# equipment splits run through all five. Every
+# value names the record of the site knowledge pack it rests on
+# (`data/site_knowledge/`); the generator lays the site out from it, the same
+# spec giving the same bytes. Format: `servers/solution/src/seed/spec.rs` and
+# `site.rs`. Forklift receiving and shipping wait for per-model geometry
+# checks, so this first edition runs process zones and AMRs only. See ADR-100.
+schema = 1
+industry = "secondary_battery"
+site_type = "long_strip"
+robots = 300
+seed = 100
+
+# --- values the promotion gate's geometry reads --------------------------------
+[geometry]
+lane_pair_gap = { value = 4.0, unit = "m", basis = { assumption = "A-031" } }
+turn_radius = { value = 3.0, unit = "m", basis = { assumption = "A-032" } }
+link_step = { value = 4.0, unit = "m", basis = { assumption = "A-033" } }
+row_clearance = { value = 3.0, unit = "m", basis = { assumption = "A-035" } }
+pocket_length = { value = 3.5, unit = "m", basis = { assumption = "A-076" } }
+dock_inset = { value = 1.0, unit = "m", basis = { assumption = "A-063" } }
+segment_margin = { value = 7.0, unit = "m", basis = { assumption = "A-060" } }
+stocker_setback = { value = 4.5, unit = "m", basis = { assumption = "A-066" } }
+uturn_min_gap = { value = 24, unit = "m", basis = { assumption = "A-036" } }
+uturn_clearance = { value = 7, unit = "m", basis = { assumption = "A-129" } }
+column_pitch = { value = 8, unit = "m", basis = { assumption = "A-134" } }
+column_span = { value = 33, unit = "m", basis = { assumption = "A-135" } }
+column_size = { value = 0.6, unit = "m", basis = { assumption = "A-136" } }
+column_clearance = { value = 1.0, unit = "m", basis = { assumption = "A-138" } }
+wall_thickness = { value = 0.3, unit = "m", basis = { assumption = "A-137" } }
+
+# --- every other site value ----------------------------------------------------
+[values]
+area_per_robot = { value = 675, unit = "m2/robot", basis = { assumption = "A-163" } }
+bay_robots = { value = 67, unit = "robot", basis = { assumption = "A-164" } }
+aspect = { value = 4.5, unit = "ratio", basis = { assumption = "A-005" } }
+band_height = { value = 30, unit = "m", basis = { assumption = "A-003" } }
+band_row_min = { value = 7.5, unit = "m", basis = { assumption = "A-004" } }
+perimeter_offset = { value = 7.0, unit = "m", basis = { assumption = "A-056" } }
+end_margin = { value = 6.0, unit = "m", basis = { assumption = "A-057" } }
+half_inset = { value = 1.0, unit = "m", basis = { assumption = "A-058" } }
+equipment_gap = { value = 6.0, unit = "m", basis = { assumption = "A-061" } }
+row_depth_margin = { value = 0.5, unit = "m", basis = { assumption = "A-062" } }
+junction_zone = { value = 10, unit = "m", basis = { assumption = "A-073" } }
+stocker_min_width = { value = 24, unit = "m", basis = { assumption = "A-059" } }
+service_min_width = { value = 10, unit = "m", basis = { assumption = "A-059" } }
+stocker_port_pitch = { value = 6, unit = "m", basis = { assumption = "A-067" } }
+stocker_port_group = { value = 20, unit = "m", basis = { assumption = "A-067" } }
+stocker_port_end = { value = 4, unit = "m", basis = { assumption = "A-067" } }
+service_block_depth = { value = 6, unit = "m", basis = { assumption = "A-071" } }
+bank_pitch = { value = 10, unit = "m", basis = { assumption = "A-071" } }
+bank_clearance = { value = 2.8, unit = "m", basis = { assumption = "A-071" } }
+path_deviation = { value = 500, unit = "mm", basis = { assumption = "A-139" } }
+heading_deviation = { value = 45, unit = "deg", basis = { assumption = "A-140" } }
+order_utilization = { value = 0.7, unit = "ratio", basis = { assumption = "A-150" } }
+order_duration = { value = 300, unit = "s", basis = { assumption = "A-151" } }
+order_jitter = { value = 0.2, unit = "ratio", basis = { assumption = "A-152" } }
+exit_port_time = { value = 45, unit = "s", basis = { assumption = "A-161" } }
+exit_port_utilization = { value = 0.6, unit = "ratio", basis = { assumption = "A-162" } }
+support_width_ratio = { value = 0.8, unit = "ratio", basis = { assumption = "A-154" } }
+body_cog_height = { value = 0.3, unit = "m", basis = { assumption = "A-155" } }
+field_front_margin = { value = 0.81, unit = "m", basis = { assumption = "A-156" } }
+stand_decel = { value = 0.55, unit = "m/s2", basis = { assumption = "A-157" } }
+drive_jerk = { value = 2.0, unit = "m/s3", basis = { assumption = "A-158" } }
+
+# --- process zones, west to east in flow order ---------------------------------
+[[zone]]
+id = "service"
+code = "SV"
+name = "Service and waiting"
+share = { value = 0.1, unit = "ratio", basis = { assumption = "A-121" } }
+composition = { assumption = "A-122" }
+north = [{ fill = "service" }]
+south = [{ fill = "service" }]
+
+[[zone]]
+id = "electrode"
+code = "EL"
+name = "Electrode"
+process_area = "electrode"
+share = { value = 0.26, unit = "ratio", basis = { assumption = "A-007" } }
+composition = { assumption = "A-013" }
+north = [{ fill = "rows", rows = [["coating_dryer_line", "kit_station"], ["coating_dryer_line"]] }]
+south = [
+  { fill = "rows", rows = [["calender"], ["calender"]] },
+  { fill = "rows", rows = [["slitter"], ["slitter"]] },
+  { fill = "stocker", equipment = "roll_stocker", weight = 1.8 },
+]
+
+[[zone]]
+id = "cell_assembly"
+code = "AS"
+name = "Cell assembly"
+process_area = "cell_assembly"
+share = { value = 0.23, unit = "ratio", basis = { assumption = "A-008" } }
+composition = { assumption = "A-123" }
+north = [{ fill = "rows", rows = [["lamination", "stacking", "kit_station"], ["electrolyte_fill_room"]] }]
+south = [{ fill = "rows", rows = [["magazine_buffer_rack"], ["cell_tray_buffer_rack"]] }]
+
+[[zone]]
+id = "formation"
+code = "FM"
+name = "Formation"
+process_area = "formation"
+share = { value = 0.23, unit = "ratio", basis = { assumption = "A-009" } }
+composition = { assumption = "A-015" }
+north = [{ fill = "stocker", equipment = "formation_stocker" }]
+south = [
+  { fill = "rows", rows = [["ocv_tester", "kit_station"], ["degas"]] },
+  { fill = "rows", rows = [["ocv_tester"], ["degas", "kit_supermarket"]] },
+]
+
+[[zone]]
+id = "module_pack"
+code = "MP"
+name = "Module and pack"
+process_area = "module_pack"
+share = { value = 0.18, unit = "ratio", basis = { assumption = "A-010" } }
+composition = { assumption = "A-124" }
+north = [{ fill = "rows", rows = [["module_assembly_line"], ["pack_assembly_line"]] }]
+south = [{ fill = "rows", rows = [["module_inspection_line", "kit_station"], ["pack_inspection_line"]] }]
+
+# The pass-through oven: rolls go in from the electrode side, out to assembly.
+[[boundary]]
+west = "electrode"
+east = "cell_assembly"
+half = "south"
+equipment = "vacuum_oven"
+basis = { testimony = "M-21" }
+
+# Packed modules and packs leave through the east wall on a conveyor at the
+# end of the packing lines.
+[[exit]]
+zone = "module_pack"
+half = "south"
+equipment = "shipping_conveyor"
+basis = { assumption = "A-149" }
+
+# --- the fleet: a model per process area, kitting everywhere -------------------
+[[fleet]]
+robot = "roll_lift"
+share = { value = 0.3, unit = "ratio", basis = { assumption = "A-125" } }
+zones = ["electrode", "cell_assembly"]
+handover = "lift"
+deck_height = { value = 1.0, unit = "m", basis = { assumption = "A-131" } }
+sim_model = "seed-roll-lift.toml"
+
+[[fleet]]
+robot = "small_conveyor_top"
+share = { value = 0.32, unit = "ratio", basis = { assumption = "A-126" } }
+zones = ["cell_assembly", "formation"]
+handover = "conveyor"
+deck_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+sim_model = "seed-conveyor-top.toml"
+
+[[fleet]]
+robot = "module_pack_carrier"
+share = { value = 0.16, unit = "ratio", basis = { assumption = "A-127" } }
+zones = ["module_pack"]
+handover = "lift"
+deck_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+sim_model = "seed-module-pack.toml"
+
+[[fleet]]
+robot = "small_lift"
+share = { value = 0.22, unit = "ratio", basis = { assumption = "A-128" } }
+handover = "lift"
+deck_height = { value = 0.7, unit = "m", basis = { assumption = "A-143" } }
+sim_model = "seed-small-lift.toml"
+
+# --- the payloads the site moves, and the robots whose slots take them ---------
+[[payload]]
+id = "electrode_roll"
+name = "전극 롤"
+robots = ["roll_lift"]
+weight = { value = 800, unit = "kg", basis = { assumption = "A-144" } }
+length = { value = 1.0, unit = "m", basis = { assumption = "A-144" } }
+width = { value = 1.6, unit = "m", basis = { assumption = "A-144" } }
+height = { value = 1.0, unit = "m", basis = { assumption = "A-144" } }
+
+[[payload]]
+id = "magazine_tray"
+name = "매거진 · 셀 트레이"
+robots = ["small_conveyor_top"]
+weight = { value = 80, unit = "kg", basis = { assumption = "A-145" } }
+length = { value = 0.8, unit = "m", basis = { assumption = "A-145" } }
+width = { value = 0.6, unit = "m", basis = { assumption = "A-145" } }
+height = { value = 0.4, unit = "m", basis = { assumption = "A-145" } }
+
+[[payload]]
+id = "module_pack"
+name = "모듈 · 팩"
+robots = ["module_pack_carrier"]
+weight = { value = 700, unit = "kg", basis = { assumption = "A-146" } }
+length = { value = 2.0, unit = "m", basis = { assumption = "A-146" } }
+width = { value = 1.2, unit = "m", basis = { assumption = "A-146" } }
+height = { value = 0.6, unit = "m", basis = { assumption = "A-146" } }
+
+[[payload]]
+id = "kit_cart"
+name = "키팅 카트"
+robots = ["small_lift"]
+weight = { value = 300, unit = "kg", basis = { assumption = "A-147" } }
+length = { value = 1.0, unit = "m", basis = { assumption = "A-147" } }
+width = { value = 0.7, unit = "m", basis = { assumption = "A-147" } }
+height = { value = 1.2, unit = "m", basis = { assumption = "A-147" } }
+
+# --- the process flow the order rules come from ---------------------------------
+# Every unit of `from` feeds every unit of `to`. Receiving, floor storage and
+# finished goods wait for the forklift zones; a step no model carries at both
+# ends is left out and named in the report.
+[[flow]]
+from = "coating_dryer_line"
+to = "roll_stocker"
+payload = "electrode_roll"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "roll_stocker"
+to = "calender"
+payload = "electrode_roll"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "calender"
+to = "slitter"
+payload = "electrode_roll"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "slitter"
+to = "vacuum_oven"
+payload = "electrode_roll"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "vacuum_oven"
+to = "magazine_buffer_rack"
+payload = "electrode_roll"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "magazine_buffer_rack"
+to = "stacking"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "magazine_buffer_rack"
+to = "lamination"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "stacking"
+to = "electrolyte_fill_room"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "lamination"
+to = "electrolyte_fill_room"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "electrolyte_fill_room"
+to = "cell_tray_buffer_rack"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "cell_tray_buffer_rack"
+to = "formation_stocker"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "formation_stocker"
+to = "degas"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "degas"
+to = "ocv_tester"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "ocv_tester"
+to = "module_assembly_line"
+payload = "magazine_tray"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "module_assembly_line"
+to = "module_inspection_line"
+payload = "module_pack"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "module_assembly_line"
+to = "pack_assembly_line"
+payload = "module_pack"
+basis = { assumption = "A-055" }
+
+[[flow]]
+from = "pack_assembly_line"
+to = "pack_inspection_line"
+payload = "module_pack"
+basis = { assumption = "A-153" }
+
+[[flow]]
+from = "module_inspection_line"
+to = "shipping_conveyor"
+payload = "module_pack"
+basis = { assumption = "A-149" }
+
+[[flow]]
+from = "pack_inspection_line"
+to = "shipping_conveyor"
+payload = "module_pack"
+basis = { assumption = "A-149" }
+
+# Kitting: full carts out to the stations, empty carts back.
+[[flow]]
+from = "kit_supermarket"
+to = "kit_station"
+payload = "kit_cart"
+basis = { assumption = "A-141" }
+
+[[flow]]
+from = "kit_station"
+to = "kit_supermarket"
+payload = "kit_cart"
+basis = { assumption = "A-141" }
+
+# --- how each equipment presents its ports here ---------------------------------
+[equipment.coating_dryer_line]
+port_inset = { value = 3, unit = "m", basis = { assumption = "A-064" } }
+transfer_height = { value = 1.0, unit = "m", basis = { assumption = "A-131" } }
+handover = "lift"
+
+[equipment.calender]
+port_spacing = { value = 6, unit = "m", basis = { assumption = "A-039" } }
+transfer_height = { value = 1.0, unit = "m", basis = { assumption = "A-131" } }
+handover = "lift"
+
+[equipment.slitter]
+port_spacing = { value = 6, unit = "m", basis = { assumption = "A-040" } }
+transfer_height = { value = 1.0, unit = "m", basis = { assumption = "A-131" } }
+handover = "lift"
+
+[equipment.roll_stocker]
+transfer_height = { value = 1.0, unit = "m", basis = { assumption = "A-131" } }
+handover = "lift"
+
+[equipment.vacuum_oven]
+transfer_height = { value = 1.0, unit = "m", basis = { assumption = "A-131" } }
+handover = "lift"
+
+[equipment.lamination]
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
+
+[equipment.stacking]
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
+
+[equipment.electrolyte_fill_room]
+port_spacing = { value = 8, unit = "m", basis = { assumption = "A-046" } }
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
+restricted = true
+
+[equipment.magazine_buffer_rack]
+port_spacing = { value = 8, unit = "m", basis = { assumption = "A-042" } }
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
+
+[equipment.cell_tray_buffer_rack]
+port_spacing = { value = 8, unit = "m", basis = { assumption = "A-043" } }
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
+
+[equipment.formation_stocker]
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
+
+[equipment.ocv_tester]
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
+
+[equipment.degas]
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "conveyor"
+
+[equipment.module_assembly_line]
+port_spacing = { value = 12, unit = "m", basis = { assumption = "A-049" } }
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "lift"
+
+[equipment.pack_assembly_line]
+port_spacing = { value = 12, unit = "m", basis = { assumption = "A-050" } }
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "lift"
+
+[equipment.module_inspection_line]
+port_spacing = { value = 12, unit = "m", basis = { assumption = "A-051" } }
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "lift"
+
+[equipment.pack_inspection_line]
+port_spacing = { value = 12, unit = "m", basis = { assumption = "A-052" } }
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "lift"
+
+[equipment.shipping_conveyor]
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-130" } }
+handover = "lift"
+
+# Kitting: carts leave the supermarket in the middle of the line and stand at a
+# station beside a line in every process zone; the small lift carries them.
+[equipment.kit_supermarket]
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-143" } }
+handover = "lift"
+
+[equipment.kit_station]
+transfer_height = { value = 0.7, unit = "m", basis = { assumption = "A-143" } }
+handover = "lift"

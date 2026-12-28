@@ -1,0 +1,87 @@
+# dev-amr-charge.toml whose rear steering wheel turns the wrong way, standing on
+# cell 2's charger from the start: it charges where it stands, the steering check
+# after the charge fails and the robot stays on the charger. A robot driving with
+# a reversed wheel would not reach a charger at all: it strays off its first
+# turn, so the drill finds it where the fault would be found on site, before it
+# drives off.
+
+[robot]
+name = "dev-amr-charge-reversed"
+control_interval_ms = 20
+
+[self_test]
+brake = "none"
+brake_release_test = false
+main_contactor = "none"
+localization_motion = "none"
+
+# The pose is simulated and always found. It starts on the contact node K2 of
+# the seed's -ChargeDrill, facing the way the dock is driven into (south): the
+# stack keeps a start the model names rather than the roster's.
+[simulation]
+level = "localization"
+start = { x = 14.0, y = 8.0, theta = -1.5707963267948966 }
+
+# The rear steering wheel turns the wrong way, its encoder reading where it
+# turned: the steering check after a charge fails on it.
+[simulation.steer_fault]
+wheel = 1
+fault = "reversed"
+
+[algorithms.localization]
+type = "reflector"
+
+[algorithms.navigation]
+type = "stub"
+
+[algorithms.perception]
+type = "stub"
+
+# Front and rear steering wheels, each driven: it turns on the spot.
+[drive]
+kinematics = "DoubleSteer"
+
+# Each charge ends with the charge contactor asked open against its auxiliary
+# contact, then each steering wheel turned 10 degrees either way and back.
+[behavior_check]
+after_charge = ["contactor", "steer"]
+
+# A device cycle is 50 ms. Standing it loses 0.3 % a second: from the fleet's
+# charge target (0.9) to where it sends the robot to charge (0.3) in about three
+# minutes. Driving flat out it loses twice that, so the way to a charger near
+# its start costs a few percent, well above the battery's caution band (0.2).
+# At a charger it gains 8.4 % a minute, below the rise the fleet takes for a
+# jump in a charge reading (10 % within a minute): from 0.3 to the target in
+# about seven minutes.
+[[devices]]
+id = "battery_main"
+type = "virtual_battery"
+initial_soc = 0.32
+drain_per_cycle = 0.0003
+idle_drain_per_cycle = 0.00015
+full_draw_mps = 1.5
+charge_per_cycle = 0.00007
+
+# The contactor bank: main, precharge and charge, each reporting its auxiliary
+# contact, which the check after a charge reads.
+[[devices]]
+id = "contactor"
+type = "virtual_contactor"
+aux_feedback = true
+
+[[devices]]
+id = "pio"
+type = "virtual_pio"
+scenario = "normal"
+
+[attachment]
+id = "conveyor-1"
+type = "virtual_conveyor"
+transfer_ms = 2000
+
+[[transfer_sides]]
+angle_rad = 0.0
+
+[docking]
+tolerance_m = 0.005
+tolerance_rad = 0.01

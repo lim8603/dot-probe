@@ -1,0 +1,75 @@
+{
+  "_comment": "Demo reservations for the Order Simulation server (TASK-066). Node and port ids come from demo-world.ir.json; the warehouse ends name rack ports, which stand in docks off the ring (ADR-094), so the fleet can route them and the console can draw them. Periods are sized for the demo's TWO robots — measured (#123): a leg of this milk-run takes ~30-60 s, so a combined cadence faster than ~1/90 s makes the queue diverge and the console shows a backlog that only grows. Raise ORDER_SIM_RATE to compress time; that scales the periods and the backlog together.",
+  "orders": [
+    {
+      "name": "북측 창고",
+      "origin": "P-WH-N-1F",
+      "destination": "N-SHIP",
+      "payload_type": "pallet",
+      "period_secs": 150,
+      "jitter_secs": 20
+    },
+    {
+      "name": "남측 창고",
+      "origin": "P-WH-S",
+      "destination": "N-SHIP",
+      "payload_type": "pallet",
+      "period_secs": 180,
+      "jitter_secs": 25
+    },
+    {
+      "_comment": "extra_json = whatever this station's upstream needs the robot to know and Probe does not model (ADR-036). Carried verbatim to every leg of the order and on to the robot; the fleet reads none of these keys. Use it to watch the passthrough end to end.",
+      "name": "회수 라인",
+      "origin": "N-SHIP",
+      "destination": "P-WH-N-2F",
+      "payload_type": "tote",
+      "period_secs": 300,
+      "priority": 1,
+      "extra_json": {
+        "lift": {
+          "height_mm": 350,
+          "slow": true
+        },
+        "lot_id": "LOT-2026-0802-A"
+      },
+      "_steps_comment": "steps = the upstream dictating the job sequence (ADR-037). Omit for 발행 모드 A. Two picks at one node is a station handing over twice — the planner emits no second drive. Requires robots declaring load_handling, or the order is refused NoCapableRobot.",
+      "steps": [
+        {
+          "kind": "pick",
+          "target": "N-SHIP"
+        },
+        {
+          "kind": "pick",
+          "target": "N-SHIP"
+        },
+        {
+          "kind": "drop",
+          "target": "P-WH-N-2F"
+        }
+      ]
+    },
+    {
+      "_comment": "포트를 목적지로 지목하는 예약 (#132). origin·destination·steps 가 전부 포트 id 다 — Fleet 이 접점 노드로 풀어 라우팅한다. 1층·2층을 잇달아 집으면 주행은 한 번뿐이다(둘 다 도크 안 접점 N-RACK-N). 층마다 진입 노드 N-WH-N 으로 나왔다 다시 들어가는 것은 로봇 몫이다(ADR-094 D7).",
+      "name": "북측 랙 다단",
+      "origin": "P-WH-N-1F",
+      "destination": "P-SHIP",
+      "payload_type": "tote",
+      "period_secs": 200,
+      "jitter_secs": 15,
+      "steps": [
+        {
+          "kind": "pick",
+          "target": "P-WH-N-1F"
+        },
+        {
+          "kind": "pick",
+          "target": "P-WH-N-2F"
+        },
+        {
+          "kind": "drop",
+          "target": "P-SHIP"
+        }
+      ]
+    }
+  ]
+}

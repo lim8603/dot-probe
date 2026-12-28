@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+@keyframes dcspin { to { transform: rotate(360deg); } }
+body { margin: 0; }
+a { color: #1565C0; } a:hover { color: #0D47A1; }
+</style>
+</helmet>
+<div style="{{ overlay }}">
+
+  <sc-if value="{{ isDelete }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ delCard }}">
+      <div style="{{ delHead }}">
+        <span style="{{ title }}">모델 삭제</span>
+        <button style="{{ closeBtn }}" title="닫기">{{ closeIcon }}</button>
+      </div>
+      <div style="padding:20px 24px 8px;">
+        <div style="{{ delMsg }}">‘AMR-L200’을(를) 삭제할까요?</div>
+        <div style="{{ delCaption }}">다른 데이터가 참조 중이면 삭제가 거부됩니다.</div>
+      </div>
+      <div style="{{ footer }}">
+        <div></div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <button style="{{ cancelBtn }}">취소</button>
+          <button style="{{ dangerBtn }}">삭제</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ isForm }}" hint-placeholder-val="{{ true }}">
+    <div style="{{ card }}">
+      <div style="{{ head }}">
+        <span style="{{ title }}">{{ titleText }}</span>
+        <button style="{{ closeBtn }}" title="닫기">{{ closeIcon }}</button>
+      </div>
+
+      <sc-if value="{{ isConflict }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ banner }}">
+          <div style="display:flex; align-items:flex-start; gap:10px;">
+            <span style="{{ bannerIcon }}">{{ warnIcon }}</span>
+            <div style="flex:1; min-width:0;">
+              <div style="{{ bannerTitle }}">다른 사용자가 이 항목을 먼저 수정했습니다</div>
+              <div style="{{ bannerCaption }}">불러오면 입력 중인 값은 초기화됩니다.</div>
+            </div>
+            <button style="{{ bannerBtn }}">최신 내용 다시 불러오기</button>
+          </div>
+        </div>
+      </sc-if>
+
+      <div style="{{ body }}">
+        <div style="{{ formDim }}">
+
+          <div style="{{ sectionLabel }}">기본 정보</div>
+
+          <div style="{{ fieldCol }}">
+            <label style="{{ label }}">이름 <span style="{{ reqStar }}">*</span></label>
+            <input style="{{ nameInput }}" style-focus="{{ inputFocus }}" value="{{ nameVal }}" onChange="{{ onName }}" placeholder="예: AMR-L200">
+            <sc-if value="{{ nameErr }}" hint-placeholder-val="{{ false }}"><div style="{{ errText }}">필수 항목입니다</div></sc-if>
+          </div>
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+            <div style="{{ fieldCol }}">
+              <label style="{{ label }}">로봇 타입 <span style="{{ reqStar }}">*</span></label>
+              <div style="position:relative;">
+                <select style="{{ selectInput }}" style-focus="{{ inputFocus }}" value="{{ typeVal }}" onChange="{{ onType }}">
+                  <option value="AGV">AGV</option>
+                  <option value="AMR">AMR</option>
+                  <option value="MM">모바일 매니퓰레이터</option>
+                  <option value="FORK">포크리프트형</option>
+                </select>
+                <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
+              </div>
+            </div>
+            <div style="{{ fieldCol }}">
+              <label style="{{ label }}">적재 하중 <span style="{{ reqStar }}">*</span></label>
+              <div style="{{ payloadWrap }}">
+                <input style="{{ payloadInput }}" value="{{ payloadVal }}" onChange="{{ onPayload }}" placeholder="0">
+                <span style="{{ adornment }}">kg</span>
+              </div>
+              <sc-if value="{{ payloadErr }}" hint-placeholder-val="{{ false }}"><div style="{{ errText }}">숫자만 입력할 수 있습니다</div></sc-if>
+            </div>
+          </div>
+
+          <div style="{{ fieldCol }}">
+            <label style="{{ label }}">기능</label>
+            <div style="{{ chipsWrap }}">
+              <sc-for list="{{ caps }}" as="c" hint-placeholder-count="3">
+                <span style="{{ chip }}">{{ c.name }}<button style="{{ chipX }}" onClick="{{ c.remove }}" title="제거">{{ xsIcon }}</button></span>
+              </sc-for>
+              <input style="{{ chipsInput }}" placeholder="{{ capsPlaceholder }}">
+              <span style="{{ chipsChevron }}">{{ chevronIcon }}</span>
+            </div>
+          </div>
+
+          <div style="{{ divider }}"></div>
+          <div style="{{ sectionLabel }}">상세</div>
+
+          <div style="{{ switchRow }}">
+            <div style="flex:1; min-width:0;">
+              <div style="{{ switchLabel }}">사용 여부</div>
+            </div>
+            <button style="{{ switchTrack }}" onClick="{{ toggleActive }}" title="사용 여부 전환">
+              <span style="{{ switchThumb }}"></span>
+            </button>
+          </div>
+
+          <div style="{{ fieldCol }}">
+            <label style="{{ label }}">설명</label>
+            <textarea style="{{ descInput }}" style-focus="{{ inputFocus }}" rows="3" value="{{ descVal }}" onChange="{{ onDesc }}" placeholder="모델에 대한 설명을 입력하세요"></textarea>
+          </div>
+
+        </div>
+      </div>
+
+      <div style="{{ footer }}">
+        <div style="{{ metaCaption }}">{{ lastEdited }}</div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <button style="{{ cancelBtn }}">취소</button>
+          <button style="{{ saveBtn }}">
+            <sc-if value="{{ isSaving }}" hint-placeholder-val="{{ false }}"><span style="{{ spinner }}"></span></sc-if>
+            {{ saveLabel }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:720,&quot;height&quot;:860},&quot;mode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;create&quot;,&quot;options&quot;:[&quot;create&quot;,&quot;edit&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;state&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;idle&quot;,&quot;options&quot;:[&quot;idle&quot;,&quot;invalid&quot;,&quot;saving&quot;,&quot;conflict&quot;,&quot;delete-confirm&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = this.formDefaults(props.state);
+  }
+
+  formDefaults(st) {
+    const invalid = st === "invalid";
+    return {
+      name: invalid ? "" : "AMR-L200",
+      type: "AMR",
+      payload: invalid ? "2백" : "200",
+      caps: ["주행", "도킹", "리프트"],
+      active: true,
+      desc: "표준 리프트형 자율이동로봇. 200kg급 팔레트 이송용.",
+    };
+  }
+
+  componentDidUpdate(prevProps) {
+    if (prevProps.state !== this.props.state) this.setState(this.formDefaults(this.props.state));
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#3d3d3d", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
+      inputBg: "#242424", headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
+      error: "#EF5350", warnBg: "#2a2114", warnText: "#FFB74D", warnBody: "#d7b98c",
+      trackOff: "#4a4a4a", scrim: "rgba(0,0,0,.65)",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#c9ced4", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
+      inputBg: "#ffffff", headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
+      error: "#D32F2F", warnBg: "#FFF4E5", warnText: "#663C00", warnBody: "#8a6533",
+      trackOff: "#bdbdbd", scrim: "rgba(33,33,33,.5)",
+    };
+  }
+
+  icon(name, size) {
+    const s = size || 16;
+    const svg = (children, sw) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: sw || 2, strokeLinecap: "round", strokeLinejoin: "round" }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    if (name === "x") return svg([p("M18 6 6 18", "a"), p("m6 6 12 12", "b")]);
+    if (name === "chevron") return svg([p("m6 9 6 6 6-6", "a")]);
+    if (name === "warn") return svg([p("m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3", "a"), p("M12 9v4", "b"), p("M12 17h.01", "c")]);
+    return svg([]);
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const st = this.props.state ?? "idle";
+    const mode = this.props.mode ?? "create";
+    const isEdit = mode === "edit";
+    const isSaving = st === "saving";
+    const isConflict = st === "conflict";
+    const isDelete = st === "delete-confirm";
+    const showValidation = st === "invalid";
+
+    const nameErr = showValidation && !this.state.name.trim();
+    const payloadErr = showValidation && !/^\d+(\.\d+)?$/.test(this.state.payload.trim());
+
+    const inputBase = (err) => "width:100%; box-sizing:border-box; height:40px; padding:0 12px; border-radius:4px; border:1px solid " + (err ? t.error : t.border) + "; background:" + t.inputBg + "; color:" + t.text + "; font:inherit; font-size:14px; outline:none;" + (err ? " box-shadow:0 0 0 1px " + t.error + " inset;" : "");
+    const btnBase = "display:inline-flex; align-items:center; justify-content:center; gap:8px; white-space:nowrap; border-radius:4px; padding:0 16px; height:36px; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer;";
+
+    const caps = this.state.caps.map((c, i) => ({
+      name: c,
+      remove: isSaving ? () => {} : () => this.setState(s => ({ caps: s.caps.filter((_, j) => j !== i) })),
+    }));
+
+    return {
+      overlay: "position:relative; width:100%; min-height:100%; box-sizing:border-box; display:flex; align-items:center; justify-content:center; padding:32px 24px; background:" + t.scrim + "; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif;",
+      isDelete: isDelete, isForm: !isDelete, isConflict: isConflict, isSaving: isSaving,
+
+      card: "width:560px; max-width:100%; display:flex; flex-direction:column; max-height:100%; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 40px rgba(0,0,0,.28); overflow:hidden; color:" + t.text + ";",
+      head: "flex:none; display:flex; align-items:center; justify-content:space-between; padding:16px 16px 16px 24px; border-bottom:1px solid " + t.borderSoft + ";",
+      title: "font-size:17px; font-weight:600; color:" + t.text + ";",
+      titleText: isEdit ? "로봇 모델 편집" : "로봇 모델 추가",
+      closeBtn: "width:32px; height:32px; display:flex; align-items:center; justify-content:center; border:none; background:transparent; color:" + t.textMute + "; border-radius:50%; cursor:pointer;",
+      closeIcon: this.icon("x", 18),
+
+      banner: "flex:none; margin:16px 24px 0; padding:12px 14px; border-radius:6px; background:" + t.warnBg + "; border:1px solid " + (this.props.dark ? "#5c4a26" : "#f3ddb9") + ";",
+      bannerIcon: "color:" + (this.props.dark ? "#FFB74D" : "#EF6C00") + "; display:flex; margin-top:1px;",
+      warnIcon: this.icon("warn", 18),
+      bannerTitle: "font-size:13.5px; font-weight:600; color:" + t.warnText + "; line-height:1.45;",
+      bannerCaption: "font-size:12px; color:" + t.warnBody + "; margin-top:3px;",
+      bannerBtn: "flex:none; align-self:center; white-space:nowrap; height:30px; padding:0 12px; border-radius:4px; border:1px solid " + (this.props.dark ? "#8a6d3b" : "#d9a75e") + "; background:transparent; color:" + t.warnText + "; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
+
+      body: "flex:1; min-height:0; overflow-y:auto; padding:20px 24px;",
+      formDim: "display:flex; flex-direction:column; gap:16px;" + (isSaving ? " opacity:.55; pointer-events:none;" : ""),
+
+      sectionLabel: "font-size:12px; font-weight:700; letter-spacing:.06em; color:" + t.textFaint + ";",
+      divider: "height:1px; background:" + t.borderSoft + "; margin-top:4px;",
+      fieldCol: "display:flex; flex-direction:column; gap:6px;",
+      label: "font-size:13px; font-weight:600; color:" + t.textMute + ";",
+      reqStar: "color:" + t.errInk + ";",
+      helpText: "font-size:12px; color:" + t.textFaint + "; line-height:1.5;",
+      errText: "font-size:12px; color:" + t.errInk + "; font-weight:500;",
+      inputFocus: "border-color:" + t.primary + "; box-shadow:0 0 0 1px " + t.primary + " inset;",
+
+      nameInput: inputBase(nameErr),
+      nameVal: this.state.name,
+      onName: (e) => this.setState({ name: e.target.value }),
+      nameErr: nameErr, nameOk: !nameErr,
+
+      selectInput: inputBase(false) + " appearance:none; -webkit-appearance:none; padding-right:34px; cursor:pointer;",
+      selectChevron: "position:absolute; right:10px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
+      chevronIcon: this.icon("chevron", 16),
+      typeVal: this.state.type,
+      onType: (e) => this.setState({ type: e.target.value }),
+
+      payloadWrap: "display:flex; align-items:center; height:40px; box-sizing:border-box; border-radius:4px; border:1px solid " + (payloadErr ? t.error : t.border) + "; background:" + t.inputBg + "; overflow:hidden;" + (payloadErr ? " box-shadow:0 0 0 1px " + t.error + " inset;" : ""),
+      payloadInput: "flex:1; min-width:0; height:100%; border:none; outline:none; background:transparent; padding:0 12px; font:inherit; font-size:14px; color:" + t.text + "; text-align:right; font-variant-numeric:tabular-nums;",
+      adornment: "flex:none; padding:0 12px; font-size:13px; color:" + t.textMute + "; border-left:1px solid " + t.borderSoft + "; align-self:stretch; display:flex; align-items:center; background:" + t.headBg + ";",
+      payloadVal: this.state.payload,
+      onPayload: (e) => this.setState({ payload: e.target.value }),
+      payloadErr: payloadErr, payloadOk: !payloadErr,
+
+      chipsWrap: "position:relative; display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-height:40px; box-sizing:border-box; padding:6px 34px 6px 8px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.inputBg + ";",
+      chip: "display:inline-flex; align-items:center; gap:4px; height:26px; padding:0 4px 0 10px; border-radius:13px; font-size:12.5px; font-weight:500; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;",
+      chipX: "width:18px; height:18px; display:flex; align-items:center; justify-content:center; border:none; border-radius:50%; background:" + (this.props.dark ? "#4a4a4a" : "#cfd8dc") + "; color:" + (this.props.dark ? "#ddd" : "#546e7a") + "; cursor:pointer; padding:0;",
+      xsIcon: this.icon("x", 11),
+      chipsInput: "flex:1; min-width:80px; height:26px; border:none; outline:none; background:transparent; font:inherit; font-size:13.5px; color:" + t.text + ";",
+      chipsChevron: "position:absolute; right:10px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
+      caps: caps,
+      capsPlaceholder: caps.length ? "" : "능력 검색…",
+
+      switchRow: "display:flex; align-items:flex-start; gap:16px; padding:2px 0;",
+      switchLabel: "font-size:14px; font-weight:600; color:" + t.text + "; margin-bottom:3px;",
+      toggleActive: () => this.setState(s => ({ active: !s.active })),
+      switchTrack: "flex:none; position:relative; width:44px; height:24px; border-radius:12px; border:none; cursor:pointer; padding:0; transition:background .15s; background:" + (this.state.active ? t.primary : t.trackOff) + ";",
+      switchThumb: "position:absolute; top:3px; left:" + (this.state.active ? "23px" : "3px") + "; width:18px; height:18px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.3); transition:left .15s;",
+
+      descInput: "width:100%; box-sizing:border-box; padding:10px 12px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.inputBg + "; color:" + t.text + "; font:inherit; font-size:14px; line-height:1.55; outline:none; resize:vertical; min-height:72px;",
+      descVal: this.state.desc,
+      onDesc: (e) => this.setState({ desc: e.target.value }),
+
+      footer: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 24px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      metaCaption: "font-size:12px; color:" + t.textFaint + ";",
+      lastEdited: isEdit ? "마지막 수정: 김운영 · 2026-07-10 14:22" : "",
+      cancelBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + ";",
+      saveBtn: btnBase + " border:none; background:" + t.primary + "; color:" + t.onPrimary + ";" + ((isSaving || isConflict) ? " opacity:" + (isConflict ? ".45" : ".85") + ";" + (isConflict ? " cursor:default;" : "") : ""),
+      saveLabel: isSaving ? "저장 중…" : "저장",
+      spinner: "width:14px; height:14px; border-radius:50%; border:2px solid rgba(255,255,255,.4); border-top-color:#fff; animation:dcspin .8s linear infinite; display:inline-block;",
+
+      delCard: "width:440px; max-width:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 40px rgba(0,0,0,.28); overflow:hidden; color:" + t.text + ";",
+      delHead: "display:flex; align-items:center; justify-content:space-between; padding:16px 16px 12px 24px;",
+      delMsg: "font-size:14.5px; color:" + t.text + "; line-height:1.6;",
+      delCaption: "font-size:12.5px; color:" + t.textFaint + "; margin-top:8px; line-height:1.5;",
+      dangerBtn: btnBase + " border:none; background:" + t.error + "; color:" + t.onError + ";",
+    };
+  }
+}
+</script>
+</body>
+</html>

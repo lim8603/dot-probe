@@ -1,0 +1,267 @@
+{
+  "loading": "Loading…",
+  "conn": {
+    "live": "Connected",
+    "stale": "Disconnected · last known",
+    "unauthorized": "Session expired · reload"
+  },
+  "picker": {
+    "barLabel": "Simulation solution",
+    "pick": "Pick a simulation solution",
+    "none": "No simulation is running",
+    "noResults": "No results.",
+    "consoleUnknown": "Could not read where the {{name}} order simulator is",
+    "boundElsewhere": "This order simulator is running another solution now",
+    "boundElsewhereName": "Running: {{name}}",
+    "groupRunning": "Running",
+    "groupIdle": "Waiting"
+  },
+  "runBar": {
+    "stopped": "Stopped",
+    "start": "Start",
+    "stop": "Stop",
+    "reset": "Reset",
+    "controlFailed": "Control request failed: {{detail}}",
+    "notStartedBySolution": "No solution has started this simulator yet — start one in simulation mode",
+    "runningAt": "Running · {{rate}}×",
+    "elapsedAt": "Elapsed {{time}}"
+  },
+  "reconcile": {
+    "title": "Reconciliation",
+    "published": "Published",
+    "accepted": "Accepted",
+    "rejected": "Rejected",
+    "cancelled": "Cancelled",
+    "completed": "Completed",
+    "failed": "Failed",
+    "deadline_exceeded": "Deadline exceeded",
+    "inFlight": "{{count}} in flight",
+    "unreachable": "Unreachable {{count}}",
+    "orphaned": "{{count}} orders lost to a fleet restart",
+    "unreachableHint": "Not rejected by the fleet: the request never reached it",
+    "diversion": {
+      "cancel_refused": "Cancel refused",
+      "destination_changed": "Destination changed",
+      "destination_refused": "Destination change refused",
+      "destination_unanswered": "Destination change unanswered",
+      "other": "other"
+    }
+  },
+  "schedules": {
+    "defaultJobName": "Default scenario",
+    "title": "Reservations",
+    "paused": "Paused",
+    "col": {
+      "name": "Reservation",
+      "period": "Period",
+      "next": "Next",
+      "action": "Actions"
+    },
+    "empty": {
+      "title": "No reservations",
+      "body": "With no reservations nothing is published — start a solution in simulation to load its scenario.",
+      "boundBody": "Starting publishes nothing yet. Add a reservation row first."
+    },
+    "add": "Add",
+    "addUnbound": "Editing opens once a solution binds this simulator — start a simulation solution.",
+    "delete": "Delete {{name}}",
+    "all": "All reservations",
+    "allSub": "Active {{active}} / {{total}} · {{perHour}} per hour",
+    "search": "Name · origin · destination",
+    "filter": {
+      "label": "Reservation state",
+      "all": "All",
+      "active": "Active",
+      "paused": "Paused"
+    },
+    "noMatch": "No reservation matches",
+    "foot": "Expected {{perHour}} per hour · next publish {{next}}",
+    "footIdle": "Expected {{perHour}} per hour",
+    "pause": "Pause {{name}}",
+    "resume": "Resume {{name}}"
+  },
+  "recent": {
+    "title": "Publications",
+    "empty": "No orders published yet",
+    "col": {
+      "time": "Time",
+      "order": "Order",
+      "schedule": "Reservation",
+      "result": "Result",
+      "action": "Action",
+      "reason": "Reason"
+    },
+    "withdraw": "Cancel",
+    "withdrawing": "Cancelling…",
+    "withdrawError": {
+      "forbidden": "Not permitted",
+      "refused": "Fleet declined",
+      "unreachable": "Fleet unreachable"
+    },
+    "filterLabel": "Result",
+    "reasonLabel": "Rejection reason",
+    "noMatch": "No publication matches",
+    "group": {
+      "all": "All",
+      "in_flight": "In progress",
+      "completed": "Completed",
+      "rejected": "Rejected",
+      "cancelled": "Cancelled",
+      "failed": "Failed",
+      "deadline_exceeded": "Deadline exceeded",
+      "exception": "Awaiting exception",
+      "unreachable": "Unreachable",
+      "orphaned": "Lost to restart"
+    },
+    "sameName": "{{count}} reservations share this name, so their publications show together: the log names a reservation only by its name",
+    "cancelRefused": "Cancel refused: {{why}}",
+    "divertedTo": "New destination {{place}}"
+  },
+  "result": {
+    "received": "Received",
+    "processing": "Processing",
+    "exception": "Held",
+    "completed": "Completed",
+    "partially_completed": "Partially completed",
+    "failed": "Failed",
+    "deadline_exceeded": "Deadline exceeded",
+    "orphaned": "Lost to restart",
+    "rejected": "Rejected",
+    "cancelled": "Cancelled",
+    "refused": "Refused",
+    "unreachable": "Unreachable"
+  },
+  "cancelKind": {
+    "before_start": "Cancelled before assignment",
+    "in_flight": "Cancelled after assignment"
+  },
+  "missionCount": "{{count}} missions",
+  "reasons": {
+    "destination_unavailable": "Destination unavailable",
+    "no_route": "No route",
+    "no_capable_robot": "No capable robot",
+    "position_unknown": "Position unknown",
+    "queue_overflow": "Queue overflow",
+    "fleet_not_ready": "Fleet not ready",
+    "external_id_conflict": "External ID conflict"
+  },
+  "empty": {
+    "noSimulator": {
+      "title": "The order simulator is off",
+      "body": "Start a solution in simulation to turn it on."
+    }
+  },
+  "dialog": {
+    "addTitle": "Add reservation row",
+    "editTitle": "Edit reservation — {{name}}",
+    "name": "Name · station",
+    "origin": "Origin",
+    "destination": "Destination",
+    "period": "Period (s)",
+    "periodInvalid": "Enter a whole number, 1 or more",
+    "jitterInvalid": "Enter a whole number, 0 or more",
+    "limit": "Publish limit (orders)",
+    "limitNone": "Empty: unlimited",
+    "limitHint": "The reservation stops after this many orders. Stopping and starting the solution, or Reset, counts from 0 again.",
+    "jitter": "Jitter (s)",
+    "payload": "Payload type",
+    "priority": "Priority",
+    "priorityLevel": {
+      "0": "Low",
+      "1": "Normal",
+      "2": "High",
+      "3": "Urgent"
+    },
+    "paused": "Add as paused",
+    "cancel": "Cancel",
+    "save": "Save",
+    "add": "Add",
+    "nameTaken": "A reservation of this name exists: the log could not tell the two apart"
+  },
+  "title": "Order simulation",
+  "settings": {
+    "title": "Settings of all reservations",
+    "cancelRate": "Cancel share",
+    "cancelRateHint": "This share of the published orders is cancelled, as if the upstream withdrew them. Some are cancelled before assignment and some after.",
+    "cancelRateInvalid": "0 – 100",
+    "seed": "Random seed",
+    "seedHint": "Where the random numbers behind the jitter and the canceled orders start. The same seed and reservations publish at the same intervals and cancel the same orders.",
+    "seedInvalid": "Enter a whole number, 0 or more",
+    "noJob": "Add a reservation first",
+    "cancelDestination": "Destination after a refusal",
+    "cancelDestinationHint": "When the fleet refuses a cancel because a robot has the payload, it is asked to take the payload here. Empty = the origin of that order.",
+    "toOrigin": "The order's origin",
+    "firstFiring": "First order",
+    "firstFiringHint": "When each reservation publishes its first order after a start or a reset. The next order of a reservation already running does not change.",
+    "firingOwn": "Simulator's own setting",
+    "firing": {
+      "one_period_out": "After one period",
+      "spread": "Spread over the first period"
+    }
+  },
+  "steps": {
+    "title": "Steps",
+    "planned": "Planned by the fleet",
+    "dictated": "Set here",
+    "hint": "The order follows this sequence instead of the origin and the destination.",
+    "add": "Add step",
+    "kindOf": "Step {{n}} kind",
+    "targetOf": "Step {{n}} target",
+    "up": "Move step {{n}} up",
+    "down": "Move step {{n}} down",
+    "delete": "Delete step {{n}}",
+    "empty": "Add at least one step",
+    "dropFirst": "A drop comes before any pick, so the fleet refuses every order of this reservation",
+    "kind": {
+      "move": "Move",
+      "pick": "Pick",
+      "drop": "Drop",
+      "work_instruction": "Work instruction"
+    }
+  },
+  "detail": {
+    "none": "None",
+    "route": "Origin → destination",
+    "period": "Period",
+    "next": "Next publish",
+    "published": "Published",
+    "limit": "Publish limit",
+    "unlimited": "Unlimited",
+    "payload": "Payload",
+    "priority": "Priority",
+    "reservations": "Reservations",
+    "active": "Active",
+    "perHour": "Expected per hour",
+    "inflow": "Inflow by destination",
+    "count": "{{count}}",
+    "stateActive": "Active",
+    "stateDone": "Finished",
+    "pause": "Pause",
+    "resume": "Resume",
+    "edit": "Edit"
+  },
+  "server": {
+    "order_sim": {
+      "token_refused": "The order simulator did not accept your sign-in — sign in again",
+      "role_required": "The order simulator takes the Developer or Administrator role",
+      "not_started": "No solution has started this simulator yet — start one in simulation mode",
+      "withdrawal_not_taken": "The fleet did not take the cancellation",
+      "withdrawal_refused": "The fleet refused to cancel the order: {{reason}}",
+      "fleet_unreachable": "The fleet could not be reached, so the order was not cancelled — check that it is running"
+    }
+  },
+  "cancelRefusal": {
+    "payload_aboard": "payload on the robot",
+    "payload_may_be_aboard": "payload may be on the robot"
+  },
+  "destinationRefusal": {
+    "unknown_order": "order unknown to the fleet",
+    "ended": "order already ended",
+    "not_taken_in": "not taken in yet",
+    "unavailable": "place unavailable",
+    "no_route": "no route",
+    "handover_started": "already being put down",
+    "not_confirmed_aboard": "payload not confirmed",
+    "not_one_drop": "not a single drop"
+  }
+}

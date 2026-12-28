@@ -1,0 +1,45 @@
+# The panel reset drill's robot-sim robot (deploy/drills/panel_reset_drill.py, TASK-206 S6):
+# dev-amr.toml with a system panel whose reset button, held 2 s or longer and let go,
+# asks for a system reset. The drill holds it through robot-sim's entrance
+# (POST /robots/{id}/reset?held_s=) while the robot drives and while it stands idle
+# in automatic: it refuses both, as moving and as having nothing to recover. A robot
+# here would refuse any other for want of an agent: its process carries the others.
+# See ADR-090.
+
+[robot]
+name = "panel-reset"
+control_interval_ms = 20
+
+[self_test]
+brake = "none"
+brake_release_test = false
+main_contactor = "none"
+localization_motion = "none"
+
+# The pose is simulated and always found; the roster sets where each robot starts.
+[simulation]
+level = "localization"
+
+[algorithms.localization]
+type = "reflector"
+
+[algorithms.navigation]
+type = "stub"
+
+[algorithms.perception]
+type = "stub"
+
+[[devices]]
+id = "battery_main"
+type = "virtual_battery"
+initial_soc = 0.85
+drain_per_cycle = 0.00001
+idle_drain_per_cycle = 0.000001
+full_draw_mps = 1.5
+
+[[devices]]
+id = "panel"
+type = "virtual_system_panel"
+
+[system_panel]
+long_press_s = 2

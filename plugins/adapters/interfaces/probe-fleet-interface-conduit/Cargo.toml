@@ -1,0 +1,71 @@
+[package]
+name = "probe-fleet-interface-conduit"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "conduit — Probe's native, full-fidelity robot interface adapter over MQTT (ADR-052); the full-fidelity sibling of the VDA5050 adapter."
+
+# A real out-of-process conduit robot (ADR-053) — connects to the fleet's MQTT
+# broker and drives the fidelity round trip from a separate OS process, the
+# counterpart to the fleet's `MqttConduitAdapter`.
+[[bin]]
+name = "conduit-robot"
+path = "src/bin/conduit-robot.rs"
+
+[dependencies]
+probe-fleet-interface = { path = "../../../../ports/probe-fleet-interface" }
+probe-motion = { path = "../../../../core/probe-motion" }
+probe-world = { path = "../../../../core/probe-world" }
+# The stand-in MQTT robot runs the robot's own handshake executor at an equipment
+# port, against simulated equipment (ADR-085).
+probe-handshake = { path = "../../../../core/probe-handshake" }
+probe-device = { path = "../../../../ports/probe-device" }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+prost = { workspace = true }
+tokio = { workspace = true }
+# The transport is protobuf over MQTT (ADR-052 §D6): prost-encoded `pb` messages.
+rumqttc = { workspace = true }
+# mTLS material for the MQTT transport (ADR-041). Only the `rustls::ClientConfig`
+# type appears in the library — the adapter takes a ready config a `probe-tls`
+# caller built, so the adapter stays free of the TLS-material/env policy in core.
+rustls = { workspace = true }
+# The `conduit-robot` **binary** is that probe-tls caller: it reads PROBE_TLS_*
+# from the env and builds the mTLS client config (plaintext when unset). The
+# library does not use this — it is the bin's, kept out of the adapter's surface.
+probe-tls = { path = "../../../../core/probe-tls", default-features = false }
+
+# The fleet's seat on a broker embedded in its own process (`ConduitHub`). A
+# feature because it links the broker itself, which a robot never needs.
+# `validate-tenant-prefix` is what makes that broker keep each robot's certificate
+# inside its own topics (ADR-053). It implies `verify-client-cert`, without which
+# rumqttd ignores the client CA and enforces no mTLS at all.
+rumqttd = { workspace = true, features = ["validate-tenant-prefix"], optional = true }
+
+[features]
+embedded-broker = ["dep:rumqttd"]
+
+[build-dependencies]
+tonic-build = { workspace = true }
+
+# tonic-build drives prost for the messages only; no gRPC service is generated.
+# NOTE: the generated `conduit` module is exempted from
+# clippy pedantic inline via `#[allow(...)]` in lib.rs; the hand-written adapter
+# code below it keeps the workspace lints.
+
+[dev-dependencies]
+probe-world = { path = "../../../../core/probe-world", features = ["seeded-protocols"] }
+# The embeddable MQTT broker the MQTT tests stand up in-process, built as a
+# fleet builds its own.
+rumqttd = { workspace = true, features = ["validate-tenant-prefix"] }
+# The tests drive the hub, so they build this crate with its broker seat.
+probe-fleet-interface-conduit = { path = ".", features = ["embedded-broker"] }
+# The mTLS tracer issues a throwaway site PKI (CA + server + client leaves) with
+# probe-tls's issuer and builds the rustls configs from it — the same material
+# path the servers use (ADR-041), exercised end to end over MQTT.
+probe-tls = { path = "../../../../core/probe-tls", features = ["issue"] }
+
+[lints]
+workspace = true

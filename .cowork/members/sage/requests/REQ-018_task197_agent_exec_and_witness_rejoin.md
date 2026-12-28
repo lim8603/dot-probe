@@ -1,0 +1,10 @@
+# REQ-018 TASK-197 에이전트 `Exec` · 옛 주 DB 판정의 감시자 이전 검토
+
+| 항목 | 내용 |
+| --- | --- |
+| 요청자 | 주 세션 #229 (TASK-197 A0 · A1 · 리뷰 2026-09-28 처리) |
+| 범위 | `d9231800..835bdfdf` 의 코드 커밋 — ① A0 `7f97b094`(`servers/agent/src/exec.rs` · `control.rs` 의 `Exec` 처리기와 설치 · 되돌림 · 실행 겹침 거절 `Busy` · `proto/agent.proto` `Exec` · `servers/agent/tests/exec_file.rs`) ② A1-1 `9ce87059`(`servers/fleet/src/rejoin.rs` · `bin/serve.rs` 의 `db-rejoin` 하위 명령) ③ A1-2~4 `835bdfdf`(`proto/fleet_signal.proto` `ReportDatabase` · `OwnDb` · `PairNotice` · `servers/solution/src/{fleet_witness,fleet_rejoin,fleet_pair_databases}.rs` · `entities/fleet_pairs.rs` · `migrations/0091` · `servers/fleet/src/{witness,replication,ledger}.rs` · `bin/serve.rs` · `migrations/0009` · 에이전트 `dbrole` · `dbwatch` · `SetDatabaseRole` 제거 · `exec.rs` 빈 경로 = 자기 실행 파일). 설계 근거 = ADR-083 · ADR-081 D9 #229 개정 · TASK-197 §3 · §4 · §6-b · 리뷰 2026-09-28 처리 절 |
+| 렌즈 | **`Exec` 가 임의 명령 실행이 되는 길**(서명 아티팩트와의 바이트 대조를 비껴가는 경로 · 대조와 실행 사이의 바꿔치기(TOCTOU) · 해석기 선택 · `.bat` 인자 · 빈 경로 = 자기 실행 파일의 해석 · 경로 탈출 · 심볼릭 링크 · 스테이징 저장소와 포인터가 어긋난 경우) · 제한 시간의 프로세스 트리 종료가 새는 경우 · `Busy` 가 설치 · 되돌림 · 실행을 실제로 가르는가(설치 명령의 패키지를 스테이징에서 읽기 전 경합) · **`fleet-serve db-rejoin` 이 인자로 명령을 받지 않는가**(환경 변수만) · 감시자 판정의 빈틈(`lease_db` 전이 · 재취득 · 첫 리스 · 감시자 재시작 뒤 메모리 연속 판정 · 대소문자 다른 호스트 · 보유자가 아닌데 `ReportDatabase` 로 보유자 행세) · 되감기를 두 번 하거나 엉뚱한 호스트를 되감는 길 · 알림의 전달 · 확인이 알람을 잃거나 두 번 올리는 경우 · 원장 표 제거(`0009`)가 호환 창(ADR-077 Am.1)과 어긋나는가 |
+| 배경 | ① Master 원칙 = 에이전트는 표준 동작만 가진 도구 · 판단은 Solution · 제품 지식은 서명된 패키지(ADR-083) ② 옛 주 DB 판정은 리스를 준 감시자가 한다 — 관제가 자기 DB 사실을 보고하고 감시자가 에이전트에 `Exec` 로 관제 설치본의 `db-rejoin` 을 명령한다 ③ DB 를 멈추고 되감는 명령(docker · systemd 등)은 관제 설치본의 환경 변수(`FLEET_DB_*`)에서 읽는다 — 인자로 받으면 서명 경계가 무너진다 |
+| 기준점 | `d9231800` — 이 앞의 코드 변경은 REQ-001 ~ 017 과 리뷰 001 ~ 005 · 2026-09-28 001 로 보냈다 |
+| 알려진 한계 | 드릴 `r11c_rejoin.py` 는 새 경로로 개편 전 — 실 PostgreSQL 되감기는 이번 범위에서 돌려 보지 않았다(에이전트가 서명 릴리즈로 설치한 관제에서만 `Exec` 가 돈다) · 리뷰 2026-09-28 R2 · R3(인계 설치본 id · 호스트 대소문자)은 §22 N3 미구현 · 짝 사건(`fleet_pair_events`)을 보여 주는 화면 없음 · 관제 알람은 프로세스 메모리에만 있다 |

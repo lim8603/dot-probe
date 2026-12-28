@@ -1,0 +1,29 @@
+[package]
+name = "probe-fleet-interface"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "RobotAdapter Port Trait, Capabilities, and TaskSpec — core domain types for robot adapter integration."
+
+[dependencies]
+probe-motion = { path = "../../core/probe-motion" }
+probe-world = { path = "../../core/probe-world" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+uuid = { version = "1", features = ["v4", "serde"] }
+utoipa = { workspace = true, optional = true }
+
+[features]
+# The policy document's OpenAPI schema, for the servers that publish it; robot-side
+# builds leave utoipa out.
+openapi = ["dep:utoipa"]
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

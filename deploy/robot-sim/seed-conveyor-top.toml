@@ -1,0 +1,168 @@
+# Seed archetype `small_conveyor_top` (data/site_knowledge/robots.toml): a roller
+# conveyor on top that trades trays and magazines with line equipment over a PIO
+# handshake, docked almost against the port. Body 0.99 m wide by 1.45 m long, the
+# largest of its class as the seed generator lays aisles for. The fleet's robot
+# model carries the body; this file says how the simulated robot drives and
+# transfers.
+#
+# Assumed, to be measured on a real one: the drive wheels' track and the transfer
+# time. The conveyor's surface meets the 0.7 m ports the reference site uses (A-130).
+
+[robot]
+name = "seed-conveyor-top"
+control_interval_ms = 20
+
+[self_test]
+brake = "none"
+brake_release_test = false
+main_contactor = "none"
+localization_motion = "none"
+
+# The pose is simulated and always found; the roster sets where each robot starts.
+[simulation]
+level = "localization"
+
+[algorithms.localization]
+type = "reflector"
+
+[algorithms.navigation]
+type = "stub"
+
+[algorithms.perception]
+type = "stub"
+
+# Assumed: drive wheels 0.75 m apart under a 0.99 m body.
+[drive]
+kinematics = "Differential"
+wheelbase_m = 0.75
+
+# Drives the links the seed layouts draw as curves (ADR-096), as a site's robot
+# does: a bend of radius 1 m at no more than 0.71 m/s, 2 m at 1.0 m/s. It also
+# drives a rejoin's arc onto a node (ADR-107).
+[curve_drive]
+lateral_accel_mps2 = 0.5
+
+[[devices]]
+id = "battery_main"
+type = "virtual_battery"
+initial_soc = 0.85
+drain_per_cycle = 0.00001
+idle_drain_per_cycle = 0.000001
+# A working robot drains about 40 %/h here and charges six times as fast: the
+# run-to-charge ratio of a real AMR (about 8 h on, 1 - 2 h charging), on a clock
+# some five times faster so a long run sees several charge cycles.
+charge_per_cycle = 0.000033
+full_draw_mps = 1.5
+
+# The seed fits every model a charge contactor: it charges at an IR charger over
+# the PIO below.
+[[devices]]
+id = "contactor"
+type = "virtual_contactor"
+
+# The equipment at a port answers the handshake as `scenario` says (run-local-stack
+# -RobotEquipment sets it).
+[[devices]]
+id = "pio"
+type = "virtual_pio"
+scenario = "normal"
+# The equipment shows each step 200 ms after it reads the robot's lines: an
+# answer comes no sooner than the slowest control cycle on the way.
+response_ms = 200
+
+[attachment]
+id = "conveyor-1"
+type = "virtual_conveyor"
+transfer_ms = 2000
+
+[[transfer_sides]]
+angle_rad = 0.0
+
+[docking]
+tolerance_m = 0.005
+tolerance_rad = 0.01
+
+# The safety scanner. The simulated world puts the other robots' bodies in its
+# fields, drawn round this robot's body as the roster gives it (ADR-101).
+[[devices]]
+id = "scanner"
+type = "virtual_safety_scanner"
+
+# Assumed, to be set from a real one: the sets a site draws for a robot of this
+# speed. Forward is drawn by speed, as a site draws it: fast for the 1.5 m/s the
+# robot drives at, with room for measurement, and short once it creeps, so it
+# draws up to a robot standing ahead instead of stopping 2 m short of it; the
+# short field stays inside the 0.4 m two long robots leave between neighbouring
+# nodes. Reversing into a port is held to 0.5 m/s. Standing draws no field; a
+# curve drives inside the forward sets and moving sideways inside the turn.
+[safety_fields]
+speed_guard = "software"
+fast_above_mps = 0.3
+
+[safety_fields.sizing]
+reaction_s = 0.3
+brake_decel_mps2 = 1.0
+supplement_m = 0.15
+obstacle_speed_mps = 0.0
+warning_reaction_s = 0.15
+normal_decel_mps2 = 0.5
+# Drawn for the site's S-curve jerk and the straight drive's acceleration: a
+# robot breached while still speeding up starts slowing late.
+normal_jerk_mps3 = 2.0
+speeding_accel_mps2 = 0.8
+creep_speed_mps = 0.3
+min_band_m = 0.3
+max_reach_m = 10.0
+max_warnings = 10
+
+[[safety_fields.sets]]
+id = 0
+max_speed_mps = 0.3
+protective_m = 0.3
+situations = ["standing"]
+
+[[safety_fields.sets]]
+id = 1
+max_speed_mps = 0.3
+protective_m = 0.3
+situations = ["forward"]
+
+[[safety_fields.sets]]
+id = 4
+max_speed_mps = 1.6
+protective_m = 1.95
+situations = ["forward_fast"]
+
+# Between the creep set and the fast one, rungs the robot steps through as it slows
+# down and speeds up, so its protective field shortens with its speed rather than
+# staying drawn for 1.6 m/s until it creeps: each rung is as fast as the protective
+# field the rung below needs, 0.5 m longer, still stops it in time (ADR-079 Am.15).
+[[safety_fields.sets]]
+id = 5
+max_speed_mps = 0.86
+protective_m = 0.8
+situations = ["forward_fast"]
+
+[[safety_fields.sets]]
+id = 6
+max_speed_mps = 1.23
+protective_m = 1.3
+situations = ["forward_fast"]
+
+[[safety_fields.sets]]
+id = 7
+max_speed_mps = 1.52
+protective_m = 1.8
+situations = ["forward_fast"]
+
+[[safety_fields.sets]]
+id = 2
+max_speed_mps = 0.5
+protective_m = 0.45
+situations = ["reverse"]
+
+[[safety_fields.sets]]
+id = 3
+max_speed_mps = 0.3
+protective_m = 0.3
+situations = ["rotate"]

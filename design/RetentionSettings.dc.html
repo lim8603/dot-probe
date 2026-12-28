@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<div style="{{ scrim }}" onClick="{{ onScrimClick }}">
+  <div style="{{ card }}" onClick="{{ stopClick }}">
+
+    <div style="{{ head }}">
+      <span style="{{ headIcon }}">{{ gearIconEl }}</span>
+      <div style="{{ headText }}">
+        <div style="{{ headTitle }}">{{ txTitle }}</div>
+        <div style="{{ headSub }}">{{ txHeadSub }}</div>
+      </div>
+      <div style="{{ headRight }}">
+        <sc-if value="{{ readOnly }}" hint-placeholder-val="{{ false }}">
+          <span style="{{ roChip }}"><span style="{{ roChipIcon }}">{{ lockIconEl }}</span>{{ txReadOnly }}</span>
+        </sc-if>
+        <span style="{{ headX }}" onClick="{{ onClose }}">{{ closeIconEl }}</span>
+      </div>
+    </div>
+
+    <div style="{{ body }}">
+
+      <div style="{{ scopeRow }}">
+        <span style="{{ scopeIcon }}">{{ infoIconEl2 }}</span>
+        <span style="{{ scopeTextCol }}">
+          <span style="{{ scopeText }}">{{ txScope }}</span>
+          <span style="{{ scopeNote }}">{{ txScopeNote }}</span>
+        </span>
+      </div>
+
+      <sc-if value="{{ readOnly }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ roBanner }}">
+          <span style="{{ roBannerIcon }}">{{ lockIconEl2 }}</span>
+          <span style="{{ roBannerText }}">{{ txReadOnlyBody }}</span>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ recOff }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ roBanner }}">
+          <span style="{{ roBannerIcon }}">{{ infoIconEl3 }}</span>
+          <span style="{{ roBannerText }}">{{ txRecOff }}</span>
+        </div>
+      </sc-if>
+      <div style="{{ fieldGrid }}">
+        <sc-for list="{{ fields }}" as="f" hint-placeholder-count="4">
+          <div style="{{ f._wrap }}">
+            <div style="{{ fieldLabelRow }}">
+              <span style="{{ f._iconStyle }}">{{ f._iconEl }}</span>
+              <span style="{{ fieldLabel }}">{{ f.label }}</span>
+              <span style="{{ f._axisTag }}">{{ f.axis }}</span>
+            </div>
+            <div style="{{ fieldNote }}">{{ f.note }}</div>
+            <div style="{{ stepRow }}">
+              <button style="{{ f._stepBtn }}" onClick="{{ f._dec }}" disabled="{{ f.locked }}">{{ minusIconEl }}</button>
+              <input style="{{ f._inputStyle }}" value="{{ f.value }}" onChange="{{ f._onChange }}" disabled="{{ f.locked }}" inputMode="numeric"></input>
+              <span style="{{ f._unitStyle }}">{{ f.unit }}</span>
+              <button style="{{ f._stepBtn }}" onClick="{{ f._inc }}" disabled="{{ f.locked }}">{{ plusIconEl }}</button>
+            </div>
+            <div style="{{ f._metaStyle }}">{{ f.meta }}</div>
+            <sc-if value="{{ f.hasError }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ errRow }}"><span style="{{ errIcon }}">{{ warnIconEl }}</span>{{ f.error }}</div>
+            </sc-if>
+          </div>
+        </sc-for>
+      </div>
+
+      <sc-if value="{{ showWhy }}" hint-placeholder-val="{{ true }}">
+      <div style="{{ whyRow }}">
+        <span style="{{ whyIcon }}">{{ infoIconEl }}</span>
+        <span style="{{ whyText }}">{{ txWhy }}</span>
+      </div>
+      </sc-if>
+
+      <div style="{{ boundRow }}">
+        <span style="{{ boundIcon }}">{{ lockIconEl3 }}</span>
+        <span style="{{ boundLabel }}">{{ txBoundLabel }}</span>
+        <span style="{{ boundValue }}">{{ txBoundValue }}</span>
+        <span style="{{ boundNote }}">{{ txBoundNote }}</span>
+      </div>
+
+    </div>
+
+    <div style="{{ foot }}">
+      <sc-if value="{{ showApplied }}" hint-placeholder-val="{{ false }}">
+        <span style="{{ appliedChip }}"><span style="{{ appliedIcon }}">{{ checkIconEl }}</span>{{ txApplied }}</span>
+      </sc-if>
+      <sc-if value="{{ showFailed }}" hint-placeholder-val="{{ false }}">
+        <span style="{{ failedChip }}"><span style="{{ failedIcon }}">{{ warnIconEl2 }}</span>{{ txFailed }}</span>
+      </sc-if>
+      <sc-if value="{{ showDirty }}" hint-placeholder-val="{{ false }}">
+        <span style="{{ dirtyText }}">{{ txDirty }}</span>
+      </sc-if>
+      <span style="{{ footSpacer }}"></span>
+      <button style="{{ cancelBtn }}" onClick="{{ onClose }}">{{ txCancel }}</button>
+      <button style="{{ saveBtn }}" onClick="{{ onSave }}" disabled="{{ saveDisabled }}">{{ txSave }}</button>
+    </div>
+
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:760,&quot;height&quot;:720},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;},&quot;lang&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;KO&quot;,&quot;EN&quot;],&quot;default&quot;:&quot;KO&quot;,&quot;tsType&quot;:&quot;\&quot;KO\&quot; | \&quot;EN\&quot;&quot;},&quot;solution&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;1층 피킹&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;role&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;administrator&quot;,&quot;manager&quot;,&quot;operator&quot;,&quot;developer&quot;],&quot;default&quot;:&quot;administrator&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;recording&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;oldFleet&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;formState&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;clean&quot;,&quot;dirty&quot;,&quot;invalid&quot;,&quot;applied&quot;,&quot;failed&quot;],&quot;default&quot;:&quot;clean&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;close&quot;:{&quot;editor&quot;:null,&quot;tsType&quot;:&quot;() =&gt; void&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    // 검수 상태 — clean(적용값 그대로) / dirty(고쳤고 안 저장) / invalid(0 입력) / applied / failed
+    const fs = props.formState || "clean";
+    const seed = fs === "clean" ? { h: "30", r: "24" }
+      : fs === "invalid" ? { h: "0", r: "24" }
+      : { h: "45", r: "12" };
+    this.state = {
+      hist: seed.h, rec: seed.r, comms: fs === "dirty" ? "15" : "10", swu: "20",
+      appliedComms: 10, appliedSwu: 20,
+      appliedHist: fs === "applied" ? 45 : 30,
+      appliedRec: fs === "applied" ? 12 : 24,
+      banner: fs === "applied" ? "ok" : fs === "failed" ? "fail" : "",
+      stamp: "15:42:03",
+    };
+  }
+
+  palette() {
+    return this.props.dark ? {
+      paper: "#1E1E1E", cardBg: "#1a1a1a", headBg: "#181818", border: "#333", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A",
+      primary: "#42A5F5", secondary: "#26A69A", success: "#66BB6A", error: "#EF5350", inputBg: "#141414",
+    } : {
+      paper: "#ffffff", cardBg: "#fafbfc", headBg: "#fafafa", border: "#e0e0e0", borderSoft: "#eeeeee",
+      text: "#212121", textMute: "#666", onSuccess: "#121212", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373",
+      primary: "#1565C0", secondary: "#00796B", success: "#2E7D32", error: "#D32F2F", inputBg: "#f5f5f5",
+    };
+  }
+
+  icon(name, size) {
+    const s = size || 16;
+    const svg = (children, fill) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: fill || "none", stroke: fill ? "none" : "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }, children);
+    const p = (d, k) => React.createElement("path", { d: d, key: k });
+    const c = (cx, cy, r, k) => React.createElement("circle", { cx: cx, cy: cy, r: r, key: k });
+    const rc = (x, y, w, h, r, k) => React.createElement("rect", { x: x, y: y, width: w, height: h, rx: r, key: k });
+    switch (name) {
+      // icon-map §1 을 넓혔다 — `settings` = SettingsOutlined
+      case "settings": return svg([p("M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z", "a"), c(12, 12, 3, "b")]);
+      case "history": return svg([p("M3 3v5h5", "a"), p("M3.05 13A9 9 0 1 0 6 5.3L3 8", "b"), p("M12 7v5l4 2", "c")]);
+      case "rewind": return svg([p("m11 19-9-7 9-7v14z", "a"), p("m22 19-9-7 9-7v14z", "b")], "currentColor");
+      case "lock": return svg([rc(3, 11, 18, 11, 2, "a"), p("M7 11V7a5 5 0 0 1 10 0v4", "b")]);
+      case "check": return svg([p("M20 6 9 17l-5-5", "a")]);
+      case "info": return svg([c(12, 12, 10, "a"), p("M12 16v-4", "b"), p("M12 8h.01", "c")]);
+      case "alert-triangle": return svg([p("M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z", "a"), p("M12 9v4", "b"), p("M12 17h.01", "c")]);
+      case "wifi-off": return svg([p("M12 20h.01", "a"), p("M8.5 16.43a5 5 0 0 1 7 0", "b"), p("M2 8.82a15 15 0 0 1 4.17-2.65", "c"), p("M10.66 5c4.01-.36 8.14.9 11.34 3.76", "d"), p("M16.85 11.25a10 10 0 0 1 2.22 1.68", "e"), p("M5 13a10 10 0 0 1 5.24-2.76", "f"), p("m2 2 20 20", "g")]);
+      case "clock": return svg([c(12, 12, 10, "a"), p("M12 6v6l4 2", "b")]);
+      case "plus": return svg([p("M12 5v14", "a"), p("M5 12h14", "b")]);
+      case "minus": return svg([p("M5 12h14", "a")]);
+      case "x": return svg([p("M18 6 6 18", "a"), p("m6 6 12 12", "b")]);
+      default: return svg([c(12, 12, 9, "a")]);
+    }
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const s = this.state;
+    const dark = !!this.props.dark;
+    const en = (this.props.lang || "KO") === "EN";
+    const T = (k, e) => (en ? e : k);
+    const solution = this.props.solution || T("현재 솔루션", "current solution");
+
+    const role = this.props.role || "administrator";
+    // 편집은 관리자 이상 — 그 미만은 값이 보이되 입력이 잠긴다.
+    const canEdit = role === "administrator";
+    const readOnly = !canEdit;
+    const close = typeof this.props.close === "function" ? this.props.close : () => {};
+
+    // 녹화가 꺼진 관제 = 보존 카드 자리에 안내 · 옛 관제 = 업데이트 결과 시한 칸을 숨긴다(FleetSettings.tsx)
+    const recOn = this.props.recording !== false;
+    const swuOn = this.props.oldFleet !== true;
+    const RANGE = { hist: [1, 3650], rec: [1, 720], comms: [3, 300], swu: [5, 240] };
+    const num = (v) => (String(v).trim() === "" ? NaN : Number(String(v).trim()));
+    const badK = (k) => { const n = num(s[k]); return !Number.isInteger(n) || n < RANGE[k][0] || n > RANGE[k][1]; };
+    const keys = (recOn ? ["hist", "rec"] : []).concat(["comms"]).concat(swuOn ? ["swu"] : []);
+    const APPLIED = { hist: s.appliedHist, rec: s.appliedRec, comms: s.appliedComms, swu: s.appliedSwu };
+    const histBad = badK("hist"), recBad = badK("rec");
+    const anyBad = keys.some(badK);
+    const dirtyCount = keys.filter(k => badK(k) || num(s[k]) !== APPLIED[k]).length;
+    const isDirty = dirtyCount > 0;
+
+    const setVal = (key, v) => this.setState({ [key]: v, banner: "" });
+    const bump = (key, delta) => this.setState(p => {
+      const cur = Number(String(p[key]).trim());
+      const next = Math.min(RANGE[key][1], Math.max(RANGE[key][0], (Number.isFinite(cur) ? cur : 0) + delta));
+      return { [key]: String(next), banner: "" };
+    });
+
+    const stepBtn = "display:flex; align-items:center; justify-content:center; width:30px; height:34px; flex:none; box-sizing:border-box; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (canEdit ? t.textMute : t.textFaint) + "; cursor:" + (canEdit ? "pointer" : "not-allowed") + "; border-radius:7px; font:inherit;";
+    const inputStyle = (err) => "width:74px; height:34px; box-sizing:border-box; padding:0 10px; text-align:right; border-radius:7px; border:1px solid " + (err ? t.error : t.border) + "; background:" + (canEdit ? t.inputBg : (dark ? "#181818" : "#f0f0f0")) + "; color:" + (canEdit ? t.text : t.textMute) + "; font:inherit; font-size:14.5px; font-weight:700; font-variant-numeric:tabular-nums;";
+
+    const fields = [
+      {
+        key: "hist", label: T("운영현황 이력 보존", "Operations history retention"),
+        axis: T("집계 · 길게", "Aggregate · long"), axisCol: t.primary,
+        note: T("심각/경고/정보 카운트·목록을 며칠까지 되돌아 보나", "How many days of critical/warning/info counts and lists stay queryable"),
+        unit: T("일", "days"), icon: "history", value: s.hist, err: histBad,
+        meta: T("적용값 " + s.appliedHist + "일 · 기본값 30일 · 최소 1일", "In effect " + s.appliedHist + "d · default 30d · min 1d"),
+      },
+      {
+        key: "rec", label: T("리와인드 녹화 보존", "Rewind recording retention"),
+        axis: T("재생 · 짧게", "Playback · short"), axisCol: t.secondary,
+        note: T("Live Rewind 스크럽으로 되돌아갈 수 있는 시간", "How far back Live Rewind can scrub"),
+        unit: T("시간", "hours"), icon: "rewind", value: s.rec, err: recBad,
+        meta: T("적용값 " + s.appliedRec + "시간 · 기본값 24시간 · 최소 1시간", "In effect " + s.appliedRec + "h · default 24h · min 1h"),
+      },
+      {
+        key: "comms", label: T("통신 끊김 판정", "Comms loss after"),
+        axis: "", axisCol: t.textMute, note: "",
+        unit: T("초", "s"), icon: "wifi-off", value: s.comms, err: badK("comms"),
+        meta: T("적용값 " + s.appliedComms + "초 · 기본값 10초 · 3–300", "In effect " + s.appliedComms + "s · default 10s · 3–300"),
+      },
+      {
+        key: "swu", label: T("소프트웨어 업데이트 결과 시한", "Software update result deadline"),
+        axis: "", axisCol: t.textMute, note: "",
+        unit: T("분", "min"), icon: "clock", value: s.swu, err: badK("swu"),
+        meta: T("적용값 " + s.appliedSwu + "분 · 기본값 20분 · 5–240", "In effect " + s.appliedSwu + "min · default 20min · 5–240"),
+      },
+    ].filter(f => keys.indexOf(f.key) !== -1).map(f => ({
+      label: f.label, axis: f.axis, note: f.note, unit: f.unit, value: f.value,
+      locked: !canEdit,
+      hasError: f.err,
+      error: T(RANGE[f.key][0] + "–" + RANGE[f.key][1] + " 사이의 정수", "Whole number " + RANGE[f.key][0] + "–" + RANGE[f.key][1]),
+      meta: f.meta,
+      _wrap: "display:flex; flex-direction:column; gap:7px; padding:16px; border-radius:9px; border:1px solid " + t.border + "; background:" + t.paper + ";",
+      _iconStyle: "display:flex; flex:none; color:" + f.axisCol + ";",
+      _iconEl: this.icon(f.icon, 15),
+      _axisTag: "display:" + (f.axis ? "inline-flex" : "none") + "; align-items:center; height:18px; padding:0 7px; margin-left:auto; flex:none; border-radius:9px; font-size:10.5px; font-weight:700; white-space:nowrap; color:" + f.axisCol + "; background:" + (dark ? "rgba(255,255,255,.06)" : "rgba(0,0,0,.04)") + ";",
+      _stepBtn: stepBtn,
+      _inputStyle: inputStyle(f.err),
+      _unitStyle: "font-size:12.5px; font-weight:700; color:" + t.textMute + "; flex:none; min-width:" + (en ? 38 : 26) + "px;",
+      _metaStyle: "font-size:11.5px; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
+      _onChange: (e) => setVal(f.key, e.target.value),
+      _dec: () => bump(f.key, -1),
+      _inc: () => bump(f.key, 1),
+    }));
+
+    return {
+      scrim: "position:absolute; inset:0; z-index:60; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(0,0,0," + (dark ? ".62" : ".38") + "); font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif;",
+      onScrimClick: () => close(),
+      stopClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); },
+      card: "display:flex; flex-direction:column; width:100%; max-width:660px; max-height:100%; overflow:hidden; border-radius:12px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; box-shadow:0 18px 48px rgba(0,0,0,.34);",
+
+      head: "display:flex; align-items:flex-start; gap:11px; flex:none; padding:15px 16px 14px 18px; border-bottom:1px solid " + t.border + "; background:" + t.headBg + ";",
+      headIcon: "display:flex; flex:none; margin-top:2px; color:" + t.textMute + ";",
+      gearIconEl: this.icon("settings", 18),
+      headText: "display:flex; flex-direction:column; gap:3px; min-width:0;",
+      headTitle: "font-size:15px; font-weight:700; color:" + t.text + ";",
+      txTitle: T("관제 설정", "Fleet settings"),
+      headSub: "font-size:12px; color:" + t.textMute + ";",
+      txHeadSub: T("저장하면 재시작 없이 바로 적용된다.", "Saved values take effect immediately, no restart."),
+      headRight: "display:flex; align-items:center; gap:8px; margin-left:auto; flex:none;",
+      readOnly: readOnly,
+      roChip: "display:inline-flex; align-items:center; gap:5px; height:22px; padding:0 9px; border-radius:11px; font-size:11px; font-weight:700; white-space:nowrap; color:" + t.textMute + "; background:" + (dark ? "#262626" : "#eceff1") + ";",
+      roChipIcon: "display:flex; flex:none;",
+      lockIconEl: this.icon("lock", 12),
+      txReadOnly: T("읽기 전용", "Read-only"),
+      headX: "display:flex; align-items:center; justify-content:center; width:26px; height:26px; flex:none; border-radius:7px; cursor:pointer; color:" + t.textFaint + ";",
+      closeIconEl: this.icon("x", 15),
+      onClose: () => close(),
+
+      body: "display:flex; flex-direction:column; gap:13px; flex:1; min-height:0; overflow-y:auto; padding:16px 18px 18px;",
+
+      // 이 값은 fleet 마다 다르다 — 어느 fleet 을 고치는지가 다이얼로그 맨 위에 서야 한다.
+      scopeTextCol: "display:flex; flex-direction:column; gap:2px; min-width:0;",
+      scopeRow: "display:flex; align-items:flex-start; gap:8px; padding:10px 12px; border-radius:8px; border:1px solid " + t.border + "; background:" + (dark ? "rgba(38,166,154,.10)" : "rgba(0,137,123,.06)") + ";",
+      scopeIcon: "display:flex; flex:none; color:" + t.secondary + ";",
+      infoIconEl2: this.icon("info", 14),
+      scopeText: "font-size:12.5px; font-weight:600; line-height:1.5; color:" + t.text + ";",
+      // 솔루션 : 관제 = 1:N — 값은 관제(fleet) 하나에만 든다. 같은 솔루션의 다른 관제는 안 따라간다.
+      txScope: T("이 값은 관제마다 다르다 — 지금 고치는 대상은 「" + solution + "」 의 fleet 서버다.", "Per-control-view setting \u2014 you are editing the fleet server behind \u201C" + solution + "\u201D."),
+      scopeNote: "font-size:11.5px; line-height:1.5; color:" + t.textMute + ";",
+      txScopeNote: T("같은 솔루션의 다른 관제에는 영향이 없다.", "Other control views of the same solution are unaffected."),
+
+      roBanner: "display:flex; align-items:center; gap:8px; padding:10px 12px; border-radius:8px; border:1px solid " + t.border + "; background:" + (dark ? "#202020" : "#f7f8fa") + ";",
+      roBannerIcon: "display:flex; flex:none; color:" + t.textMute + ";",
+      lockIconEl2: this.icon("lock", 14),
+      roBannerText: "font-size:12.5px; color:" + t.textMute + ";",
+      txReadOnlyBody: T("편집은 관리자 이상만 가능하다 — 지금 권한에서는 값만 볼 수 있다.", "Editing retention requires Administrator or above \u2014 values are visible but locked."),
+
+      fieldGrid: "display:grid; grid-template-columns:repeat(auto-fit, minmax(272px, 1fr)); gap:12px;",
+      fields: fields,
+      recOff: !recOn,
+      infoIconEl3: this.icon("info", 14),
+      txRecOff: T("이 관제는 녹화가 꺼져 있다 — 보존 값이 없다.", "Recording is off on this fleet — no retention values."),
+      showWhy: recOn,
+      fieldLabelRow: "display:flex; align-items:center; gap:7px;",
+      fieldLabel: "font-size:13.5px; font-weight:700; color:" + t.text + ";",
+      fieldNote: "font-size:12px; line-height:1.5; color:" + t.textMute + ";",
+      stepRow: "display:flex; align-items:center; gap:7px; margin-top:2px;",
+      minusIconEl: this.icon("minus", 14),
+      plusIconEl: this.icon("plus", 14),
+      errRow: "display:flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700; color:" + t.errInk + ";",
+      errIcon: "display:flex; flex:none;",
+      warnIconEl: this.icon("alert-triangle", 13),
+
+      whyRow: "display:flex; align-items:flex-start; gap:8px; padding:0 2px;",
+      whyIcon: "display:flex; flex:none; margin-top:1px; color:" + t.textFaint + ";",
+      infoIconEl: this.icon("info", 14),
+      whyText: "font-size:12px; line-height:1.55; color:" + t.textMute + ";",
+      txWhy: T("두 값은 목적이 달라 서로 다른 게 정상이다 — 재생(녹화)은 짧게, 이력(집계)은 길게 둔다.", "The two differ on purpose \u2014 playback (recording) stays short, history (aggregates) stays long."),
+
+      boundRow: "display:flex; align-items:center; gap:9px; flex-wrap:wrap; padding:11px 13px; border-radius:8px; border:1px dashed " + t.border + "; background:" + (dark ? "#181818" : "#f2f4f7") + ";",
+      boundIcon: "display:flex; flex:none; color:" + t.textFaint + ";",
+      lockIconEl3: this.icon("lock", 13),
+      boundLabel: "font-size:12px; font-weight:700; color:" + t.textMute + ";",
+      txBoundLabel: T("「오늘」 경계", "\u201CToday\u201D boundary"),
+      boundValue: "font-size:12.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
+      txBoundValue: T("매일 00:00 · 서버 시간대 Asia/Seoul", "Daily 00:00 \u00b7 server TZ Asia/Seoul"),
+      boundNote: "font-size:11.5px; color:" + t.textFaint + ";",
+      txBoundNote: T("달력일 고정 — 조절 대상이 아니다", "Fixed to the calendar day \u2014 not adjustable"),
+
+      foot: "display:flex; align-items:center; gap:10px; flex:none; padding:12px 18px; border-top:1px solid " + t.border + "; background:" + t.headBg + ";",
+      footSpacer: "flex:1;",
+      showApplied: s.banner === "ok",
+      appliedChip: "display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 11px; border-radius:13px; font-size:12px; font-weight:700; white-space:nowrap; color:" + t.onSuccess + "; background:" + t.success + ";",
+      appliedIcon: "display:flex; flex:none;",
+      checkIconEl: this.icon("check", 13),
+      txApplied: T("적용됨 · 재시작 불필요 · " + s.stamp, "Applied \u00b7 no restart \u00b7 " + s.stamp),
+      showFailed: s.banner === "fail",
+      failedChip: "display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 11px; border-radius:13px; font-size:12px; font-weight:700; white-space:nowrap; color:" + t.errInk + "; background:" + (dark ? "rgba(239,83,80,.14)" : "rgba(211,47,47,.08)") + ";",
+      failedIcon: "display:flex; flex:none;",
+      warnIconEl2: this.icon("alert-triangle", 13),
+      txFailed: T("저장 실패 — fleet 응답 없음. 다시 시도해 주세요.", "Save failed \u2014 no response from fleet. Try again."),
+      showDirty: isDirty && s.banner === "",
+      dirtyText: "font-size:12px; font-weight:600; white-space:nowrap; color:" + (anyBad ? t.errInk : t.textMute) + ";",
+      txDirty: anyBad ? T("입력값을 고쳐야 저장할 수 있다", "Fix the input to save") : T("저장하지 않은 변경 " + dirtyCount + "건", dirtyCount + " unsaved change" + (dirtyCount > 1 ? "s" : "")),
+
+      cancelBtn: "height:34px; padding:0 16px; white-space:nowrap; border-radius:8px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
+      txCancel: T("취소", "Cancel"),
+      saveDisabled: !canEdit || !isDirty || anyBad,
+      saveBtn: "height:34px; padding:0 20px; white-space:nowrap; border-radius:8px; border:none; background:" + (canEdit && isDirty && !anyBad ? t.primary : (dark ? "#2c2c2c" : "#e0e0e0")) + "; color:" + (canEdit && isDirty && !anyBad ? "#fff" : t.textFaint) + "; font:inherit; font-size:12.5px; font-weight:700; cursor:" + (canEdit && isDirty && !anyBad ? "pointer" : "not-allowed") + ";",
+      txSave: T("저장", "Save"),
+      onSave: () => {
+        if (!canEdit || anyBad || !isDirty) return;
+        const now = new Date();
+        const two = (n) => (n < 10 ? "0" + n : "" + n);
+        this.setState(p => ({
+          appliedHist: Number(String(p.hist).trim()), appliedRec: Number(String(p.rec).trim()),
+          appliedComms: Number(String(p.comms).trim()), appliedSwu: Number(String(p.swu).trim()),
+          banner: "ok",
+          stamp: two(now.getHours()) + ":" + two(now.getMinutes()) + ":" + two(now.getSeconds()),
+        }));
+      },
+    };
+  }
+}
+</script>
+</body>
+</html>

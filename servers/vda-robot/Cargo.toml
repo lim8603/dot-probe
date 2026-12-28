@@ -1,0 +1,39 @@
+[package]
+name = "probe-vda-robot-server"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Virtual VDA 5050 3.0.1 robots, written from the standard's text alone: the counterpart a fleet's VDA 5050 side is tested against."
+
+[lib]
+name = "probe_vda_robot"
+
+[[bin]]
+name = "vda-robot-serve"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { workspace = true }
+probe-math = { path = "../../core/probe-math" }
+probe-tls = { path = "../../core/probe-tls", default-features = false }
+rumqttc = { workspace = true }
+rustls = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "0.8"
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+# Holds the messages against the standard's own schemas (data/vda5050).
+jsonschema = { version = "0.67", default-features = false }
+# Issues the certificates of a test's broker and robots.
+probe-tls = { path = "../../core/probe-tls", features = ["issue"] }
+rumqttd = { workspace = true, features = ["validate-tenant-prefix"] }
+
+[lints]
+workspace = true

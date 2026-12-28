@@ -1,0 +1,182 @@
+{
+  "app": {
+    "brand": "Probe",
+    "brandSub": "Fleet Console",
+    "alarms": "Active alarms",
+    "alarmsNoWarnings": "Active alarms · warnings left out",
+    "softwareUnknown": "software installs unknown (no answer from the Solution server)",
+    "bellExcludesWarnings": "Leave warnings out of the alarm count"
+  },
+  "nav": {
+    "section": {
+      "operations": "Operations",
+      "design": "Design",
+      "assets": "Assets",
+      "work": "Work",
+      "system": "System"
+    },
+    "fleet": "Fleet",
+    "analysis": "Analysis",
+    "solutions": "Solutions",
+    "compare": "Compare",
+    "orderSim": "Simulation",
+    "robotSim": "Robots",
+    "environment": "Environment",
+    "organizations": "Organizations",
+    "users": "Users",
+    "backgrounds": "Floor plans",
+    "robots": "Robots",
+    "equipments": "Equipment",
+    "protocols": "Equipment protocols",
+    "payloads": "Payloads",
+    "payloadTags": "Drive profiles",
+    "workInstructions": "Work instructions",
+    "jobTemplates": "Job templates",
+    "swPackages": "Software",
+    "settings": "Settings",
+    "fleetPairs": "Fleet redundancy",
+    "driving": "Driving",
+    "collapse": "Collapse menu",
+    "expand": "Expand menu",
+    "back": "Back",
+    "forward": "Forward",
+    "page": {
+      "orderSim": "Order simulation",
+      "compare": "Solution comparison"
+    },
+    "breadcrumb": "Breadcrumb"
+  },
+  "connection": {
+    "connected": "Fleet server connected",
+    "connecting": "Connecting to fleet server",
+    "disconnected": "Fleet server disconnected",
+    "refused": "Fleet server refused sign-in"
+  },
+  "language": "Language",
+  "theme": {
+    "toggleLight": "Switch to light mode",
+    "toggleDark": "Switch to dark mode"
+  },
+  "error": {
+    "title": "Something went wrong",
+    "description": "An error occurred while rendering this view.",
+    "retry": "Try again",
+    "notFetched": "This screen could not be loaded",
+    "notFetchedWhy": "The connection to the server dropped, or the server was updated.",
+    "serverSilent": "The server is not answering. Try again once the connection is back.",
+    "toMonitor": "To fleet"
+  },
+  "placeholder": {
+    "comingSoon": "Coming soon"
+  },
+  "pendingContract": {
+    "value": "Not in the contract yet",
+    "legend": "* Contract pending"
+  },
+  "user": {
+    "menu": "User menu"
+  },
+  "typeSwap": {
+    "generic": "generic · system"
+  },
+  "action": {
+    "actions": "Actions",
+    "close": "Close",
+    "add": "Add",
+    "edit": "Edit",
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "save": "Save",
+    "copy": "Copy",
+    "copied": "Copied",
+    "more": "More"
+  },
+    "file": {
+      "pick": "Choose file",
+      "none": "No file selected",
+      "replace": "Replace",
+      "remove": "Remove file"
+    },
+  "crud": {
+    "created": "Created.",
+    "updated": "Saved.",
+    "deleted": "Deleted.",
+    "failed": "Request failed: {{detail}}",
+    "listFailed": "The list could not be loaded: {{detail}}",
+    "saving": "Saving…",
+    "conflictTitle": "Someone else modified this item first",
+    "conflictCaption": "Reloading will discard your unsaved input.",
+    "conflictReload": "Reload latest",
+    "deleteTitle": "Confirm deletion",
+    "deleteMessage": "Delete “{{name}}”?",
+    "deleteCaption": "Deletion is refused while other data references it.",
+    "lastEdited": "Last edited: {{when}}",
+    "choose": "Choose…",
+    "noMatch": "Nothing matches.",
+    "chooseFirst": "Still to choose: {{fields}}"
+  },
+  "empty": {
+    "title": "Nothing here yet",
+    "filtered": "Nothing matches these filters",
+    "unread": "The list is not known",
+    "description": "Add an item and it will show up in this list."
+  },
+  "detail": {
+    "compose": "Compose",
+    "editing": "Editing",
+    "advanced": "More properties ({{count}})"
+  },
+  "editBar": {
+    "label": "Save bar",
+    "inPlace": "No solution fixes v{{version}} — the save lands in place",
+    "pinned": "{{count}} solution(s) fix this version → saving makes v{{next}}",
+    "always": "Saving makes v{{next}}"
+  },
+  "versions": {
+    "tab": "Versions",
+    "loading": "Loading versions…",
+    "error": "Could not load versions: {{detail}}",
+    "empty": "No version history",
+    "current": "Current",
+    "column": {
+      "version": "Version",
+      "publishedAt": "Published at",
+      "publishedBy": "Published by",
+      "origin": "Origin",
+      "references": "Refs"
+    },
+    "origin": {
+      "save": "Save",
+      "restored": "Restored from v{{from}}",
+      "import": "Import",
+      "importFormat": "Import · {{format}}",
+      "editor": "Editor",
+      "blank": "Blank background"
+    },
+    "restore": "Restore",
+    "restoreAction": "Restore",
+    "restoreTitle": "Restore v{{version}}",
+    "restoreSub": "Re-publishes that version’s content as a new version. The current version stays in the history.",
+    "restoreConfirm": "Restoring makes v{{next}} — its origin will read “restored from v{{from}}”.",
+    "restoreConfirmInPlace": "No solution fixes v{{head}}, so it is restored in place — its origin will read “restored from v{{from}}”.",
+    "restored": "Restored v{{from}} as v{{to}}."
+  },
+  "status": {
+    "robots": "{{online}} robots online · {{charging}} charging",
+    "latency": "latency {{ms}}ms",
+    "latencyUnknown": "latency —",
+    "build": "v{{version}} · {{clock}}"
+  },
+  "pickOrType": {
+    "none": "None"
+  },
+  "minimap": {
+    "tip": "Minimap",
+    "collapse": "Collapse minimap",
+    "expand": "Expand minimap"
+  },
+  "perf": {
+    "save": "Save JSON",
+    "reset": "Restart"
+  }
+}

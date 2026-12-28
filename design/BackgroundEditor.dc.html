@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body { margin: 0; }
+a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
+</style>
+</helmet>
+<div style="{{ wrap }}">
+
+  <div style="{{ headerBand }}">
+    <button style="{{ closeBtn }}" onClick="{{ onCloseClick }}" title="배경 상세로 돌아갑니다">편집기 닫기</button>
+    <span style="{{ bgName }}">{{ mapName }}</span>
+    <span style="{{ fromChip }}">{{ fromLabel }}</span>
+    <sc-if value="{{ isRaster }}" hint-placeholder-val="{{ false }}">
+      <span style="{{ rasterChip }}">보정만</span>
+    </sc-if>
+    <span style="{{ headerSpacer }}"></span>
+    <button style="{{ ghostBtn }}" onClick="{{ toggleGhost }}">{{ ghostBtnLabel }}</button>
+    <button style="{{ histBtn }}" style-hover="{{ histBtnHover }}" title="되돌리기">{{ undoIcon }}</button>
+    <button style="{{ histBtn }}" style-hover="{{ histBtnHover }}" title="다시 실행">{{ redoIcon }}</button>
+    <button style="{{ publishBtn }}" onClick="{{ openPublish }}">저장</button>
+  </div>
+
+  <div style="{{ bodyRow }}">
+
+    <div style="{{ toolRail }}">
+      <sc-for list="{{ tools }}" as="tl" hint-placeholder-count="4">
+        <div style="{{ tl._btn }}" onClick="{{ tl._onClick }}" title="{{ tl.tip }}">
+          <span style="{{ tl._glyph }}">{{ tl._icon }}</span>
+        </div>
+      </sc-for>
+      <span style="{{ railDivider }}"></span>
+      <div style="{{ snapBtn }}" onClick="{{ toggleSnap }}" title="{{ snapTip }}">
+        <span style="{{ snapGlyph }}">{{ snapIcon }}</span>
+      </div>
+    </div>
+
+    <div style="{{ canvasWrap }}">
+      <div style="{{ canvasGridBg }}"></div>
+      <div style="{{ stage }}">
+        <svg style="{{ stageSvg }}" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid meet">
+          <g style="{{ ghostGroupStyle }}">
+            <rect x="52" y="34" width="716" height="518" fill="none" stroke="{{ ghostStroke }}" stroke-width="2" stroke-dasharray="7 5"></rect>
+            <line x1="392" y1="34" x2="392" y2="256" stroke="{{ ghostStroke }}" stroke-width="2" stroke-dasharray="7 5"></line>
+            <line x1="272" y1="256" x2="768" y2="256" stroke="{{ ghostStroke }}" stroke-width="2" stroke-dasharray="7 5"></line>
+          </g>
+
+          <rect x="40" y="40" width="720" height="520" fill="none" stroke="{{ wallStroke }}" stroke-width="2.5"></rect>
+          <line x1="380" y1="40" x2="380" y2="260" stroke="{{ wallStroke }}" stroke-width="2.5"></line>
+          <line x1="260" y1="260" x2="760" y2="260" stroke="{{ wallStroke }}" stroke-width="2.5"></line>
+
+          <line x1="120" y1="330" x2="700" y2="330" stroke="{{ structStroke }}" stroke-width="2" stroke-dasharray="14 6"></line>
+          <line x1="120" y1="420" x2="700" y2="420" stroke="{{ structStroke }}" stroke-width="2" stroke-dasharray="14 6"></line>
+          <line x1="120" y1="510" x2="700" y2="510" stroke="{{ structStroke }}" stroke-width="2" stroke-dasharray="14 6"></line>
+
+          <line x1="380" y1="120" x2="380" y2="180" stroke="{{ doorStroke }}" stroke-width="4" stroke-dasharray="3 4"></line>
+          <line x1="40" y1="440" x2="40" y2="500" stroke="{{ doorStroke }}" stroke-width="4" stroke-dasharray="3 4"></line>
+
+          <line x1="90" y1="60" x2="90" y2="540" stroke="{{ aisleStroke }}" stroke-width="1.5" stroke-dasharray="2 6"></line>
+          <line x1="730" y1="60" x2="730" y2="540" stroke="{{ aisleStroke }}" stroke-width="1.5" stroke-dasharray="2 6"></line>
+
+          <sc-if value="{{ isSelectTool }}" hint-placeholder-val="{{ false }}">
+            <line x1="260" y1="260" x2="760" y2="260" stroke="{{ selStroke }}" stroke-width="5"></line>
+            <circle cx="260" cy="260" r="6" fill="{{ selStroke }}"></circle>
+            <circle cx="760" cy="260" r="6" fill="{{ selStroke }}"></circle>
+          </sc-if>
+
+          <sc-if value="{{ isCalibrateTool }}" hint-placeholder-val="{{ true }}">
+            <g>
+              <line x1="40" y1="560" x2="70" y2="560" stroke="{{ calStroke }}" stroke-width="2.5"></line>
+              <line x1="40" y1="530" x2="40" y2="560" stroke="{{ calStroke }}" stroke-width="2.5"></line>
+              <circle cx="40" cy="560" r="7" fill="none" stroke="{{ calStroke }}" stroke-width="2.5"></circle>
+              <line x1="150" y1="200" x2="620" y2="200" stroke="{{ calStroke }}" stroke-width="1.5" stroke-dasharray="6 4"></line>
+              <circle cx="150" cy="200" r="6" fill="{{ calStroke }}"></circle>
+              <circle cx="620" cy="200" r="6" fill="{{ calStroke }}"></circle>
+            </g>
+          </sc-if>
+        </svg>
+
+        <sc-if value="{{ isCalibrateTool }}" hint-placeholder-val="{{ true }}">
+          <div style="{{ calTagOrigin }}">원점</div>
+          <div style="{{ calTagSpan }}">{{ calSpanLabel }}</div>
+        </sc-if>
+        <sc-if value="{{ ghostOn }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ ghostTag }}">{{ ghostTagLabel }}</div>
+        </sc-if>
+      </div>
+
+      <div style="{{ scaleBar }}">
+        <span style="{{ scaleBarLine }}"></span>
+        <span style="{{ scaleBarLabel }}">10 m</span>
+      </div>
+    </div>
+
+    <div style="{{ rightPanel }}">
+
+      <sc-if value="{{ isCalibrateTool }}" hint-placeholder-val="{{ true }}">
+        <div style="{{ panelSection }}">
+          <div style="{{ panelHead }}">
+            <span style="{{ panelTitle }}">보정</span>
+          </div>
+
+          <div style="{{ fieldBlock }}">
+            <div style="{{ fieldHeadRow }}">
+              <span style="{{ fieldLabel }}">원점</span>
+              <button style="{{ pickBtn }}">{{ pickIcon }}맵에서 집기</button>
+            </div>
+            <div style="{{ axisRow }}">
+              <div style="{{ axisCol }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTag }}">X</span>
+                  <input style="{{ axisInput }}" value="0.0"></input>
+                  <span style="{{ unitTag }}">m</span>
+                </div>
+              </div>
+              <div style="{{ axisCol }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTag }}">Y</span>
+                  <input style="{{ axisInput }}" value="0.0"></input>
+                  <span style="{{ unitTag }}">m</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div style="{{ fieldBlock }}">
+            <div style="{{ fieldHeadRow }}">
+              <span style="{{ fieldLabel }}">스케일</span>
+              <button style="{{ pickBtn }}">{{ measureIcon }}두 점 집기</button>
+            </div>
+            <div style="{{ twoPointRow }}">
+              <span style="{{ twoPointText }}">{{ scalePickLabel }}</span>
+            </div>
+            <div style="{{ axisRow }}">
+              <div style="{{ axisColWide }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTagWide }}">실측</span>
+                  <input style="{{ axisInput }}" value="47.0"></input>
+                  <span style="{{ unitTag }}">m</span>
+                </div>
+              </div>
+            </div>
+            <div style="{{ derivedRow }}">
+              <span style="{{ derivedLabel }}">도면 1단위</span>
+              <span style="{{ derivedValue }}">{{ derivedScale }}</span>
+            </div>
+          </div>
+
+          <div style="{{ fieldBlock }}">
+            <div style="{{ fieldHeadRow }}">
+              <span style="{{ fieldLabel }}">회전</span>
+              <button style="{{ pickBtn }}">{{ measureIcon }}두 점 집기</button>
+            </div>
+            <div style="{{ twoPointRow }}">
+              <span style="{{ twoPointText }}">{{ rotPickLabel }}</span>
+            </div>
+            <div style="{{ axisRow }}">
+              <div style="{{ axisColWide }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTagWide }}">맞출 각도</span>
+                  <input style="{{ axisInput }}" placeholder="90" defaultValue="90"></input>
+                  <span style="{{ unitTag }}">°</span>
+                </div>
+              </div>
+            </div>
+            <div style="{{ axisRow }}">
+              <div style="{{ axisColWide }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTagWide }}">θ</span>
+                  <input style="{{ axisInput }}" defaultValue="-1.4"></input>
+                  <span style="{{ unitTag }}">°</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div style="{{ resetRow }}">
+            <button style="{{ textBtn }}">보정 초기화</button>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isLayerTool }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ panelSection }}">
+          <div style="{{ panelHead }}">
+            <span style="{{ panelTitle }}">레이어</span>
+            <span style="{{ panelBadge }}">{{ layerCount }}</span>
+          </div>
+          <div style="{{ layerList }}">
+            <sc-for list="{{ layers }}" as="ly" hint-placeholder-count="5">
+              <div style="{{ ly._row }}">
+                <div style="{{ layerTopRow }}">
+                  <span style="{{ ly._swatch }}"></span>
+                  <input style="{{ layerNameInput }}" defaultValue="{{ ly.name }}"></input>
+                  <button style="{{ ly._trashBtn }}" onClick="{{ ly._onDelete }}" disabled="{{ ly.delBlocked }}" title="{{ ly.delTip }}">{{ trashIcon }}</button>
+                </div>
+                <div style="{{ layerBotRow }}">
+                  <span style="{{ layerMeta }}">{{ ly.countLabel }}</span>
+                  <select style="{{ layerKindSelect }}">
+                    <sc-for list="{{ ly.kindOptions }}" as="ko" hint-placeholder-count="3">
+                      <option value="{{ ko.value }}" selected="{{ ko.sel }}">{{ ko.label }}</option>
+                    </sc-for>
+                  </select>
+                  <button style="{{ textBtnSm }}" onClick="{{ ly._onToggle }}">{{ ly.visLabel }}</button>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+          <div style="{{ layerFootRow }}">
+            <button style="{{ textBtn }}">＋ 레이어</button>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isSelectTool }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ panelSection }}">
+          <div style="{{ panelHead }}">
+            <span style="{{ panelTitle }}">선분</span>
+            <span style="{{ panelBadge }}">1</span>
+          </div>
+          <div style="{{ fieldBlock }}">
+            <span style="{{ fieldLabel }}">레이어</span>
+            <select style="{{ panelSelect }}">
+              <sc-for list="{{ layerOptions }}" as="lo" hint-placeholder-count="5">
+                <option value="{{ lo.value }}" selected="{{ lo.sel }}">{{ lo.label }}</option>
+              </sc-for>
+            </select>
+          </div>
+          <div style="{{ fieldBlock }}">
+            <span style="{{ fieldLabel }}">시작점</span>
+            <div style="{{ axisRow }}">
+              <div style="{{ axisCol }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTag }}">X</span>
+                  <input style="{{ axisInput }}" value="13.0"></input>
+                  <span style="{{ unitTag }}">m</span>
+                </div>
+              </div>
+              <div style="{{ axisCol }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTag }}">Y</span>
+                  <input style="{{ axisInput }}" value="13.0"></input>
+                  <span style="{{ unitTag }}">m</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div style="{{ fieldBlock }}">
+            <span style="{{ fieldLabel }}">끝점</span>
+            <div style="{{ axisRow }}">
+              <div style="{{ axisCol }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTag }}">X</span>
+                  <input style="{{ axisInput }}" value="38.0"></input>
+                  <span style="{{ unitTag }}">m</span>
+                </div>
+              </div>
+              <div style="{{ axisCol }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTag }}">Y</span>
+                  <input style="{{ axisInput }}" value="13.0"></input>
+                  <span style="{{ unitTag }}">m</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div style="{{ derivedRow }}">
+            <span style="{{ derivedLabel }}">길이</span>
+            <span style="{{ derivedValue }}">25.0 m</span>
+          </div>
+          <div style="{{ layerFootRow }}">
+            <button style="{{ textBtnDanger }}">선분 삭제</button>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isSegmentTool }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ panelSection }}">
+          <div style="{{ panelHead }}">
+            <span style="{{ panelTitle }}">선분 그리기</span>
+          </div>
+          <div style="{{ fieldBlock }}">
+            <span style="{{ fieldLabel }}">그릴 레이어</span>
+            <select style="{{ panelSelect }}">
+              <sc-for list="{{ layerOptions }}" as="lo" hint-placeholder-count="5">
+                <option value="{{ lo.value }}" selected="{{ lo.sel }}">{{ lo.label }}</option>
+              </sc-for>
+            </select>
+          </div>
+          <div style="{{ derivedRow }}">
+            <span style="{{ derivedLabel }}">스냅</span>
+            <span style="{{ derivedValue }}">{{ snapLabel }}</span>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isRaster }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ rasterNote }}">래스터 원본 — 선분 편집은 없다</div>
+      </sc-if>
+    </div>
+  </div>
+
+  <sc-if value="{{ publishOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closePublish }}">
+      <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">저장</div>
+          <div style="{{ dlgSub }}">{{ publishSub }}</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ saveLine }}">{{ saveLineText }}</div>
+          <div style="{{ changeBox }}">
+            <span style="{{ changeBoxLabel }}">이 버전에 담기는 변경</span>
+            <sc-for list="{{ changeList }}" as="ch" hint-placeholder-count="3">
+              <div style="{{ changeRow }}">
+                <span style="{{ ch._kind }}">{{ ch.kind }}</span>
+                <span style="{{ changeDesc }}">{{ ch.desc }}</span>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+        <div style="{{ dlgFoot }}">
+          <span style="{{ dlgFootNote }}">{{ publishFoot }}</span>
+          <button style="{{ dlgCancel }}" onClick="{{ closePublish }}">취소</button>
+          <button style="{{ dlgPrimary }}" onClick="{{ doSave }}" disabled="{{ publishBlocked }}">저장</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ confirmCloseOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ cancelClose }}">
+      <div style="{{ dlgCardSm }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">편집기 닫기</div>
+          <div style="{{ dlgSub }}">{{ publishSub }}</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ saveLine }}">저장하지 않은 변경이 있습니다 — 닫으면 사라집니다</div>
+        </div>
+        <div style="{{ dlgFoot }}">
+          <span style="{{ dlgFootNote }}">{{ dirtyCountText }}</span>
+          <button style="{{ dlgCancel }}" onClick="{{ cancelClose }}">취소</button>
+          <button style="{{ dlgDanger }}" onClick="{{ confirmClose }}">저장하지 않고 닫기</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1100,&quot;height&quot;:700},&quot;tool&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;calibrate&quot;,&quot;options&quot;:[&quot;select&quot;,&quot;segment&quot;,&quot;layer&quot;,&quot;calibrate&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;raster&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;publishOpen&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;fromVersion&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;v3&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;mapName&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;1F 창고&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    // B 답 = 고스트는 기본 꺼짐, 「보정」 도구를 고르면 그 순간 켜진다
+    this.state = {
+      tool: props.tool || "calibrate",
+      ghost: props.ghost === undefined ? (props.tool || "calibrate") === "calibrate" : !!props.ghost,
+      snap: true,
+      publishOpen: !!props.publishOpen,
+      dirty: true,
+      confirmCloseOpen: false,
+      hidden: {},
+    };
+  }
+
+  componentDidUpdate(prev) {
+    if (prev.tool !== this.props.tool && this.props.tool) {
+      this.setState({ tool: this.props.tool, ghost: this.props.tool === "calibrate" });
+    }
+    if (prev.publishOpen !== this.props.publishOpen) this.setState({ publishOpen: !!this.props.publishOpen });
+  }
+
+  // 아이콘은 icon-map.md SSOT — cursor · segment · layers · coordinate · snap · undo · redo · measure
+  icon(name, size, sw) {
+    const s = size || 16;
+    const svg = (children) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: sw || 2, strokeLinecap: "round", strokeLinejoin: "round", style: { flex: "none" } }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    const c = (cx, cy, r, k) => React.createElement("circle", { key: k, cx: cx, cy: cy, r: r });
+    const rc = (x, y, w, h, rx, k) => React.createElement("rect", { key: k, x: x, y: y, width: w, height: h, rx: rx });
+    switch (name) {
+      case "cursor": return svg([p("M3 3l7.07 16.97 2.51-7.39 7.39-2.51z", "a")]);
+      case "segment": return svg([p("M6.5 17.5 17.5 6.5", "a"), c(5, 19, 2.2, "b"), c(19, 5, 2.2, "c")]);
+      case "layers": return svg([p("m12 2 9 5-9 5-9-5 9-5Z", "a"), p("m3 12 9 5 9-5", "b")]);
+      case "coordinate": return svg([c(12, 12, 8, "a"), p("M12 4v4", "b"), p("M12 16v4", "c"), p("M4 12h4", "d"), p("M16 12h4", "e")]);
+      case "snap": return svg([rc(3, 3, 18, 18, 2, "a"), p("M9 3v18", "b"), p("M15 3v18", "c"), p("M3 9h18", "d"), p("M3 15h18", "e")]);
+      case "measure": return svg([rc(3, 8, 18, 8, 1, "a"), p("M7 8v3", "b"), p("M11 8v3", "c"), p("M15 8v3", "d"), p("M19 8v3", "e")]);
+      case "undo": return svg([p("M9 14 4 9l5-5", "a"), p("M4 9h11a5 5 0 0 1 0 10h-1", "b")]);
+      case "redo": return svg([p("M15 14l5-5-5-5", "a"), p("M20 9H9a5 5 0 0 0 0 10h1", "b")]);
+      case "trash": return svg([p("M3 6h18", "a"), p("M8 6V4h8v2", "b"), p("M6 6l1 14h10l1-14", "c")]);
+      default: return svg([]);
+    }
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#121212", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
+      headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
+      mapBg: "#171717", mapLine: "rgba(255,255,255,.05)",
+      wall: "#e8e8e8", struct: "#7E9AAE", door: "#FFB74D", aisle: "#8d8d8d",
+      ghost: "#5c6b74", cal: "#42A5F5", sel: "#42A5F5",
+      success: "#66BB6A", error: "#EF5350",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
+      headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
+      mapBg: "#fbfcfd", mapLine: "rgba(0,0,0,.05)",
+      wall: "#37474F", struct: "#546E7A", door: "#EF6C00", aisle: "#90A4AE",
+      ghost: "#B0BEC5", cal: "#1565C0", sel: "#1565C0",
+      success: "#2E7D32", error: "#D32F2F",
+    };
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const dark = !!this.props.dark;
+    const s = this.state;
+    const tool = s.tool;
+    const isRaster = !!this.props.raster;
+    const fromVer = this.props.fromVersion ?? "v3";
+    const nextVer = "v" + (parseInt(String(fromVer).slice(1), 10) + 1);
+    // 편집기에 미저장 변경이 있는 상태로 연다 — 닫기 확인을 그 자리에서 보이기 위해
+    const dirtyNow = s.dirty === undefined ? true : !!s.dirty;
+
+    const toolDefs = [
+      { k: "select", ic: "cursor", tip: "선택 · 끝점 이동" },
+      { k: "segment", ic: "segment", tip: "선분 그리기 · 삭제" },
+      { k: "layer", ic: "layers", tip: "레이어" },
+      { k: "calibrate", ic: "coordinate", tip: "보정 — 원점 · 스케일 · 회전" },
+    ].filter(x => !(isRaster && (x.k === "segment" || x.k === "select")));
+
+    const railBtn = (on) => "width:36px; height:36px; flex:none; display:flex; align-items:center; justify-content:center; border-radius:6px; cursor:pointer; border:1px solid " +
+      (on ? t.primary : "transparent") + "; background:" + (on ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : "transparent") + ";";
+
+    const tools = toolDefs.map(x => ({
+      tip: x.tip,
+      _icon: this.icon(x.ic, 17),
+      _btn: railBtn(tool === x.k),
+      _glyph: "display:flex; color:" + (tool === x.k ? t.primary : t.textMute) + ";",
+      // 보정을 고르는 순간 고스트를 켠다 — 겹쳐 보기가 필요한 유일한 자리다
+      _onClick: () => this.setState({ tool: x.k, ghost: x.k === "calibrate" }),
+    }));
+
+    // 레이어는 도면의 실제 레이어다 — 이름은 자유 · 분류가 셋(#205 S2) · 선 패턴은 분류의 것이다
+    const KINDS = [
+      { k: "struct", label: "벽·구조물", pattern: "실선" },
+      { k: "draw", label: "도면", pattern: "긴 파선" },
+      { k: "excl", label: "제외", pattern: "점선" },
+    ];
+    const LAYERS = [
+      { k: "WALLS", name: "WALLS", n: 128, kind: "struct", color: t.wall },
+      { k: "S-COL", name: "S-COL", n: 46, kind: "struct", color: t.struct },
+      { k: "A-DOOR", name: "A-DOOR", n: 8, kind: "draw", color: t.door },
+      { k: "A-AISLE", name: "A-AISLE", n: 22, kind: "draw", color: t.aisle },
+      { k: "A-ANNO-TEXT", name: "A-ANNO-TEXT", n: 5, kind: "excl", color: t.textFaint },
+    ];
+    const lastOne = LAYERS.length <= 1;
+    const layers = LAYERS.map(l => {
+      const off = !!s.hidden[l.k];
+      const kind = KINDS.find(k => k.k === l.kind) || KINDS[0];
+      return {
+        name: l.name, countLabel: l.n + "개 · " + kind.pattern, visLabel: off ? "표시" : "숨김",
+        kindOptions: KINDS.map(k => ({ value: k.k, label: k.label, sel: k.k === l.kind })),
+        delBlocked: lastOne, delTip: lastOne ? "마지막 레이어는 지울 수 없습니다" : "레이어 삭제",
+        _row: "display:flex; flex-direction:column; gap:7px; padding:10px 12px; border-bottom:1px solid " + t.borderSoft + "; opacity:" + (off ? ".5" : "1") + ";",
+        _swatch: "flex:none; width:14px; height:14px; border-radius:3px; background:" + l.color + ";",
+        _trashBtn: "flex:none; width:26px; height:26px; display:flex; align-items:center; justify-content:center; border:1px solid " + (lastOne ? t.border : t.error) + "; background:transparent; color:" + (lastOne ? t.textFaint : t.errInk) + "; border-radius:4px; cursor:" + (lastOne ? "not-allowed" : "pointer") + "; opacity:" + (lastOne ? ".5" : "1") + ";",
+        _onDelete: () => {},
+        _onToggle: () => this.setState(p => ({ hidden: { ...p.hidden, [l.k]: !p.hidden[l.k] } })),
+      };
+    });
+
+    const changeList = [
+      { kind: "추가", desc: "선분 2개 (레이어 · A-DOOR)" },
+      { kind: "레이어", desc: "A-ANNO-TEXT 분류 → 제외" },
+      { kind: "이동", desc: "WALLS 끝점 1개 · 0.4 m" },
+      { kind: "보정", desc: "회전 −1.4° · 스케일 도면 1단위 = 0.001 m" },
+    ].map(c => ({
+      kind: c.kind, desc: c.desc,
+      _kind: "flex:none; display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:4px; font-size:11px; font-weight:700; color:" +
+        (c.kind === "보정" ? t.primary : t.chipText) + "; border:1px solid " + (c.kind === "보정" ? t.primary : t.border) + ";",
+    }));
+
+    return {
+      // 페이지 영역을 채운다(D-B1) — 카드가 아니다. 높이 = 페이지 본문
+      wrap: "position:relative; display:flex; flex-direction:column; height:100%; box-sizing:border-box; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
+
+      headerBand: "flex:none; display:flex; align-items:center; gap:10px; padding:12px 16px; border-bottom:1px solid " + t.border + "; background:" + t.paper + ";",
+      bgName: "font-size:15px; font-weight:700; color:" + t.text + "; white-space:nowrap;",
+      mapName: this.props.mapName || "1F 창고",
+      fromChip: "display:inline-flex; align-items:center; height:21px; padding:0 9px; border-radius:11px; font-size:11.5px; font-weight:700; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;",
+      fromLabel: fromVer + " 에서 출발",
+      isRaster: isRaster,
+      rasterChip: "display:inline-flex; align-items:center; height:21px; padding:0 9px; border-radius:11px; font-size:11.5px; font-weight:700; border:1px solid " + t.textMute + "; color:" + t.textMute + "; white-space:nowrap;",
+      headerSpacer: "flex:1;",
+      ghostOn: !!s.ghost,
+      toggleGhost: () => this.setState(p => ({ ghost: !p.ghost })),
+      ghostBtnLabel: s.ghost ? "겹쳐 보기 끄기" : "겹쳐 보기",
+      ghostBtn: "white-space:nowrap; border-radius:4px; padding:0 12px; height:30px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; border:1px solid " +
+        (s.ghost ? t.primary : t.border) + "; color:" + (s.ghost ? t.primary : t.textMute) + "; background:" + (s.ghost ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") : "transparent") + ";",
+      iconBtn: "width:30px; height:30px; flex:none; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + "; border-radius:4px; font-size:15px; cursor:pointer;",
+      publishBtn: "white-space:nowrap; border:none; border-radius:4px; padding:0 15px; height:30px; font:inherit; font-size:13px; font-weight:700; cursor:pointer; background:" + t.primary + "; color:" + t.onPrimary + ";",
+
+      bodyRow: "flex:1; min-height:0; display:flex;",
+
+      toolRail: "flex:none; width:52px; display:flex; flex-direction:column; align-items:center; gap:5px; padding:10px 0; border-right:1px solid " + t.border + "; background:" + t.headBg + ";",
+      tools: tools,
+      railDivider: "width:24px; height:1px; background:" + t.border + "; margin:5px 0;",
+      snapBtn: railBtn(!!s.snap),
+      snapGlyph: "display:flex; color:" + (s.snap ? t.primary : t.textMute) + ";",
+      snapIcon: this.icon("snap", 17),
+      histBtn: "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; border:none; border-radius:5px; background:transparent; color:" + t.textMute + "; cursor:pointer;",
+      histBtnHover: "background:" + (dark ? "rgba(255,255,255,.06)" : "rgba(0,0,0,.05)") + "; color:" + t.text + ";",
+      undoIcon: this.icon("undo", 15),
+      redoIcon: this.icon("redo", 15),
+      pickIcon: this.icon("coordinate", 12),
+      measureIcon: this.icon("measure", 12),
+      snapTip: s.snap ? "스냅 켜짐 — 격자 · 끝점" : "스냅 꺼짐",
+      snapLabel: s.snap ? "격자 · 끝점" : "꺼짐",
+      toggleSnap: () => this.setState(p => ({ snap: !p.snap })),
+
+      canvasWrap: "flex:1; min-width:0; position:relative; display:flex; align-items:center; justify-content:center; overflow:hidden; background:" + t.mapBg + ";",
+      canvasGridBg: "position:absolute; inset:0; background-image:linear-gradient(" + t.mapLine + " 1px, transparent 1px), linear-gradient(90deg, " + t.mapLine + " 1px, transparent 1px); background-size:24px 24px;",
+      stage: "position:absolute; inset:16px;",
+      stageSvg: "width:100%; height:100%; display:block;",
+      wallStroke: t.wall, structStroke: t.struct, doorStroke: t.door, aisleStroke: t.aisle,
+      ghostStroke: t.ghost, calStroke: t.cal, selStroke: t.sel,
+      ghostGroupStyle: "display:" + (s.ghost ? "block" : "none") + ";",
+      ghostTag: "position:absolute; left:10px; top:6px; display:inline-flex; align-items:center; height:21px; padding:0 9px; border-radius:4px; font-size:11px; font-weight:700; border:1px dashed " + t.ghost + "; color:" + t.textMute + "; background:" + t.paper + ";",
+      ghostTagLabel: fromVer + " (현재) 겹쳐 보기",
+
+      isSelectTool: tool === "select", isSegmentTool: tool === "segment",
+      isLayerTool: tool === "layer", isCalibrateTool: tool === "calibrate",
+
+      calTagOrigin: "position:absolute; left:26px; bottom:8px; font-size:11px; font-weight:700; color:" + t.cal + ";",
+      calTagSpan: "position:absolute; left:50%; top:24%; transform:translateX(-50%); display:inline-flex; align-items:center; height:21px; padding:0 9px; border-radius:4px; font-size:11px; font-weight:700; color:" + t.cal + "; border:1px solid " + t.cal + "; background:" + t.paper + "; white-space:nowrap;",
+      calSpanLabel: "두 점 · 실측 47.0 m",
+
+      scaleBar: "position:absolute; right:14px; bottom:12px; display:flex; align-items:center; gap:7px;",
+      scaleBarLine: "display:block; width:78px; height:0; border-top:2px solid " + t.textMute + "; border-left:2px solid " + t.textMute + "; border-right:2px solid " + t.textMute + "; height:6px;",
+      scaleBarLabel: "font-size:11px; font-weight:700; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+
+      rightPanel: "flex:none; width:288px; display:flex; flex-direction:column; overflow:auto; border-left:1px solid " + t.border + "; background:" + t.paper + ";",
+      panelSection: "display:flex; flex-direction:column;",
+      panelHead: "display:flex; align-items:center; gap:8px; padding:13px 14px; border-bottom:1px solid " + t.border + "; background:" + t.headBg + ";",
+      panelTitle: "font-size:13px; font-weight:700; color:" + t.text + ";",
+      panelBadge: "display:inline-flex; align-items:center; height:18px; padding:0 7px; border-radius:9px; font-size:11px; font-weight:700; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
+
+      fieldBlock: "display:flex; flex-direction:column; gap:7px; padding:14px 14px 0;",
+      fieldHeadRow: "display:flex; align-items:center; justify-content:space-between; gap:8px;",
+      fieldLabel: "font-size:11.5px; font-weight:700; color:" + t.textMute + "; letter-spacing:.03em;",
+      fieldLabelReq: "display:flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
+      reqMark: "font-size:10px; font-weight:700; color:" + t.primary + "; border:1px solid " + t.primary + "; border-radius:3px; padding:0 4px;",
+      pickBtn: "flex:none; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; border:1px solid " + t.border + "; background:transparent; color:" + t.primary + "; border-radius:4px; padding:3px 9px; font:inherit; font-size:11.5px; font-weight:700; cursor:pointer;",
+      axisRow: "display:flex; align-items:stretch; gap:8px;",
+      axisCol: "flex:1; min-width:0;",
+      axisColWide: "flex:1; min-width:0;",
+      unitWrap: "display:flex; align-items:stretch; min-width:0;",
+      axisTag: "flex:none; display:flex; align-items:center; justify-content:center; min-width:24px; padding:0 5px; border:1px solid " + t.border + "; border-radius:4px 0 0 4px; background:" + t.headBg + "; color:" + t.textMute + "; font-size:11.5px; font-weight:700;",
+      axisTagWide: "flex:none; display:flex; align-items:center; justify-content:center; min-width:42px; padding:0 6px; border:1px solid " + t.border + "; border-radius:4px 0 0 4px; background:" + t.headBg + "; color:" + t.textMute + "; font-size:11.5px; font-weight:700;",
+      axisInput: "width:100%; min-width:0; box-sizing:border-box; height:31px; padding:0 8px; border-radius:0; border:1px solid " + t.border + "; border-left:none; border-right:none; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; text-align:right; font-variant-numeric:tabular-nums; outline:none;",
+      unitTag: "flex:none; display:flex; align-items:center; padding:0 8px; border:1px solid " + t.border + "; border-radius:0 4px 4px 0; background:" + t.headBg + "; color:" + t.textMute + "; font-size:11.5px; font-weight:700;",
+      twoPointRow: "display:flex; align-items:center;",
+      twoPointText: "font-size:12px; font-weight:600; color:" + t.cal + ";",
+      scalePickLabel: "P1 (13.0, 6.0) → P2 (60.0, 6.0)",
+      derivedRow: "display:flex; align-items:center; justify-content:space-between; gap:8px; margin:12px 14px 0; padding:8px 11px; border-radius:5px; background:" + t.headBg + ";",
+      derivedLabel: "font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
+      derivedValue: "font-size:12.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
+      derivedScale: "0.001 m",
+      rotPickLabel: "P1 (13.0, 6.0) → P2 (60.0, 4.9)",
+      resetRow: "display:flex; padding:14px;",
+      textBtn: "white-space:nowrap; border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + "; border-radius:4px; padding:5px 11px; font:inherit; font-size:12px; font-weight:600; cursor:pointer;",
+      textBtnSm: "white-space:nowrap; border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + "; border-radius:4px; padding:3px 7px; font:inherit; font-size:11px; font-weight:600; cursor:pointer;",
+      textBtnDanger: "white-space:nowrap; border:1px solid " + t.error + "; background:transparent; color:" + t.errInk + "; border-radius:4px; padding:5px 11px; font:inherit; font-size:12px; font-weight:600; cursor:pointer;",
+
+      layerCount: LAYERS.length + "개",
+      layers: layers,
+      trashIcon: this.icon("trash", 14),
+      layerList: "display:flex; flex-direction:column;",
+      layerTopRow: "display:flex; align-items:center; gap:8px; min-width:0;",
+      layerBotRow: "display:flex; align-items:center; gap:8px; padding-left:22px;",
+      layerNameInput: "flex:1; min-width:0; box-sizing:border-box; height:28px; padding:0 8px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:12.5px; font-weight:600; outline:none;",
+      layerKindSelect: "flex:none; box-sizing:border-box; width:98px; height:26px; padding:0 6px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:11.5px; cursor:pointer;",
+      layerMeta: "flex:1; min-width:0; font-size:11px; color:" + t.textFaint + "; font-variant-numeric:tabular-nums; white-space:nowrap;",
+      layerFootRow: "display:flex; align-items:center; gap:8px; padding:14px;",
+      layerOptions: LAYERS.map((l, i) => ({ value: l.k, label: l.name, sel: i === 0 })),
+      panelSelect: "box-sizing:border-box; width:100%; height:31px; padding:0 9px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; cursor:pointer;",
+      rasterNote: "margin:14px; padding:10px 12px; border-radius:6px; background:" + t.headBg + "; font-size:12px; font-weight:600; color:" + t.textMute + ";",
+
+      publishOpen: !!s.publishOpen,
+      openPublish: () => this.setState({ publishOpen: true }),
+      closePublish: () => this.setState({ publishOpen: false }),
+      stopClick: (e) => e.stopPropagation(),
+      // 저장 = v{n+1} 발행 하나(D-B2) — 「발행」 버튼도 초안 저장도 없다
+      saveLine: "font-size:12.5px; font-weight:700; color:" + t.text + "; line-height:1.6; padding:10px 12px; border-radius:6px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
+      saveLineText: "저장하면 " + nextVer + " 이 됩니다 — 저장 후에는 고칠 수 없습니다",
+      doSave: () => { this.setState({ publishOpen: false, dirty: false }); if (this.props.onSaved) this.props.onSaved(); },
+      closeBtn: "flex:none; white-space:nowrap; border:1px solid " + t.border + "; border-radius:4px; padding:0 12px; height:30px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer; background:transparent; color:" + t.textMute + ";",
+      onCloseClick: () => { if (dirtyNow) { this.setState({ confirmCloseOpen: true }); return; } if (this.props.onClose) this.props.onClose(); },
+      confirmCloseOpen: !!s.confirmCloseOpen,
+      cancelClose: () => this.setState({ confirmCloseOpen: false }),
+      confirmClose: () => { this.setState({ confirmCloseOpen: false, dirty: false }); if (this.props.onClose) this.props.onClose(); },
+      dirtyCountText: changeList.length + "건이 사라집니다",
+      dlgCardSm: "width:400px; max-width:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3);",
+      dlgDanger: "white-space:nowrap; border:none; border-radius:4px; padding:0 14px; height:32px; font:inherit; font-size:13px; font-weight:700; cursor:pointer; background:" + (t.error || "#D32F2F") + "; color:#fff;",
+      publishSub: (this.props.mapName || "1F 창고") + " · " + fromVer + " 에서 출발",
+      publishBlocked: false,
+      publishFoot: "타일은 저장 뒤 다시 생성됩니다",
+      changeList: changeList,
+      changeBox: "display:flex; flex-direction:column; gap:7px; padding:11px 12px; border:1px solid " + t.borderSoft + "; border-radius:6px; background:" + t.headBg + ";",
+      changeBoxLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em;",
+      changeRow: "display:flex; align-items:center; gap:8px; min-width:0;",
+      changeDesc: "min-width:0; font-size:12.5px; font-weight:500; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+
+      dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      dlgCard: "width:460px; max-width:100%; max-height:100%; overflow:auto; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3);",
+      dlgHead: "display:flex; flex-direction:column; gap:5px; padding:18px 20px 12px;",
+      dlgTitle: "font-size:16px; font-weight:700; color:" + t.text + ";",
+      dlgSub: "font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
+      dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:12px;",
+      dlgArea: "box-sizing:border-box; width:100%; min-height:74px; padding:9px 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; line-height:1.5; resize:vertical; outline:none;",
+      dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      dlgFootNote: "flex:1; min-width:0; margin-right:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
+      dlgCancel: "flex:none; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgPrimary: "flex:none; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+    };
+  }
+}
+</script>
+</body>
+</html>

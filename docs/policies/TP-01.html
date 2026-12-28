@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-01_마주 선 두 대</title>
+<meta name="claude:search" content="좁은 통로 양 끝에서 마주 선 로봇 두 대를 관제가 어떻게 푸는지 그림으로 설명합니다. 단계 버튼으로 한 대가 대기 자리로 물러나는 과정을 넘겨 보고, 풀리지 않는 경우를 확인합니다. AMR 교착, 양보 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+/* Layout: one column; problem figure, stepper figure, limit cards. */
+:root{--bg:#EEF1F4;--paper:#FFFFFF;--fg:#212121;--muted:#5C6166;--lane:#6B6B6B;--edge:#D3D9DF;--a:#1565C0;--b:#A84E00;--bad:#D32F2F;--ok:#2E7D32;
+--body:"IBM Plex Sans KR","Malgun Gothic",sans-serif;--mono:"IBM Plex Mono",Consolas,monospace;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#181C1F;--paper:#1E1E1E;--fg:#F5F5F5;--muted:#A8ADB2;--lane:#999999;--edge:#33393E;--a:#42A5F5;--b:#FFB74D;--bad:#EF5350;--ok:#66BB6A;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#181C1F;--paper:#1E1E1E;--fg:#F5F5F5;--muted:#A8ADB2;--lane:#999999;--edge:#33393E;--a:#42A5F5;--b:#FFB74D;--bad:#EF5350;--ok:#66BB6A;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.65 var(--body)}
+main{max-width:760px;margin:0 auto;padding:24px 16px 48px;display:grid;gap:28px}
+h1{font-size:1.5rem;margin:0;text-wrap:balance}
+h2{font-size:1.1rem;margin:0 0 10px}
+p{margin:0}
+.meta{color:var(--muted);font:500 12px var(--mono)}
+a{color:var(--a)}
+.card{background:var(--paper);border:1px solid var(--edge);border-radius:10px;padding:14px;display:grid;gap:10px;min-width:0}
+svg{width:100%;height:auto;display:block}
+.steps{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{font:600 14px var(--body);background:var(--paper);color:var(--fg);border:1px solid var(--lane);border-radius:8px;padding:6px 14px;cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+.count{font:500 13px var(--mono);color:var(--muted)}
+#say{min-height:5em}
+#say b{display:block}
+.legend{color:var(--muted);font-size:13px}
+.limits{display:grid;gap:14px}
+.limits h3{margin:0;font-size:1rem}
+ul{margin:0;padding-left:1.2em;display:grid;gap:6px}
+text{font-family:var(--body);fill:var(--fg)}
+.nid{font:500 13px var(--mono);fill:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-01 · 상태: 검증 · 2026-12-25 코드 기준</p><p class="meta" data-l="en">TP-01 · Status: verified · based on code of 2026-12-25</p>
+<h1 data-l="ko">마주 선 두 대는 한 대가 물러난다</h1><h1 data-l="en">When two robots face each other, one steps aside</h1>
+<p data-l="ko"><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF">← 목차</a></p><p data-l="en"><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF">← Contents</a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2><h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">A는 E2를 지나야 하고 B는 E1을 지나야 합니다. 그 자리에는 상대가 서 있습니다. 둘 다 상대가 비키기를 기다리므로, 그대로 두면 계속 멈춰 있습니다. 이런 상태를 교착이라고 합니다.</p><p data-l="en">A has to pass E2 and B has to pass E1. The other robot is standing there. Each waits for the other to move, so both stay stopped. This is called a deadlock.</p>
+<p class="legend" data-l="ko">그림은 시험 장면의 실제 지점 이름과 좌표입니다(한 칸 4 m). 동그라미는 로봇이 서는 지점입니다. 화살촉이 하나면 일방통행, 둘이면 양방향입니다.</p><p class="legend" data-l="en">The figure uses the real point names and coordinates of a test scene (one cell is 4 m). Circles are spots where a robot can stop. One arrowhead means one way, two mean both ways.</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2><h2 data-l="en">2. How it is solved</h2>
+<div class="card">
+<div id="fig-step"></div>
+<div class="steps">
+<button id="prev" type="button">이전</button>
+<button id="next" type="button">다음</button>
+<span class="count" id="count"></span>
+</div>
+<p id="say" aria-live="polite"></p>
+<p class="legend" data-l="ko">빗금 테두리 = 로봇이 차지한 자리 · 점선 테두리 = 미리 잡은 자리 · 점으로 이은 선 = 가려는 길 · 긴 점선 화살표 = 누구를 기다리는지 · ‖ = 기다리는 중</p><p class="legend" data-l="en">Hatched ring = spot a robot holds · dashed ring = spot reserved ahead · dotted line = intended way · dash-dot arrow = who waits for whom · ‖ = waiting</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2><h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">안 풀리는 경우: 물러날 자리가 없다</h3><h3 data-l="en">Not solved: there is nowhere to step aside</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">대기 자리도 없고 상대가 지나가지 않는 다른 지점도 없으면 교착이 그대로 남습니다. 알람이 뜨고 사람이 풀어야 합니다.</p><p data-l="en">With no waiting spot, and no other spot the other robot will not pass, the deadlock stays. An alarm is raised and a person has to clear it.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">그 밖에 안 풀리는 경우</h3><h3 data-l="en">Other cases that are not solved</h3>
+<ul>
+<li data-l="ko">현장 설정이 「짐 실은 로봇은 물러나지 않음」이고 둘 다 짐을 실었을 때. 기본 설정은 짐 실은 로봇도 물러납니다.</li><li data-l="en">The site is set so that loaded robots never step aside, and both carry a load. By default loaded robots also step aside.</li>
+<li data-l="ko">현장 설정이 「대기 자리로만 물러남」이고 빈 대기 자리가 없을 때. 기본 설정은 다른 지점도 씁니다.</li><li data-l="en">The site is set to step aside only to waiting spots, and none is free. By default other spots are used too.</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3><h3 data-l="en">Costs and risks</h3>
+<ul>
+<li data-l="ko">물러나는 로봇은 하던 작업을 취소했다가 다시 받습니다. 더 달리는 거리만큼 늦어집니다.</li><li data-l="en">The robot that steps aside drops its task for a moment and takes it up again. The extra distance makes it later.</li>
+<li data-l="ko">물러난 로봇이 서 있는 동안 다른 로봇은 그 자리를 쓰지 못합니다.</li><li data-l="en">While it stands there, no other robot can use that spot.</li>
+<li data-l="ko">물러나는 이동이 있었다는 기억은 관제를 다시 시작하면 사라집니다. 그 로봇은 다른 로봇과 똑같이 다시 판단합니다.</li><li data-l="en">The memory of the step-aside move is lost when the fleet manager restarts. The robot is then judged like any other.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var P={P:[-4,0],E1:[0,0],E2:[4,0],G:[8,0],O:[0,-4],Q:[4,4],W2:[4,-4]};
+var ONE=[["P","E1"],["E1","O"],["Q","E2"],["E2","G"]];
+function X(m){return 70+(m+4)*42}
+function Y(m){return 210-m*40}
+function xy(n){return[X(P[n][0]),Y(P[n][1])]}
+function line(a,b,attr){return'<line x1="'+a[0]+'" y1="'+a[1]+'" x2="'+b[0]+'" y2="'+b[1]+'" '+attr+'/>'}
+function head(a,b,t,fill){var dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy),ux=dx/l,uy=dy/l,x=a[0]+dx*t,y=a[1]+dy*t;
+return'<path d="M'+(x+ux*7)+' '+(y+uy*7)+'L'+(x-ux*5-uy*6)+' '+(y-uy*5+ux*6)+'L'+(x-ux*5+uy*6)+' '+(y-uy*5-ux*6)+'Z" fill="'+fill+'"/>'}
+function graph(noW){var s="";
+ONE.forEach(function(l){var a=xy(l[0]),b=xy(l[1]);s+=line(a,b,'stroke="var(--lane)" stroke-width="2"')+head(a,b,.6,"var(--lane)")});
+var two=[["E1","E2"]];if(!noW)two.push(["E2","W2"]);
+two.forEach(function(l){var a=xy(l[0]),b=xy(l[1]);s+=line(a,b,'stroke="var(--lane)" stroke-width="2"')+head(a,b,.68,"var(--lane)")+head(b,a,.68,"var(--lane)")});
+Object.keys(P).forEach(function(n){if(noW&&n==="W2")return;var p=xy(n);
+s+='<circle cx="'+p[0]+'" cy="'+p[1]+'" r="7" fill="var(--paper)" stroke="var(--lane)" stroke-width="2"/>';
+if(n==="W2")s+='<text x="'+p[0]+'" y="'+(p[1]+34)+'" text-anchor="middle" class="nid">'+PK.t("W2 대기 자리","W2 waiting spot")+'</text>';
+else{var up=(n==="Q"),dn=(n==="O");
+s+='<text x="'+(p[0]+(up||dn?26:(n==="E2"?32:n==="E1"?-32:-24)))+'" y="'+(p[1]+(up||dn?5:-22))+'" text-anchor="middle" class="nid">'+n+'</text>'}});
+return s}
+function hold(n,c){var p=xy(n);return'<circle cx="'+p[0]+'" cy="'+p[1]+'" r="23" fill="url(#h'+c+')" stroke="var(--'+c+')" stroke-width="2.5"/>'}
+function resv(n,c){var p=xy(n);return'<circle cx="'+p[0]+'" cy="'+p[1]+'" r="23" fill="none" stroke="var(--'+c+')" stroke-width="2.5" stroke-dasharray="6 4"/>'}
+function path(ns,c,off){var d=ns.map(function(n,i){var p=xy(n);return(i?"L":"M")+p[0]+" "+(p[1]+off)}).join("");
+return'<path d="'+d+'" fill="none" stroke="var(--'+c+')" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 9"/>'}
+function robot(n,c,name,wait){var p=xy(n),s='<circle cx="'+p[0]+'" cy="'+p[1]+'" r="15" fill="var(--'+c+')" stroke="var(--paper)" stroke-width="2"/><text x="'+p[0]+'" y="'+(p[1]+5)+'" text-anchor="middle" style="fill:var(--paper);font-weight:700">'+name+'</text>';
+if(wait)s+='<rect x="'+(p[0]+10)+'" y="'+(p[1]+10)+'" width="18" height="16" rx="4" fill="var(--paper)" stroke="var(--fg)"/><path d="M'+(p[0]+16)+' '+(p[1]+14)+'v8M'+(p[0]+22)+' '+(p[1]+14)+'v8" stroke="var(--fg)" stroke-width="2"/>';
+return s}
+function waits(label){var a=xy("E1"),b=xy("E2"),s="",m=(a[0]+b[0])/2;
+[[a[0]+14,a[1]-20,b[0]-14,b[1]-20,-72],[b[0]-14,b[1]+22,a[0]+14,a[1]+22,72]].forEach(function(q){
+var cy=a[1]+q[4];
+s+='<path d="M'+q[0]+' '+q[1]+'Q'+m+' '+cy+' '+q[2]+' '+q[3]+'" fill="none" stroke="var(--bad)" stroke-width="2.5" stroke-dasharray="11 4 3 4"/>';
+s+=head([m,cy],[q[2],q[3]],.92,"var(--bad)")});
+if(label){var y=a[1]-86;s+='<path d="M'+(m-52)+' '+(y-10)+'l6 -6h9l6 6v9l-6 6h-9l-6 -6z" fill="var(--bad)"/><text x="'+(m-41.5)+'" y="'+(y)+'" text-anchor="middle" style="fill:var(--paper);font-weight:700">!</text><text x="'+(m-24)+'" y="'+y+'" style="fill:var(--bad);font-weight:700">'+label+'</text>'}
+return s}
+function note(n,t,c,dy,dx){var p=xy(n);return'<text x="'+(p[0]+(dx||0))+'" y="'+(p[1]+dy)+'" text-anchor="middle" style="fill:var(--'+c+');font-weight:700;font-size:13px">'+t+'</text>'}
+function svg(body,id,desc){return'<svg viewBox="0 0 640 420" role="img" aria-label="'+desc+'"><defs>'+["a","b"].map(function(c){return'<pattern id="h'+c+'" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="var(--'+c+')" stroke-width="2.5"/></pattern>'}).join("")+'</defs>'+body+'</svg>'}
+
+var steps=[
+[["두 대가 동시에 일을 받았습니다","Both get a task at once"],["A의 길은 E1 → E2 → G, B의 길은 E2 → E1 → O입니다.","A's way is E1 → E2 → G. B's way is E2 → E1 → O."],
+ function(){return graph()+path(["E1","E2","G"],"a",-7)+path(["E2","E1","O"],"b",7)+robot("E1","a","A")+robot("E2","b","B")}],
+[["서로를 기다립니다","They wait for each other"],["관제는 상대가 서 있는 지점으로는 보내지 않습니다. 서로 물고 기다리는 것을 관제가 찾아냅니다.","The fleet manager does not send a robot to a spot where the other stands. It notices that they are waiting on each other."],
+ function(){return graph()+hold("E1","a")+hold("E2","b")+waits(PK.t("교착","Deadlock"))+robot("E1","a","A",1)+robot("E2","b","B",1)}],
+[["먼저 돌아갈 길을 찾습니다","First, look for a way round"],["상대를 피해 가는 다른 길이 있으면 그 길로 보냅니다. 여기에는 없으므로 양보로 넘어갑니다.","If there is another way past the other robot, it is sent that way. There is none here, so one must give way."],
+ function(){return graph()+hold("E1","a")+hold("E2","b")+waits(PK.t("돌아갈 길 없음","No way round"))+robot("E1","a","A",1)+robot("E2","b","B",1)}],
+[["물러날 한 대를 고릅니다","Choose the one to step aside"],["덜 급한 작업, 짐이 없는 로봇, 덜 기다린 로봇 순서로 고릅니다. 갈 자리가 있어야 뽑힙니다. 여기서는 B가 W2로 비킬 수 있습니다.","Less urgent task first, then a robot with no load, then the one that has waited less. It must have somewhere to go. Here B can go to W2."],
+ function(){return graph()+hold("E1","a")+hold("E2","b")+resv("W2","b")+path(["E2","W2"],"b",0)+robot("E1","a","A",1)+robot("E2","b","B",1)+note("E2",PK.t("B가 양보","B gives way"),"b",-38,30)}],
+[["B가 비켜섭니다","B steps aside"],["B의 작업을 잠시 멈춰 두고 대기 자리로 보냅니다. 이 길은 A가 차지한 지점을 지나지 않습니다.","B's task is put on hold and it is sent to the waiting spot. This way does not cross the spot A holds."],
+ function(){return graph()+hold("W2","b")+resv("E2","a")+path(["E1","E2","G"],"a",-7)+robot("E1","a","A")+robot("W2","b","B")}],
+[["A가 지나갑니다","A drives past"],["E2가 비었으므로 A는 G까지 갑니다.","E2 is free now, so A drives on to G."],
+ function(){return graph()+hold("G","a")+hold("W2","b")+robot("G","a","A")+robot("W2","b","B")+note("G",PK.t("통과","Through"),"ok",44)}],
+[["B가 작업을 이어 갑니다","B carries on"],["비켜서는 이동이 끝나면 B는 맡았던 작업을 다시 받아 W2에서 O로 갑니다.","When the move aside ends, B gets its task back and drives from W2 to O."],
+ function(){return graph()+path(["W2","E2","E1","O"],"b",7)+hold("O","b")+robot("G","a","A")+robot("O","b","B")+note("O",PK.t("도착","Arrived"),"ok",5,-44)}]
+];
+var i=0,$=function(x){return document.getElementById(x)};
+function draw(){var s=steps[i];$("fig-step").innerHTML=svg(s[2](),"s",s[0]);$("say").innerHTML="<b>"+PK.t(s[0][0],s[0][1])+"</b>"+PK.t(s[1][0],s[1][1]);$("prev").textContent=PK.t("이전","Back");$("next").textContent=PK.t("다음","Next");$("count").textContent=(i+1)+" / "+steps.length;$("prev").disabled=i===0;$("next").disabled=i===steps.length-1}
+$("prev").onclick=function(){i--;draw()};
+$("next").onclick=function(){i++;draw()};
+PK.onLang(function(){$("fig-problem").innerHTML=svg(steps[1][2](),"p","A와 B가 양방향 통로의 양 끝에서 서로를 기다리는 교착");
+$("fig-limit").innerHTML=svg(graph(true)+hold("E1","a")+hold("E2","b")+waits(PK.t("사람이 풀어야 함","A person must clear it"))+robot("E1","a","A",1)+robot("E2","b","B",1),"l","대기 노드가 없어 교착이 남는 장면");draw()});
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc beee991e2bfec388d0c9bb105351a5d7ec7d9a2c604090eb559b7c2d8a4acba1 # shrinks to case = Case { positions: [(77.64461381213928, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 96.26519079310165)], charging: [false, false, false, false], links: [(3, 2, Some(55.00721217633913)), (0, 2, Some(0.0)), (0, 0, None), (3, 0, Some(0.0)), (0, 0, None), (0, 0, None)], closed_nodes: [], closed_links: [], start: 3, goal: 2 }
+cc 2b36923bc6cc1682ddbe1dfe4967d4fcfab1d27f6c2eb1896d5af1f99361365c # shrinks to case = Case { positions: [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)], charging: [false, true, false], links: [(0, 1, None), (0, 0, None), (1, 2, None)], closed_nodes: [], closed_links: [], start: 0, goal: 2 }

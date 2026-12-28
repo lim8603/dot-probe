@@ -1,0 +1,15 @@
+[package]
+name = "probe-device-imu-virtual"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Virtual IMU: behavioural (not physical) ImuPort of a robot standing still, level or tilted as a test or a simulation sets it, for Simulation-First boot (ADR-017)."
+
+[dependencies]
+probe-device = { path = "../../../../ports/probe-device" }
+probe-device-link-virtual = { path = "../../links/probe-device-link-virtual" }
+
+[lints]
+workspace = true

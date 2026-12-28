@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+
+<div style="{{ wrap }}">
+  <span style="{{ searchIconWrap }}">{{ searchIconEl }}</span>
+  <input style="{{ inputStyle }}" value="{{ displayValue }}" placeholder="{{ placeholderText }}" onFocus="{{ onFocus }}" onChange="{{ onChangeInput }}" onBlur="{{ onBlurInput }}"></input>
+  <span style="{{ chevronWrap }}">{{ chevronIconEl }}</span>
+  <sc-if value="{{ isOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ menu }}">
+      <sc-for list="{{ rows }}" as="rw" hint-placeholder-count="6">
+        <div style="{{ rw._style }}" onMouseDown="{{ rw._onPick }}">{{ rw.label }}</div>
+      </sc-for>
+      <sc-if value="{{ rowsEmpty }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ emptyRow }}">일치하는 항목이 없습니다</div>
+      </sc-if>
+    </div>
+  </sc-if>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:220,&quot;height&quot;:40},&quot;value&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;placeholder&quot;:{&quot;editor&quot;:null,&quot;default&quot;:&quot;&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;allLabel&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;전체&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;width&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;180px&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;options&quot;:{&quot;editor&quot;:null,&quot;default&quot;:[],&quot;tsType&quot;:&quot;string[]&quot;},&quot;onSelect&quot;:{&quot;editor&quot;:null,&quot;default&quot;:null,&quot;tsType&quot;:&quot;(v: string) =&gt; void&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;}}">
+class Component extends DCLogic {
+  palette() {
+    return this.props.dark ? {
+      paper: "#1E1E1E", border: "#333", text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A",
+      primary: "#42A5F5", rowHover: "rgba(255,255,255,.06)", menuBg: "#242424",
+    } : {
+      paper: "#ffffff", border: "#e0e0e0", text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373",
+      primary: "#1565C0", rowHover: "#f2f4f6", menuBg: "#ffffff",
+    };
+  }
+  icon(name, size) {
+    const s = size || 13;
+    const svg = (children) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", style: { flex: "none" } }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    if (name === "search") return svg([React.createElement("circle", { key: "c", cx: 11, cy: 11, r: 8 }), p("m21 21-4.35-4.35", "a")]);
+    return svg([p("m6 9 6 6 6-6", "a")]);
+  }
+  renderVals() {
+    const t = this.palette();
+    const s = this.state || {};
+    const options = this.props.options || [];
+    const value = this.props.value || "";
+    const allLabel = this.props.allLabel || "전체";
+    const width = this.props.width || "180px";
+    const open = !!s.open;
+    const typed = s.typed;
+    const displayValue = open ? (typed !== undefined && typed !== null ? typed : (value ? value : "")) : (value ? value : "");
+    const q = (typed || "").toLowerCase();
+    const filtered = (typed === undefined || typed === null || typed === "") ? options : options.filter(o => o.toLowerCase().indexOf(q) !== -1);
+    const allRow = {
+      label: allLabel,
+      _style: "padding:7px 11px; font-size:12.5px; font-weight:600; cursor:pointer; color:" + (!value ? t.primary : t.text) + ";",
+      _onPick: (e) => { e.preventDefault(); this.setState({ open: false, typed: undefined }); this.props.onSelect && this.props.onSelect(""); },
+    };
+    const optRows = filtered.map(o => ({
+      label: o,
+      _style: "padding:7px 11px; font-size:12.5px; font-weight:600; cursor:pointer; color:" + (o === value ? t.primary : t.text) + ";",
+      _onPick: (e) => { e.preventDefault(); this.setState({ open: false, typed: undefined }); this.props.onSelect && this.props.onSelect(o); },
+    }));
+    return {
+      wrap: "position:relative; width:" + width + "; flex:none;",
+      // height · radius 는 부르는 쪽이 폼 컨트롤 한 키에 맞춘다(기본 30 · 4 = 필터 바)
+      inputStyle: "width:100%; box-sizing:border-box; height:" + (this.props.height || "30px") + "; padding:0 26px 0 28px; border-radius:" + (this.props.radius || "4px") + "; border:1px solid " + (open ? t.primary : t.border) + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; font-weight:600;",
+      placeholderText: allLabel,
+      displayValue: displayValue,
+      searchIconWrap: "position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
+      searchIconEl: this.icon("search", 13),
+      chevronWrap: "position:absolute; right:8px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
+      chevronIconEl: this.icon("chevron", 13),
+      onFocus: () => this.setState({ open: true }),
+      onChangeInput: (e) => this.setState({ typed: e.target.value, open: true }),
+      onBlurInput: () => this.setState({ open: false, typed: undefined }),
+      isOpen: open,
+      menu: "position:absolute; z-index:30; top:calc(100% + 3px); left:0; right:0; max-height:220px; overflow-y:auto; border:1px solid " + t.border + "; border-radius:6px; background:" + t.menuBg + "; box-shadow:0 8px 20px rgba(0,0,0,.18);",
+      rows: [allRow].concat(optRows),
+      rowsEmpty: optRows.length === 0 && !!(typed),
+      emptyRow: "padding:8px 11px; font-size:12px; color:" + t.textFaint + ";",
+    };
+  }
+}
+
+</script>
+</body>
+</html>

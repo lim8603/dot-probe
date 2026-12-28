@@ -1,0 +1,70 @@
+[package]
+name = "probe-runtime"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Process architecture — RT control/safety threads, algorithm threads, async bridge, supervisor."
+
+[dependencies]
+probe-robot = { path = "../probe-robot" }
+probe-device = { path = "../../ports/probe-device" }
+probe-attachment = { path = "../../ports/probe-attachment" }
+probe-profile = { path = "../../ports/probe-profile" }
+probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
+probe-clock = { path = "../probe-clock" }
+probe-localization = { path = "../../ports/probe-localization" }
+probe-navigation = { path = "../../ports/probe-navigation" }
+probe-perception = { path = "../../ports/probe-perception" }
+probe-recording = { path = "../../ports/probe-recording" }
+tokio = { workspace = true }
+crossbeam-channel = { workspace = true }
+rtrb = { workspace = true }
+assert_no_alloc = { workspace = true }
+async-trait = { workspace = true }
+tracing = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+toml = "0.8"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc = "0.2"
+
+# The host's time since boot, suspend not counted (`host_clock`); the version the
+# workspace already pulls in, so the graph holds one copy.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = ["Win32_System_WindowsProgramming"] }
+
+[features]
+# Constructors that let another crate's tests stand in for a running runtime, such
+# as attachment ends over cells the test publishes itself. Enabled from dev-dependencies
+# only.
+test-support = []
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full", "test-util"] }
+# Settings written as the fleet stores them.
+serde_json = { workspace = true }
+
+# Model checker for `exchange`; only built under `RUSTFLAGS="--cfg loom"`.
+[target.'cfg(loom)'.dev-dependencies]
+loom = "0.7"
+
+[lints.rust]
+# `realtime::sys` calls libc for memory locking, thread scheduling and CPU
+# affinity, which needs `unsafe` blocks. The workspace `unsafe_code = "forbid"`
+# cannot be overridden by `#[allow(unsafe_code)]`, so this crate opts out of the
+# workspace tables, downgrades the lint to `deny` and allows it only on that
+# module.
+unsafe_code = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
+
+[lints.clippy]
+# Mirrors `[workspace.lints.clippy]`, which opting out of the workspace tables
+# drops.
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"

@@ -1,0 +1,1517 @@
+syntax = "proto3";
+
+package conduit;
+
+// The conduit L0 contract — Probe's public, full-fidelity robot channel
+// (ADR-052). The `.proto` itself is the public spec (openly-more, not
+// secret-better): partners read it to speak conduit.
+//
+// Where a VDA5050 Order is a flat, linear node sequence, a conduit Dispatch
+// carries the mission context (`mission_id`, the verbatim `mission_source`)
+// and the state stream carries the executing task and mission — the
+// full-fidelity execution state VDA5050's projection drops (ADR-051 §D2).
+// That fidelity is what lets the fleet recover in-flight work from the robot's
+// report after a restart, with no store.
+//
+// The messages ride MQTT, one prost-encoded message per publish, on per-robot
+// topics `/tenants/{robot}/conduit/<leaf>` (ADR-052 §D6, ADR-053):
+//
+// - cmd (Fleet -> Robot): DispatchRequest, a task within its mission. The
+//   robot answers on ack with a DispatchAck, correlated by task_id.
+// - state (Robot -> Fleet, retained): RobotState, sent on every change and
+//   again at least once a second while nothing changes. The fleet tells a lost
+//   robot from an idle one by this beat: a robot silent past the fleet's
+//   offline threshold reads as offline.
+// - interrupt (Fleet -> Robot): InterruptRequest, to intervene mid-task. The
+//   reply on interrupt_ack says whether the robot took the interrupt, not how
+//   it ended: a task the interrupt ends arrives on event, the hold on
+//   RobotState.paused.
+// - event (Robot -> Fleet): RobotEvent, one of TaskFailed, a task that ended
+//   without completing, or RouteReport, the answer to a SAY_ROUTE interrupt.
+//   Completion rides state (`completed_tasks`); an ending is an event, not
+//   state, so it is not re-announced on reconnect.
+// - announce (Robot -> Fleet, retained), init and sync (Fleet -> Robot): the
+//   handover (ADR-088). The robot announces itself on every connection and
+//   after every boot; the fleet answers with the handover for that boot
+//   (InitRobot) and keeps the robot current with one scope at a time
+//   (SyncRobot). Init and sync are not retained: the fleet answers every
+//   announcement with the whole handover, so a robot that comes back gets the
+//   latest one.
+// - counters (Robot -> Fleet, retained): RobotCounters, the newest row of the
+//   robot's lifetime counters (ADR-091). counters_cmd (Fleet -> Robot) carries
+//   a CountersCommand, sent only to a robot that names the command in
+//   RobotAnnounce.software_features; the reply comes on counters_reply,
+//   correlated by request_id. Neither is retained.
+// - settings (Robot -> Fleet, retained): RobotSettingsReport, what the robot
+//   makes of the settings the fleet handed it, on every connection and whenever
+//   it changes.
+
+message DispatchRequest {
+  string task_id = 1;              // uuid
+  string task_type = 2;
+  string mission_id = 3;           // uuid — the mission this task belongs to; VDA5050 has no place for it
+  string mission_source = 4;       // verbatim mission JSON — full fidelity a flat Order cannot carry
+  repeated string depends_on = 5;  // uuids — the task's DAG dependencies; VDA5050's linear sequence cannot express fan-in/out
+  string external_id = 6;          // upstream order identity (MES/WMS/console); VDA5050 collapses the order wrapper (orderId = task id)
+  // The work at an equipment port, when the task has one (ADR-085). Absent for a
+  // task that works no port.
+  EquipmentStep equipment = 7;
+  // The node or port the task works on, typed by the fleet against the world in
+  // force when it dispatches (ADR-060). Absent for a task bound to no place.
+  TaskTarget target = 8;
+  // Which try of this task the dispatch is: 1 the first, raised each time the work
+  // goes out again after it stopped. A report on the task gives it back, so the
+  // fleet tells a late report of an earlier try from one of this try. 0 = a fleet
+  // that does not number its tries.
+  uint32 attempt = 9;
+  // The route the fleet allows, as node ids of the layout `layout` names. No
+  // coordinates: the robot reads them from that layout. Empty for a task that
+  // does not drive.
+  repeated string route = 10;
+  // The layout the fleet planned with. A robot with another layout switched on
+  // refuses the dispatch with reason "layout_mismatch", as it does a route node
+  // its layout lacks and a route that names no layout. Absent = a fleet that
+  // names none.
+  LayoutRef layout = 11;
+  // Stay on the contact node once the work at the port ends: the protocol's
+  // closing signals run, its undock drive does not, and the robot leaves by the
+  // back link with its next move (ADR-095). False = undock as the protocol says.
+  bool stay_docked = 12;
+  // The robot stands on the route's first link, from route[0] to route[1],
+  // between the two: it drives on along that link from where it stands, as the
+  // link is driven, and turns nowhere on it. Sent only to a robot whose
+  // AnnouncedDrive says joins_links. False = it starts from route[0].
+  bool starts_on_link = 13;
+  // What the fleet knows to be aboard the robot as the task starts. The robot
+  // drives by it where its own load sensor says nothing (ADR-099). Absent = not
+  // known, as from a fleet that does not say.
+  LoadAboard load = 14;
+  // The doors on the route, in the order the robot meets them (ADR-102). Sent
+  // only to a robot that speaks the contract, which reads them and so does not
+  // drive into a closed door. A robot refuses a dispatch whose doors it cannot
+  // run rather than drive through them unasked.
+  repeated DoorPass doors = 15;
+  // How far along `route` the robot may drive at first: the index of the node it
+  // stops at, slowing to stand on it, until a RELEASE interrupt lets it on (ADR-103).
+  // 0 = it waits at route[0]; at least 1 with starts_on_link. Never inside a door
+  // pass or a dock approach: the robot starts a door's or a dock's handshake only
+  // once the release covers the node past the door or the dock node, and refuses a
+  // dispatch whose release ends inside a door pass. Standing where its release ends,
+  // it does not turn toward the next link before a release covers it: the fleet may
+  // call its task off there. Absent = the whole route.
+  optional uint32 released_until = 16;
+  // The robot stands off `route`'s one node, within the rejoin reach of it, and
+  // drives onto it from there without turning on the spot: the node is where it
+  // goes, not where it starts (ADR-107). `released_until` is absent or 0. A robot
+  // refuses one it cannot drive without turning, or from farther than the reach,
+  // as it takes it.
+  bool rejoin = 17;
+  // How far past the node at `released_until` the robot may drive at first, along
+  // the link to the next route node, mm. 0 = it stops on the node. Not 0 only for a
+  // robot whose AnnouncedDrive says stops_on_links; a robot that does not stop
+  // between nodes refuses one (ADR-113).
+  uint32 released_beyond_mm = 18;
+}
+
+// A door on a task's route, resolved for the robot (ADR-102). The robot runs the
+// protocol's stages before its pass standing on `before`, drives the route from
+// `before` to `after` holding its lines up through the door, and runs the stages
+// after the pass standing on `after`. The pass is where the route runs straight
+// from `before` to `after`; a route's passes come in route order, each past the
+// one before it, and a door node the route meets elsewhere (coming back over it
+// from the link beside it, say) is no pass. The robot drops its lines only on
+// the two nodes, since dropped inside the door would close on it.
+message DoorPass {
+  string equipment_id = 1;     // the door's placement id in the world
+  string port = 2;             // the door's port on the side the robot comes from
+  string before = 3;           // route node in front of the door, where the robot asks it open
+  string after = 4;            // route node past the door, clear of its sweep, where it asks it closed
+  ResolvedProtocol protocol = 5;  // the door's protocol, with the port's stage timeout overrides and pause limit written in
+  string comm_id = 6;          // the port's PIO radio address; empty for an infrared door
+  uint32 retries = 7;          // how many times a failure in front of the door may start over; 0 = never, at most 255
+}
+
+// A robot's load as a task starts, as far as the fleet knows. The fleet says
+// EMPTY only on evidence the robot was emptied: a drop the equipment's handshake
+// confirmed, or a person who said so. Its memory of the robot's last order alone
+// stays UNKNOWN, which the robot drives as the strictest load it may carry.
+message LoadAboard {
+  LoadState state = 1;
+  // Number 2 carried the payload types as bare names, before a payload said its slot.
+  reserved 2;
+  // The payloads aboard; empty for LADEN = something aboard, not known what. Empty
+  // unless LADEN.
+  repeated AboardPayload payloads = 3;
+}
+
+// One payload aboard, and where it sits.
+message AboardPayload {
+  // Its payload type, as RobotSettings.drive.loads names it; empty = not known what.
+  string payload = 1;
+  // The slot of the robot model's payload deck it sits in; empty = not known which.
+  string slot = 2;
+}
+
+enum LoadState {
+  LOAD_STATE_UNKNOWN = 0;
+  LOAD_STATE_EMPTY = 1;
+  LOAD_STATE_LADEN = 2;
+}
+
+// A layout bundle by name: the map it draws and the SHA-256 (hex) of its bytes
+// (ADR-087).
+message LayoutRef {
+  string map = 1;
+  string hash = 2;
+}
+
+// A layout the robot reports. The message is there when the robot reports the
+// slot at all; `layout` absent inside it = the robot has none there.
+message LayoutSlot {
+  LayoutRef layout = 1;
+}
+
+// Where to fetch a bundle and what it must hash to (ADR-087).
+message BundleNotice {
+  string kind = 1;   // "layout"
+  string map = 2;
+  string hash = 3;   // SHA-256 of the bytes, hex
+  uint64 size = 4;   // bytes
+  // `https://{fleet}/files/v1/{kind}/{hash}` on the active fleet's bundle
+  // listener, which takes the robot's client certificate. Empty when the fleet
+  // serves no bundles: the robot can switch on only one it already holds.
+  string url = 5;
+}
+
+message TaskTarget {
+  oneof place {
+    string node_id = 1;   // a route node: drive there and wait
+    PortTarget port = 2;  // a port, where the payload changes hands
+  }
+}
+
+message PortTarget {
+  string port = 1;
+  // The equipment placement the port belongs to; empty for a port that is a
+  // physical place only, such as a floor spot, where no handshake runs.
+  string equipment_id = 2;
+}
+
+// A task's work at an equipment port, resolved by the fleet. The robot never
+// reaches the Solution's data, so the dispatch carries everything the robot needs
+// to dock, run the handshake and start over; the way into the dock is the entry
+// link of the layout the robot holds. A drive whose last node is a contact node
+// carries the work waiting there too, so the robot knows whether to stop at the
+// entry node for the handshake. See ADR-094.
+message EquipmentStep {
+  string equipment_id = 1;   // the equipment instance's placement id in the world
+  string port = 2;           // the port's id within the equipment
+  // The route node inside the dock the robot stands on to work the port. The node
+  // before it on the route is the entry node: the handshake starts there,
+  // undocking ends there and a retry starts over from there.
+  string contact_node = 3;
+  optional int32 level = 4;  // the port's place in its node's stack, low to high; absent for a node with one port
+  // A port's position and facing, and its height above the equipment's base, from
+  // when the contact node was read as the node in front of the equipment.
+  reserved 5, 11;
+  reserved "dock_pose", "height_mm";
+  DockTolerance dock_tolerance = 6;  // stopping on the contact node; the port's own, absent = the robot model's
+  TransferDirection direction = 7;
+  // The handshake the robot runs. Absent when it runs none here: the port has no
+  // protocol, or the fleet runs it.
+  ResolvedProtocol protocol = 8;
+  string comm_id = 9;        // the port's PIO radio address; empty for an infrared port and one that trades no signals
+  uint32 retries = 10;       // how many times a failure before the transfer may start over; 0 = never, at most 255
+  ContactOffset contact_offset = 12;  // where the port sits from the contact node; absent = never measured
+  // The slot of the robot's payload deck the payload goes into (RECEIVE) or comes
+  // out of (DELIVER), as the robot model names it. Empty = the fleet names none, and
+  // the robot uses its one slot. A robot refuses a slot it cannot work rather than
+  // move a payload through another (ADR-114).
+  string slot = 13;
+}
+
+// Where a port sits from its contact node, in mm: x into the dock along the entry
+// link's arrival direction, y to its left, z up from the floor at the contact
+// node to the port's load surface.
+message ContactOffset {
+  int32 x_mm = 1;
+  int32 y_mm = 2;
+  int32 z_mm = 3;
+}
+
+// How far a robot stopped on the contact node may stand from it and still transfer.
+message DockTolerance {
+  double position_m = 1;
+  double heading_rad = 2;
+}
+
+// Which way the payload moves, from the robot's side. A robot refuses a dispatch
+// whose direction it cannot read rather than guess it. Unspecified is a field
+// that went missing, never "no payload": that is said with NONE, so a damaged
+// pick or drop cannot read as work that moves nothing.
+enum TransferDirection {
+  TRANSFER_DIRECTION_UNSPECIFIED = 0;
+  TRANSFER_DIRECTION_RECEIVE = 1;  // the robot takes the payload from the equipment (a pick)
+  TRANSFER_DIRECTION_DELIVER = 2;  // the robot hands the payload to the equipment (a drop)
+  TRANSFER_DIRECTION_NONE = 3;     // the work moves no payload (a charger)
+}
+
+// A protocol version pinned by the solution, as the robot runs it at this port.
+message ResolvedProtocol {
+  string id = 1;
+  uint32 version = 2;
+  // The pinned body's digest. It names the version: the body below differs from
+  // the pinned one by the port's stage timeout overrides and pause limit.
+  string digest = 3;
+  string medium = 4;         // IR or RF: the PIO module the robot talks through
+  bool active_low = 5;       // signals are asserted by a low line
+  // The protocol body as JSON (the Solution API's ProtocolBody: signals, stages,
+  // branches, pause_limit_s, taken_over), with the port's stage timeout overrides
+  // and pause limit written in. A robot ignores a member it does not know: one that
+  // does not know taken_over ends the transfer as an error when a person takes over.
+  string body = 6;
+}
+
+message DispatchAck {
+  bool accepted = 1;
+  // Set when accepted = false. "no_handover": the robot has not taken the
+  // handover of this boot yet (ADR-088); "layout_mismatch": see
+  // DispatchRequest.layout; "drive_settings_refused": see RobotSettings.
+  string reason = 2;
+  string task_id = 3;         // uuid — the dispatch this acks; correlates the reply over MQTT's pub/sub
+}
+
+message RobotState {
+  string robot_id = 1;        // uuid
+  double x = 2;
+  double y = 3;
+  double theta = 4;
+  // The task/mission the robot is executing, if any — the full-fidelity
+  // execution state that survives a fleet restart (ADR-051 D2). Empty when idle.
+  string executing_task = 5;      // uuid or empty
+  string executing_mission = 6;   // uuid or empty
+  // Tasks of the current mission the robot has already finished (ADR-051 D2).
+  // After a fleet restart this advances the fleet's frontier so finished legs are
+  // not re-run — the mission progress a flat VDA5050 State cannot carry (its
+  // nodeStates drop off as nodes are traversed). Empty in the common case; a
+  // recovering robot lists what it completed while the fleet was down.
+  repeated string completed_tasks = 7;  // uuids
+  // The robot's current active-alarm set (ADR-054) — the detail behind the
+  // one-bit fault. conduit carries the full grade + recovery kind that a flat
+  // VDA5050 State cannot (two error levels, no recovery hint). A snapshot, not a
+  // delta: the fleet reconciles this set each frame. Empty when the robot has none.
+  repeated Alarm alarms = 8;
+  // Whether the robot is holding still on a Pause interrupt. The run state is kept:
+  // a paused robot is still on its task and Resume carries on from where it stopped.
+  bool paused = 9;
+  // The robot's own load sensor. After a reset this is how the fleet learns
+  // whether a failed transfer left the payload on the robot (ADR-085).
+  LoadSense load = 10;
+  // The robot's side of the handover (ADR-088). Empty or absent on a robot that
+  // does not announce itself.
+  string boot_id = 11;           // this boot: a new value each time the robot starts
+  string handover_boot_id = 12;  // the boot the last InitRobot the robot took was for
+  optional int64 wall_clock_ms = 13;  // the robot's wall clock, Unix ms, UTC
+  optional int32 utc_offset_s = 14;   // the local offset from UTC it uses now, seconds east
+  OperatingMode mode = 15;
+  // State of charge, 0 to 1. Absent on a robot that does not know it, as before its
+  // battery management is first read: the fleet reads that as not known, neither
+  // full nor empty (ADR-114).
+  optional double battery = 16;
+  // Whether the robot knows where it stands. Absent reads as not localized: the
+  // fleet then takes nothing from x and y, which may be the origin of a frame
+  // without a pose.
+  optional bool localized = 17;
+  LayoutSlot layout_active = 18;  // the layout switched on
+  LayoutSlot layout_ready = 19;   // received and verified, not switched on yet
+  // What the robot is doing (ADR-079 Amendment 8). UNSPECIFIED: not reported, and
+  // the fleet reads a robot on a task as navigating and any other as idle.
+  RunState run_state = 20;
+  // The number of the newest row of the robot's lifetime counters' report chain,
+  // the row RobotCounters carries: a fleet that holds an older one has a report
+  // coming. Absent on a robot that has reported nothing, or does not say: no
+  // report, not zero. See ADR-091.
+  optional uint64 counters_revision = 21;
+  // What the robot checks of itself and how far it has got: the check running,
+  // or the last one finished, until the next one starts. Shown, never judged:
+  // the run state and a held-back task end keep work away, and the alarm set
+  // carries what a failed step means. Absent on a robot that does not say.
+  // See ADR-090.
+  SelfCheck self_check = 22;
+  // The hash of the settings the robot holds, as the fleet handed it over with them
+  // (InitRobot.robot_settings_hash, SyncRobot.hash): it says they arrived and were
+  // read, not that each was taken, which RobotSettingsReport says. Empty when it
+  // holds none from a fleet, absent on a robot that does not say.
+  optional string robot_settings_hash = 23;
+  // How far along the executing task's route the robot has got: the index in
+  // that DispatchRequest's `route` of the node it drives to next. 0 while it
+  // heads for the first node, which it drives to first from wherever it stands;
+  // the route's length once it has reached the last. Only the robot knows
+  // whether it has reached a node, so the fleet reads what lies ahead from
+  // here (ADR-051). Absent on a robot that does not say, or with no route.
+  optional uint32 route_next = 24;
+  // How fast the robot moves, as it measures it, not as it was told: in its own
+  // frame, as VDA5050 `velocity`. Absent on a robot that does not say.
+  Velocity velocity = 25;
+  // The limits the robot drives by now, each axis with what set it, so a screen
+  // shows the robot's own numbers (ADR-099). Absent on a robot that does not
+  // say. A frame need not go out for a value that moved while its source held,
+  // such as a battery limit while the robot drives: the next frame carries it.
+  DriveLimitsReport drive_limits = 26;
+  // Doors the robot drove through and could not get closed since its last frame
+  // (ADR-102). Each rides one frame only, as an alarm raised and cleared between
+  // frames does: an event, not state. Not a failure of the task, which goes on:
+  // the fleet raises it against the door.
+  repeated DoorLeftOpen doors_left_open = 27;
+  // Number 28 carried the release as a bare index; the release is the ReleaseHeld
+  // message now, field 35 (ADR-113).
+  reserved 28;
+  reserved "released_until";
+  // How far past where its body front comes to rest, at most, the robot's
+  // forward fields reach while it slows to stand on a node at the hardest it
+  // slows carrying nothing, mm, rounded up. The fleet compares it with the
+  // front margin its interference table reads the robot by. Absent on a robot
+  // without field sets, or one that does not say. See ADR-105.
+  optional uint32 field_stand_reach_mm = 29;
+  // The last task the robot ended without completing it, carried in every frame
+  // from the moment it ends until the robot takes its next dispatch. The
+  // TaskFailed event of that ending is lost when the link was already down as it
+  // went out; this copy reaches the fleet with the first frame that does, and in
+  // the same frame that shows the robot off the task, so the fleet never sees the
+  // task gone without why. The fleet reads it as it reads TaskFailed, once per
+  // task and attempt. Absent when nothing has ended so since the last dispatch,
+  // or on a robot that does not say.
+  TaskFailed last_failure = 30;
+  // The robot's wireless link as it last read it. Absent on a robot that does not
+  // read its link. See ADR-110.
+  LinkReport link = 31;
+  // System resets a person asked for at the robot's panel and the robot refused
+  // since its last frame. Each rides one frame, and again after a frame that was
+  // dropped, as doors_left_open does: an event, not state, which the fleet notes
+  // on its timeline once per boot_id and seq. Not an alarm: nothing the robot
+  // reads would show it over.
+  repeated SystemResetRefusal system_reset_refusals = 32;
+  // The robot took a system reset and its process is ending, for its agent to
+  // start it again. Carried in every frame from that moment until the process
+  // ends, so the frame the fleet hears last says why the robot went silent.
+  bool ending_for_system_reset = 33;
+  // The SPEED_CAP the robot holds for its executing task, the last it took, as
+  // it took it, whether the cap binds its speed or not. The fleet reads it to
+  // know a cap arrived and sends the latest again while this is older, and after
+  // a restart numbers its next cap on from it. Absent when the robot holds none
+  // for its task, or on a robot that does not say. See ADR-103.
+  SpeedCapHeld speed_cap = 34;
+  // The release the robot holds for its executing task: what its dispatch released
+  // or the last RELEASE it took (ADR-103). The fleet reads it to know a release
+  // arrived and, after a restart, as what the robot holds. Absent on a robot that
+  // does not say, or with no route.
+  ReleaseHeld release = 35;
+  // Where the robot stands on the link into `route_next`: the distance from the
+  // node before it, along the link as the layout draws it, mm. Absent while
+  // `route_next` is absent, 0 or the route's length, and on a robot that does not
+  // say. A continuous value like the pose, so it never makes a frame go out on its
+  // own (ADR-113).
+  optional uint32 route_offset_mm = 36;
+  // The route the robot holds for its executing task. Absent on a robot that does
+  // not say; present with no `route` inside when it says it holds none (ADR-113).
+  HeldRouteReport held_route = 37;
+  // The map the pose x, y and theta are in, by the name a layout carries
+  // (LayoutRef.map; VDA5050 agvPosition.mapId). Absent or empty on a robot that
+  // does not say (ADR-113).
+  optional string map_id = 38;
+  // The height in that map, m. Shown, never judged: the map names the floor. Absent
+  // on a robot that does not say (ADR-113).
+  optional double z = 39;
+  // What each slot of the payload deck reads by its own sensor, for a robot with
+  // more than one, each slot at most once. A slot that is not listed is not
+  // reported. `load` still says whether anything is aboard at all: PRESENT when any
+  // slot reads PRESENT, ABSENT only when every slot reads ABSENT (ADR-114).
+  repeated SlotLoad slot_loads = 40;
+  // The robot holds its executing task but does not stand on that task's route: a
+  // person moved it. It stands and waits for a route from where it is, and the
+  // fleet gives it one. Only the robot judges whether it is on its route, so the
+  // fleet does not work it out from the pose. False again once the robot takes a
+  // new route, is put back on the one it holds, or ends the task, and while a
+  // person has it: where they leave it is what counts. Not an alarm:
+  // nothing is wrong with the robot. Absent on a robot that does not say. See
+  // ADR-018.
+  optional bool awaits_route = 41;
+}
+
+// One slot's own load sensor.
+message SlotLoad {
+  string slot = 1;  // the slot's id in the robot model's payload deck
+  LoadSense load = 2;
+}
+
+// The release a robot holds: the last RELEASE it took, or what its dispatch
+// released. Mirrors SpeedCapHeld (ADR-113).
+message ReleaseHeld {
+  // The number of that release within the try; 0 for what the dispatch released.
+  // The fleet reads it to know a release arrived and numbers its next one on from
+  // it after a restart. A robot does not drop a release for its revision.
+  uint32 revision = 1;
+  // The index in the dispatch's `route` of the last node released.
+  uint32 until = 2;
+  // How far past the node at `until` the robot holds the release, along the link
+  // to the next route node, mm. 0 = up to the node.
+  uint32 beyond_mm = 3;
+}
+
+// The route a robot says it holds. The message is there when the robot says it at
+// all; `route` absent inside it = the robot holds none (ADR-113).
+message HeldRouteReport {
+  HeldRoute route = 1;
+}
+
+// The route a robot holds, without its nodes: what the fleet recomputes `hash`
+// from, with the nodes of a RouteReport.
+message HeldRoute {
+  // The try of the task the route came with (DispatchRequest.attempt).
+  uint32 attempt = 1;
+  // The route's name: the first 16 hex digits (lowercase) of the SHA-256 of
+  //   1. the layout's hash (LayoutRef.hash) as UTF-8, behind its length in bytes
+  //      as a uint32 big-endian; length 0 when the route names no layout,
+  //   2. starts_on_link, one byte, 0x00 or 0x01,
+  //   3. rejoin, one byte, 0x00 or 0x01,
+  //   4. the number of route nodes, uint32 big-endian,
+  //   5. each node id as UTF-8, behind its length in bytes as a uint32 big-endian.
+  // Test vectors (layout.hash, starts_on_link, rejoin, route -> hash):
+  //   "00ff", false, false, [N1, N2, N3] -> 4277c6d141ae8379
+  //           (bytes 00000004 30306666 00 00 00000003 00000002 4e31 00000002 4e32
+  //            00000002 4e33)
+  //   none,   true,  false, [A, B]       -> ce6b404bb392c0d0
+  //   "00ff", false, true,  [N1]         -> c2d079569840bcbf
+  string hash = 2;
+  // The layout the route was planned on, as the dispatch carried it: not the one
+  // the robot has switched on. Absent for a dispatch that named none.
+  LayoutRef layout = 3;
+  bool starts_on_link = 4;  // DispatchRequest.starts_on_link
+  bool rejoin = 5;          // DispatchRequest.rejoin
+}
+
+// The robot's answer to SAY_ROUTE: the route it holds, with its nodes (ADR-113).
+message RouteReport {
+  // The task the route is held for; empty when the robot holds none.
+  string task_id = 1;
+  // Absent when the robot holds no route; then `nodes` is empty too.
+  HeldRoute route = 2;
+  // The route's node ids in order, as the dispatch carried them.
+  repeated string nodes = 3;
+}
+
+// What a robot publishes on the event topic, one per message.
+message RobotEvent {
+  oneof event {
+    TaskFailed task_failed = 1;
+    // An answer to SAY_ROUTE, once per question. Not retained, so a robot that
+    // reconnects does not repeat it.
+    RouteReport route_report = 2;
+  }
+}
+
+// A flow cap a robot holds: the SPEED_CAP it took last for its executing task.
+message SpeedCapHeld {
+  uint32 revision = 1;
+  // mm/s. Absent = that revision lifted the cap.
+  optional uint32 speed_mmps = 2;
+}
+
+// A system reset the robot refused.
+message SystemResetRefusal {
+  // Counts the refusals of this boot, from 1: with boot_id, what tells a frame
+  // that repeats one from a new one.
+  uint32 seq = 1;
+  SystemResetRefusalReason reason = 2;
+}
+
+// Why the robot refused a system reset. A fleet reads a value it does not know
+// as an unknown reason, not as no refusal.
+enum SystemResetRefusalReason {
+  SYSTEM_RESET_REFUSAL_REASON_UNSPECIFIED = 0;
+  // It is moving: ending its process would stop it abruptly.
+  SYSTEM_RESET_REFUSAL_REASON_MOVING = 1;
+  // It is in automatic, past start-up, with nothing to recover from: a person
+  // turns the key out of automatic first, which hands its work back on purpose.
+  SYSTEM_RESET_REFUSAL_REASON_AUTOMATIC_WITH_NOTHING_TO_RECOVER = 2;
+  // No agent would start its process again: it would stay off.
+  SYSTEM_RESET_REFUSAL_REASON_NO_AGENT = 3;
+}
+
+// A robot's wireless link, read as one sample: Wi-Fi and cellular in the same
+// fields, so one map draws both by strength and quality. A field the robot could
+// not read is absent, never zero. See ADR-110.
+message LinkReport {
+  LinkMedium medium = 1;
+  // Wi-Fi: the RSSI. Cellular: the RSRP. dBm.
+  optional sint32 signal_dbm = 2;
+  // Wi-Fi: the SNR. Cellular: the SINR. dB.
+  optional sint32 quality_db = 3;
+  // Cellular only: the RSRQ, dB.
+  optional sint32 rsrq_db = 4;
+  // Wi-Fi: the access point's BSSID. Cellular: the cell id. Empty when not read.
+  string attach_id = 5;
+  // Wi-Fi: the channel, as "ch36". Cellular: the band, as "n78". Empty when not
+  // read.
+  string band = 6;
+  // Totals since this boot, the frame's boot_id: the fleet takes the difference
+  // between the samples it gets, so the frames lost in a weak spot still count
+  // there. A new boot starts them again.
+  optional uint64 retries = 7;
+  optional uint64 failures = 8;
+  // Moves to another access point or cell.
+  optional uint64 attach_changes = 9;
+}
+
+enum LinkMedium {
+  LINK_MEDIUM_UNSPECIFIED = 0;
+  LINK_MEDIUM_WIFI = 1;
+  LINK_MEDIUM_CELLULAR = 2;
+}
+
+// A door the robot left open behind it.
+message DoorLeftOpen {
+  string task_id = 1;       // uuid
+  string equipment_id = 2;  // the door's placement id
+  uint32 stage = 3;         // the closing stage that failed, from 0
+}
+
+// One limit per motion axis, as DriveAxes names them; an absent axis is limited
+// by nothing but the robot's own control.
+message DriveLimitsReport {
+  AxisLimit speed_mps = 1;
+  AxisLimit accel_mps2 = 2;
+  AxisLimit decel_mps2 = 3;
+  AxisLimit angular_accel_radps2 = 4;
+  AxisLimit lateral_accel_mps2 = 5;
+  AxisLimit jerk_mps3 = 6;
+  AxisLimit lateral_jerk_mps3 = 7;
+  // The load mass gross-mass scaling used; absent = not said.
+  LoadMass load_mass = 8;
+  // The robot holds no drive settings from its fleet and drives by its hardware
+  // and site tuning alone. False from a robot that does not say: such robots
+  // reported only once settings were in.
+  bool without_settings = 9;
+}
+
+message AxisLimit {
+  double value = 1;
+  LimitSource source = 2;
+}
+
+// What set a limit.
+message LimitSource {
+  LimitSourceKind kind = 1;
+  string payload = 2;        // for PAIR, PINNED, TAG and CALCULATED: the payload, by name
+  string tag = 3;            // for TAG
+  CalculatedRule rule = 4;   // for CALCULATED
+}
+
+enum LimitSourceKind {
+  LIMIT_SOURCE_KIND_UNSPECIFIED = 0;
+  LIMIT_SOURCE_KIND_HARDWARE = 1;       // what the model can do at all
+  LIMIT_SOURCE_KIND_SITE_TUNING = 2;    // the site's empty profile
+  LIMIT_SOURCE_KIND_GROSS_MASS = 3;     // the drive's force over the body and its load
+  LIMIT_SOURCE_KIND_PAIR = 4;           // the robot model's own number for the payload
+  LIMIT_SOURCE_KIND_PINNED = 5;         // a number a person pinned on the payload
+  LIMIT_SOURCE_KIND_TAG = 6;            // the payload's tag preset
+  LIMIT_SOURCE_KIND_CALCULATED = 7;     // tipping or sliding, within the model's margin
+  // The battery: on the deceleration, how hard it takes braking back into it; on
+  // the speed, how fast its derate and the grade of the alarms the battery
+  // raises (its charge, its temperature, its protection) leave the robot. A
+  // robot from before ALARM_GRADE names every alarm's grade here.
+  LIMIT_SOURCE_KIND_BATTERY = 8;
+  // The speed held down so normal deceleration still ends inside every warning
+  // field; the deceleration axis says what lowered it.
+  LIMIT_SOURCE_KIND_SLOWING_HELD = 9;
+  // The speed the grade of the robot's other raised alarms (its link, its
+  // sensors) leaves it, after its pack's derate.
+  LIMIT_SOURCE_KIND_ALARM_GRADE = 10;
+  // The fleet's flow cap: the SPEED_CAP the robot holds. See ADR-103.
+  LIMIT_SOURCE_KIND_FLEET_TRAFFIC = 11;
+}
+
+enum CalculatedRule {
+  CALCULATED_RULE_UNSPECIFIED = 0;
+  CALCULATED_RULE_VEHICLE_TIPPING = 1;  // the robot tipping over sideways with its load
+  CALCULATED_RULE_LOAD_TIPPING = 2;     // the load tipping over on the deck
+  CALCULATED_RULE_SLIDING = 3;          // the load sliding on the deck
+}
+
+message LoadMass {
+  LoadMassKind kind = 1;
+  double kg = 2;  // for KNOWN and ASSUMED_RATED
+}
+
+enum LoadMassKind {
+  LOAD_MASS_KIND_UNSPECIFIED = 0;
+  LOAD_MASS_KIND_KNOWN = 1;
+  // A load's weight is not recorded, or which load is not known: it counts as
+  // the rated payload.
+  LOAD_MASS_KIND_ASSUMED_RATED = 2;
+  // A load's weight is not recorded and the model has no rated payload.
+  LOAD_MASS_KIND_UNKNOWN = 3;
+}
+
+// A robot's measured motion in its own frame.
+message Velocity {
+  double vx = 1;     // forward, m/s
+  double vy = 2;     // to its left, m/s
+  double omega = 3;  // counter-clockwise, rad/s
+}
+
+// One check a robot runs on itself: at start-up, or after a charge before it
+// leaves the charger.
+message SelfCheck {
+  CheckOccasion occasion = 1;
+  bool finished = 2;             // false while it runs
+  // In the order the robot runs them. A step its model does not run is not
+  // listed, so a missing step is never a skipped one.
+  repeated CheckStep steps = 3;
+}
+
+enum CheckOccasion {
+  CHECK_OCCASION_UNSPECIFIED = 0;
+  CHECK_OCCASION_BOOT = 1;
+  CHECK_OCCASION_AFTER_CHARGE = 2;
+}
+
+message CheckStep {
+  CheckItem item = 1;
+  CheckStepState state = 2;
+  // FAILED or UNCONFIRMED: the alarm code the step raised. Empty otherwise.
+  string code = 3;
+  // DEVICES_ANSWER: the devices not answered yet, by their names in the model.
+  repeated string waiting_for = 4;
+  // RUNNING: how long the step has run and how long it waits before it ends
+  // unanswered, ms. Lengths on the robot's clock, not instants.
+  optional uint32 elapsed_ms = 5;
+  optional uint32 limit_ms = 6;
+}
+
+// A reader that meets a value it does not know shows it as an unknown step.
+enum CheckItem {
+  CHECK_ITEM_UNSPECIFIED = 0;
+  CHECK_ITEM_DEVICES_ANSWER = 1;         // every fitted device's first answer
+  CHECK_ITEM_SAFETY_SELF_TEST = 2;       // the protective-stop device's own test
+  CHECK_ITEM_MAIN_CONTACTOR_OPEN = 3;
+  CHECK_ITEM_BRAKE_HOLD = 4;
+  CHECK_ITEM_BRAKE_RELEASE_TEST = 5;     // released, then engaged again
+  CHECK_ITEM_FIRST_POSE = 6;
+  CHECK_ITEM_CHARGE_CONTACTOR_OPEN = 7;  // after a charge
+  CHECK_ITEM_STEER_DIRECTION = 8;        // each steering wheel either way and back, after a charge
+}
+
+enum CheckStepState {
+  CHECK_STEP_STATE_UNSPECIFIED = 0;
+  CHECK_STEP_STATE_WAITING = 1;          // not started: waits for the steps before it
+  CHECK_STEP_STATE_RUNNING = 2;
+  CHECK_STEP_STATE_PASSED = 3;
+  CHECK_STEP_STATE_UNCONFIRMED = 4;      // could not be done, or its answer not seen
+  CHECK_STEP_STATE_FAILED = 5;
+}
+
+// The robot's run axis. A robot still starting up (looking for its first pose)
+// takes no work.
+enum RunState {
+  RUN_STATE_UNSPECIFIED = 0;
+  RUN_STATE_INITIALIZING = 1;
+  RUN_STATE_IDLE = 2;
+  RUN_STATE_NAVIGATING = 3;
+  RUN_STATE_WORKING = 4;
+}
+
+// Who drives the robot. Only AUTOMATIC opens work; UNSPECIFIED is "not reported",
+// never "automatic".
+enum OperatingMode {
+  OPERATING_MODE_UNSPECIFIED = 0;
+  OPERATING_MODE_AUTOMATIC = 1;
+  OPERATING_MODE_SEMI_AUTOMATIC = 2;
+  OPERATING_MODE_MANUAL = 3;
+  OPERATING_MODE_MAINTENANCE = 4;
+}
+
+// What the robot tells about itself whenever it connects and after it boots: the
+// facts that do not change while it runs (ADR-088). VDA5050 splits them over
+// `factsheet` and `connection`.
+message RobotAnnounce {
+  string robot_id = 1;
+  string boot_id = 2;           // a new value each boot
+  string software_version = 3;
+  uint32 contract_version = 4;  // the conduit contract it speaks
+  string model = 5;
+  repeated string capabilities = 6;  // what is actually fitted
+  int64 announced_at_ms = 7;    // its wall clock, Unix ms, UTC
+  // How its model drives (ADR-094). Absent = it does not say: the fleet leaves
+  // the refusal to the robot when it takes the work.
+  AnnouncedDrive drive = 8;
+  // What its hardware can do at all (ADR-099): shown, never limited by.
+  // Absent = it does not say.
+  AnnouncedLimits hardware = 9;
+  // What its software carries that the fleet may ask of it, by name, beside what
+  // is fitted (`capabilities`). A feature that is not named is not asked for, so
+  // an older robot is never sent a command it would not answer. Named so far:
+  // "counters.chain_after" (CountersCommand.chain_after), "counters.replace_part"
+  // (CountersCommand.replace_part), "counters.set_baseline"
+  // (CountersCommand.set_baseline), "counters.restore_target"
+  // (CountersCommand.restore_to), "settings.model" (RobotSettings 3 and above:
+  // a robot that does not name it is handed 1 and 2 alone).
+  repeated string software_features = 10;
+  // The identity of the chain the robot's counters store goes on, as its next row
+  // will carry it: what a command that writes names as its target
+  // (CountersCommand.for_chain_id). Empty from a robot that keeps no report chain.
+  // See ADR-091.
+  string counters_chain_id = 11;
+  // The value the robot's computer reads from its hardware, not its disk (the
+  // SMBIOS system UUID), lowercase and hyphenated: a disk moved to another
+  // computer does not take it along. Empty when it cannot be read or the firmware
+  // gives none (all zeros or all ones). What a command that writes names as its
+  // target (CountersCommand.for_host_id). See ADR-091.
+  string host_id = 12;
+}
+
+// A robot's hardware ceiling, axis by axis, in whole thousandths of each axis's
+// unit. An absent axis is one the robot does not bound.
+message AnnouncedLimits {
+  optional uint32 speed_mmps = 1;
+  optional uint32 accel_mmps2 = 2;
+  optional uint32 decel_mmps2 = 3;
+  optional uint32 angular_accel_mradps2 = 4;
+  optional uint32 lateral_accel_mmps2 = 5;
+  optional uint32 jerk_mmps3 = 6;
+  optional uint32 lateral_jerk_mmps3 = 7;
+}
+
+// What a robot model brings to driving: the facts the fleet plans its routes and
+// docks by, the same the robot judges them by when it takes the work. Angles in
+// whole milliradians.
+message AnnouncedDrive {
+  Kinematics kinematics = 1;
+  repeated sint32 transfer_sides_mrad = 2;  // from its heading, counter-clockwise; empty = front
+  uint32 depart_mrad = 3;                   // how far off a link's axis it holds its heading
+  bool follows_curves = 4;                  // drives a curved link along its curve; absent = no
+  bool joins_links = 5;                     // starts a route on a link it stands on (starts_on_link); absent = no
+  bool stops_on_links = 6;                  // stands where a release ends between two nodes (released_beyond_mm); absent = no
+}
+
+// How a robot's wheels move it.
+enum Kinematics {
+  KINEMATICS_UNSPECIFIED = 0;  // read as no drive announced
+  KINEMATICS_DIFFERENTIAL = 1;
+  KINEMATICS_MECANUM = 2;
+  KINEMATICS_SINGLE_STEER = 3;
+  KINEMATICS_DOUBLE_STEER = 4;
+}
+
+// The fleet's handover for one boot of a robot (ADR-088). The robot takes the one
+// whose boot_id is its own and reports that boot back as handover_boot_id.
+message InitRobot {
+  string robot_id = 1;
+  string boot_id = 2;
+  // The fleet run that answers. It changes when the fleet restarts or its
+  // standby takes over, so the robot knows it was handed over again.
+  string fleet_epoch = 3;
+  // What becomes of each task the robot said it holds.
+  repeated ReclaimVerdict reclaim = 4;
+  BundleNotice layout_current = 5;  // the layout to switch on once no work is held
+  BundleNotice layout_next = 6;     // a layout to fetch and verify, not to switch on yet
+  bool emergency_stop = 7;          // the fleet's emergency stop latch stands
+  bool paused = 8;                  // the fleet holds the robot for traffic
+  int64 fleet_clock_ms = 9;         // the fleet's wall clock, Unix ms, UTC
+  // Why the fleet gives the robot no work, as reason codes; empty = ready.
+  repeated string not_ready = 10;
+  // The generation of the layout scope this handover carries. A SyncRobot of
+  // the layout scope applies only above it.
+  uint64 layout_generation = 11;
+  // What the fleet sets on the robot from its model. Absent = the fleet does not
+  // say, as before its solution handed over: the robot keeps the settings it
+  // holds. A fleet that sets none says so with settings that set nothing.
+  RobotSettings robot_settings = 12;
+  // The generation of the robot settings scope this handover carries.
+  uint64 robot_settings_generation = 13;
+  // The fleet's hash of robot_settings: the robot reports it back as it stands in
+  // RobotState.robot_settings_hash and never needs to work it out. Empty for
+  // settings that set nothing, and from a fleet that does not say it.
+  string robot_settings_hash = 14;
+}
+
+// What the fleet sets on a robot from its model's master data (ADR-088). A group
+// absent is one the fleet does not set, and a field absent in a group one value it
+// does not: the robot runs by its own model file's.
+//
+// A robot judges the groups one by one. One it cannot take is refused whole, of
+// the alarms each code on its own, and it runs by its file's value for it; it takes
+// the others, and the handover with them. RobotSettingsReport says what was refused.
+//
+// Refused drive settings leave those it held in force for the work it is on, and it
+// refuses new work with reason "drive_settings_refused" until it takes some: its file
+// does not say how fast the site lets it drive or carry each payload.
+message RobotSettings {
+  DeviationLimits deviation = 1;
+  DriveSettings drive = 2;
+  StartWarningSettings start_warning = 3;
+  StartUpSettings start_up = 4;
+  AfterChargeSettings after_charge = 5;
+  DockTolerance docking = 6;  // for a port that sets none of its own; both values, or the group is refused
+  ForkSettings fork = 7;
+  PanelSettings panel = 8;
+  BatteryTemperature battery_temperature = 9;
+  AlarmSettings alarms = 10;
+  Faces faces = 11;
+  BrakingSettings braking = 12;
+  PreciseDriveSettings precise_drive = 13;
+  // 14 is kept for the battery charge bands.
+}
+
+// The warning before an automatic start.
+message StartWarningSettings {
+  optional uint32 standstill_ms = 1;  // a standstill longer than this is warned
+  optional uint32 warning_ms = 2;     // how long the robot warns and holds still
+}
+
+message StartUpSettings {
+  // Refuse new work until the brake release test is confirmed.
+  optional bool block_work_until_tested = 1;
+  // How long it may look for its first pose before it raises an alarm.
+  optional uint32 first_pose_timeout_ms = 2;
+}
+
+// What the robot checks of itself after a charge.
+message AfterChargeSettings {
+  optional bool contactor = 1;
+  optional bool steer = 2;
+  optional uint32 every_charges = 3;  // after every this many charges
+}
+
+message PanelSettings {
+  optional uint32 long_press_ms = 1;  // a press of the reset button this long asks for a system reset
+}
+
+message BrakingSettings {
+  optional bool without_regen = 1;  // it slows without giving power back to the battery
+}
+
+message ForkSettings {
+  // When the robot leaves the entry node: once its lift is this close to its
+  // height, or at once, the lift rising on the way in (always true). Neither =
+  // as the robot's file says, which may be to wait.
+  oneof leave {
+    uint32 leave_within_mm = 1;
+    bool leave_at_once = 2;
+  }
+  optional uint32 wait_ms = 3;   // how long it waits for that height before it raises an alarm
+  optional uint32 under_mm = 4;  // room below the load's bearing face as the forks go in
+  optional uint32 over_mm = 5;   // how far above it the forks lift
+}
+
+// The battery temperatures the robot grades by. All four together, in the order
+// low < warning < danger < emergency, or the group is refused.
+message BatteryTemperature {
+  sint32 warning_c = 1;
+  sint32 danger_c = 2;
+  sint32 emergency_c = 3;
+  sint32 low_c = 4;
+}
+
+// The sides the devices are fitted on. A set present with no angle is refused;
+// the front alone is one angle of 0.
+message Faces {
+  FaceSet transfer = 1;
+  FaceSet charge = 2;
+}
+
+message FaceSet {
+  repeated sint32 angle_mrad = 1;  // from the robot's heading, counter-clockwise
+}
+
+// How the robot drives a leg with a held heading (ADR-089).
+message PreciseDriveSettings {
+  optional uint32 align_urad = 1;        // turn before a precise leg until this close to its heading; at most depart_urad
+  optional uint32 depart_urad = 2;       // before any other, or leave without a turn, this close; below DeviationLimits.heading_mrad
+  optional uint32 approach_zone_mm = 3;  // slow down this far from the leg's end
+  optional uint32 creep_mmps = 4;        // to this speed
+  optional uint32 settle_mmps = 5;       // and no slower; at most creep_mmps
+  optional uint32 stop_um = 6;           // stop this close to the end
+  optional uint32 node_stop_um = 7;      // stand this close to a node's centre to turn or end there
+  optional uint32 arrive_offset_um = 8;  // farther off than this at the end, the path failed
+}
+
+// How the robot grades its alarms. Each code is taken or refused on its own.
+message AlarmSettings {
+  repeated AlarmSetting codes = 1;     // sorted by code, each code once
+  optional uint32 resume_hold_ms = 2;  // for every pausing code that names none
+  // How long a robot stopped by its software protective field gets no farther before that
+  // alarm rises from Warning to Danger. The site's, the same for every robot, and no
+  // model's; not set = the robot's own 180000. Zero is refused.
+  optional uint32 blocked_danger_ms = 3;
+}
+
+message AlarmSetting {
+  string code = 1;
+  string grade = 2;  // named as Alarm.grade is; empty = not set
+  // Beside a grade that stops the robot (Emergency, Critical), no debounce_ms above
+  // zero, stop, resume_hold_ms or slow_permille is set, and blocks_work is not false.
+  optional uint32 debounce_ms = 3;
+  AlarmStop stop = 4;                  // how a pausing code brings the robot to rest; UNSPECIFIED = not set
+  optional uint32 resume_hold_ms = 5;  // how long its cause must stay clear before the robot moves on
+  optional uint32 slow_permille = 6;   // the share of its speed the robot slows to, 1 to 1000
+  optional bool blocks_work = 7;       // whether the robot refuses new work while it stands
+}
+
+enum AlarmStop {
+  ALARM_STOP_UNSPECIFIED = 0;
+  ALARM_STOP_DECELERATE = 1;
+  ALARM_STOP_IMMEDIATE = 2;
+}
+
+// What the robot makes of the settings it was handed.
+message RobotSettingsReport {
+  string robot_id = 1;
+  string boot_id = 2;
+  string hash = 3;  // of the fleet's settings this answers, as handed over with them
+  // What the robot runs by now, its file's values among them, whatever the limits a
+  // fleet sends them within. Without deviation and drive (RobotState.drive_limits
+  // says the drive); of the alarms only the codes that differ from its catalog.
+  // Absent = the robot does not say.
+  RobotSettings in_force = 4;
+  repeated SettingRefused refused = 5;
+  repeated SettingWaiting waiting = 6;
+}
+
+message SettingRefused {
+  // The value, by its group and its name in the group ("after_charge.contactor",
+  // "alarms.MOTOR_STALL.grade"), or a whole group ("fork").
+  string path = 1;
+  // One of: "not_fitted" (the device it needs is not there), "out_of_range",
+  // "conflicts" (out of order with another value, or one of a set missing),
+  // "stop_lowered" (it lowers an alarm that stops the robot), "safety_bound" (bound
+  // to the safety sensors or the braking), "unknown_alarm", "unsupported" (the
+  // robot's software does not take it yet).
+  string reason = 2;
+}
+
+// A setting the robot holds and does not run by yet.
+message SettingWaiting {
+  string path = 1;
+  SettingWait until = 2;
+}
+
+enum SettingWait {
+  SETTING_WAIT_UNSPECIFIED = 0;
+  SETTING_WAIT_STANDING = 1;    // the robot stands with no work
+  SETTING_WAIT_NEXT_START = 2;  // the robot starts again
+}
+
+// What a robot model drives by and every payload the robot may carry: the
+// inputs it works its drive limits out from (ADR-099). Its hardware ceiling is
+// its own and never travels. Absent = the fleet sets none: the robot drives by
+// its own profile and counts any load as unidentified.
+message DriveSettings {
+  DriveAxes tuned = 1;                // the site's tuning of the empty profile
+  optional double body_mass_kg = 2;   // the body without a load
+  optional double max_payload_kg = 3;
+  // Every payload the robot may carry, sorted by name. A task's load is looked
+  // up here by name; one not listed is carried as unidentified.
+  repeated PayloadLimits loads = 4;
+  // What tipping is worked out from, mm: the track between the outermost
+  // supporting wheels, the deck's height, the empty body's centre of gravity.
+  optional double support_width_mm = 5;
+  optional double deck_height_mm = 6;
+  optional double body_cog_height_mm = 7;
+  // Share of the theoretical tipping and sliding limits to drive by, above zero
+  // and at most 1; absent = the robot's default.
+  optional double stability_margin = 8;
+}
+
+// One value per motion axis; an absent axis says nothing about it.
+message DriveAxes {
+  optional double speed_mps = 1;
+  optional double accel_mps2 = 2;
+  optional double decel_mps2 = 3;            // normal deceleration; no load bounds a stop
+  optional double angular_accel_radps2 = 4;
+  optional double lateral_accel_mps2 = 5;
+  optional double jerk_mps3 = 6;             // along the path
+  optional double lateral_jerk_mps3 = 7;
+}
+
+// A speed range a payload shakes in when held there: the robot does not cruise
+// inside it and crosses it at no less than min_accel_mps2.
+message VibrationBand {
+  double low_mps = 1;
+  double high_mps = 2;
+  double min_accel_mps2 = 3;
+}
+
+// Limits and vibration bands declared at one place.
+message DeclaredLimits {
+  DriveAxes limits = 1;
+  repeated VibrationBand bands = 2;
+}
+
+// A payload as the robot's model carries it. Per axis the first found wins:
+// pair, then pinned, then the lowest of the tags.
+message PayloadLimits {
+  string payload = 1;              // the name a task gives its load by
+  optional double weight_kg = 2;   // absent = weighs as the rated payload
+  DeclaredLimits pair = 3;         // the robot model's own numbers for this load
+  DeclaredLimits pinned = 4;       // numbers a person pinned on the payload
+  repeated PayloadTag tags = 5;
+  // Outer size, mm: its own tipping and its farthest corner's reach.
+  optional double length_mm = 6;
+  optional double width_mm = 7;
+  optional double height_mm = 8;
+  optional double cog_height_mm = 9;  // above its base; absent = half its height
+}
+
+// A site-made payload tag with its presets.
+message PayloadTag {
+  string name = 1;
+  DeclaredLimits declared = 2;
+  optional double friction = 3;  // static friction with the deck; the lowest of a load's tags applies
+}
+
+// How far a driving robot may stray from the leg it drives before it stops with
+// PATH_DEVIATION. Both positive; a zero reads as not set.
+message DeviationLimits {
+  uint32 path_mm = 1;       // farthest from the leg's line
+  uint32 heading_mrad = 2;  // largest heading error on a leg that holds a heading
+}
+
+message ReclaimVerdict {
+  string task_id = 1;
+  ReclaimAction action = 2;
+}
+
+enum ReclaimAction {
+  RECLAIM_ACTION_UNSPECIFIED = 0;
+  RECLAIM_ACTION_CONTINUE = 1;  // carry on
+  RECLAIM_ACTION_CANCEL = 2;    // drop it
+  RECLAIM_ACTION_HOLD = 3;      // stand still: a person decides, the payload may be aboard
+}
+
+// One scope of what changes while the robot runs, whole (ADR-088). A robot
+// applies it only after it took the handover of its boot, only from the fleet
+// run of that handover (fleet_epoch), and only above the scope's generation it
+// holds: a late update of an earlier generation, or one of another fleet run,
+// is left. The same hash as the last one of the scope = nothing to do.
+message SyncRobot {
+  string robot_id = 1;
+  string hash = 2;
+  oneof scope {
+    LayoutSync layout = 3;
+    RobotSettings robot_settings = 6;
+  }
+  string fleet_epoch = 4;
+  uint64 generation = 5;  // per scope, rising within a fleet run
+}
+
+message LayoutSync {
+  BundleNotice current = 1;
+  BundleNotice next = 2;
+}
+
+enum LoadSense {
+  LOAD_SENSE_UNKNOWN = 0;  // not reported
+  LOAD_SENSE_PRESENT = 1;  // a payload on board
+  LOAD_SENSE_ABSENT = 2;
+}
+
+// One active alarm a robot reports (ADR-054).
+message Alarm {
+  string code = 1;      // e.g. estop_activated, motor_overheat
+  string grade = 2;     // AlarmGrade name: Caution/Warning/Danger/Emergency/Critical
+  string message = 3;
+  string recovery = 4;  // Auto / Manual / None — what the operator must do
+  // Whether the robot refuses new work while this alarm is raised, by its own
+  // alarm table (ADR-079 Amendment 8). Absent: the fleet judges by the grade,
+  // Danger and above refusing.
+  optional bool blocks_work = 5;
+  // What the alarm is about, in the closed classification the fleet imposes on
+  // every robot (ADR-079 D5). UNSPECIFIED: the robot does not say, and the fleet
+  // files it under other.
+  AlarmCategory category = 6;
+  // The numbers and names that say what raised the alarm, filled into the
+  // console's words for its code; empty when the code needs none. Values are
+  // language-neutral: the console, not the robot, makes the sentence.
+  map<string, string> params = 7;
+}
+
+enum AlarmCategory {
+  ALARM_CATEGORY_UNSPECIFIED = 0;
+  ALARM_CATEGORY_POWER = 1;
+  ALARM_CATEGORY_DRIVE = 2;
+  ALARM_CATEGORY_SAFETY_SENSOR = 3;
+  ALARM_CATEGORY_COMMUNICATION = 4;
+  ALARM_CATEGORY_LOCALIZATION = 5;  // localization and navigation
+  ALARM_CATEGORY_PAYLOAD = 6;       // the payload and the PIO handshake
+  ALARM_CATEGORY_SYSTEM = 7;
+  ALARM_CATEGORY_OTHER = 8;
+}
+
+message InterruptRequest {
+  // uuid, fresh per interrupt — correlates the reply over MQTT's pub/sub. Only a
+  // cancel, a release and a speed cap name a task, so the task id cannot.
+  string request_id = 1;
+  InterruptKind kind = 2;
+  // uuid — the task to cancel, release or cap; empty for the other kinds
+  string task_id = 3;
+  // RELEASE and SPEED_CAP only: the try of the task the interrupt is for. A robot
+  // on another try drops it, so a late one of an earlier try does not reach a new
+  // one.
+  uint32 attempt = 4;
+  // RELEASE and SPEED_CAP only: numbered from 1 within the try, and only ever
+  // growing. Each kind is numbered apart from the other.
+  uint32 revision = 5;
+  // RELEASE only: the index in the dispatch's `route` the robot may now drive up
+  // to. A robot drops one no further than it holds, so a lost or repeated release
+  // does no harm: MQTT may drop or repeat one, and a release may overtake its own
+  // dispatch there, since the two ride other topics. The fleet does not wait for
+  // the reply; it reads RobotState.release and sends the latest again while that
+  // reaches less. "No further" is judged by (released_until, released_beyond_mm) in
+  // that order and never by `revision`: a fleet that numbers its releases from a
+  // stale reading must not have a farther one dropped (ADR-113).
+  uint32 released_until = 6;
+  // SPEED_CAP only: the speed the robot drives `task_id`'s route at most, mm/s.
+  // 0 = stand on the path, slowing as it normally does. Absent = no cap.
+  optional uint32 speed_cap_mmps = 7;
+  // RELEASE only: how far past the node at `released_until` the robot may drive,
+  // along the link to the next route node, mm. 0 = up to the node. Not 0 only for a
+  // robot whose AnnouncedDrive says stops_on_links.
+  uint32 released_beyond_mm = 8;
+  // RELEASE only: the route's name (HeldRoute.hash) of the route `released_until`
+  // counts in. A robot that holds another route for the task drops the release.
+  string route_hash = 9;
+  // SET_POSE only, all four together: where a person says the robot stands, in the
+  // map `pose_map` (LayoutRef.map).
+  optional double pose_x_m = 10;
+  optional double pose_y_m = 11;
+  optional double pose_theta_rad = 12;
+  optional string pose_map = 13;
+}
+
+enum InterruptKind {
+  // A robot rejects a kind it does not know, so a newer fleet learns it was not
+  // carried out instead of assuming it was.
+  INTERRUPT_KIND_UNSPECIFIED = 0;
+  // Abandon `task_id` if the robot is executing it; the robot answers with
+  // TaskFailed{error: "cancelled"}. A task the robot is not on is already gone.
+  CANCEL_TASK = 1;
+  // Stop now and abandon any task (TaskFailed{error: "emergency_stop"}). The robot
+  // reports an Emergency-grade alarm until a RELEASE_STOP or a person at the vehicle
+  // releases it.
+  EMERGENCY_STOP = 2;
+  // Hold still without leaving the task (an operator's pause; traffic holds a
+  // robot by the release instead).
+  PAUSE = 3;
+  // Carry on after a PAUSE.
+  RESUME = 4;
+  // Let the robot drive `task_id`'s route on, up to `released_until` (ADR-103).
+  RELEASE = 5;
+  // Hold the robot's speed to at most `speed_cap_mmps` while it drives `task_id`'s
+  // route, or lift the cap where that is absent. A flow cap, not a stop: the robot
+  // keeps its task and run state, drives by the lower of the cap and its own
+  // limits, slows onto it as it normally does, and still stops where its release
+  // ends.
+  // A cap for another try, or one whose revision is not above the one it holds,
+  // is dropped as a release is. The robot keeps the last cap through a lost link
+  // and lets it go with the task. The fleet does not wait for the reply; it reads
+  // RobotState.speed_cap and sends the latest again while that is older. See
+  // ADR-103.
+  SPEED_CAP = 6;
+  // Answer with a RouteReport on the event topic: the route the robot holds for its
+  // executing task, with its nodes. Carries no task; the answer names it. Not
+  // waited for: the fleet asks again until the answer comes. Sent only to a robot
+  // whose state carries held_route (ADR-113).
+  SAY_ROUTE = 7;
+  // A person says where the robot stands (`pose_x_m` and the three after it). The
+  // robot decides whether to take it: one that knows where it is refuses a place too
+  // far from there, one that does not looks for itself around the place given.
+  // Accepted says the place was taken, not that the robot found itself:
+  // RobotState.localized says that. See ADR-011.
+  SET_POSE = 8;
+  // Let go of the emergency stop a software request raised (the alarm
+  // ESTOP_REQUESTED) and stand on under a PAUSE: RobotState.paused is true from then
+  // on, and the robot moves only after a RESUME, when it finds it safe. A robot with
+  // no such stop accepts and stands as well. One that another cause keeps stopped
+  // refuses, says which, and changes nothing. The hold does not outlive an InitRobot:
+  // a fleet that has not resumed yet says `paused` in it. See ADR-088.
+  RELEASE_STOP = 9;
+}
+
+message InterruptAck {
+  string request_id = 1;  // the request this answers
+  bool accepted = 2;
+  // Set when accepted = false. For SET_POSE and RELEASE_STOP one of the codes below,
+  // for the other kinds text for people. A robot that does not know the kind answers
+  // with text whatever it is.
+  //
+  // SET_POSE: "pose_too_far" = the robot knows where it is and the place is too far
+  // from there, or turned too far, by its own measure (`pose_off_mm` and
+  // `pose_off_mrad`); "pose_other_map" = not the map it uses;
+  // "pose_while_driving"; "pose_not_supported" = its localization takes no place
+  // from outside; "pose_invalid" = a field is missing or is no number.
+  //
+  // RELEASE_STOP, what else keeps the robot stopped: "estop_input" = a wired
+  // emergency stop; "hw_protective" = the hardware's protective stop; "fault" =
+  // anything else that is cleared at the robot. Each counts until a person resets it
+  // there, a button already let go too.
+  string reason = 3;
+  // "pose_too_far" only, both together: how far the place is from where the robot is,
+  // mm, and how far its heading is from the robot's, mrad from 0 to 3142.
+  optional uint32 pose_off_mm = 4;
+  optional uint32 pose_off_mrad = 5;
+}
+
+// A task the robot ended without completing it.
+message TaskFailed {
+  string task_id = 1;  // uuid
+  // Why. "cancelled" (a CANCEL_TASK) and "emergency_stop" (an EMERGENCY_STOP) are
+  // the fleet's own; anything else is the robot giving up on the task:
+  // "path_refused" (its runtime did not take the route up), "path_failed" (it
+  // could not drive the route to its end) and "path_dropped" (the route left the
+  // runtime unfinished, as the robot's own emergency stop ends it).
+  string error = 2;
+  // Where and why the task's equipment handshake failed, so the fleet can decide
+  // what happens to the payload (ADR-085). Absent when the task failed elsewhere.
+  HandshakeFailure handshake = 3;
+  uint32 attempt = 4;  // the dispatch's attempt this ends; 0 = not given
+  // Where and why the task's run at a door on its route failed (ADR-102). Absent
+  // when the task failed elsewhere.
+  DoorFailure door = 5;
+}
+
+// A failed run at a door.
+message DoorFailure {
+  string equipment_id = 1;
+  uint32 stage = 2;  // the stage that failed, from 0
+  DoorPlace place = 3;
+  HandshakeCause cause = 4;
+  uint32 retries_used = 5;
+}
+
+// Where the robot stood at the door. A fleet that cannot read it reads the robot
+// as inside the door, where it stands still holding the door open.
+enum DoorPlace {
+  DOOR_PLACE_UNSPECIFIED = 0;
+  DOOR_PLACE_BEFORE = 1;  // in front of the door: the robot has not entered it
+  DOOR_PLACE_INSIDE = 2;  // in the door, standing still with its lines held up
+  DOOR_PLACE_AFTER = 3;   // past the door
+}
+
+message HandshakeFailure {
+  TransferPhase phase = 1;
+  // The stage that failed, from 0. A branch's stages are numbered on after the
+  // shared ones.
+  uint32 stage = 2;
+  // The key of the branch the equipment picked; empty on a one-way protocol or
+  // before a branch was picked.
+  string branch = 3;
+  HandshakeCause cause = 4;
+  uint32 retries_used = 5;
+  PayloadHolder payload = 6;
+}
+
+// Where a handshake stood when it failed, measured by the payload. A fleet that
+// cannot read the phase reads the failure as during the transfer.
+enum TransferPhase {
+  TRANSFER_PHASE_UNSPECIFIED = 0;
+  TRANSFER_PHASE_BEFORE = 1;  // both material sensors still read as at the start
+  TRANSFER_PHASE_DURING = 2;  // the payload had started to move
+  TRANSFER_PHASE_AFTER = 3;   // the payload had arrived
+}
+
+enum HandshakeCause {
+  HANDSHAKE_CAUSE_UNSPECIFIED = 0;
+  HANDSHAKE_CAUSE_NO_SIGNAL = 1;           // a stage timed out with every equipment line off
+  HANDSHAKE_CAUSE_EQUIPMENT_DELAY = 2;     // a stage timed out while the equipment signalled, but not the answer
+  HANDSHAKE_CAUSE_POSE_TOLERANCE = 3;      // the robot docked outside its tolerance
+  HANDSHAKE_CAUSE_INTERLOCK = 4;           // the equipment raised its error line
+  HANDSHAKE_CAUSE_ROBOT_ACTION = 5;        // a drive or the transfer device could not be carried out
+  HANDSHAKE_CAUSE_DIRECTION_MISMATCH = 6;  // the equipment asked to move the payload the other way
+  HANDSHAKE_CAUSE_MOVED_OFF = 7;           // people moved the robot off the charger while its contacts touched
+  HANDSHAKE_CAUSE_LIFT_HEIGHT = 8;         // the lift stood short of the height to work the port at
+  HANDSHAKE_CAUSE_PAYLOAD_ABSENT = 9;      // no payload to pick, found before it was lifted
+  HANDSHAKE_CAUSE_PLACE_OCCUPIED = 10;     // the place to drop on is taken, found before the drop
+  HANDSHAKE_CAUSE_LOAD_MISMATCH = 11;      // after the transfer the payload sensor says otherwise than the order
+}
+
+// Who holds the payload after the failure.
+enum PayloadHolder {
+  PAYLOAD_HOLDER_UNKNOWN = 0;  // the sensors do not say, or disagree
+  PAYLOAD_HOLDER_ROBOT = 1;
+  PAYLOAD_HOLDER_EQUIPMENT = 2;
+}
+
+// Robot -> Fleet: what the robot has counted over its life, as the newest row of
+// its report chain (ADR-091). The robot counts and keeps the values itself; the
+// fleet and the solution hold copies. Published on every connection and, while
+// the committed values change, a new row at most every ten minutes and once more
+// as the robot stops. Over MQTT on the `counters` leaf, retained.
+message RobotCounters {
+  string robot_id = 1;
+  CounterChainRow head = 2;
+}
+
+// One row of the report chain. The chain is checked by the bodies alone: each
+// carries its own number and the hash of the row before it, so changing a row
+// breaks every row after it.
+message CounterChainRow {
+  uint64 seq = 1;
+  CounterRowKind kind = 2;
+  // A CountersBody, as the robot encoded it. `hash` is the SHA-256 of these
+  // bytes: a reader checks and keeps them as they came, never encoded again.
+  bytes body = 3;
+  bytes hash = 4;
+}
+
+enum CounterRowKind {
+  COUNTER_ROW_KIND_UNSPECIFIED = 0;
+  COUNTER_ROW_KIND_REPORT = 1;         // the values as committed
+  COUNTER_ROW_KIND_PART_REPLACED = 2;  // a part was replaced: the old one keeps its count
+  COUNTER_ROW_KIND_BASELINE = 3;       // the values at this moment became the baseline
+  COUNTER_ROW_KIND_RESTORED = 4;       // the robot's copy from elsewhere was added to what this store counted
+}
+
+// The values a row of the chain carries: only values the robot has committed to
+// its store, so a report never runs ahead of what survives a power cut.
+message CountersBody {
+  uint64 seq = 1;
+  bytes prev_hash = 2;  // 32 zero bytes before the first row
+  string robot_id = 3;
+  int64 taken_ms = 4;   // the robot's wall clock when the values were taken, Unix ms; a record only
+  repeated CounterValue robot = 5;
+  repeated PartCounters parts = 6;
+  // PART_REPLACED, BASELINE and RESTORED rows: the request id of the command that
+  // wrote the row, so a reader can pair it with who asked. Empty on a REPORT row.
+  string request_id = 7;
+  // The chain this row belongs to: a random UUID, lowercase and hyphenated, the
+  // store picks when it opens; a restored row and the rows after it carry the one
+  // the restore named to go on with. Empty from a build that does not know it:
+  // the chain is then told by number and hash alone. See ADR-091.
+  string chain_id = 8;
+  // The hardware value of the computer that wrote the row (RobotAnnounce.host_id),
+  // empty when it read none: shown, never checked by a reader.
+  string host_id = 9;
+}
+
+// One counter, as the robot names it, with its unit and what produced it (a
+// distance counted from the commanded speed is not one an encoder measured).
+message CounterValue {
+  string item = 1;
+  double value = 2;
+  string unit = 3;
+  string source = 4;
+}
+
+// The counters of a part now fitted, under its configured name and its serial
+// where the device gives one.
+message PartCounters {
+  string name = 1;
+  optional string serial = 2;
+  repeated CounterValue values = 3;
+}
+
+// A command on the robot's lifetime counters.
+message CountersCommand {
+  // uuid, fresh per command — correlates the reply over MQTT's pub/sub.
+  string request_id = 1;
+  // A robot that finds no command it knows here answers UNSUPPORTED, so a newer
+  // fleet learns the command was not carried out.
+  oneof command {
+    ChainAfter chain_after = 2;
+    ReplacePart replace_part = 3;
+    SetBaseline set_baseline = 4;
+    RestoreCountersTo restore_to = 6;
+  }
+  // A restore that named no target: a robot that knew it carried it out on
+  // whichever store got it.
+  reserved 5;
+  reserved "restore";
+  // The controller a command that writes is for: the chain its store goes on and
+  // its hardware value, as its RobotAnnounce names them. The robot compares both
+  // with its own, an empty value as a value: a request id it has not carried out
+  // that names another, or no chain, is answered WRONG_CONTROLLER and nothing is
+  // written. A request id it carried out is answered from that first, as its
+  // chain may have moved on since. CHAIN_AFTER reads and names none. See ADR-091.
+  string for_chain_id = 7;
+  string for_host_id = 8;
+}
+
+// A part was replaced: the one fitted under `name` keeps what it counted, and the
+// new one counts from zero. Carried out once per request id: the same command
+// sent again is answered with the rows it made the first time.
+message ReplacePart {
+  string name = 1;             // the part's name in the robot's model, as its counters carry it
+  optional string serial = 2;  // the new part's serial, when people know it
+}
+
+// The values at this moment become the baseline, the factory's "since delivery".
+// Carried out once per request id, as ReplacePart is.
+message SetBaseline {}
+
+// The robot's counters as kept elsewhere before this controller, given to the
+// store CountersCommand.for_chain_id and for_host_id name, when its own chain is
+// only its own start: the copy's values are added to what the store counted, and
+// the chain goes on from the copy's row. Carried out once per request id; refused
+// for a copy of the store's own chain. See ADR-091.
+message RestoreCountersTo {
+  // The last row the Solution holds of the robot's chain before this controller,
+  // as it keeps it: the body and hash as they came.
+  CounterChainRow head = 1;
+  // The hash of that chain's row 1, when the Solution holds it: a store whose own
+  // row 1 has it is a copy of that chain, not a fresh start.
+  optional bytes first_hash = 2;
+  // The identity the restored row and the rows after it carry, a UUID the
+  // Solution picks for this request: a row of it is a row of this restore. Never
+  // empty.
+  string continue_chain_id = 3;
+  // The identity of the chain the copy is a row of, as the Solution knows it,
+  // even for a row whose body was written before rows carried one. With
+  // `first_hash` it tells a store that is a copy of that chain from a fresh
+  // start. Empty when the Solution knows none; the robot then takes the copy
+  // body's, and refuses a copy whose body names another.
+  string copy_chain_id = 4;
+}
+
+// The report chain's rows after `seq`, oldest first, so a reader can fill a gap
+// in the chain it holds. The robot keeps every row.
+message ChainAfter {
+  uint64 seq = 1;
+  // At most this many rows; 0 = as many as the robot gives in one reply.
+  uint32 limit = 2;
+}
+
+message CountersReply {
+  string request_id = 1;  // the command this answers
+  CountersOutcome outcome = 2;
+  string reason = 3;      // set when the outcome is not DONE
+  // CHAIN_AFTER: the rows, oldest first, as the robot stores them.
+  // REPLACE_PART, SET_BASELINE: the rows the command made, oldest first: a
+  // replacement may first report what the old part counted to the end.
+  repeated CounterChainRow rows = 4;
+  // CHAIN_AFTER: rows after the last one remain, held back to keep the reply
+  // small; ask again after the last one.
+  bool more = 5;
+  // WRONG_CONTROLLER: the refusing controller's own chain id and hardware value,
+  // as its RobotAnnounce names them.
+  string chain_id = 6;
+  string host_id = 7;
+}
+
+enum CountersOutcome {
+  // Read as a failure: a reply that says nothing did nothing.
+  COUNTERS_OUTCOME_UNSPECIFIED = 0;
+  COUNTERS_OUTCOME_DONE = 1;
+  // The robot's software does not carry the command.
+  COUNTERS_OUTCOME_UNSUPPORTED = 2;
+  // The robot's store failed; the same command may succeed later.
+  COUNTERS_OUTCOME_FAILED = 3;
+  // The command cannot be carried out as given, and sent again it never will:
+  // a part the robot does not count, or the serial of the part already fitted.
+  // A reader that does not know this value reads it as FAILED.
+  COUNTERS_OUTCOME_REFUSED = 4;
+  // The command is for another controller than the one that got it: its target
+  // names another chain or hardware value, or none. Nothing was written; the
+  // reply names the refusing controller (CountersReply.chain_id, host_id).
+  COUNTERS_OUTCOME_WRONG_CONTROLLER = 5;
+}

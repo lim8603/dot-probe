@@ -1,0 +1,114 @@
+[package]
+name = "probe-robot-server"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Robot control server (hexagon): assembles a robot from a ModelConfig.toml via algorithm and device factories and runs it (ADR-006 §4, §5)."
+
+# Binaries are named `<server>-<verb>`; without this the binary takes the package
+# name and the workspace carries mixed naming schemes.
+[lib]
+name = "probe_robot_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "robot-serve"
+path = "src/main.rs"
+
+[dependencies]
+assert_no_alloc = { workspace = true }
+chrono = { workspace = true }
+probe-robot = { path = "../../core/probe-robot" }
+probe-runtime = { path = "../../core/probe-runtime" }
+# The lifetime counters: the store port, its robot-local SQLite driver, and the
+# host-boot check the agent uses too.
+probe-recording = { path = "../../ports/probe-recording" }
+probe-maintenance-sqlite = { path = "../../plugins/adapters/maintenance/probe-maintenance-sqlite" }
+probe-system = { path = "../../core/probe-system" }
+probe-handshake = { path = "../../core/probe-handshake" }
+probe-math = { path = "../../core/probe-math" }
+probe-world = { path = "../../core/probe-world" }
+probe-localization = { path = "../../ports/probe-localization" }
+probe-navigation = { path = "../../ports/probe-navigation" }
+probe-perception = { path = "../../ports/probe-perception" }
+probe-device = { path = "../../ports/probe-device" }
+probe-attachment = { path = "../../ports/probe-attachment" }
+probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
+# The fleet link speaks conduit (ADR-052, ADR-053): its protobuf contract and
+# topics come from the conduit crate, without the fleet's embedded broker.
+probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit" }
+prost = { workspace = true }
+rumqttc = { workspace = true }
+rustls = { workspace = true }
+probe-tls = { path = "../../core/probe-tls", default-features = false }
+# Bundle fetches connect the way every other connect does, on every OS (ADR-092).
+probe-net = { path = "../../core/probe-net" }
+# Layout bundles are fetched from the fleet's bundle listener over the same mTLS.
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio-rustls = { workspace = true }
+# The agent's lower axis (`proto/managed_sw.proto`).
+probe-proto = { path = "../../proto/probe-proto" }
+tonic = { workspace = true }
+# Compiled-in plugin set — feature-gated (ADR-006 §3.3 single binary + feature flags).
+probe-localization-reflector = { path = "../../plugins/strategies/localizations/probe-localization-reflector", optional = true }
+probe-device-bms-virtual = { path = "../../plugins/devices/bms/probe-device-bms-virtual", optional = true }
+probe-device-safety-scanner-virtual = { path = "../../plugins/devices/scanners/probe-device-safety-scanner-virtual", optional = true }
+probe-device-operating-switch-virtual = { path = "../../plugins/devices/switches/probe-device-operating-switch-virtual", optional = true }
+probe-device-brake-virtual = { path = "../../plugins/devices/brakes/probe-device-brake-virtual", optional = true }
+probe-device-contactor-virtual = { path = "../../plugins/devices/contactors/probe-device-contactor-virtual", optional = true }
+probe-device-indicator-virtual = { path = "../../plugins/devices/indicators/probe-device-indicator-virtual", optional = true }
+probe-device-system-panel-virtual = { path = "../../plugins/devices/panels/probe-device-system-panel-virtual", optional = true }
+probe-device-imu-virtual = { path = "../../plugins/devices/imus/probe-device-imu-virtual", optional = true }
+probe-attachment-lift-virtual = { path = "../../plugins/devices/attachments/probe-attachment-lift-virtual", optional = true }
+probe-attachment-conveyor-virtual = { path = "../../plugins/devices/attachments/probe-attachment-conveyor-virtual", optional = true }
+probe-device-pio-virtual = { path = "../../plugins/devices/pio/probe-device-pio-virtual", optional = true }
+probe-device-link-virtual = { path = "../../plugins/devices/links/probe-device-link-virtual", optional = true }
+serde_json.workspace = true
+hex = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "0.8"
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+uuid = { version = "1", features = ["v4"] }
+
+[features]
+default = ["reflector", "virtual"]
+# Built-in reflector localization strategy.
+reflector = ["dep:probe-localization-reflector"]
+# Virtual (behavioural) device + attachment drivers for Simulation-First boot.
+virtual = [
+    "dep:probe-device-bms-virtual",
+    "dep:probe-device-safety-scanner-virtual",
+    "dep:probe-device-operating-switch-virtual",
+    "dep:probe-device-brake-virtual",
+    "dep:probe-device-contactor-virtual",
+    "dep:probe-device-indicator-virtual",
+    "dep:probe-device-system-panel-virtual",
+    "dep:probe-device-imu-virtual",
+    "dep:probe-attachment-lift-virtual",
+    "dep:probe-attachment-conveyor-virtual",
+    "dep:probe-device-pio-virtual",
+    "dep:probe-device-link-virtual",
+]
+
+[dev-dependencies]
+probe-world = { path = "../../core/probe-world", features = ["seeded-protocols"] }
+# Attachment ends over cells a test publishes, to read a lift as the work does.
+probe-runtime = { path = "../../core/probe-runtime", features = ["test-support"] }
+async-trait = { workspace = true }
+# A broker in the test process, for the fleet link to reach the fleet's adapter through.
+rumqttd = { workspace = true }
+probe-device-pio-virtual = { path = "../../plugins/devices/pio/probe-device-pio-virtual" }
+# The bundle fetch is tried over real mTLS with certificates the tests issue.
+probe-tls = { path = "../../core/probe-tls", features = ["issue"] }
+# `test-util`: how long the link may be down before its alarm is checked on a paused clock.
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

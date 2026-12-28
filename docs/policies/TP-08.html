@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-08_로봇의 안전 감지 영역</title>
+<meta name="claude:search" content="로봇이 안전 스캐너의 감지 영역을 속도와 방향에 맞춰 바꾸고, 무언가 들어오면 관제와 상관없이 늦추거나 서는 방식을 그림으로 설명합니다. 단계 버튼으로 경고, 보호 정지, 재출발을 넘겨 보고, 막지 못하는 경우를 확인합니다. AMR 안전 필드 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-08 · 상태: 검증 · 2026-12-25 코드 기준</p><p class="meta" data-l="en">TP-08 · Status: verified · based on code of 2026-12-25</p>
+<h1 data-l="ko">로봇은 스스로 보고 선다</h1><h1 data-l="en">The robot looks for itself and stops</h1>
+<p data-l="ko"><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF">← 목차</a></p><p data-l="en"><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF">← Contents</a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2><h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">관제는 지도 위에서 자리를 나눠 주지만, 통로에 들어온 사람이나 어긋나게 선 로봇까지 다 알지는 못합니다. 마지막에는 로봇이 안전 스캐너로 직접 봐야 합니다. 그런데 감지 거리를 하나로 정하면, 길면 좁은 곳에서 못 움직이고 짧으면 빠를 때 못 섭니다.</p><p data-l="en">The fleet manager shares out room on the map, but it does not know about every person in an aisle or every robot standing out of place. In the end the robot has to see with its own safety scanner. With one fixed distance, a long one keeps it from moving in tight places, and a short one cannot stop it at speed.</p>
+<p class="legend" data-l="ko">장면 배치는 설명용이며 실제 지점이 아닙니다. 크기와 거리는 설정값입니다(리프트형 로봇 1.15 × 0.83 m, 감지 폭은 양옆 0.3 m 여유).</p><p class="legend" data-l="en">The scenes are made up to explain the idea; they are not real places. Sizes and distances come from the settings (lift robot 1.15 × 0.83 m, fields reach 0.3 m past each side).</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2><h2 data-l="en">2. How it is solved</h2>
+<div class="card">
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">실선과 옅은 색 = 보호 영역(들어오면 선다) · 점선 = 경고 영역(들어오면 늦춘다) · ‖ = 서 있음</p><p class="legend" data-l="en">Solid with tint = protective field (stop) · dashed = warning field (slow down) · ‖ = stopped</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2><h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">못 막는 경우: 서는 거리 안에 갑자기 나타난다</h3><h3 data-l="en">Not prevented: something appears within the stopping distance</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">1.6 m/s 로 달리는 로봇은 알아챈 뒤 서기까지 약 1.8 m 를 갑니다. 그보다 가까이에 갑자기 나타난 것은 닿기 전에 서지 못합니다. 이 값은 반응 시간 0.3 초와 급제동 1.0 m/s² 로 계산했습니다.</p><p data-l="en">A robot at 1.6 m/s travels about 1.8 m between noticing and standing still. It cannot stop short of anything that appears closer than that. This is for a 0.3 s reaction and braking at 1.0 m/s².</p>
+</div>
+<div class="card">
+<h3 data-l="ko">그 밖에 안 풀리는 경우</h3><h3 data-l="en">Other cases that are not solved</h3>
+<ul>
+<li data-l="ko">감지 거리는 상대가 서 있다고 보고 계산했습니다. 마주 걸어오는 사람이나 마주 오는 로봇에게는 모자랄 수 있습니다.</li><li data-l="en">The distances assume the other thing stands still. They may be too short for a person or robot coming toward it.</li>
+<li data-l="ko">앞으로 달릴 때는 앞만 봅니다. 곡선에서도 같습니다. 옆에서 다가오는 것은 앞 영역에 들어와야 보입니다.</li><li data-l="en">Driving forward, it looks ahead only, also in bends. Something coming from the side is seen only once it is in the front field.</li>
+<li data-l="ko">사람이나 물건이 비키지 않으면 계속 서 있습니다. 알람을 본 사람이 치워야 합니다.</li><li data-l="en">If a person or object does not move away, the robot stays stopped. Someone who sees the alarm has to clear it.</li>
+<li data-l="ko">지도의 구간에 따라 감지 거리를 줄이는 기능과, 피할 곳이 없는 곳에서 자동 재출발을 막는 기능은 아직 없습니다(계획).</li><li data-l="en">Shortening the distance on chosen parts of the map, and blocking automatic restart where there is no room to get away, do not exist yet (planned).</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3><h3 data-l="en">Costs and risks</h3>
+<ul>
+<li data-l="ko">좁은 곳에서는 옆이나 앞의 로봇 때문에 설 수 있고, 비켜도 3초를 더 기다립니다.</li><li data-l="en">In tight places a robot beside or ahead can stop it, and it waits 3 more seconds after that robot leaves.</li>
+<li data-l="ko">앞에 로봇이 있으면 느리게 다가갑니다. 그만큼 늦어집니다.</li><li data-l="en">With a robot ahead it closes in slowly, which costs time.</li>
+<li data-l="ko">지금 설정에서는 속도 제한을 로봇 프로그램이 지킵니다. 안전 장치가 직접 전원을 끊는 구성도 선택할 수 있습니다.</li><li data-l="en">In the current settings the robot software enforces the speed limit. A setup where safety hardware cuts the drive can also be chosen.</li>
+<li data-l="ko">스캐너가 영역 바꿈을 제때 확인해 주지 않으면 로봇은 섭니다. 확인된 영역이 허용하는 속도를 넘으면 비상정지가 걸려 사람이 풀어야 합니다.</li><li data-l="en">If the scanner does not confirm a change of field in time, the robot stops. Going faster than the confirmed field allows causes an emergency stop that a person must reset.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var T=PK.t,L=1.152,W=.83,H=.715; /* body length and width, half width of a field, m */
+
+function stage(view,k){return PK.stage({view:view,scale:k,pad:16})}
+function body(S,x,y,c,name,o){
+  o=o||{};
+  var a=S.xy([x-L/2,y+W/2]),q=S.xy([x,y]),f=S.xy([x+L/2,y]),w=L*S.scale,h=W*S.scale;
+  if(o.ghost)return '<rect x="'+a[0]+'" y="'+a[1]+'" width="'+w+'" height="'+h+'" rx="6" fill="none" stroke="var(--'+c+')" stroke-width="2" stroke-dasharray="3 4"/>';
+  var s='<rect x="'+a[0]+'" y="'+a[1]+'" width="'+w+'" height="'+h+'" rx="6" fill="var(--'+c+')"/>'+
+    '<path d="M'+(f[0]-4)+' '+f[1]+'l-10 -7v14z" fill="var(--paper)"/>'+
+    '<text x="'+(q[0]-6)+'" y="'+(q[1]+5)+'" text-anchor="middle" style="fill:var(--paper);font-weight:700">'+name+'</text>';
+  if(o.wait){var bx=q[0]-9,by=a[1]+h-9;
+    s+='<rect x="'+bx+'" y="'+by+'" width="18" height="16" rx="4" fill="var(--paper)" stroke="var(--fg)"/><path d="M'+(bx+6)+' '+(by+4)+'v8M'+(bx+12)+' '+(by+4)+'v8" stroke="var(--fg)" stroke-width="2"/>'}
+  return s;
+}
+/* A field reaching `len` ahead of the front of a body centred at x. */
+function field(S,x,y,len,c,dashed,h){
+  var f=x+L/2,w=h||H;
+  return S.area([[f,y-w],[f+len,y-w],[f+len,y+w],[f,y+w]],c,dashed);
+}
+function note(S,x,y,t,c,anchor){return S.text([x,y],t,{c:c,anchor:anchor||"middle"})}
+
+/* Problem: one fixed length, long or short. */
+function problem(){
+  var S=stage([-.8,-2.65,6.2,2.25],84),s="";
+  s+=note(S,-.6,1.85,T("늘 길게 1.95 m","Always long, 1.95 m"),null,"start");
+  s+=field(S,0,.9,1.95,"a")+body(S,0,.9,"a","A",{wait:1})+body(S,2.6,.9,"b","B");
+  s+=note(S,3.35,.82,T("B가 걸려 A는 못 움직임","B is inside: A cannot move"),"bad","start");
+  s+=note(S,-.6,-.5,T("늘 짧게 0.3 m","Always short, 0.3 m"),null,"start");
+  s+=field(S,0,-1.45,.3,"a")+body(S,0,-1.45,"a","A")+S.person([1.75,-1.45]);
+  s+=note(S,2.2,-1.53,T("1.6 m/s 면 보고 서기에 늦음","At 1.6 m/s this is too late"),"bad","start");
+  return S.svg(s,T("감지 거리를 길게 고정하면 로봇이 못 움직이고, 짧게 고정하면 사람 앞에서 못 서는 장면","A long fixed field blocks the robot; a short fixed field cannot stop it before a person"));
+}
+
+/* Step 1: the ladder of lengths. */
+function ladder(){
+  var S=stage([-.7,-3.4,5.2,.4],90),s="";
+  [["0.3",.3],["0.86",.8],["1.23",1.3],["1.52",1.8],["1.6",1.95]].forEach(function(r,i){
+    var y=-i*.75,a=S.xy([-L/2,y+.2]);
+    s+=field(S,0,y,r[1],"a",false,.28);
+    s+='<rect x="'+a[0]+'" y="'+a[1]+'" width="'+(L*S.scale)+'" height="'+(.4*S.scale)+'" rx="5" fill="var(--a)"/>';
+    s+=S.text([0,y],"A",{dy:5}).replace("<text ",'<text style="fill:var(--paper);font-weight:700" ');
+    s+=note(S,2.75,y-.06,T(r[0]+" m/s 까지 → "+r[1]+" m","up to "+r[0]+" m/s → "+r[1]+" m"),null,"start");
+  });
+  return S.svg(s,T("속도가 빠를수록 긴 보호 영역","Faster speeds use longer protective fields"));
+}
+
+/* Step 2: which way the field points. */
+function ways(){
+  var S=stage([-.8,-1.55,8.7,1.15],64),s="",q=S.xy([7.4,0]);
+  s+=field(S,0,0,1.3,"a")+body(S,0,0,"a","A")+note(S,.7,-1.35,T("앞으로: 앞","Forward: ahead"));
+  s+=S.area([[4.2-L/2-.45,-H],[4.2-L/2,-H],[4.2-L/2,H],[4.2-L/2-.45,H]],"a")+body(S,4.2,0,"a","A")+note(S,3.9,-1.35,T("후진: 뒤","Reverse: behind"));
+  s+='<circle cx="'+q[0]+'" cy="'+q[1]+'" r="'+((Math.hypot(L/2,W/2)+.3)*S.scale)+'" fill="var(--a)" fill-opacity=".18" stroke="var(--a)" stroke-width="2"/>';
+  s+=body(S,7.4,0,"a","A")+note(S,7.4,-1.35,T("제자리 회전: 사방","Turning: all round"));
+  return S.svg(s,T("진행 방향에 따라 달라지는 감지 영역","The field changes with the direction of motion"));
+}
+
+/* Steps 3 to 6: a person standing ahead. */
+function scene(o){
+  var S=stage([-.8,-1.45,6.2,1.5],84),s="";
+  if(o.warn)s+=field(S,o.x,0,o.warn,"a",true)+note(S,o.x+L/2+o.warn-.1,.85,T("경고","warning"),"a","end");
+  s+=field(S,o.x,0,o.prot,"a")+body(S,o.x,0,"a","A",{wait:o.wait});
+  s+=S.dim([o.x+L/2,-H],[o.x+L/2+o.prot,-H],T("보호 ","protective ")+o.prot+" m",10);
+  s+=S.person(o.person||[4,0]);
+  s+=note(S,o.x,1.12,o.say[0],o.say[1]);
+  return S.svg(s,o.label);
+}
+
+/* Step 7: look before climbing to a longer field. */
+function look(){
+  var S=stage([-.8,-1.45,6.2,1.5],84),s="";
+  s+=field(S,0,0,1.8,"a",true)+field(S,0,0,.3,"a")+body(S,0,0,"a","A")+body(S,2.6,0,"b","B");
+  s+=note(S,1.45,.9,T("미리 살피는 영역","look-ahead area"),"a");
+  s+=S.dim([L/2,-H],[L/2+.3,-H],T("보호 0.3 m","protective 0.3 m"),10);
+  s+=note(S,3.35,-.08,T("A는 느린 채로 다가감","A keeps closing in slowly"),null,"start");
+  return S.svg(s,T("앞이 비어 있지 않으면 긴 영역으로 바꾸지 않는 장면","The robot does not switch to a longer field while the room ahead is taken"));
+}
+
+PK.stepper("fig-step",[
+  [["빠를수록 멀리 봅니다","Faster means looking farther"],["스캐너에는 길이가 다른 영역이 여러 벌 있습니다. 로봇은 지금 속도에 맞는 것을 고르고, 그 영역이 허용하는 속도를 넘지 않습니다.","The scanner holds several fields of different lengths. The robot picks the one for its speed and does not go faster than that field allows."],ladder],
+  [["가는 쪽을 봅니다","It looks where it is going"],["영역은 움직이는 방향에 따라 바뀝니다. 일이 없거나 차례를 기다리며 서 있을 때는 영역을 켜지 않습니다.","The field follows the direction of motion. A robot with no work, or waiting its turn, draws no field."],ways],
+  [["경고 영역에 들면 늦춥니다","In the warning field it slows down"],["보호 영역 바깥에 경고 영역이 겹겹이 있습니다. 안쪽에 들어올수록 더 늦춥니다.","Outside the protective field there are layers of warning fields. The closer something is, the more it slows."],
+   function(){return scene({x:0,prot:1.95,warn:3.9,say:[T("1.6 m/s → 늦추기 시작","1.6 m/s → starts to slow"),"a"],label:T("사람이 경고 영역에 들어와 A가 늦추는 장면","A person is in the warning field and A slows down")})}],
+  [["느려진 뒤에 영역을 줄입니다","The field shrinks only after it has slowed"],["속도가 먼저 내려가야 더 짧은 영역으로 바꿉니다. 그래야 영역이 늘 서는 거리보다 깁니다.","The speed comes down first, then the shorter field is used. So the field stays longer than the distance needed to stop."],
+   function(){return scene({x:1,prot:.8,warn:2.7,say:[T("0.86 m/s 이하","0.86 m/s or less"),"a"],label:T("느려진 A가 더 짧은 영역을 쓰는 장면","A has slowed and uses a shorter field")})}],
+  [["보호 영역에 들면 바로 섭니다","In the protective field it stops at once"],["급제동으로 서고 알람을 올립니다. 관제가 가라고 한 길이 남아 있어도 섭니다.","It brakes hard and raises an alarm. It stops even if the fleet manager has told it to drive on."],
+   function(){return scene({x:2.98,prot:.3,wait:1,say:[T("보호 정지","Protective stop"),"bad"],label:T("사람이 보호 영역에 들어와 A가 선 장면","A person is in the protective field and A has stopped")})}],
+  [["비키면 3초 뒤에 다시 갑니다","It goes on 3 seconds after the way is clear"],["서 있는 동안에도 다시 움직일 때 쓸 영역으로 계속 봅니다. 영역을 끄고 비었다고 착각하지 않기 위해서입니다.","While stopped it keeps watching with the field it will drive with. It never switches the field off and then takes the way to be clear."],
+   function(){return scene({x:2.98,prot:.3,person:[4.6,1.15],say:[T("3초 뒤 출발","Goes after 3 s"),"ok"],label:T("사람이 비켜 A가 다시 출발하는 장면","The person has moved away and A starts again")})}],
+  [["앞이 비어야 다시 빨라집니다","It speeds up only when the room ahead is free"],["긴 영역을 켜기 전에 그 자리가 비었는지 먼저 살핍니다. 무언가 있으면 짧은 영역 그대로 천천히 다가가, 켜자마자 서는 일을 줄입니다.","Before turning on a longer field, it checks that the room is empty. If not, it keeps the short field and creeps closer, instead of switching and stopping at once."],look]
+]);
+
+PK.onLang(function(){
+  document.getElementById("fig-problem").innerHTML=problem();
+  var S=stage([-.8,-1.5,4.2,1.4],100),s="",f=L/2;
+  s+=field(S,0,0,1.95,"a")+body(S,1.76,0,"a","",{ghost:1})+body(S,0,0,"a","A")+S.person([1.75,0])+S.cross([2.15,0]);
+  s+=note(S,1.75,.95,T("1 m 앞에 갑자기","Suddenly, 1 m ahead"),"bad");
+  s+=S.dim([f,-H],[f+1.76,-H],T("서기까지 약 1.8 m","about 1.8 m to stop"),12);
+  s+=note(S,2.75,-.08,T("닿습니다","Contact"),"bad","start");
+  document.getElementById("fig-limit").innerHTML=S.svg(s,T("서는 거리보다 가까이에 사람이 갑자기 나타나 로봇이 닿는 장면","A person appears closer than the stopping distance and the robot hits them"));
+});
+})();
+</script>
+</body>
+</html>

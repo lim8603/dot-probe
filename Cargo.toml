@@ -1,0 +1,273 @@
+[workspace]
+resolver = "3"
+members = [
+    "proto/probe-proto",
+    # core/ — shared kernel + robot domain (ADR-016 R2)
+    "core/probe-world",
+    "core/probe-event",
+    "core/probe-clock",
+    "core/probe-math",
+    "core/probe-motion",
+    "core/probe-alarm",
+    "core/probe-robot",
+    "core/probe-runtime",
+    "core/probe-handshake",
+    "core/probe-system",
+    # The body every server's REST errors answer with (ADR-076).
+    "core/probe-rest",
+    # Outbound TCP connects that fail the same way on every OS (ADR-092): every server and the
+    # robot dial through it, so a refusal and a silent peer read the same on a Windows site
+    # server and a Linux robot.
+    "core/probe-net",
+    # A crate of its own because four servers share the heavy rustls/rcgen stack and must
+    # apply one TLS/mTLS policy (ADR-016 R4, ADR-041).
+    "core/probe-tls",
+    # The access-token claims Solution mints and Fleet and both simulators verify (ADR-029).
+    "core/probe-auth",
+    "core/probe-tests",
+    # ports/ — Port trait contracts, separated from core/ (ADR-016 R2)
+    "ports/probe-localization",
+    "ports/probe-navigation",
+    "ports/probe-perception",
+    "ports/probe-device",
+    "ports/probe-attachment",
+    "ports/probe-fleet-interface",
+    "ports/probe-profile",
+    "ports/probe-recording",
+    "ports/probe-orchestration",
+    "ports/probe-event-stream",
+    "ports/probe-charger",
+    "ports/probe-host-interface",
+    # ADR-016 R3: plugins/adapters/interfaces/ — communication adapters (Port type in package prefix)
+    "plugins/adapters/interfaces/probe-fleet-interface-stub",
+    "plugins/adapters/interfaces/probe-fleet-interface-vda5050",
+    "plugins/adapters/interfaces/probe-fleet-interface-conduit",
+    # ADR-016 R3: plugins/adapters/ — maintenance storage drivers
+    "plugins/adapters/maintenance/probe-maintenance-sqlite",
+    "plugins/adapters/eventstream/probe-event-stream-redis",
+    # ADR-016 R3: plugins grouped by kind — strategies/ (policy-swap algorithms)
+    "plugins/strategies/localizations/probe-localization-reflector",
+    "plugins/strategies/navigations/probe-navigation-hierarchical-mppi",
+    "plugins/strategies/perceptions/probe-perception-traversal-grid",
+    "plugins/strategies/orchestration/probe-scheduler-greedy",
+    "plugins/strategies/orchestration/probe-router-astar",
+    "plugins/strategies/orchestration/probe-traffic-basic",
+    # ADR-016 R3: plugins grouped by kind — devices/<category>/ (hardware drivers)
+    "plugins/devices/joysticks/probe-device-gamepad",
+    "plugins/devices/links/probe-device-link-virtual",
+    "plugins/devices/bms/probe-device-bms-virtual",
+    "plugins/devices/scanners/probe-device-safety-scanner-virtual",
+    "plugins/devices/brakes/probe-device-brake-virtual",
+    "plugins/devices/contactors/probe-device-contactor-virtual",
+    "plugins/devices/switches/probe-device-operating-switch-virtual",
+    "plugins/devices/panels/probe-device-system-panel-virtual",
+    "plugins/devices/indicators/probe-device-indicator-virtual",
+    "plugins/devices/imus/probe-device-imu-virtual",
+    "plugins/devices/pio/probe-device-pio-virtual",
+    "plugins/devices/attachments/probe-attachment-conveyor-virtual",
+    "plugins/devices/attachments/probe-attachment-lift-virtual",
+    # ADR-016 R1: servers/ = hexagon (robot control server)
+    "servers/robot",
+    # ADR-016 R1: servers/ = hexagon (Solution site management server)
+    "servers/solution",
+    # ADR-016 R1: servers/ = hexagon (Fleet orchestration server)
+    "servers/fleet",
+    # ADR-016 R1: servers/ = hexagon (order simulation server)
+    "servers/order-sim",
+    # ADR-016 R1: servers/ = hexagon (probe-agent, the per-host delegate; ADR-046/047/048)
+    "servers/agent",
+    # ADR-016 R1: servers/ = hexagon (drive simulation server, many virtual robots; ADR-070)
+    "servers/robot-sim",
+    # Virtual VDA 5050 robots for testing the fleet's VDA 5050 side; written from the standard
+    # alone, so it depends on no interface adapter.
+    "servers/vda-robot",
+]
+# Third-party source with its own fixes; its lints and tests are its authors'.
+exclude = ["vendor"]
+
+[workspace.package]
+edition = "2024"
+authors = ["LIM SEUNG HYUN <lim8603@gmail.com>"]
+# Dual-licensed at the user's option: MIT or Apache-2.0 (ADR-045); texts in LICENSE-MIT and LICENSE-APACHE.
+license = "MIT OR Apache-2.0"
+# Never published: dependencies reach these crates by path only.
+publish = false
+repository = "https://github.com/lim8603/dot-probe"
+
+[workspace.dependencies]
+# Serialization
+serde = { version = "1", features = ["derive"] }
+# Exact float parsing: without it a value read back from JSON may differ from
+# the one written in its last digit, and a count held as JSON then reads as
+# gone down against the same count.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+# Pure-Rust math so every target computes the same bits (ADR-112).
+# Pinned: a new version can change native and console WASM bits together, so re-bless the
+# kernel identity baseline and run `gen:wasm` in the same commit as any bump.
+libm = "=0.2.16"
+
+# Concurrency
+crossbeam-channel = "0.5"
+# Wait-free SPSC ring for the real-time queues (ADR-078).
+rtrb = "0.4"
+# Aborts on a heap (de)allocation inside a marked real-time block (ADR-078 P4).
+assert_no_alloc = "1.1"
+
+# Error handling
+thiserror = "2"
+anyhow = "1"
+
+# Numeric / Parallel
+rand = "0.8"
+rand_distr = "0.4"
+rayon = "1"
+
+# Async
+tokio = { version = "1", features = ["full"] }
+# `ReceiverStream` turns an mpsc receiver into a gRPC streaming body.
+tokio-stream = "0.1"
+async-trait = "0.1"
+
+# Database (Solution server). Crates opt into engine/runtime features.
+sqlx = { version = "0.8", default-features = false, features = ["macros"] }
+
+# Web (Solution server REST)
+axum = "0.8"
+# Sink/Stream extensions to split a WebSocket into read and write halves, so the axum
+# WS fanout notices a client Close frame while sending. Already a transitive
+# dependency of axum and tonic.
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+
+# Real WebSocket client for the Fleet `/ws` handshake tests (ADR-029).
+# Dev-only: a real client is what proves the subprotocol echo is accepted — a
+# router-level assertion cannot, because a browser fails the connection itself
+# when the server selects no subprotocol. No TLS features: the tests dial ws://.
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["handshake", "connect"] }
+
+# Property tests (dev-only): generated inputs checked against a rule or an
+# independent reference, where a handful of hand-picked cases cannot cover the
+# combinations. `petgraph` is that reference for routing; it is already in the
+# build through `prost-build`.
+proptest = { version = "1", default-features = false, features = ["std"] }
+petgraph = { version = "0.7", default-features = false }
+
+# OpenAPI schema export: the REST contract the client code is generated from.
+utoipa = { version = "5", features = ["chrono", "uuid"] }
+
+# OTA package signing and integrity (Solution server)
+ed25519-dalek = "2"
+sha2 = "0.10"
+hex = "0.4"
+
+# Auth (Solution server users): JWT + password hashing
+jsonwebtoken = "9"
+bcrypt = "0.15"
+# Trusted-proxy CIDR matching for audit client-ip resolution
+ipnet = "2"
+
+# Background import pipeline (Solution server, ADR-028): server-side DXF parsing +
+# tile-pyramid rasterization, so the background content hash has a single producer
+# (ADR-020).
+dxf = "0.6"
+tiny-skia = "0.12"
+
+# Live Rewind recording medium (ADR-042): MCAP segment files — zstd
+# chunk compression + the summary index the server-side seek reads. Closed
+# segments open directly in Foxglove Studio (rosbag2's own format). lz4 is off:
+# one compression codec in the binary, and the seek path only reads what the
+# recorder writes.
+mcap = { version = "0.25", default-features = false, features = ["zstd"] }
+
+# Integration reference sheet export as xlsx (ADR-062): the names and ids an upstream
+# system (MES, WMS) fills order parameters with, in six sheets; csv and json are
+# written by hand. Pure Rust, MIT. It adds four crates (rust_xlsxwriter, zip, zlib-rs,
+# typed-path) to a shipped binary, so they appear in the SBOM (ADR-040).
+rust_xlsxwriter = { version = "0.102", default-features = false }
+
+# Common value types (DB rows / JSON DTOs)
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
+
+# Transport security (ADR-041). The crypto backend is **ring only**: jsonwebtoken and
+# rcgen already pull ring, so choosing aws-lc would put two crypto implementations in
+# one binary.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-pemfile = "2"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+# Issues the site CA and server/client certificates at installation (`probe-cert-issue`).
+# `x509-parser` lets it re-issue from an existing CA; TLS without rotation fails an audit.
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring", "x509-parser"] }
+# rcgen expresses validity as `time::OffsetDateTime`, so we use the same type
+# (already transitive).
+time = { version = "0.3", default-features = false, features = ["std"] }
+# Expiry watch: reads at startup when the certificate we present expires. rcgen already
+# pulled it in, so no new crate enters the tree; unlike the issuer it **ships in the
+# server binaries**, so it appears in their SBOM (ADR-040).
+x509-parser = { version = "0.18", default-features = false }
+
+# Logging / Tracing
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# gRPC / Protobuf
+tonic = "0.13"
+tonic-build = "0.13"
+prost = "0.13"
+prost-types = "0.13"
+
+# MQTT, the conduit production transport (ADR-052). The connection direction reverses
+# from gRPC's fleet->robot to robot->broker, so a roaming robot on a shifting IP stays
+# reachable. `rumqttc` is the client both the fleet adapter and a robot speak;
+# `rumqttd` is the broker the Fleet server embeds when `CONDUIT_MQTT_LISTEN` is set
+# (`serve` feature). `use-rustls-no-provider` gives the
+# rustls TLS integration WITHOUT forcing a crypto backend, so the ring provider
+# baked into a `probe-tls` config is what runs — the workspace keeps one crypto
+# backend (ADR-041 / rustls comment above), not aws-lc alongside ring.
+rumqttc = { version = "0.25", default-features = false, features = ["use-rustls-no-provider"] }
+rumqttd = "0.20"
+
+# WASM
+wasm-bindgen = "0.2"
+serde-wasm-bindgen = "0.6"
+js-sys = "0.3"
+getrandom = { version = "0.2", features = ["js"] }
+
+# The published rumqttd 0.20.0 with fixes of our own (vendor/README.md).
+[patch.crates-io]
+rumqttd = { path = "vendor/rumqttd" }
+
+# Build profile — debug info trimmed.
+#
+# The default dev profile writes full debug info for every crate, deps included;
+# on Windows that grew to 200 GB of .pdb files. Line tables keep file:line in
+# panics and backtraces and let a debugger step; only variable inspection in a
+# debugger is lost, and nobody on this project attaches one. Dependencies carry
+# no debug info at all. `cargo test` inherits this (profile.test builds on
+# profile.dev).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# `priority = -1` so the two named lints below outrank the groups — without
+# it clippy refuses the table (`lint_groups_priority`).
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# The gate that has to stand **before** the first real device driver lands. A stub
+# that unwraps loses a test run; a driver that unwraps loses a robot in the field,
+# and the stack trace arrives long after the operator has. Tests are exempt via
+# `clippy.toml` (`allow-*-in-tests`).
+#
+# A surviving `unwrap`/`expect` on a production path is therefore a claim, not
+# an oversight, and it is written down as one: every site carries
+# `#[expect(clippy::…, reason = "…")]` naming the invariant that makes the panic
+# unreachable. `expect` rather than `allow`, so the attribute itself starts
+# warning the day the code stops needing it.
+unwrap_used = "deny"
+expect_used = "deny"

@@ -1,0 +1,43 @@
+[package]
+name = "probe-tests"
+version = "0.1.0"
+description = "Cross-crate integration tests for Probe core"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+probe-world = { path = "../probe-world" }
+probe-event = { path = "../probe-event" }
+probe-clock = { path = "../probe-clock" }
+probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
+probe-robot = { path = "../probe-robot" }
+probe-device = { path = "../../ports/probe-device" }
+probe-recording = { path = "../../ports/probe-recording" }
+probe-runtime = { path = "../probe-runtime" }
+probe-localization = { path = "../../ports/probe-localization" }
+probe-navigation = { path = "../../ports/probe-navigation" }
+probe-perception = { path = "../../ports/probe-perception" }
+probe-fleet-interface-stub = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-stub" }
+# Runtime composition test: virtual device/attachment + real maintenance store
+probe-device-bms-virtual = { path = "../../plugins/devices/bms/probe-device-bms-virtual" }
+# The virtual devices' cycles under the allocation guard
+probe-device-brake-virtual = { path = "../../plugins/devices/brakes/probe-device-brake-virtual" }
+probe-device-contactor-virtual = { path = "../../plugins/devices/contactors/probe-device-contactor-virtual" }
+probe-device-safety-scanner-virtual = { path = "../../plugins/devices/scanners/probe-device-safety-scanner-virtual" }
+probe-device-operating-switch-virtual = { path = "../../plugins/devices/switches/probe-device-operating-switch-virtual" }
+probe-device-indicator-virtual = { path = "../../plugins/devices/indicators/probe-device-indicator-virtual" }
+probe-device-pio-virtual = { path = "../../plugins/devices/pio/probe-device-pio-virtual" }
+probe-attachment-lift-virtual = { path = "../../plugins/devices/attachments/probe-attachment-lift-virtual" }
+probe-maintenance-sqlite = { path = "../../plugins/adapters/maintenance/probe-maintenance-sqlite" }
+serde_json.workspace = true
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+assert_no_alloc = { workspace = true }
+tokio = { workspace = true, features = ["full", "test-util"] }
+async-trait = { workspace = true }
+
+[lints]
+workspace = true

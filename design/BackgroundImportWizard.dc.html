@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+@keyframes dcspin { to { transform: rotate(360deg); } }
+@keyframes dcindeterminate { 0% { left:-40%; width:40%; } 50% { width:60%; } 100% { left:100%; width:40%; } }
+body { margin: 0; }
+a { color: #1565C0; } a:hover { color: #0D47A1; }
+</style>
+</helmet>
+<div style="{{ overlay }}">
+  <div style="{{ card }}">
+
+    <div style="{{ head }}">
+      <button style="{{ closeBtn }}">{{ closeIcon }}닫기</button>
+      <span style="{{ headDivider }}"></span>
+      <div style="{{ title }}">배경 가져오기</div>
+      <div style="{{ targetLabel }}">{{ headerTarget }}</div>
+    </div>
+
+    <div style="{{ stepperRow }}">
+      <sc-for list="{{ steps }}" as="s" hint-placeholder-count="4">
+        <div style="{{ s.wrap }}">
+          <div style="{{ s.dot }}">{{ s.dotContent }}</div>
+          <span style="{{ s.label }}">{{ s.name }}</span>
+        </div>
+        <sc-if value="{{ s.hasConnector }}" hint-placeholder-val="{{ true }}">
+          <div style="{{ s.connector }}"></div>
+        </sc-if>
+      </sc-for>
+    </div>
+
+    <div style="{{ body }}">
+
+      <sc-if value="{{ isUpload }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ stepCol }}">
+          <div style="{{ fieldCol }}">
+            <label style="{{ label }}">파일 <span style="{{ reqStar }}">*</span></label>
+
+            <sc-if value="{{ isFileEmpty }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ dropzone }}">
+                <span style="{{ dropIconWrap }}">{{ uploadIcon }}</span>
+                <div style="{{ dropTitle }}">파일을 드래그하거나 클릭하여 선택</div>
+                <div style="{{ dropSub }}">.dxf</div>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ isFileLoaded }}" hint-placeholder-val="{{ true }}">
+              <div style="{{ fileRow }}">
+                <span style="{{ fileIconWrap }}">{{ fileIcon }}</span>
+                <div style="flex:1; min-width:0;">
+                  <div style="{{ fileName }}">B동-1층_설비배치_rev4.dxf</div>
+                  <div style="{{ fileMetaRow }}">
+                    <span style="{{ fileFmtChip }}">DXF</span>
+                    <span style="{{ fileMetaChip }}">4.8 MB</span>
+                    <span style="{{ fileMetaChip }}">단위: mm</span>
+                    <span style="{{ fileMetaChip }}">레이어 6개</span>
+                  </div>
+                </div>
+                <button style="{{ replaceBtn }}">교체</button>
+              </div>
+            </sc-if>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isMapping }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ stepCol }}">
+          <div style="{{ summaryRow }}">
+            <span style="{{ summaryChipWall }}">벽·구조물 {{ countWall }}</span>
+            <span style="{{ summaryChipDrawing }}">도면 {{ countDrawing }}</span>
+            <span style="{{ summaryChipExclude }}">제외 {{ countExclude }}</span>
+            <div style="flex:1;"></div>
+            <button style="{{ bulkBtn }}" onClick="{{ onBulkDrawing }}">나머지 모두 도면으로<span style="display:flex;">{{ chevronIcon }}</span></button>
+          </div>
+
+          <div style="{{ tableWrap }}">
+            <div style="{{ tableHeadRow }}">
+              <span style="{{ th1 }}">DXF 레이어명</span>
+              <span style="{{ th2 }}">엔티티 수</span>
+              <span style="{{ th3 }}"></span>
+              <span style="{{ th4 }}">반입 구분</span>
+            </div>
+            <sc-for list="{{ mappingRows }}" as="row" hint-placeholder-count="6">
+              <div style="{{ row.rowStyle }}">
+                <span style="{{ row.nameStyle }}">{{ row.layer }}</span>
+                <span style="{{ row.entStyle }}">{{ row.entities }}</span>
+                <span style="{{ row.swatchWrap }}"><span style="{{ row.swatch }}"></span></span>
+                <div style="position:relative;">
+                  <select style="{{ row.selectStyle }}" onChange="{{ row.onChange }}">
+                    <sc-for list="{{ row.options }}" as="opt" hint-placeholder-count="3">
+                      <option value="{{ opt.value }}" selected="{{ opt.sel }}">{{ opt.label }}</option>
+                    </sc-for>
+                  </select>
+                  <span style="{{ row.selectChevron }}">{{ chevronIcon }}</span>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+
+          <div style="{{ previewSplit }}">
+            <div style="{{ previewBox }}">
+              <div style="{{ previewSilhouette }}">
+                <sc-if value="{{ highlightWalls }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ wallHighlight }}"></div>
+                </sc-if>
+              </div>
+              <div style="{{ previewCaption }}">도면 미리보기</div>
+            </div>
+            <div style="{{ previewToggleCol }}">
+              <div style="{{ switchRow }}">
+                <div style="flex:1; min-width:0;">
+                  <div style="{{ switchLabel }}">벽·구조물만 강조</div>
+                </div>
+                <button style="{{ switchTrack }}" onClick="{{ toggleHighlight }}" title="강조 전환">
+                  <span style="{{ switchThumb }}"></span>
+                </button>
+              </div>
+              <div style="{{ helpText }}">미매핑 레이어는 기본적으로 <b>도면</b>으로 분류됩니다</div>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isCrs }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ stepCol }}">
+          <div style="{{ crsSplit }}">
+            <div style="{{ crsForm }}">
+              <div style="{{ fieldCol }}">
+                <label style="{{ label }}">단위 스케일</label>
+                <div style="position:relative;">
+                  <select style="{{ formatSelect }}" value="{{ unitScaleVal }}" onChange="{{ onUnitScale }}">
+                    <option value="mm">mm → m (×0.001)</option>
+                    <option value="cm">cm → m (×0.01)</option>
+                    <option value="m">m → m (×1)</option>
+                    <option value="custom">직접 입력…</option>
+                  </select>
+                  <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
+                </div>
+                <sc-if value="{{ unitCustom }}" hint-placeholder-val="{{ false }}">
+                  <input style="{{ numInput }}" value="{{ unitCustomVal }}" onChange="{{ onUnitCustom }}" placeholder="×0.0254"></input>
+                </sc-if>
+              </div>
+
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+                <div style="{{ fieldCol }}">
+                  <label style="{{ label }}">원점 오프셋 x (m)</label>
+                  <input style="{{ numInput }}" value="{{ originXVal }}" onChange="{{ onOriginX }}">
+                </div>
+                <div style="{{ fieldCol }}">
+                  <label style="{{ label }}">원점 오프셋 y (m)</label>
+                  <input style="{{ numInput }}" value="{{ originYVal }}" onChange="{{ onOriginY }}">
+                </div>
+              </div>
+
+              <div style="{{ fieldCol }}">
+                <label style="{{ label }}">Y축 방향</label>
+                <div style="{{ axisToggleWrap }}">
+                  <button style="{{ axisBtnUp }}" onClick="{{ selectAxisUp }}">위로 증가</button>
+                  <button style="{{ axisBtnDown }}" onClick="{{ selectAxisDown }}">아래로 증가</button>
+                </div>
+              </div>
+
+              <div style="{{ extentCard }}">
+                <div style="{{ extentLabel }}">결과 extent</div>
+                <div style="{{ extentVal }}">폭 812.4 m × 높이 604.7 m</div>
+              </div>
+            </div>
+
+            <div style="{{ crsPreviewBox }}">
+              <div style="{{ previewSilhouette }}">
+                <div style="{{ originMarker }}">{{ crosshairIcon }}</div>
+                <div style="{{ axisArrow }}">{{ axisIcon }}</div>
+              </div>
+              <div style="{{ previewCaption }}">원점 · 축 방향 미리보기</div>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isGenerate }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ stepCol }}">
+
+          <sc-if value="{{ isDone }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ successBanner }}">
+              <span style="{{ successIconWrap }}">{{ checkCircleIcon }}</span>
+              <div style="flex:1; min-width:0;">
+                <div style="{{ successTitle }}">배경 버전이 생성되었습니다</div>
+                <div style="{{ successBody }}">B동-1층 v4 @e5f6a7b8</div>
+              </div>
+            </div>
+            <div style="{{ resultGrid }}">
+              <div style="{{ resultItem }}"><div style="{{ resultLabel }}">extent</div><div style="{{ resultVal }}">812.4 × 604.7 m</div></div>
+              <div style="{{ resultItem }}"><div style="{{ resultLabel }}">타일 레벨</div><div style="{{ resultVal }}">z0 – z9 (10단계)</div></div>
+              <div style="{{ resultItem }}"><div style="{{ resultLabel }}">파일 크기</div><div style="{{ resultVal }}">4.8 MB</div></div>
+            </div>
+          </sc-if>
+
+          <sc-if value="{{ isFailed }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ errorBanner }}">
+              <span style="{{ errorIconWrap }}">{{ warnIcon }}</span>
+              <div style="flex:1; min-width:0;">
+                <div style="{{ errorTitle }}">임포트에 실패했습니다</div>
+                <div style="{{ errorBody }}">DXF 파싱 실패: 지원하지 않는 엔티티 SPLINE (레이어 WALLS)</div>
+              </div>
+            </div>
+          </sc-if>
+
+          <div style="{{ checklistWrap }}">
+            <sc-for list="{{ checklist }}" as="item" hint-placeholder-count="3">
+              <div style="{{ item.rowStyle }}">
+                <span style="{{ item.iconWrap }}">{{ item.iconEl }}</span>
+                <div style="flex:1; min-width:0;">
+                  <div style="{{ item.labelStyle }}">{{ item.label }}</div>
+                  <sc-if value="{{ item.hasDetail }}" hint-placeholder-val="{{ false }}">
+                    <div style="{{ item.detailStyle }}">{{ item.detail }}</div>
+                  </sc-if>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+
+          <sc-if value="{{ isRunning }}" hint-placeholder-val="{{ true }}">
+            <div style="{{ progressTrack }}"><div style="{{ progressBar }}"></div></div>
+            <div style="{{ runningCaption }}">타일 생성이 진행되는 동안 이 창을 닫을 수 없습니다</div>
+          </sc-if>
+        </div>
+      </sc-if>
+
+    </div>
+
+    <div style="{{ footer }}">
+      <sc-if value="{{ isRunning }}" hint-placeholder-val="{{ false }}">
+        <div></div>
+        <div></div>
+      </sc-if>
+      <sc-if value="{{ showNormalFooter }}" hint-placeholder-val="{{ true }}">
+        <button style="{{ cancelBtn }}">취소</button>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <button style="{{ prevBtn }}">이전</button>
+          <button style="{{ nextBtn }}">{{ nextLabel }}</button>
+        </div>
+      </sc-if>
+      <sc-if value="{{ isDone }}" hint-placeholder-val="{{ false }}">
+        <a href="#" style="{{ secondaryLink }}">배경 목록에서 보기</a>
+        <button style="{{ nextBtn }}">닫기</button>
+      </sc-if>
+      <sc-if value="{{ isFailed }}" hint-placeholder-val="{{ false }}">
+        <button style="{{ cancelBtn }}">닫기</button>
+        <button style="{{ nextBtn }}">이전 단계로</button>
+      </sc-if>
+    </div>
+
+  </div>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:940,&quot;height&quot;:820},&quot;step&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;mapping&quot;,&quot;options&quot;:[&quot;upload&quot;,&quot;mapping&quot;,&quot;crs&quot;,&quot;generate&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;uploadState&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;loaded&quot;,&quot;options&quot;:[&quot;empty&quot;,&quot;loaded&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;generateState&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;running&quot;,&quot;options&quot;:[&quot;running&quot;,&quot;done&quot;,&quot;failed&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;mode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;newVersion&quot;,&quot;options&quot;:[&quot;new&quot;,&quot;newVersion&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      mode: props.mode === "new" ? "new" : "newVersion",
+      newName: "",
+      existingBg: "B동-1층",
+      unitScale: "mm",
+      originX: "0.0",
+      originY: "0.0",
+      axisDir: "down",
+      highlightWalls: false,
+      rows: [
+        { layer: "WALLS", entities: 142, color: "#8D6E63", category: "wall" },
+        { layer: "A-DOOR", entities: 18, color: "#6D4C41", category: "wall" },
+        { layer: "EQUIP-FIX", entities: 64, color: "#546E7A", category: "drawing" },
+        { layer: "DIM", entities: 210, color: "#B0BEC5", category: "exclude" },
+        { layer: "TEXT", entities: 88, color: "#90A4AE", category: "exclude" },
+        { layer: "HATCH", entities: 12, color: "#78909C", category: "drawing" },
+      ],
+    };
+  }
+
+  componentDidUpdate(prevProps) {
+    if (prevProps.mode !== this.props.mode) {
+      this.setState({ mode: this.props.mode === "new" ? "new" : "newVersion" });
+    }
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#3d3d3d", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#121212", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
+      inputBg: "#242424", headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
+      error: "#EF5350", errorBg: "#2a1616", errorBorder: "#5c2b2b", errorBody: "#e5a6a3",
+      success: "#66BB6A", successBg: "rgba(102,187,106,.12)", successBorder: "#3a5c3d",
+      secondary: "#26A69A", trackOff: "#4a4a4a", scrim: "rgba(0,0,0,.65)",
+      dropBorder: "#4a4a4a", dropBg: "#1a1a1a", silhouette: "#2a2a2a",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#c9ced4", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
+      inputBg: "#ffffff", headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
+      error: "#D32F2F", errorBg: "#FDECEA", errorBorder: "#f5c6c2", errorBody: "#9c4640",
+      success: "#2E7D32", successBg: "rgba(46,125,50,.08)", successBorder: "#c8e6c9",
+      secondary: "#00796B", trackOff: "#bdbdbd", scrim: "rgba(33,33,33,.5)",
+      dropBorder: "#c9ced4", dropBg: "#fafbfc", silhouette: "#eceff1",
+    };
+  }
+
+  icon(name, size) {
+    const s = size || 16;
+    const svg = (children, sw) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: sw || 2, strokeLinecap: "round", strokeLinejoin: "round" }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    if (name === "x") return svg([p("M18 6 6 18", "a"), p("m6 6 12 12", "b")]);
+    if (name === "chevron") return svg([p("m6 9 6 6 6-6", "a")]);
+    if (name === "upload") return svg([p("M12 3v12", "a"), p("m7 8 5-5 5 5", "b"), p("M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2", "c")]);
+    if (name === "file") return svg([p("M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "a"), p("M14 2v6h6", "b")]);
+    if (name === "check") return svg([p("M20 6 9 17l-5-5", "a")]);
+    if (name === "checkCircle") return svg([p("M21.8 10A10 10 0 1 1 17 3.34", "a"), p("m9 11 3 3L22 4", "b")]);
+    if (name === "warn") return svg([p("m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3", "a"), p("M12 9v4", "b"), p("M12 17h.01", "c")]);
+    if (name === "spinner") return svg([p("M21 12a9 9 0 1 1-9-9", "a")]);
+    if (name === "crosshair") return svg([p("M12 2v4", "a"), p("M12 18v4", "b"), p("M2 12h4", "c"), p("M18 12h4", "d"), React.createElement("circle", { key: "e", cx: 12, cy: 12, r: 5 })]);
+    if (name === "arrowDown") return svg([p("M12 4v16", "a"), p("m6 14 6 6 6-6", "b")]);
+    return svg([]);
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const dark = !!this.props.dark;
+    const step = this.props.step ?? "mapping";
+    const isUpload = step === "upload", isMapping = step === "mapping", isCrs = step === "crs", isGenerate = step === "generate";
+    const uploadState = this.props.uploadState ?? "loaded";
+    const isFileLoaded = uploadState === "loaded";
+    const genState = this.props.generateState ?? "running";
+    const isRunning = isGenerate && genState === "running";
+    const isDone = isGenerate && genState === "done";
+    const isFailed = isGenerate && genState === "failed";
+    const isNewMode = this.state.mode === "new";
+    const isVersionMode = this.state.mode === "newVersion";
+
+    const stepOrder = ["upload", "mapping", "crs", "generate"];
+    const activeIdx = stepOrder.indexOf(step);
+    const stepNames = ["파일 업로드", "레이어 매핑", "좌표계", "생성"];
+
+    const btnBase = "display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; border-radius:4px; padding:0 16px; height:36px; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer;";
+    const inputBase = "width:100%; box-sizing:border-box; height:38px; padding:0 12px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.inputBg + "; color:" + t.text + "; font:inherit; font-size:13.5px; outline:none;";
+
+    const steps = stepOrder.map((key, i) => {
+      const state = i < activeIdx ? "done" : i === activeIdx ? "current" : "upcoming";
+      const dotBg = state === "current" ? t.primary : state === "done" ? t.primary : "transparent";
+      const dotBorder = state === "upcoming" ? t.border : t.primary;
+      const dotColor = state === "upcoming" ? t.textFaint : "#fff";
+      return {
+        wrap: "display:flex; align-items:center; gap:8px; flex:none;",
+        dot: "width:26px; height:26px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; background:" + dotBg + "; border:1.5px solid " + dotBorder + "; color:" + dotColor + "; flex:none;",
+        dotContent: state === "done" ? this.icon("check", 13) : String(i + 1),
+        label: "font-size:13px; font-weight:" + (state === "current" ? "700" : "500") + "; color:" + (state === "upcoming" ? t.textFaint : t.text) + "; white-space:nowrap;",
+        name: stepNames[i],
+        hasConnector: i < 3,
+        connector: "width:32px; height:1.5px; background:" + (i < activeIdx ? t.primary : t.borderSoft) + "; flex:none; margin:0 4px;",
+      };
+    });
+
+    const rows = this.state.rows.map((r, i) => {
+      const catMeta = { wall: { label: "벽·구조물", fg: t.primary }, drawing: { label: "도면", fg: t.secondary }, exclude: { label: "제외", fg: t.textFaint } }[r.category];
+      return {
+        layer: r.layer, entities: r.entities,
+        rowStyle: "display:grid; grid-template-columns:1fr 90px 40px 160px; align-items:center; gap:8px; padding:9px 14px; border-bottom:1px solid " + t.borderSoft + ";",
+        nameStyle: "font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace; font-size:12.5px; color:" + t.text + ";",
+        entStyle: "font-size:12.5px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+        swatchWrap: "display:flex; justify-content:center;",
+        swatch: "width:14px; height:14px; border-radius:3px; background:" + r.color + "; display:inline-block; border:1px solid " + t.borderSoft + ";",
+        category: r.category,
+        selectStyle: "width:100%; box-sizing:border-box; height:32px; padding:0 28px 0 10px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.inputBg + "; color:" + catMeta.fg + "; font:inherit; font-size:12.5px; font-weight:600; appearance:none; -webkit-appearance:none; cursor:pointer;",
+        selectChevron: "position:absolute; right:8px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
+        options: [
+          { value: "wall", label: "벽·구조물", sel: r.category === "wall" },
+          { value: "drawing", label: "도면", sel: r.category === "drawing" },
+          { value: "exclude", label: "제외", sel: r.category === "exclude" },
+        ],
+        onChange: (e) => {
+          const v = e.target.value;
+          this.setState(s => ({ rows: s.rows.map((rr, j) => j === i ? { ...rr, category: v } : rr) }));
+        },
+      };
+    });
+    const countWall = rows.filter(r => r.category === "wall").length;
+    const countDrawing = rows.filter(r => r.category === "drawing").length;
+    const countExclude = rows.filter(r => r.category === "exclude").length;
+
+    const checklistDefs = [
+      { key: "convert", label: "도면 변환" },
+      { key: "tiles", label: "타일 피라미드 생성 (z0~z9)" },
+      { key: "hash", label: "해시 계산·버전 등록" },
+    ];
+    const checklist = checklistDefs.map((c, i) => {
+      let iconStatus = "pending";
+      if (isDone) iconStatus = "done";
+      else if (isRunning) iconStatus = i === 0 ? "done" : i === 1 ? "running" : "pending";
+      else if (isFailed) iconStatus = i === 0 ? "done" : i === 1 ? "failed" : "pending";
+      const iconColor = iconStatus === "done" ? t.success : iconStatus === "failed" ? t.error : iconStatus === "running" ? t.primary : t.textFaint;
+      const iconEl = iconStatus === "done" ? this.icon("checkCircle", 18)
+        : iconStatus === "failed" ? this.icon("warn", 18)
+        : iconStatus === "running" ? React.createElement("span", { style: { width: 18, height: 18, borderRadius: "50%", border: "2px solid " + t.borderSoft, borderTopColor: t.primary, display: "inline-block", animation: "dcspin .8s linear infinite" } })
+        : React.createElement("span", { style: { width: 8, height: 8, borderRadius: "50%", background: t.textFaint, display: "inline-block" } });
+      return {
+        rowStyle: "display:flex; align-items:flex-start; gap:12px; padding:10px 4px;",
+        iconWrap: "display:flex; color:" + iconColor + "; flex:none; margin-top:1px;",
+        iconEl: iconEl,
+        labelStyle: "font-size:13.5px; font-weight:600; color:" + (iconStatus === "pending" ? t.textFaint : t.text) + ";",
+        label: c.label,
+        hasDetail: isFailed && i === 1,
+        detailStyle: "font-size:12px; color:" + t.errInk + "; margin-top:4px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;",
+        detail: "SPLINE 엔티티는 지원되지 않습니다 (레이어 WALLS)",
+      };
+    });
+
+    const modeCardStyle = (active) => "display:flex; align-items:flex-start; gap:10px; padding:14px; border-radius:6px; border:1.5px solid " + (active ? t.primary : t.border) + "; background:" + (active ? (dark ? "rgba(66,165,245,.08)" : "rgba(21,101,192,.05)") : t.paper) + "; cursor:pointer;";
+    const radioStyle = (active) => "flex:none; margin-top:2px; width:16px; height:16px; border-radius:50%; border:2px solid " + (active ? t.primary : t.textFaint) + "; box-shadow:" + (active ? "inset 0 0 0 3px " + t.primary : "none") + "; box-sizing:border-box;";
+
+    const axisBtnStyle = (active) => btnBase + " padding:0 14px; border:1px solid " + (active ? t.primary : t.border) + "; background:" + (active ? t.primary : "transparent") + "; color:" + (active ? "#fff" : t.textMute) + ";";
+
+    return {
+      overlay: "position:relative; width:100%; height:100vh; min-height:600px; box-sizing:border-box; display:flex; background:" + t.paper + "; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif;",
+      card: "flex:1; min-width:0; display:flex; flex-direction:column; background:" + t.paper + "; overflow:hidden; color:" + t.text + ";",
+
+      head: "flex:none; display:flex; align-items:center; gap:12px; height:52px; padding:0 16px; border-bottom:1px solid " + t.border + "; background:" + t.headBg + ";",
+      headDivider: "width:1px; height:20px; background:" + t.border + ";",
+      fileFmtChip: "display:inline-flex; align-items:center; height:20px; padding:0 7px; border-radius:4px; font-size:11px; font-weight:700; background:" + t.chipBg + "; color:" + t.chipText + ";",
+      unitCustom: this.state.unitScale === "custom",
+      unitCustomVal: this.state.unitCustom || "",
+      onUnitCustom: (e) => this.setState({ unitCustom: e.target.value }),
+      title: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      headerTarget: (this.state.existingBg || "B동-1층") + " → v4",
+      targetLabel: "font-size:12.5px; color:" + t.textMute + ";",
+      closeBtn: "height:30px; display:flex; align-items:center; gap:5px; padding:0 10px; border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + "; border-radius:4px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; flex:none;",
+      closeIcon: this.icon("x", 14),
+
+      stepperRow: "flex:none; display:flex; align-items:center; gap:0; padding:16px 24px; border-bottom:1px solid " + t.borderSoft + "; background:" + t.headBg + "; overflow-x:auto;",
+      steps: steps,
+
+      body: "flex:1; min-height:0; overflow-y:auto; padding:22px 24px;",
+      stepCol: "display:flex; flex-direction:column; gap:20px;",
+
+      isUpload: isUpload, isMapping: isMapping, isCrs: isCrs, isGenerate: isGenerate,
+      isFileEmpty: !isFileLoaded, isFileLoaded: isFileLoaded,
+      isRunning: isRunning, isDone: isDone, isFailed: isFailed,
+      showNormalFooter: !isGenerate,
+
+      fieldCol: "display:flex; flex-direction:column; gap:6px;",
+      label: "font-size:13px; font-weight:600; color:" + t.textMute + ";",
+      reqStar: "color:" + t.errInk + ";",
+      helpText: "font-size:12px; color:" + t.textFaint + "; line-height:1.5;",
+      helpCaption: "font-size:12px; color:" + t.textFaint + "; line-height:1.6; padding-top:2px;",
+
+      modeGrid: "display:grid; grid-template-columns:1fr 1fr; gap:12px;",
+      modeCardNew: modeCardStyle(isNewMode), modeCardVersion: modeCardStyle(isVersionMode),
+      radioNew: radioStyle(isNewMode), radioVersion: radioStyle(isVersionMode),
+      modeCardTitle: "font-size:13.5px; font-weight:600; color:" + t.text + "; margin-bottom:6px;",
+      isNewMode: isNewMode, isVersionMode: isVersionMode,
+      selectNewMode: () => this.setState({ mode: "new" }),
+      selectVersionMode: () => this.setState({ mode: "newVersion" }),
+      modeInput: inputBase + " height:32px; font-size:13px;",
+      newNameVal: this.state.newName, onNewName: (e) => this.setState({ newName: e.target.value }),
+      modeSelect: inputBase + " height:32px; font-size:13px; cursor:pointer;",
+      existingBgVal: this.state.existingBg, onExistingBg: (e) => this.setState({ existingBg: e.target.value }),
+
+      formatSelect: inputBase + " appearance:none; -webkit-appearance:none; padding-right:34px; cursor:pointer;",
+      selectChevron: "position:absolute; right:10px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
+      chevronIcon: this.icon("chevron", 15),
+
+      dropzone: "display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; padding:28px; border-radius:6px; border:2px dashed " + t.dropBorder + "; background:" + t.dropBg + "; cursor:pointer;",
+      dropIconWrap: "color:" + t.textMute + "; display:flex;",
+      uploadIcon: this.icon("upload", 24),
+      dropTitle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
+      dropSub: "font-size:12px; color:" + t.textFaint + ";",
+
+      fileRow: "display:flex; align-items:flex-start; gap:12px; padding:12px 14px; border-radius:6px; border:1px solid " + t.border + "; background:" + t.headBg + ";",
+      fileIconWrap: "color:" + t.primary + "; display:flex; margin-top:2px;",
+      fileIcon: this.icon("file", 22),
+      fileName: "font-size:13.5px; font-weight:600; color:" + t.text + "; word-break:break-all;",
+      fileMetaRow: "display:flex; gap:6px; margin-top:6px; flex-wrap:wrap;",
+      fileMetaChip: "font-size:11px; color:" + t.textMute + "; background:" + t.chipBg + "; border-radius:4px; padding:2px 8px;",
+      replaceBtn: btnBase + " flex:none; height:30px; padding:0 12px; border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + "; font-size:12.5px;",
+
+      summaryRow: "display:flex; align-items:center; gap:8px; flex-wrap:wrap;",
+      countWall: countWall, countDrawing: countDrawing, countExclude: countExclude,
+      summaryChipWall: "display:inline-flex; align-items:center; height:24px; padding:0 10px; border-radius:12px; font-size:12px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.15)" : "rgba(21,101,192,.08)") + "; color:" + t.primary + ";",
+      summaryChipDrawing: "display:inline-flex; align-items:center; height:24px; padding:0 10px; border-radius:12px; font-size:12px; font-weight:600; background:" + (dark ? "rgba(38,166,154,.15)" : "rgba(0,137,123,.08)") + "; color:" + t.secondary + ";",
+      summaryChipExclude: "display:inline-flex; align-items:center; height:24px; padding:0 10px; border-radius:12px; font-size:12px; font-weight:600; background:" + t.chipBg + "; color:" + t.textFaint + ";",
+      bulkBtn: btnBase + " height:30px; padding:0 10px 0 12px; border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + "; font-size:12.5px;",
+      onBulkDrawing: () => this.setState(s => ({ rows: s.rows.map(r => ({ ...r, category: r.category === "exclude" ? r.category : "drawing" })) })),
+
+      tableWrap: "border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      tableHeadRow: "display:grid; grid-template-columns:1fr 90px 40px 160px; gap:8px; padding:9px 14px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      th1: "font-size:11px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em;",
+      th2: "font-size:11px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em; text-align:right; padding-right:4px;",
+      th3: "",
+      th4: "font-size:11px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em;",
+      mappingRows: rows,
+
+      previewSplit: "display:grid; grid-template-columns:1fr 260px; gap:16px; align-items:stretch;",
+      previewBox: "display:flex; flex-direction:column; gap:8px;",
+      previewSilhouette: "position:relative; height:150px; border-radius:8px; background:" + t.silhouette + "; border:1px solid " + t.borderSoft + "; overflow:hidden;",
+      wallHighlight: "position:absolute; inset:18px 30px; border:3px solid " + t.primary + "; border-radius:4px; background:transparent;",
+      previewCaption: "font-size:11.5px; color:" + t.textFaint + "; text-align:center;",
+      previewToggleCol: "display:flex; flex-direction:column; gap:12px; justify-content:center; padding:12px; border-radius:8px; border:1px solid " + t.borderSoft + ";",
+      highlightWalls: this.state.highlightWalls,
+
+      switchRow: "display:flex; align-items:flex-start; gap:12px;",
+      switchLabel: "font-size:13px; font-weight:600; color:" + t.text + "; margin-bottom:2px;",
+      toggleHighlight: () => this.setState(s => ({ highlightWalls: !s.highlightWalls })),
+      switchTrack: "flex:none; position:relative; width:40px; height:22px; border-radius:11px; border:none; cursor:pointer; padding:0; background:" + (this.state.highlightWalls ? t.primary : t.trackOff) + ";",
+      switchThumb: "position:absolute; top:3px; left:" + (this.state.highlightWalls ? "21px" : "3px") + "; width:16px; height:16px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.3); transition:left .15s;",
+
+      crsSplit: "display:grid; grid-template-columns:1fr 260px; gap:20px; align-items:start;",
+      crsForm: "display:flex; flex-direction:column; gap:16px;",
+      numInput: inputBase + " text-align:right; font-variant-numeric:tabular-nums;",
+      unitScaleVal: this.state.unitScale, onUnitScale: (e) => this.setState({ unitScale: e.target.value }),
+      originXVal: this.state.originX, onOriginX: (e) => this.setState({ originX: e.target.value }),
+      originYVal: this.state.originY, onOriginY: (e) => this.setState({ originY: e.target.value }),
+
+      axisToggleWrap: "display:flex; gap:8px;",
+      axisBtnUp: axisBtnStyle(this.state.axisDir === "up"), axisBtnDown: axisBtnStyle(this.state.axisDir === "down"),
+      selectAxisUp: () => this.setState({ axisDir: "up" }), selectAxisDown: () => this.setState({ axisDir: "down" }),
+
+      extentCard: "display:flex; align-items:center; justify-content:space-between; padding:12px 14px; border-radius:6px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
+      extentLabel: "font-size:12px; color:" + t.textFaint + "; font-weight:600;",
+      extentVal: "font-size:14px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
+
+      crsPreviewBox: "display:flex; flex-direction:column; gap:8px;",
+      originMarker: "position:absolute; left:" + (30 + parseFloat(this.state.originX || 0)) + "%; top:" + (50 + (this.state.axisDir === "up" ? -parseFloat(this.state.originY || 0) : parseFloat(this.state.originY || 0))) + "%; transform:translate(-50%,-50%); color:" + t.primary + "; display:flex;",
+      crosshairIcon: this.icon("crosshair", 22),
+      axisArrow: "position:absolute; right:14px; top:14px; color:" + t.textMute + "; display:flex; transform:" + (this.state.axisDir === "up" ? "rotate(180deg)" : "none") + ";",
+      axisIcon: this.icon("arrowDown", 18),
+
+      successBanner: "display:flex; align-items:flex-start; gap:10px; padding:14px; border-radius:6px; background:" + t.successBg + "; border:1px solid " + t.successBorder + ";",
+      successIconWrap: "color:" + t.success + "; display:flex; margin-top:1px;",
+      checkCircleIcon: this.icon("checkCircle", 20),
+      successTitle: "font-size:14px; font-weight:700; color:" + t.text + ";",
+      successBody: "font-size:13px; color:" + t.textMute + "; margin-top:3px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;",
+      resultGrid: "display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px;",
+      resultItem: "padding:12px 14px; border-radius:6px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
+      resultLabel: "font-size:11px; color:" + t.textFaint + "; font-weight:600; letter-spacing:.03em;",
+      resultVal: "font-size:14px; font-weight:700; color:" + t.text + "; margin-top:4px;",
+
+      errorBanner: "display:flex; align-items:flex-start; gap:10px; padding:14px; border-radius:6px; background:" + t.errorBg + "; border:1px solid " + t.errorBorder + ";",
+      errorIconWrap: "color:" + t.errInk + "; display:flex; margin-top:1px;",
+      warnIcon: this.icon("warn", 20),
+      errorTitle: "font-size:14px; font-weight:700; color:" + t.errInk + ";",
+      errorBody: "font-size:12.5px; color:" + t.errorBody + "; margin-top:4px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;",
+
+      checklistWrap: "display:flex; flex-direction:column; border-top:1px solid " + t.borderSoft + ";",
+      checklist: checklist,
+
+      progressTrack: "position:relative; height:4px; border-radius:2px; background:" + t.borderSoft + "; overflow:hidden;",
+      progressBar: "position:absolute; top:0; height:100%; border-radius:2px; background:" + t.primary + "; animation:dcindeterminate 1.2s ease-in-out infinite;",
+      runningCaption: "font-size:12px; color:" + t.textFaint + "; text-align:center;",
+
+      footer: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 24px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + "; min-height:36px;",
+      cancelBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + ";",
+      prevBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + ";" + (activeIdx === 0 ? " opacity:.4; pointer-events:none;" : ""),
+      nextBtn: btnBase + " border:none; background:" + t.primary + "; color:" + t.onPrimary + ";",
+      nextLabel: step === "crs" ? "임포트 시작" : "다음",
+      secondaryLink: "font-size:13px; font-weight:600; align-self:center;",
+    };
+  }
+}
+
+</script>
+</body>
+</html>

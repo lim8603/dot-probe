@@ -1,0 +1,71 @@
+# cargo-audit configuration: the machine-readable copy of the advisory triage.
+#
+# Entries here are **verdicts, not suppressions**. The human-readable reasoning
+# lives in `.cowork/04_implementation/vulnerability_management.md` (current
+# verdicts); this file is where CI enforces them.
+#
+# Rule: write the reasoning in the triage document before adding an entry. An
+# entry that exists only here becomes "a vulnerability nobody knows why we
+# ignore" for the next person.
+
+[advisories]
+ignore = [
+    # RUSTSEC-2023-0071 — rsa 0.9.10, Marvin Attack (timing side channel).
+    #
+    # Verdict: **no impact — never compiled.**
+    # Only `sqlx-mysql` pulls `rsa`, and the workspace uses sqlx with
+    # `default-features = false, features = ["macros"]`, enabling only the
+    # postgres and sqlite drivers (Cargo.toml). `cargo tree -i rsa --workspace
+    # --target all` finds no path: it is in the lockfile, not the build graph.
+    #
+    # No upstream fix yet (as of 2026-08-02). The verdict is **void the moment**
+    # MySQL becomes a supported backend; revisit then.
+    "RUSTSEC-2023-0071",
+
+    # RUSTSEC-2026-0099 · -0098 · -0049 · -0104 — rustls-webpki 0.102.8.
+    #
+    # Verdict: **an unfixable transitive pin, on a path that does not hit the
+    # defect.** rumqttc 0.25.1 (latest published) and rumqttd 0.20.0 pull 0.102.8
+    # through rustls 0.22.4. The fix (>= 0.103.13) needs rustls 0.23, and no
+    # rumqtt release uses it, so we cannot bump. Our own mTLS (probe-tls
+    # WebPkiClientVerifier) uses the patched 0.103.13; the vulnerable copy is only
+    # on the conduit MQTT path, which does not check CRLs at runtime and uses no
+    # name constraints. Reasoning and void conditions: vulnerability_management.md
+    # §4.1.
+    "RUSTSEC-2026-0099",
+    "RUSTSEC-2026-0098",
+    "RUSTSEC-2026-0049",
+    "RUSTSEC-2026-0104",
+
+    # RUSTSEC-2026-0382 — rustls-webpki 0.102.8, distrusted emSign intermediates.
+    #
+    # Verdict: **the same unfixable pin, and no path to the defect.** The copy
+    # only verifies robot certificates at the conduit MQTT broker, whose single
+    # trust anchor is the site's private CA; a chain through a public emSign
+    # intermediate cannot end there. Reasoning: vulnerability_management.md §4.1.
+    "RUSTSEC-2026-0382",
+
+    # RUSTSEC-2026-0346 · -0349 — rustls 0.22.4, client session values.
+    #
+    # Verdict: **client-side defects in a copy that only serves.** rustls 0.22.4
+    # comes through tokio-rustls 0.25 from rumqttd alone, the broker's listener.
+    # Every TLS client in the workspace, rumqttc included, is on the patched
+    # 0.23 line. Reasoning: vulnerability_management.md §4.1.
+    "RUSTSEC-2026-0346",
+    "RUSTSEC-2026-0349",
+
+    # RUSTSEC-2026-0459 — libsqlite3-sys 0.30.1, bundled SQLite before 3.54.0.
+    #
+    # Verdict: **an unfixable pin, reachable only by one who already owns the
+    # data folder.** The fix (>= 0.39) cannot be selected: sqlx-sqlite sits in
+    # the lockfile, never compiled, and caps the one `links = "sqlite3"` crate
+    # below 0.38 (sqlx 0.9.0 still does). The defect needs a crafted database
+    # and `-wal` pair; ours are files the server itself creates in its own data
+    # folder. Reasoning: vulnerability_management.md §4.1.
+    "RUSTSEC-2026-0459",
+]
+
+# unmaintained, unsound and yanked warnings do not fail the run. They stay
+# **visible** instead: they must show in the log so we notice when upstream
+# moves. The current ones are listed in vulnerability_management.md §4.2.
+informational_warnings = ["unmaintained", "unsound", "yanked"]

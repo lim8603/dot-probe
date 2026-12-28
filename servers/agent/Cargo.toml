@@ -1,0 +1,139 @@
+[package]
+name = "probe-agent-server"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "probe-agent: the delegate on each host for discovery, remote install and coordination with the software it manages."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+# Timestamps on staged and installed releases (`staged_at` picks the newest when
+# the same package is staged twice).
+chrono = { workspace = true }
+# Integrity and signatures (ADR-047). The same three crates Solution signs with: if
+# the signer and the verifier used different implementations, sooner or later a
+# signature would be valid on one side only.
+ed25519-dalek = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+# Not behind `serve`: the pure layer has things to report too (an unreadable staged
+# release it skipped, for one), and they would vanish silently otherwise.
+tracing = { workspace = true }
+# Host name only. Already in the tree through `probe-system`.
+sysinfo = "0.38"
+# Host metrics for the health axis.
+probe-system = { path = "../../core/probe-system" }
+
+# gRPC + the discovery payload encoding. Feature-gated like the Fleet's and
+# order-sim's edges so the domain builds and tests without protoc.
+probe-proto = { path = "../../proto/probe-proto", optional = true }
+prost = { workspace = true, optional = true }
+tonic = { workspace = true, optional = true, features = ["tls-ring"] }
+tokio = { workspace = true, optional = true }
+# Streaming progress on the stage and install phases, as a boxed `Stream`.
+futures-util = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+# Transport security for the control surface (ADR-041) — the agent is a server
+# here, so it presents an identity and may require client certificates.
+probe-tls = { path = "../../core/probe-tls", default-features = false, features = [
+    "grpc",
+], optional = true }
+# The second discovery path (ADR-047 §1): the two have different blind spots —
+# broadcast cannot cross a subnet, and plenty of sites block multicast. Pure
+# Rust and no async runtime of its own, so it does not drag a second reactor in;
+# `astro-dnssd` was not considered because it wants Bonjour installed on Windows.
+mdns-sd = { version = "0.20", optional = true }
+# Health frames sent as a client stream.
+tokio-stream = { workspace = true, optional = true }
+# The discovery socket, opened so the programs the agent starts do not inherit it
+# (tokio's own UDP bind leaves it inheritable on Windows). Already in the tree via tokio.
+socket2 = { version = "0.6", optional = true }
+# Release archives are plain zip. Only deflate is enabled so one binary does not
+# carry several compression implementations. Vendors build these archives, so the
+# format choice is part of the contract.
+zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
+# A run and everything it starts in one job object (Windows) or process group, so the tree
+# can be killed even after a process in the middle of it has ended: `taskkill /T` follows
+# parent links and misses the orphans. Without `kill-on-drop`, closing the job leaves them.
+process-wrap = { version = "10", default-features = false, features = [
+    "tokio1",
+    "job-object",
+    "process-group",
+], optional = true }
+
+[features]
+serve = [
+    "dep:probe-proto",
+    "dep:prost",
+    "dep:tonic",
+    "dep:tokio",
+    "dep:futures-util",
+    "dep:mdns-sd",
+    "dep:tokio-stream",
+    "dep:socket2",
+    "dep:tracing-subscriber",
+    "dep:probe-tls",
+    "dep:zip",
+    "dep:process-wrap",
+]
+
+# Local development without certificates (ADR-041). With it off, no configuration
+# can make this binary listen in the clear, because that code is not compiled in.
+insecure-plaintext = ["probe-tls/insecure-plaintext"]
+
+[dev-dependencies]
+# The lower axis is only proven by a real implementation of it. order-sim is
+# managed software, and standing its actual surface up is the difference between
+# testing the contract and testing our own stub.
+probe-order-sim-server = { path = "../order-sim", features = ["serve"] }
+probe-proto = { path = "../../proto/probe-proto" }
+# `test-util`: the start sequence's delays and bounds are checked on a paused clock.
+tokio = { workspace = true, features = ["test-util"] }
+tonic = { workspace = true }
+# Install tests build a real zip and really sign it. With a faked archive, both the
+# path-escape check and the signature re-check would only be tested against our fake.
+zip = { version = "9", default-features = false, features = ["deflate"] }
+ed25519-dalek = { workspace = true }
+hex = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+# Issues a throwaway site CA so the delivery suite can stand up a listener that
+# requires client certificates. Test-only: shipped binaries never carry rcgen.
+probe-tls = { path = "../../core/probe-tls", features = ["grpc"] }
+
+[[bin]]
+name = "agent-serve"
+path = "src/bin/serve.rs"
+required-features = ["serve"]
+
+[[test]]
+name = "lower_axis"
+path = "tests/lower_axis.rs"
+required-features = ["serve"]
+
+# The install phase end to end: a real zip, a real process, a real `Alive`.
+[[test]]
+name = "install_phase"
+path = "tests/install_phase.rs"
+required-features = ["serve"]
+
+# The transfer phase against a listener that requires client certificates.
+[[test]]
+name = "delivery_tls"
+path = "tests/delivery_tls.rs"
+required-features = ["serve"]
+
+# Sends one start, stop or restart by hand. An example, so it never mixes into
+# the shipped binaries or competes with them for a name.
+[[example]]
+name = "control_once"
+path = "examples/control_once.rs"
+required-features = ["serve"]
+
+[lints]
+workspace = true

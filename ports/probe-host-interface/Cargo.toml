@@ -1,0 +1,17 @@
+[package]
+name = "probe-host-interface"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Driven port for upstream systems (MES, MCS, WMS): HostInterfacePort for order intake and status reporting (ADR-006 §1.7)."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

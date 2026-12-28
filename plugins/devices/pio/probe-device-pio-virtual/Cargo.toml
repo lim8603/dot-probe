@@ -1,0 +1,22 @@
+[package]
+name = "probe-device-pio-virtual"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Virtual PIO module: behavioural (not physical) PioPort whose peer is a pluggable equipment responder, for Simulation-First handshakes (ADR-017)."
+
+[dependencies]
+probe-device = { path = "../../../../ports/probe-device" }
+probe-device-link-virtual = { path = "../../links/probe-device-link-virtual" }
+probe-handshake = { path = "../../../../core/probe-handshake" }
+probe-world = { path = "../../../../core/probe-world" }
+thiserror.workspace = true
+
+[dev-dependencies]
+probe-world = { path = "../../../../core/probe-world", features = ["seeded-protocols"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

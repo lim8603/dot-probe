@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<div style="{{ cWrap }}">
+  <div style="{{ pageHdr }}">
+    <div style="{{ hdrLeft }}">
+      <span style="{{ pageTitle }}">조직</span>
+      <span style="{{ guideWrap }}">
+        <button style="{{ guideBtn }}" style-hover="{{ guideBtnHover }}" onClick="{{ toggleGuide }}" title="페이지 안내">{{ guideIconEl }}</button>
+        <sc-if value="{{ guideUnread }}" hint-placeholder-val="{{ false }}">
+          <span style="{{ guideDot }}"></span>
+        </sc-if>
+      </span>
+    </div>
+  </div>
+  <div style="{{ bodyRow }}">
+
+  <!-- ================= LEFT : ORGS ================= -->
+  <div style="{{ cLeft }}">
+    <div style="{{ hdr }}">
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span style="{{ hdrTitle }}">조직 목록</span>
+        <span style="{{ countBadge }}">{{ orgTotal }}</span>
+      </div>
+      <button style="{{ addBtn }}" onClick="{{ onNewOrg }}"><span style="font-size:15px; line-height:1;">+</span> 추가</button>
+    </div>
+
+    <div style="{{ filterRow }}">
+      <div style="{{ searchWrap }}">
+        <span style="{{ searchIconWrap }}">{{ searchIconEl }}</span>
+        <input style="{{ searchInput }}" placeholder="조직명 · 코드" value="{{ query }}" onChange="{{ onQuery }}"></input>
+      </div>
+    </div>
+
+<div style="{{ rowsBox }}">
+    <div style="{{ gridHead }}">
+      <div style="{{ headCellSort }}" onClick="{{ sortName }}">조직명 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
+      <div style="{{ headCell }}">코드</div>
+      <div style="{{ headCell }}">상태</div>
+      <div style="{{ headCellRight }}">액션</div>
+    </div>
+      <sc-for list="{{ orgs }}" as="o" hint-placeholder-count="5">
+        <div style="{{ o._rowStyle }}" onClick="{{ o._onClick }}">
+          <div style="{{ oNameStyle }}">{{ o.name }}</div>
+          <div style="{{ oCodeStyle }}">{{ o.code }}</div>
+          <div><span style="{{ o._statusStyle }}">{{ o.statusLabel }}</span></div>
+          <button style="{{ o._delStyle }}" title="{{ o.delTip }}" onClick="{{ o._onDel }}">{{ trashIconEl }}</button>
+        </div>
+      </sc-for>
+    </div>
+
+    <div style="{{ pager }}">
+      <span style="{{ pagerLabel }}">페이지당 5</span>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span style="{{ pagerLabel }}">{{ orgRange }}</span>
+        <button style="{{ pagerBtnPrev }}" onClick="{{ prevOrgPage }}">‹</button>
+        <button style="{{ pagerBtnNext }}" onClick="{{ nextOrgPage }}">›</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= RIGHT : DETAIL ================= -->
+  <div style="{{ cRight }}">
+    <sc-if value="{{ noSelection }}" hint-placeholder-val="{{ true }}">
+      <div style="{{ phWrap }}">
+        <div style="{{ phIcon }}">{{ phIconEl }}</div>
+        <div style="{{ phTitle }}">조직을 선택하세요</div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ hasSelection }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ detHead }}">
+        <div style="display:flex; align-items:center; gap:10px; min-width:0; overflow:hidden;">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span style="{{ detTitle }}">{{ selName }}</span>
+            <span style="{{ selStatusStyle }}">{{ selStatusLabel }}</span>
+          </div>
+          <div style="{{ detSub }}">{{ selCode }} · 생성일 {{ selCreated }}</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex:none;">
+          <sc-if value="{{ notEditing }}" hint-placeholder-val="{{ true }}">
+            <button style="{{ addBtnOutline }}" onClick="{{ onStartEdit }}">편집</button>
+          </sc-if>
+          <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+            <span style="{{ editingChip }}">편집 중</span>
+          </sc-if>
+        </div>
+      </div>
+
+      <sc-if value="{{ selInactive }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ inactiveBar }}">
+          <span style="{{ inactiveIconWrap }}">{{ inactiveIconEl }}</span>
+          <span style="{{ inactiveText }}">비활성 — 새로운 데이터에 이 조직을 지정할 수 없습니다. 이미 지정된 데이터는 그대로 유지됩니다.</span>
+        </div>
+      </sc-if>
+
+      <div style="{{ attrBox }}">
+        <sc-for list="{{ attrs }}" as="a" hint-placeholder-count="4">
+          <div>
+            <div style="{{ attrKey }}">{{ a.k }}</div>
+            <sc-if value="{{ a.locked }}" hint-placeholder-val="{{ true }}">
+              <div style="{{ attrVal }}">{{ a.v }}</div>
+            </sc-if>
+            <sc-if value="{{ a.editable }}" hint-placeholder-val="{{ false }}">
+              <input style="{{ attrInput }}" value="{{ a.v }}" placeholder="{{ a.ph }}" onChange="{{ a._onChange }}"></input>
+            </sc-if>
+          </div>
+        </sc-for>
+      </div>
+      <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ saveBar }}">
+          <span style="{{ saveHint }}">{{ saveHintText }}</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <button style="{{ revertBtn }}" onClick="{{ onCancelEdit }}">취소</button>
+            <button style="{{ saveBtn }}" onClick="{{ onSaveEdit }}">저장</button>
+          </div>
+        </div>
+      </sc-if>
+
+      <div style="{{ subHead }}">
+        <span style="{{ subHeadTitle }}">이 조직의 데이터</span>
+      </div>
+      <div style="{{ dataScroll }}">
+        <div style="{{ statGrid }}">
+          <sc-for list="{{ dataStats }}" as="d" hint-placeholder-count="9">
+            <div style="{{ statCard }}" style-hover="{{ statCardHover }}">
+              <div style="{{ statNum }}">{{ d.value }}</div>
+              <div style="{{ statRow }}">
+                <span style="{{ statLabel }}">{{ d.label }}</span>
+                <span style="{{ statArrow }}">{{ statArrowEl }}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+    </sc-if>
+  </div>
+</div>
+
+<sc-if value="{{ showDeleteDialog }}" hint-placeholder-val="{{ false }}">
+  <div style="{{ dlgScrim }}" onClick="{{ closeDialog }}">
+    <div style="{{ dlgCard }}">
+      <div style="{{ dlgHead }}">
+        <span style="{{ dlgIconWrap }}">{{ dlgIconEl }}</span>
+        <div style="min-width:0;">
+          <div style="{{ dlgTitle }}">이 조직을 참조하는 데이터가 있어 삭제할 수 없습니다</div>
+          <div style="{{ dlgSub }}">{{ selName }} · {{ selCode }}</div>
+        </div>
+      </div>
+      <div style="{{ dlgBody }}">
+        <div style="{{ dlgRefLabel }}">참조 중인 데이터</div>
+        <div style="{{ dlgRefList }}">
+          <sc-for list="{{ refRows }}" as="r" hint-placeholder-count="4">
+            <div style="{{ dlgRefRow }}">
+              <span style="{{ dlgRefName }}">{{ r.label }}</span>
+              <span style="{{ dlgRefCount }}">{{ r.value }}건</span>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+      <div style="{{ dlgFoot }}">
+        <button style="{{ dlgCancelBtn }}" onClick="{{ closeDialog }}">닫기</button>
+        <button style="{{ dlgPrimaryBtn }}" onClick="{{ closeDialog }}">비활성으로 전환</button>
+      </div>
+    </div>
+  </div>
+</sc-if>
+
+<sc-if value="{{ addOpen }}" hint-placeholder-val="{{ false }}">
+  <div style="{{ dlgScrim }}" onClick="{{ closeAdd }}">
+    <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+      <div style="{{ dlgHead }}">
+        <div style="{{ dlgTitle }}">조직 추가</div>
+      </div>
+      <div style="{{ addBody }}">
+        <sc-for list="{{ addFields }}" as="af" hint-placeholder-count="4">
+          <div style="{{ addField }}">
+            <label style="{{ dlgRefLabel }}">{{ af.label }}<sc-if value="{{ af.req }}" hint-placeholder-val="{{ false }}"><span style="{{ reqStar }}"> *</span></sc-if></label>
+            <input style="{{ attrInput }}" value="{{ af.v }}" placeholder="{{ af.ph }}" onChange="{{ af._onChange }}"></input>
+          </div>
+        </sc-for>
+      </div>
+      <div style="{{ dlgFoot }}">
+        <button style="{{ dlgCancelBtn }}" onClick="{{ closeAdd }}">취소</button>
+        <button style="{{ addSubmitBtn }}" onClick="{{ submitAdd }}" disabled="{{ addBlocked }}">추가</button>
+      </div>
+    </div>
+  </div>
+</sc-if>
+
+<sc-if value="{{ showGuide }}" hint-placeholder-val="{{ false }}">
+  <div style="{{ guideScrim }}" onClick="{{ closeGuide }}"></div>
+  <div style="{{ guideDrawer }}">
+    <div style="{{ guideHead }}">
+      <span style="{{ guideHeadTitle }}">페이지 안내</span>
+      <button style="{{ guideCloseBtn }}" onClick="{{ closeGuide }}">✕</button>
+    </div>
+    <div style="{{ guideBody }}">
+      <sc-for list="{{ guideSections }}" as="g" hint-placeholder-count="3">
+        <div style="{{ guideSec }}">
+          <div style="{{ guideSecTitle }}">{{ g.title }}</div>
+          <div style="{{ guideSecBody }}">{{ g.body }}</div>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1240,&quot;height&quot;:720},&quot;preselect&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;formState&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;read&quot;,&quot;options&quot;:[&quot;read&quot;,&quot;edit&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dialog&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;none&quot;,&quot;options&quot;:[&quot;none&quot;,&quot;deleteBlocked&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.ORGS = this.buildOrgs();
+    const firstByName = [...this.ORGS].sort((a, b) => a.name < b.name ? -1 : 1)[0];
+    this.state = {
+      selected: props.preselect === false ? null : firstByName.id,
+      orgPage: 0,
+      sortKey: "name",
+      sortDir: "asc",
+      dialog: props.dialog === "deleteBlocked" ? "deleteBlocked" : "none",
+      editing: props.formState === "edit",
+      guide: props.guide === true,
+      draft: null,
+    };
+  }
+
+  componentDidUpdate(prev) {
+    if (prev.dialog !== this.props.dialog) {
+      this.setState({ dialog: this.props.dialog === "deleteBlocked" ? "deleteBlocked" : "none" });
+    }
+  }
+
+  buildOrgs() {
+    // 조직 명부는 하나이고 역할이 둘이다 — 소유자와 제조사(ADR-030 Amendment 1).
+    // 앞 9개 = 소유 축(통계 카드) · 뒤 3개 = 제조 축(카탈로그가 가리키는 것, 삭제 차단에만 나온다)
+    const raw = [
+      ["그린로지스틱스", "GRN-01", "경기 이천 · 마장물류단지 3동", "야간 배치 위주 · 알람 임계값 낮게 설정", "2025-02-14", "active", [3, 5, 12, 8, 4, 21, 6, 4, 4, 0, 0, 0]],
+      ["물류사업부", "LOG-02", "서울 강서 · 마곡 본사 7층", "내부 부서 · 사내 파일럿 라인 관리", "2025-03-08", "active", [11, 2, 6, 3, 2, 14, 9, 3, 1, 0, 0, 0]],
+      ["스마트팩토리 코리아", "SFK-03", "경기 화성 · 동탄 1공장", "1공장 파일럿 · 2공장 확장 예정", "2025-05-03", "active", [2, 2, 5, 0, 1, 7, 3, 2, 5, 0, 0, 0]],
+      ["1공장 운영팀", "FC1-04", "경기 화성 · 동탄 1공장 A동", "내부 팀 · 주간 교대 운영", "2025-06-21", "active", [8, 1, 9, 4, 3, 18, 5, 1, 3, 0, 0, 0]],
+      ["델타 물류센터", "DLT-05", "인천 서구 · 청라 물류센터", "-", "2024-11-20", "active", [5, 5, 16, 11, 7, 33, 8, 6, 2, 0, 0, 0]],
+      ["오션허브 터미널", "OHT-06", "부산 강서 · 신항 배후단지", "야간 정리 루틴만 승격됨", "2025-08-01", "active", [1, 1, 3, 0, 0, 4, 2, 1, 3, 0, 0, 0]],
+      ["세종 스마트유통", "SJU-07", "세종 부강 · 산단로 118", "계약 종료 예정 · 데이터 보관중", "2024-06-09", "inactive", [3, 5, 7, 2, 1, 9, 4, 3, 0, 0, 0, 0]],
+      ["설비보전팀", "MNT-08", "서울 강서 · 마곡 본사 B1", "-", "2026-01-15", "active", [6, 0, 0, 0, 12, 2, 1, 0, 0, 0, 0, 0]],
+      ["프로브 시스템즈", "PRB-09", "서울 강서 · 마곡 본사", "제조사 · 자사 카탈로그", "2024-01-05", "active", [4, 0, 2, 0, 0, 0, 0, 0, 2, 7, 4, 4]],
+      ["비로보틱스", "BRB-10", "경기 성남 · 판교 R&D센터", "제조사 · 로봇 공급", "2025-04-17", "active", [0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1]],
+      ["파워차지", "PWC-11", "부산 사상 · 감전동 공장", "제조사 · 충전 설비 공급", "2025-09-02", "active", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0]],
+    ];
+    const KEYS = ["users", "backgrounds", "robots", "payloads", "equipment", "instructions", "templates", "solutions", "swInstances", "madeRobotModels", "madeEquipment", "madeSwPackages"];
+    return raw.map((r, i) => {
+      const counts = {};
+      KEYS.forEach((k, j) => { counts[k] = r[6][j]; });
+      return { id: "o" + i, name: r[0], code: r[1], location: r[2], desc: r[3], created: r[4], status: r[5], counts: counts };
+    });
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
+      rowHover: "#262626", rowSel: "rgba(66,165,245,.14)", rowSelBar: "#42A5F5",
+      headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc", cardBg: "#1a1a1a",
+      success: "#66BB6A",
+      warnBg: "#2b2418", warnBorder: "#5b4a24", warnText: "#e0b756",
+      error: "#EF5350", errorBg: "#2a1616", errorBorder: "#5c2b2b",
+      scrim: "rgba(0,0,0,.6)",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", onSuccess: "#121212", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
+      rowHover: "#f7f9fc", rowSel: "rgba(21,101,192,.08)", rowSelBar: "#1565C0",
+      headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64", cardBg: "#fafbfc",
+      success: "#2E7D32",
+      warnBg: "#FFF8E1", warnBorder: "#f0dfae", warnText: "#8a6116",
+      error: "#D32F2F", errorBg: "#FDECEA", errorBorder: "#f5c6c2",
+      scrim: "rgba(33,33,33,.45)",
+    };
+  }
+
+  statusChip(kind, t, dark) {
+    const base = "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:600; white-space:nowrap;";
+    if (kind === "active") return base + " background:" + t.success + "; color:" + t.onSuccess + ";";
+    return base + " background:" + (dark ? "#3a3a3a" : "#e0e0e0") + "; color:" + (dark ? "#ddd" : "rgba(0,0,0,.75)") + ";";
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const s = this.state;
+    const dark = !!this.props.dark;
+    const STATUS_LABEL = { active: "활성", inactive: "비활성" };
+
+    const q = (s.query || "").trim().toLowerCase();
+    const matched = q ? this.ORGS.filter(o => (o.name + " " + o.code).toLowerCase().indexOf(q) !== -1) : this.ORGS;
+    const sorted = [...matched].sort((a, b) => {
+      const cmp = a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+      return s.sortDir === "asc" ? cmp : -cmp;
+    });
+    const PAGE = 5;
+    const oStart = s.orgPage * PAGE;
+    const pageOrgs = sorted.slice(oStart, oStart + PAGE);
+
+    const COLS = "grid-template-columns:minmax(0,1.6fr) minmax(0,0.9fr) minmax(0,0.7fr) 56px;";
+    const rowBase = "display:grid; " + COLS + " align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
+    const rowSel = "display:grid; " + COLS + " align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+
+    const orgs = pageOrgs.map(o => ({
+      id: o.id, name: o.name, code: o.code,
+      statusLabel: STATUS_LABEL[o.status],
+      _statusStyle: this.statusChip(o.status, t, dark),
+      _rowStyle: o.id === s.selected ? rowSel : rowBase,
+      _onClick: () => this.setState({ selected: o.id }),
+      // 삭제 = 행 끝 휴지통 하나(2026-09-16 마스터) — 상세 머리의 글자 버튼을 걷었다.
+      // 조직은 사람 · 솔루션이 가리키고 있어 대개 막힌다 — 누르면 사유 다이얼로그가 선다
+      delTip: "이 조직을 지웁니다",
+      _delStyle: "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid rgba(211,47,47,.45); background:transparent; color:" + t.errInk + "; cursor:pointer;",
+      _onDel: (e) => { if (e) e.stopPropagation(); this.setState({ selected: o.id, dialog: "deleteBlocked" }); },
+    }));
+
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
+    const arrow = (active) => "font-size:10px; color:" + (active ? t.primary : "transparent") + ";";
+    const pagerBtn = (enabled) => "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (enabled ? t.text : t.textFaint) + "; font-size:16px; line-height:1; cursor:" + (enabled ? "pointer" : "default") + "; display:flex; align-items:center; justify-content:center;";
+    const oEnd = Math.min(oStart + PAGE, sorted.length);
+    const hasPrev = s.orgPage > 0;
+    const hasNext = oEnd < sorted.length;
+
+    const sel = this.ORGS.find(o => o.id === s.selected) || null;
+    const STAT_DEFS = [
+      { key: "users", label: "사용자" }, { key: "backgrounds", label: "배경" },
+      { key: "robots", label: "로봇" }, { key: "payloads", label: "운반물" },
+      { key: "equipment", label: "설비" }, { key: "instructions", label: "작업지시서" },
+      { key: "templates", label: "작업양식" }, { key: "solutions", label: "솔루션" },
+      { key: "swInstances", label: "소프트웨어" },
+    ];
+    // 삭제 차단 목록은 두 역할을 갈라 말한다 — 「소유한 설비」와 「만든 설비」는 다른 참조다
+    const OWNER_LABEL = { equipment: "소유한 설비", robots: "소유한 로봇" };
+    const MAKER_DEFS = [
+      { key: "madeRobotModels", label: "만든 로봇 모델" },
+      { key: "madeEquipment", label: "만든 설비" },
+      { key: "madeSwPackages", label: "만든 소프트웨어 계열" },
+    ];
+    let attrs = [], dataStats = [], refRows = [];
+    if (sel) {
+      const d = s.draft || { name: sel.name, code: sel.code, location: sel.location, desc: sel.desc === "-" ? "" : sel.desc };
+      const efield = (label, key, ph) => ({
+        k: label, v: d[key] || "", ph: ph, locked: false, editable: true,
+        _onChange: (e) => this.setState({ draft: Object.assign({}, d, { [key]: e.target.value }) }),
+      });
+      attrs = s.editing ? [
+        efield("조직명", "name", "조직명"),
+        efield("코드", "code", "GRN-01"),
+        { k: "생성일", v: sel.created, locked: true, editable: false },
+        efield("위치", "location", "경기 이천 · 마장물류단지 3동"),
+        efield("설명", "desc", "이 조직을 읽는 사람에게 필요한 한 줄"),
+      ] : [
+        { k: "코드", v: sel.code, locked: true, editable: false },
+        { k: "위치", v: sel.location || "미지정", locked: true, editable: false },
+        { k: "생성일", v: sel.created, locked: true, editable: false },
+        { k: "설명", v: sel.desc && sel.desc !== "-" ? sel.desc : "미지정", locked: true, editable: false },
+      ];
+      dataStats = STAT_DEFS.map(d => ({ label: d.label, value: sel.counts[d.key], onClick: () => {} }));
+      refRows = STAT_DEFS.concat(MAKER_DEFS)
+        .filter(d => sel.counts[d.key] > 0)
+        .map(d => ({ label: OWNER_LABEL[d.key] || d.label, value: sel.counts[d.key] }));
+    }
+    const dlgOpen = !!sel && s.dialog === "deleteBlocked";
+
+    return {
+      cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:560px; background:" + t.paper + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; border:1px solid " + t.border + ";",
+      pageHdr: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
+      pageTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
+      filterRow: "display:flex; align-items:center; gap:8px; padding:10px 16px 12px; border-bottom:1px solid " + t.borderSoft + ";",
+      searchWrap: "position:relative; flex:1; min-width:0;",
+      searchInput: "width:100%; box-sizing:border-box; height:30px; padding:0 10px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; font-weight:600;",
+      searchIconWrap: "position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
+      searchIconEl: React.createElement("svg", { width: 13, height: 13, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", style: { flex: "none" } }, [React.createElement("circle", { key: "c", cx: 11, cy: 11, r: 8 }), React.createElement("path", { key: "a", d: "m21 21-4.35-4.35" })]),
+      query: s.query || "",
+      onQuery: (e) => this.setState({ query: e.target.value, orgPage: 0 }),
+      bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:20px; overflow-x:auto;",
+      cLeft: "width:452px; flex:none; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      cRight: "flex:1; min-width:430px; display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+
+      hdr: "display:flex; align-items:center; justify-content:space-between; padding:14px 16px; border-bottom:1px solid " + t.border + ";",
+      hdrTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
+      addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      addBtnOutline: "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      onNewOrg: () => this.setState({ addOpen: true, addDraft: { name: "", code: "", location: "", desc: "" } }),
+      addOpen: !!s.addOpen,
+      closeAdd: () => this.setState({ addOpen: false }),
+      stopClick: (e) => e.stopPropagation(),
+      addFields: [["조직명", "name", "조직명", true], ["코드", "code", "GRN-01", true], ["위치", "location", "경기 이천 · 마장물류단지 3동", false], ["설명", "desc", "이 조직을 읽는 사람에게 필요한 한 줄", false]].map(([label, key, ph, req]) => ({
+        label: label, ph: ph, req: req, v: (s.addDraft || {})[key] || "",
+        _onChange: (e) => { const v = e.target.value; this.setState(p => ({ addDraft: Object.assign({}, p.addDraft, { [key]: v }) })); },
+      })),
+      addBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:12px;",
+      addField: "display:flex; flex-direction:column; gap:5px;",
+      reqStar: "color:" + t.errInk + ";",
+      addBlocked: !((s.addDraft || {}).name || "").trim() || !((s.addDraft || {}).code || "").trim(),
+      addSubmitBtn: "border:none; border-radius:4px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; white-space:nowrap; " + ((!((s.addDraft || {}).name || "").trim() || !((s.addDraft || {}).code || "").trim()) ? "background:" + (dark ? "rgba(255,255,255,.12)" : "rgba(0,0,0,.08)") + "; color:" + t.textFaint + "; cursor:not-allowed;" : "background:" + t.primary + "; color:" + t.onPrimary + "; cursor:pointer;"),
+      submitAdd: () => {
+        const d = s.addDraft || {};
+        if (!(d.name || "").trim() || !(d.code || "").trim()) return;
+        const id = "o_new" + this.ORGS.length;
+        const counts = {}; Object.keys((this.ORGS[0] || {}).counts || {}).forEach(k => { counts[k] = 0; });
+        this.ORGS.push({ id: id, name: d.name.trim(), code: d.code.trim(), location: d.location || "", desc: d.desc || "-", created: "2026-09-27", status: "active", counts: counts });
+        this.setState({ addOpen: false, selected: id });
+      },
+
+      gridHead: "display:grid; position:sticky; top:0; z-index:2; " + COLS + " gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      headCell: headCell,
+      headCellRight: headCell + " text-align:right;",
+      headCellSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
+      arrowName: arrow(true), arrowNameChar: s.sortDir === "asc" ? "▲" : "▼",
+      sortName: () => this.setState({ sortDir: s.sortDir === "asc" ? "desc" : "asc", orgPage: 0 }),
+
+      rowsBox: "flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; scrollbar-gutter:stable;",
+      trashIconEl: React.createElement("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
+        React.createElement("path", { d: "M3 6h18" }),
+        React.createElement("path", { d: "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" })),
+      orgs: orgs,
+      oNameStyle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
+      oCodeStyle: "font-size:12.5px; color:" + t.textMute + ";",
+
+      pager: "display:flex; align-items:center; justify-content:space-between; padding:10px 16px; border-top:1px solid " + t.border + ";",
+      pagerLabel: "font-size:12px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      orgRange: (sorted.length === 0 ? 0 : oStart + 1) + "–" + oEnd + " / " + sorted.length,
+      pagerBtnPrev: pagerBtn(hasPrev), pagerBtnNext: pagerBtn(hasNext),
+      prevOrgPage: () => hasPrev && this.setState({ orgPage: s.orgPage - 1 }),
+      nextOrgPage: () => hasNext && this.setState({ orgPage: s.orgPage + 1 }),
+
+      orgTotal: sorted.length,
+      noSelection: !sel, hasSelection: !!sel,
+
+      phWrap: "flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:40px;",
+      phIcon: "width:64px; height:64px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:" + (dark ? "#262626" : "#f1f3f5") + "; color:" + t.textFaint + "; margin-bottom:16px;",
+      phIconEl: React.createElement("svg", { width: 28, height: 28, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round" },
+        React.createElement("path", { d: "M3 21h18" }),
+        React.createElement("path", { d: "M5 21V7l8-4v18" }),
+        React.createElement("path", { d: "M19 21V11l-6-4" }),
+        React.createElement("path", { d: "M9 9v.01M9 12v.01M9 15v.01M9 18v.01" })),
+      phTitle: "font-size:16px; font-weight:600; color:" + t.textMute + "; margin-bottom:6px;",
+      phSub: "font-size:13px; color:" + t.textFaint + "; max-width:280px; line-height:1.6;",
+
+      detHead: "display:flex; align-items:center; justify-content:space-between; padding:10px 20px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + ";",
+      detTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
+      detSub: "font-size:13px; color:" + t.textMute + "; margin-top:5px;",
+      selStatusStyle: sel ? this.statusChip(sel.status, t, dark) : "",
+      selStatusLabel: sel ? STATUS_LABEL[sel.status] : "",
+      deleteBtn: "white-space:nowrap; background:transparent; color:" + t.errInk + "; border:1px solid " + t.errorBorder + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      onDelete: () => this.setState({ dialog: "deleteBlocked" }),
+
+      selInactive: !!sel && sel.status === "inactive",
+      inactiveBar: "display:flex; align-items:flex-start; gap:8px; padding:10px 20px; background:" + t.warnBg + "; border-bottom:1px solid " + t.warnBorder + ";",
+      inactiveIconWrap: "display:flex; color:" + t.warnText + "; flex:none; margin-top:1px;",
+      inactiveIconEl: React.createElement("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round" },
+        React.createElement("circle", { cx: 12, cy: 12, r: 9 }),
+        React.createElement("path", { d: "M12 8v4.5" }), React.createElement("path", { d: "M12 16h.01" })),
+      inactiveText: "font-size:12.5px; color:" + t.warnText + "; line-height:1.5;",
+
+      attrBox: "display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + t.cardBg + ";",
+      attrKey: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; margin-bottom:4px;",
+      attrVal: "font-size:14px; font-weight:500; color:" + t.text + ";",
+      attrs: attrs,
+
+      subHead: "display:flex; align-items:center; justify-content:space-between; padding:16px 20px 12px;",
+      subHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+
+
+      dataScroll: "flex:1; overflow:auto; padding:0 20px 20px;",
+      statGrid: "display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px;",
+      statCard: "display:flex; flex-direction:column; gap:4px; padding:14px 16px; border:1px solid " + t.border + "; border-radius:10px; background:" + t.cardBg + "; cursor:pointer;",
+      statCardHover: "border-color:" + t.primary + "; background:" + t.rowSel + ";",
+      statNum: "font-size:26px; font-weight:700; color:" + t.primary + "; font-variant-numeric:tabular-nums; line-height:1.15;",
+      statRow: "display:flex; align-items:center; justify-content:space-between; gap:6px;",
+      statLabel: "font-size:12.5px; color:" + t.textMute + ";",
+      statArrow: "display:flex; color:" + t.textFaint + "; flex:none;",
+      statArrowEl: React.createElement("svg", { width: 13, height: 13, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" },
+        React.createElement("path", { d: "m9 6 6 6-6 6" })),
+      dataStats: dataStats,
+
+      editing: !!s.editing, notEditing: !s.editing,
+      onStartEdit: () => this.setState({ editing: true, draft: null }),
+      onCancelEdit: () => this.setState({ editing: false, draft: null }),
+      onSaveEdit: () => this.setState({ editing: false, draft: null }),
+      editingChip: "display:inline-flex; align-items:center; height:26px; padding:0 10px; border-radius:4px; font-size:12.5px; font-weight:600; background:" + t.rowSel + "; color:" + t.primary + ";",
+      attrInput: "width:100%; box-sizing:border-box; height:32px; padding:0 10px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13.5px;",
+      saveBar: "display:flex; align-items:center; justify-content:space-between; gap:12px; padding:11px 20px; border-bottom:1px solid " + t.border + "; background:" + t.headBg + ";",
+      saveHint: "font-size:12.5px; color:" + t.textMute + ";",
+      saveHintText: "",
+      revertBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      saveBtn: "background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:6px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+
+      guideWrap: "position:relative; display:flex; align-items:center; flex:none;",
+      guideBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:50%; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; cursor:pointer;",
+      guideBtnHover: "border-color:" + t.primary + "; color:" + t.primary + ";",
+      guideIconEl: React.createElement("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
+        React.createElement("circle", { cx: 12, cy: 12, r: 10 }),
+        React.createElement("path", { d: "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" }),
+        React.createElement("path", { d: "M12 17h.01" })),
+      guideDot: "position:absolute; top:-1px; right:-1px; width:7px; height:7px; border-radius:50%; background:" + t.primary + "; border:1.5px solid " + t.paper + ";",
+      guideUnread: false,
+      showGuide: !!s.guide,
+      toggleGuide: () => this.setState({ guide: !s.guide }),
+      closeGuide: () => this.setState({ guide: false }),
+      guideScrim: "position:absolute; inset:0; z-index:24; background:" + t.scrim + ";",
+      guideDrawer: "position:absolute; top:0; right:0; bottom:0; z-index:25; width:380px; max-width:86%; display:flex; flex-direction:column; background:" + t.paper + "; border-left:1px solid " + t.border + "; box-shadow:-12px 0 32px rgba(0,0,0,.18);",
+      guideHead: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:15px 18px; border-bottom:1px solid " + t.border + "; flex:none;",
+      guideHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      guideCloseBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; font-size:12px; cursor:pointer;",
+      guideBody: "flex:1; overflow:auto; padding:16px 18px 22px; display:flex; flex-direction:column; gap:18px;",
+      guideSec: "display:flex; flex-direction:column; gap:5px;",
+      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.03em;",
+      guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
+      guideSections: [
+        { title: "조직 명부", body: "명부는 하나이고 역할이 둘이다 — 소유자와 제조사. 「소유한 …」은 이 조직의 것이고, 「만든 …」은 이 조직이 만든 카탈로그 항목이다." },
+        { title: "이 조직의 데이터", body: "카드를 누르면 해당 목록이 이 조직으로 필터링된다." },
+        { title: "삭제와 비활성", body: "참조가 남아 있으면 삭제되지 않는다. 비활성으로 전환하면 새 데이터에 이 조직을 지정할 수 없고, 기존 참조는 이력으로 남는다." },
+      ],
+
+      showDeleteDialog: dlgOpen,
+      closeDialog: () => this.setState({ dialog: "none" }),
+      dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + t.scrim + ";",
+      dlgCard: "width:440px; max-width:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:hidden;",
+      dlgHead: "display:flex; align-items:flex-start; gap:10px; padding:18px 20px 14px;",
+      dlgIconWrap: "display:flex; color:" + t.errInk + "; flex:none; margin-top:1px;",
+      dlgIconEl: React.createElement("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
+        React.createElement("path", { d: "m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" }),
+        React.createElement("path", { d: "M12 9v4" }), React.createElement("path", { d: "M12 17h.01" })),
+      dlgTitle: "font-size:15px; font-weight:700; color:" + t.text + "; line-height:1.45;",
+      dlgSub: "font-size:12.5px; color:" + t.textMute + "; margin-top:4px;",
+      dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:10px;",
+      dlgRefLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;",
+      dlgRefList: "border:1px solid " + t.border + "; border-radius:8px; overflow:hidden; background:" + t.cardBg + ";",
+      dlgRefRow: "display:flex; align-items:center; justify-content:space-between; padding:8px 12px; border-bottom:1px solid " + t.borderSoft + "; font-size:13px;",
+      dlgRefName: "color:" + t.text + ";",
+      dlgRefCount: "font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
+      dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:14px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      dlgCancelBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgPrimaryBtn: "background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;",
+      refRows: refRows,
+
+      selName: sel ? sel.name : "", selCode: sel ? sel.code : "", selCreated: sel ? sel.created : "",
+    };
+  }
+}
+
+</script>
+</body>
+</html>

@@ -1,0 +1,511 @@
+syntax = "proto3";
+package probe.order;
+
+import "common.proto";
+
+// ── OrderService ────────────────────────────────────────────────────
+// Provider: Fleet Server (receiver)
+// Consumer: Order Simulation Server, external MES/WMS
+
+service OrderService {
+  // Submit order
+  rpc SubmitOrder(SubmitOrderRequest) returns (SubmitOrderResponse);
+
+  // Query order status
+  rpc GetOrderStatus(GetOrderStatusRequest) returns (OrderStatus);
+
+  // Stream order status updates (server → client)
+  rpc StreamOrderStatus(StreamOrderStatusRequest) returns (stream OrderStatus);
+
+  // Withdraw an order (ADR-034). The Fleet decides how far it had got and
+  // reports that back as CancelKind — the caller cannot know whether a mission
+  // went out between its send and our tick.
+  rpc CancelOrder(CancelOrderRequest) returns (CancelOrderResponse);
+
+  // Change how urgent an order waiting for a robot is. The answer is the
+  // verdict: once it says accepted, the change is in effect and written to the
+  // order ledger. A request sent again after its answer was lost keeps its
+  // `envelope.message_id`, as a resent CancelOrder does: carried out before, it is
+  // answered as the first was and undoes nothing that changed since. The fleet
+  // remembers the newest 16 requests of an order while the order is open. An empty
+  // id is always a new request; one longer than 64 characters is refused.
+  rpc ChangeOrderPriority(ChangeOrderPriorityRequest) returns (ChangeOrderPriorityResponse);
+
+  // Change where an order takes its payload, at any time until the payload is being put
+  // down there: before a robot has it, on the way, or while the order is held with the
+  // payload aboard. No withdrawal need have been refused first. A robot on its way turns
+  // off where its course may be changed, puts the payload down at the new place by that
+  // place's own handshake, and the order ends ORDER_COMPLETED. One whose withdrawal the
+  // fleet took and held ends ORDER_CANCELLED, its payload at the new place.
+  //
+  // An order held for a withdrawal, or for its payload's exposure limit, goes on by the
+  // change. One held for anything else (a failure, a tripped circuit breaker, an emergency
+  // stop, a person) takes it and stands until a person has it go on. Where the site has the
+  // upstream hear of holds, no ORDER_PROCESSING follows its ORDER_EXCEPTION until then.
+  //
+  // The answer is the verdict: once it says accepted, the change is in effect and written
+  // to the order ledger. Refused, nothing of the order changed. Naming the destination the
+  // order has is accepted and changes nothing, but that an order that waits for a word of
+  // where its payload is to go goes on by it. A request sent again after its answer was
+  // lost keeps its `envelope.message_id`, as for ChangeOrderPriority, with which it shares
+  // the 16 requests of an order that the fleet remembers.
+  rpc ChangeOrderDestination(ChangeOrderDestinationRequest) returns (ChangeOrderDestinationResponse);
+}
+
+// ── Enums ───────────────────────────────────────────────────────────
+
+// How urgent an order is beside the others. Among orders waiting for a robot the more
+// urgent goes first, and of two alike the one received first. It takes no robot off
+// work it has. An order grows more urgent by waiting only where the site's policy
+// says so. Between two robots on orders that stand in each other's way, the one on
+// the less urgent order gives way (ADR-114).
+enum OrderPriority {
+  ORDER_PRIORITY_LOW = 0;
+  ORDER_PRIORITY_NORMAL = 1;
+  ORDER_PRIORITY_HIGH = 2;
+  ORDER_PRIORITY_URGENT = 3;
+}
+
+enum OrderState {
+  ORDER_RECEIVED = 0;
+  ORDER_PROCESSING = 1;
+  ORDER_COMPLETED = 2;
+  ORDER_PARTIALLY_COMPLETED = 3;
+  ORDER_FAILED = 4;
+  // Refused at intake — nothing started (ADR-034). Distinct from FAILED: the
+  // payload never left, so re-issuing is a valid next move.
+  ORDER_REJECTED = 5;
+  // Withdrawn by the upstream.
+  ORDER_CANCELLED = 6;
+  // The payload outstayed its maximum exposure time before the order finished.
+  // Distinct from FAILED: no mission failed, the clock did. The upstream's next move
+  // differs (the payload is somewhere past its limit, a quality or safety concern), so
+  // it counts apart.
+  ORDER_DEADLINE_EXCEEDED = 7;
+  // Stopped while its robot may carry the payload; the work resumes or a person
+  // settles it. Not final: PROCESSING or a final state follows. Sent only when the
+  // site's policy asks for it (TASK-169); otherwise the upstream sees PROCESSING.
+  ORDER_EXCEPTION = 8;
+}
+
+// Why the Fleet refused an order. A closed vocabulary — the upstream counts
+// these per reason, and free text would split those counts silently.
+enum RejectionReason {
+  REJECTION_UNSPECIFIED = 0;
+  REJECTION_FLEET_NOT_READY = 1;
+  reserved 2;
+  reserved "REJECTION_DUPLICATE_ORDER";
+  REJECTION_QUEUE_OVERFLOW = 3;
+  REJECTION_DESTINATION_UNAVAILABLE = 4;
+  REJECTION_NO_ROUTE = 5;
+  REJECTION_NO_CAPABLE_ROBOT = 6;
+  REJECTION_POSITION_UNKNOWN = 7;
+  // The order names a job template the fleet does not hold.
+  REJECTION_UNKNOWN_JOB_TEMPLATE = 8;
+  // A placeholder in the job template has no value in `template_bindings`.
+  REJECTION_UNBOUND_TEMPLATE_BINDING = 9;
+  // The order names a robot the fleet does not hold: no robot with that serial is
+  // connected. The fleet does not ignore the choice and assign any robot instead.
+  REJECTION_UNKNOWN_ROBOT = 10;
+  // A software-update order whose target robot has no safe place to park
+  // (`service_point`) in the world, or none reachable from it. The fleet does not start
+  // an update without knowing where to park the robot.
+  REJECTION_NO_SERVICE_POINT = 11;
+  // The external id already names an order the fleet took, with different content: the
+  // upstream reused an id. Only this submission is refused; the taken order goes on. A
+  // resend of the same order is not refused: it gets the first receipt again.
+  REJECTION_EXTERNAL_ID_CONFLICT = 12;
+  // A pick or drop names a port whose protocol moves payloads only the other way: a
+  // drop at a port that only hands payloads out, or a pick at one that only takes them in.
+  REJECTION_PORT_DIRECTION_MISMATCH = 13;
+  // The order's first pick or drop is a drop, but `robot` is empty. Its payload is
+  // already aboard some robot and only the upstream knows which one.
+  REJECTION_DROP_WITHOUT_ROBOT = 14;
+  // A move names a dock, by its port or its contact node. A robot goes into a dock
+  // only through a pick or drop at its port, with the handshake; to stand by a dock,
+  // move to its entry node.
+  REJECTION_MOVE_INTO_DOCK = 15;
+  // The order's `payload_type` is not one the solution declares. The upstream's fix
+  // is the payload type or the solution's declaration, not a resend.
+  REJECTION_UNKNOWN_PAYLOAD_TYPE = 16;
+}
+
+// What the order wants.
+//
+// How to achieve it is not here; the fleet resolves that into missions.
+enum OrderKind {
+  // Transport. The only kind in the original contract, hence the default: an upstream
+  // that never sets this field behaves exactly as before.
+  ORDER_KIND_TRANSPORT = 0;
+  // Move: "have a robot be there". No payload.
+  ORDER_KIND_MOVE = 1;
+  // Job template: "run this course". The steps come from the template received with
+  // `InitFleet`, not from the order; the fleet expands them from `template_id` and
+  // `template_bindings`.
+  ORDER_KIND_JOB_TEMPLATE = 2;
+  // Software update: "have these robots run this release" (ADR-048 §2 channel 1).
+  // Refused here with PERMISSION_DENIED: it is a person's decision and enters through
+  // the console, which checks the Administrator rung. The value stays so a caller that
+  // sends it hears why instead of having it read as a transport.
+  ORDER_KIND_SOFTWARE_UPDATE = 3;
+}
+
+// How far an order had got when it was withdrawn.
+enum CancelKind {
+  CANCEL_KIND_UNSPECIFIED = 0;
+  CANCEL_BEFORE_START = 1;
+  CANCEL_IN_FLIGHT = 2;
+}
+
+// Why a finished order ended: one closed code to count by, beside the
+// free-text `error_message`. Unset on a plain completion and on a refusal
+// (`rejection_reason` says why).
+enum EndReason {
+  END_REASON_UNSPECIFIED = 0;
+  END_REASON_UPSTREAM_CANCEL = 1;
+  END_REASON_DEADLINE_EXCEEDED = 2;
+  END_REASON_OPERATOR_CANCEL = 3;
+  END_REASON_TASK_FAILED = 4;
+  END_REASON_EMERGENCY_STOP = 5;
+  END_REASON_CIRCUIT_BREAKER = 6;
+  // No robot reclaimed the work after a fleet restart.
+  END_REASON_RESTORED_UNCLAIMED = 7;
+  // The solution the fleet served stopped.
+  END_REASON_SOLUTION_STOP = 8;
+  // The new world has no place the work needed.
+  END_REASON_WORLD_SWAP = 9;
+  // Held with the payload possibly aboard, then settled by a person who took
+  // it to its destination: the order reads COMPLETED.
+  END_REASON_SETTLED_BY_PERSON = 10;
+  // Held after the fleet runs before kept dying while it was under way.
+  END_REASON_RESTART_SUSPECT = 11;
+  // The fleet could not read its record after a restart (another fleet version
+  // wrote it), so nobody drove it, and a person settled it by hand.
+  END_REASON_UNREADABLE_RECORD = 12;
+}
+
+enum PayloadPlace {
+  PAYLOAD_PLACE_UNSPECIFIED = 0;
+  // Never left the pickup.
+  PAYLOAD_PLACE_ORIGIN = 1;
+  // Aboard `robot_id`.
+  PAYLOAD_PLACE_ON_ROBOT = 2;
+  PAYLOAD_PLACE_DESTINATION = 3;
+  // Where a person said it is (`place`).
+  PAYLOAD_PLACE_NAMED = 4;
+  // Someone has to go and look.
+  PAYLOAD_PLACE_UNKNOWN = 5;
+}
+
+// ── Messages ────────────────────────────────────────────────────────
+
+// Where a finished order's payload is.
+message PayloadLocation {
+  PayloadPlace kind = 1;
+  // The pickup's or destination's node or port, for ORIGIN and DESTINATION.
+  string target = 2;
+  // For ON_ROBOT.
+  string robot_id = 3;
+  // For NAMED: a port, an equipment or free text.
+  string place = 4;
+}
+
+// Where an equipment handshake stood when it failed.
+enum TransferPhase {
+  TRANSFER_PHASE_UNSPECIFIED = 0;
+  // No payload had moved.
+  TRANSFER_PHASE_BEFORE = 1;
+  // The payload was moving.
+  TRANSFER_PHASE_DURING = 2;
+  // The payload had arrived.
+  TRANSFER_PHASE_AFTER = 3;
+}
+
+// Why an equipment handshake failed. UNSPECIFIED = a cause the fleet does not know.
+enum HandshakeCause {
+  HANDSHAKE_CAUSE_UNSPECIFIED = 0;
+  // A step timed out with nothing heard from the equipment.
+  HANDSHAKE_CAUSE_NO_SIGNAL = 1;
+  // A step timed out while the equipment answered otherwise than awaited.
+  HANDSHAKE_CAUSE_EQUIPMENT_DELAY = 2;
+  // The robot docked outside its tolerance.
+  HANDSHAKE_CAUSE_POSE_TOLERANCE = 3;
+  // The equipment raised its error signal.
+  HANDSHAKE_CAUSE_INTERLOCK = 4;
+  // The robot's own drive or transfer device failed.
+  HANDSHAKE_CAUSE_ROBOT_ACTION = 5;
+  // The equipment asked to move the payload the other way than the order.
+  HANDSHAKE_CAUSE_DIRECTION_MISMATCH = 6;
+  // The robot's lift stood short of the height to work the port at.
+  HANDSHAKE_CAUSE_LIFT_HEIGHT = 7;
+  // The robot found no payload to pick at the port.
+  HANDSHAKE_CAUSE_PAYLOAD_ABSENT = 8;
+  // The robot found the place to drop on already taken.
+  HANDSHAKE_CAUSE_PLACE_OCCUPIED = 9;
+  // After the transfer, the robot's payload sensor says otherwise than the
+  // order; where the payload is is not known.
+  HANDSHAKE_CAUSE_LOAD_MISMATCH = 10;
+}
+
+// The equipment handshake an order ended on, so the upstream can tell an
+// equipment fault from a robot's (ADR-085).
+message EquipmentFailure {
+  // The port the handshake ran at; empty when not known.
+  string port = 1;
+  TransferPhase phase = 2;
+  HandshakeCause cause = 3;
+}
+
+// What the upstream system wants.
+//
+// Transport is not the only kind: an MES also sends move-only orders such as "a part
+// comes out of equipment A in 20 seconds, be there in advance", which a contract that
+// required `payload_type` could not express.
+message SubmitOrderRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string order_source = 2;        // "MES" / "WMS" / "ORDER_SIM"
+
+  // What is wanted. Unset means transport, so existing upstreams that do not send this
+  // field keep the original meaning.
+  OrderKind kind = 9;
+
+  // Used by transport. A move order uses `dest_zone_id` only.
+  string source_zone_id = 3;
+  string dest_zone_id = 4;
+  string payload_type = 5;
+  // Absent = NORMAL. A number that names no level => INVALID_ARGUMENT.
+  optional OrderPriority priority = 6;
+
+  // The upstream's own data, verbatim (ADR-036). A JSON object; the Fleet validates it
+  // and reads no key. Reaches the robot as `TaskSpec.parameters["host_extra"]`.
+  //
+  // A string, not `google.protobuf.Struct`: Struct makes every number a double and would
+  // silently mangle large ids.
+  //
+  // Malformed or non-object => INVALID_ARGUMENT, not a RejectionReason: the request
+  // never became an order.
+  string extra_json = 7;
+
+  // The job sequence, when the upstream dictates one (ADR-037). Empty means the Fleet
+  // plans Move(source) -> Move(dest).
+  //
+  // Typed where `extra_json` is opaque: we execute this, we never read that.
+  repeated OrderStep steps = 8;
+
+  // Used only when kind == JOB_TEMPLATE. `template_id` names a template received with
+  // `InitFleet`; `template_bindings` fills the `{slot}` placeholders it leaves open. The
+  // same course can run "from STK-01 today" by changing only this map.
+  string template_id = 10;
+  map<string, string> template_bindings = 11;
+
+  reserved 12, 13;
+  reserved "release_id", "robots";
+
+  // The robot to run the order, by serial, whatever its kind. Empty is the normal
+  // case: the fleet decides who goes. A robot carrying a payload takes only orders
+  // pinned to it, and an order whose first pick or drop is a drop must name the robot
+  // that holds its payload (`REJECTION_DROP_WITHOUT_ROBOT`). A serial no connected
+  // robot carries is `REJECTION_UNKNOWN_ROBOT`, never another robot.
+  string robot = 14;
+}
+
+// What happens at one node. VDA5050 action names — task_type reaches the
+// vehicle unchanged.
+enum StepKind {
+  STEP_KIND_UNSPECIFIED = 0;
+  STEP_MOVE = 1;
+  STEP_PICK = 2;
+  STEP_DROP = 3;
+  // Execute a work instruction at the target. Demands the
+  // `work_instruction_execution` capability (ADR-038).
+  STEP_WORK_INSTRUCTION = 4;
+}
+
+message OrderStep {
+  StepKind kind = 1;
+  string target = 2;    // route-node or zone id
+}
+
+message SubmitOrderResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool success = 2;
+  string order_id = 3;
+  string error_message = 4;
+  // Why `success` is false when the fleet refused the submission itself
+  // (FLEET_NOT_READY when the order ledger cannot take it, EXTERNAL_ID_CONFLICT);
+  // UNSPECIFIED otherwise. Refusals the fleet judges later arrive as REJECTED on
+  // the status stream.
+  RejectionReason rejection_reason = 5;
+}
+
+message GetOrderStatusRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string order_id = 2;
+}
+
+message StreamOrderStatusRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string order_id = 2;  // Empty = stream all orders
+  // Resume after this `OrderStatus.seq`: every status the fleet reported since
+  // is sent again, in order, before the stream goes live. 0 = no cursor: the
+  // stream opens with the current status of each matching order. A cursor the
+  // fleet can no longer resume from (past the ledger's retention, or a fleet
+  // without a ledger) also opens with that snapshot.
+  uint64 after_seq = 3;
+}
+
+message OrderStatus {
+  probe.common.MessageEnvelope envelope = 1;
+  // The Probe-issued id, once the tick has minted one.
+  string order_id = 2;
+  // The upstream's own identifier — the one it submitted under.
+  //
+  // `GetOrderStatus` carries it in the request, so the caller could pair the
+  // answer up itself. A stream cannot: nothing pairs a pushed message with a
+  // request, so a report that names only the Probe id is unaddressable by the
+  // system that has to act on it. Same reason `CancelOrderRequest` keys on it.
+  string external_id = 8;
+  OrderState state = 3;
+  repeated string linked_mission_ids = 4;
+  string error_message = 5;
+  // Set iff state == ORDER_REJECTED.
+  RejectionReason rejection_reason = 6;
+  // Set iff state == ORDER_CANCELLED.
+  CancelKind cancel_kind = 7;
+  // Where this status stands in the fleet's order ledger (ADR-077): increasing,
+  // and kept across fleet restarts. An upstream keeps the last one it read and
+  // resumes a stream after it (`StreamOrderStatusRequest.after_seq`). 0 = not
+  // from the ledger (a fleet taking orders without one).
+  uint64 seq = 9;
+  // Set once the order has ended, except on a plain completion or a refusal.
+  EndReason end_reason = 10;
+  // Where the payload is, once the order has ended (a refused order excepted), and
+  // on the status that answers a withdrawal the fleet refused.
+  PayloadLocation payload_location = 11;
+  // Set when a failed equipment handshake ended the order.
+  EquipmentFailure equipment_failure = 12;
+  // The refusal of a withdrawal: on the status that answers it, and as the last one on
+  // an order's current status (GetOrderStatus, and the statuses a stream without a
+  // cursor opens with).
+  CancelRefusal cancel_refusal = 13;
+}
+
+// A withdrawal the fleet refused, for its payload is or may be aboard a robot. The
+// order goes on: `OrderStatus.state` is what it is, and `payload_location` says where
+// the payload is.
+message CancelRefusal {
+  // The `envelope.message_id` of the request it answers; empty when it had none.
+  string message_id = 1;
+  CancelRefusalReason reason = 2;
+}
+
+enum CancelRefusalReason {
+  CANCEL_REFUSAL_UNSPECIFIED = 0;
+  // A robot carries the payload.
+  CANCEL_REFUSAL_PAYLOAD_ABOARD = 1;
+  // The payload is being handed over, or nothing tells where it is.
+  CANCEL_REFUSAL_PAYLOAD_MAY_BE_ABOARD = 2;
+}
+
+// An order whose payload no robot has is withdrawn. For one whose payload a robot
+// carries, or may carry, the payload type's `on_cancel`, or else the site's
+// `payload_hold.on_cancel`, says what becomes of the
+// request (ADR-035).
+//
+// With `refuse_continue`, the default, and `refuse_wait` it is refused, and a status with
+// `cancel_refusal` answers it. The robot goes on with the order, or waits, held, for a
+// word of where the payload is to go. Every request made while the payload is aboard is
+// answered so; none of them ends the order or its hold. A refused request is over: it is
+// not judged again, whatever becomes of the payload.
+//
+// With `accept_hold` it is taken, and the order is held open for a person to say where the
+// payload goes. A second withdrawal ends that hold once nothing is aboard.
+//
+// A request resent after its answer was lost keeps its `envelope.message_id`: the fleet
+// does not act on it twice. A new message id is a new request, judged by where the
+// payload is then. An empty one cannot be told from a new request.
+message CancelOrderRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The upstream's own identifier — the same one it submitted under. It cannot
+  // use the Probe id: an order may be cancelled before the tick that mints one.
+  string external_id = 2;
+}
+
+message CancelOrderResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // The request was queued for the next tick. Whether an order with that id was
+  // still cancellable is answered by the status report, not here — the verdict
+  // belongs to the tick that acts on it: ORDER_CANCELLED, or a `cancel_refusal`.
+  bool accepted = 2;
+}
+
+message ChangeOrderPriorityRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The upstream's own identifier, the one it submitted the order under.
+  string external_id = 2;
+  // How urgent the order is to be. Required.
+  optional OrderPriority priority = 3;
+}
+
+message ChangeOrderPriorityResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // The request is carried out, by this call or an earlier one.
+  bool accepted = 2;
+  // Why not; set iff `accepted` is false.
+  PriorityRefusal refusal = 3;
+}
+
+// Why an order's priority was not changed.
+enum PriorityRefusal {
+  PRIORITY_REFUSAL_UNSPECIFIED = 0;
+  // The fleet holds no order under that identifier from this upstream.
+  PRIORITY_REFUSAL_UNKNOWN_ORDER = 1;
+  // The order has ended.
+  PRIORITY_REFUSAL_ENDED = 2;
+  // The order is already assigned to a robot, so it waits in no queue.
+  PRIORITY_REFUSAL_ASSIGNED = 3;
+  // The order is accepted but not taken in yet; send the change again.
+  PRIORITY_REFUSAL_NOT_TAKEN_IN = 4;
+}
+
+message ChangeOrderDestinationRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The upstream's own identifier, the one it submitted the order under.
+  string external_id = 2;
+  // Where the payload is to go, named as in `SubmitOrderRequest.dest_zone_id`. Required.
+  string destination = 3;
+}
+
+message ChangeOrderDestinationResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // The request is carried out, by this call or an earlier one.
+  bool accepted = 2;
+  // Why not; set iff `accepted` is false.
+  DestinationRefusal refusal = 3;
+}
+
+// Why an order's destination was not changed.
+enum DestinationRefusal {
+  DESTINATION_REFUSAL_UNSPECIFIED = 0;
+  // The fleet holds no order under that identifier from this upstream.
+  DESTINATION_REFUSAL_UNKNOWN_ORDER = 1;
+  // The order has ended, or is ending.
+  DESTINATION_REFUSAL_ENDED = 2;
+  // The order is accepted but not taken in yet, or the fleet has yet to be told of its site
+  // or to hear the robot that has the payload after a restart; send the change again.
+  DESTINATION_REFUSAL_NOT_TAKEN_IN = 3;
+  // The site has no such place now, or the payload cannot be put down there: a port that
+  // only hands payloads out, or one that the robot cannot work. Judged as the destination
+  // of a new order is.
+  DESTINATION_REFUSAL_UNAVAILABLE = 4;
+  // No way leads there from where the robot is.
+  DESTINATION_REFUSAL_NO_ROUTE = 5;
+  // The robot was sent to put the payload down where it was to go, or has.
+  DESTINATION_REFUSAL_HANDOVER_STARTED = 6;
+  // The order is held and it is not known whether the payload is aboard the robot; send the
+  // change again once a person has looked.
+  DESTINATION_REFUSAL_NOT_CONFIRMED_ABOARD = 7;
+  // What is left of the order is not one payload to put down at one place: a job template,
+  // several drops, steps after the drop, no payload, or one a person has sent on elsewhere.
+  DESTINATION_REFUSAL_NOT_ONE_DROP = 8;
+}

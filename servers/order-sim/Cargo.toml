@@ -1,0 +1,78 @@
+[package]
+name = "probe-order-sim-server"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Order simulation server: stands in for an upstream MES/WMS by publishing orders on a schedule."
+
+[dependencies]
+probe-clock = { path = "../../core/probe-clock" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+# gRPC client for the Fleet's `OrderService`. Feature-gated like the Fleet's own
+# edge so the scheduling domain builds and tests without protoc.
+probe-proto = { path = "../../proto/probe-proto", optional = true }
+# `tls-ring`: mTLS to the Fleet (ADR-041), on the same ring backend `probe-tls`
+# uses so the binary carries one crypto provider.
+tonic = { workspace = true, optional = true, features = ["tls-ring"] }
+tokio = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
+# `GET /state` — the console's read surface. Auth verifies the Solution
+# Server's HS256 access tokens, same contract as the Fleet's (ADR-029).
+axum = { workspace = true, optional = true }
+probe-auth = { path = "../../core/probe-auth", optional = true }
+# The REST error body (ADR-076).
+probe-rest = { path = "../../core/probe-rest", features = ["axum"], optional = true }
+# `OrderWithdrawer` is a `dyn` trait with an async method — the HTTP layer must
+# stay free of tonic, so the runner supplies the gRPC half.
+async-trait = { workspace = true, optional = true }
+# Transport security for the `/state` surface (ADR-041).
+probe-tls = { path = "../../core/probe-tls", default-features = false, features = ["grpc"], optional = true }
+
+[dev-dependencies]
+jsonwebtoken = { workspace = true }
+
+[features]
+serve = [
+    "dep:probe-proto",
+    "dep:tonic",
+    "dep:tokio",
+    "dep:tracing",
+    "dep:tracing-subscriber",
+    "dep:uuid",
+    "dep:axum",
+    "dep:probe-auth",
+    "dep:probe-rest",
+    "dep:async-trait",
+    "dep:probe-tls",
+]
+
+# Local development without certificates (ADR-041). With it off, no configuration
+# can make this binary listen in plaintext, because the code that decides to do so
+# is not compiled in.
+insecure-plaintext = ["probe-tls/insecure-plaintext"]
+
+# `ORDER_SIM_SCHEDULE` — rules from a file instead of from the solution
+# (ADR-070). Off in a shipped binary: the scenario's home is the
+# Solution DB and `SyncSimulation` carries it, so a file path is a second way
+# in that also bypasses the live/simulation split — the simulator would
+# publish without any solution having started it.
+#
+# Kept as a feature rather than deleted because standalone dev and demo runs
+# are a real use (`deploy/run-local-stack.ps1` drives one), and taking it away
+# would trade a bypass for a worse story: people would hand-roll the same thing.
+dev-schedule = []
+
+[[bin]]
+name = "order-sim-serve"
+path = "src/bin/serve.rs"
+required-features = ["serve"]
+
+[lints]
+workspace = true

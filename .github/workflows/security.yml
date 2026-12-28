@@ -1,0 +1,133 @@
+name: Security
+
+# Dependency vulnerability monitoring and SBOM generation (ADR-040).
+#
+# The gate is deliberately asymmetric. A newly published advisory is not
+# something our commit did, so push/PR runs are non-blocking reports, and the
+# manual dispatch run (`gh workflow run security.yml`) is the blocking gate.
+#
+# There is no nightly schedule: on a private repo it burned Actions minutes and
+# stacked red runs every day for upstream advisories nobody could act on that
+# instant, and a gate that goes red for unactionable reasons gets ignored until
+# it hides the failures that matter. A new advisory still surfaces in the
+# per-push report summary.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # cargo-audit and cargo-deny read the lockfile and manifests only — no
+      # compilation, so this job needs neither protoc nor libudev and stays fast
+      # enough to run on every push.
+      - name: Install cargo-audit and cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-deny
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci
+
+      # Adjudicated advisories live in .cargo/audit.toml, with the reasoning in
+      # .cowork/04_implementation/vulnerability_management.md.
+      - name: cargo audit
+        id: cargo_audit
+        continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+        run: cargo audit
+
+      # Allowed licenses, banned crates (one crypto backend) and sources; see deny.toml.
+      - name: cargo deny
+        id: cargo_deny
+        continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+        run: cargo deny check licenses bans sources
+
+      # npm has no adjudication file of its own; deploy/audit-npm.mjs supplies one.
+      - name: npm audit
+        id: npm_audit
+        continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+        run: node deploy/audit-npm.mjs
+
+      # On PR/push the steps above are non-blocking, so surface the outcome
+      # somewhere a human actually looks instead of letting it pass silently.
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "| Check | Result |"
+            echo "|---|---|"
+            echo "| cargo audit | ${{ steps.cargo_audit.outcome }} |"
+            echo "| cargo deny | ${{ steps.cargo_deny.outcome }} |"
+            echo "| npm audit | ${{ steps.npm_audit.outcome }} |"
+            echo ""
+            if [ "${{ github.event_name }}" = "pull_request" ] || [ "${{ github.event_name }}" = "push" ]; then
+              echo "_Informational run — findings do not block. The manual dispatch run is the gate._"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  sbom:
+    name: SBOM
+    runs-on: ubuntu-latest
+    # Not on pull_request: the SBOM of a branch that may never merge is noise,
+    # and the artifact that matters is the one describing what we ship.
+    if: github.event_name != 'pull_request'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-cyclonedx
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-cyclonedx
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci
+
+      # Runs the same script a developer runs locally: when CI and local do
+      # different things, CI can be broken for weeks without anyone noticing.
+      # The Linux host target here is the deployed one, which is why this run —
+      # not a developer's Windows run — produces the SBOM of record.
+      - name: Generate SBOM
+        run: node deploy/generate-sbom.mjs
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v5
+        with:
+          name: sbom-${{ github.sha }}
+          path: sbom/
+          retention-days: 90

@@ -1,0 +1,4378 @@
+{
+  "workInstructions": {
+    "title": "作业指导书",
+    "filterPlaceholder": "按名称搜索…",
+    "columns": {
+      "name": "名称",
+      "version": "版本",
+      "updatedAt": "更新时间"
+    },
+    "create": {
+      "title": "添加作业指导书",
+      "name": "名称"
+    },
+    "add": {
+      "source": "来源",
+      "sourceFile": "从文件导入",
+      "sourceBlank": "从空白开始",
+      "namePlaceholder": "例：拣选标准流程 B",
+      "file": "文件",
+      "stepCount": "{{count}} 个步骤",
+      "fileFoot": "导入的指导书将成为 v1",
+      "blankFoot": "空草稿将成为 v1",
+      "errors": {
+        "notJson": "该文件无法按 JSON 读取",
+        "notPack": "不是包格式 — 需要 { pack, steps }、{ name, steps } 或步骤数组"
+      }
+    },
+    "validation": {
+      "required": "此项为必填项"
+    },
+    "detail": {
+      "export": "导出",
+      "name": "名称",
+      "save": "保存",
+      "saved": "已保存",
+      "conflict": "已被他处先行修改 — 已重新加载最新内容",
+      "readonlyViewer": "只读 — 您没有编辑权限",
+      "referencedHint": "有解决方案引用此指导书，无法删除",
+      "placeholderTitle": "请选择作业指导书"
+    },
+    "versions": {
+      "title": "作业指导书版本"
+    },
+    "steps": {
+      "title": "作业步骤",
+      "add": "添加步骤",
+      "empty": "添加步骤以构建指导书",
+      "emptyRead": "尚无步骤",
+      "body": "指令正文",
+      "bodyPlaceholder": "在指定货架前停车并扫描二维码以确认位置。",
+      "charCount": "{{count}} 字 · 机器人以自然语言解释执行",
+      "attach": "添加附件",
+      "attachHint": "照片 · 图纸 · 检查表（后续支持）",
+      "category": "类别",
+      "categoryNone": "无",
+      "categories": {
+        "move": "移动",
+        "perceive": "感知",
+        "manipulate": "操作",
+        "verify": "确认"
+      },
+      "moveUp": "上移",
+      "edit": "编辑步骤",
+      "collapse": "收起",
+      "bodyEmpty": "请输入指令正文",
+      "moveDown": "下移",
+      "delete": "删除步骤",
+      "countCaption": "共 {{count}} 步"
+    }
+  },
+  "organizations": {
+    "title": "组织",
+    "filterPlaceholder": "按名称搜索…",
+    "columns": {
+      "name": "名称",
+      "code": "代码",
+      "location": "位置",
+      "createdAt": "创建时间",
+      "state": "状态"
+    },
+    "form": {
+      "createTitle": "添加组织",
+      "editTitle": "编辑组织",
+      "name": "名称",
+      "code": "代码",
+      "codeHelper": "可选 — 标识代码（例如 ACME-KR）",
+      "location": "位置",
+      "locationHelper": "厂区、楼栋等自由格式（可选）",
+      "description": "说明",
+      "state": "状态"
+    },
+    "validation": {
+      "required": "此项为必填项"
+    },
+    "detail": {
+      "placeholderTitle": "请选择组织",
+      "dataTitle": "该组织的数据",
+      "dataError": "无法加载引用数量：{{detail}}"
+    },
+    "field": {
+      "label": "组织",
+      "unassigned": "未指定",
+      "unknown": "未知组织",
+      "manufacturerLabel": "制造商",
+      "manufacturerUnassigned": "未指定"
+    },
+    "filter": {
+      "all": "全部组织",
+      "allManufacturers": "全部制造商"
+    },
+    "states": {
+      "Active": "启用",
+      "Inactive": "停用"
+    },
+    "entities": {
+      "users": "用户",
+      "maps": "底图",
+      "robot_instances": "机器人",
+      "payload_instances": "载具",
+      "equipments": "设备",
+      "work_instruction_packs": "作业指导书",
+      "job_templates": "作业模板",
+      "solutions": "解决方案",
+      "protocols": "协议",
+      "sw_instances": "软件"
+    },
+    "inactiveNotice": "已停用 — 新数据不能指定此组织。已指定的数据保持不变。",
+    "delete": {
+      "blockedTitle": "仍有数据引用该组织，无法删除",
+      "blockedRefsLabel": "引用中的数据",
+      "blockedCount": "{{count}} 条",
+      "deactivate": "停用",
+      "close": "关闭"
+    }
+  },
+  "equipments": {
+    "title": "设备",
+    "columns": {
+      "name": "类型",
+      "kind": "种类",
+      "instanceCount": "个体数",
+      "createdAt": "登记日期"
+    },
+    "form": {
+      "createTitle": "添加设备类型",
+      "editTitle": "编辑设备类型",
+      "name": "类型名称",
+      "kind": "种类",
+      "specSection": "类型规格",
+      "noSchema": "该种类没有规格架构 — 请直接编辑 JSON。",
+      "specJson": "规格 JSON",
+      "width_mm": "宽 W (mm)",
+      "depth_mm": "深 D (mm)",
+      "height_mm": "高 H (mm)",
+      "ports": "端口阵列"
+    },
+    "kinds": {
+      "Charger": "充电器",
+      "SwapStation": "换电站",
+      "Shutter": "卷帘门",
+      "Door": "门",
+      "Conveyor": "输送机",
+      "Elevator": "电梯",
+      "Workstation": "工作站"
+    },
+    "props": {
+      "rated_power_kw": "额定功率",
+      "supported_voltage_v": "支持的机器人电压",
+      "connector_type": "连接器类型",
+      "auto_docking": "自动对接",
+      "belt_width_mm": "皮带宽度",
+      "drive_speed_mps": "驱动速度",
+      "transfer_direction": "输送方向",
+      "spare_batteries": "备用电池数",
+      "swap_time_min": "更换耗时"
+    },
+    "propHelp": {
+      "supported_voltage_v": "兼容机器人的电池电压",
+      "auto_docking": "允许机器人自动对接此充电器",
+      "belt_width_mm": "有效输送宽度",
+      "drive_speed_mps": "额定输送速度",
+      "transfer_direction": "默认进出方向"
+    },
+    "propOptions": {
+      "connector_type": {
+        "CCS": "CCS",
+        "PinContact": "针式触点",
+        "Wireless": "无线"
+      },
+      "transfer_direction": {
+        "Forward": "正向",
+        "Reverse": "反向",
+        "Bidirectional": "双向"
+      }
+    },
+    "validation": {
+      "nameRequired": "此项为必填项",
+      "propertiesJson": "必须是 JSON 对象格式",
+      "specRequired": "此项为必填项",
+      "specNumber": "只能输入数字",
+      "kindRequired": "必须选择类型",
+      "manufacturerRequired": "厂商类型必须选择制造商",
+      "positive": "请输入大于 0 的整数"
+    },
+    "filterPlaceholder": "按类型名称搜索…",
+    "system": {
+      "badge": "通用"
+    },
+    "instances": {
+      "title": "个体",
+      "columns": {
+        "name": "名称",
+        "organization": "所属组织",
+        "capabilities": "能力",
+        "registeredAt": "登记日期",
+        "placement": "安装位置"
+      },
+      "form": {
+        "name": "名称",
+        "extraProperties": "其他属性"
+      },
+      "deleteBlocked": "已布置在 {{count}} 个布局中",
+      "card": {
+        "title": "设备属性",
+        "edit": "编辑"
+      },
+      "swap": {
+        "action": "更换类型",
+        "title": "更换类型",
+        "subtitle": "更改 {{name}} 指向的类型",
+        "note": "端口按新类型的格子排列，相同键的设置沿用",
+        "empty": "没有同种类的其他类型 — 请先登记类型",
+        "pick": "请选择类型",
+        "apply": "更换类型",
+        "done": "{{name}} → {{type}} — 现列于该类型的个体列表"
+      },
+      "ports": {
+        "title": "货口",
+        "count": "{{count}} 个货口",
+        "disabledCount": "停用 {{count}}",
+        "none": "无货口",
+        "alias": "别名",
+        "commId": "通信 ID",
+        "use": "使用",
+        "commIdMissing": "必填"
+      },
+      "unplaced": "未布置",
+      "morePlacements": "另 {{count}} 处",
+      "filterAll": "全部",
+      "filterUnplaced": "未布置"
+    },
+    "detail": {
+      "placeholderTitle": "请选择设备类型",
+      "updatedAt": "更新日期",
+      "systemLocked": "通用（系统提供）类型不可修改",
+      "on": "启用",
+      "off": "停用",
+      "ports": "端口阵列",
+      "dims": "尺寸 W × D × H"
+    },
+    "ports": {
+      "summary": "{{count}} 端口 · {{rows}}×{{cols}}",
+      "levels": "{{levels}} 层"
+    }
+  },
+  "swPackages": {
+    "verified": "已验证",
+    "columns": {
+      "version": "版本",
+      "size": "大小",
+      "createdAt": "注册日期",
+      "os": "操作系统"
+    },
+    "targets": {
+      "server": "服务器",
+      "robot_controller": "机器人控制器",
+      "charger_fw": "充电器固件"
+    },
+    "filter": {
+      "all": "全部",
+      "allTargets": "全部目标",
+      "allStates": "全部状态"
+    },
+    "filterPlaceholder": "按名称搜索…",
+    "upload": {
+      "title": "添加发布",
+      "version": "版本",
+      "versionPlaceholder": "例：2.4.1",
+      "file": "软件包文件",
+      "signature": "签名",
+      "submit": "添加",
+      "submitting": "添加中…",
+      "submitted": "已添加",
+      "failTitle": "签名验证失败 — 发布未添加",
+      "failCaption": "请检查签名值后重新添加。您输入的内容已保留。",
+      "successTitle": "发布已添加",
+      "copyHash": "复制哈希",
+      "verifiedChip": "签名已验证",
+      "errorTitle": "添加失败",
+      "series": "软件包",
+      "os": "操作系统"
+    },
+    "validation": {
+      "required": "此项为必填项",
+      "signatureHex": "必须是 128 位十六进制签名",
+      "fileRequired": "请选择软件包文件",
+      "fileTooLarge": "超过 256 MB"
+    },
+    "detail": {
+      "familyLoading": "加载中…",
+      "immutable": "不可变历史",
+      "description": "说明",
+      "artifactsTitle": "制品"
+    },
+    "os": {
+      "linux": "Linux",
+      "windows": "Windows",
+      "macos": "macOS"
+    }
+  },
+  "users": {
+    "title": "用户",
+    "columns": {
+      "username": "名称",
+      "role": "角色",
+      "state": "状态",
+      "createdAt": "注册日期"
+    },
+    "roles": {
+      "Developer": "开发者",
+      "Administrator": "管理员",
+      "Manager": "经理",
+      "Operator": "操作员"
+    },
+    "states": {
+      "Active": "启用",
+      "Inactive": "待启用",
+      "Locked": "已锁定",
+      "Deleted": "已删除"
+    },
+    "form": {
+      "createTitle": "添加用户",
+      "editTitle": "编辑用户",
+      "username": "用户名",
+      "roleLocked": "锁定",
+      "roleLockNote": "只能授予不高于自己的角色 — 当前以{{role}}登录",
+      "contact": "联系方式",
+      "noteHelp": "自由填写（可选），最多 {{max}} 个字符",
+      "note": "备注",
+      "contactHelp": "分机、电话、邮件等自由格式（可选）",
+      "usernameHelp": "用于登录的唯一名称",
+      "role": "角色",
+      "password": "密码",
+      "passwordConfirm": "确认密码"
+    },
+    "validation": {
+      "usernameRequired": "此项为必填项",
+      "usernameReserved": "该名称为保留名称（不允许使用 admin 或角色名）",
+      "usernameMax": "最多 {{max}} 个字符",
+      "passwordRequired": "此项为必填项",
+      "passwordMin": "至少需要 {{min}} 个字符",
+      "passwordMax": "不能超过 {{max}} 字节",
+      "noteMax": "备注最多 {{max}} 个字符",
+      "contactMax": "联系方式最多 {{max}} 个字符",
+      "organizationRequired": "请选择组织"
+    },
+    "filter": {
+      "all": "全部",
+      "allRoles": "全部角色",
+      "allStates": "全部状态"
+    },
+    "filterPlaceholder": "按名称搜索…",
+    "waiting": "{{count}} 个账户待启用",
+    "activation": {
+      "title": "启用账户",
+      "done": "已启用账户 {{name}}。"
+    },
+    "refusal": {
+      "title": "拒绝账户申请",
+      "message": "确定拒绝“{{name}}”的账户申请吗？",
+      "caption": "所申请的账户将被删除，可以用同一用户名重新申请。"
+    },
+    "detail": {
+      "placeholderTitle": "请选择用户",
+      "updatedAt": "更新日期",
+      "failedLogins": "登录失败次数",
+      "lockedUntil": "锁定至",
+      "contact": "联系方式",
+      "askedAt": "申请时间",
+      "outOfReach": "{{role}}账户无法以{{viewer}}权限修改",
+      "alreadyDeleted": "该账户已被删除",
+      "selfBlocked": "不能删除或锁定自己的账户",
+      "lockedIndefinite": "管理员锁定（无限期）",
+      "note": "备注",
+      "notLocked": "未锁定"
+    },
+    "actions": {
+      "changePassword": "修改密码",
+      "lock": "锁定账户",
+      "unlock": "解除锁定",
+      "activate": "启用",
+      "refuse": "拒绝"
+    },
+    "password": {
+      "title": "修改密码",
+      "new": "新密码",
+      "confirm": "确认新密码",
+      "mismatch": "两次输入不一致",
+      "submit": "修改",
+      "changed": "密码已修改。"
+    },
+    "lock": {
+      "locked": "账户已锁定。",
+      "unlocked": "已解除锁定。"
+    },
+    "activity": {
+      "title": "用户历史",
+      "columns": { "time": "时间", "kind": "类别", "action": "行为", "target": "对象", "result": "结果" },
+      "kinds": { "all": "全部", "login": "登录", "action": "操作", "permission": "权限" },
+      "results": { "ok": "成功", "failed": "失败" },
+      "empty": "该类别没有历史记录",
+      "loadFailed": "无法加载活动记录：{{detail}}",
+      "more": "更多（{{shown}} / {{total}}）",
+      "targets": { "user": "用户", "solution": "解决方案", "map": "背景", "work_instruction": "作业指示书", "simulation_job": "仿真任务", "simulation_reservation": "仿真预约", "sw_instance": "安装", "sw_package": "软件包", "sw_update_signal": "更新", "setting": "设置", "fleet_pair": "冗余对", "robot_model": "机器人型号", "robot_instance": "机器人" },
+      "actions": {
+        "auth_login": "登录",
+        "auth_login_failed": "登录失败",
+        "user_create": "创建用户",
+        "user_update": "修改用户",
+        "user_delete": "删除用户",
+        "user_password_change": "修改密码",
+        "user_lock": "锁定账户",
+        "user_unlock": "解除锁定",
+        "user_signup": "申请账户",
+        "user_activate": "启用账户",
+        "user_signup_refuse": "拒绝账户申请",
+        "solution_start": "启动解决方案",
+        "solution_stop": "停止解决方案",
+        "solution_promote": "晋级解决方案",
+        "solution_retire": "归档解决方案",
+        "solution_clone": "复制解决方案",
+        "work_instruction_submit": "提交作业指示书审核",
+        "work_instruction_approve": "批准作业指示书",
+        "work_instruction_reject": "驳回作业指示书",
+        "simulation_job_create": "创建仿真任务",
+        "simulation_job_update": "修改仿真任务",
+        "simulation_job_delete": "删除仿真任务",
+        "simulation_job_activate": "启用仿真任务",
+        "simulation_job_deactivate": "停用仿真任务",
+        "simulation_reservation_create": "创建仿真预约",
+        "simulation_reservation_update": "修改仿真预约",
+        "simulation_reservation_delete": "删除仿真预约",
+        "sw_instance_other_seen_stopped": "确认另一管控已停止",
+        "sw_instance_autostart_set": "修改安装的自动启动",
+        "sw_package_autostart_set": "修改软件包的自动启动",
+        "sw_update_signal_retry": "重新安装更新",
+        "sw_update_signal_cancel": "取消更新",
+        "setting_set": "修改设置",
+        "fleet_pair_settings": "保存冗余设置",
+        "robot_model_robot_settings": "修改机器人型号设置",
+        "robot_counters_replace_part": "记录机器人部件更换",
+        "robot_counters_set_baseline": "输入机器人累计值基准",
+        "robot_counters_restore": "恢复机器人累计值",
+        "solution_stop_fleet_unanswered": "停止解决方案 · 管控未应答",
+        "solution_stop_confirmed_without_fleet": "管控未应答时确认解决方案已停止",
+        "solution_override_set": "关闭/开启管控对象",
+        "solution_override_clear": "管控对象恢复为设计值"
+      }
+    },
+    "rbac": {
+      "title": "权限",
+      "permission": "权限",
+      "thisUser": "此用户",
+      "allowed": "允许",
+      "denied": "拒绝"
+    },
+    "permissions": {
+      "solution_read": "查看解决方案",
+      "solution_write": "编辑解决方案",
+      "solution_operate": "运行解决方案（启动/停止）",
+      "solution_promote": "晋级解决方案（上线）",
+      "users_manage": "管理用户",
+      "fleet_read": "查看管控",
+      "fleet_manualTask": "下达手动管控任务",
+      "robot_read": "查看机器人",
+      "robot_manualControl": "手动控制机器人",
+      "robot_counters_replacePart": "记录部件更换",
+      "robot_counters_baseline": "出厂基准",
+      "robot_counters_restore": "恢复累计值",
+      "analysis_read": "查看分析",
+      "solution_sw_install": "在主机上安装与更新软件",
+      "solution_package_register": "登记软件包与版本",
+      "solution_forceStop": "强制停止软件",
+      "fleet_override": "关闭/开启管控对象",
+      "fleet_changePriority": "更改订单优先级",
+      "fleet_configRetention": "管控保留设置",
+      "fleet_configIntake": "管控订单接收上限设置",
+      "fleet_configNetwork": "管控偏离路线与切换前移动距离设置",
+      "fleet_configComms": "管控通信中断判定设置",
+      "fleet_configSwUpdate": "管控软件更新结果时限设置",
+      "fleet_configDriveStall": "管控行驶停滞监视时间设置",
+      "fleet_configLayoutRollout": "管控布局切换接收设置",
+      "fleet_configClockTolerance": "管控机器人时钟阈值设置",
+      "fleet_withdrawWorld": "撤回世界替换预约",
+      "fleet_releaseEstop": "解除管控急停",
+      "solution_confirmStop": "无管控确认的停止确认",
+      "settings_write": "更改全局设置",
+      "simulation_read": "查看模拟"
+    }
+  },
+  "common": {
+    "deleteBlocked": {
+      "instances": "{{count}} 个实例使用此类型",
+      "solutions": "{{count}} 个解决方案分配了此型号",
+      "system": "系统提供的项目不可删除"
+    },
+    "runtimeLink": "运行"
+  },
+  "robots": {
+    "title": "机器人",
+    "kind": {
+      "all": "全部种类",
+      "agv": "AGV",
+      "amr": "AMR",
+      "forklift": "叉车型",
+      "cobot": "协作机器人",
+      "manipulator": "机械臂",
+      "humanoid": "人形",
+      "quadruped": "四足"
+    },
+    "drive": {
+      "differential": "差速",
+      "steering": "转向",
+      "mecanum": "麦克纳姆",
+      "omni": "全向",
+      "bipedal": "双足行走",
+      "quadrupedal": "四足行走"
+    },
+    "filterPlaceholder": "按型号搜索…",
+    "columns": {
+      "name": "型号",
+      "capabilities": "能力",
+      "kind": "种类",
+      "instanceCount": "个体数",
+      "createdAt": "登记日期"
+    },
+    "detail": {
+      "dims": "尺寸 W × D × H",
+      "maxPayload": "最大载重",
+      "acceptedPayloads": "可装载荷",
+      "carriesNone": "不装载",
+      "battery": "电池",
+      "comm": "通信",
+      "serialPrefix": "序列号前缀",
+      "prefixGlobal": "全局设置（{{prefix}}）",
+      "reach": "作业半径",
+      "turningRadius": "转弯半径",
+      "batteryCycle": "电池周期",
+      "batteryCycleValue": "运行 {{runtime}} 分 · 充电 {{charge}} 分",
+      "deviation": "行驶偏离阈值",
+      "deviationValue": "离线 {{distance}} mm · 航向 {{heading}}°",
+      "curveFloor": "曲线最小半径",
+      "curveFloorValue": "{{mm}} mm",
+      "sideMargin": "安全区域侧向余量",
+      "sideMarginValue": "{{mm}} mm",
+      "frontMargin": "安全区域前向余量",
+      "frontMarginValue": "{{mm}} mm",
+      "frontMarginSide": "与侧向余量相同",
+      "drive": "驱动方式",
+      "slots": "载货位",
+      "noSlots": "无载货位 — 该型号不承载物料",
+      "updatedAt": "更新日期",
+      "placeholderTitle": "请选择型号"
+    },
+    "form": {
+      "createTitle": "添加机器人型号",
+      "editTitle": "编辑机器人型号",
+      "name": "型号名称",
+      "capabilities": "能力",
+      "capabilityParams": "能力细项",
+      "kind": "机器人种类",
+      "drive": "驱动方式",
+      "driveNone": "未指定",
+      "driveLocked": "固定型没有驱动方式",
+      "multiLoad": "多重装载",
+      "singleLoad": "1 个位置 — 一次只装一个",
+      "batteryPlaceholder": "例如 LiFePO₄ 60V",
+      "batteryChoice": {
+        "DC 48V (equipment power)": "DC 48V（设备电源）",
+        "AC 380V (equipment power)": "AC 380V（设备电源）",
+        "DC 48V (설비 전원)": "DC 48V（设备电源）",
+        "AC 380V (설비 전원)": "AC 380V（设备电源）"
+      },
+      "commPlaceholder": "例如 Wi-Fi 6E",
+      "serialPrefix": "序列号前缀",
+      "serialPrefixHelp": "留空则使用全局设置（{{prefix}}）",
+      "width_mm": "宽 W (mm)",
+      "depth_mm": "深 D (mm)",
+      "height_mm": "高 H (mm)",
+      "maxPayloadKg": "最大载重 (kg)",
+      "battery": "电池",
+      "comm": "通信",
+      "reachMm": "作业半径 (mm)",
+      "turningRadiusMm": "转弯半径 (mm)",
+      "runtimeMin": "满电运行时间 (分)",
+      "chargeTimeMin": "充电时间 (分)",
+      "pathDeviationMm": "路径偏离距离 (mm)",
+      "headingDeviationDeg": "航向误差 (°)",
+      "curveRadiusFloorMm": "曲线最小半径 (mm)",
+      "fieldSideMarginMm": "安全区域侧向余量 (mm)",
+      "fieldFrontMarginMm": "安全区域前向余量 (mm)",
+      "fieldFrontMarginHint": "减速停靠时安全区域向前延伸的距离 · 留空 = 侧向余量",
+      "slots": "载货位"
+    },
+    "validation": {
+      "required": "此项为必填项",
+      "positive": "请输入大于 0 的整数",
+      "nonNegative": "请输入 0 以上的数",
+      "share": "请输入大于 0 且不超过 1 的数",
+      "headingRange": "请输入 1 – 180 之间的整数",
+      "sideMarginRange": "请输入 0 – 1000 之间的整数",
+      "frontMarginRange": "请输入 0 – 5000 之间的整数",
+      "json": "必须为 JSON 对象格式"
+    },
+    "instances": {
+      "counters": {
+        "action": "累计记录",
+        "title": "累计记录 · {{serial}}",
+        "loading": "加载中…",
+        "none": "尚未收到该机器人的累计记录。",
+        "received": "最后接收 {{when}}",
+        "part": {
+          "brake": "制动器",
+          "contactor": "接触器"
+        },
+        "commandedHint": "按指令速度计算，不包含被推动或打滑。",
+        "write": {
+          "replace": "记录部件更换",
+          "baseline": "出厂基准",
+          "replaceTitle": "记录部件更换",
+          "replaceConsequence": "所选部件的累计值从 0 重新计数。会保留记录人，且无法撤销。",
+          "replaceSubmit": "记录更换",
+          "part": "更换的部件",
+          "newSerial": "新部件序列号（如有）",
+          "replaced": "已记录{{part}}更换。",
+          "baselineTitle": "记录出厂基准",
+          "baselineConsequence": "将当前值记录为出厂基准。之前的值不会删除，且无法撤销。",
+          "baselineSubmit": "记录基准",
+          "baselineSet": "已记录出厂基准。",
+          "retryIn": "请在 {{secs}} 秒后重试。",
+          "refusalReason": "原因：{{reason}}。",
+          "restore": "恢复累计值",
+          "restoreTitle": "恢复之前的累计值",
+          "restoreConsequence": "将服务器保存的之前累计值加到新控制器已计的值上。只能执行一次，且无法撤销。",
+          "restoreSubmit": "恢复",
+          "restored": "已恢复之前的累计值。",
+          "restoreUnavailable": "仅当更换控制器后记录从头开始的机器人才能恢复。",
+          "restoreBlocked": { "not_connected": "机器人未连接，现在无法恢复。", "needs_update": "该机器人的软件不支持指定控制器的恢复。请先更新软件。" },
+          "previousRestoreUnknown": "尚不知道之前控制器的恢复结果。将以服务器持有的最后副本恢复，之前控制器计的值可能缺失。",
+          "closesRestore": "现在记录后将无法再恢复之前的累计值。如已更换控制器，请先恢复。",
+          "unknownOutcome": "机器人可能已记录，因此只会重新发送同一请求。",
+          "newRequest": "作为新请求",
+          "newRequestHint": "如果之前的请求已到达机器人，将被记录两次。",
+          "refusal": {
+            "robot_counters_not_connected": "机器人未连接。",
+            "robot_counters_unsupported": "该机器人的软件不支持此记录。请先更新软件。",
+            "robot_counters_failed": "机器人未能记录。",
+            "robot_counters_no_fleet": "没有正在运行的方案持有该机器人。",
+            "robot_counters_answer_mismatch": "机器人以另一请求的记录作答。请重新打开累计记录确认。",
+            "robot_counters_no_copy": "服务器上没有可恢复的之前累计值。",
+            "robot_counters_no_first_row": "服务器上没有最初的记录，无法接续之前的累计值。",
+            "robot_counters_copy_stale": "机器人已恢复，但期间旧控制器的迟到记录进入，服务器的副本已过时。重新发送结果相同。请确认累计记录。",
+            "robot_counters_row_refused": "机器人已记录，但该记录未能接入服务器的累计记录。重新发送结果相同。请确认累计记录。",
+            "robot_counters_request_outdated": "该请求按旧方式创建，无法重新发送。请作为新请求发送。",
+            "robot_counters_wrong_controller": "应答的控制器不是此请求的对象，因此未应用。尚不知道该请求是否先到达了其他控制器。此请求不会重新发送，请作为新请求发送。",
+            "robot_counters_restore_target_unsupported": "该机器人的软件不支持指定控制器的恢复。请先更新软件。",
+            "robot_counters_not_restorable": "当前连接的控制器不是等待恢复的控制器，因此未发送给机器人。请重新打开累计记录确认。"
+          }
+        },
+        "chain": {
+          "verified": "记录已核对",
+          "unverified": "未能核对",
+          "unverifiedHint": "中间缺少上报，无法确认是否与之前的记录衔接。",
+          "unverifiedReason": {
+            "controller_replaced": "控制器已变更，目前无法向机器人索取缺失的上报。在此期间，该区间保持未核对。"
+          },
+          "mismatch": "收到的记录互相不符 — {{reason}}",
+          "restorable": "新控制器从头开始了记录。如已更换控制器，请恢复之前的累计值。",
+          "unknownRestores": "结果尚未知的恢复请求：{{count}} 个",
+          "overlappedRestores": "重叠的之前恢复：{{count}} 个",
+          "reason": {
+            "hash": "内容与哈希不符",
+            "body_unreadable": "无法读取内容",
+            "seq_differs": "序号不同",
+            "robot_differs": "是其他机器人的记录",
+            "prev_hash": "与之前的记录不衔接",
+            "chain_restarted": "记录从头开始了",
+            "decreased": "累计值减少了",
+            "value_invalid": "数值无效",
+            "part_changed": "未记录更换而部件序列号已变更",
+            "forked": "同一记录分成了两支（控制器磁盘可能被复制）· 需要确认",
+            "copy_stale": "恢复后旧控制器的迟到记录进入，服务器的副本已过时 · 需要确认",
+            "restores_overlapped": "在之前恢复的结果未知时恢复了下一个控制器，之前控制器计的值可能缺失 · 请确认该控制器的记录",
+            "identity_missing": "机器人软件未在记录中标明身份，因此未接收 · 请先更新机器人软件",
+            "held": "在其所接续的恢复得到确认前，机器人写入的记录被单独保留 · 请勿再次写入，请重新打开累计记录确认"
+          }
+        },
+        "group": {
+          "running": "运行",
+          "work": "行驶与作业",
+          "charge": "充电",
+          "boot": "启动",
+          "other": "其他"
+        },
+        "item": {
+          "pc_on_s": "机器人电脑开机",
+          "server_run_s": "行驶软件运行",
+          "automatic_s": "自动模式",
+          "task_s": "执行任务",
+          "odometer_m": "行驶距离",
+          "tasks_done": "完成任务",
+          "transfers": "移载",
+          "estop_entries": "紧急停止",
+          "charges": "充电次数",
+          "charge_s": "充电时间",
+          "charge_ah": "充电量",
+          "os_boots": "电脑启动",
+          "server_starts": "行驶软件启动",
+          "engagements": "啮合",
+          "main_closes": "主接触器吸合",
+          "charge_closes": "充电接触器吸合"
+        },
+        "amount": {
+          "hoursMinutes": "{{h}}小时{{m}}分",
+          "minutes": "{{m}}分",
+          "seconds": "{{s}}秒",
+          "km": "{{n}} km",
+          "m": "{{n}} m",
+          "ah": "{{n}} Ah",
+          "times": "{{n}}次",
+          "tasks": "{{n}}件",
+          "raw": "{{n}} {{unit}}"
+        }
+      },
+      "title": "个体",
+      "inherited": "继承型号",
+      "overridden": "覆盖 {{count}}",
+      "columns": {
+        "serial": "序列号",
+        "override": "能力",
+        "organization": "组织",
+        "runtime": "运行",
+        "installPose": "安装位置",
+        "placement": "分配的方案",
+        "seedPose": "初始位置"
+      },
+      "form": {
+        "createTitle": "添加个体 — {{model}}",
+        "editTitle": "编辑个体",
+        "serial": "序列号",
+        "override": "能力覆盖",
+        "overrideHelp": "留空则继承型号能力",
+        "seedX": "x (m)",
+        "seedY": "y (m)",
+        "seedTheta": "朝向 (rad)",
+        "seedPoseTitle": "初始位置",
+        "installPoseTitle": "安装位置 · 基座朝向",
+        "reachNote": "作业半径由型号决定 — {{reach}} mm",
+        "seedHelp": "留空表示未指定 — 需在运营中放置",
+        "node": "节点",
+        "nodeSolution": "解决方案",
+        "nodeManual": "手动输入"
+      },
+      "validation": {
+        "serialRequired": "此项为必填项",
+        "seedNumber": "请输入数字",
+        "seedAllOrNone": "x、y、朝向须全部填写或全部留空"
+      },
+      "unplaced": "未分配",
+      "deleteBlocked": {
+        "title": "该机器人现在无法删除",
+        "solutions": "已分配的解决方案",
+        "live": "请先将机器人移出现场，再从在线解决方案的机器人分配中移除。",
+        "running": "请先停止解决方案，或从其机器人分配中移除该机器人。"
+      },
+      "morePlacements": "另 {{count}} 处",
+      "noSoftware": "未安装软件",
+      "softwareLink": "在软件页面管理",
+      "seedUnset": "未指定",
+      "swap": {
+        "action": "更换型号",
+        "tip": "更改该个体指向的型号 — 布置与序列号保持不变",
+        "title": "更换型号",
+        "subtitle": "更改 {{serial}} 指向的型号",
+        "note": "布置、序列号、软件不会改变 — 载货位与端口须兼容",
+        "empty": "没有同种类的其他型号 — 请先登记型号",
+        "pick": "请选择型号",
+        "apply": "更换型号",
+        "slots": "载货位 {{count}}",
+        "done": "{{serial}} → {{model}} — 现列于该型号的个体列表"
+      }
+    }
+  },
+  "references": {
+    "tab": "引用",
+    "title": "引用的解决方案",
+    "loading": "加载中…",
+    "error": "无法加载引用的解决方案：{{detail}}",
+    "empty": "没有解决方案引用此项",
+    "solution": "解决方案",
+    "lifecycle": "状态",
+    "pin": "固定版本",
+    "pending": "待定",
+    "outdated": "可更新",
+    "outdatedHint": "固定版本低于最新 v{{latest}} — 请在解决方案详情中重新固定"
+  },
+  "protocols": {
+    "takenOver": {
+      "label": "移载中人员切换到手动时",
+      "error": {
+        "name": "以错误结束",
+        "then": "向设备报告错误并结束移载。需要人员处理运载物并复位。"
+      },
+      "wait": {
+        "name": "等待",
+        "then": "机器人的移载装置停止，信号保持不变，且不通知设备。若人员在该阶段的超时时间内手动完成移载并切回自动，则继续执行。超时、未移完或未移动就切回，则以错误结束。"
+      }
+    },
+    "branch": {
+      "shared": "共同开场",
+      "title": "分支 · {{name}}",
+      "when": "设备置位 {{signals}} 时走此分支"
+    },
+    "title": "设备协议",
+    "filterPlaceholder": "按名称搜索…",
+    "list": {
+      "refCount": "{{count}} 处",
+      "refNone": "无"
+    },
+    "columns": {
+      "name": "名称",
+      "medium": "介质",
+      "version": "版本",
+      "references": "引用",
+      "direction": "方向"
+    },
+    "system": {
+      "badge": "标准模板"
+    },
+    "medium": {
+      "all": "全部介质",
+      "IR": "IR",
+      "RF": "RF",
+      "NONE": "无信号"
+    },
+    "direction": {
+      "both": "双向",
+      "equipment_to_robot": "设备 → 机器人",
+      "robot_to_equipment": "机器人 → 设备"
+    },
+    "behavior": {
+      "LEVEL_HOLD": "电平保持",
+      "REQ": "请求",
+      "STATE_MIRROR": "状态镜像",
+      "FAULT": "故障",
+      "DONT_CARE": "不比较"
+    },
+    "template": {
+      "bidirectional": "双向",
+      "transfer": "取料",
+      "load": "放料",
+      "door": "门",
+      "charger": "充电器",
+      "custom": "自定义"
+    },
+    "contact": {
+      "high": "Active High",
+      "low": "Active Low"
+    },
+    "detail": {
+      "medium": "介质",
+      "contact": "触点电平",
+      "template": "起始模板",
+      "organization": "所属组织",
+      "references": "引用的方案",
+      "placeholderTitle": "请选择协议",
+      "clone": "复制",
+      "referencedHint": "有 {{count}} 个方案正在引用，无法删除",
+      "systemDeleteHint": "标准模板不可删除",
+      "systemLocked": "标准模板不可修改 — 复制后作为组织协议使用",
+      "referencesSplit": "在线 {{live}} · 草稿 {{draft}}",
+      "referencePlacements": "{{count}} 台"
+    },
+    "versions": {
+      "title": "规约版本"
+    },
+    "form": {
+      "createTitle": "添加协议",
+      "name": "名称",
+      "template": "起始模板",
+      "medium": "介质",
+      "activeLow": "触点 Active Low"
+    },
+    "clone": {
+      "title": "复制协议 — {{name}}",
+      "name": "新名称",
+      "submit": "复制",
+      "cancel": "取消",
+      "done": "已复制协议",
+      "failed": "复制失败：{{detail}}"
+    },
+    "validation": {
+      "required": "必填项"
+    },
+    "editor": {
+      "signal": "信号",
+      "stage": "阶段",
+      "timeout": "超时",
+      "bit": "位",
+      "behavior": "行为",
+      "addStage": "添加阶段",
+      "removeStage": "删除最后阶段",
+      "addSignal": "添加信号",
+      "signalCount": "信号 {{count}}",
+      "stageCount": "{{count}} 个阶段",
+      "removeSignal": "删除信号",
+      "sequence": "阶段序列",
+      "bits": "信号 · 位",
+      "stages": "阶段设置",
+      "combo": "信号组合",
+      "empty": "暂无阶段",
+      "role": "作用",
+      "action": "动作",
+      "none": "无",
+      "cell": {
+        "on": "开",
+        "off": "必须为关",
+        "any": "不限"
+      },
+      "cellHint": "每按一次依次切换：开 → 必须为关 → 不限",
+      "cellPicksBranch": "分支条件 · 必须为开",
+      "roles": {
+        "material": "运载物检测",
+        "pause": "暂停",
+        "error": "错误",
+        "charging": "充电中",
+        "door_open": "门开",
+        "door_closed": "门关"
+      },
+      "actions": {
+        "dock": "进入停靠位",
+        "transfer": "移载",
+        "transfer_done": "移载完成",
+        "charge_connect": "充电连接",
+        "charge_disconnect": "充电断开",
+        "undock": "离开停靠位",
+        "pass": "过门"
+      }
+    }
+  },
+  "port": {
+    "use": "使用",
+    "useOn": "使用",
+    "useOff": "未使用",
+    "useOverride": "设备登记的值为「{{unit}}」",
+    "useRevert": "基准值",
+    "direction": "方向",
+    "directionHint": "货物通过此端口的方向 — 留空表示双向",
+    "directionOption": {
+      "In": "入库",
+      "Out": "出库",
+      "Both": "双向"
+    },
+    "offset": "接点偏移",
+    "offsetHint": "从接点节点到此端口 — X 朝停靠位内侧，Y 为其左侧，Z 为接点地面到承载面的高度。三个轴都填写才算实测值",
+    "offsetAxis": {
+      "x": "X",
+      "y": "Y",
+      "z": "Z"
+    },
+    "offsetNone": "未测量",
+    "sensesPayload": "货物检测",
+    "sensesPayloadOn": "检测",
+    "sensesPayloadOff": "不检测",
+    "protocol": "协议",
+    "protocolNone": "无协议",
+    "protocolOpen": "打开协议",
+    "protocolTail": "{{medium}} · v{{version}} · {{count}} 阶段",
+    "timeout": "超时",
+    "timeoutDefault": "默认",
+    "timeoutSet": "已设",
+    "timeoutSetCount": "已设 {{count}}",
+    "timeoutBranches": "分支后的阶段",
+    "timeoutBranchesHelp": "一个值同时用于所有分支中相同顺序的阶段",
+    "executor": "执行方",
+    "executorRobot": "机器人",
+    "executorFleet": "管控",
+    "executorFleetLater": "由管控执行的端口将随快速门联动开放",
+    "retries": "重试次数",
+    "retriesHelp": "移载开始前失败时从头重来的次数（0 = 不重试）。是否安全取决于设备，且仅在能读取设备物料传感器的协议中使用。",
+    "retriesCount": "{{count}} 次",
+    "pauseLimit": "暂停上限",
+    "pauseLimitHelp": "设备发出暂停时，一个阶段可被暂停的最长时间；超过即该阶段超时。留空则使用机器人自身的上限。",
+    "commIdRfOnly": "仅 RF 协议使用"
+  },
+  "cellArray": {
+    "rows": "行",
+    "cols": "列",
+    "levels": "层",
+    "ports": "端口",
+    "cellMode": "格子结构",
+    "add": { "rows": "添加行", "cols": "添加列", "levels": "添加层", "ports": "添加端口" },
+    "remove": { "rows": "删除行", "cols": "删除列", "levels": "删除层", "ports": "删除端口" },
+    "levelLabel": "第 {{level}} 层",
+    "disabledCount": "停用 {{count}}",
+    "none": "无位置 (0 × 0 × 0)",
+    "empty": "增加行、列或层即可生成格子 — 键为 A1 …，多层时形如 A1-L2",
+    "gridLabel": "单元格网格",
+    "gridHelp": "shift 连续 · ctrl 多选 · 拖动选区 · 表头选整层或整列",
+    "selectColumn": "选择第 {{col}} 列",
+    "selectRow": "选择 {{name}} 全部",
+    "selectedCount": "已选 {{count}} 个",
+    "multipleValues": "多个值",
+    "deselect": "取消选择",
+    "selectAll": "全选",
+    "noneSelected": "未选择",
+    "label": "别名",
+    "labelHelp": "键保持可见，别名为辅助名称",
+    "enabled": "使用",
+    "disabledText": "停用",
+    "payloads": "可装载荷",
+    "anyPayload": "任意载荷",
+    "sameForAll": "所有载货位相同"
+  },
+  "settings": {
+    "title": "设置",
+    "readOnly": "只读",
+    "readOnlyBanner": "只读 — 没有编辑权限",
+    "note": {
+      "prefixEmpty": "前缀为空时无法保存",
+      "serverNameEmpty": "服务器名称不能为空",
+      "serverNameLong": "服务器名称最多 {{max}} 个字符",
+      "ratio": "充电桩比例必须是 0 – 100 之间的数字",
+      "ntpEmpty": "使用外部 NTP 时请至少添加一个地址",
+      "tolerance": "容差必须是 1 – 3,600,000 ms 之间的整数",
+      "toleranceOrder": "警告阈值必须小于错误阈值",
+      "login": "登录设置超出允许范围"
+    },
+    "batchPrefix": {
+      "title": "批量添加前缀默认值",
+      "robot": "机器人",
+      "equipment": "设备",
+      "payload": "载运物"
+    },
+    "gate": {
+      "title": "晋级门禁",
+      "chargerRatio": "充电器与机器人比例",
+      "unit": "%",
+      "invalid": "必须是 0 ~ 100 之间的数字"
+    },
+    "login": {
+      "lock": "登录锁定",
+      "session": "保持登录",
+      "maxFailedLogins": {
+        "label": "锁定前失败次数",
+        "hint": "连续输错达到此次数时锁定账户"
+      },
+      "lockDuration": {
+        "label": "锁定时间",
+        "hint": "超过此时间后，被锁定的账户自动解锁。已锁定的账户不受影响"
+      },
+      "accessTtl": {
+        "label": "登录检查间隔",
+        "hint": "按此间隔重新检查登录。更改的权限和被锁定的账户最迟在此时间内生效"
+      },
+      "refreshTtl": {
+        "label": "保持登录时间",
+        "hint": "超过此时间未使用控制台时需要重新登录。已登录的人员从下一次检查起适用"
+      },
+      "unit": {
+        "times": "次",
+        "minutes": "分钟",
+        "hours": "小时"
+      },
+      "range": "默认 {{default}} {{unit}} · {{min}} 到 {{max}}",
+      "invalid": "必须是 {{min}} 到 {{max}} 之间的整数"
+    },
+    "preview": "例如 {{sample}}",
+    "save": "保存",
+    "saved": "设置已保存。",
+    "saveUnknown": "保存中途中断，且无法重新读取服务器设置（{{detail}}），因此不知道当前已保存的值。请重试：读取到设置后即可保存。",
+    "category": {
+      "label": "设置分类",
+      "general": "常规",
+      "login": "登录",
+      "clock": "时间同步",
+      "badge": {
+        "warn": "警告主机 {{count}} 台",
+        "error": "错误 · 警告主机 {{count}} 台"
+      }
+    },
+    "server": {
+      "title": "本服务器",
+      "name": "服务器名称",
+      "namePlaceholder": "例：probe-sol-01"
+    },
+    "clock": {
+      "readFailed": "无法读取主机时钟：{{detail}}",
+      "source": {
+        "title": "时间基准",
+        "ntp": "外部 NTP",
+        "self": "本服务器时钟",
+        "reference": "基准",
+        "noReference": "无外部基准"
+      },
+      "ntp": {
+        "label": "NTP 地址（{{count}} / {{max}}）",
+        "placeholder": "输入地址后按 Enter",
+        "add": "添加 NTP 地址",
+        "refused": {
+          "empty": "请输入地址",
+          "space": "地址中不能有空格",
+          "duplicate": "该地址已存在",
+          "full": "最多 {{max}} 个地址"
+        }
+      },
+      "tolerance": {
+        "title": "容差",
+        "warnMs": "警告",
+        "errorMs": "错误",
+        "range": "1 – {{max}} ms 之间的整数",
+        "order": "必须大于警告阈值"
+      },
+      "hosts": {
+        "title": "主机时钟",
+        "meta": "每分钟测量 · {{count}} 台",
+        "empty": "尚无已测量的主机：代理接入后一分钟内出现",
+        "col": {
+          "level": "级别",
+          "host": "主机",
+          "offset": "偏差",
+          "rtt": "往返",
+          "service": "时间服务",
+          "management": "管理",
+          "measured": "测量时间",
+          "action": "操作"
+        },
+        "level": {
+          "ok": "正常",
+          "warn": "警告",
+          "error": "错误",
+          "stale": "过时",
+          "unmeasured": "尚未测量"
+        },
+        "since": "自 {{time}}",
+        "staleSince": "自 {{time}} 起无应答",
+        "staleHint": "自 {{time}} 起该主机无应答：偏差和级别为最后的值",
+        "unmeasuredHint": "该主机自批准以来尚未应答：应答后才显示偏差和级别",
+        "timeServer": "时间服务器",
+        "kind": {
+          "Server": "服务器",
+          "Robot": "机器人",
+          "Equipment": "设备"
+        },
+        "synced": "已同步 · {{source}}",
+        "syncedNoSource": "已同步",
+        "unsynced": "未同步",
+        "management": {
+          "label": "管理",
+          "solution": "本服务器",
+          "site_it": "现场 IT"
+        },
+        "reason": {
+          "server_host_unknown": "本服务器不知道自己是哪台主机，未能设定时间服务器角色",
+          "server_host_loopback": "仅以回环地址为人所知，未获得时间服务器角色",
+          "agent_unreachable": "代理无应答",
+          "agent_owned_elsewhere": "该代理由其他服务器管理",
+          "agent_call_failed": "调用代理失败",
+          "agent_refused": "代理拒绝了请求"
+        },
+        "syncAll": "全部同步",
+        "syncing": "同步中…",
+        "syncOne": "重新同步 {{name}}",
+        "blockedServer": "时间服务器：不是同步对象",
+        "blockedSite": "由现场 IT 管理：不参与同步",
+        "running": "等待所有主机应答",
+        "confirm": {
+          "allText": "将本服务器管理的所有主机（含时间服务器及尚未测量的主机）的时钟对准本服务器时钟。全部应答需要数秒到数十秒。",
+          "oneText": "将此主机的时钟对准本服务器时钟。",
+          "excluded": "由现场 IT 管理的 {{count}} 台不参与：{{names}}",
+          "run": "同步",
+          "cancel": "取消"
+        },
+        "result": {
+          "title": "同步结果",
+          "meta": "{{time}} · 成功 {{ok}} · 失败 {{failed}}",
+          "last": "最近结果 · 失败 {{count}}",
+          "lastOk": "最近结果 · 全部成功",
+          "lastRunning": "最近同步 · 未完成",
+          "metaRunning": "{{time}} 开始 · 未完成 · 成功 {{ok}} · 失败 {{failed}}",
+          "ok": "成功",
+          "failed": "失败",
+          "col": {
+            "result": "结果",
+            "host": "主机",
+            "reason": "原因 · 来源",
+            "offset": "同步后偏差"
+          },
+          "close": "关闭"
+        },
+        "managementFailed": "未能更改管理方式：{{detail}}",
+        "syncFailed": "同步未完成：{{detail}}"
+      }
+    },
+    "validation": {
+      "required": "此项为必填项"
+    }
+  },
+  "batch": {
+    "title": "添加个体 · {{owner}}",
+    "prefix": "序列号前缀",
+    "prefixHelp": "例如 TOTE-（后面接编号）",
+    "prefixDefaultHelp": "默认值在<settingsLink>设置</settingsLink>中修改 — 也可在此直接改写",
+    "prefixAsset": "资产编号前缀",
+    "startNo": "起始编号",
+    "startNoHelp": "输入 0001 可保留位数",
+    "count": "数量",
+    "countHelp": "1 ~ {{max}}",
+    "preview": "将生成的序列号（{{count}} 个）",
+    "previewAsset": "将生成的资产编号（{{count}} 个）",
+    "created": "已创建 {{count}} 个个体。",
+    "validation": {
+      "prefixRequired": "此项为必填项",
+      "integer": "只能输入 0 以上的整数",
+      "countRange": "必须在 1 ~ {{max}} 之间"
+    }
+  },
+  "driveLimits": {
+    "axis": {
+      "speed_mps": "最高速度",
+      "accel_mps2": "加速度",
+      "decel_mps2": "常规减速度",
+      "angular_accel_radps2": "角加速度",
+      "lateral_accel_mps2": "横向加速度",
+      "jerk_mps3": "加加速度",
+      "lateral_jerk_mps3": "横向加加速度"
+    },
+    "source": {
+      "hardware": "硬件",
+      "site_tuning": "现场调校",
+      "gross_mass": "总重",
+      "pair": "配对",
+      "pinned": "固定",
+      "tag": "配置 · {{tag}}",
+      "calculated": "计算 · {{rule}}",
+      "battery": "电池",
+      "slowing_held": "受减速限制",
+      "alarm_grade": "报警等级",
+      "fleet_traffic": "管控交通限速",
+      "unknown": "未知"
+    },
+    "rule": {
+      "vehicle_tipping": "车辆倾覆",
+      "load_tipping": "货物倾倒",
+      "sliding": "滑移",
+      "unknown": "未知"
+    },
+    "none": "无",
+    "blank": "留空 · {{axes}}",
+    "bands": {
+      "title": "振动区间",
+      "low": "下限(m/s)",
+      "high": "上限(m/s)",
+      "accel": "通过时最小加速度(m/s²)",
+      "add": "+ 区间",
+      "remove": "删除此区间"
+    },
+    "table": {
+      "title": "各轴限值",
+      "axis": "轴",
+      "limit": "限值",
+      "source": "来源",
+      "noSource": "无来源",
+      "refused": "有无法计算的值 — {{reason}}",
+      "pickRobotModel": "机器人型号",
+      "pickPayload": "载荷"
+    },
+    "validation": {
+      "limit": "请输入大于 0 的数",
+      "number": "三格都请输入数字",
+      "order": "下限须小于上限",
+      "accel": "通过时加速度须大于 0"
+    },
+    "live": {
+      "title": "行驶限值",
+      "notReported": "机器人未报告限值",
+      "withoutSettings": "未收到行驶设置：按硬件和现场调校限值行驶",
+      "failed": "无法从管控读取：{{detail}}"
+    },
+    "payload": {
+      "tabInstances": "个体",
+      "tabDrive": "行驶限值",
+      "cog": "重心高度",
+      "cogHalf": "留空 · 高度的一半",
+      "tags": "行驶配置",
+      "pinned": "固定数值"
+    },
+    "robot": {
+      "tab": "行驶 · 车体",
+      "profile": "行驶限值",
+      "body": "车体",
+      "bodyMass": "车体重量 (kg)",
+      "supportWidth": "支撑宽度 (mm)",
+      "deckHeight": "承载面高度 (mm)",
+      "bodyCog": "车体重心高度 (mm)",
+      "stabilityMargin": "稳定极限使用比例",
+      "stabilityMarginHint": "只使用倾翻与滑移极限的这一比例（大于 0，至多 1）。越小，加速与转弯越缓。留空为 {{value}}",
+      "byDefault": "默认 {{value}}",
+      "overrides": "按载荷行驶限值",
+      "overridePayload": "载荷",
+      "overrideAxes": "设定的轴",
+      "overrideBands": "区间",
+      "overrideAdd": "+ 载荷",
+      "overrideEdit": "编辑行驶限值",
+      "overrideRemove": "删除行驶限值",
+      "overrideDialogAdd": "添加按载荷行驶限值",
+      "overrideDialogEdit": "编辑按载荷行驶限值",
+      "overrideNoPayload": "没有可添加的载荷",
+      "overrideRemoveConfirm": "删除 {{payload}} 的行驶限值"
+    }
+  },
+  "robotSettings": {
+    "tab": "设置",
+    "readFailed": "无法读取设置：{{detail}}",
+    "byFile": "机器人文件值",
+    "default": "默认 {{value}}",
+    "unchecked": "不判定",
+    "range": "{{min}} 到 {{max}} {{unit}}",
+    "leaveWithin": "距目标高度 {{mm}} mm",
+    "saved": "设置已保存。各机器人在可接收时应用。",
+    "group": {
+      "startWarning": "出发警告",
+      "afterCharge": "充电后检查",
+      "dockAndTransfer": "对接与移载",
+      "startAndReset": "启动与复位",
+      "alarms": "暂停与报警",
+      "batteryTemperature": "电池温度",
+      "structure": "型号结构",
+      "preciseDrive": "精密接近"
+    },
+    "name": {
+      "start_warning-standstill_ms": "静止时间",
+      "start_warning-warning_ms": "警告时间",
+      "start_up-block_work_until_tested": "制动测试前不接新任务",
+      "start_up-first_pose_timeout_ms": "首次定位时限",
+      "after_charge-contactor": "接触器检查",
+      "after_charge-steer": "转向检查",
+      "after_charge-every_charges": "检查间隔",
+      "docking-position_um": "对接允许距离",
+      "docking-heading_urad": "对接允许角度",
+      "fork-leave": "升降出发时机",
+      "fork-leave-within_mm": "剩余高度",
+      "fork-wait_ms": "升降等待时限",
+      "fork-under_mm": "载货面下方余量",
+      "fork-over_mm": "载货面上方余量",
+      "panel-long_press_ms": "复位按钮按下时间",
+      "battery_temperature-warning_c": "电池温度警告",
+      "battery_temperature-danger_c": "电池温度危险",
+      "battery_temperature-emergency_c": "电池温度紧急",
+      "battery_temperature-low_c": "电池温度低温",
+      "alarms-codes": "报警",
+      "alarms-codes-grade": "报警等级",
+      "alarms-codes-debounce_ms": "报警防抖",
+      "alarms-codes-stop": "报警停止方式",
+      "alarms-codes-resume_hold_ms": "报警恢复等待",
+      "alarms-codes-slow_permille": "报警减速",
+      "alarms-codes-blocks_work": "报警时不接新任务",
+      "alarms-resume_hold_ms": "再次出发前等待",
+      "faces-transfer_mrad": "移载侧",
+      "faces-charge_mrad": "充电侧",
+      "braking-without_regen": "无再生减速",
+      "precise_drive-align_urad": "对准角度",
+      "precise_drive-depart_urad": "出发允许角度",
+      "precise_drive-approach_zone_mm": "低速区间",
+      "precise_drive-creep_mmps": "低速速度",
+      "precise_drive-settle_mmps": "最终速度",
+      "precise_drive-stop_um": "停止距离",
+      "precise_drive-node_stop_um": "节点停止距离",
+      "precise_drive-arrive_offset_um": "到达允许距离",
+      "start_warning": "出发警告",
+      "start_up": "启动",
+      "after_charge": "充电后检查",
+      "docking": "对接",
+      "fork": "升降",
+      "panel": "复位按钮",
+      "battery_temperature": "电池温度",
+      "alarms": "报警",
+      "faces": "设备安装侧",
+      "braking": "减速",
+      "precise_drive": "精密接近",
+      "drive": "行驶设置",
+      "settings": "全部设置",
+      "unknown": "未知设置"
+    },
+    "hint": {
+      "start_warning-standstill_ms": "静止超过此时间的机器人在自行出发前发出警告",
+      "start_warning-warning_ms": "停在原地警告的时间。只能在机器人文件中关闭警告",
+      "start_up-first_pose_timeout_ms": "启动后寻找位置的时限。超过后报警。从下次启动起生效",
+      "after_charge-contactor": "充电结束后检查充电接触器是否断开。没有可读触点的机器人会拒绝此值",
+      "after_charge-every_charges": "每充电多少次检查一次",
+      "docking-position_um": "离对接位置超过此距离时不执行设备作业。需与角度一起设置",
+      "docking-heading_urad": "与对接方向偏差超过此角度时不执行设备作业。需与距离一起设置",
+      "fork-leave": "决定在进入节点等待升降多久后出发。没有升降装置的机器人会拒绝此值",
+      "fork-leave-within_mm": "离目标高度还剩此值时出发",
+      "fork-wait_ms": "等待该高度的时限。超过后报警",
+      "panel-long_press_ms": "按住复位按钮达到此时间时复位系统",
+      "start_up-block_work_until_tested": "启动后，在制动释放测试得到确认之前是否不接新任务",
+      "alarms-resume_hold_ms": "暂停原因消除后等待这么久再出发。单独设定的报警使用其自身的值",
+      "battery_temperature-warning_c": "电芯温度高于此值时发出警告并减速。四项须一起设置",
+      "battery_temperature-danger_c": "电芯温度高于此值时暂停。四项须一起设置",
+      "battery_temperature-emergency_c": "电芯温度高于此值时停止。电池自行切断的温度不会改变",
+      "battery_temperature-low_c": "电芯温度低于此值时停止。电池自行切断的温度不会改变",
+      "braking-without_regen": "该型号是否无需向电池回馈电能即可减速。设为可以时，不再因电池充电限值而降低速度",
+      "after_charge-steer": "充电结束后转动舵轮，检查转向是否正确。没有舵轮的机器人会拒绝此值",
+      "fork-under_mm": "货叉在载货面以下这么多的位置进出。过小可能碰到运载物。没有升降机构的机器人会拒绝此值",
+      "fork-over_mm": "把运载物抬到载货面以上这么多。过小可能拖动运载物。没有升降机构的机器人会拒绝此值",
+      "faces-transfer_mrad": "移载装置所在的一侧。前为 0，左为 90，右为 -90，多个用逗号分隔",
+      "faces-charge_mrad": "充电触点所在的一侧。前为 0，左为 90，右为 -90，多个用逗号分隔",
+      "precise_drive-align_urad": "进入精密区间前，把方向误差减小到此值以内。不能大于出发允许角度",
+      "precise_drive-depart_urad": "方向偏差大于此值时，先转向再出发。必须小于该型号的航向误差",
+      "precise_drive-approach_zone_mm": "从停止位置前这么远开始低速行驶",
+      "precise_drive-creep_mmps": "低速区间的速度",
+      "precise_drive-settle_mmps": "即使在停止前也不会低于此速度。不能大于低速速度",
+      "precise_drive-stop_um": "距停止位置还剩这么多时停止",
+      "precise_drive-node_stop_um": "距节点中心在此范围内即视为停在节点上",
+      "precise_drive-arrive_offset_um": "停止位置偏离超过此值即视为失败"
+    },
+    "choice": {
+      "yes": "检查",
+      "no": "不检查",
+      "at_once": "立即",
+      "within": "接近目标高度时",
+      "block": {
+        "yes": "不接",
+        "no": "照常接收"
+      },
+      "able": {
+        "yes": "可以",
+        "no": "不可以"
+      }
+    },
+    "unit": {
+      "seconds": "秒",
+      "mm": "mm",
+      "degrees": "°",
+      "charges": "次",
+      "celsius": "℃",
+      "mmps": "mm/s"
+    },
+    "value": {
+      "seconds": "{{value}} 秒",
+      "mm": "{{value}} mm",
+      "degrees": "{{value}}°",
+      "charges": "每充电 {{value}} 次",
+      "celsius": "{{value}} ℃",
+      "mmps": "{{value}} mm/s"
+    },
+    "invalid": {
+      "range": "必须是 {{min}} 到 {{max}} 之间的数字",
+      "pair": "距离和角度必须一起设置",
+      "whole": "必须是 {{min}} 到 {{max}} 的整数",
+      "four": "四个温度必须一起设置",
+      "faces": "必须是 {{min}} 到 {{max}} 之间的角度，用逗号分隔"
+    },
+    "reason": {
+      "not_fitted": "未安装设备",
+      "out_of_range": "超出范围",
+      "conflicts": "与其他值不符",
+      "stop_lowered": "停止等级不能降低",
+      "safety_bound": "受安全约束",
+      "unknown_alarm": "没有该报警",
+      "unsupported": "软件尚不支持",
+      "unknown": "原因未知"
+    },
+    "live": {
+      "refused": "拒绝",
+      "refusedCount": "拒绝 {{count}}",
+      "waitingCount": "等待 {{count}}",
+      "takesNone": "不接收设置",
+      "failed": "无法读取",
+      "fromFile": "机器人文件",
+      "unsaid": "机器人未应答",
+      "until": {
+        "standing": "任务结束后生效",
+        "next_start": "重新启动后生效",
+        "standing_unloaded": "任务结束且卸下运载物后生效"
+      },
+      "column": {
+        "name": "名称",
+        "set": "设定值",
+        "now": "当前值",
+        "status": "状态"
+      }
+    },
+    "alarm": {
+      "add": "添加报警",
+      "edit": "报警设置",
+      "remove": "删除设置",
+      "none": "没有单独设定的报警",
+      "search": "按名称搜索…",
+      "unread": "无法读取报警列表：{{detail}}",
+      "common": "通用 {{value}}",
+      "asBuilt": "默认",
+      "field": {
+        "alarm": "报警",
+        "grade": "等级",
+        "stop": "停止方式",
+        "resumeHold": "恢复等待",
+        "slow": "速度限制",
+        "blocksWork": "新任务",
+        "debounce": "防抖"
+      },
+      "hint": {
+        "grade": "设定报警期间机器人的动作",
+        "stop": "设定暂停时平稳停下还是立即停下",
+        "resumeHold": "原因消除后等待这么久再出发。",
+        "slow": "报警期间可使用的速度比例。",
+        "blocksWork": "设定报警期间是否不接新任务",
+        "debounce": "原因持续这么久才发出报警。"
+      },
+      "stop": {
+        "decelerate": "减速停止",
+        "immediate": "立即停止"
+      },
+      "blocks": {
+        "yes": "不接新任务",
+        "no": "照常接新任务"
+      },
+      "said": {
+        "resumeHold": "恢复等待 {{value}} 秒",
+        "slow": "速度 {{value}} %",
+        "debounce": "防抖 {{value}} ms"
+      },
+      "effect": {
+        "pauses": "暂停，消除后自行恢复",
+        "stops": "停止，直到人员解除",
+        "slows": "速度 {{value}} %"
+      },
+      "held": {
+        "safety_bound": "安全传感器和制动只能在机器人上设定",
+        "stop": "停止等级不能降低",
+        "pause": "暂停不能降低或延后",
+        "ends_charge": "结束充电的报警不能降低或延后",
+        "link_lost": "最高到警告"
+      },
+      "steps": {
+        "PIO_TIMEOUT_RECEIVE": "取货信号交换步骤超时（全部步骤）",
+        "PIO_TIMEOUT_DELIVER": "放货信号交换步骤超时（全部步骤）",
+        "PIO_TIMEOUT_CHARGE": "充电信号交换步骤超时（全部步骤）",
+        "PIO_TIMEOUT_DOOR": "过门信号交换步骤超时（全部步骤）"
+      }
+    },
+    "face": {
+      "front": "前",
+      "left": "左",
+      "back": "后",
+      "right": "右",
+      "leftBy": "左 {{deg}}°",
+      "rightBy": "右 {{deg}}°"
+    },
+    "folded": {
+      "set": "已设定 {{n}} 项",
+      "none": "未设定"
+    }
+  },
+  "payloadTags": {
+    "title": "行驶配置",
+    "filterPlaceholder": "按名称搜索…",
+    "empty": "没有行驶配置",
+    "columns": {
+      "name": "名称",
+      "payloads": "载荷"
+    },
+    "detail": {
+      "placeholderTitle": "请选择行驶配置",
+      "placeholderDescription": "按货物性质（液体、易震等）命名、可挂到多个货物上的行驶限制值（各轴限制值、摩擦系数、振动频段）组合。",
+      "payloadCount": "载荷 {{count}}",
+      "presets": "各轴限值",
+      "friction": "摩擦系数"
+    },
+    "form": {
+      "createTitle": "添加行驶配置",
+      "name": "名称"
+    },
+    "validation": {
+      "required": "请输入名称",
+      "taken": "已有同名行驶配置"
+    },
+    "deleteBlocked": "有 {{count}} 个载荷使用此行驶配置"
+  },
+  "payloads": {
+    "title": "载荷",
+    "filterPlaceholder": "按名称搜索…",
+    "columns": {
+      "name": "名称",
+      "dimensions": "尺寸(mm)",
+      "weight": "重量(kg)",
+      "createdAt": "登记日期"
+    },
+    "tracking": {
+      "on": "追踪个体",
+      "off": "仅类型"
+    },
+    "detail": {
+      "noExposureLimit": "无时限",
+      "dimensions": "尺寸(mm)",
+      "handling": "装载方式",
+      "labelRule": "识别方式",
+      "weight": "重量",
+      "volume": "体积",
+      "material": "材质",
+      "placeholderTitle": "请选择载荷"
+    },
+    "form": {
+      "createTitle": "添加载荷类型",
+      "editTitle": "编辑载荷类型",
+      "name": "名称",
+      "weight": "重量 (kg)",
+      "volume": "体积 (m³)",
+      "maxExposure": "暴露时限",
+      "maxExposureHint": "从接收订单起，若未在此时间内完成，调度会以“超过期限”结束该订单。留空为无时限",
+      "onCancelByPolicy": "遵循方案策略",
+      "onCancelPolicyNow": "当前策略：{{answer}}",
+      "onCancelPolicyMixed": "当前策略：各方案不同",
+      "onCancelHint": "机器人已载有此运载物时，上位系统要求取消订单应如何处理。由作业模板发出的订单不说明运载物类型，因此始终遵循方案策略",
+      "seconds": "秒",
+      "material": "材质",
+      "length_mm": "深 D (mm)",
+      "width_mm": "宽 W (mm)",
+      "height_mm": "高 H (mm)",
+      "handling": "装载方式",
+      "handlingKinds": { "standard_single": "标准槽位 · 单件装载", "standard_stacked": "标准槽位 · 多层装载", "fork_stacked": "叉槽 · 多层装载" },
+      "labelRule": "识别方式",
+      "labelRuleKinds": { "qr": "QR", "barcode": "条码", "rfid": "RFID 标签", "nfc": "NFC 标签", "none": "无（仅按类型追踪）" },
+      "handlingNotes": "搬运注意事项",
+      "instanceTracking": "按序列号追踪个体",
+      "trackingOffWarning": "关闭追踪后，已登记的个体将不再显示在此画面。个体不会被删除，重新开启即可恢复。"
+    },
+    "validation": {
+      "required": "此项为必填项",
+      "exposure": "只能输入 1 以上的整数（秒）；无时限请留空",
+      "number": "只能输入数字",
+      "dimension": "只能输入 1 以上的整数（mm）"
+    },
+    "instances": {
+      "title": "个体",
+      "notTracked": "该类型不追踪个体",
+      "columns": {
+        "serial": "序列号",
+        "organization": "组织",
+        "state": "状态",
+        "registeredAt": "登记日期",
+        "location": "位置",
+        "locationUnknown": "位置未确认",
+        "locationSeenAt": "最近 {{time}}"
+      },
+      "states": {
+        "Active": "启用",
+        "Quarantined": "隔离",
+        "Retired": "报废"
+      },
+      "form": {
+        "createTitle": "添加个体 — {{type}}",
+        "editTitle": "编辑个体",
+        "serial": "序列号",
+        "state": "状态",
+        "maxUsage": "最大使用次数",
+        "maxUsageHelp": "留空为无限制 — 目前仅作记录，达到次数时不会提醒"
+      },
+      "validation": {
+        "serialRequired": "此项为必填项",
+        "integer": "只能输入 0 以上的整数",
+        "tooLarge": "必须小于或等于 {{max}}"
+      },
+      "swap": {
+        "action": "更换类型",
+        "tip": "更改该个体指向的类型 — 序列号与历史保持不变",
+        "title": "更换类型",
+        "subtitle": "更改 {{serial}} 指向的类型",
+        "note": "序列号与登记历史不会改变 — 尺寸与装载方式须兼容",
+        "empty": "没有其他按个体追踪的类型 — 请先登记类型",
+        "pick": "请选择类型",
+        "apply": "更换类型",
+        "done": "{{serial}} → {{type}} — 现列于该类型的个体列表"
+      }
+    }
+  },
+  "solutions": {
+    "runMode": {
+      "SIMULATION": "仿真",
+      "LIVE": "实机"
+    },
+    "simulator": {
+      "order": "订单仿真器",
+      "robot": "机器人仿真器",
+      "loading": "加载中…",
+      "none": "没有已登记的软件安装实例"
+    },
+    "fleet": {
+      "title": "管控",
+      "redundancy": "冗余",
+      "slot": "管控 {{n}}",
+      "main": "主",
+      "mainOf": "将管控 {{n}} 设为主",
+      "mainHint": "主 = 首次启动时处于活动状态的一方",
+      "default": "服务器设置的地址",
+      "choose": "请选择…",
+      "loading": "加载中…",
+      "tail": {
+        "mine": "本解决方案",
+        "pairMain": "{{solution}} 主",
+        "pairBackup": "{{solution}} 备用",
+        "live": "{{solution}} 实机",
+        "livePairMain": "{{solution}} 实机 主",
+        "livePairBackup": "{{solution}} 实机 备用"
+      },
+      "role": {
+        "main": "主",
+        "backup": "备用"
+      },
+      "refusal": {
+        "fleet_in_pair_alone": "这是 {{solution}} 冗余对的{{role}}管控 — 若要单独使用，请先关闭 {{solution}} 的冗余",
+        "fleet_in_pair_alone_held": "这是冗余对 {{pair}} 的{{role}}管控 — 该对的管控仍持有租约，请先停止",
+        "fleet_in_other_pair": "该管控属于 {{solution}} 冗余对 — 不能加入其他冗余对",
+        "fleet_used_alone": "解决方案 {{solution}} 单独使用该管控 — 不能组成冗余对",
+        "fleet_same_host": "与管控 1 位于同一主机（{{host}}） — 必须位于不同主机",
+        "fleet_same_install": "与管控 1 为同一安装实例",
+        "fleet_pair_main": "该冗余对的主管控是 {{install}}",
+        "fleet_serving": "解决方案 {{solution}} 正在 {{install}} 上运行 — 请先停止该解决方案",
+        "fleet_serving_stopping": "解决方案 {{solution}} 仍在 {{install}} 上停止中 — 停止完成后再启动",
+        "fleet_serving_default": "解决方案 {{solution}} 正在服务器设置地址的管控上运行 — 请先停止该解决方案",
+        "fleet_missing": "实机解决方案必须有主管控",
+        "fleet_live_reserved": "背景 {{background}} 的实机管控（{{solution}}）— 请选择其他管控"
+      },
+      "missing": "冗余需要选择两个管控",
+      "blockedCreate": "请先修正管控字段再添加",
+      "blockedSave": "请先修正管控字段再保存",
+      "mode": {
+        "redundant": "冗余",
+        "single": "单独",
+        "default": "服务器设置的地址"
+      },
+      "summaryRedundant": "冗余 · 主 {{main}}",
+      "place": {
+        "main": "主",
+        "backup": "备用"
+      },
+      "columns": {
+        "place": "角色",
+        "install": "安装实例",
+        "host": "主机"
+      },
+      "active": "当前活动",
+      "noActive": "没有管控持有租约",
+      "swDrift": "{{host}} 运行的 {{package}} 为 {{installed}}，不是升级时固定的 {{pinned}}",
+      "change": "更改管控",
+      "changed": "已更改管控",
+      "changeBlocked": {
+        "running": "运行中无法更改 — 请先停止",
+        "stopping": "停止中无法更改 — 停止完成后再更改",
+        "retired": "已归档的解决方案无法更改",
+        "editing": "请先完成编辑"
+      },
+      "liveReservedHelp": "灰色行为其他实机解决方案的管控，不可选择",
+      "origin": {
+        "inherited": "升级 · 接管 {{solution}} 的管控 · {{time}}",
+        "first": "升级 · 首个实机 — 所选管控成为该背景的实机管控 · {{time}}",
+        "default": "升级 · 未选择管控（服务器设置的地址） · {{time}}"
+      }
+    },
+    "title": "解决方案",
+    "filterPlaceholder": "按名称搜索…",
+    "filterAll": "全部",
+    "updateAvailable": "可更新",
+    "updateAvailableHint": "背景 v{{latest}} 已发布 — 该解决方案位于 v{{pinned}}",
+    "rowMeta": "{{org}} · 背景 {{map}} {{version}} · 机器人 {{count}} 台",
+    "unpinned": "无版本",
+    "deleteBlocked": {
+      "live": "在线解决方案无法删除",
+      "running": "运行中无法删除 — 请先停止"
+    },
+    "detailPlaceholderTitle": "请选择解决方案",
+    "columns": {
+      "name": "名称"
+    },
+    "state": {
+      "created": "已创建",
+      "running": "运行中",
+      "runningSimulation": "运行中（仿真）",
+      "runningLive": "运行中（在线）",
+      "stopped": "已停止",
+      "stopping": "正在停止",
+      "error": "错误"
+    },
+    "lifecycle": {
+      "draft": "仿真",
+      "live": "在线",
+      "retired": "归档"
+    },
+    "validation": {
+      "required": "必填项"
+    },
+    "form": {
+      "createTitle": "添加解决方案",
+      "name": "名称",
+      "background": "背景",
+      "orgNarrowed": "下方候选项已按该组织收窄 — 其他组织的 {{n}} 项不在列表中",
+      "noBackgrounds": "没有已登记的背景",
+      "mapVersionLoading": "加载中…",
+      "mapVersion": "背景版本",
+      "noMapVersions": "没有已发布的背景版本 — 请先导入并发布",
+      "seed": "起点",
+      "seedBlank": "空白解决方案",
+      "seedCopy": "复制现有解决方案",
+      "source": "要复制的解决方案",
+      "carries": {
+        "follows": "随附",
+        "followsValue": "背景固定 · 覆盖层 · 规则 · 仿真场景",
+        "chooses": "重新选择",
+        "choosesValue": "管控 · 仿真器",
+        "unusable": "不可用",
+        "unusableValue": "{{source}} 的实机管控"
+      }
+    }
+  },
+  "detail": {
+    "backToList": "返回列表",
+    "updateBackground": "更新背景",
+    "editLayout": "编辑布局",
+    "clone": "复制",
+    "start": "启动",
+    "stop": "停止",
+    "started": "解决方案已启动",
+    "stopped": "已请求停止解决方案",
+    "stopDialog": {
+      "title": "停止",
+      "graceful": "完成工作后停止",
+      "gracefulSub": "已开始的任务结束后停止",
+      "immediate": "立即停止",
+      "immediateSub": "被停止任务的订单进入异常等待",
+      "liveGracefulOnly": "上线的解决方案须完成工作后停止",
+      "submit": "停止"
+    },
+    "stoppingBand": {
+      "title": "停止中",
+      "meta": "{{time}} 请求 · 已过 {{min}} 分钟",
+      "blocking": "阻塞的任务 *",
+      "pending": "合约准备中",
+      "legend": "* 合约准备中",
+      "confirm": "确认停止",
+      "confirmSub": "{{name}} · 无管控确认",
+      "confirmWarn": "可能仍有管控未能清空的任务。确认会记入审计日志。",
+      "confirmed": "已确认停止"
+    },
+    "cloneName": "{{name}}（副本）",
+    "saved": "已保存解决方案",
+    "liveEditNote": "在线解决方案只保存机器人分配",
+    "attrs": {
+      "organization": "组织",
+      "robots": "机器人分配",
+      "robotsValue": "{{count}} 台",
+      "updatedAt": "最近更新"
+    },
+    "reasons": {
+      "notDraft": "仅草稿可操作 — 在线 · 归档请复制后修改",
+      "liveEdit": "在线解决方案只能修改机器人分配 — 其余请复制后修改",
+      "editing": "正在编辑 — 请先保存或取消",
+      "running": "运行中无法晋级 — 请先停止",
+      "retired": "归档的解决方案无法运行",
+      "stopping": "正在停止 — 管控完成进行中的任务后停止"
+    },
+    "referenceSheet": "导出参照表",
+    "referenceSheetHint": "草稿导出的是晋级前的值",
+    "referenceSheetFailed": "无法下载参照表：{{detail}}",
+    "referenceSheetFormats": { "json": "JSON", "csv": "CSV", "xlsx": "Excel (xlsx)" },
+    "tabs": {
+      "composition": "构成",
+      "robots": "机器人分配",
+      "policies": "策略",
+      "gate": "晋级关卡",
+      "history": "运行历史"
+    },
+    "manifest": {
+      "runMode": "运行模式",
+      "runModeSimulators": "无仿真器",
+      "runModeByPromotion": "只有升级闸门才能将解决方案切换为实机",
+      "title": "固定构成",
+      "count": "{{count}} 项",
+      "background": "背景",
+      "viewLineage": "查看版本谱系",
+      "policies": "策略与规则",
+      "policyCount": "{{count}} 项",
+      "noPolicies": "未配置策略",
+      "swPins": "SW 固定",
+      "noSwPins": "未固定 SW 包",
+      "protocolPins": "协议固定",
+      "noProtocolPins": "没有固定的协议",
+      "protocolPinsPlanned": "待定",
+      "protocolPinsDraftNone": "叠加层未引用任何协议",
+      "workInstructions": "作业指导书",
+      "jobTemplates": "作业模板",
+      "payloads": "载荷",
+      "declarePlaceholder": "选择",
+      "noDeclaration": "尚未声明",
+      "noMasterPins": "尚未固定",
+      "swPlaceholder": "选择 SW 包",
+      "swPreserved": "不在列表中的 {{count}} 个现有固定将在保存时保留",
+      "overlay": "覆盖层",
+      "overlayLoading": "加载中…",
+      "overlayCounts": "节点 {{nodes}} · 连线 {{links}} · 区域 {{zones}} · 设备 {{equipments}} · 端口 {{ports}}",
+      "overlayEmpty": "尚未绘制布局"
+    },
+    "robots": {
+      "retiredNote": "已归档的解决方案 — 分配为只读",
+      "model": "机器人型号",
+      "robots": "机器人",
+      "count": "台数",
+      "countValue": "{{count}} 台",
+      "noCandidates": "没有可分配的机器人",
+      "addTitle": "添加分配",
+      "listTitle": "分配记录",
+      "pickPlaceholder": "选择机器人",
+      "empty": "尚未分配机器人",
+      "remove": {
+        "title": "从机器人分配中移除",
+        "place": "被移除的机器人一旦失联，管控即视其位置为空，并派其他机器人前往。",
+        "orders": "结束其正在执行的订单后，占用的路径才会释放。载有运载物的订单请在「异常等待」中处理，其他订单请取消。",
+        "check": "上述机器人已移出现场",
+        "checkFirst": "请先确认机器人已移出现场",
+        "submit": "移除并保存"
+      }
+    },
+    "policies": {
+      "groups": {
+        "charge": "充电",
+        "traffic": "作业与交通",
+        "orders": "订单",
+        "payloadHold": "异常等待"
+      },
+      "options": {
+        "charge": {
+          "low_soc": {
+            "label": "开始充电",
+            "hint": "空闲机器人的电量降到此值或以下时去充电"
+          },
+          "target_soc": {
+            "label": "结束充电",
+            "hint": "达到此电量时结束充电并让出充电桩。须高于开始充电"
+          },
+          "release_for_work_soc": {
+            "label": "投入作业最低电量",
+            "hint": "有其他机器人无法承接的作业时，充电中的机器人从此电量起被派去作业"
+          },
+          "release_for_urgent": {
+            "label": "有紧急订单时中断充电",
+            "hint": "若紧急订单没有其他机器人可接，充电中的机器人在达到作业最低电量之前也会被派出。因等待而自动提升的优先级不计入",
+            "values": {
+              "off": "不使用",
+              "urgent": "仅紧急",
+              "high": "高及以上"
+            }
+          },
+          "release_for_urgent_soc": {
+            "label": "紧急订单最低电量",
+            "hint": "对于紧急订单，从此电量起派出充电中的机器人。必须高于开始充电的电量"
+          },
+          "when_done": {
+            "label": "充电后无作业时",
+            "hint": "去等待节点可让下一台机器人使用充电桩。每台机器人都有充电桩的现场可留在原处",
+            "values": {
+              "wait_node": "前往等待节点",
+              "stay": "留在充电桩"
+            }
+          }
+        },
+        "work": {
+          "when_done": {
+            "label": "作业后无作业时",
+            "hint": "去等待节点可避免在对接入口或通道尽头挡住下一台机器人",
+            "values": {
+              "wait_node": "前往等待节点",
+              "stay": "留在原处"
+            }
+          }
+        },
+        "traffic": {
+          "laden": {
+            "label": "载货的机器人",
+            "hint": "相向的机器人无路可绕时，载货机器人是否也让路。空车先让。不让路时，两台载货机器人相遇会发出拥堵报警并等待人员处理",
+            "values": {
+              "gives_way": "让路",
+              "holds": "不让路"
+            }
+          },
+          "give_way_to": {
+            "label": "避让位置",
+            "hint": "空闲节点指不在其他机器人路径上、且不是对接点、对接入口或门旁的节点。只用等待节点时，没有空闲等待节点就发出拥堵报警并等待人员处理",
+            "values": {
+              "free_node": "等待节点，没有则空闲节点",
+              "wait_node": "仅等待节点"
+            }
+          },
+          "release_nodes": {
+            "label": "提前放行的路段",
+            "hint": "没有阻挡时，从机器人下一个要到的节点起，提前放行多少个节点。需要更长制动距离的机器人按其所需放行。数量越多停车越少，但其他机器人不能使用的节点也越多"
+          },
+          "reroute_after_s": {
+            "label": "绕开受阻路线",
+            "hint": "挡路的机器人无法被移开时，等待此时间后改走绕行路线。0 = 立即"
+          },
+          "speed_cap": {
+            "label": "被阻机器人减速",
+            "hint": "开启后，调度会提前让被前方机器人阻挡的机器人减速，使其在前方让出道路时恰好到达许可终点。仅适用于调度协议 7 及以上的机器人。关闭时与现在相同，机器人驶到许可终点后停下",
+            "values": {
+              "on": "使用",
+              "off": "不使用"
+            }
+          }
+        },
+        "order_targets": {
+          "label": "订单中的位置名称",
+          "hint": "端口标签会随布局编辑而变化，与上位系统（MES）对接的现场只用 ID 更安全",
+          "values": {
+            "auto": "ID，没有则端口标签",
+            "id": "仅 ID"
+          }
+        },
+        "orders": {
+          "waiting": {
+            "label": "等待中订单的优先级",
+            "hint": "提升后，即使紧急订单不断到来，较不紧急的订单也不会一直被推后。最高提升到紧急",
+            "values": {
+              "keep": "保持不变",
+              "raise": "等待时逐级提升"
+            }
+          },
+          "raise_after_s": {
+            "label": "每级等待时间",
+            "hint": "订单在同一优先级等待机器人每达到此时间，就提升一级"
+          }
+        },
+        "stop": {
+          "unstarted": {
+            "label": "停止时未开始的作业",
+            "hint": "正常停止方案时如何处理尚未开始的作业",
+            "values": {
+              "cancel": "取消并通知上位",
+              "hold": "保留，在下一个方案中执行"
+            }
+          }
+        },
+        "restart": {
+          "quarantine": {
+            "label": "连续重启时进行中的订单",
+            "hint": "管控在启动后连续两次崩溃时，两次都在进行中的订单会被暂停并报警，等待人员查看",
+            "values": {
+              "on": "暂停并报警",
+              "off": "重新执行"
+            }
+          }
+        },
+        "payload_hold": {
+          "min_grade": {
+            "label": "载货确认依据",
+            "hint": "认定停下的机器人上仍有运输物的最低依据。默认（设备确认）下即使原因解除也需人员确认后才恢复",
+            "values": {
+              "L1": "机器人载货传感器",
+              "L2": "设备确认的交接",
+              "L3": "根据任务进度推断"
+            }
+          },
+          "exception_report": {
+            "label": "向上位通知异常等待",
+            "hint": "不通知时，上位系统在订单结束前一直看到处理中。通知时，异常等待时收到异常，恢复时收到处理中",
+            "values": {
+              "silent": "不通知",
+              "notify": "通知"
+            }
+          },
+          "on_stop": {
+            "label": "停止时异常等待的任务",
+            "hint": "停止不等待时，由下一个方案恢复或结算",
+            "values": {
+              "inherit": "交给下一个方案",
+              "wait": "等待其结束"
+            }
+          },
+          "on_cancel": {
+            "label": "已载货订单的取消",
+            "hint": "上位系统要求取消已载或可能已载运输物的订单时的答复。尚未载货的订单不受此值影响，照常取消",
+            "values": {
+              "refuse_continue": "拒绝并继续前往原目的地",
+              "refuse_wait": "拒绝并停下等待新目的地",
+              "accept_hold": "接受，并保留到确定放置处为止"
+            }
+          }
+        }
+      },
+      "default": "默认值 {{value}}",
+      "unit": {
+        "percent": "%",
+        "seconds": "秒",
+        "nodes": "个节点"
+      },
+      "invalid": {
+        "range": "须在 0 – 100 % 之间",
+        "aboveStart": "必须高于开始充电的电量",
+        "belowTarget": "须低于结束充电",
+        "raiseSeconds": "必须是 1 – 86400 之间的整数",
+        "wholeSeconds": "须为 0 或以上的整数",
+        "releaseNodes": "必须是 1 – 10 之间的整数"
+      },
+      "applied": "管控生效值：{{value}}",
+      "boot": "本次启动时的判定：{{value}} — 依据{{from}}",
+      "bootFrom": {
+        "policy": "上次交接的策略",
+        "default": "默认值"
+      },
+      "appliedAt": "管控正按 {{time}} 接收的策略运行",
+      "appliedOther": "管控未在运行此方案，不比较生效值",
+      "appliedFailed": "无法读取管控生效值：{{reason}}",
+      "appliedNoSession": "无法读取管控应用的值：没有用于管控的登录信息 — 请重新登录",
+      "ignored": "管控未读取的键：{{keys}}",
+      "unknownStored": "不是选项的键：{{keys}} — 管控不读取",
+      "unknownEditing": "不是选项的键：{{keys}} — 保存时会被移除",
+      "raw": "JSON 原文",
+      "refused": "无法保存：{{reason}}",
+      "routeCost": {
+        "title": "路径代价",
+        "note": "由管控部署设置决定，不是策略，因此不在此处修改",
+        "by": {
+          "label": "路径代价方式",
+          "hint": "按时间会计入速度、转角和路上的机器人，选最快到达的路径；按距离选最短路径",
+          "values": {
+            "time": "按时间",
+            "metres": "按距离"
+          }
+        },
+        "pivots": {
+          "label": "原地转向机器人",
+          "hint": "差速、麦克纳姆驱动机器人及未报告驱动方式的机器人"
+        },
+        "steers": {
+          "label": "舵轮机器人",
+          "hint": "舵轮驱动机器人"
+        },
+        "drive": "{{cruise}} m/s · 转向 {{turn}} 秒/rad · 转角停顿 {{stop}} 秒",
+        "driveHint": "巡航速度、转一弧度的时间、每个转角在转向之外的耗时。按距离时任务分配也用它估算时间",
+        "busy": {
+          "title": "拥堵加权",
+          "standing_ms": {
+            "label": "停着的机器人",
+            "hint": "路上节点或链路上停着的一台机器人增加的时间"
+          },
+          "following_ms": {
+            "label": "前方同向机器人",
+            "hint": "同向在前行驶的一台机器人增加的时间"
+          },
+          "opposing_ms": {
+            "label": "对向机器人",
+            "hint": "反向驶来的一台机器人增加的时间"
+          },
+          "bound_ms": {
+            "label": "驶向节点的机器人",
+            "hint": "正驶向该节点的一台机器人增加的时间"
+          },
+          "zone_turn_ms": {
+            "label": "区域等待",
+            "hint": "在区域等待的每一轮增加的时间"
+          },
+          "cap_ms": {
+            "label": "上限",
+            "hint": "一条链路或一个节点最多增加的时间"
+          },
+          "every_ms": {
+            "label": "读取周期",
+            "hint": "一次拥堵读数的使用时长"
+          }
+        }
+      }
+    },
+    "history": {
+      "time": "时间",
+      "event": "事件",
+      "detail": "详情",
+      "empty": "暂无历史记录",
+      "forced": "强制批准",
+      "actions": {
+        "solution.start": "启动",
+        "solution.stop": "停止",
+        "solution.promote": "晋级（切换 Live）",
+        "solution.retire": "解除 Live（被切换）",
+        "solution.clone": "复制创建",
+        "solution.fleet_released": "释放管控（实机管控）",
+        "solution.stop.fleet_unanswered": "停止 · 管控未应答",
+        "solution.stop.confirmed_without_fleet": "管控未应答时确认已停止",
+        "solution.override.set": "关闭/开启管控对象",
+        "solution.override.clear": "管控对象恢复为设计值"
+      }
+    },
+    "repin": {
+      "title": "更新背景",
+      "subtitle": "{{name}} · 当前 v{{version}}",
+      "selected": "所选版本",
+      "noNewer": "除当前版本外没有已发布的版本",
+      "selectedValue": "v{{version}} · {{date}}",
+      "mapVersion": "背景版本",
+      "current": "当前",
+      "latest": "最新",
+      "submit": "更换背景",
+      "done": "已更换背景版本"
+    }
+  },
+  "gate": {
+    "transitionAlreadyLive": "以下是其晋级时的判定记录。",
+    "transitionPromote": "Draft → Live",
+    "transitionReactivate": "归档 → 在线（重新激活）",
+    "overlaySummary": "节点 {{nodes}} · 链路 {{links}} · 区域 {{zones}} · 设备 {{equipments}}",
+    "overlayLoading": "加载中…",
+    "softwareSummary": "{{names}}",
+    "softwareNone": "无",
+    "summary": { "title": "目标摘要", "background": "已固定底图", "overlay": "覆盖层", "software": "软件" },
+    "overall": { "none": "未判定", "blocked": "晋级受阻", "passed": "通过" },
+    "replaceLive": "当前 Live：{{name}} → 将被切换",
+    "firstLive": "这将是该背景的第一个 Live 解决方案",
+    "candidate": "{{name}} · v{{version}}",
+    "candidateNone": "无已发布版本",
+    "checklist": "验证清单",
+    "neverRun": "尚未判定过 — 执行晋级时会一并运行验证。",
+    "verdictAt": "判定时间：{{when}}",
+    "lastVerdict": "上次判定：{{when}} — 该结果是当时的记录，执行晋级时会重新验证。",
+    "justRan": "这是刚刚判定的结果。",
+    "checkRunning": "验证进行中…",
+    "checks": {
+      "robots_assigned": "机器人分配",
+      "robots_fit_nodes": "机器人数 ≤ 启用节点数",
+      "chargers_enough": "充电器数量",
+      "payload_handling_covered": "载荷搬运方式覆盖",
+      "payload_weight_set": "载荷重量已填写",
+      "payload_tipping_computable": "载荷倾覆计算数据已填写",
+      "model_tipping_computable": "机器人型号倾覆计算数据已填写",
+      "battery_swap_enough": "备用电池数",
+      "deviation_limits_set": "偏离阈值已填写",
+      "policy_valid": "策略值在词汇与范围内",
+      "policy_keys_known": "策略中无未知键",
+      "live_fleet": "实机管控",
+      "route_connected": "路径图连通",
+      "links_unique": "每对节点一条链路",
+      "link_speed_positive": "链路速度 > 0",
+      "links_not_crossing": "链路无交叉 · 重叠",
+      "port_reachable": "端口可达",
+      "dock_shape": "停靠位形状",
+      "wait_nodes_enough": "可等待节点数",
+      "door_drawn": "门的形状",
+      "door_links_speed_limited": "过门链路限速",
+      "link_fits_two_robots": "链路长度 vs 两台机器人",
+      "node_pairs_settled": "干涉节点对已解决",
+      "node_pairs_held_together": "一并占用的节点对",
+      "parallel_links_spaced": "平行链路间距",
+      "two_way_link_wide": "双向链路宽度",
+      "turning_radius_fits": "转弯半径",
+      "curves_above_radius_floor": "曲线最小半径",
+      "links_avoid_walls": "无穿墙链路",
+      "door_wide_enough": "门宽 vs 机器人宽",
+      "door_leaf_clear": "门扇轨迹 vs 停车位置",
+      "rf_port_has_protocol": "RF 端口协议",
+      "signal_less_port_evidence": "无信号移载的依据",
+      "instruction_targets_resolve": "作业模板目的地解析",
+      "job_templates_have_steps": "作业模板有步骤",
+      "background_assembles": "背景固定 · World IR 组装",
+      "recorded_ports_current": "记录的端口 = 当前设备",
+      "pins_resolve": "固定解析",
+      "replay": "Replay 复现",
+      "benchmark": "Benchmark KPI",
+      "contract": "Contract 测试"
+    },
+    "groups": {
+      "composition": "构成",
+      "route_graph": "路径图",
+      "geometry": "几何",
+      "ports_instructions": "端口 · 指示",
+      "simulation": "仿真"
+    },
+    "status": {
+      "passed": "通过",
+      "failed": "失败",
+      "skipped": "未执行",
+      "waived": "例外"
+    },
+    "results": {
+      "robots_assigned": {
+        "pass": "已分配机器人"
+      },
+      "robots_fit_nodes": {
+        "pass": "每台机器人都有可停靠的节点"
+      },
+      "chargers_enough": {
+        "pass": "充电器数量满足设定比例"
+      },
+      "payload_handling_covered": {
+        "pass": "每个已声明的载荷都有可搬运它的机器人"
+      },
+      "payload_weight_set": {
+        "pass": "每个已声明的载荷都有重量"
+      },
+      "payload_tipping_computable": {
+        "pass": "每个已声明载荷都有计算倾覆极限所需的长、宽、高"
+      },
+      "model_tipping_computable": {
+        "pass": "每个承载型号都有支撑宽度、载物面高度和车体重心高度"
+      },
+      "battery_swap_enough": {
+        "pass": "换电站的备用电池足以覆盖机器人的电池周期"
+      },
+      "deviation_limits_set": {
+        "pass": "每个行驶的机器人型号都已填写路径偏离距离和航向误差"
+      },
+      "policy_valid": {
+        "pass": "策略的所有值都在管控可接受的词汇与范围内"
+      },
+      "policy_keys_known": {
+        "pass": "策略的所有键都是管控选项"
+      },
+      "live_fleet": {
+        "pass": "所选管控成为该背景的实机管控"
+      },
+      "links_unique": {
+        "pass": "每对节点只有一条链路"
+      },
+      "link_speed_positive": {
+        "pass": "没有速度为 0 的链路"
+      },
+      "links_not_crossing": {
+        "pass": "没有在无节点处相遇的链路"
+      },
+      "port_reachable": {
+        "pass": "每个启用端口都在机器人可达的节点上"
+      },
+      "dock_shape": {
+        "pass": "每个启用的设备端口的接触节点都是停靠位内的尽头节点，进出链接均为精确行驶且保持同一朝向"
+      },
+      "wait_nodes_enough": {
+        "pass": "可等待节点数不少于分配的机器人数"
+      },
+      "door_drawn": {
+        "pass": "每扇门两侧各有一个由机器人执行的端口，位于由链路相连的两个节点上，门位于两者之间"
+      },
+      "door_links_speed_limited": {
+        "pass": "每条过门链路都有限速"
+      },
+      "link_fits_two_robots": {
+        "pass": "每条链路都能容纳两台最大的机器人"
+      },
+      "node_pairs_settled": {
+        "pass": "没有停靠或转向的机器人彼此触及安全场的节点对，或管控可将每一对一并占用"
+      },
+      "node_pairs_held_together": {
+        "pass": "没有停靠或转向的机器人彼此触及安全场的节点对"
+      },
+      "parallel_links_spaced": {
+        "pass": "平行链路间距不小于机器人宽度"
+      },
+      "two_way_link_wide": {
+        "pass": "每条双向链路都有两台机器人交会的宽度"
+      },
+      "turning_radius_fits": {
+        "pass": "所有转弯分配的机器人都能通过"
+      },
+      "curves_above_radius_floor": {
+        "pass": "所有曲线都比分配机器人型号的曲线最小半径平缓"
+      },
+      "links_avoid_walls": {
+        "pass": "没有链路穿过墙体"
+      },
+      "door_wide_enough": {
+        "pass": "每扇门都能让载货的通行机器人通过"
+      },
+      "door_leaf_clear": {
+        "pass": "停在门两侧节点的机器人位于门扇轨迹之外"
+      },
+      "rf_port_has_protocol": {
+        "pass": "每个有通信 ID 的端口都有协议"
+      },
+      "signal_less_port_evidence": {
+        "pass": "每个无信号移载端口都有确认货物的依据"
+      },
+      "instruction_targets_resolve": {
+        "pass": "作业模板的目的地都在布局中"
+      },
+      "job_templates_have_steps": {
+        "pass": "每个声明的作业模板都有可执行的步骤"
+      },
+      "route_connected": {
+        "pass": "所有节点互相可达"
+      },
+      "background_assembles": {
+        "pass": "已在固定的背景版本上完成 World IR 组装"
+      },
+      "recorded_ports_current": {
+        "pass": "包中记录的端口与当前登记的设备端口一致"
+      },
+      "pins_resolve": {
+        "pass": "软件、协议、作业指示、作业模板与发布的固定均可解析"
+      }
+    },
+    "advisory": "警告",
+    "advisoryHint": "此检查不会阻止升级 — 结果会留在记录中",
+    "waiverReason": "例外理由：{{reason}}",
+    "waiverPending": "已登记例外 — 下次判定起生效",
+    "waive": "允许例外",
+    "unwaive": "取消例外",
+    "waiveCaption": "仅对该解决方案将此检查设为例外。理由会保留在门禁记录中，且不会显示为通过。",
+    "waiveReason": "例外理由",
+    "waiveConfirm": "记录例外",
+    "waived": "已将「{{name}}」检查记录为例外",
+    "unwaived": "已取消「{{name}}」检查的例外",
+    "forceTitle": "部分验证项失败",
+    "forceCaption": "需填写理由并强制批准后才能晋级（失败 {{count}} 项）",
+    "forceReason": "理由",
+    "forceReasonPlaceholder": "请输入强制批准理由",
+    "forceAck": "忽略失败项并晋级",
+    "rbacCaption": "晋级需要 Admin 权限",
+    "submit": "执行晋级",
+    "forceSubmit": "强制晋级",
+    "checking": "验证中…",
+    "promoted": "解决方案 {{name}} 已切换为 Live"
+  },
+  "lineage": {
+    "title": "版本谱系",
+    "subtitle": "背景 · {{name}}",
+    "empty": "没有已发布的 World Pack",
+    "published": "已发布（不可变）",
+    "pinnedHere": "该解决方案的固定",
+    "copyHash": "复制哈希",
+    "pinsTitle": "固定该背景的解决方案",
+    "noPins": "没有解决方案固定该背景",
+    "stale": "可更新",
+    "noAutoPropagate": "不会自动传播 — 需在各解决方案中执行「更新背景」"
+  },
+  "backgrounds": {
+    "title": "底图",
+    "filterPlaceholder": "按名称搜索…",
+    "deleteBlocked": "有 {{count}} 个解决方案使用此背景",
+    "columns": {
+      "name": "名称"
+    },
+    "detail": {
+      "sourceType": "来源类型",
+      "placeholderTitle": "请选择背景",
+      "sourceFile": "原始文件",
+      "crs": "坐标系",
+      "origin": "原点",
+      "scale": "比例尺",
+      "createdAt": "登记日期",
+      "notPublished": "未发布",
+      "currentVersion": "当前 v{{version}}",
+      "newVersion": "从文件创建新版本",
+      "extent": "现场范围",
+      "scaleValue": "图纸 1 单位 = {{metres}} m",
+      "openEditor": "打开编辑器",
+      "openEditorNoVersion": "尚无已发布的版本"
+    },
+    "editor": {
+      "close": "关闭编辑器",
+      "closeTip": "返回背景详情",
+      "from": "从 v{{version}} 开始",
+      "ghost": "叠加查看",
+      "ghostOff": "关闭叠加查看",
+      "ghostTag": "v{{version}} 叠加查看",
+      "undo": "撤销",
+      "redo": "重做",
+      "save": "保存",
+      "loading": "正在加载背景…",
+      "loadFailed": "无法打开背景：{{detail}}",
+      "calibrateOnly": "仅校正",
+      "rasterNote": "栅格原件 — 没有可编辑的线段",
+      "noVersion": "尚无已发布的版本",
+      "tools": {
+        "select": "选择 · 移动端点",
+        "segment": "绘制线段",
+        "layer": "图层",
+        "snapOn": "吸附开启 — 网格 · 端点",
+        "snapOff": "吸附关闭",
+        "calibrate": "校正 — 原点 · 比例 · 旋转"
+      },
+      "segment": {
+        "title": "线段",
+        "none": "未选择线段",
+        "layer": "图层",
+        "start": "起点",
+        "end": "终点",
+        "startX": "起点 X",
+        "startY": "起点 Y",
+        "endX": "终点 X",
+        "endY": "终点 Y",
+        "length": "长度",
+        "delete": "删除线段",
+        "drawTitle": "绘制线段",
+        "drawLayer": "绘制图层",
+        "snap": "吸附",
+        "snapOn": "网格 {{metres}} m · 端点",
+        "snapOff": "关闭"
+      },
+      "layers": {
+        "title": "图层",
+        "meta": "{{n}} 条 · {{pattern}}",
+        "name": "图层名称",
+        "semantic": "分类",
+        "add": "添加图层",
+        "newName": "图层",
+        "delete": "删除图层",
+        "deleteLast": "无法删除最后一个图层",
+        "hide": "隐藏",
+        "show": "显示",
+        "nameEmpty": "请输入名称",
+        "nameDuplicate": "已存在同名图层",
+        "pattern": {
+          "structure": "实线",
+          "drawing": "长虚线",
+          "excluded": "点线"
+        }
+      },
+      "calibrate": {
+        "title": "校正",
+        "origin": "原点",
+        "scale": "比例",
+        "rotation": "旋转",
+        "pickPoint": "在地图上拾取",
+        "pickTwo": "拾取两点",
+        "cancelPick": "取消拾取",
+        "originX": "原点 X",
+        "originY": "原点 Y",
+        "measured": "实测",
+        "alignTo": "对齐角度",
+        "span": "P1 ({{x1}}, {{y1}}) → P2 ({{x2}}, {{y2}})",
+        "unit": "图纸 1 单位",
+        "unitValue": "{{metres}} m",
+        "reset": "重置校正",
+        "originMark": "原点"
+      },
+      "hint": {
+        "select": "点击线段以选择，拖动端点以移动 · Delete 删除",
+        "segment": "点击两点绘制线段 · Esc 取消",
+        "origin": "请点击将成为现场原点 (0, 0) 的位置",
+        "scaleFirst": "请点击已知实测距离的两点中的第一点",
+        "scaleSecond": "请点击第二点",
+        "rotateFirst": "请点击应与现场轴平行的线的第一点",
+        "rotateSecond": "请点击第二点"
+      },
+      "saveDialog": {
+        "kindAdd": "添加",
+        "kindRemove": "删除",
+        "kindMove": "移动",
+        "kindLayer": "图层",
+        "segments": "线段 {{n}} 条",
+        "segmentsRelayered": "{{n}} 条线段移至其他图层",
+        "layers": "图层 {{n}} 个",
+        "layersChanged": "{{n}} 个图层的名称 · 分类",
+        "title": "保存",
+        "sub": "{{name}} · 从 v{{version}} 开始",
+        "outcome": "保存后将成为 v{{next}} — 保存后无法修改",
+        "changes": "此版本包含的更改",
+        "kindCalibrate": "校正",
+        "changeOrigin": "原点 ({{fromX}}, {{fromY}}) → ({{toX}}, {{toY}}) m",
+        "changeScale": "图纸 1 单位 {{from}} → {{to}} m",
+        "changeRotation": "旋转 {{from}}° → {{to}}°",
+        "foot": "保存后将重新生成瓦片",
+        "rendering": "正在生成瓦片…",
+        "storing": "正在保存…",
+        "saved": "已保存为 v{{version}}",
+        "failed": "保存失败",
+        "duplicate": "已存在内容完全相同的版本 — 未创建新版本"
+      },
+      "closeDialog": {
+        "title": "关闭编辑器",
+        "message": "有未保存的更改 — 关闭后将丢失",
+        "lost": "将丢失 {{n}} 项更改",
+        "discard": "不保存并关闭"
+      }
+    },
+    "add": {
+      "source": "来源",
+      "sourceFile": "文件",
+      "sourceFileHelp": "DXF · PNG — 继续进行图层映射 · 发布",
+      "sourceBlank": "空白背景",
+      "sourceBlankHelp": "无图纸，仅以尺寸创建空白 v1",
+      "namePlaceholder": "例：3F 仓库",
+      "file": "源文件",
+      "sizeLocked": "分析值 · 锁定",
+      "sourceUnits": "图纸单位",
+      "width": "宽",
+      "height": "高",
+      "fileFoot": "选择文件后继续进行图层映射 · 发布",
+      "blankFoot": "添加后以空白 v1 开始 — 原点 (0, 0) · 米",
+      "blankDone": "空白背景已创建为 v1。",
+      "validation": {
+        "positive": "请输入大于 0 的数"
+      }
+    },
+    "versions": {
+      "title": "已发布背景版本"
+    },
+    "import": {
+      "title": "导入背景",
+      "targetVersion": "{{name}} → v{{version}}",
+      "back": "上一步",
+      "backToStep": "返回上一步",
+      "next": "下一步",
+      "start": "开始导入",
+      "steps": {
+        "upload": "上传文件",
+        "mapping": "图层映射",
+        "crs": "坐标系",
+        "generate": "生成"
+      },
+      "errors": {
+        "tooLarge": "文件过大（最大 64 MB）"
+      },
+      "upload": {
+        "layerCount": "{{count}} 个图层",
+        "detectedUnit": "已识别单位（×{{scale}}）",
+        "unitlessDrawing": "图纸未指定单位"
+      },
+      "semantics": {
+        "structure": "墙体·结构",
+        "drawing": "图纸",
+        "excluded": "排除"
+      },
+      "mapping": {
+        "layer": "DXF 图层名",
+        "entities": "实体数",
+        "semantic": "导入方式",
+        "bulkTo": "其余全部设为{{semantic}}",
+        "bulkScope": "批量指定只作用于尚未分类的图层 — 已有选择保持不变。",
+        "preview": "图纸预览",
+        "unmappedDefault": "未映射的图层默认归类为图纸。"
+      },
+      "crs": {
+        "unitPreset": "单位比例",
+        "units": {
+          "mm": "mm → m（×0.001）",
+          "cm": "cm → m（×0.01）",
+          "m": "m → m（×1）",
+          "inch": "in → m（×0.0254）",
+          "ft": "ft → m（×0.3048）"
+        },
+        "custom": "手动输入",
+        "unitScale": "图纸单位 (m)",
+        "rasterNotice": "图像背景没有图层，因此跳过映射步骤 — 请在此设置比例（每像素米数）。",
+        "yAxis": "Y 轴方向",
+        "yAxisUp": "向上递增",
+        "yAxisDown": "向下递增",
+        "originX": "原点偏移 x (m)",
+        "originY": "原点偏移 y (m)",
+        "extentPreview": "现场范围",
+        "extentValue": "宽 {{width}} m × 高 {{height}} m",
+        "extentPreviewNote": "仅为预览 — 实际范围由服务器基于未排除的几何图形计算。",
+        "fixedNotice": "该坐标系固定于此背景版本。编辑器中所有叠加层坐标均以此为准。"
+      },
+      "generate": {
+        "tasks": {
+          "convert": "转换图纸并计算哈希",
+          "tiles": "生成瓦片金字塔",
+          "store": "写入资产并注册版本"
+        },
+        "runningCaption": "瓦片生成期间无法关闭此窗口",
+        "doneTitle": "背景版本已生成",
+        "failedTitle": "导入失败",
+        "browseList": "在背景列表中查看",
+        "tileCountValue": "{{count}} 个",
+        "result": {
+          "extent": "现场范围",
+          "tileLevels": "瓦片层级",
+          "tileCount": "瓦片数"
+        }
+      }
+    },
+    "form": {
+      "createTitle": "添加背景",
+      "name": "名称",
+      "description": "背景说明",
+      "descriptionPlaceholder": "这个背景是哪里 — 例：3工厂 3层自动化仓库"
+    },
+    "validation": {
+      "required": "此项为必填项"
+    }
+  },
+  "jobTemplates": {
+    "title": "作业模板",
+    "filterPlaceholder": "按名称搜索…",
+    "columns": {
+      "name": "名称",
+      "steps": "步骤数",
+      "version": "版本",
+      "createdAt": "创建时间",
+      "updatedAt": "更新时间"
+    },
+    "form": {
+      "createTitle": "添加作业模板",
+      "name": "名称",
+      "description": "说明"
+    },
+    "add": {
+      "source": "来源",
+      "sourceFile": "从文件导入",
+      "sourceBlank": "从空白开始",
+      "namePlaceholder": "例：夜间搬运任务",
+      "descriptionPlaceholder": "用一句话说明此模板的用途",
+      "file": "文件",
+      "blankFoot": "空骨架将成为 v1 — 步骤在卡片的「编辑」中修改",
+      "errors": {
+        "notJson": "该文件无法按 JSON 读取",
+        "notSkeleton": "不是骨架格式 — 需要 { mission_skeleton } 或步骤数组",
+        "invalidSkeleton": "骨架不符合规则 — kind 必须为 Primitive | PackRef，固定作业需要 action，作业指导书需要 pack_id，空位 {} 需要名称"
+      }
+    },
+    "validation": {
+      "required": "此项为必填项"
+    },
+    "versions": {
+      "title": "作业样式版本"
+    },
+    "steps": {
+      "title": "任务骨架",
+      "add": "添加步骤",
+      "empty": "暂无步骤。请添加顺序骨架。",
+      "kind": "类型",
+      "kinds": {
+        "Primitive": "固定作业",
+        "PackRef": "作业指示书"
+      },
+      "action": "动作",
+      "pack": "作业指示书",
+      "noPacks": "尚无已登记的作业指导书",
+      "target": "节点",
+      "targetPlaceholder": "例如 STK-01 或 {station}",
+      "targetHint": "节点名称，或由订单填写的 {位点}",
+      "targetEmptySlot": "空位点 {} 无法填写 — 请为位点命名",
+      "moveUp": "上移",
+      "moveDown": "下移",
+      "delete": "删除",
+      "countCaption": "共 {{count}} 步",
+      "invalid": "固定作业需要动作；作业指示书步骤需要选择"
+    },
+    "detail": {
+      "export": "导出",
+      "placeholderTitle": "请选择作业模板",
+      "updatedAt": "更新日期",
+      "slots": "由订单填充的位点",
+      "slotKindNode": "节点",
+      "noSteps": "未登记步骤",
+      "unknownPack": "已删除的作业指示",
+      "referencedHint": "有解决方案引用此作业样式，无法删除"
+    }
+  },
+  "layoutEditor": {
+    "untitled": "未命名方案",
+    "backgroundPin": "背景 {{name}} · v{{version}}",
+    "backgroundPinName": "背景 {{name}}",
+    "backgroundPinTip": "此处不更改背景。要换用其他版本，请在方案详情中使用「更新背景」",
+    "leaveDialog": {
+      "title": "未保存的更改",
+      "message": "有未保存的更改 — 离开后将丢失",
+      "discard": "不保存并离开"
+    },
+    "newZoneName": "新区域",
+    "save": "保存",
+    "saved": "已保存叠加层",
+    "saveFailed": "叠加层保存失败：{{detail}}",
+    "unitWriteFailed": "未能写入设备 — {{detail}}",
+    "savedState": "已保存",
+    "unsaved": "有未保存的更改",
+    "undo": "撤销",
+    "redo": "重做",
+    "lockedByLifecycle": "仅可编辑草稿方案 — 请复制后修改",
+    "lockedByPermission": "没有编辑权限",
+    "conflictTitle": "其他用户已先保存此布局",
+    "conflictReload": "重新加载",
+    "panel": {
+      "place": "布置",
+      "overlay": "属性"
+    },
+    "moveLock": {
+      "locked": "移动已锁定",
+      "unlocked": "可移动",
+      "lockedTip": "解锁后可拖动已放置的节点 · 设备",
+      "unlockedTip": "锁定后禁止拖动 — 新放置与区域顶点编辑不受影响",
+      "placeHint": "移动已锁定 — 要移动已放置的节点和设备，请点击上方标题栏的「移动已锁定」"
+    },
+    "transform": {
+      "title": "移动 · 旋转",
+      "scopePicked": "所选节点 {{n}} 个",
+      "scopeAll": "整个布局 — 节点 {{nodes}} · 设备 {{equipments}} · 区域 {{zones}}",
+      "dx": "X 移动",
+      "dy": "Y 移动",
+      "angle": "旋转",
+      "pivot": "旋转基准",
+      "pivotCentre": "中心 {{at}}",
+      "pivotOrigin": "原点 (0, 0)",
+      "background": "背景保持不动 — 逆时针旋转为正",
+      "apply": "应用",
+      "notNumber": "请输入数字",
+      "nothing": "请输入移动或旋转值"
+    },
+    "hint": {
+      "drawing": "点击添加顶点，双击完成，Esc 取消",
+      "node": "点击放置节点，Esc 取消",
+      "link": "按 节点 → 节点 顺序点击以连接，Esc 取消",
+      "port": "点击节点添加货口，Esc 取消",
+      "equipment": "点击图面放置所选设备；Esc 取消",
+      "measure": "点击两个点测量距离"
+    },
+    "status": {
+      "zoom": "缩放 {{scale}}",
+      "selection": "已选择：区域「{{name}}」（{{vertices}} 个顶点）",
+      "selectionGeneric": "已选择：{{kind}}「{{name}}」",
+      "noSelection": "已选择：无",
+      "selectionMulti": "已选择：{{kind}} {{count}} 个",
+      "measure": "距离：{{meters}} m",
+      "kind": {
+        "zone": "区域",
+        "node": "节点",
+        "link": "链路",
+        "port": "货口",
+        "equipment": "设备",
+        "layout": "布局"
+      }
+    },
+    "tools": {
+      "select": "选择",
+      "zone": "绘制区域",
+      "delete": "删除",
+      "node": "节点",
+      "link": "链路",
+      "port": "货口",
+      "equipment": "设备",
+      "measure": "测量"
+    },
+    "layers": {
+      "zones": "区域",
+      "nodes": "节点",
+      "links": "链路",
+      "ports": "货口",
+      "equipments": "设备",
+      "shown": "显示",
+      "hidden": "隐藏"
+    },
+    "properties": {
+      "name": "名称",
+      "taxonomy": "分类",
+      "vertices": "顶点数",
+      "constraints": "约束",
+      "servicePoint": "维护 · 等待点",
+      "servicePointHint": "空闲机器人停靠、软件更新时停车的位置 —— 升级门禁将其计为等待节点",
+      "waitModels": "可等待的型号",
+      "waitModelsNodeHint": "留空则沿用节点所在等待区域的值，区域也未设置时所有型号均可等待",
+      "waitModelsZoneHint": "留空则所有型号均可等待 · 单独设置的节点沿用自己的值",
+      "waitModelsInForce": "生效值",
+      "waitModelsAll": "所有型号",
+      "waitSourceNode": "节点",
+      "waitSourceZone": "区域 · {{names}}",
+      "waitOwnNodes": "单独设置的节点",
+      "waitOwnNodesCount": "{{count}} 处",
+      "waitOwnNodesPick": "选择",
+      "arrivalRadius": "识别距离",
+      "arrivalRadiusDefault": "默认 {{value}} m",
+      "arrivalRadiusHint": "机器人被视为到达此节点的距离。留空则使用布局默认值。",
+      "layoutArrivalRadiusHint": "节点未单独设定时，机器人被视为到达节点的距离。可在节点属性中按节点单独设定。",
+      "attitude": "姿态",
+      "attitudeOption": {
+        "forward": "前进",
+        "backward": "后退",
+        "left": "向左横移",
+        "right": "向右横移",
+        "angle": "相对行进方向的角度",
+        "global": "地图固定朝向"
+      },
+      "attitudeAngle": "角度",
+      "turnInPlace": "原地旋转",
+      "turnInPlaceHint": "从此链接出发时可原地旋转调整朝向。在禁止旋转的节点上不旋转。",
+      "precise": "精确行驶",
+      "preciseHint": "低速接近终点节点并精确到毫米停止。进出停靠位的链接请打开。",
+      "constraint": {
+        "charging-only": "仅充电",
+        "no-stop": "禁止停车",
+        "dock": "停靠位",
+        "no-rotation": "禁止旋转"
+      },
+      "position": "位置",
+      "level": "层",
+      "levelLabel": "第 {{level}} 层",
+      "levelHint": "同一节点上货口的顺序 — 留空表示单个货口",
+      "portOwner": "所属设备",
+      "portOwnerHint": "此端口所属的设备 — 作业模板以“设备 X 的第 N 端口”指向它",
+      "portOwnerMissing": "未指定所属设备时，作业模板无法指向此端口",
+      "portOwnerNone": "无（仅物理）",
+      "portOwnerOption": "{{name}} · {{count}} 个端口",
+      "portCommId": "通信 ID",
+      "portCommIdPlaceholder": "例：STK02-A",
+      "portCommIdHint": "仅 RF 介质使用 — 机器人通过无线指向此端口的地址",
+      "portCommIdMissing": "RF 设备的端口需要通信 ID",
+      "contactNode": "接点节点",
+      "portsOnNode": "该节点上有 {{count}} 个货口",
+      "contactNodeNone": "无",
+      "contactNodeHint": "机器人处理此货口时停靠的节点 — 启用的货口须在晋级前设定",
+      "unitPorts": "该设备的 {{count}} 个货口",
+      "unitPortsUnplaced": "无接点 {{count}}",
+      "disabledTag": "停用",
+      "from": "起始节点",
+      "to": "到达节点",
+      "speedLimit": "限速",
+      "cost": "成本",
+      "width": "宽度",
+      "widthAuto": "由背景推算",
+      "curve": "曲线",
+      "curveLength": "曲线长度",
+      "curveMinRadius": "最小半径",
+      "curveStraight": "无弯曲",
+      "curveInvalid": "无法读取的曲线 — {{reason}}",
+      "theta": "朝向角",
+      "posX": "位置 X",
+      "posY": "位置 Y",
+      "portFilterAll": "全部 {{count}}",
+      "thisLayout": "本图纸",
+      "contactNodeMissing": "无接点节点",
+      "portOwnerMissingShort": "无所属设备",
+      "id": "id",
+      "duplicateId": "重复 id",
+      "multiSelected": "已选 {{count}} 个",
+      "mixed": "多个值",
+      "label": "标签",
+      "pickFromMap": "在地图上拾取",
+      "align": "对齐",
+      "alignHow": {
+        "left": "左对齐",
+        "right": "右对齐",
+        "top": "顶对齐",
+        "bottom": "底对齐",
+        "distribute-h": "水平等距",
+        "distribute-v": "垂直等距"
+      },
+      "masterData": "登记信息",
+      "equipmentType": "设备类型",
+      "delete": "删除",
+      "empty": "在图面上选择对象后，其属性显示在此处",
+      "instanceOpen": "打开",
+      "instanceHint": "名称·类型·属性在「设备」页面中修改",
+      "instanceGeneric": "通用类型",
+      "protocol": "协议",
+      "protocolSelect": "协议",
+      "protocolNone": "无（仅物理）",
+      "protocolOpen": "在「设备协议」中打开",
+      "protocolHint": "协议正文在「设备协议」页面中修改 — 此处仅有引用和超时覆盖",
+      "protocolStages": "{{count}} 个阶段",
+      "protocolVersion": "v{{version}}",
+      "protocolOverrides": "超时覆盖",
+      "protocolOverrideCount": "覆盖 {{count}}",
+      "protocolEdit": "编辑",
+      "protocolStage": "阶段",
+      "protocolBase": "基准",
+      "protocolCurrent": "当前",
+      "protocolDefault": "默认值",
+      "protocolClose": "关闭"
+    },
+    "curveTools": {
+      "roundCorner": "倒圆角",
+      "corner": "转角",
+      "radius": "半径",
+      "transition": "缓和长度",
+      "transitionHint": "两端曲率从 0 逐渐增大的长度。为 0 时为圆弧。",
+      "removeCorner": "删除转角节点",
+      "removeCornerKept": "其他链接或端口在使用此节点，保留",
+      "setback": "切点距离",
+      "apply": "倒圆",
+      "shape": "形状",
+      "join": "S形",
+      "joinHint": "将链接改为两端沿相连车道方向的曲线",
+      "free": "自由曲线",
+      "freeHint": "在地图上拖动控制点使其弯曲",
+      "straighten": "直线",
+      "reason": {
+        "kernel": "未能加载曲线计算模块",
+        "noLane": "端点节点没有可作为车道的其他链接",
+        "lanesDiffer": "端点节点的链接方向不一，无法确定车道",
+        "notACorner": "只有两条链接经过此节点相连时才能倒圆",
+        "curvedLink": "转角处的链接已是曲线",
+        "doesNotTurn": "两条链接没有转弯",
+        "radius": "半径必须大于 0",
+        "tooLong": "链接太短：曲线需要距转角 {{setback}} m",
+        "drivesDiffer": "两条链接的行驶方式（姿态 · 旋转 · 精密）不同，无法确定曲线的行驶方式"
+      }
+    },
+    "taxonomy": {
+      "work": "作业区",
+      "route": "通行区",
+      "restricted": "禁行区",
+      "charge": "充电区",
+      "wait": "等待区",
+      "safety": "安全区"
+    },
+    "picker": {
+      "placing": "{{name}} — 请在图面上点击放置位置",
+      "loading": "正在加载设备列表…",
+      "loadFailed": "无法加载设备列表：{{detail}}",
+      "empty": "没有已登记的设备 — 请先在「设备」页面中登记",
+      "unplaced": "未布置",
+      "placedHere": "已在本图纸",
+      "placedElsewhere": "已布置于 {{name}}",
+      "tipPlacedHere": "同一设备不能放置两次",
+      "tipElsewhere": "已布置在其他解决方案中 — 若为移动设备可直接选择",
+      "register": "＋ 登记设备"
+    }
+  },
+  "software": {
+    "title": "软件",
+    "package": "软件包",
+    "release": "版本",
+    "updates": {
+      "title": "更新记录",
+      "placeholderTitle": "请选择一条更新",
+      "filterPlaceholder": "搜索机器人序列号",
+      "columns": {
+        "robot": "机器人",
+        "release": "版本",
+        "status": "状态",
+        "signaledAt": "接收时间"
+      },
+      "status": {
+        "pending": "等待",
+        "installing": "安装中",
+        "installed": "已安装",
+        "failed": "失败",
+        "cancelled": "已取消"
+      },
+      "attrs": {
+        "failureReason": "失败原因",
+        "attemptedAt": "开始安装",
+        "completedAt": "结束时间",
+        "fleet": "管控已知"
+      },
+      "fleetHeard": "已告知 · {{at}}",
+      "fleetOwed": "正在发送给管控",
+      "retry": "重新安装",
+      "cancel": "取消更新",
+      "retryDone": "正在重新安装，结果会显示在此列表中。",
+      "cancelDone": "已取消更新，管控将让机器人恢复作业。",
+      "retryOnlyFailed": "只能重新安装失败的更新",
+      "installingLocked": "安装中的更新不能重新安装或取消",
+      "settledLocked": "此更新已经结束",
+      "cancelTitle": "取消更新",
+      "cancelMessage": "取消 {{name}} 的更新，并让机器人恢复作业。",
+      "cancelCaption": "更新订单将以取消结束且无法撤销。如需更新，请重新下达更新订单。机器人继续使用原有版本运行。"
+    },
+    "tabs": {
+      "packages": "软件包",
+      "releases": "版本",
+      "instances": "安装",
+      "discovery": "发现",
+      "updates": "更新记录"
+    },
+    "scope": {
+      "label": "筛选",
+      "clearAll": "全部清除"
+    },
+    "states": {
+      "Unknown": "未知",
+      "Running": "运行中",
+      "Stopped": "已停止",
+      "Unresponsive": "无响应",
+      "Unreachable": "连接中断",
+      "CrashLoop": "反复崩溃"
+    },
+    "hostKinds": {
+      "Server": "服务器",
+      "Robot": "机器人",
+      "Equipment": "设备"
+    },
+    "packages": {
+      "title": "软件包",
+      "columns": {
+        "name": "软件包",
+        "target": "分类",
+        "releases": "版本数",
+        "latest": "最新版本",
+        "instances": "安装数"
+      },
+      "filterPlaceholder": "按名称搜索…",
+      "placeholderTitle": "请选择软件包",
+      "manufacturer": "制造商",
+      "supportedOs": "支持的操作系统",
+      "drillTitle": "从此软件包查看",
+      "drillReleases": "查看 {{count}} 个版本",
+      "drillInstances": "查看 {{count}} 个安装",
+      "drillReleasesSub": "版本 · 哈希 · 签名",
+      "drillInstancesSub": "组织 · 主机 · 状态",
+      "form": {
+        "addTitle": "添加软件包",
+        "name": "名称"
+      }
+    },
+    "releases": {
+      "title": "版本",
+      "notes": "版本说明",
+      "columns": {
+        "name": "软件包 · 版本",
+        "signature": "签名",
+        "artifacts": "制品"
+      },
+      "artifactCount": "{{count}} 个",
+      "artifactColumns": {
+        "os": "操作系统",
+        "size": "大小",
+        "signature": "签名"
+      },
+      "placeholderTitle": "请选择版本",
+      "allVerified": "签名全部已验证",
+      "drillTitle": "该版本运行位置",
+      "drillInstances": "查看安装",
+      "drillInstancesSub": "安装了该版本的主机",
+      "drillPackage": "查看软件包"
+    },
+    "instances": {
+      "title": "安装",
+      "searchPlaceholder": "按主机、设备名称或地址查找",
+      "placeholderTitle": "请选择安装",
+      "columns": {
+        "host": "组织 · 主机",
+        "kind": "分类",
+        "package": "软件包 · 版本",
+        "state": "状态",
+        "autostart": "自动启动"
+      },
+      "agentVersion": "代理版本",
+      "hostOs": "主机操作系统",
+      "installedAt": "安装时间",
+      "address": {
+        "service_url": "服务地址",
+        "console_url": "控制台地址",
+        "default": "默认 — {{value}}"
+      },
+      "restart": {
+        "label": "自动重启",
+        "help": "自行退出时由代理重新启动。10 分钟内超过 3 次则停止；若开启自动回滚，安装 1 小时内的新版本会回退到上一版本一次。",
+        "off": "关闭",
+        "on_failure": "重启",
+        "on_failure_rollback": "重启 + 自动回滚"
+      },
+      "orgInherited": "继承自该主机的 agent",
+      "opsTitle": "远程操作",
+      "drillTitle": "该安装所属",
+      "drillPackage": "查看 {{name}} 软件包",
+      "drillPackageSub": "分类 · 版本历史"
+    },
+    "autostart": {
+      "title": "自动启动",
+      "field": {
+        "enabled": "自动启动",
+        "start_delay_secs": "启动延迟",
+        "start_order": "启动顺序",
+        "after_agent_restart": "代理重启后自动启动"
+      },
+      "help": {
+        "enabled": "每次主机启动时，代理启动此程序一次。冗余对中的管控若不能与另一方同时运行，则仅在另一方停止时启动。",
+        "start_delay_secs": "轮到此程序后等待的时间。",
+        "start_order": "从小编号开始启动。相同编号一起启动；前一编号就绪或经过 1 分钟后启动下一编号。",
+        "after_agent_restart": "在同一次启动中仅代理重启时，如果此程序未运行则重新启动。"
+      },
+      "on": "开",
+      "off": "关",
+      "seconds": "秒",
+      "range": "{{min}}–{{max}}",
+      "hosts": "主机 {{count}} 台",
+      "own": "仅此安装",
+      "common": "通用值",
+      "ownCount": "仅此安装 {{count}} 项",
+      "commonValue": "通用值 {{value}}",
+      "neighbors": {
+        "host": "此主机",
+        "package": "其他软件包",
+        "before": "前 {{names}}",
+        "together": "同时 {{names}}",
+        "after": "后 {{names}}"
+      },
+      "confirm": {
+        "title": "保存自动启动",
+        "lead": "立即发送到运行 {{name}} 的 {{count}} 台主机。",
+        "kept": "仅为此安装设置的项保持不变",
+        "more": "另 {{count}} 台"
+      },
+      "saved": "已保存 {{host}} 的自动启动。"
+    },
+    "ops": {
+      "observe": "状态查询",
+      "observed": "已查询状态。",
+      "install": "安装软件包",
+      "installGo": "安装",
+      "installed": "安装完成。",
+      "start": "启动",
+      "stop": "停止",
+      "update": "更新",
+      "kill": "强制终止",
+      "killed": "已强制终止进程。",
+      "killConfirmTitle": "确定强制终止此进程吗？",
+      "killConfirmBody": "将强制终止 {{host}} 上的 {{package}} 进程。\n\n此操作跳过安全查询且无法撤销 — 进程会在无人判定其是否正在执行任务的情况下被终止。",
+      "killConfirmGo": "强制终止",
+      "requested": {
+        "Start": "启动请求已被接受。",
+        "Stop": "停止请求已被接受。",
+        "Restart": "重启请求已被接受。"
+      }
+    },
+    "opsReason": {
+      "unreachable": "连接已中断，无法远程操作 — 请先恢复连接",
+      "unresponsive": "进程在运行但无响应 — 只能强制停止",
+      "alreadyRunning": "已在运行中",
+      "alreadyStopped": "已处于停止状态",
+      "unavailable": "当前状态下无法执行",
+      "forceStopState": "强制终止仅在无响应状态下可用",
+      "machineBound": "此安装绑定到机器人或设备 — 强制终止前需先经过管控安全查询",
+      "crashLoopStopped": "已停止重新启动，当前未在运行"
+    },
+    "refusal": {
+      "fleet_busy": "管控中有 {{missions}} 个任务正在执行、{{charging}} 台机器人正在充电 — 请先停止方案",
+      "orders_in_flight": "仍有 {{count}} 个订单在处理中",
+      "retry": "（请在 {{secs}} 秒后重试）"
+    },
+    "discovery": {
+      "searchPlaceholder": "按主机名称或地址查找",
+      "rescan": "重新搜索",
+      "scanning": "搜索中…",
+      "scanTargets": "本次搜索的地址",
+      "scanTargetsEmpty": "留空则按服务器设置",
+      "scanTargetsHelp": "广播无法到达路由器另一侧的主机，请填写其 IP 地址，用逗号或空格分隔。填写后只询问这些地址。地址不会保存，重新打开本页面时为空。",
+      "scanTargetInvalid": "“{{target}}”不是 IPv4 地址——不能使用主机名或子网（10.0.0.0/24）",
+      "scanTuning": "高级",
+      "scanTunedCount": "高级 · 已指定 {{count}} 项",
+      "scanServerSetting": "服务器设置",
+      "scanPort": "agent 端口",
+      "scanPortInvalid": "1 – 65535 的整数",
+      "scanWindow": "等待应答时间(秒)",
+      "scanWindowInvalid": "{{min}} – {{max}} 秒",
+      "scanMdns": "mDNS 搜索",
+      "scanMdnsOn": "同时使用",
+      "scanMdnsOff": "不使用",
+      "empty": "没有主机响应",
+      "listFailed": "无法读取候选列表：{{detail}}",
+      "scanFailed": "无法搜索：{{detail}}",
+      "registered": "已登记",
+      "unregistered": "未登记",
+      "pickTitle": "请选择要登记的主机",
+      "hostName": "名称",
+      "hostNameHelp": "agent 上报的主机名。克隆出的机器可能名称相同，请在此区分。",
+      "robot": "机器人",
+      "equipment": "设备",
+      "release": "已安装的 agent 版本",
+      "releaseHelp": "构件按该主机上报的操作系统确定。",
+      "organizationHelp": "所有者组织。该主机上的其他安装会继承此值。",
+      "approve": "登记为安装",
+      "approving": "登记中…",
+      "approveHint": "每台主机一次",
+      "manualTitle": "按地址直接登记",
+      "manualDescription": "广播无法到达的主机，只要知道地址即可在此登记",
+      "hostAddress": "地址",
+      "hostAddressHelp": "agent 控制接口的 `地址:端口`。",
+      "releaseManualHelp": "选择该主机上已安装的版本。",
+      "organizationManualHelp": "由于没有可指向的 agent，此行自行持有组织 — 这是继承规则的唯一例外。",
+      "registerManual": "按地址登记",
+      "noteManualNoAgent": "此行未绑定任何 agent，因此远程操作保持关闭 — 这是该安装实例的事实，而非缺陷。日后被发现时，可通过审批将两者接上。",
+      "clonedChip": "{{count}} 台克隆",
+      "ownedElsewhereChip": "属于其他服务器 · {{server}}",
+      "ownedElsewhereTitle": "此主机已注册到其他服务器「{{server}}」。",
+      "ownedElsewhereBody": "无法直接批准。转移到本服务器后，原服务器将无法再控制此主机。",
+      "takeOver": "转移到本服务器",
+      "enrolledBeforeTitle": "此主机已由此前的审批登记到本服务器，但不在安装列表中。",
+      "enrolledBeforeBody": "无法直接批准。重新登记后，此前登记的控制权限立即失效，且无法撤销。如果有其他服务器在使用本服务器数据库的副本，该服务器将无法再控制此主机。主机上运行的软件不会改变。",
+      "enrollAgain": "重新登记到本服务器",
+      "clonedTitle": "多台机器共用同一标识 — 无法登记",
+      "clonedBody": "同一标识从不同地址作出了响应。这些主机是复制已配置好的磁盘制造的，标识文件也随之被复制。若就此登记其中一台，其余各台从下次搜索起都会显示为「已登记」，此后无法判断指令实际到达哪一台机器。",
+      "clonedAddresses": "作出响应的地址",
+      "clonedFix": "处理方法 — 保留一台，在其余主机上删除 agent 安装目录中的 `agent-id` 文件并重启 agent，下次启动时会自行生成新标识。然后重新搜索。",
+      "bindMode": "如何登记",
+      "bindNew": "登记为新安装",
+      "bindExisting": "接续到已有安装",
+      "rebindTarget": "要接续的安装",
+      "rebindHelp": "只能选择与该主机操作系统相同的 agent 安装。",
+      "rebind": "接续到此安装",
+      "rebindNote": "更换磁盘或丢失标识文件后，agent 会生成新标识 — 机器未变，但已无法识别。若重新登记，旧安装将处于连接中断状态；在此接续则它及其下的安装都会恢复。",
+      "hostInfoTitle": "这是一台什么机器",
+      "hostInfoUnavailable": "未能读取规格：{{detail}}。仍可正常登记。",
+      "arch": "操作系统 · 架构",
+      "osName": "系统版本",
+      "cpu": "CPU",
+      "cores": "核心",
+      "coresValue": "{{count}} 个",
+      "memory": "内存",
+      "disk": "磁盘",
+      "macs": "硬件地址",
+      "matchFound": "指纹与「{{name}}」一致 — 可能是同一台机器（{{reasons}}）",
+      "reasonMac": "{{count}} 个硬件地址",
+      "blocked": {
+        "busy": "正在登记",
+        "scanning": "请等待搜索完成",
+        "candidate": "所选候选被搜索条件隐藏 — 请清除搜索词",
+        "hostName": "请输入名称",
+        "release": "请选择已安装的 agent 版本",
+        "build": "请选择主机操作系统",
+        "robot": "请选择机器人",
+        "equipment": "请选择设备",
+        "takeOver": "此主机属于其他服务器 — 请勾选「转移到本服务器」",
+        "enrollAgain": "此主机此前已登记到本服务器 — 请勾选「重新登记到本服务器」",
+        "rebindTarget": "请选择要接续的安装"
+      },
+      "reason": {
+        "cpu": "CPU",
+        "cores": "核心数",
+        "memory": "内存",
+        "disk": "磁盘"
+      }
+    }
+  },
+  "fleetPairs": {
+    "title": "管控冗余",
+    "empty": "没有管控冗余对",
+    "columns": {
+      "name": "名称",
+      "hosts": "主 · 备",
+      "holder": "持有方",
+      "standbyDb": "备用数据库"
+    },
+    "holder": {
+      "main": "主 · {{host}}",
+      "backup": "备 · {{host}}",
+      "other": "冗余对之外 · {{host}}",
+      "none": "无人持有",
+      "noneLast": "无人持有 · 最后 {{host}}"
+    },
+    "standby": {
+      "unknown": "未知",
+      "synchronous": "同步",
+      "behind": "落后",
+      "labelled": "备用数据库 {{state}}",
+      "hint": "持有租约的管控最后报告的另一主机数据库状态：仅在同步时自行接管"
+    },
+    "side": {
+      "main": "主",
+      "backup": "备"
+    },
+    "detail": {
+      "placeholderTitle": "请选择管控冗余对",
+      "holder": "持有方",
+      "generation": "代",
+      "holds": "持有",
+      "host": "主机",
+      "install": "安装",
+      "db": "数据库地址",
+      "dbLabel": {
+        "main": "主数据库地址",
+        "backup": "备数据库地址"
+      },
+      "dbInvalid": "必须以 postgres:// 或 postgresql:// 开头",
+      "maskRefused": "不能以隐藏的密码（***）保存。请输入密码",
+      "changedMeanwhile": "此设置在此期间已在别处更改。请确认后重新保存",
+      "usedBy": "使用该对的解决方案",
+      "none": "无"
+    },
+    "role": {
+      "active": "活动",
+      "standby": "待机",
+      "standbyManual": "待机 · 不会自行接管",
+      "stopped": "已停止",
+      "unknown": "未知"
+    },
+    "settings": {
+      "title": "冗余设置",
+      "saved": "已保存的值",
+      "runs": {
+        "main": "主用的运行值",
+        "backup": "备用的运行值"
+      },
+      "reading": "读取中",
+      "unknown": "未知",
+      "never": "无",
+      "differs": "与已保存的值不同",
+      "seconds": "秒",
+      "secs": "{{secs}} 秒",
+      "ha": {
+        "label": "自动切换",
+        "hint": "失去活动管控时由另一方接管。「管控自行」为两个管控同时运行并自行决定活动方；「现场产品」由现场的冗余产品或人员启动和停止管控。",
+        "off": "关闭",
+        "builtin": "管控自行",
+        "external": "现场产品"
+      },
+      "ha_db": {
+        "label": "数据库布置",
+        "hint": "「共用一个」为两个管控使用同一数据库；「各用一个」为每台主机各有数据库并同步复制。",
+        "shared": "共用一个",
+        "replicated": "各用一个"
+      },
+      "lease": {
+        "label": "接管所需时间",
+        "hint": "失去活动管控后，另一方接管前等待的时间。在此期间没有管控驱动机器人。"
+      },
+      "later": "保存不会改变正在运行的管控。在两台主机上安装管控时才会生效。",
+      "neverLine": "从未保存过，两个管控按各自主机的配置文件运行。",
+      "applied": "两个管控正按已保存的值运行。",
+      "appliedOff": "按已保存的值仅运行一个管控。请让另一个保持停止。",
+      "untold": "有管控未应答，无法确认是否按已保存的值运行。",
+      "ignored": "安装已完成，但 {{hosts}} 上的管控以不同于已保存的值运行。请重新安装管控。若仍不同，请检查该主机的代理是否为旧版本，以及是否有未经代理启动的管控。",
+      "bothActive": "两个管控均应答为活动状态，可能同时驱动机器人 — 请停止其中一个。",
+      "noneAfterOutage": "两台主机因停电关机后再开机时，不会有任何管控启动。{{host}} 上的管控未开启自动启动，而已停止的 {{other}} 上的管控不会自行启动 — 请同时开启 {{host}} 的自动启动。两边都开启时，两者也不会同时运行。",
+      "startedInPlace": "由人员启动的 {{host}} 上的管控正代替 {{other}} 驱动机器人。此时若失去 {{host}}，将没有可接续的一方 — 若要恢复冗余，请开启自动切换并保存，然后在 {{other}} 上安装管控。{{host}} 上的管控不会因此停止。",
+      "startedInPlaceOff": "由人员启动的 {{host}} 上的管控正代替 {{other}} 驱动机器人。此时若失去 {{host}}，将没有可接续的一方 — 若要恢复冗余，请在产线可以停止时开启自动切换并保存，停止两个管控，然后依次在 {{host}}、{{other}} 上安装管控。",
+      "offNeverOn": "若就此关闭，失去主用时人员无法启动备用。若要保留这一途径，请先在自动切换开启的状态下在两台主机上各安装一次，再关闭。",
+      "offForGood": "若要永久撤走备用主机，请在解决方案中关闭冗余以解除该对，然后在留下的主机上重新安装管控。",
+      "offUpgrade": "关闭期间无法升级备用上的管控。升级时，请开启自动切换并保存，在两台主机上安装后再关闭。若只有备用停留在旧版本，失去主用时可能无法接续。",
+      "autostartGo": "自动启动设置"
+    },
+    "rollout": {
+      "title": "已保存的值尚未生效",
+      "risk": "请在产线可以停止时开始，并在两台主机上连续完成安装。只有一台安装完成时若主用主机宕机，备用不会接管，须等主用主机恢复。",
+      "riskOn": "正在生效过程中。完成前若主用主机宕机，备用不会接管，须等主用主机恢复 — 请继续完成剩余步骤。",
+      "riskOff": "请在产线可以停止时开始，并连续完成全部步骤。停止待机管控后，若失去活动管控，将没有可自行接管的一方。",
+      "activeUntold": "无法确认哪一方为活动。请先检查管控是否应答。",
+      "stop": "停止两个管控：{{hosts}}",
+      "stopUntold": "停止两个管控",
+      "stopStandby": "停止待机管控：{{hosts}}",
+      "stopStandbyUntold": "停止待机管控",
+      "install": "在 {{hosts}} 上安装管控",
+      "installUntold": "在活动管控的主机上安装管控",
+      "leaveStopped": "让 {{hosts}} 上的管控保持停止",
+      "leaveStoppedUntold": "让已停止的待机管控保持停止",
+      "done": "已完成",
+      "stopGo": "停止 {{host}}",
+      "installGo": "前往安装",
+      "unreached": "{{host}} 的代理没有应答。请先恢复与该主机的连接，再继续。",
+      "unresponsive": "{{host}} 上的管控在运行但无响应，无法在此停止。请在安装页面查看其状态。"
+    },
+    "stop": {
+      "title": "停止 {{host}} 上的管控",
+      "body": "若该管控正在驱动机器人，机器人将停止。仅当以冗余方式运行且另一方能够接管时，才由另一方继续驱动。",
+      "failed": "未能停止：{{reason}}"
+    },
+    "installing": {
+      "restarts": "安装会重新启动 {{host}} 上的管控，已停止的管控也会启动。",
+      "carries": "已保存的冗余设置会一并生效。可以再次选择当前版本。",
+      "stopOther": "停止 {{other}} 上的管控",
+      "stopped": "已停止 {{other}} 上的管控。现在请重试。",
+      "former": "{{other}} 上的管控已不再与此管控成对，但曾成对的两个管控同时运行时可能驱动同一批机器人。若两者已无关联，请删除 {{host}} 上的管控安装并重新登记。",
+      "orSeen": "若无法恢复主机 {{other}}，请在现场亲自确认其管控已停止，然后继续。",
+      "orTakeOver": "若无法再次启动 {{other}} 上的管控，请确认可能缺少订单后，在 {{host}} 上接续。",
+      "turnOffFirst": "若无法恢复主机 {{other}}，请在「管控冗余」页面将自动切换保存为「关闭」，然后在 {{host}} 上再次点击「启动」。届时可确认 {{other}} 上的管控已停止并接续。",
+      "records": {
+        "other": "最后的记录在 {{other}} 上，若在 {{host}} 上接续，可能缺少订单。",
+        "unknown": "无法得知最后的记录在哪台主机上，若在 {{host}} 上接续，可能缺少订单。"
+      },
+      "seen": {
+        "start": "已确认停止，启动",
+        "install": "已确认停止，安装"
+      }
+    },
+    "add": {
+      "title": "添加管控冗余对",
+      "submit": "添加",
+      "name": "名称",
+      "nameTaken": "名称已存在",
+      "mainHost": "主主机",
+      "backupHost": "备主机",
+      "sameHost": "主与备必须是不同的主机"
+    },
+    "deleteBlocked": {
+      "usedBy": "解决方案 {{name}} 运行在该对上 — 请先关闭其冗余",
+      "held": "该对的管控持有租约 — 请先停止该对"
+    },
+    "deleteRefused": "该对在此期间已被使用 — 已重新读取列表",
+    "gone": "该对在此期间已被删除 — 已重新读取列表",
+    "maskRefusedAway": "「{{name}}」对的数据库保存被拒绝 — 不能以隐藏的密码（***）保存。请重新编辑该对并输入密码",
+    "changedAway": "「{{name}}」对的数据库保存被拒绝 — 其设置在此期间已在别处更改。请重新编辑该对并确认",
+    "seen": {
+      "title": {
+        "start": "启动 {{host}} 上的管控",
+        "install": "在 {{host}} 上安装管控"
+      },
+      "risk": "若 {{other}} 上的管控仍在运行，两个管控会同时驱动机器人。请在该主机上亲自确认其管控已停止。",
+      "mayLack": {
+        "other": "最后的记录在 {{other}} 上。{{other}} 已应答的订单中，可能有一部分不在 {{host}} 上。此处无法得知是否缺少。",
+        "unknown": "无法得知最后的记录在 {{other}} 上还是在 {{host}} 上。若在 {{other}} 上，其已应答的订单中可能有一部分不在 {{host}} 上。"
+      },
+      "check": "我已在主机 {{other}} 上确认其管控已停止",
+      "checkTakesOver": "我已确认 {{other}} 上的管控已停止，并知道可能缺少订单",
+      "checkFirst": "请先勾选已确认停止",
+      "onRecord": "确认人会记入历史"
+    }
+  },
+  "guide": {
+    "title": "页面说明",
+    "open": "页面说明",
+    "close": "关闭",
+    "notice": "公告",
+    "unread": "未读公告",
+    "pages": {
+      "organizations": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "一份名录",
+            "body": "名录只有一份，角色有两种 — 所有者与制造商。「所有的…」属于该组织，「制造的…」是该组织制造的目录项。"
+          },
+          "s2": {
+            "title": "该组织的数据",
+            "body": "点击卡片即可将对应列表按该组织筛选。"
+          },
+          "s3": {
+            "title": "删除与停用",
+            "body": "仍有引用时无法删除 — 清理引用后再删。切换为停用后，新数据不能再指定该组织，既有引用作为历史保留。"
+          }
+        }
+      },
+      "users": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "角色上限",
+            "body": "只能授予不高于自己等级的角色，开发者等级仅开发者可授予。无法修改角色高于自己的账户 — 没有按组织的上限。"
+          },
+          "s2": {
+            "title": "四种角色",
+            "body": "阶梯是全序包含 — 开发者 ⊃ 管理员 ⊃ 经理 ⊃ 操作员，上级角色拥有下级的全部权限。但软件包 · 发布登记与强制终止仅开发者可做 — 管理员也不行。 权限由角色决定，不支持按用户单独授权。"
+          },
+          "s3": {
+            "title": "密码",
+            "body": "由管理员直接指定新密码。现场为内网，不发送邮件。"
+          },
+          "s4": {
+            "title": "账户锁定",
+            "body": "锁定的账户仅无法登录。其历史与所创建的数据保持不变。"
+          },
+          "s5": {
+            "title": "编辑",
+            "body": "卡片以只读打开。按「编辑」修改联系方式、角色、组织后保存 — 更改角色后权限表随之变化。用户名不可更改，密码通过「更改密码」单独设置。"
+          },
+          "s6": {
+            "title": "账户申请",
+            "body": "没有账户的人可在登录页面申请账户。申请的账户处于「待启用」状态，无法登录。管理员指定角色和组织并启用后即可登录。拒绝后该账户被删除，用户名可再次使用。"
+          }
+        }
+      },
+      "backgrounds": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "背景与版本",
+            "body": "背景只有一个，发布版本可有多个。发布新版本后旧版本原样保留。"
+          },
+          "s2": {
+            "title": "背景说明 · 版本来源",
+            "body": "背景说明表示这是哪里（固定）。版本没有人工填写的说明 — 只记录发布者与来源（导入 · 空白 · 恢复）。"
+          },
+          "s3": {
+            "title": "添加",
+            "body": "文件来源：选择原稿后进入图层映射 · 发布 — 尺寸由分析值填入并锁定。空白背景：仅填写尺寸 — 以原点 (0, 0) · 米为单位的框架生成 v1。"
+          },
+          "s4": {
+            "title": "恢复",
+            "body": "在「版本」标签页把旧版本作为新版本恢复。历史不会被删除，恢复本身也是一个版本。"
+          },
+          "s5": {
+            "title": "引用的解决方案",
+            "body": "固定了此背景的解决方案及其固定版本。固定版本低于最新时会显示箭头 — 重新固定在解决方案详情中进行。"
+          },
+          "s6": {
+            "title": "尚未提供",
+            "body": "接受的文件为 DXF · PNG — PDF 导入准备中。「打开编辑器」从最新版本出发校正原点 · 比例 · 旋转，「保存」将结果生成为新版本 — 栅格（PNG）原件没有线段，无法打开。通过文件创建新版本请使用「从文件创建新版本」向导。"
+          },
+          "s7": {
+            "title": "导入向导",
+            "body": "「从文件创建新版本」以全屏页面打开（新背景由「+ 添加」连同文件一起创建）。图层映射的预览是发布渲染器绘制的真实图纸，尚未反映导入方式。「其余全部设为 …」只作用于尚未分类的图层。坐标系步骤的现场范围是预览，实际范围由服务器基于未排除的几何计算。图像原件以每像素米数填写比例（例如 0.05 = 每像素 5 厘米）。"
+          }
+        }
+      },
+      "robots": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "型号与个体",
+            "body": "型号是目录，个体是现场的实物。个体按前缀 · 起始编号 · 数量批量创建。初始位置（x · y · 朝向）在此登记 — 选择个体所在解决方案的节点即可填入 x · y — 定位状态与实时位置在监控中查看。"
+          },
+          "s2": {
+            "title": "机器人种类",
+            "body": "移动 · 固定 · 人形 · 四足。种类决定个体字段 — 移动型有初始位置与朝向，固定型有安装位置 · 基座朝向，作业半径由型号承载。转弯半径仅转向式具有，晋级门禁会按每个转弯前后的链路长度核对。"
+          },
+          "s5": {
+            "title": "添加与编辑",
+            "body": "「+ 添加」只填写型号名 · 制造商 · 种类 — 创建后卡片以编辑状态打开，在那里填写其余字段。满电运行 · 充电时间是晋级门禁估算换电站备用电池数的依据。能力从列表中选择，目录之外的厂商能力以 x- 开头。"
+          },
+          "s3": {
+            "title": "软件",
+            "body": "序列号下方一行是该机器人已安装的软件版本。此处只读，安装 · 启动 · 停止 · 更新在软件页面进行。"
+          },
+          "s4": {
+            "title": "载货位",
+            "body": "按行 × 列 × 层声明后自动生成单元键 — A1 …，层数超过一层时附加层号如 A1-L2。增减以行 · 列 · 层为单位，不删除单个单元 — 故障单元关闭「使用」即可。选择单元：shift 连续 · ctrl 多选 · 拖动选区 · 表头选整层 · 整列。与设备类型「端口阵列」为同一组件。"
+          }
+        }
+      },
+      "equipments": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "三层",
+            "body": "类型是目录，个体是实物，布置是图纸上的位置。本页面承载前两者 — 放到图纸上是布局编辑器的职责。"
+          },
+          "s2": {
+            "title": "通用类型",
+            "body": "尚不清楚是何种设备时，先登记在系统提供的通用类型下。供应商确定后仅在个体上替换类型，布置 · 端口 · 直连通信保持不变。通用类型不会被删除。"
+          },
+          "s3": {
+            "title": "端口阵列",
+            "body": "增减以行 · 列 · 层为单位，不删除单个端口 — 故障端口关闭「使用」即可。键为 A1 …，层数超过一层时附加层号如 A1-L2。选择单元：shift 连续 · ctrl 多选 · 拖动选区 · 表头选整层 · 整列。点击单元格可设置别名、方向、偏移与使用，这些值会在登记个体时复制到该个体的端口 — 此后以个体的端口表为准。"
+          },
+          "s4": {
+            "title": "电源与协议",
+            "body": "电气规格由安装图纸承载。协议归本画面所有 — 按个体的每个端口选择，只有介质为 RF 的协议才会出现通信 ID 栏。协议正文在「设备协议」页面中修改。"
+          },
+          "s5": {
+            "title": "方向与接点偏移",
+            "body": "端口是入库还是出库、距接点多远，都是该实物及其停靠位的事实，放到任何图纸上都随之而行。因此正本在本画面。布局编辑器也可以修改接点偏移和通信 ID，保存编辑器时写入该设备 — 编辑器决定的是设备的位置、每个端口的接点节点，以及仅在该布置中关闭的「使用」。"
+          },
+          "s6": {
+            "title": "添加与编辑",
+            "body": "「+ 添加」只填写名称 · 种类 · 制造商 — 创建后卡片以编辑状态打开，在那里填写尺寸 · 端口阵列 · 规格。类型规格由该类型的所有个体共享，设备属性卡片中的值只属于那一台 — 留空则沿用类型值。个体的端口归个体所有，修改类型不会影响已登记的个体。通用类型不可修改。"
+          }
+        }
+      },
+      "protocols": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "协议属于客户",
+            "body": "不设无组织的全局协议。标准模板由系统提供且只读 — 复制后作为组织的协议。"
+          },
+          "s2": {
+            "title": "网格",
+            "body": "行是信号，列是阶段。点击单元决定该阶段是否置位该信号 — 修改后出现保存栏。"
+          },
+          "s3": {
+            "title": "引用的解决方案",
+            "body": "固定了此协议的解决方案及其固定版本。草稿解决方案尚未固定，显示为「计划」。"
+          },
+          "s4": {
+            "title": "编辑与版本",
+            "body": "「+ 添加」填写起始模板 · 名称 · 组织 · 介质 · 触点，创建后打开详情卡。卡片以只读打开。点击「编辑」修改名称 · 介质 · 触点 · 组织与网格后保存 — 若有解决方案固定了它，保存会产生新版本。在线固定保持不变，重新固定在解决方案详情中进行。"
+          },
+          "s5": {
+            "title": "删除",
+            "body": "有解决方案引用时无法删除。改为复制以创建新协议。"
+          },
+          "s6": {
+            "title": "恢复",
+            "body": "在「版本」标签页把旧版本作为新版本重新发布。历史不会被删除，恢复本身也是一个版本。"
+          }
+        }
+      },
+      "payloadTags": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "行驶配置由现场创建",
+            "body": "产品不附带任何行驶配置。按现场了解的性质（如液体、易振货物）各建一个配置，填写各轴限值、摩擦系数和振动区间。留空的轴表示该配置不作规定。"
+          },
+          "s2": {
+            "title": "立即生效",
+            "body": "修改配置后，使用此配置的所有载荷的行驶限值立即改变。载荷在该轴固定的数值优先。载荷正在使用的配置不能删除。"
+          }
+        }
+      },
+      "payloads": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "类型与个体",
+            "body": "仅开启个体追踪的类型登记个体。同一现场 RFID 载具追踪，托盘仅按类型运营。使用次数、最后位置和最后机器人目前不会自动填写。载荷被搬运后，列表中的位置也不会改变。"
+          },
+          "s2": {
+            "title": "添加个体",
+            "body": "按前缀 · 起始编号 · 数量批量创建。将生成的序列号可当场预览。"
+          },
+          "s3": {
+            "title": "尺寸与重量",
+            "body": "尺寸 · 重量由属性网格承载。名称旁不再重复。"
+          },
+          "s4": {
+            "title": "编辑",
+            "body": "类型卡片以只读打开。按「编辑」修改名称、追踪、尺寸、重量、装载方式、识别方式、材质、体积、备注后保存。关闭追踪后已登记的个体在本页面不再显示 — 不会被删除。"
+          }
+        }
+      },
+      "workInstructions": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "添加",
+            "body": "从空白开始或从文件导入。文件即「导出」下载的 JSON 原样 — 回传即生成带步骤的指导书。"
+          },
+          "s2": {
+            "title": "步骤",
+            "body": "步骤主体是机器人解释的自然语言正文，类别（移动 · 感知 · 操作 · 确认）可以不选。"
+          },
+          "s3": {
+            "title": "编辑与版本",
+            "body": "卡片以只读打开。点击「编辑」修改名称 · 组织 · 步骤后保存 — 若在线解决方案固定了此指导书，保存会产生新版本，否则原地保存。没有审批流程；在线解决方案固定的版本即为使用中的版本。"
+          },
+          "s4": {
+            "title": "恢复",
+            "body": "在「版本」标签页把旧版本作为新版本重新发布。历史不会被删除，恢复本身也是一个版本。"
+          }
+        }
+      },
+      "jobTemplates": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "骨架与订单",
+            "body": "作业模板是任务的骨架。空位由订单填充 — 空位来自步骤的节点，芯片上标有种类。"
+          },
+          "s2": {
+            "title": "添加",
+            "body": "从空白开始或从文件导入。步骤在卡片的「编辑」中修改 — 固定作业需要动作，作业指导书步骤需要指导书。节点栏填写节点名称或 {位点}，位点由订单填写。"
+          },
+          "s3": {
+            "title": "导出",
+            "body": "作业模板详情的「导出」将骨架下载为文件 — 与添加对话框的「从文件导入」往返。"
+          },
+          "s4": {
+            "title": "尚未提供",
+            "body": "带分支 · 同步的可视化 DAG 与已填充骨架预览将在模型细化后提供 — 当前骨架仅表示顺序步骤。"
+          },
+          "s5": {
+            "title": "编辑与版本",
+            "body": "作业样式每次保存都会产生新版本 — 保存栏会显示「保存后为 v{n+1}」。可在「版本」标签页恢复旧骨架，恢复本身也是一个版本。"
+          }
+        }
+      },
+      "software": {
+        "notices": {
+          "layers": {
+            "title": "三层",
+            "body": "软件包是系列，版本是其某一版，安装是实际装在主机上的那一份。安装 · 启动 · 停止 · 更新仅在「安装」标签页进行。"
+          },
+          "remote-ops": {
+            "title": "远程操作",
+            "body": "按钮依据观测到的状态开启与关闭。关闭的按钮当场说明原因 — 强制终止仅在无响应时开启。"
+          },
+          "org-inherit": {
+            "title": "所属组织",
+            "body": "组织在该主机的 probe-agent 上设定一次，同一主机的其他安装继承之。"
+          }
+        },
+        "sections": {
+          "s1": {
+            "title": "软件包",
+            "body": "名称与分类是软件包的身份，编辑时不更改 — 可改的是说明与制造商。分类不随版本变化，因此版本中不再指定；它只是标签，不会阻止安装 — 决定安装的只有主机操作系统。制造商是开发该软件的组织，与拥有安装的组织是不同的维度。"
+          },
+          "s2": {
+            "title": "版本",
+            "body": "版本添加在软件包之下 — 如需新软件包，请先在「软件包」标签页创建。一个版本按操作系统各自持有文件，同一版本的不同操作系统构建需分别上传。文件与哈希在添加时固定，构建时签发的签名不匹配则不会添加。文件上限 256 MB。"
+          },
+          "s3": {
+            "title": "安装",
+            "body": "分类与设备属于主机本身，登记时确定一次 — 安装时不再询问。安装与更新只能选择存在该主机操作系统文件的版本。"
+          },
+          "s4": {
+            "title": "发现",
+            "body": "发现通过广播 · mDNS 询问，各主机的 agent 作答。广播无法跨越子网，路由器另一侧的主机请在「本次搜索的地址」中填写 IP 地址来查找。若仍无响应，请使用「按地址直接登记」。"
+          },
+          "s5": {
+            "title": "权限",
+            "body": "添加软件包 · 版本仅限开发者。安装 · 启动 · 停止需要管理员及以上，强制终止仅限开发者。"
+          },
+          "s6": {
+            "title": "更新失败时",
+            "body": "安装失败时，机器人停在服务点，管控画面出现报警。请重新安装或取消更新。"
+          }
+        }
+      },
+      "solutions": {
+        "notices": {},
+        "sections": {
+          "s1": { "title": "生命周期", "body": "解决方案从草稿开始，通过晋级关卡后成为在线。同一背景的另一个解决方案上线时，之前在线的解决方案会归档——需先将其停止。" },
+          "s2": { "title": "添加", "body": "选择背景和已发布版本，以草稿开始。草稿绘制在所选版本上，发布新版本也不会移动——要迁移请使用「更新背景」。复制会带上原解决方案的构成。" },
+          "s3": { "title": "权限", "body": "晋级由 Admin 执行，其余变更由 Dev 或 Admin 执行。没有权限时按钮不显示；因当前状态无法使用的按钮会锁定，原因显示在提示中。" },
+          "s4": { "title": "编辑", "body": "组成 · 机器人分配 · 策略通过头部的「编辑」在卡片内修改，底部「保存」一次性保存。在线解决方案只能修改机器人分配。策略为规则与交通策略 JSON — 规则编辑界面位于 运营 > 规则。" },
+          "s5": { "title": "固定版本", "body": "草稿中选择的软件 · 协议 · 作业指示 · 作业模板在晋级时固定为当时的最新版本。上线方案按固定版本运行。" }
+        }
+      },
+      "layoutEditor": {
+        "notices": {},
+        "sections": {
+          "s1": { "title": "放置", "body": "在「放置」页选择已登记的设备，然后点击图面即放置于该处。编辑器不创建设备——新设备请在「设备」页面中登记。" },
+          "s2": { "title": "移动锁", "body": "每次打开编辑器时移动都会锁定。新放置和编辑区域顶点不受影响。要拖动已放置的节点和设备，请点击标题栏中的「移动已锁定」解锁。" },
+          "s3": { "title": "保存与离开", "body": "保存会重新写入图面上的区域、节点、链路、端口和设备布置。有未保存的更改时，关闭或刷新前会询问一次。" },
+          "s4": { "title": "可编辑的解决方案", "body": "只能修改草稿解决方案。在线和归档的解决方案以只读方式打开——要修改请复制为新草稿。" }
+        }
+      },
+      "fleetPairs": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "是什么",
+            "body": "把两个管控绑成一对，一方停止时由另一方接管。本服务器作为见证者只把租约交给一方。冗余对不属于单个解决方案：多个解决方案可选择同样的两个安装。"
+          },
+          "s2": {
+            "title": "持有方 · 备用数据库",
+            "body": "持有方是当前持有租约的主机。备用数据库是持有方最后报告的另一主机数据库状态；仅在同步时备用管控才会自行接管。"
+          },
+          "settings": {
+            "title": "冗余设置",
+            "body": "已保存的值会在下次安装管控时送到该主机。因此并列显示已保存的值与运行值，两者不同时显示与更改相符的步骤。运行值是直接向各管控询问的答复，未应答则为未知。开启或关闭自动切换、更改数据库布置时，须先停止管控，以免两个管控同时驱动机器人，否则安装会被拒绝。若无人能确认另一管控是否已停止，在其代理应答之前也会拒绝启动。对于已关闭自动切换的冗余对或已解除的冗余对，在该主机上亲自确认其已停止的人员可留下确认后继续。"
+          },
+          "s3": {
+            "title": "删除",
+            "body": "有解决方案运行在该对上，或该对的管控持有租约时不能删除。请先关闭解决方案的冗余或停止该对。"
+          },
+          "s4": {
+            "title": "权限",
+            "body": "添加、删除和修改数据库地址需要管理员(administrator)及以上。密码显示为 ***；原样保存会保留已存密码。"
+          }
+        }
+      },
+      "settings": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "设定什么",
+            "body": "批量添加对话框打开时填入前缀栏的默认值。可当场修改，修改仅对该次生效。"
+          },
+          "s2": {
+            "title": "无人输入的路径",
+            "body": "导入 · API 等无处询问前缀的路径直接使用此值。"
+          },
+          "s3": {
+            "title": "权限",
+            "body": "仅管理员（administrator）可编辑。其下角色只能查看。"
+          },
+          "s4": {
+            "title": "与监控保留值不同",
+            "body": "历史 · 录制 · 订单的保留期限因管控而异，位于回放栏的「管控设置」。本页面仅承载 Solution 服务器的全局值。"
+          },
+          "s5": {
+            "title": "晋级门禁比例",
+            "body": "「充电器与机器人比例」是晋级门禁充电器检查使用的值。充电器数少于 ⌈比例 × 分配机器人数⌉ 时记录为提示，不阻止晋级。 默认 30% 源自现场经验：70% 的机器人持续工作，其余 30% 可同时充电。"
+          },
+          "s6": {
+            "title": "服务器名称",
+            "body": "其他 Solution 服务器扫描现场时，以此名称显示在本服务器注册的主机。不能为空，最多 80 个字符。"
+          },
+          "s7": {
+            "title": "时间基准",
+            "body": "选「外部 NTP」时本服务器主机跟随所填写的现场 NTP 地址（最多 8 个）；选「本服务器时钟」时以自身时钟为基准。无论哪种，本服务器都为其管理的主机提供时间。没有外部基准时会一直显示。"
+          },
+          "s8": {
+            "title": "容差",
+            "body": "主机时钟与本服务器时钟相差达到警告阈值记为警告，达到错误阈值记为错误，从下一次测量（一分钟内）起生效。「时间同步」上的数字是警告或错误的主机数。"
+          }
+        }
+      }
+    }
+  },
+  "server": {
+    "live_needs_world_pack": "实机解决方案必须有世界包 — 「背景组装」检查必须通过，例外批准或强制批准都不能代替。若是实机解决方案，请复制后重新升级",
+    "rollback_pack_missing": "没有可恢复的世界包记录，无法回滚 — 请复制后重新升级",
+    "rollback_pack_mismatch": "记录的世界包与哈希不符，无法回滚 — 请复制后重新升级",
+    "changed_while_promoting": "检查期间解决方案已更改 — 请重新执行升级",
+    "simulation_not_draft": "解决方案 {{solution}} 不是草稿，无法更改其仿真场景 — 请克隆后在草稿中更改",
+    "solution": {
+      "live_exists": "此背景已有实机解决方案——请重新读取后再晋级",
+      "live_owns_no_simulators": "实机解决方案不能指定仿真器——请清空仿真器，或保持仿真模式",
+      "live_gate_on_record": "实机解决方案的关卡判定是记录——例外只能在草稿上修改",
+      "fleet_address_unknown": "无法获知该解决方案的管控地址：{{reason}}",
+      "order_sim_address_unknown": "无法获知该解决方案的订单仿真器地址：{{reason}}",
+      "map_version_not_published": "所选背景版本不是此解决方案背景的已发布版本——请重新选择",
+      "stop_before_fleet_change": "请先停止解决方案——管控使用启动时的安装运行",
+      "live_definition_frozen": "实机解决方案的构成不能修改——请复制后修改",
+      "retired_read_only": "已归档的解决方案为只读——请复制后修改",
+      "profile_frozen": "草稿之后的运行模式只能通过晋级更改",
+      "assignment_not_instance": "分配的机器人中有已删除的（{{id}}）——请从分配中移除后保存",
+      "assignment_other_model": "分配的机器人（{{id}}）型号已变更——请重新读取后分配",
+      "not_running_no_sync": "未运行的解决方案没有可同步的管控——请先启动",
+      "fleet_sync_failed": "无法同步到管控：{{reason}}",
+      "no_fleet_configured": "解决方案未选择管控安装，服务器也未配置管控地址（FLEET_GRPC_URL）",
+      "not_in_simulation_no_sync": "只有以仿真模式运行的解决方案可以同步仿真器——请先启动",
+      "no_order_simulator_configured": "服务器未配置订单仿真器（ORDER_SIM_GRPC_URL）",
+      "order_sim_sync_failed": "无法同步到订单仿真器：{{reason}}",
+      "delete_running": "运行中或停止中的解决方案不能删除——请先停止",
+      "delete_live": "实机解决方案不能删除——请先晋级另一个解决方案",
+      "already_running": "解决方案已在运行——请重新读取查看状态",
+      "retired_cannot_start": "已归档的解决方案不能启动——请先重新晋级为实机",
+      "live_profile_needs_promotion": "实机模式的解决方案须先通过晋级关卡——请晋级为实机",
+      "started_fleet_failed": "解决方案已启动，但未能向管控交付机器人：{{reason}}",
+      "started_scenario_failed": "解决方案已启动，但未能推送仿真场景：{{reason}}",
+      "stopping_scenario_failed": "解决方案正在停止，但未能停止仿真器：{{reason}}",
+      "not_stopping": "只有停止中的解决方案可以确认停止——请重新读取查看状态",
+      "profile_change_while_active": "运行或停止过程中不能更改运行模式——请先停止",
+      "already_live": "该解决方案已是实机状态",
+      "running_before_promote": "请停止解决方案（待管控完成）后再晋级",
+      "current_live_running": "当前实机解决方案正在运行——请先停止再切换",
+      "policy_unknown_keys": "策略中有不属于任何管控选项的键：{{keys}}",
+      "policy_out_of_range": "策略值 {{key}} 超出范围",
+      "policy_low_soc_not_below_target": "开始充电的电量必须低于目标电量",
+      "policy_invalid": "无法读取策略：{{reason}}",
+      "simulators_missing": "要以仿真模式启动，请先为解决方案指定订单模拟器和机器人模拟器 — 启动解决方案时会一并启动该软件",
+      "order_simulator_missing": "要以仿真模式启动，请先为解决方案指定订单模拟器 — 启动解决方案时会一并启动该软件",
+      "robot_simulator_missing": "要以仿真模式启动，请先为解决方案指定机器人模拟器 — 启动解决方案时会一并启动该软件"
+    },
+    "resource": {
+      "not_found": "找不到该对象——可能已被删除，请重新读取列表",
+      "changed": "期间已被他人修改——请重新读取后再保存"
+    },
+    "record": {
+      "duplicate": "已存在相同的值，无法保存（约束 {{constraint}}）",
+      "reference_invalid": "引用关系不成立——所选对象已被删除，或仍有其他数据使用此项（约束 {{constraint}}）",
+      "check_violated": "值超出允许范围（约束 {{constraint}}）"
+    },
+    "equipment_type": {
+      "name_taken": "已存在同名的设备类型——请使用其他名称",
+      "system_keeps_kind": "系统设备类型的类别不能更改",
+      "system_undeletable": "系统设备类型不能删除",
+      "in_use": "有 {{count}} 台设备使用此类型——请先删除或更换其类型"
+    },
+    "organization": {
+      "code_taken": "已存在相同代码的组织——请使用其他代码",
+      "name_taken": "已存在同名的组织——请使用其他名称",
+      "referenced": "仍有 {{count}} 条数据引用此组织，无法删除——请改为停用"
+    },
+    "payload_tag": {
+      "name_taken": "已存在同名的行驶配置——请使用其他名称",
+      "in_use": "有 {{count}} 种载荷使用此行驶配置——请先从载荷中移除"
+    },
+    "payload": {
+      "name_taken": "已存在同名的载荷类型——请使用其他名称",
+      "cog_above_height": "重心高度 {{cog}} mm 高于载荷高度 {{height}} mm——请修改",
+      "tags_missing": "所选的部分行驶配置已被删除——请重新读取后保存",
+      "name_held_by_live": "实机解决方案 {{solution}} 声明了此载荷类型且订单按名称引用，名称不能更改——请在新版本解决方案中声明新类型",
+      "system_undeletable": "通用系统载荷类型不能删除",
+      "in_use_by_units": "有 {{count}} 个个体使用此类型——请先删除或迁移",
+      "declared_by_solutions": "有 {{count}} 个解决方案声明了此载荷——请先从中移除"
+    },
+    "protocol": {
+      "name_taken": "该组织已有同名协议——请使用其他名称",
+      "medium_none_with_signals": "介质为“无信号”的协议不与设备交换信号——请删除信号或更改介质",
+      "run_too_long": "一次执行有 {{count}} 个步骤——最多 {{max}} 个",
+      "stage_name_empty": "步骤 {{stage}} 没有名称",
+      "stage_expect_on_and_off": "步骤 {{stage}}：同时期望信号 {{signal}} 开和关",
+      "action_order": "步骤 {{stage}}：动作只能按进入停靠位、移载、移载完成、充电连接、充电断开、离开停靠位、过门的顺序各执行一次",
+      "transfer_done_early": "步骤 {{stage}}：“移载完成”等待尚未开始的移载",
+      "move_and_charge": "步骤 {{stage}}：一次执行只能移载或充电之一",
+      "disconnect_unconnected": "步骤 {{stage}}：“充电断开”打开了本次未闭合的接触器",
+      "transfer_unawaited": "步骤 {{stage}}：开始移载后没有“移载完成”步骤等待就结束了",
+      "charge_left_connected": "步骤 {{stage}}：闭合充电接触器后没有“充电断开”步骤就结束了",
+      "charge_needs_charging_role": "充电协议需要一个“充电中”角色的设备到机器人信号——只有充电器输出关闭后才能断开接触器",
+      "shared_stage_action": "步骤 {{stage}}：双向协议的公共步骤不在设备上执行动作——请放到分支步骤中",
+      "needs_material_role": "双向协议需要一个“运载物检测”角色的设备到机器人信号——由它决定分支",
+      "branch_no_condition": "分支 {{branch}}：没有任何设备信号用于选择它，永远不会被执行",
+      "branch_no_stages": "分支 {{branch}}：没有步骤——请添加",
+      "branch_first_stage_expect": "分支 {{branch}}：第一步必须期望信号 {{signal}}——分支按该应答选择",
+      "branch_material_unnamed": "分支 {{branch}}：须在开始移载的步骤之前指定 {{signal}} 为开或关——设备是否持有物料决定分支方向",
+      "branch_condition_repeated": "分支 {{branch}}：与另一分支条件相同——无法根据设备应答区分",
+      "signal_name_empty": "位 {{bit}} 的信号没有名称",
+      "signal_bit_taken": "信号 {{signal}}：位 {{bit}} 已被占用",
+      "signal_name_duplicate": "同一方向上有两个信号 {{signal}}",
+      "signal_role_taken": "信号 {{signal}}：同一方向的另一信号已承担该角色",
+      "robot_role_not_error": "信号 {{signal}}：机器人信号只能担任“错误”角色",
+      "role_needs_state_mirror": "信号 {{signal}}：该角色要求行为为“状态镜像”",
+      "role_needs_fault": "信号 {{signal}}：暂停和错误角色要求行为为“故障”",
+      "door_does_more": "门协议的执行只过门——请删除其他动作",
+      "door_needs_one_pass": "门协议必须恰好有一个“过门”动作步骤",
+      "pass_only_for_door": "只有门协议可以包含“过门”动作步骤",
+      "standard_readonly": "标准模板只读——请复制后使用",
+      "standard_undeletable": "标准模板不能删除",
+      "already_head": "已是最新版本——无需恢复",
+      "referenced": "有 {{count}} 个解决方案引用此协议，无法删除"
+    },
+    "payload_instance": {
+      "serial_taken": "已存在相同序列号的载荷个体",
+      "real_to_generic": "实际载荷类型的个体不能换回通用类型——仿真请复制一份",
+      "type_not_tracked": "该载荷类型未启用个体追踪——请先在载荷类型中启用",
+      "already_this_type": "该个体已属于此载荷类型",
+      "target_not_tracked": "“{{name}}”未启用个体追踪——请先为其启用",
+      "type_changes_by_swap": "个体的载荷类型只能通过“更换类型”修改——若期间已变更，请重新读取后保存"
+    },
+    "robot_instance": {
+      "serial_taken": "已存在相同序列号的机器人",
+      "has_install": "有软件安装绑定到此机器人，无法删除——请先删除安装",
+      "real_to_generic": "实际型号的机器人不能换回通用型号——仿真请复制一份",
+      "already_this_model": "该机器人已是此型号",
+      "kind_mismatch": "更换型号只能在同一种类内进行——“{{name}}”属于其他种类",
+      "updates_unfinished": "该机器人有 {{count}} 个未完成的软件更新——请先在更新记录中处理",
+      "assigned": "该机器人已分配在 {{count}} 个在线或运行中的解决方案中（{{names}}）——请先从这些解决方案的机器人分配中移除；若为在线解决方案，请将机器人移出现场后再移除",
+      "counters_refused": "机器人拒绝了请求：{{reason}}"
+    },
+    "sw_package": {
+      "name_taken": "已存在同名软件包——请使用其他名称",
+      "has_releases": "有版本的软件包无法删除——请先删除版本"
+    },
+    "release": {
+      "version_taken": "该软件包已有相同版本",
+      "os_registered": "该版本已登记该操作系统的构建——请以新版本上传",
+      "build_registered": "相同内容（SHA-256）的构建已登记",
+      "installed": "有安装正在使用此版本的构建，无法删除——请先删除安装",
+      "pinned": "有 {{count}} 个解决方案固定了此版本，无法删除",
+      "no_build_for_os": "此版本没有 {{os}} 构建（现有：{{available}}）",
+      "no_builds": "此版本没有任何构建——请先上传",
+      "hash_mismatch": "存储的软件包文件哈希与记录不符——文件已损坏，请重新上传",
+      "signature_invalid": "签名不匹配——请确认文件使用受信任的密钥签名"
+    },
+    "user": {
+      "username_taken": "该用户名已被使用（包括已删除账户）——请使用其他名称",
+      "username_reserved": "“{{username}}”是保留名称——不能使用 admin 或角色名称",
+      "username_invalid": "用户名最多 {{max}} 个字符，不能为空，首尾不能有空格",
+      "awaiting_activation": "该账户正在等待启用——请先启用",
+      "not_awaiting_activation": "该账户已启用",
+      "password_too_short": "密码至少需要 {{min}} 个字符",
+      "password_too_long": "密码不能超过 {{max}} 字节",
+      "lock_self": "不能锁定自己的账户",
+      "delete_self": "不能删除自己的账户",
+      "last_administrator_role": "不能更改最后一名管理员的角色——请先创建另一名管理员",
+      "last_administrator_delete": "不能删除最后一名管理员——请先创建另一名管理员"
+    },
+    "sw_instance": {
+      "agent_registered": "该代理已登记在安装台账中",
+      "duplicate_on_host": "该主机上已有此构建的安装",
+      "hosts_installs": "有安装依赖此主机代理，无法删除——请先删除这些安装",
+      "used_by_solution": "有解决方案指定了此安装，无法删除——请先从解决方案中移除",
+      "in_fleet_pair": "冗余对中的安装无法删除——请先解除冗余对",
+      "no_host_agent": "该安装未关联主机代理——远程操作只能通过代理进行",
+      "no_build_for_os": "版本 {{version}} 没有 {{os}} 构建——安装仅由主机操作系统决定",
+      "staging_broke_off": "下发过程中主机代理中断：{{reason}}",
+      "install_broke_off": "安装过程中主机代理中断：{{reason}}——请确认状态后再试",
+      "staging_silent": "下发过程中主机代理没有响应",
+      "install_silent": "安装过程中主机代理没有响应——请确认状态后再试",
+      "stage_refused": "主机代理拒绝下发：{{reason}}",
+      "staging_failed": "下发失败：{{reason}}",
+      "install_refused": "主机代理拒绝安装：{{reason}}",
+      "install_unconfirmed": "主机代理结束安装但未报告结果——请检查安装状态",
+      "install_failed": "安装失败：{{reason}}",
+      "install_failed_unexplained": "安装失败——代理未说明原因",
+      "nothing_requested": "{{address}} 的主机代理没有应答——未发出任何请求",
+      "nothing_stopped": "{{address}} 的主机代理没有应答——未强制终止任何进程",
+      "nothing_installed": "{{address}} 的主机代理没有应答——未安装任何内容",
+      "call_refused": "主机代理拒绝了请求：{{reason}}",
+      "control_refused": "软件拒绝了请求：{{reason}}",
+      "control_refused_unexplained": "软件拒绝了请求",
+      "force_stop_bound": "该安装绑定到机器人或设备——须先确认设备处于安全状态；只有主机级进程可以强制终止",
+      "force_stop_failed": "主机代理无法强制终止进程：{{reason}}",
+      "force_stop_failed_unexplained": "主机代理无法强制终止进程",
+      "host_address_spaces": "主机地址只能填写主机和端口，不能包含空格或换行",
+      "service_url_scheme": "服务地址必须以 http:// 或 https:// 开头",
+      "console_url_scheme": "控制台地址必须以 ws://、wss://、http:// 或 https:// 开头",
+      "not_registered": "所选安装（{{id}}）已不存在——请重新选择"
+    },
+    "fleet_pair": {
+      "name_taken": "已存在同名的冗余对——请使用其他名称",
+      "install_paired": "该管控安装已属于另一个冗余对",
+      "unnameable": "{{main}} 和 {{backup}} 的冗余对可用名称均已占用——请删除其中一个同名的冗余对",
+      "main_password_masked": "主用主机的数据库 URL 中的掩码密码与已存储的不一致——请输入密码",
+      "backup_password_masked": "备用主机的数据库 URL 中的掩码密码与已存储的不一致——请输入密码",
+      "database_changed": "读取后主机的数据库设置已变更——请重新读取",
+      "lease_held": "该冗余对的某个管控持有租约——请先停止冗余对",
+      "used_by_solution": "解决方案 {{solution}} 使用此冗余对——请先关闭其冗余",
+      "settings_refused": "接管所需时间请设为 {{min}} 至 {{max}} 秒",
+      "no_installs": "该冗余对没有管控安装实例，设置无处可发 — 请在解决方案中选择两个管控",
+      "other_running": "{{other}} 上的管控正在运行。现在启动 {{host}} 上的管控会使两者同时驱动机器人 — 请先停止 {{other}} 上的管控",
+      "other_running_by_report": "{{other}} 上的管控刚才报告仍在运行，但现在无法连接该主机，因此无法在此停止。启动 {{host}} 上的管控可能使两者同时驱动机器人 — 请到 {{other}} 停止其管控。停止后，或该主机刚刚关机时，请在 1 分钟后重试",
+      "other_unknown": "无法确认 {{other}} 上的管控是否已停止。若仍在运行，将与 {{host}} 上的管控同时驱动机器人 — 请先让 {{other}} 的代理恢复应答，再重试",
+      "takes_over": "最后驱动机器人的管控在 {{other}} 上，现已停止。若在 {{host}} 上接续，{{other}} 已应答的订单可能缺少一部分 — 若能启动 {{other}} 上的管控，请启动那一方",
+      "takes_over_records_unknown": "无法得知最后的记录在哪台主机上。{{other}} 上的管控现已停止。若最后驱动机器人的是 {{other}}，在 {{host}} 上接续时可能缺少订单 — 若知道最后由哪一方驱动，请启动那一方",
+      "other_held_last": "最后的记录在 {{other}} 上，因此安装或重启不会启动 {{host}} 上的管控，否则可能缺少 {{other}} 已应答的订单 — 请启动 {{other}} 上的管控，或开启自动切换并保存后在 {{host}} 上安装以同步记录。若无法恢复 {{other}}，可在 {{host}} 上点击「启动」，确认后接续",
+      "other_held_last_records_unknown": "无法得知最后的记录在哪台主机上，因此安装或重启不会启动 {{host}} 上的管控。若最后驱动机器人的是 {{other}}，可能缺少其已应答的订单 — 若知道最后由哪一方驱动，请启动那一方。在 {{host}} 上点击「启动」，确认后可接续",
+      "under_way": "正在安装或启动该冗余对的某个管控 — 请在结束后重试"
+    },
+    "simulation": {
+      "job_already_active": "该解决方案已有启用中的仿真——请重新读取后再选择"
+    },
+    "equipment": {
+      "has_install": "有软件安装绑定到此设备，无法删除——请先删除安装",
+      "ports_wired": "这些端口在布局中已连接到节点——请先解除连接：{{wired}}",
+      "port_comm_id_too_long": "端口 {{port}} 的通信 ID 不能超过 {{max}} 字节",
+      "port_protocol_missing": "端口 {{port}} 指向的协议不存在——请重新选择",
+      "port_protocol_other_organization": "端口 {{port}} 的协议“{{protocol}}”属于其他组织——请选择标准模板或本设备所属组织的协议",
+      "port_stage_out_of_range": "端口 {{port}}：协议“{{protocol}}”只有 {{count}} 个步骤，却为步骤 {{stage}} 设置了超时——请重新设置",
+      "kind_mismatch": "更换类型只能在同一类别内进行——“{{name}}”属于其他类别",
+      "placed": "该设备放置在 {{count}} 个解决方案布局中——请先从布局中移除",
+      "real_to_generic": "使用实际设备类型的设备不能换回通用类型——仿真请复制一份"
+    },
+    "auth": {
+      "invalid_credentials": "用户名或密码错误",
+      "user_gone": "账户已不存在——请重新登录",
+      "account_disabled": "账户已停用——请联系管理员",
+      "awaiting_activation": "账户正在等待启用——管理员启用后即可登录",
+      "signups_full": "已有 {{max}} 个账户等待启用，无法继续申请——请联系管理员"
+    },
+    "account": {
+      "locked": "账户已锁定——请稍后重试或联系管理员",
+      "locked_after_failures": "登录失败次数过多，账户已锁定——请稍后重试或联系管理员"
+    },
+    "permission": {
+      "user_management": "只有管理员及以上角色可以管理用户",
+      "assign_role": "不能分配高于自己的角色",
+      "edit_account": "不能编辑角色高于自己的账户",
+      "set_password": "不能修改角色高于自己的账户密码",
+      "lock_account": "不能锁定或解锁角色高于自己的账户",
+      "delete_account": "不能删除角色高于自己的账户",
+      "promotion": "只有管理员及以上角色可以晋级",
+      "software_install": "只有管理员及以上角色可以在主机上安装或更新软件",
+      "software_register": "只有开发者可以登记软件包",
+      "force_stop": "只有开发者可以强制终止主机进程",
+      "master_write": "只有管理员及以上角色可以修改登记信息",
+      "confirm_stop": "只有管理员及以上角色可以在没有管控确认的情况下确认停止",
+      "solution_operate": "只有经理及以上角色可以运行解决方案",
+      "override_write": "只有经理及以上角色可以在实机解决方案中启停对象",
+      "simulation": "只有管理员及以上角色可以使用仿真功能",
+      "part_replacement": "只有经理及以上角色可以记录部件更换",
+      "factory_baseline": "只有开发者可以设置机器人的出厂基准值",
+      "counters_restore": "只有经理及以上角色可以恢复机器人计数"
+    },
+    "agent": {
+      "no_scan_target": "没有扫描目标——请填写要搜索的地址，或检查服务器的 {{env}} 设置",
+      "scan_target_invalid": "扫描目标“{{target}}”不是 IP 地址——请更正所填地址；若未填写地址，请检查服务器的扫描设置",
+      "cloned": "代理 ID {{agent}} 从 {{count}} 个地址（{{addresses}}）应答——这些主机由同一磁盘映像克隆，身份重复。除一台外删除其余主机的 <root>/agent-id 并重启代理",
+      "no_build_for_os": "此版本没有该主机操作系统（{{os}}）的构建——请上传构建或选择其他版本",
+      "enrolled_here_before": "该主机已由此前的审批登记到本服务器，但台账记录已不存在——不转移接管则无法审批",
+      "enrolled_elsewhere": "该主机已登记到另一台服务器（“{{server}}”）——重新扫描后勾选“转移到本服务器”审批即可迁移，原服务器将无法再下达命令",
+      "unaddressable": "无法访问地址 {{address}}：{{reason}}",
+      "unreachable": "{{address}} 的主机没有应答——扫描后可能已下线，请重新扫描",
+      "describe_refused": "主机拒绝提供自身信息：{{reason}}",
+      "cloned_identity": "代理 ID {{agent}} 从多个地址应答——请先处理重复的身份",
+      "already_this_row": "该记录已使用此身份——无需重新绑定",
+      "identity_taken": "代理 ID {{agent}} 已绑定到另一个安装",
+      "row_not_host_agent": "该记录不是主机代理——只有代理记录可以重新绑定身份",
+      "other_os": "该记录运行 {{row_os}} 构建，但此主机报告 {{os}}——这是另一台机器，不是丢失身份"
+    },
+    "sw_update": {
+      "retry_not_failed": "只有失败的更新可以重新安装——请重新读取列表",
+      "cancel_not_allowed": "只有失败或等待中的更新可以取消——安装中的不会被打断，请重新读取列表"
+    },
+    "batch": {
+      "serials_taken": "有 {{count}} 个编号已存在：{{serials}}——请更改起始编号后重试；未创建任何项"
+    },
+    "job_template": {
+      "pinned": "有 {{count}} 个解决方案固定了此作业模板，无法删除",
+      "already_head": "已是最新版本——无需恢复"
+    },
+    "work_instruction": {
+      "pinned": "有 {{count}} 个解决方案固定了此作业指导书，无法删除",
+      "already_head": "已是最新版本——无需恢复",
+      "snapshot_unreadable": "无法读取版本 v{{version}}：{{reason}}"
+    },
+    "robot_model": {
+      "body_mass_not_positive": "车体质量必须大于 0——未知时请留空",
+      "slot_payloads_missing": "装载位引用的部分载荷类型已不存在——请重新选择",
+      "system_undeletable": "通用系统型号不能删除",
+      "in_use": "有 {{count}} 台机器人使用此型号——请先删除或更换型号",
+      "assigned": "该型号分配在 {{count}} 个解决方案中——请先从机器人分配中移除",
+      "settings_refused": "有 {{count}} 项设置无法保存",
+      "heading_deviation_within_departure": "航向误差必须不小于 {{least}}°——该型号的出发允许角度为 {{depart}}°"
+    },
+    "settings": {
+      "prefix_too_long": "编号前缀最多 {{max}} 个字符"
+    },
+    "background": {
+      "dxf_unreadable": "无法读取图纸（DXF）：{{reason}}",
+      "drawing_empty": "图纸中没有可绘制的几何图形（直线、多段线、圆或圆弧）",
+      "image_unreadable": "无法读取图片（PNG）：{{reason}}",
+      "image_empty": "图片没有任何像素",
+      "staged_import_gone": "暂存的导入已不存在——请重新上传图纸",
+      "source_missing": "此版本的源文件在磁盘上缺失，无法重新发布",
+      "duplicate_publish": "此背景已有用完全相同的图纸、图层映射和坐标系发布的版本",
+      "version_pinned": "该背景版本被解决方案固定——请先改固定到其他版本",
+      "newest_in_use": "这是解决方案所用背景的最新版本——删除会使其布局落到旧坐标系上",
+      "assets_missing": "此版本的文件在磁盘上缺失，无法恢复",
+      "already_newest": "已是最新版本——无需恢复",
+      "nothing_to_render": "没有可渲染的图形——至少需要一条结构或图纸线段",
+      "referenced": "仍有解决方案引用此背景或其世界包——请先删除这些解决方案"
+    },
+    "overlay": {
+      "live_solution": "实机解决方案的布局不能修改——请复制后修改",
+      "retired_solution": "已退役解决方案的布局不能修改——请复制后修改",
+      "wait_models_on_other_zone": "区域 {{zone}} 不是等待区，却仍保留等待机型——请先改回等待区、清除机型后再更改",
+      "comm_id_too_long": "端口 {{port}} 的通信 ID 不能超过 {{max}} 字节",
+      "curve_invalid": "链路 {{link}} 的曲线不可用：{{reason}}——请在编辑器中修改",
+      "curve_detached": "链路 {{link}} 的曲线端点距节点 {{node}} {{gap}} m——曲线必须从起点节点开始、到终点节点结束",
+      "curve_crosses_itself": "链路 {{link}} 的曲线与自身相交——请在编辑器中修改",
+      "unit_not_registered": "布局中有未登记的设备：{{units}}——请移除这些放置"
+    },
+    "override": {
+      "robot_unknown": "没有 ID 为 {{id}} 的已登记机器人——请先登记",
+      "live_only": "只有实机解决方案支持运行中启停——草稿请在布局编辑器中修改",
+      "fleet_state_unknown": "无法读取管控状态：{{reason}}"
+    },
+    "gate": {
+      "policy_invalid": "管控拒绝此策略：{{reason}} — 修正该值之前管控不会接受交接",
+      "policy_unknown_keys": "存在不属于任何管控选项的键：{{keys}} — 管控接收策略但不读取这些键",
+      "job_templates_without_steps": "{{count}} 个作业模板没有管控可执行的步骤：{{names}} — 至少添加一个步骤，才能用它接收订单",
+      "payload_weight_missing": "{{count}} 个载荷没有重量：{{names}} — 机器人按载荷重量决定加减速，并据此判断是否超载；请在「载荷」页面中填写重量",
+      "payloads_not_declared": "此方案未声明要搬运的载荷 — 请在“构成”页的“载荷”中选择",
+      "payload_size_missing": "{{count}} 个载荷无法计算倾覆极限：{{names}} — 没有长、宽和高（或重心高度）时，机器人只按其他极限行驶；请在「载荷」页面中填写",
+      "model_stance_missing": "{{count}} 个机器人型号无法计算倾覆极限：{{names}} — 没有支撑宽度、载物面高度和车体重心高度时，机器人不计算载货侧翻极限；请在「机器人」页面的型号中填写",
+      "no_carrying_model": "没有分配承载货物的机器人",
+      "job_templates_unusable_steps": "{{count}} 个作业模板含有管控无法执行的步骤：{{names}} — 每个步骤都需要已知的动作和目标，否则管控不会安装该模板",
+      "live_fleet_inherited": "继承当前实机解决方案 {{solution}} 的管控 {{fleet}}",
+      "live_fleet_default": "未选择管控，在服务器设置的地址上运行",
+      "live_fleet_missing": "未选择主管控 — 实机解决方案必须有主管控",
+      "live_fleet_missing_inherited": "当前实机解决方案 {{solution}} 没有主管控 — 请在停止状态下用「更改管控」选择后再升级",
+      "live_fleet_reserved": "{{host}} 是背景 {{background}} 的实机管控（{{solution}}）— 请选择其他管控",
+      "recorded_ports_changed": "要恢复的包中有 {{count}} 个端口此后在「设备」页面中被更改：{{ports}} — 回滚按记录的包原样运行。如果现场设备确实被移动或更换，请复制后重新绘制",
+      "recorded_ports_unknown": "没有可比较的记录包，未检查端口变化",
+      "no_doors": "路线上没有使用门协议的设备",
+      "no_door_passers": "未分配带有门介质 PIO 模块的机器人型号，没有机器人通过门",
+      "doors_misdrawn": "未按门绘制的门 {{count}} 个：{{doors}} — 在两侧各放一个由机器人执行的门端口，位于两个不同节点上并用链路相连，门放在两节点之间。管控只会打开并通过这样绘制的门，其他门会在关闭状态下被撞上",
+      "door_links_unlimited": "无限速的过门链路 {{count}} 条：{{links}} — 请为链路设置使机器人扫描区域保持在门宽之内的速度",
+      "door_size_missing": "缺少尺寸的门 {{count}} 个：{{doors}} — 请在门的设备类型中输入宽度（开口宽度）和深度（门扇轨迹）",
+      "doors_too_narrow": "比通行机器人窄的门 {{count}} 个：{{doors}} — 门宽必须不小于载货机器人的宽度。请检查门设备类型的宽度（开口宽度）",
+      "door_leaf_reaches": "停下的机器人落在门扇轨迹内的节点 {{count}} 个：{{nodes}} — 机器人在距节点到达半径处（门的一侧）停下。请将节点按所示距离移离门，若与相邻节点过近，也请稍微调整其间距",
+      "node_pairs_unsettled": "管控一并占用也无法解决的干涉节点对 {{count}} 个：{{pairs}}（间距 · 两个端口须同时作业的设备，或其中一侧停靠的机器人切断的路线 起点 ↛ 终点）— 请按其链路上最大机器人的旋转直径和侧向余量拉开两个节点",
+      "node_pairs_held": "管控作为一个节点占用的干涉节点对 {{count}} 个 — 两个节点不能同时使用，吞吐量相应下降：{{pairs}}（间距 · 型号）",
+      "wait_nodes_short_for_model": "可等待节点少于机器人数量的机器人型号 {{count}} 个：{{names}}（等待节点/机器人）— 请在更多等待节点或等待区域的「可等待型号」中加入该型号",
+      "node_pair_held": "{{a}} – {{b}}（{{gap}} m · {{models}}）",
+      "and_more": "另有 {{count}} 项",
+      "loaded_model": "{{model}}（载有「{{payload}}」）",
+      "overlay_unchecked": "叠加层须先通过结构校验",
+      "no_dimensions": "分配的机器人型号没有宽度和深度尺寸 — 请在「机器人」页面的型号中填写",
+      "no_robots": "没有分配机器人 — 请在机器人页签中至少分配一台，才能进入实机运行",
+      "too_few_nodes": "分配机器人 {{robots}} 台 > 启用节点 {{nodes}} 个 — 每台机器人都需要一个可停靠的节点",
+      "too_few_chargers": "充电桩 {{chargers}} 台 < 需要 {{need}} 台（机器人 {{robots}} 台 × {{percent}}%）— 比例可在设置 `gate.charger_ratio` 中更改",
+      "no_driving_model": "未分配可行驶的机器人型号",
+      "deviation_limits_missing": "没有偏离限值的机器人型号 {{count}} 个：{{names}} — 请在「机器人」页面的型号中填写路径偏离距离和航向误差",
+      "no_swap_station": "未放置换电站 — 若为充电方式的解决方案，由充电桩数量检查代替",
+      "model_cycle_missing": "缺少运行时间和充电时间的机器人型号 {{count}} 个：{{names}} — 请在「机器人」页面的型号中填写满电运行时间和充电时间",
+      "station_spares_missing": "缺少备用电池数的换电站 {{count}} 个：{{names}} — 请在设备类型参数中填写备用电池数",
+      "unnamed_swap_station": "换电站（未指定设备个体）",
+      "too_few_spare_batteries": "备用电池 {{spares}} 块 < 需要 {{need}} 块（{{units}} 台机器人的充电时间 ÷ 运行时间之和）— 请增加换电站的备用电池数，或核对机器人型号的时间值",
+      "policy_unread": "无法读取策略，未检查",
+      "payloads_gone": "声明的载荷中有 {{count}} 个未登记 — 请在“构成”页的“载荷”中修改声明",
+      "payloads_uncarried": "分配的机器人无法搬运的载荷 {{count}} 个：{{payloads}} — 请分配能搬运它们的机器人型号，或从声明中去掉",
+      "payload_no_forklift": "「{{name}}」（托盘 — 没有叉车机器人）",
+      "payload_no_slot": "「{{name}}」（没有带装载位的机器人）",
+      "payload_handling_missing": "缺少装载方式的载荷 {{count}} 个：{{names}} — 请在「载荷」页面中填写装载方式",
+      "too_few_wait_nodes": "可等待节点 {{nodes}} 个 < 分配机器人 {{robots}} 台 — 请在节点卡片中开启“维护 · 等待点”，或绘制等待区域",
+      "links_duplicated": "同一节点对上有多条链路（{{count}} 处）：{{links}} — 请只保留一条",
+      "links_zero_speed": "限速为 0 的链路 {{count}} 条：{{links}} — 0 表示禁止通行。不限速时请留空",
+      "links_crossing": "无节点而重叠或交叉的链路 {{count}} 对：{{pairs}} — 请在交会处设置节点或移动链路",
+      "ports_unreachable": "机器人无法到达的端口 {{count}} 个：{{ports}} — 请检查进入接触节点的链路（方向）",
+      "port_node_off": "{{port}} @ {{node}}（节点已停用）",
+      "port_no_inbound": "{{port}} @ {{node}}（没有进入的链路）",
+      "docks_wrong": "停靠位不合要求 {{count}} 处：{{ports}} — 请在接触节点上标记“停靠位”和“禁止旋转”，只从一个进入节点出入，进入和返回链路设为精确行驶并使姿态一致。每个设备端口都要测量并填写相对接触节点的偏移",
+      "dock_wrong": "{{ports}} @ {{contact}}（{{why}}）",
+      "dock_not_marked": "未标记“停靠位”",
+      "dock_rotation_allowed": "未标记“禁止旋转”",
+      "dock_not_dead_end": "不是尽头 — 进入链路 {{ins}} 条 · 离开链路 {{outs}} 条",
+      "dock_not_precise": "进入和返回链路不是精确行驶",
+      "dock_curved": "进入或返回链路是曲线 — 停靠位只能经直线链路出入",
+      "dock_entry_short": "进入链路 {{length}} m 不大于接触节点到达半径 {{radius}} m — 在进入节点上就会被视为已到达接触节点",
+      "dock_radii_overlap": "进入节点到达半径 {{entry_radius}} m + 接触节点到达半径 {{radius}} m 不小于进入链路 {{length}} m — 停在接触节点的机器人会被视为在停靠位之外",
+      "dock_heading_differs": "到达航向与离开航向相差 {{degrees}}° — 机器人在接触节点不旋转，两者必须一致",
+      "dock_offset_missing": "缺少相对接触节点的偏移",
+      "ports_without_protocol": "有通信 ID 但没有协议的端口 {{count}} 个：{{names}} — 请在设备类型的端口上指定协议",
+      "ports_unwitnessed": "无信号移载端口 {{count}} 个没有确认货物的依据：{{names}} — 请在端口上标记货物检测，或分配带货物传感器的机器人。若仅凭上位系统的报告运行，请对此检查设置例外",
+      "targets_unresolved": "作业模板中指向布局里不存在目的地的步骤 {{count}} 个：{{steps}} — 目的地须为节点 id、端口 id 或端口别名之一",
+      "targets_unresolved_ids": "作业模板中指向布局里不存在目的地的步骤 {{count}} 个：{{steps}} — 目的地须为节点 id 或端口 id 之一（现场选项 order_targets = id）",
+      "job_template_step": "「{{name}}」第 {{step}} 步 → {{target}}",
+      "curves_too_tight": "比「{{model}}」的曲线最小半径 {{radius}} mm 更急的曲线 {{count}} 处：{{curves}} — 请在弯曲处设置节点拆分链路，或把曲线拉直",
+      "curve_min_radius": "{{link}} 曲线最小半径 {{radius}} m",
+      "walls_unreadable": "无法读取固定背景中的墙体 — 请重新发布背景版本",
+      "links_through_walls": "穿过墙体的链路 {{count}} 条：{{links}} — 请移动节点；若是门，请设置例外",
+      "link_walls": "{{link}}（墙 {{walls}} 处）",
+      "links_parallel_close": "间距小于「{{model}}」宽度 {{width}} m 的平行链路 {{count}} 对：{{pairs}} — 请移动其中一条，或设置例外",
+      "two_way_shapes_differ": "两个方向形状不同的双向链路 {{count}} 对：{{pairs}} — 一条车道只能有一种形状。请删除一侧并按反方向重新绘制",
+      "two_way_narrow": "两台「{{model}}」无法交会的狭窄双向链路 {{count}} 对（需要 {{need}} m）：{{pairs}} — 请在链路卡片的“宽度”中填写实测值，或设置例外",
+      "two_way_width_unknown": "宽度未知的双向链路 {{count}} 对：{{pairs}} — 背景中两侧没有墙体，链路卡片的“宽度”也为空",
+      "drive_missing": "缺少驱动方式的机器人型号 {{count}} 个：{{names}} — 若为转向驱动，请同时填写转弯半径",
+      "turning_radius_missing": "缺少转弯半径的转向式机器人型号 {{count}} 个：{{names}} — 请在「机器人」页面的型号中填写",
+      "turns_too_tight": "「{{model}}」转弯半径 {{radius}} m 无法通过的折弯或曲线 {{count}} 处：{{turns}} — 请加长折弯前后的链路、拉直曲线或设置例外",
+      "tight_turn": "{{node}}（{{from}}→{{node}}→{{to}}）折弯 {{angle}}° · 需要 {{need}} m > 链路 {{budget}} m",
+      "door_narrow": "{{door}} {{opening}} m < {{model}} {{width}} m",
+      "door_leaf_node": "{{node}} +{{distance}} m（{{door}}，{{model}}）",
+      "overlay_not_object": "叠加层不是对象",
+      "placement_units_missing": "布置 {{ids}} 引用的设备个体未登记",
+      "protocol_bodies_missing": "协议内容未固定的端口 {{count}} 个：{{ports}}",
+      "rf_ports_unaddressed": "没有通信 ID 的 RF 端口 {{count}} 个 — RF 协议需要机器人可呼叫的地址（端口 {{ports}}）",
+      "ports_without_node": "没有接触节点的端口 {{count}} 个 — 启用的端口必须指定机器人停靠的节点（端口 {{ports}}）",
+      "world_ir_invalid": "世界 IR 组装失败：{{reason}}",
+      "route_disconnected": "路径图不连通 — 主体（节点 {{body}} 个）之外的节点 {{count}} 个：{{groups}} — 请检查链路连接和方向。",
+      "nodes_isolated": "孤立（{{nodes}}）",
+      "nodes_no_exit": "无出口（{{nodes}}）",
+      "nodes_no_entry": "无入口（{{nodes}}）",
+      "nodes_cut_off": "无法与主体往返（{{nodes}}）",
+      "background_not_pinned": "没有固定的背景版本 — 请发布背景并固定该版本后再升级",
+      "background_not_published": "固定的背景版本不是该背景的已发布版本",
+      "overlay_missing": "没有叠加层 — 请绘制布局后再升级",
+      "overlay_invalid": "叠加层未通过结构校验：{{reason}} — 请在编辑器中修正后重新保存",
+      "rollback_pack_unrecorded": "没有可恢复的世界包记录 — 该解决方案此前在没有世界包的情况下实机运行。请复制后重新升级",
+      "rollback_pack_unusable": "无法恢复记录的世界包 — {{reason}}",
+      "no_engine": "尚无仿真引擎，未检查",
+      "pins_unresolved": "固定的软件、协议、作业指导书、作业模板或发布中有无法解析的项",
+      "port_removed": "{{port}}（已删除）"
+    }
+  },
+  "systemNames": {
+    "Probe standard door IR": "Probe 标准门 IR",
+    "Probe standard door RF": "Probe 标准门 RF",
+    "Probe standard charger": "Probe 标准充电器",
+    "Probe standard signal-less transfer": "Probe 标准无信号移载",
+    "Probe standard bidirectional IR": "Probe 标准双向 IR",
+    "Probe standard bidirectional RF": "Probe 标准双向 RF",
+    "Probe standard transfer IR": "Probe 标准移载 IR",
+    "Probe standard transfer RF": "Probe 标准移载 RF",
+    "Probe standard load IR": "Probe 标准装载 IR",
+    "Probe standard load RF": "Probe 标准装载 RF",
+    "Generic forklift": "通用叉车",
+    "Generic cobot": "通用协作机器人",
+    "Generic humanoid": "通用人形机器人",
+    "Generic manipulator": "通用机械臂",
+    "Generic quadruped": "通用四足机器人",
+    "Generic AGV": "通用 AGV",
+    "Generic AMR": "通用 AMR",
+    "Generic payload (tracked)": "通用载荷（追踪个体）",
+    "Generic payload (untracked)": "通用载荷（不追踪）",
+    "Charger": "充电器",
+    "Conveyor": "输送机",
+    "Door": "门",
+    "Elevator": "电梯",
+    "Shutter": "卷帘门",
+    "SwapStation": "换电站",
+    "Workstation": "工作站"
+  },
+  "systemStages": {
+    "Open request": "开门请求",
+    "Open confirmed": "开门确认",
+    "Dock and start": "对接·开始",
+    "Robot start": "机器人开始",
+    "Robot drop": "机器人放下",
+    "Robot drop done": "机器人放下完成",
+    "Robot dock": "机器人对接",
+    "Robot receive done": "机器人接收完成",
+    "Robot ready to receive": "机器人准备接收",
+    "Robot undock": "机器人脱离",
+    "Robot transfer": "机器人移载",
+    "Robot transfer done": "机器人移载完成",
+    "Robot end": "机器人结束",
+    "Robot ready": "机器人就绪",
+    "Disconnect": "断开",
+    "Equipment receive done": "设备接收完成",
+    "Equipment ready to receive": "设备准备接收",
+    "Equipment send": "设备发送",
+    "Equipment send done": "设备发送完成",
+    "Equipment end": "设备结束",
+    "Equipment ready": "设备就绪",
+    "Transfer": "移载",
+    "Load": "装载",
+    "End": "结束",
+    "Init": "初始化",
+    "Charge done": "充电完成",
+    "Charge request": "充电请求",
+    "Charging": "充电中",
+    "Pass": "通过",
+    "Close request": "关门请求",
+    "Close confirmed": "关门确认"
+  }
+}

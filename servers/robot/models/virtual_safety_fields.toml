@@ -1,0 +1,127 @@
+# A virtual robot with a safety scanner that switches field sets, an operating switch
+# held on automatic, a brake bank and a contactor bank. The control loop selects a field set every tick
+# and the robot drives no faster than the set the scanner has confirmed; the brake is
+# held while it stands and released to drive (ADR-079).
+
+[robot]
+name = "virtual-safety-fields"
+control_interval_ms = 20
+
+# What the robot checks at start-up by commanding or moving (ADR-090). Every model
+# carries this section; the checks that move nothing (every device answers within
+# its first-answer time) run on every start whatever it says. A step this build
+# cannot carry out is refused at start-up.
+[self_test]
+brake = "feedback"             # none | feedback | holding_torque; the release switches report it held
+brake_release_test = false     # release and engage again; needs an IMU fitted and brake = "feedback"
+# level_limit_deg = 2.0        # how far from level it may run, with brake_release_test = true
+main_contactor = "open_request" # plc | open_request | none; seen open, asked open when found closed
+main_contactor_reclose = "plc_auto" # plc_auto | manual_reset, with open_request
+localization_motion = "none"   # none | rotate_in_place
+# block_work_until_tested = false
+
+# How the robot drives a link drawn as a curve (ADR-096). Without it the robot
+# drives none and does not say it follows curves, so the fleet plans round them.
+[curve_drive]
+lateral_accel_mps2 = 0.5   # a bend of curvature k at no more than √(0.5 / k) m/s
+# join_offset_m = 0.01     # how far inside a join the robot may run as it turns in
+
+[simulation]
+level = "localization"
+
+[algorithms.navigation]
+type = "stub"
+
+[algorithms.perception]
+type = "stub"
+
+# The protective-stop device: E-Stop, fields and field sets. Its fields stay clear. It
+# reports its self test passed; self_test_fails = true makes it report it failed, and
+# self_test_silent = true makes it report no result: the start faults on either, the
+# second once self_test_s (1 to 600, 60 unless set) has passed since its first answer.
+[[devices]]
+id = "scanner_front"
+type = "virtual_safety_scanner"
+# speed_monitoring = true    # for speed_guard = "safety_controller"
+# self_test_fails = false
+# self_test_silent = false
+# self_test_s = 60
+
+# The operating switch: automatic | manual | maintenance.
+[[devices]]
+id = "operating_switch"
+type = "virtual_operating_switch"
+position = "automatic"
+
+# The brake bank: one motor-integrated brake per drive wheel, each taking a few device
+# cycles to engage or release, with release switches. stuck_released = true makes a bank
+# that does not hold, and the start faults on it.
+[[devices]]
+id = "brake"
+type = "virtual_brake"
+brakes = 2
+transition_cycles = 2
+# stuck_released = false
+
+# The contactor bank of a powered robot and the PLC behind its main contactor: main
+# closed, precharge and charge open. A full stop asks the PLC to cut the main contactor;
+# a reset that clears it lets the PLC precharge and close it again. Each move takes a
+# few device cycles. main_welded = true makes a main contactor that does not drop out on
+# a cut, and the start faults on it.
+# aux_feedback = true reports each contactor's auxiliary contact, which a model that
+# checks its charge contactor after a charge needs ([behavior_check]); charge_aux_hangs =
+# true has the charge contactor's hang closed, and that check fails on it.
+[[devices]]
+id = "contactor"
+type = "virtual_contactor"
+transition_cycles = 4
+# main_welded = false
+
+# The indicators: a tower lamp with a buzzer showing the robot's state and the start
+# warning.
+[[devices]]
+id = "lamp"
+type = "virtual_indicator"
+
+# Standing for longer than `standstill_s`, an automatic robot warns for `warning_s` and
+# holds still, its brake held, before it drives off.
+[start_warning]
+standstill_s = 10.0
+warning_s = 2.0
+
+[safety_fields]
+speed_guard = "software"
+
+[safety_fields.sizing]
+reaction_s = 0.3
+brake_decel_mps2 = 1.0
+supplement_m = 0.15
+obstacle_speed_mps = 0.0
+warning_reaction_s = 0.15
+normal_decel_mps2 = 0.5
+creep_speed_mps = 0.3
+min_band_m = 0.3
+max_reach_m = 10.0
+max_warnings = 10
+
+[[safety_fields.sets]]
+id = 0
+max_speed_mps = 0.3
+protective_m = 0.3
+situations = ["standing", "reverse", "rotate"]
+
+[[safety_fields.sets]]
+id = 1
+max_speed_mps = 0.8
+protective_m = 0.75
+situations = ["forward"]
+
+# At equipment the stage of work picks the set, where a model gives it one: the
+# equipment stands inside the usual fields. "docking" while driving in on the
+# docking leg, "transfer" while standing docked, "undocking" (else docking's set)
+# while driving out. A stage without a set leaves the motion to pick (ADR-089).
+# [[safety_fields.sets]]
+# id = 2
+# max_speed_mps = 0.1
+# protective_m = 0.1
+# situations = ["docking", "transfer"]

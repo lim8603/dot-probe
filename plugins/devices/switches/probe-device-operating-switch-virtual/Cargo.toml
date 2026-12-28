@@ -1,0 +1,15 @@
+[package]
+name = "probe-device-operating-switch-virtual"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Virtual operating switch: behavioural (not physical) OperatingSwitchPort held in one position, for Simulation-First boot (ADR-017)."
+
+[dependencies]
+probe-device = { path = "../../../../ports/probe-device" }
+probe-device-link-virtual = { path = "../../links/probe-device-link-virtual" }
+
+[lints]
+workspace = true

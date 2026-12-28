@@ -1,0 +1,166 @@
+# Test elements: placements that exercise a product function. `standing` says
+# why one is in a seed: site_fact (sites show it; `grounds` names the records) |
+# structural (it follows from the layout) | intent (put in on purpose). A spec's
+# `[[test_element]]` names one of these by id.
+#
+# [[test_element]]
+# id = "speed_door"
+# name = "..."
+# statement = "..."
+# standing = "site_fact"
+# grounds = ["M-22"]
+
+[[test_element]]
+id = "single_use_port"
+name = "한 번에 한 대 쓰는 포트"
+statement = "설비 포트 · 보관 설비 포트 · 셀 접근 지점 · 도킹 플랫폼처럼 한 번에 한 대만 짐을 주고받는 접점이며, 다른 로봇은 그 앞에서 기다린다."
+standing = "structural"
+grounds = ["F-0053", "F-0126"]
+
+[[test_element]]
+id = "elevator_session"
+name = "엘리베이터 한 세션 점유"
+statement = "엘리베이터 카를 한 번에 한 세션(로봇과 짐)만 쥐고, 다른 로봇은 승강장에서 줄을 서며, 층마다 나가는 방향이 다를 수 있다."
+standing = "site_fact"
+grounds = ["F-0133", "F-0134", "F-0135"]
+
+[[test_element]]
+id = "boundary_chain"
+name = "경계 자원 연속"
+statement = "에어샤워 · 롤러 도어 · 전실 · 자동 게이트 · 리프트처럼 한 번에 한 대 지나는 경계 자원이 한 경로 위에 잇달아 놓인다(로봇이 전실을 지나는 방식은 확인되지 않았다)."
+standing = "site_fact"
+grounds = ["F-0046", "F-0044"]
+
+[[test_element]]
+id = "intersection_one_at_a_time"
+name = "한 대씩 지나는 교차로"
+statement = "교차로를 한 번에 한 대씩 지나게 하는 규칙을 둔 교차로이며, 규칙을 지키며 지나는지와 그 앞의 대기를 시험한다(의도 배치)."
+standing = "intent"
+
+[[test_element]]
+id = "narrow_no_passing"
+name = "교행할 수 없는 협소 통로"
+statement = "두 로봇이 마주 지나기에 좁은 통로이며, 현장 기록은 폭뿐이고 교행 불가를 밝힌 사례는 없어 시험용으로 넣는다."
+standing = "intent"
+grounds = ["F-0088", "F-0089"]
+
+[[test_element]]
+id = "one_way_loop_with_branches"
+name = "단방향 순환과 양방향 막다른 가지"
+statement = "단방향 순환 본선에서 포트로 들어가는 양방향 막다른 가지가 갈라진다."
+standing = "site_fact"
+grounds = ["F-0130"]
+
+[[test_element]]
+id = "zone_limits"
+name = "구역 대수 · 방향 제한"
+statement = "구역 안에 동시에 들어가는 로봇 수나 지나는 방향을 제한하는 구역이다."
+standing = "site_fact"
+grounds = ["F-0136"]
+
+[[test_element]]
+id = "wait_pool"
+name = "전역 대기 풀"
+statement = "설비마다 딸리지 않고 현장 전역에 둔 대기 지점 풀이며, 대기 지점 수를 로봇 수보다 적게 두는 배치는 시험용이다."
+standing = "structural"
+grounds = ["F-0070", "M-08", "M-10"]
+
+[[test_element]]
+id = "head_on_deadlock"
+name = "정면 교착 · 순환 대기"
+statement = "양방향 단일 차선에서 마주 보는 두 대, 또는 고리를 이룬 네 대 이상이 서로 기다리는 배치이며, 교착을 드러내려고 넣는다."
+standing = "intent"
+grounds = ["F-0137"]
+
+[[test_element]]
+id = "blocked_path"
+name = "막힌 길목 · 임시 차단 구역"
+statement = "멈춘 로봇이나 작업 차량 때문에 길목 · 구역이 한동안 막히고 로봇이 돌아가야 한다."
+standing = "site_fact"
+grounds = ["F-0132"]
+
+[[test_element]]
+id = "charger_queue"
+name = "충전기 점유 · 대기열"
+statement = "충전기를 한 대가 쥐고 다른 로봇이 줄을 서거나 선점하는 자리다."
+standing = "structural"
+grounds = ["F-0069"]
+
+[[test_element]]
+id = "mixed_traffic"
+name = "사람 · 차량 · 로봇 혼재 동선"
+statement = "사람 · 지게차 · 견인차 · 이동 로봇이 같은 통로를 함께 쓰고, 마주 오는 통행이 어디서나 생길 수 있다."
+standing = "site_fact"
+grounds = ["F-0048", "F-0047"]
+
+[[test_element]]
+id = "mixed_fleet"
+name = "이기종 로봇 혼재"
+statement = "한 현장에서 크기와 종류가 다른 여러 이동 로봇이 함께 다닌다."
+standing = "site_fact"
+grounds = ["F-0001", "F-0004"]
+
+[[test_element]]
+id = "localization_frames"
+name = "로봇마다 다른 측위 좌표계"
+statement = "로봇마다 측위 좌표계가 달라 정합 없이 붙이면 위치가 어긋나는 구성을 시험하려고 넣으며, 레이아웃이 아니라 로봇 구성 요소다."
+standing = "intent"
+
+[[test_element]]
+id = "restart_rotation_at_equipment"
+name = "설비 앞 재기동 회전"
+statement = "설비 앞에서 껐다 켠 로봇이 하던 명령을 잊고 새 명령을 받아 그 자리에서 회전하면 설비와 부딪칠 수 있는 자리다."
+standing = "site_fact"
+grounds = ["M-12", "M-11"]
+
+[[test_element]]
+id = "reverse_entry_port"
+name = "후진 진입 · 회전 금지 포트 링크"
+statement = "포트 접점으로 들어가는 링크에 진입 자세(후진 · 옆)와 회전 금지를 거는 배치다."
+standing = "intent"
+
+[[test_element]]
+id = "floor_change_bottleneck"
+name = "층 이동 병목"
+statement = "엘리베이터 운행 시간이 길어지면 층을 오가는 반송 전체가 느려지는 병목을 드러내려고 넣는 배치다."
+standing = "intent"
+
+[[test_element]]
+id = "dock_door_queue"
+name = "도크 도어 점유 · 대기"
+statement = "반입 · 출하 도크 도어를 한 번에 한 트럭이 쓰고, 그 앞에서 로봇이 짐을 기다리는 자리다."
+standing = "structural"
+grounds = ["F-0071"]
+
+[[test_element]]
+id = "fixed_robot_cell"
+name = "고정 로봇 셀"
+statement = "관제 대상이 아니라 설비인 고정 로봇 셀이며, 포트 1 ~ 2 개에서 한 대씩 짐을 주고받고 도킹 허용오차를 두 단계로 둔다. 현장 근거가 아니라 시험용으로 넣는다."
+standing = "intent"
+grounds = ["F-0126", "F-0128"]
+
+[[test_element]]
+id = "speed_door"
+name = "스피드 도어"
+statement = "양극 · 음극 구역 사이를 오가는 통로의 스피드 도어이며, 표준 도어 규약(열림 요청 → 열림 확인 → 통과 → 닫힘 요청)으로 열고 문 앞뒤를 한 대만 드는 한 구역으로 둔다."
+standing = "site_fact"
+grounds = ["M-22"]
+
+[[test_element]]
+id = "sensor_door"
+name = "센서로 열리는 문(대조용)"
+statement = "센서로 저절로 열린다고 보고 규약 없이 평범한 링크로 두는 문이며, 규약을 쓰는 문과 한 현장에 섞여도 도는지 대조하려고 넣는다."
+standing = "intent"
+
+[[test_element]]
+id = "equipment_entry_door"
+name = "설비 반입 문"
+statement = "클린룸 때문에 평소 닫아 두고 설비를 들일 때만 여는 문이며, 평소 꺼 둔 링크를 반입 때만 켜서 운영 중 길이 열리고 닫히는 것을 시험한다."
+standing = "site_fact"
+grounds = ["M-23"]
+
+[[test_element]]
+id = "pass_behind_or_wait"
+name = "설비 안 로봇 뒤로 지나갈지 기다릴지"
+statement = "설비 도크에 들어가 있는 로봇의 차체가 옆 차선에 걸칠 수 있는 자리에서, 뒤따르는 로봇이 그 뒤로 지나갈지 기다릴지를 시험하려고 넣는 배치다."
+standing = "intent"

@@ -1,0 +1,23 @@
+[package]
+name = "probe-maintenance-sqlite"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "SQLite MaintenanceStore driver: the robot-local store of device aggregates, lifetime counters and their report chain (ADR-006 §7, ADR-091)."
+
+[dependencies]
+probe-recording = { path = "../../../../ports/probe-recording" }
+async-trait = { workspace = true }
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full", "test-util"] }
+
+[lints]
+workspace = true

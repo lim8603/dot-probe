@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<div style="{{ cWrap }}">
+
+  <!-- header -->
+  <div style="{{ header }}">
+    <div style="flex:1; min-width:0;">
+      <div style="{{ eyebrowRow }}">
+        <span style="{{ eyebrow }}">승격 게이트</span>
+        <span style="{{ contextTag }}">트리거: {{ triggerLabelText }}</span>
+      </div>
+      <div style="{{ title }}">{{ candidateNameText }}</div>
+      <div style="{{ sub }}">{{ candidateSubText }}</div>
+    </div>
+    <sc-if value="{{ showOverall }}" hint-placeholder-val="{{ true }}">
+      <div style="{{ overallChip }}"><span style="{{ overallDot }}"></span>{{ overallLabel }}</div>
+    </sc-if>
+  </div>
+
+  <!-- ===== TARGET SUMMARY (Run Bundle 매니페스트) ===== -->
+  <div style="{{ summaryHeadRow }}">
+    <span style="{{ summaryHeadTitle }}">대상 요약</span>
+    <span style="{{ summaryHeadTag }}">Run Bundle 매니페스트</span>
+  </div>
+  <div style="{{ summaryGrid }}">
+    <sc-for list="{{ summaryItems }}" as="si" hint-placeholder-count="6">
+      <div style="{{ si._cardStyle }}">
+        <div style="{{ summaryCellHead }}">
+          <span style="{{ summaryLabel }}">{{ si.label }}</span>
+          <sc-if value="{{ si.changed }}" hint-placeholder-val="{{ false }}"><span style="{{ changedDot }}"></span></sc-if>
+        </div>
+        <div style="{{ summaryValue }}">{{ si.value }}</div>
+      </div>
+    </sc-for>
+  </div>
+
+  <!-- fail warning banner -->
+  <sc-if value="{{ showWarn }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ warnBanner }}">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style="flex:none;"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+      <span>{{ warnText }}</span>
+    </div>
+  </sc-if>
+
+  <!-- approved banner -->
+  <sc-if value="{{ approved }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ okBanner }}">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style="flex:none;"><path d="M20 6 9 17l-5-5"></path></svg>
+      <span>{{ approvedText }}</span>
+    </div>
+  </sc-if>
+
+  <!-- rolled-back banner -->
+  <sc-if value="{{ rolledBack }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ rollbackBanner }}">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style="flex:none;"><path d="M3 12a9 9 0 1 0 2.64-6.36"></path><path d="M3 3v6h6"></path></svg>
+      <span>직전 버전으로 롤백되었습니다 · 라이브는 이전 승인 버전으로 복귀했습니다.</span>
+    </div>
+  </sc-if>
+
+  <!-- checklist -->
+  <div style="{{ listHeadRow }}">
+    <span style="{{ summaryHeadTitle }}">{{ listHeadTitle }}</span>
+    <sc-if value="{{ hasDecidedAt }}" hint-placeholder-val="{{ false }}"><span style="{{ summaryHeadTag }}">{{ decidedAtText }}</span></sc-if>
+  </div>
+  <div style="{{ listBox }}">
+    <sc-for list="{{ items }}" as="it" hint-placeholder-count="4">
+      <div style="{{ it._rowStyle }}">
+        <div style="{{ it._iconWrap }}">
+          <sc-if value="{{ it._pass }}" hint-placeholder-val="{{ true }}"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"></path></svg></sc-if>
+          <sc-if value="{{ it._fail }}" hint-placeholder-val="{{ false }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"></path><path d="M6 6l12 12"></path></svg></sc-if>
+          <sc-if value="{{ it._pending }}" hint-placeholder-val="{{ false }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></sc-if>
+        </div>
+        <div style="flex:1;">
+          <div style="{{ itemTitle }}">{{ it.title }}</div>
+          <div style="{{ itemSummary }}">{{ it.summary }}</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:16px;">
+          <span style="{{ it._statusStyle }}">{{ it.statusLabel }}</span>
+          <a href="#" style="{{ detailLink }}">상세 →</a>
+        </div>
+      </div>
+    </sc-for>
+  </div>
+
+  <!-- footer actions — 라이브는 실행 줄이 없다 -->
+  <sc-if value="{{ showFooter }}" hint-placeholder-val="{{ true }}">
+    <div style="{{ footer }}">
+      <div style="{{ footerNoteCol }}">
+        <sc-if value="{{ hasFooterNote }}" hint-placeholder-val="{{ true }}"><div style="{{ footerNoteStyle }}">{{ footerNote }}</div></sc-if>
+        <div style="{{ invariantRow }}">{{ lockIconEl }}배경당 라이브 솔루션은 최대 1개입니다.</div>
+      </div>
+      <div style="display:flex; align-items:center; gap:10px; flex:none;">
+        <sc-if value="{{ approved }}" hint-placeholder-val="{{ false }}">
+          <button style="{{ rollbackBtn }}" disabled="{{ actOff }}" title="{{ actTip }}" onClick="{{ onRollback }}">직전 버전으로 롤백</button>
+        </sc-if>
+        <sc-if value="{{ isDraft }}" hint-placeholder-val="{{ true }}">
+          <button style="{{ forceBtn }}" disabled="{{ actOff }}" title="{{ actTip }}" onClick="{{ openDialog }}">강제 승인</button>
+          <button style="{{ approveBtn }}" disabled="{{ actOff }}" title="{{ actTip }}" onClick="{{ onApprove }}">승인 → 라이브로 전환</button>
+        </sc-if>
+        <sc-if value="{{ isArchived }}" hint-placeholder-val="{{ false }}">
+          <button style="{{ reactivateBtn }}" disabled="{{ actOff }}" title="{{ actTip }}" onClick="{{ onReactivate }}">재활성화</button>
+        </sc-if>
+      </div>
+    </div>
+  </sc-if>
+
+  <!-- FORCE-APPROVE DIALOG -->
+  <sc-if value="{{ dialogOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ overlay }}">
+      <div style="{{ dialog }}">
+        <div style="{{ dlgTitle }}">강제 승인</div>
+        <div style="{{ dlgBody }}">일부 검증 항목이 통과하지 못했습니다. 강제로 승격하려면 사유를 입력하세요. 이 기록은 감사 로그에 남습니다.</div>
+        <div style="{{ fieldLabel }}">강제 승인 사유 <span style="color:" + t.errInk + ";">*</span></div>
+        <textarea style="{{ textarea }}" placeholder="예: 벤치마크 미달은 측정 오류로 확인됨. 재측정 예정." value="{{ reason }}" onInput="{{ onReason }}"></textarea>
+        <div style="{{ dlgFooter }}">
+          <button style="{{ cancelBtn }}" onClick="{{ closeDialog }}">취소</button>
+          <button style="{{ confirmBtn }}" onClick="{{ confirmForce }}">강제 승인</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:640,&quot;height&quot;:560},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;},&quot;state&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;draft&quot;,&quot;live&quot;,&quot;archived&quot;],&quot;default&quot;:&quot;draft&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;canAct&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;},&quot;scenario&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;pass&quot;,&quot;fail&quot;],&quot;default&quot;:&quot;pass&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;candidateName&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;Zone-A 피킹 라인&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;candidateSub&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;핀한 배경 v3 · a1f9…c2e4 → 프로덕션&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;triggerLabel&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;승격 시 · 배경 업데이트 시&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;decidedAt&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;2026-07-15 09:10&quot;,&quot;tsType&quot;:&quot;string&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { dialogOpen: false, reason: "", approved: false, approvedText: "", rolledBack: false };
+  }
+
+  icon(name, size) {
+    const s = size || 13;
+    const svg = (children) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    const rc = (x, y, w, h, rx, k) => React.createElement("rect", { key: k, x: x, y: y, width: w, height: h, rx: rx });
+    if (name === "lock") return svg([rc(3, 11, 18, 11, 2, "a"), p("M7 11V7a5 5 0 0 1 10 0v4", "b")]);
+    return svg([]);
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
+      headBg: "#1a1a1a", field: "#262626", chipBg: "#333", chipText: "#cfd8dc",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
+      headBg: "#fafbfc", field: "#ffffff", chipBg: "#eceff1", chipText: "#455a64",
+    };
+  }
+
+  items(scenario) {
+    if (scenario === "fail") {
+      return [
+        { key: "replay", title: "Replay", summary: "리플레이 240/240 시나리오 통과", kind: "pass" },
+        { key: "bench", title: "Benchmark", summary: "처리량 −8% · 목표 대비 92% (미달)", kind: "fail" },
+        { key: "contract", title: "Contract", summary: "API 계약 검증 통과 · 위반 0건", kind: "pass" },
+        { key: "compat", title: "Compatibility", summary: "호환성 검사 대기 중 · 12/34 완료", kind: "pending" },
+        { key: "layout", title: "Layout Integrity", summary: "링크 3건이 신규 배경의 벽 통과 · 노드 1건 도달불가", kind: "fail" },
+      ];
+    }
+    return [
+      { key: "replay", title: "Replay", summary: "리플레이 240/240 시나리오 통과", kind: "pass" },
+      { key: "bench", title: "Benchmark", summary: "처리량 +12% · 목표 대비 104%", kind: "pass" },
+      { key: "contract", title: "Contract", summary: "API 계약 검증 통과 · 위반 0건", kind: "pass" },
+      { key: "compat", title: "Compatibility", summary: "소프트웨어 v2.4 · 로봇 34대 호환", kind: "pass" },
+      { key: "layout", title: "Layout Integrity", summary: "오버레이 정합 · 벽 통과 링크 0 · 도달불가 노드 0", kind: "pass" },
+    ];
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const s = this.state;
+    const dark = !!this.props.dark;
+    const scenario = this.props.scenario || "pass";
+    const lifecycle = this.props.state || "draft";
+    const isDraft = lifecycle === "draft";
+    const isLive = lifecycle === "live";
+    const isArchived = lifecycle === "archived";
+    const canAct = this.props.canAct !== false;
+    // 라이브 · 보관은 올라올 때의 판정 기록이다 — 시나리오와 무관하게 전건 통과로 읽힌다
+    const items0 = isDraft ? this.items(scenario) : this.items("pass");
+    const allPass = items0.every(i => i.kind === "pass");
+
+    const statusStyle = (kind) => {
+      if (kind === "pass") return "font-size:12px; font-weight:600; color:" + (dark ? "#66BB6A" : "#2E7D32") + ";";
+      if (kind === "fail") return "font-size:12px; font-weight:600; color:" + t.errInk + ";";
+      return "font-size:12px; font-weight:600; color:" + t.textFaint + ";";
+    };
+    const statusLabel = (kind) => kind === "pass" ? "Pass" : kind === "fail" ? "Fail" : "Pending";
+    const iconWrap = (kind) => {
+      const base = "width:36px; height:36px; border-radius:50%; display:flex; align-items:center; justify-content:center; flex:none;";
+      if (kind === "pass") return base + " background:#2E7D32; color:#fff;";
+      if (kind === "fail") return base + " background:#D32F2F; color:#fff;";
+      return base + " background:" + (dark ? "#333" : "#eceff1") + "; color:" + t.textFaint + ";";
+    };
+    const rowBase = "display:flex; align-items:center; gap:14px; padding:16px 18px; border-bottom:1px solid " + t.borderSoft + ";";
+
+    const items = items0.map(i => ({
+      title: i.title, summary: i.summary, statusLabel: statusLabel(i.kind),
+      _pass: i.kind === "pass", _fail: i.kind === "fail", _pending: i.kind === "pending",
+      _iconWrap: iconWrap(i.kind), _statusStyle: statusStyle(i.kind), _rowStyle: rowBase,
+    }));
+
+    const overall = isLive
+      ? { label: "이미 라이브", bg: "#2E7D32", color: "#fff", dot: "#8BC34A" }
+      : isArchived
+      ? { label: "보관됨", bg: t.chipBg, color: t.chipText, dot: t.textFaint }
+      : allPass
+      ? { label: s.approved ? "라이브 전환됨" : "라이브 전환 준비됨", bg: "#2E7D32", color: "#fff", dot: "#8BC34A" }
+      : { label: "승격 차단됨", bg: dark ? "#3a2a2a" : "#fdecea", color: "#D32F2F", dot: "#D32F2F" };
+
+    // target summary — Run Bundle manifest (this gate promotes ANY changed axis, not just SW)
+    const summaryDefs = [
+      { label: "솔루션", value: "Zone-A 피킹 라인", changed: false },
+      { label: "핀한 배경", value: "B동-1층 · v3", changed: true },
+      { label: "오버레이", value: "노드 24 · 링크 31 · 영역 6 · 설비 9", changed: true },
+      { label: "트래픽 정책", value: "Cost-Aware A* · 규칙셋 B", changed: false },
+      { label: "로봇 배정", value: "AMR-Lift 300 ×4", changed: false },
+      { label: "소프트웨어", value: "관제 v2.4.1", changed: false },
+    ];
+    const summaryCardBase = "display:flex; flex-direction:column; gap:5px; padding:12px 14px; border:1px solid " + t.border + "; border-radius:8px; background:" + (dark ? "#1a1a1a" : "#fafbfc") + ";";
+    const summaryCardChanged = "display:flex; flex-direction:column; gap:5px; padding:12px 14px; border:1px solid " + (dark ? "rgba(66,165,245,.4)" : "rgba(21,101,192,.3)") + "; border-radius:8px; background:" + (dark ? "rgba(66,165,245,.08)" : "rgba(21,101,192,.05)") + ";";
+    const summaryItems = summaryDefs.map(c => ({ label: c.label, value: c.value, changed: c.changed, _cardStyle: c.changed ? summaryCardChanged : summaryCardBase }));
+
+    const btnOn = "white-space:nowrap; flex:none; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:10px 22px; font:inherit; font-size:14px; font-weight:600; cursor:pointer;";
+    const btnDim = "white-space:nowrap; flex:none; background:" + (dark ? "#2a2a2a" : "rgba(0,0,0,.08)") + "; color:" + t.textFaint + "; border:none; border-radius:4px; padding:10px 22px; font:inherit; font-size:14px; font-weight:600; cursor:default;";
+    const approveBtn = allPass && !s.approved && canAct ? btnOn : btnDim;
+
+    const reasonOk = s.reason.trim().length > 0;
+
+    return {
+      cWrap: "position:relative; display:flex; flex-direction:column; width:100%; min-height:100%; box-sizing:border-box; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
+
+      header: "display:flex; align-items:flex-start; justify-content:space-between; padding:20px 24px; border-bottom:1px solid " + t.border + "; background:" + t.headBg + ";",
+      eyebrowRow: "display:flex; align-items:center; gap:9px; flex-wrap:wrap; margin-bottom:6px;",
+      eyebrow: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.05em;",
+      contextTag: "display:inline-flex; align-items:center; height:19px; padding:0 8px; border-radius:9px; font-size:11px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + ";",
+      title: "font-size:21px; font-weight:600; color:" + t.text + ";",
+      sub: "font-size:13px; color:" + t.textMute + "; margin-top:5px;",
+      candidateNameText: this.props.candidateName || "Zone-A 피킹 라인",
+      // 후보 부제 = 배경 이름 · 버전(#195 C ③)
+      candidateSubText: this.props.candidateSub || "B동-1층 · v3",
+      triggerLabelText: this.props.triggerLabel || "승격 시 · 배경 업데이트 시",
+      overallChip: "display:inline-flex; align-items:center; gap:7px; height:26px; padding:0 12px; border-radius:13px; font-size:12.5px; font-weight:600; background:" + overall.bg + "; color:" + overall.color + ";",
+
+      summaryHeadRow: "display:flex; align-items:center; gap:9px; margin:18px 24px 10px;",
+      summaryHeadTitle: "font-size:13px; font-weight:700; color:" + t.text + ";",
+      summaryHeadTag: "font-size:11px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;",
+      summaryGrid: "display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin:0 24px 4px;",
+      summaryItems: summaryItems,
+      summaryCellHead: "display:flex; align-items:center; justify-content:space-between; gap:6px;",
+      summaryLabel: "font-size:11px; font-weight:600; color:" + t.textMute + "; letter-spacing:.02em;",
+      summaryValue: "font-size:13px; font-weight:600; color:" + t.text + "; line-height:1.4;",
+      changedDot: "width:6px; height:6px; border-radius:50%; background:" + t.primary + "; flex:none;",
+      // 라이브는 헤드 제목 옆에서 이미 말한다 — 「이미 라이브」 칩을 걷었다(2026-09-16 마스터)
+      showOverall: !isLive,
+      overallDot: "width:7px; height:7px; border-radius:50%; background:" + overall.dot + ";",
+      overallLabel: overall.label,
+
+      showWarn: isDraft && !allPass && !s.approved,
+      warnBanner: "display:flex; align-items:center; gap:10px; margin:18px 24px 0; padding:12px 14px; border-radius:6px; background:" + (dark ? "rgba(211,47,47,.14)" : "#fdecea") + "; border:1px solid " + (dark ? "rgba(211,47,47,.4)" : "#f5c6c0") + "; color:" + t.errInk + "; font-size:13.5px; font-weight:500;",
+      warnText: "승격 조건 미충족 — " + items0.filter(i => i.kind !== "pass").length + "개 항목이 통과하지 못했습니다.",
+
+      approved: isDraft && s.approved,
+      okBanner: "display:flex; align-items:center; gap:10px; margin:18px 24px 0; padding:12px 14px; border-radius:6px; background:" + (dark ? "rgba(46,125,50,.16)" : "#e8f5e9") + "; border:1px solid " + (dark ? "rgba(46,125,50,.4)" : "#b8e0ba") + "; color:#2E7D32; font-size:13.5px; font-weight:500;",
+      approvedText: s.approvedText,
+      rolledBack: isDraft && s.rolledBack,
+      rollbackBanner: "display:flex; align-items:center; gap:10px; margin:18px 24px 0; padding:12px 14px; border-radius:6px; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") + "; border:1px solid " + (dark ? "rgba(66,165,245,.35)" : "rgba(21,101,192,.2)") + "; color:" + t.primary + "; font-size:13.5px; font-weight:500;",
+
+      listHeadRow: "display:flex; align-items:center; gap:9px; margin:18px 24px 2px;",
+      listHeadTitle: isDraft ? "검증 항목" : "판정 기록",
+      hasDecidedAt: !isDraft,
+      decidedAtText: (this.props.decidedAt || "2026-07-15 09:10") + " 판정",
+      listBox: "padding:6px 6px 0;",
+      items: items,
+      itemTitle: "font-size:15px; font-weight:600; color:" + t.text + "; margin-bottom:3px;",
+      itemSummary: "font-size:13px; color:" + t.textMute + ";",
+      detailLink: "font-size:13px; font-weight:600; color:" + t.primary + "; text-decoration:none;",
+
+      // 「승격 실행」 = 바닥 sticky 푸터 — 안내 왼쪽 · 버튼 오른쪽
+      footer: "position:sticky; bottom:0; z-index:2; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 24px; border-top:1px solid " + t.border + "; background:" + t.headBg + "; margin-top:auto;",
+      footerNoteCol: "flex:1; min-width:0; display:flex; flex-direction:column; gap:6px;",
+      footerNoteStyle: "font-size:13px; line-height:1.5; color:" + t.textMute + ";",
+      footerNote: isDraft ? (allPass ? "직전 버전은 롤백용으로 보존됩니다 (원클릭 롤백)." : "모든 항목이 통과되어야 전환할 수 있습니다.") : "",
+      hasFooterNote: isDraft,
+      showFooter: !isLive,
+      isDraft: isDraft,
+      isArchived: isArchived,
+      actOff: !canAct,
+      actTip: canAct ? "" : "솔루션 승격 권한이 없습니다",
+      invariantRow: "display:flex; align-items:center; gap:6px; font-size:12px; color:" + t.textFaint + ";",
+      lockIconEl: this.icon("lock", 12),
+      rollbackBtn: "white-space:nowrap; flex:none; background:transparent; color:" + (canAct ? t.textMute : t.textFaint) + "; border:1px solid " + t.border + "; border-radius:4px; padding:10px 16px; font:inherit; font-size:14px; font-weight:600; cursor:" + (canAct ? "pointer" : "default") + ";",
+      onRollback: () => canAct && this.setState({ approved: false, approvedText: "", rolledBack: true }),
+      forceBtn: canAct
+        ? "white-space:nowrap; flex:none; background:transparent; color:" + t.warnInk + "; border:1px solid " + (dark ? "rgba(245,124,0,.5)" : "rgba(245,124,0,.55)") + "; border-radius:4px; padding:10px 18px; font:inherit; font-size:14px; font-weight:600; cursor:pointer;"
+        : "white-space:nowrap; flex:none; background:transparent; color:" + t.textFaint + "; border:1px solid " + t.border + "; border-radius:4px; padding:10px 18px; font:inherit; font-size:14px; font-weight:600; cursor:default;",
+      approveBtn: approveBtn,
+      onApprove: () => canAct && allPass && !s.approved && this.setState({ approved: true, rolledBack: false, approvedText: "승격이 승인되었습니다 · " + new Date().toLocaleDateString("ko-KR") }),
+      reactivateBtn: canAct ? btnOn : btnDim,
+      onReactivate: () => {},
+      openDialog: () => canAct && this.setState({ dialogOpen: true }),
+
+      dialogOpen: s.dialogOpen,
+      overlay: "position:absolute; inset:0; background:rgba(0,0,0," + (dark ? ".6" : ".4") + "); display:flex; align-items:center; justify-content:center; padding:24px; z-index:10;",
+      dialog: "width:100%; max-width:420px; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; padding:22px 24px; box-shadow:0 12px 40px rgba(0,0,0,.35);",
+      dlgTitle: "font-size:18px; font-weight:600; color:" + t.text + "; margin-bottom:10px;",
+      dlgBody: "font-size:13.5px; line-height:1.6; color:" + t.textMute + "; margin-bottom:18px;",
+      fieldLabel: "font-size:12.5px; font-weight:600; color:" + t.text + "; margin-bottom:8px;",
+      textarea: "width:100%; min-height:88px; resize:vertical; box-sizing:border-box; padding:10px 12px; font:inherit; font-size:14px; color:" + t.text + "; background:" + t.field + "; border:1px solid " + (dark ? "#555" : "#c4c4c4") + "; border-radius:4px; outline:none;",
+      reason: s.reason,
+      onReason: (e) => this.setState({ reason: e.target.value }),
+      dlgFooter: "display:flex; justify-content:flex-end; gap:10px; margin-top:20px;",
+      cancelBtn: "background:transparent; color:" + t.textMute + "; border:none; border-radius:4px; padding:9px 16px; font:inherit; font-size:14px; font-weight:600; cursor:pointer;",
+      confirmBtn: reasonOk
+        ? "background:#D32F2F; color:#fff; border:none; border-radius:4px; padding:9px 18px; font:inherit; font-size:14px; font-weight:600; cursor:pointer;"
+        : "background:" + (dark ? "#2a2a2a" : "rgba(0,0,0,.08)") + "; color:" + t.textFaint + "; border:none; border-radius:4px; padding:9px 18px; font:inherit; font-size:14px; font-weight:600; cursor:default;",
+      confirmForce: () => {
+        if (!reasonOk) return;
+        this.setState({ dialogOpen: false, approved: true, rolledBack: false, approvedText: "강제 승인되었습니다 · 사유가 감사 로그에 기록됨", reason: "" });
+      },
+      closeDialog: () => this.setState({ dialogOpen: false }),
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    a { color: #1565C0; }
+    a:hover { color: #0D47A1; }
+    @keyframes ping { 0% { transform: scale(1); opacity: .55; } 70%, 100% { transform: scale(2.6); opacity: 0; } }
+    @keyframes drift { from { background-position: 0 0; } to { background-position: 40px 40px; } }
+  </style>
+</helmet>
+<div style="display:flex; min-height:100vh; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; background:#F5F5F5; color:#212121;">
+
+  <!-- Left: 로그인과 동일한 브랜드 패널 (두 화면이 한 흐름으로 읽히도록 그대로 재사용) -->
+  <div style="position:relative; flex:1.1; overflow:hidden; background:linear-gradient(150deg,#0D47A1 0%,#123772 55%,#101827 100%); color:#fff; display:flex; flex-direction:column; padding:48px;">
+    <div style="position:absolute; inset:0; background-image:radial-gradient(rgba(255,255,255,.10) 1px, transparent 1.4px); background-size:40px 40px; animation:drift 14s linear infinite; pointer-events:none;"></div>
+    <div style="position:absolute; top:20%; left:62%; width:10px; height:10px;">
+      <span style="position:absolute; inset:0; border-radius:50%; background:#66BB6A; animation:ping 2.6s ease-out infinite;"></span>
+      <span style="position:absolute; inset:0; border-radius:50%; background:#66BB6A;"></span>
+    </div>
+    <div style="position:absolute; top:34%; left:28%; width:10px; height:10px;">
+      <span style="position:absolute; inset:0; border-radius:50%; background:#FFB74D; animation:ping 3.4s ease-out infinite .8s;"></span>
+      <span style="position:absolute; inset:0; border-radius:50%; background:#FFB74D;"></span>
+    </div>
+    <div style="position:absolute; top:46%; left:80%; width:10px; height:10px;">
+      <span style="position:absolute; inset:0; border-radius:50%; background:#42A5F5; animation:ping 3s ease-out infinite 1.6s;"></span>
+      <span style="position:absolute; inset:0; border-radius:50%; background:#42A5F5;"></span>
+    </div>
+
+    <div style="position:relative; display:flex; align-items:center; gap:12px;">
+      <div style="width:34px; height:34px; border-radius:8px; background:#fff; display:flex; align-items:center; justify-content:center;">
+        <div style="width:14px; height:14px; border-radius:50%; border:3px solid #1565C0;"></div>
+      </div>
+      <span style="font-size:16px; font-weight:600; letter-spacing:.02em;">Probe</span>
+    </div>
+
+    <div style="position:relative; margin-top:auto;">
+      <h1 style="font-size:38px; font-weight:600; line-height:1.2; margin:0 0 14px; letter-spacing:-.01em;">Fleet Console</h1>
+      <p style="font-size:15px; line-height:1.6; color:rgba(255,255,255,.72); margin:0; max-width:380px;">현장 로봇의 위치와 상태를 실시간으로 관제하고, 초기 위치 지정부터 이상 대응까지 한 화면에서 처리합니다.</p>
+    </div>
+
+    <div style="position:relative; margin-top:40px; font-size:12px; color:rgba(255,255,255,.5);">© 2026 LIM SEUNG HYUN</div>
+  </div>
+
+  <!-- Right: 등록 요청 -->
+  <div style="flex:1; display:flex; align-items:center; justify-content:center; padding:40px;">
+    <div style="width:100%; max-width:380px;">
+
+      <sc-if value="{{ showForm }}" hint-placeholder-val="{{ true }}">
+        <h2 style="font-size:26px; font-weight:600; margin:0 0 6px; letter-spacing:-.01em;">신규 사용자 등록 요청</h2>
+        <p style="font-size:14px; color:#666; margin:0 0 20px; line-height:1.6;">계정 정보를 입력해 등록을 요청합니다.</p>
+
+        <div style="display:flex; gap:10px; padding:12px 14px; border:1px solid rgba(46,125,50,.30); background:rgba(102,187,106,.10); border-radius:6px; margin-bottom:26px;">
+          <span style="flex:none; width:18px; height:18px; border-radius:50%; background:#2E7D32; color:#fff; font-size:12px; font-weight:700; line-height:18px; text-align:center; font-family:Georgia, serif;">i</span>
+          <p style="margin:0; font-size:12.5px; line-height:1.65; color:#33691E;">요청 즉시 로그인할 수는 없습니다. 계정은 <strong style="font-weight:600;">비활성</strong> 상태로 등록되며, 관리자가 활성화한 뒤부터 사용할 수 있습니다.</p>
+        </div>
+
+        <div style="display:grid; gap:18px;">
+          <div>
+            <label style="display:block; font-size:13px; font-weight:600; color:#424242; margin-bottom:7px;">이름</label>
+            <input type="text" value="{{ name }}" onChange="{{ onName }}" style="{{ nameFieldStyle }}" onFocus="{{ focusName }}" onBlur="{{ blur }}" />
+          </div>
+
+          <div>
+            <label style="display:block; font-size:13px; font-weight:600; color:#424242; margin-bottom:7px;">아이디</label>
+            <input type="text" value="{{ username }}" onChange="{{ onUsername }}" style="{{ userFieldStyle }}" onFocus="{{ focusUser }}" onBlur="{{ blur }}" />
+            <p style="{{ userHintStyle }}">{{ userHint }}</p>
+          </div>
+
+          <div>
+            <label style="display:block; font-size:13px; font-weight:600; color:#424242; margin-bottom:7px;">이메일</label>
+            <input type="text" value="{{ email }}" onChange="{{ onEmail }}" style="{{ emailFieldStyle }}" onFocus="{{ focusEmail }}" onBlur="{{ blur }}" />
+          </div>
+
+          <div>
+            <label style="display:block; font-size:13px; font-weight:600; color:#424242; margin-bottom:7px;">비밀번호</label>
+            <div style="{{ pwWrapStyle }}">
+              <input type="{{ pwType }}" value="{{ password }}" onChange="{{ onPassword }}" placeholder="••••••••"
+                style="flex:1; border:none; outline:none; background:transparent; font:inherit; font-size:15px; color:#212121; padding:0;"
+                onFocus="{{ focusPw }}" onBlur="{{ blur }}" />
+              <button type="button" onClick="{{ togglePw }}" style="border:none; background:transparent; cursor:pointer; color:#757575; font-size:13px; font-weight:500; padding:0 2px;">{{ pwLabel }}</button>
+            </div>
+          </div>
+
+          <div>
+            <label style="display:block; font-size:13px; font-weight:600; color:#424242; margin-bottom:7px;">비밀번호 확인</label>
+            <input type="{{ pwType }}" value="{{ password2 }}" onChange="{{ onPassword2 }}" placeholder="••••••••" style="{{ pw2FieldStyle }}" onFocus="{{ focusPw2 }}" onBlur="{{ blur }}" />
+            <p style="{{ pw2HintStyle }}">{{ pw2Hint }}</p>
+          </div>
+        </div>
+
+        <button type="button" onClick="{{ submit }}" style="{{ submitStyle }}">등록 요청</button>
+
+
+        <p style="text-align:center; font-size:13px; color:#757575; margin:26px 0 0;">이미 계정이 있나요? <a href="./Login.dc.html" style="color:#1565C0; text-decoration:none; font-weight:600;">로그인</a></p>
+      </sc-if>
+
+      <sc-if value="{{ showDone }}" hint-placeholder-val="{{ false }}">
+        <div style="width:52px; height:52px; border-radius:50%; background:rgba(46,125,50,.10); color:#2E7D32; display:flex; align-items:center; justify-content:center; font-size:26px; font-weight:600; margin-bottom:20px;">✓</div>
+        <h2 style="font-size:24px; font-weight:600; margin:0 0 10px; letter-spacing:-.01em;">등록 요청이 접수되었습니다</h2>
+        <p style="font-size:14px; color:#555; line-height:1.7; margin:0 0 22px;">계정이 <strong style="font-weight:600;">비활성</strong> 상태로 등록되었습니다. 관리자에게 계정 활성화를 요청하세요.</p>
+
+        <div style="display:grid; gap:10px; padding:16px 18px; border:1px solid #e0e0e0; border-radius:8px; background:#fafbfc; margin-bottom:24px;">
+          <div style="display:flex; justify-content:space-between; gap:12px; font-size:13px;">
+            <span style="color:#737373;">아이디</span>
+            <span style="font-weight:600;">{{ doneUsername }}</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; gap:12px; font-size:13px;">
+            <span style="color:#737373;">상태</span>
+            <span style="display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:600; background:#e0e0e0; color:rgba(0,0,0,.75);">비활성</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; gap:12px; font-size:13px;">
+            <span style="color:#737373;">활성화 권한</span>
+            <span style="font-weight:500;">administrator · developer</span>
+          </div>
+        </div>
+
+        <a href="./Login.dc.html" style="display:block; text-align:center; text-decoration:none; background:#1565C0; color:#fff; border-radius:4px; padding:13px; font-size:15px; font-weight:600;">로그인으로 돌아가기</a>
+        <button type="button" onClick="{{ again }}" style="width:100%; margin-top:10px; background:transparent; color:#757575; border:none; font:inherit; font-size:13px; font-weight:500; cursor:pointer; padding:8px;">다른 계정 요청하기</button>
+      </sc-if>
+
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = { name: "", username: "", email: "", password: "", password2: "", showPw: false, focus: "", done: false };
+
+  field(focused, invalid) {
+    const line = invalid ? "#D32F2F" : (focused ? "#1565C0" : "#c4c4c4");
+    const glow = focused ? (invalid ? "0 0 0 3px rgba(211,47,47,.12)" : "0 0 0 3px rgba(21,101,192,.12)") : "none";
+    return "width:100%; border:1px solid " + line + "; box-shadow:" + glow +
+      "; border-radius:4px; padding:12px 13px; font:inherit; font-size:15px; color:#212121; outline:none; background:#fff; transition:border-color .12s, box-shadow .12s;";
+  }
+  pwWrap(focused) {
+    return "display:flex; align-items:center; gap:8px; width:100%; border:1px solid " + (focused ? "#1565C0" : "#c4c4c4") +
+      "; box-shadow:" + (focused ? "0 0 0 3px rgba(21,101,192,.12)" : "none") +
+      "; border-radius:4px; padding:12px 13px; background:#fff; transition:border-color .12s, box-shadow .12s;";
+  }
+  hint(tone) {
+    const c = tone === "error" ? "#C62828" : "#737373";
+    return "margin:6px 0 0; font-size:11.5px; line-height:1.5; color:" + c + ";";
+  }
+
+  renderVals() {
+    const s = this.state;
+    // 예약어 다섯: API 로는 아무도 만들 수 없다 (#140) — 화면이 먼저 막는다.
+    const RESERVED = ["admin", "administrator", "developer", "manager", "operator"];
+    const uname = s.username.trim().toLowerCase();
+    const reserved = uname.length > 0 && RESERVED.indexOf(uname) !== -1;
+    const mismatch = s.password2.length > 0 && s.password !== s.password2;
+    const complete = s.name.trim() && s.username.trim() && s.email.trim() && s.password && s.password2;
+    const canSubmit = !!complete && !reserved && !mismatch;
+
+    const submitBase = "width:100%; margin-top:28px; color:#fff; border:none; border-radius:4px; padding:13px; font:inherit; font-size:15px; font-weight:600; letter-spacing:.01em;";
+
+    return {
+      showForm: !s.done,
+      showDone: s.done,
+      name: s.name, username: s.username, email: s.email, password: s.password, password2: s.password2,
+      pwType: s.showPw ? "text" : "password",
+      pwLabel: s.showPw ? "숨기기" : "표시",
+
+      nameFieldStyle: this.field(s.focus === "name", false),
+      userFieldStyle: this.field(s.focus === "user", reserved),
+      emailFieldStyle: this.field(s.focus === "email", false),
+      pw2FieldStyle: this.field(s.focus === "pw2", mismatch),
+      pwWrapStyle: this.pwWrap(s.focus === "pw"),
+
+      userHint: reserved ? "예약된 아이디입니다. 다른 아이디를 사용하세요." : "로그인에 사용할 아이디입니다.",
+      userHintStyle: this.hint(reserved ? "error" : "mute"),
+      pw2Hint: mismatch ? "비밀번호가 일치하지 않습니다." : "",
+      pw2HintStyle: this.hint(mismatch ? "error" : "mute"),
+
+      submitStyle: submitBase + (canSubmit ? " background:#1565C0; cursor:pointer;" : " background:#bdbdbd; cursor:default;"),
+
+      onName: (e) => this.setState({ name: e.target.value }),
+      onUsername: (e) => this.setState({ username: e.target.value }),
+      onEmail: (e) => this.setState({ email: e.target.value }),
+      onPassword: (e) => this.setState({ password: e.target.value }),
+      onPassword2: (e) => this.setState({ password2: e.target.value }),
+      togglePw: () => this.setState(p => ({ showPw: !p.showPw })),
+      focusName: () => this.setState({ focus: "name" }),
+      focusUser: () => this.setState({ focus: "user" }),
+      focusEmail: () => this.setState({ focus: "email" }),
+      focusPw: () => this.setState({ focus: "pw" }),
+      focusPw2: () => this.setState({ focus: "pw2" }),
+      blur: () => this.setState({ focus: "" }),
+      submit: () => canSubmit && this.setState({ done: true }),
+      again: () => this.setState({ name: "", username: "", email: "", password: "", password2: "", done: false }),
+      doneUsername: s.username.trim(),
+    };
+  }
+}
+</script>
+</body>
+</html>

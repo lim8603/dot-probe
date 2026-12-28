@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-06_길이 막히면 돌아간다</title>
+<meta name="claude:search" content="비킬 일이 없는 로봇이 길에 서 있을 때 관제가 뒤 로봇을 다른 길로 돌려보내는 방법을 그림으로 설명합니다. 단계 버튼으로 우회 과정을 넘겨 보고, 돌아가지 못하는 경우와 비용을 확인합니다. AMR 경로 재계획, 우회 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-06 · 상태: 검증 · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-06 · Status: verified · Based on the code of 2026-12-25</p>
+<h1 data-l="ko">길이 막히면 돌아간다</h1>
+<h1 data-l="en">When the road is blocked, go around</h1>
+<p><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF"><span data-l="ko">← 목차</span><span data-l="en">← Contents</span></a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">B는 E2에서 일을 마치고 그대로 서 있습니다. A는 E2를 지나 G로 가야 합니다. B에게는 다음 길이 없어서, A가 기다리기만 하면 계속 멈춰 있습니다.</p>
+<p data-l="en">B finished its work at E2 and stays there. A has to pass E2 to reach G. B has no next trip, so if A only waits, it stays stopped.</p>
+<p class="legend" data-l="ko">시험 장면의 지점 이름과 좌표입니다(한 칸 4 m). 동그라미는 로봇이 서는 지점, 화살촉 하나는 일방통행, 둘은 양방향입니다. B를 비켜 세울 수 없도록 「대기 자리로만 비켜 세움」 설정을 쓰고 대기 자리는 두지 않았습니다. 기본 설정에서는 비켜 세우기(TP-07)가 먼저일 수 있습니다.</p>
+<p class="legend" data-l="en">Spot names and coordinates come from a test scene (one grid step is 4 m). A circle is a spot where a robot can stop. One arrowhead means one-way, two mean two-way. So that B cannot be moved aside, the scene uses the “move aside to waiting spots only” setting and has no waiting spot. With the default setting, moving B aside (TP-07) may come first.</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. The solution</h2>
+<div class="card">
+<p data-l="ko">B가 이미 E2에 서 있을 때 A가 일을 받으면, 처음부터 E1과 E2 사이의 양방향 통로를 피해 길을 짭니다. 아래는 A가 길을 받은 뒤에 B가 E2에 와서 선 경우입니다.</p>
+<p data-l="en">If B already stands at E2 when A gets its work, the fleet manager plans A's route around the two-way lane between E1 and E2 from the start. The steps below show the other case: B stops at E2 after A got its route.</p>
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">빗금 테두리 = 로봇이 차지한 자리 · 점선 테두리 = 미리 잡은 자리 · 점으로 이은 선 = 가려는 길 · 옅은 점선과 X = 버린 길 · 긴 점선 화살표 = 누구를 기다리는지 · ‖ = 기다리는 중</p>
+<p class="legend" data-l="en">Hatched ring = spot a robot holds · dashed ring = spot reserved ahead · dotted line = intended route · faded dots with X = dropped route · long dashed arrow = who waits for whom · ‖ = waiting</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">안 풀리는 경우: 돌아갈 길이 없다</h3>
+<h3 data-l="en">Not solved: there is no other way</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">E2를 지나지 않고는 G에 갈 수 없으면 A는 그대로 기다립니다. 오래 서 있으면(기본 30초) 정체 알람이 뜨고 사람이 풀어야 합니다.</p>
+<p data-l="en">If G cannot be reached without passing E2, A keeps waiting. After standing too long (30 seconds by default), a stall alarm appears and a person has to clear it.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">그 밖에 돌려보내지 않는 경우</h3>
+<h3 data-l="en">Other cases where no robot is sent around</h3>
+<ul>
+<li data-l="ko">교차로나 구역에 들어가려고 기다리는 로봇은 돌려보내지 않습니다.</li>
+<li data-l="en">A robot waiting to enter a junction or a zone is not sent around.</li>
+<li data-l="ko">막은 로봇에게 갈 길이 남아 있으면 곧 떠날 앞차로 보고 기다립니다. 여러 대가 서로 물고 기다릴 때만 예외입니다.</li>
+<li data-l="en">If the blocking robot still has a route ahead, it is treated as a robot in front that will move, so the other one waits. The exception is a ring of robots waiting for each other.</li>
+<li data-l="ko">막은 로봇이 지점이 아니라 길 한가운데에 서 있으면 돌아가지 않을 수 있습니다.</li>
+<li data-l="en">If the blocking robot stands in the middle of a road and not on a spot, the other robot may not go around.</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3>
+<h3 data-l="en">Cost and risk</h3>
+<ul>
+<li data-l="ko">돌아가는 길이 얼마나 먼지는 따지지 않습니다. 길이 있기만 하면 돌아가므로, 기다리는 편이 빨랐을 수도 있습니다.</li>
+<li data-l="en">The length of the other way is not weighed. If any way exists it is taken, even when waiting would have been faster.</li>
+<li data-l="ko">기본 설정은 막힌 것을 알면 바로 돌려보냅니다. 막은 로봇이 금방 떠나는 현장은 몇 초 기다리도록 설정할 수 있습니다.</li>
+<li data-l="en">By default the robot is sent around as soon as the block is seen. A site where blocking robots leave quickly can set a wait of some seconds.</li>
+<li data-l="ko">먼 길로 돌면 마주 오는 로봇과 새로 서로 막을 수 있습니다. 시뮬레이터 주행에서 실제로 겪은 일입니다.</li>
+<li data-l="en">A long way around can create a new block with a robot coming the other way. This did happen in a simulated run.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var S=PK.stage({
+nodes:{P:[-4,0],E1:[0,0],E2:[4,0],G:[8,0],O:[0,-4],Q:[4,4],K:[8,-4]},
+links:[["E1","E2","two"],["P","E1"],["E1","O"],["Q","E2"],["E2","G"],["O","K"],["K","G"]],
+labels:{P:[-24,-22],E1:[-32,-22],E2:[32,-22],G:[24,-22],O:[-30,5],Q:[26,5],K:[30,5]}});
+var T=PK.t;
+var OLD=["P","E1","E2","G"],NEW=["E1","O","K","G"];
+function waiting(){return S.graph()+S.hold("E1","a")+S.hold("E2","b")+S.waits("E1","E2",60)+
+ S.text([2,0],T("A가 B를 기다림","A waits for B"),{dy:-42,c:"bad"})+
+ S.text("E2",T("다음 길 없음","No next trip"),{dy:46,c:"b"})+
+ S.robot("E1","a","A",{wait:1})+S.robot("E2","b","B")}
+function dropped(){return S.path(["E1","E2","G"],"a",-7,true)+S.cross([2,0])}
+function svg(body,label){return S.svg(body,label)}
+
+var steps=[
+[["B는 E2로, A는 G로 갑니다","B heads to E2, A heads to G"],
+ ["A가 길을 받을 때 B는 아직 E2에 닿지 않았습니다. 그래서 A의 길은 E2를 지납니다.","When A got its route, B had not reached E2 yet. So A's route goes through E2."],
+ function(){return svg(S.graph()+S.path(OLD,"a",-7)+S.path(["Q","E2"],"b")+S.robot("P","a","A")+S.robot("Q","b","B"),T("A와 B의 처음 길","First routes of A and B"))}],
+[["B가 E2에 서고, A는 E1에서 멈춥니다","B stops at E2, A stops at E1"],
+ ["B는 일을 마쳤습니다. 관제는 로봇이 서 있는 지점으로 A를 보내지 않습니다.","B has finished its work. The fleet manager does not send A onto a spot where a robot stands."],
+ function(){return svg(waiting(),T("A가 E1에서 B를 기다림","A waits at E1 for B"))}],
+[["기다려야 하는 상대인지 봅니다","Is waiting the right choice?"],
+ ["B에게 갈 길이 남아 있거나 설비에서 작업 중이면 곧 나오므로 기다립니다. 비켜 세울 수 있으면 비켜 세웁니다. 이 장면의 B는 어느 쪽도 아닙니다.","A would wait if B still had a route or were working at a machine, because B would soon leave. If B could be moved aside, that would be done. Here neither applies."],
+ function(){return svg(waiting(),T("B는 다음 길이 없이 서 있음","B stands with no next trip"))}],
+[["B를 피해 가는 길을 찾습니다","Look for a way that avoids B"],
+ ["E2를 지나지 않고 G까지 갈 수 있는지 봅니다. O와 K를 거치는 길이 있습니다.","The fleet manager checks whether G can be reached without E2. There is a way through O and K."],
+ function(){return svg(S.graph()+dropped()+S.path(NEW,"a")+S.hold("E1","a")+S.hold("E2","b")+S.robot("E1","a","A",{wait:1})+S.robot("E2","b","B"),T("E2를 피해 O와 K를 거치는 새 길","New route through O and K that avoids E2"))}],
+[["A의 작업을 거두었다가 다시 보냅니다","Take A's work back and send it again"],
+ ["A가 지점에 서 있을 때 작업을 취소하고, A가 답하면 같은 작업을 E2를 뺀 길로 다시 보냅니다. 대기 자리나 충전기로 가던 로봇도 같습니다.","While A stands on a spot, its task is cancelled. When A answers, the same work is sent again on a route without E2. Robots heading to a waiting spot or a charger are treated the same way."],
+ function(){return svg(S.graph()+S.path(NEW,"a")+S.hold("E1","a")+S.resv("O","a")+S.hold("E2","b")+S.robot("E1","a","A")+S.robot("E2","b","B"),T("A가 새 길을 받음","A receives the new route"))}],
+[["A가 돌아서 갑니다","A takes the long way"],
+ ["서로를 기다리는 로봇이 여럿이면 한 번에 한 대만 돌려보냅니다. 한 대가 빠지면 뒤가 풀립니다.","When several robots wait for each other, only one is sent around at a time. Once it leaves, the others can move."],
+ function(){return svg(S.graph()+S.path(["K","G"],"a")+S.hold("K","a")+S.resv("G","a")+S.hold("E2","b")+S.robot("K","a","A")+S.robot("E2","b","B"),T("A가 K를 지나는 중","A passing K"))}],
+[["A가 G에 도착합니다","A arrives at G"],
+ ["B는 E2에 그대로 있습니다. 아무도 B를 움직이지 않았습니다.","B is still at E2. Nobody had to move it."],
+ function(){return svg(S.graph()+S.hold("G","a")+S.hold("E2","b")+S.robot("G","a","A")+S.robot("E2","b","B")+S.text("G",T("도착","Arrived"),{dy:46,c:"ok"}),T("A가 G에 도착","A has arrived at G"))}]
+];
+PK.stepper("fig-step",steps);
+PK.onLang(function(){
+document.getElementById("fig-problem").innerHTML=svg(waiting(),T("다음 길 없이 선 B 때문에 A가 멈춤","A is stopped by B, which stands with no next trip"));
+document.getElementById("fig-limit").innerHTML=svg(S.graph(["K"])+S.hold("E1","a")+S.hold("E2","b")+S.waits("E1","E2",60)+
+ S.deadlock([1.4,-2],T("돌아갈 길 없음 · 사람이 풀어야 함","No other way: needs a person"))+
+ S.robot("E1","a","A",{wait:1})+S.robot("E2","b","B"),T("돌아갈 길이 없어 A가 계속 기다림","With no other way, A keeps waiting"));
+});
+})();
+</script>
+</body>
+</html>

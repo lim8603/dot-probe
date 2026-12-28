@@ -1,0 +1,1021 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://cdn.jsdelivr.net"></link>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css"></link>
+<style>
+  html, body { margin: 0; height: 100%; }
+  a { color: inherit; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+</style>
+</helmet>
+<div style="{{ cWrap }}">
+  <div style="{{ pageHdr }}">
+    <div style="{{ hdrLeft }}">
+      <span style="{{ pageTitle }}">가상 주문</span>
+      <div style="{{ simSelectWrap }}">
+        <button style="{{ simSelectBtn }}" onClick="{{ onToggleSimDropdown }}">
+          <span style="{{ simSelectDot }}"></span>
+          <span style="{{ simSelectLabelStyle }}">{{ simSelectLabel }}</span>
+          <span style="{{ chevWrap }}">{{ chevronIcon }}</span>
+        </button>
+        <sc-if value="{{ simDropdownOpen }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ dropdownBackdrop }}" onClick="{{ onCloseSimDropdown }}"></div>
+          <div style="{{ simDropdown }}">
+            <sc-for list="{{ simOptions }}" as="so" hint-placeholder-count="3">
+              <div style="{{ so._style }}" onClick="{{ so._onClick }}">
+                <span style="{{ so._labelStyle }}">{{ so.label }}</span>
+                <span style="{{ so._metaStyle }}">{{ so.meta }}</span>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+      </div>
+      <sc-if value="{{ hasSimulator }}" hint-placeholder-val="{{ true }}">
+        <span style="{{ stateChip }}">{{ stateChipIcon }}<span>{{ stateChipText }}</span></span>
+        <span style="{{ elapsedStyle }}">{{ elapsedText }}</span>
+      </sc-if>
+    </div>
+    <sc-if value="{{ hasSimulator }}" hint-placeholder-val="{{ true }}">
+      <div style="{{ hdrRight }}">
+        <span style="{{ injectBadge }}" onClick="{{ onOpenSettings }}" title="{{ injectSummary }}">{{ injectBadgeText }}</span>
+        <button style="{{ ghostBtn }}" onClick="{{ onReset }}">리셋</button>
+        <button style="{{ ghostBtn }}" onClick="{{ onStop }}" disabled="{{ stopOff }}">정지</button>
+        <button style="{{ primaryBtn }}" onClick="{{ onPrimary }}">{{ primaryBtnIcon }}<span>{{ primaryBtnLabel }}</span></button>
+        <button style="{{ iconBtn }}" onClick="{{ onOpenSettings }}" title="시뮬레이션 설정">{{ gearIcon }}</button>
+      </div>
+    </sc-if>
+  </div>
+
+  <sc-if value="{{ noSimulator }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ emptySimWrap }}">
+      <span style="{{ emptySimCircle }}">{{ boltIconLg }}</span>
+      <span style="{{ emptySimTitle }}">활성화된 시뮬레이터가 없습니다</span>
+      <a href="#" style="{{ emptySimLink }}">솔루션 › 관리 열기</a>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ hasSimulator }}" hint-placeholder-val="{{ true }}">
+    <div style="{{ cmpStrip }}">
+      <span style="{{ cmpHead }}">
+        <span style="{{ cmpIconStyle }}">{{ cmpIcon }}</span>
+        <span style="{{ cmpTitle }}">{{ cmpTitleText }}</span>
+      </span>
+      <div style="{{ cmpItems }}">
+        <sc-for list="{{ cmpCells }}" as="cc" hint-placeholder-count="6">
+          <span style="{{ cc._style }}" onClick="{{ cc._onClick }}" title="{{ cc.title }}">
+            <span style="{{ cc._labelStyle }}">{{ cc.label }}</span>
+            <span style="{{ cc._valStyle }}">{{ cc.sim }}</span>
+            <span style="{{ cc._diffStyle }}">{{ cc.diffText }}</span>
+          </span>
+        </sc-for>
+      </div>
+      <span style="{{ cmpDur }}">
+        <span style="{{ cmpDurLabel }}">평균</span><span style="{{ cmpDurVal }}">{{ avgText }}</span>
+        <span style="{{ cmpDurLabel }}">최대</span><span style="{{ cmpDurVal }}">{{ maxText }}</span>
+      </span>
+    </div>
+
+    <div style="{{ bodyRow }}">
+      <div style="{{ colList }}">
+        <div style="{{ colHead }}">
+          <span style="{{ colTitle }}">예약 목록</span>
+          <span style="{{ countBadge }}">{{ schedCount }}</span>
+          <button style="{{ addBtn }}" onClick="{{ onAddSchedule }}"><span style="{{ plusGlyph }}">+</span> 추가</button>
+        </div>
+        <div style="{{ filterBar }}">
+          <div style="{{ searchWrap }}">
+            <span style="{{ searchIconWrap }}">{{ searchIcon }}</span>
+            <input style="{{ searchInput }}" placeholder="이름 · 출발 · 목적지" value="{{ query }}" onChange="{{ onQuery }}"></input>
+          </div>
+          <div style="{{ chipRow }}">
+            <sc-for list="{{ stateChips }}" as="sc" hint-placeholder-count="3">
+              <div style="{{ sc._style }}" onClick="{{ sc._onClick }}">{{ sc.label }}</div>
+            </sc-for>
+          </div>
+        </div>
+        <div style="{{ listHeadRow }}">
+          <div style="{{ headCell }}">예약</div>
+          <div style="{{ headCell }}">모드</div>
+          <div style="{{ headCell }}">주기</div>
+          <div style="{{ headCellRight }}">다음</div>
+          <div style="{{ headCellRight }}">액션</div>
+        </div>
+        <div style="{{ rowsBox }}">
+          <sc-for list="{{ schedRows }}" as="sr" hint-placeholder-count="5">
+            <div style="{{ sr._row }}" onClick="{{ sr._onClick }}">
+              <div style="{{ sr._left }}">
+                <div style="{{ sr._nameRow }}">
+                  <span style="{{ sr._nameStyle }}">{{ sr.name }}</span>
+                  <sc-if value="{{ sr.paused }}" hint-placeholder-val="{{ false }}">
+                    <span style="{{ sr._pausedChip }}">일시정지</span>
+                  </sc-if>
+                </div>
+                <span style="{{ sr._subStyle }}">{{ sr.sub }}</span>
+              </div>
+              <span style="{{ sr._modeStyle }}">{{ sr.mode }}</span>
+              <span style="{{ sr._periodStyle }}">{{ sr.period }}</span>
+              <span style="{{ sr._nextStyle }}">{{ sr.next }}</span>
+              <div style="{{ sr._actWrap }}">
+                <button style="{{ sr._toggleBtn }}" onClick="{{ sr._onToggle }}" title="{{ sr.toggleTitle }}">{{ sr._toggleIcon }}</button>
+                <button style="{{ sr._delBtn }}" onClick="{{ sr._onDel }}" title="{{ sr.delTip }}">{{ trashIcon }}</button>
+              </div>
+            </div>
+          </sc-for>
+          <sc-if value="{{ listEmpty }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ emptyBox }}">{{ listEmptyText }}</div>
+          </sc-if>
+        </div>
+        <div style="{{ colFoot }}">
+          <span style="{{ footMain }}">{{ footText }}</span>
+        </div>
+      </div>
+
+      <div style="{{ colMain }}">
+        <div style="{{ bannerHead }}">
+          <div style="{{ bannerLeft }}">
+            <span style="{{ detTitle }}">{{ selTitle }}</span>
+            <sc-if value="{{ selIsOne }}" hint-placeholder-val="{{ false }}">
+              <span style="{{ selModeChip }}">{{ selModeText }}</span>
+              <span style="{{ selStateChip }}">{{ selStateText }}</span>
+            </sc-if>
+          </div>
+          <sc-if value="{{ selIsOne }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ bannerActions }}">
+              <button style="{{ textBtn }}" onClick="{{ onSelToggle }}">{{ selToggleLabel }}</button>
+              <button style="{{ textBtn }}" onClick="{{ onSelEdit }}">편집</button>
+            </div>
+          </sc-if>
+        </div>
+        <div style="{{ attrRow }}">
+          <sc-for list="{{ selAttrs }}" as="ta" hint-placeholder-count="4">
+            <div style="{{ ta._cell }}">
+              <div style="{{ attrKey }}">{{ ta.k }}</div>
+              <div style="{{ ta._val }}">{{ ta.v }}</div>
+            </div>
+          </sc-for>
+        </div>
+
+        <div style="{{ subHead }}">
+          <div style="{{ bannerLeft }}">
+            <span style="{{ colTitle }}">발행 기록</span>
+            <span style="{{ countBadge }}">{{ recentCount }}</span>
+          </div>
+          <div style="{{ kindChipRow }}">
+            <sc-for list="{{ kindChips }}" as="kc" hint-placeholder-count="6">
+              <div style="{{ kc._style }}" onClick="{{ kc._onClick }}">{{ kc.label }}<span style="{{ kc._nStyle }}">{{ kc.n }}</span></div>
+            </sc-for>
+          </div>
+        </div>
+        <sc-if value="{{ showReasons }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ reasonRow }}">
+            <sc-for list="{{ reasonChips }}" as="rc" hint-placeholder-count="5">
+              <div style="{{ rc._style }}" onClick="{{ rc._onClick }}">{{ rc.label }}<span style="{{ rc._nStyle }}">{{ rc.n }}</span></div>
+            </sc-for>
+          </div>
+        </sc-if>
+
+        <div style="{{ tableScroll }}">
+          <div style="{{ recentHeadRow }}">
+            <div style="{{ headCell }}">시각</div>
+            <div style="{{ headCell }}">주문</div>
+            <sc-if value="{{ selIsAll }}" hint-placeholder-val="{{ true }}">
+              <div style="{{ headCell }}">예약</div>
+            </sc-if>
+            <div style="{{ headCell }}">결과</div>
+            <div style="{{ headCell }}">사유</div>
+            <div style="{{ headCellRight }}">액션</div>
+          </div>
+          <div style="{{ recentBox }}">
+            <sc-for list="{{ recentRows }}" as="rr" hint-placeholder-count="10">
+              <div style="{{ rr._row }}">
+                <span style="{{ rr._timeStyle }}">{{ rr.time }}</span>
+                <span style="{{ rr._idStyle }}">{{ rr.id }}</span>
+                <sc-if value="{{ selIsAll }}" hint-placeholder-val="{{ true }}">
+                  <span style="{{ rr._schedStyle }}">{{ rr.sched }}</span>
+                </sc-if>
+                <span style="{{ rr._resultWrap }}"><span style="{{ rr._iconStyle }}">{{ rr._icon }}</span><span style="{{ rr._resultStyle }}">{{ rr.result }}</span></span>
+                <span style="{{ rr._reasonStyle }}">{{ rr.reason }}</span>
+                <div style="{{ rr._actCell }}">
+                  <button style="{{ rr._cancelBtn }}" onClick="{{ rr._onCancel }}" title="{{ rr.cancelTip }}">{{ cancelIcon }}</button>
+                </div>
+              </div>
+            </sc-for>
+            <sc-if value="{{ recentEmpty }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ emptyBox }}">{{ recentEmptyText }}</div>
+            </sc-if>
+          </div>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ settingsOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ onCloseSettings }}">
+      <div style="{{ dlgCard }}" onClick="{{ stop }}">
+        <div style="{{ dlgHead }}">
+          <span style="{{ dlgTitle }}">시뮬레이션 설정</span>
+          <span style="{{ dlgSub }}">주문 패턴 정의는 <a href="#" style="{{ linkStyle }}">운영 › 규칙</a></span>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">시나리오</label>
+            <div style="{{ selectWrap }}">
+              <select style="{{ fieldSelect }}">
+                <option>평시 피킹 · 로봇 8대</option>
+                <option>피크 출고 · 로봇 12대</option>
+              </select>
+              <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
+            </div>
+          </div>
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">배속</label>
+            <div style="{{ segRow }}">
+              <sc-for list="{{ speedOpts }}" as="sp" hint-placeholder-count="4">
+                <div style="{{ sp._style }}" onClick="{{ sp._onClick }}">{{ sp.label }}</div>
+              </sc-for>
+            </div>
+          </div>
+          <div style="{{ twoCol }}">
+            <div style="{{ fieldCol }}">
+              <label style="{{ fieldLabel }}">기한 기본 정책</label>
+              <div style="{{ segRow }}">
+                <sc-for list="{{ deadlineOpts }}" as="dl" hint-placeholder-count="2">
+                  <div style="{{ dl._style }}" onClick="{{ dl._onClick }}">{{ dl.label }}</div>
+                </sc-for>
+              </div>
+              <sc-if value="{{ deadlineFixed }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ unitWrap }}"><input style="{{ unitInput }}" value="300"></input><span style="{{ unitTag }}">초</span></div>
+              </sc-if>
+            </div>
+            <div style="{{ fieldCol }}">
+              <label style="{{ fieldLabel }}">기한 초과 시</label>
+              <div style="{{ segRow }}">
+                <sc-for list="{{ overdueOpts }}" as="ov" hint-placeholder-count="3">
+                  <div style="{{ ov._style }}" onClick="{{ ov._onClick }}">{{ ov.label }}</div>
+                </sc-for>
+              </div>
+            </div>
+          </div>
+
+          <div style="{{ dlgDivider }}"></div>
+
+          <div style="{{ fieldLabelRow }}">
+            <label style="{{ fieldLabel }}">실패 주입</label>
+            <div style="{{ switchRow }}" onClick="{{ onToggleInject }}">
+              <span style="{{ switchText }}">{{ injectStateText }}</span>
+              <span style="{{ switchTrack }}"><span style="{{ switchKnob }}"></span></span>
+            </div>
+          </div>
+          <div style="{{ injectList }}">
+            <sc-for list="{{ injectRows }}" as="ir" hint-placeholder-count="3">
+              <div style="{{ ir._row }}">
+                <span style="{{ ir._track }}" onClick="{{ ir._onToggle }}"><span style="{{ ir._knob }}"></span></span>
+                <span style="{{ ir._body }}">
+                  <span style="{{ ir._labelStyle }}">{{ ir.label }}</span>
+                  <span style="{{ ir._subStyle }}">{{ ir.sub }}</span>
+                </span>
+                <div style="{{ ir._stepWrap }}">
+                  <button style="{{ stepBtnL }}" onClick="{{ ir._onDec }}">－</button>
+                  <span style="{{ stepVal }}">{{ ir.rateText }}</span>
+                  <button style="{{ stepBtnR }}" onClick="{{ ir._onInc }}">＋</button>
+                </div>
+              </div>
+            </sc-for>
+            <div style="{{ burstRow }}">
+              <span style="{{ burstTrack }}" onClick="{{ onToggleBurst }}"><span style="{{ burstKnob }}"></span></span>
+              <span style="{{ burstBody }}">
+                <span style="{{ burstLabel }}">발행 폭주</span>
+                <span style="{{ burstSub }}">주기를 무시하고 몰아서 발행</span>
+              </span>
+              <div style="{{ burstPair }}">
+                <div style="{{ burstStepWrap }}">
+                  <button style="{{ stepBtnL }}" onClick="{{ onBurstEveryDec }}">－</button>
+                  <span style="{{ stepVal }}">{{ burstEveryText }}</span>
+                  <button style="{{ stepBtnR }}" onClick="{{ onBurstEveryInc }}">＋</button>
+                </div>
+                <div style="{{ burstStepWrap }}">
+                  <button style="{{ stepBtnL }}" onClick="{{ onBurstCountDec }}">－</button>
+                  <span style="{{ stepVal }}">{{ burstCountText }}</span>
+                  <button style="{{ stepBtnR }}" onClick="{{ onBurstCountInc }}">＋</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style="{{ dlgFoot }}">
+          <button style="{{ dlgPrimary }}" onClick="{{ onCloseSettings }}">닫기</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ formOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ onCloseForm }}">
+      <div style="{{ dlgCardWide }}" onClick="{{ stop }}">
+        <div style="{{ dlgHead }}">
+          <span style="{{ dlgTitle }}">{{ formTitle }}</span>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">이름<span style="{{ reqStar }}"> *</span></label>
+            <input style="{{ fieldInput }}" placeholder="예약 이름" value="{{ formName }}" onChange="{{ onFormName }}"></input>
+          </div>
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">발행 모드<span style="{{ reqStar }}"> *</span></label>
+            <div style="{{ modeRow }}">
+              <sc-for list="{{ formModeOpts }}" as="fm" hint-placeholder-count="3">
+                <div style="{{ fm._style }}" onClick="{{ fm._onClick }}">
+                  <span style="{{ fm._badge }}">{{ fm.key }}</span>
+                  <span style="{{ fm._labelStyle }}">{{ fm.label }}</span>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+          <sc-if value="{{ formNeedsTemplate }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ fieldCol }}">
+              <label style="{{ fieldLabel }}">작업양식<span style="{{ reqStar }}"> *</span></label>
+              <div style="{{ selectWrap }}">
+                <select style="{{ fieldSelect }}" value="{{ formRef }}" onChange="{{ onFormRef }}">
+                  <option value="">고르기…</option>
+                  <option value="PICK-STD-A">PICK-STD-A</option>
+                  <option value="PICK-BULK-B">PICK-BULK-B</option>
+                </select>
+                <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
+              </div>
+            </div>
+          </sc-if>
+          <sc-if value="{{ formNeedsWorksheet }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ fieldCol }}">
+              <label style="{{ fieldLabel }}">작업지시서<span style="{{ reqStar }}"> *</span></label>
+              <div style="{{ selectWrap }}">
+                <select style="{{ fieldSelect }}" value="{{ formRef }}" onChange="{{ onFormRef }}">
+                  <option value="">고르기…</option>
+                  <option value="WI-2201">WI-2201 · 검수 반출</option>
+                  <option value="WI-2310">WI-2310 · 재투입</option>
+                </select>
+                <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
+              </div>
+            </div>
+          </sc-if>
+          <div style="{{ twoCol }}">
+            <div style="{{ fieldCol }}">
+              <label style="{{ fieldLabel }}">출발<span style="{{ reqStar }}"> *</span></label>
+              <div style="{{ selectWrap }}">
+                <select style="{{ fieldSelect }}" value="{{ formFrom }}" onChange="{{ onFormFrom }}">
+                  <option value="">고르기…</option>
+                  <sc-for list="{{ placeOpts }}" as="po" hint-placeholder-count="6"><option value="{{ po }}">{{ po }}</option></sc-for>
+                </select>
+                <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
+              </div>
+            </div>
+            <div style="{{ fieldCol }}">
+              <label style="{{ fieldLabel }}">목적지<span style="{{ reqStar }}"> *</span></label>
+              <div style="{{ selectWrap }}">
+                <select style="{{ fieldSelect }}" value="{{ formTo }}" onChange="{{ onFormTo }}">
+                  <option value="">고르기…</option>
+                  <sc-for list="{{ placeOpts }}" as="po" hint-placeholder-count="6"><option value="{{ po }}">{{ po }}</option></sc-for>
+                </select>
+                <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
+              </div>
+            </div>
+          </div>
+          <div style="{{ twoCol }}">
+            <div style="{{ fieldCol }}">
+              <label style="{{ fieldLabel }}">주기<span style="{{ reqStar }}"> *</span></label>
+              <div style="{{ unitWrap }}"><input style="{{ unitInput }}" placeholder="—" value="{{ formPeriod }}" onChange="{{ onFormPeriod }}"></input><span style="{{ unitTag }}">초</span></div>
+            </div>
+            <div style="{{ fieldCol }}">
+              <label style="{{ fieldLabel }}">편차</label>
+              <div style="{{ unitWrap }}"><input style="{{ unitInput }}" placeholder="—" value="{{ formDev }}" onChange="{{ onFormDev }}"></input><span style="{{ unitTag }}">± 초</span></div>
+            </div>
+          </div>
+          <div style="{{ twoCol }}">
+            <div style="{{ fieldCol }}">
+              <label style="{{ fieldLabel }}">운반물</label>
+              <div style="{{ selectWrap }}">
+                <select style="{{ fieldSelect }}" value="{{ formPayload }}" onChange="{{ onFormPayload }}">
+                  <option value="">고르기…</option>
+                  <sc-for list="{{ payloadOpts }}" as="pl" hint-placeholder-count="4"><option value="{{ pl }}">{{ pl }}</option></sc-for>
+                </select>
+                <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
+              </div>
+            </div>
+            <div style="{{ fieldCol }}">
+              <label style="{{ fieldLabel }}">우선순위</label>
+              <div style="{{ segRow }}">
+                <sc-for list="{{ formPriorityOpts }}" as="fp" hint-placeholder-count="4">
+                  <div style="{{ fp._style }}" onClick="{{ fp._onClick }}">{{ fp.label }}</div>
+                </sc-for>
+              </div>
+            </div>
+          </div>
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">기한</label>
+            <div style="{{ deadlineRow }}">
+              <div style="{{ segRow }}">
+                <sc-for list="{{ formDeadlineOpts }}" as="fd" hint-placeholder-count="2">
+                  <div style="{{ fd._style }}" onClick="{{ fd._onClick }}">{{ fd.label }}</div>
+                </sc-for>
+              </div>
+              <sc-if value="{{ formDeadlineOwn }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ unitWrapSm }}"><input style="{{ unitInput }}" value="{{ formDeadline }}" onChange="{{ onFormDeadline }}"></input><span style="{{ unitTag }}">초</span></div>
+              </sc-if>
+            </div>
+          </div>
+        </div>
+        <div style="{{ dlgFoot }}">
+          <button style="{{ dlgCancel }}" onClick="{{ onCloseForm }}">취소</button>
+          <button style="{{ formSaveStyle }}" onClick="{{ onSaveForm }}" disabled="{{ formSaveOff }}">{{ formSaveLabel }}</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1280,&quot;height&quot;:860},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;},&quot;simRunning&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;stopped&quot;,&quot;running&quot;,&quot;paused&quot;],&quot;default&quot;:&quot;running&quot;,&quot;tsType&quot;:&quot;'stopped' | 'running' | 'paused'&quot;},&quot;injectionOn&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;},&quot;scheduleCount&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;empty&quot;,&quot;few&quot;,&quot;many&quot;],&quot;default&quot;:&quot;few&quot;,&quot;tsType&quot;:&quot;'empty' | 'few' | 'many'&quot;},&quot;mismatch&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;none&quot;,&quot;some&quot;],&quot;default&quot;:&quot;some&quot;,&quot;tsType&quot;:&quot;'none' | 'some'&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.REJECTS = [
+      { key: "dest", label: "목적지 사용 불가" },
+      { key: "cap", label: "능력 맞는 로봇 없음" },
+      { key: "route", label: "경로 없음" },
+      { key: "loc", label: "위치 미상" },
+      { key: "queue", label: "대기열 초과" },
+      { key: "dup", label: "중복 주문" },
+      { key: "fleet", label: "플릿 미준비" },
+    ];
+    this.INJECTS = [
+      { key: "cancelAfter", label: "접수 후 취소", sub: "관제가 받은 뒤 철회" },
+      { key: "cancelDuring", label: "진행 중 취소", sub: "짐을 든 채 취소 — 회수 절차 확인", danger: true },
+      { key: "dup", label: "중복 발행", sub: "같은 주문을 두 번" },
+    ];
+    this.SIMS = [
+      { id: "sim-1f-a3", live: "1층 피킹", meta: "로봇 8대" },
+      { id: "sim-2f-b1", live: "2층 반송", meta: "로봇 5대" },
+      { id: "sim-b1-c2", live: "B1 자동창고", meta: "로봇 12대" },
+    ];
+    this.PLACES = ["1번 포트", "2번 포트", "3번 포트", "4번 포트", "5번 포트", "6번 포트", "7번 포트", "8번 포트", "9번 포트", "검수대", "출고 버퍼", "입고 슈트", "회랑 N2", "충전 도크", "야드"];
+    this.PAYLOADS = ["표준 토트", "대형 팔레트", "검수 트레이", "없음"];
+    this.SCHEDULES = [
+      { name: "1번 포트 설비", mode: "B", from: "1번 포트", to: "4번 포트", period: 600, dev: 60, next: 132, remain: null, issued: 41, active: true, payload: "표준 토트", priority: 2, ref: "PICK-STD-A", deadline: null },
+      { name: "2번 포트 설비", mode: "B", from: "2번 포트", to: "4번 포트", period: 720, dev: 90, next: 305, remain: [37, 100], issued: 37, active: true, payload: "표준 토트", priority: 2, ref: "PICK-STD-A", deadline: 240 },
+      { name: "3번 포트 설비", mode: "A", from: "3번 포트", to: "4번 포트", period: 600, dev: 45, next: 12, remain: null, issued: 39, active: true, payload: "대형 팔레트", priority: 1, ref: null, deadline: null },
+      { name: "검수 반출", mode: "C", from: "검수대", to: "출고 버퍼", period: 1800, dev: 120, next: null, remain: [8, 20], issued: 8, active: false, payload: "검수 트레이", priority: 3, ref: "WI-2201", deadline: null },
+      { name: "5번 포트 설비", mode: "B", from: "5번 포트", to: "4번 포트", period: 540, dev: 45, next: 208, remain: null, issued: 52, active: true, payload: "표준 토트", priority: 2, ref: "PICK-STD-A", deadline: null },
+      { name: "6번 포트 설비", mode: "A", from: "6번 포트", to: "9번 포트", period: 900, dev: 60, next: 421, remain: null, issued: 24, active: true, payload: "대형 팔레트", priority: 3, ref: null, deadline: null },
+      { name: "7번 포트 설비", mode: "B", from: "7번 포트", to: "9번 포트", period: 900, dev: 60, next: 77, remain: [12, 60], issued: 12, active: true, payload: "표준 토트", priority: 2, ref: "PICK-STD-A", deadline: null },
+      { name: "8번 포트 설비", mode: "C", from: "8번 포트", to: "9번 포트", period: 1200, dev: 90, next: null, remain: null, issued: 19, active: false, payload: "검수 트레이", priority: 3, ref: "WI-2201", deadline: null },
+      { name: "입고 컨베이어", mode: "A", from: "입고 슈트", to: "1번 포트", period: 300, dev: 30, next: 46, remain: null, issued: 118, active: true, payload: "표준 토트", priority: 1, ref: null, deadline: null },
+      { name: "충전 회수", mode: "A", from: "회랑 N2", to: "충전 도크", period: 2400, dev: 300, next: 1180, remain: null, issued: 6, active: true, payload: "없음", priority: 4, ref: null, deadline: null },
+      { name: "검수 재투입", mode: "C", from: "검수대", to: "2번 포트", period: 1500, dev: 120, next: 640, remain: [3, 15], issued: 3, active: true, payload: "검수 트레이", priority: 3, ref: "WI-2201", deadline: null },
+      { name: "야간 반출", mode: "B", from: "출고 버퍼", to: "야드", period: 3600, dev: 600, next: null, remain: null, issued: 0, active: false, payload: "표준 토트", priority: 4, ref: "PICK-STD-A", deadline: null },
+    ];
+    this.RECENT = [
+      { time: "15:41:08", id: "a3f1", sched: "1번 포트 설비", kind: "accept" },
+      { time: "15:40:44", id: "9c2e", sched: "2번 포트 설비", kind: "reject", reason: "dest" },
+      { time: "15:40:31", id: "e7a2", sched: "2번 포트 설비", kind: "exception", reason: "비상정지" },
+      { time: "15:40:12", id: "77b0", sched: "3번 포트 설비", kind: "complete" },
+      { time: "15:39:51", id: "1d4a", sched: "5번 포트 설비", kind: "accept" },
+      { time: "15:39:20", id: "5e88", sched: "입고 컨베이어", kind: "reject", reason: "cap" },
+      { time: "15:38:57", id: "c091", sched: "1번 포트 설비", kind: "cancel", reason: "접수 후 · 주입" },
+      { time: "15:38:31", id: "4ab2", sched: "검수 재투입", kind: "complete" },
+      { time: "15:38:02", id: "b7d5", sched: "7번 포트 설비", kind: "reject", reason: "queue" },
+      { time: "15:37:40", id: "e213", sched: "6번 포트 설비", kind: "accept" },
+      { time: "15:37:11", id: "0f6c", sched: "2번 포트 설비", kind: "fail", reason: "태스크 실패" },
+      { time: "15:36:48", id: "aa19", sched: "입고 컨베이어", kind: "complete" },
+      { time: "15:36:20", id: "3c7f", sched: "5번 포트 설비", kind: "reject", reason: "route" },
+      { time: "15:35:55", id: "8b41", sched: "검수 반출", kind: "accept" },
+      { time: "15:35:29", id: "d502", sched: "3번 포트 설비", kind: "cancel", reason: "진행 중 · 주입" },
+      { time: "15:35:03", id: "6e90", sched: "1번 포트 설비", kind: "complete" },
+      { time: "15:34:38", id: "f118", sched: "7번 포트 설비", kind: "reject", reason: "dest" },
+      { time: "15:34:10", id: "22c6", sched: "충전 회수", kind: "accept" },
+      { time: "15:33:44", id: "7dd3", sched: "2번 포트 설비", kind: "reject", reason: "loc" },
+      { time: "15:33:19", id: "90ea", sched: "검수 재투입", kind: "complete" },
+      { time: "15:32:51", id: "ba07", sched: "6번 포트 설비", kind: "fail", reason: "태스크 실패" },
+      { time: "15:32:20", id: "41c3", sched: "1번 포트 설비", kind: "reject", reason: "dest" },
+      { time: "15:31:58", id: "0de1", sched: "1번 포트 설비", kind: "complete" },
+    ];
+    this.state = {
+      run: props.simRunning || "running",
+      speed: 2,
+      inject: props.injectionOn !== false,
+      on: { cancelAfter: true, cancelDuring: false, dup: true, burst: false },
+      rates: { cancelAfter: 4, cancelDuring: 2, dup: 2 },
+      burst: { every: 5, count: 10 },
+      deadline: "payload", overdue: "reissue",
+      sim: "sim-1f-a3", simOpen: false,
+      paused: {}, sel: "__all", query: "", stateFilter: "all",
+      kind: null, reason: null,
+      form: null, settings: false, cancelled: {},
+    };
+  }
+
+  palette() {
+    return this.props.dark === true ? {
+      dark: true, paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a", text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#8A8A8A",
+      primary: "#42A5F5", onPrimary: "#121212", secondary: "#26A69A", success: "#66BB6A", error: "#EF5350", warn: "#F57C00",
+      warnInk: "#FFB74D", errInk: "#FF7B72", okInk: "#81C784", rowSel: "rgba(66,165,245,.14)", headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc", cardBg: "#242424",
+      errBg: "rgba(239,83,80,.12)", errLine: "rgba(239,83,80,.45)", okBg: "rgba(102,187,106,.16)", warnBg: "rgba(255,183,77,.16)",
+    } : {
+      dark: false, paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0", text: "#212121", textMute: "#666", textFaint: "#737373",
+      primary: "#1565C0", onPrimary: "#ffffff", secondary: "#00796B", success: "#2E7D32", error: "#D32F2F", warn: "#F57C00",
+      warnInk: "#A84E00", errInk: "#C62828", okInk: "#2E7D32", rowSel: "rgba(21,101,192,.08)", headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64", cardBg: "#fafbfc",
+      errBg: "rgba(211,47,47,.06)", errLine: "rgba(211,47,47,.35)", okBg: "rgba(46,125,50,.10)", warnBg: "rgba(239,108,0,.10)",
+    };
+  }
+
+  icon(name, size) {
+    const s = size || 16;
+    const svg = (ch, fill) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: fill ? "currentColor" : "none", stroke: fill ? "none" : "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }, ch);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    const c = (cx, cy, r, k) => React.createElement("circle", { key: k, cx: cx, cy: cy, r: r });
+    switch (name) {
+      case "play": return svg([p("M7 4.5v15l12-7.5z", "a")], true);
+      case "pause": return svg([React.createElement("rect", { key: "a", x: 6, y: 4.5, width: 4, height: 15, rx: 1 }), React.createElement("rect", { key: "b", x: 14, y: 4.5, width: 4, height: 15, rx: 1 })], true);
+      case "square": return svg([React.createElement("rect", { key: "a", x: 6, y: 6, width: 12, height: 12, rx: 1.5 })], true);
+      case "check": return svg([p("M20 6 9 17l-5-5", "a")]);
+      case "check-circle": return svg([c(12, 12, 9, "a"), p("m8.5 12 2.5 2.5 4.5-5", "b")]);
+      case "alert-triangle": return svg([p("M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z", "a"), p("M12 9v4", "b"), p("M12 17h.01", "c")]);
+      case "x-circle": return svg([c(12, 12, 9, "a"), p("m15 9-6 6", "b"), p("m9 9 6 6", "c")]);
+      case "hourglass": return svg([p("M6 3h12", "a"), p("M6 21h12", "b"), p("M7 3c0 5 5 6 5 9s-5 4-5 9", "c"), p("M17 3c0 5-5 6-5 9s5 4 5 9", "d")]);
+      case "do-disturb": return svg([c(12, 12, 9, "a"), p("M8 12h8", "b")]);
+      case "package": return svg([p("M21 8 12 3 3 8v8l9 5 9-5z", "a"), p("M3 8l9 5 9-5", "b"), p("M12 13v8", "c")]);
+      case "trash": return svg([p("M3 6h18", "a"), p("M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "b"), p("M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6", "c")]);
+      case "search": return svg([c(11, 11, 7, "a"), p("m20 20-3.5-3.5", "b")]);
+      case "bolt": return svg([p("M13 2 4 14h6l-1 8 9-12h-6l1-8z", "a")]);
+      case "settings": return svg([c(12, 12, 3.2, "a"), p("M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.9 19.3a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.7 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z", "b")]);
+      case "chevron-down": return svg([p("m6 9 6 6 6-6", "a")]);
+      default: return svg([c(12, 12, 9, "a")]);
+    }
+  }
+
+  renderVals() {
+    const t = this.palette(), dark = t.dark, s = this.state;
+    const running = s.run === "running", paused = s.run === "paused", stopped = s.run === "stopped";
+    const inject = s.inject;
+    const scheduleCount = this.props.scheduleCount || "few";
+    const mismatchMode = this.props.mismatch || "some";
+    const fm = s.form || {};
+    const cur = this.SIMS.filter(x => x.id === s.sim)[0] || null;
+    const hasSimulator = !!cur;
+
+    const mmss = (sec) => { const m = Math.floor(sec / 60), ss = Math.round(sec % 60); return (m < 10 ? "0" : "") + m + ":" + (ss < 10 ? "0" : "") + ss; };
+    const dur = (sec) => sec % 60 === 0 ? sec / 60 + "분" : sec + "초";
+    const periodText = (sc) => dur(sc.period) + " ±" + dur(sc.dev);
+    const headCell = "font-size:11px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
+    const attrKey = "font-size:11px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; margin-bottom:4px;";
+    const attrVal = "font-size:13.5px; font-weight:600; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
+    const attrValFaint = "font-size:13.5px; font-weight:600; color:" + t.textFaint + "; font-style:italic;";
+    const chipCap = (bg, fg) => "flex:none; display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11.5px; font-weight:600; white-space:nowrap; background:" + bg + "; color:" + fg + ";";
+    const pill = (on) => "flex:none; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; font-size:11.5px; font-weight:700; padding:5px 11px; border-radius:14px; cursor:pointer; border:1px solid " + (on ? t.primary : t.border) + "; color:" + (on ? t.onPrimary : t.textMute) + "; background:" + (on ? t.primary : "transparent") + ";";
+    const pillN = (on) => "font-weight:600; font-variant-numeric:tabular-nums; opacity:" + (on ? ".85" : ".75") + ";";
+    const seg = (on) => "flex:1; display:flex; align-items:center; justify-content:center; height:30px; padding:0 10px; font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap; color:" + (on ? t.primary : t.textMute) + "; background:" + (on ? t.rowSel : "transparent") + ";";
+    const iconBtn28 = (col, line, dim) => "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + line + "; background:transparent; color:" + col + "; cursor:" + (dim ? "default" : "pointer") + "; opacity:" + (dim ? ".45" : "1") + ";";
+    const sw = (on, col) => ({
+      track: "position:relative; display:inline-flex; width:32px; height:18px; flex:none; border-radius:9px; cursor:pointer; background:" + (on ? col : (dark ? "rgba(255,255,255,.16)" : "rgba(0,0,0,.16)")) + ";",
+      knob: "position:absolute; top:2px; left:" + (on ? "16px" : "2px") + "; width:14px; height:14px; border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.3);",
+    });
+    const MODE = { A: "순수 이송", B: "작업양식", C: "지시서 동반" };
+    const modeBadge = (m) => "display:flex; align-items:center; justify-content:center; width:22px; height:22px; flex:none; border-radius:4px; font-size:11px; font-weight:800; color:" + (m === "A" ? t.chipText : m === "B" ? t.primary : t.secondary) + "; background:" + (m === "A" ? t.chipBg : m === "B" ? t.rowSel : (dark ? "rgba(38,166,154,.18)" : "rgba(0,121,107,.10)")) + ";";
+
+    // ---- 예약 ----
+    const all = scheduleCount === "empty" ? [] : scheduleCount === "many" ? this.SCHEDULES : this.SCHEDULES.slice(0, 5);
+    const isActive = (sc) => sc.active !== !!s.paused[sc.name];
+    const activeList = all.filter(isActive);
+    const perHour = Math.round(activeList.reduce((a, sc) => a + 3600 / sc.period, 0));
+    const nextIn = activeList.filter(sc => sc.next != null).map(sc => sc.next).sort((a, b) => a - b)[0];
+    const q = s.query.trim();
+    const shown = all.filter(sc => (!q || (sc.name + sc.from + sc.to).indexOf(q) >= 0)
+      && (s.stateFilter === "all" || (s.stateFilter === "active") === isActive(sc)));
+    const selSched = all.filter(sc => sc.name === s.sel)[0] || null;
+    const selKey = selSched ? selSched.name : "__all";
+    const rowGrid = "grid-template-columns:minmax(0,1fr) 30px 84px 46px 60px; gap:10px;";
+
+    const allRow = {
+      name: "전체 예약", paused: false,
+      sub: "활성 " + activeList.length + " / " + all.length + " · 시간당 " + perHour + "건",
+      mode: "", period: "", next: stopped || nextIn == null ? "—" : mmss(nextIn),
+      _modeStyle: "display:block;", _key: "__all",
+    };
+    const schedRows = (all.length ? [allRow] : []).concat(shown.map(sc => ({
+      name: sc.name, paused: !isActive(sc), sub: sc.from + " → " + sc.to,
+      mode: sc.mode, period: periodText(sc),
+      next: stopped || !isActive(sc) || sc.next == null ? "—" : mmss(sc.next),
+      _modeStyle: modeBadge(sc.mode), _key: sc.name, _sc: sc,
+    }))).map(r => {
+      const on = selKey === r._key, isAll = r._key === "__all", act = isAll || isActive(r._sc);
+      const soon = !isAll && act && !stopped && r._sc.next != null && r._sc.next < 60;
+      return Object.assign(r, {
+        _row: "display:grid; " + rowGrid + " align-items:center; padding:" + (isAll ? "10px 16px 10px 13px" : "8px 16px 8px 13px") + "; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + (on ? t.primary : "transparent") + "; background:" + (on ? t.rowSel : "transparent") + ";",
+        _left: "min-width:0; display:flex; flex-direction:column; gap:2px;",
+        _nameRow: "display:flex; align-items:center; gap:6px; min-width:0;",
+        _nameStyle: "font-size:13px; font-weight:700; color:" + (on ? t.primary : act ? t.text : t.textMute) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+        _pausedChip: "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:9px; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;",
+        _subStyle: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+        _periodStyle: "font-size:12px; font-weight:600; color:" + (act ? t.text : t.textFaint) + "; white-space:nowrap; font-variant-numeric:tabular-nums;",
+        _nextStyle: "text-align:right; font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums; color:" + (soon ? t.warnInk : t.textMute) + ";",
+        _actWrap: "display:flex; align-items:center; justify-content:flex-end; gap:4px;",
+        toggleTitle: isAll ? "예약을 골라야 멈출 수 있습니다" : act ? "일시정지" : "재개",
+        _toggleBtn: iconBtn28(t.textMute, isAll ? t.borderSoft : t.border, isAll),
+        _toggleIcon: this.icon(act ? "pause" : "play", 13),
+        delTip: isAll ? "예약을 골라야 지울 수 있습니다" : "이 예약을 지웁니다",
+        _delBtn: isAll ? iconBtn28(t.textFaint, t.borderSoft, true) : iconBtn28(t.error, t.errLine, false),
+        _onClick: () => this.setState({ sel: r._key, kind: null, reason: null }),
+        _onToggle: (e) => { if (e) e.stopPropagation(); if (!isAll) this.setState({ paused: { ...s.paused, [r._key]: !s.paused[r._key] } }); },
+        _onDel: (e) => { if (e) e.stopPropagation(); },
+      });
+    });
+
+    // ---- 대조 ----
+    const RAW = [
+      { key: "issue", label: "발행", sim: 1284, gap: 0, contract: true },
+      { key: "accept", label: "수용", sim: 1168, gap: 0, contract: true },
+      { key: "reject", label: "거부", sim: 116, gap: 2, contract: false },
+      { key: "cancel", label: "취소", sim: 24, gap: 0, contract: false },
+      { key: "complete", label: "완료", sim: 1102, gap: 0, contract: true },
+      { key: "fail", label: "실패", sim: 42, gap: 1, contract: true },
+    ];
+    const scale = paused ? .82 : 1;
+    const cmp = RAW.map(r => { const sim = Math.round(r.sim * scale); return { ...r, simN: sim, ctrlN: sim - (mismatchMode === "some" ? r.gap : 0) }; });
+    const mismatch = stopped ? [] : cmp.filter(r => r.simN !== r.ctrlN);
+    const bad = mismatch.length > 0;
+    const cmpCells = cmp.map(r => {
+      const d = r.simN - r.ctrlN, off = !stopped && d !== 0;
+      return {
+        label: r.label + (r.contract ? "" : "*"),
+        sim: stopped ? "—" : r.simN.toLocaleString(),
+        diffText: off ? "관제 " + r.ctrlN.toLocaleString() + " · Δ" + (d > 0 ? "+" : "") + d : "",
+        title: (r.contract ? "" : "* 계약 준비 중 · ") + "발행 기록을 " + r.label + "(으)로 거릅니다",
+        _style: "flex:none; display:inline-flex; align-items:baseline; gap:5px; white-space:nowrap; cursor:" + (stopped || r.key === "issue" ? "default" : "pointer") + "; padding:" + (off ? "3px 8px" : "3px 0") + "; border-radius:5px; background:" + (off ? t.errBg : "transparent") + "; border:1px solid " + (off ? t.errLine : "transparent") + ";",
+        _labelStyle: "font-size:11.5px; font-weight:600; color:" + (off ? t.errInk : t.textFaint) + ";",
+        _valStyle: "font-size:13.5px; font-weight:700; font-variant-numeric:tabular-nums; color:" + (off ? t.errInk : t.text) + ";",
+        _diffStyle: off ? "font-size:11.5px; font-weight:700; font-variant-numeric:tabular-nums; color:" + t.errInk + ";" : "display:none;",
+        _onClick: stopped || r.key === "issue" ? undefined : () => this.setState({ kind: r.key, reason: null }),
+      };
+    });
+
+    // ---- 발행 기록 ----
+    const KIND = {
+      accept: { label: "진행 중", col: t.primary, icon: "hourglass" },
+      reject: { label: "거부", col: t.errInk, icon: "x-circle" },
+      cancel: { label: "취소", col: t.warnInk, icon: "do-disturb" },
+      complete: { label: "완료", col: t.okInk, icon: "check-circle" },
+      fail: { label: "실패", col: t.errInk, icon: "alert-triangle" },
+      exception: { label: "예외 대기", col: t.warnInk, icon: "package" },
+    };
+    const reasonLabel = (k) => (this.REJECTS.filter(r => r.key === k)[0] || {}).label || "";
+    const kindOf = (r) => s.cancelled[r.id] ? "cancel" : r.kind;
+    const scoped = stopped ? [] : this.RECENT.filter(r => !selSched || r.sched === selSched.name);
+    const kindCount = (k) => scoped.filter(r => kindOf(r) === k).length;
+    const recentFiltered = scoped.filter(r => (!s.kind || kindOf(r) === s.kind) && (!s.reason || r.reason === s.reason));
+    const kindChips = [{ key: null, label: "전체", n: scoped.length }].concat(
+      ["accept", "complete", "reject", "cancel", "fail", "exception"].map(k => ({ key: k, label: KIND[k].label, n: kindCount(k) })).filter(c => c.n > 0 || c.key === s.kind)
+    ).map(c => {
+      const on = s.kind === c.key;
+      return { label: c.label, n: c.n, _style: pill(on), _nStyle: pillN(on), _onClick: () => this.setState({ kind: c.key, reason: null }) };
+    });
+    const rejects = scoped.filter(r => kindOf(r) === "reject");
+    const reasonChips = this.REJECTS.map(rj => ({ ...rj, n: rejects.filter(r => r.reason === rj.key).length })).filter(rj => rj.n > 0).map(rj => {
+      const on = s.reason === rj.key;
+      return {
+        label: rj.label, n: rj.n,
+        _style: "flex:none; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; font-size:11.5px; font-weight:700; padding:3px 9px; border-radius:4px; cursor:pointer; border:1px solid " + (on ? t.errLine : t.borderSoft) + "; color:" + (on ? t.errInk : t.textMute) + "; background:" + (on ? t.errBg : t.paper) + ";",
+        _nStyle: "font-variant-numeric:tabular-nums; font-weight:600;",
+        _onClick: () => this.setState({ reason: on ? null : rj.key }),
+      };
+    });
+    const recentGrid = selSched
+      ? "grid-template-columns:58px 40px 84px minmax(0,1fr) 28px; gap:8px;"
+      : "grid-template-columns:58px 40px minmax(72px,1fr) 84px minmax(0,1fr) 28px; gap:8px;";
+    const recentRows = recentFiltered.map(r => {
+      const k = kindOf(r), K = KIND[k], cancellable = k === "accept";
+      return {
+        time: r.time, id: r.id, sched: r.sched, result: K.label,
+        reason: s.cancelled[r.id] ? "지목 취소 · 주입" : k === "reject" ? reasonLabel(r.reason) : (r.reason || "—"),
+        cancelTip: cancellable ? "이 주문 취소 — 지목형 주입" : "진행 중인 주문만 취소할 수 있습니다",
+        _row: "display:grid; " + recentGrid + " align-items:center; padding:7px 16px; border-bottom:1px solid " + t.borderSoft + ";",
+        _timeStyle: "font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; color:" + t.textMute + ";",
+        _idStyle: "font-size:12px; font-weight:700; font-variant-numeric:tabular-nums; color:" + t.text + ";",
+        _schedStyle: "font-size:12px; font-weight:600; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+        _resultWrap: "display:flex; align-items:center; gap:5px; min-width:0;",
+        _iconStyle: "display:flex; flex:none; color:" + K.col + ";",
+        _icon: this.icon(K.icon, 14),
+        _resultStyle: "font-size:12px; font-weight:700; color:" + K.col + "; white-space:nowrap;",
+        _reasonStyle: "font-size:12px; font-weight:600; color:" + (k === "reject" || k === "fail" ? t.text : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+        _actCell: "display:flex; justify-content:flex-end;",
+        _cancelBtn: cancellable ? iconBtn28(t.textMute, t.border, false) : iconBtn28(t.textFaint, t.borderSoft, true),
+        _onCancel: cancellable ? () => this.setState({ cancelled: { ...s.cancelled, [r.id]: true } }) : undefined,
+      };
+    });
+
+    // ---- 선택 예약 속성 ----
+    const destMap = {};
+    activeList.forEach(sc => { destMap[sc.to] = (destMap[sc.to] || 0) + 3600 / sc.period; });
+    const topDest = Object.keys(destMap).sort((a, b) => destMap[b] - destMap[a]).slice(0, 3).map(k => k + " " + Math.round(destMap[k]) + "/h").join(" · ");
+    const PRIO = { 1: "P1 · 긴급", 2: "P2 · 보통", 3: "P3 · 낮음", 4: "P4 · 배경" };
+    const selAttrsRaw = selSched ? [
+      { k: "출발 → 목적지", v: selSched.from + " → " + selSched.to, span: true },
+      { k: "주기", v: periodText(selSched) },
+      { k: "다음 발행", v: stopped || !isActive(selSched) || selSched.next == null ? null : mmss(selSched.next) },
+      { k: "남은 발행", v: selSched.remain ? selSched.remain[0] + " / " + selSched.remain[1] : "무한" },
+      { k: "누적 발행", v: String(selSched.issued) },
+      { k: "운반물", v: selSched.payload },
+      { k: "우선순위", v: PRIO[selSched.priority] },
+      { k: selSched.mode === "C" ? "작업지시서" : "작업양식", v: selSched.mode === "A" ? null : selSched.ref },
+      { k: "기한", v: selSched.deadline ? selSched.deadline + "초 (이 예약만)" : "전역 정책" },
+    ] : [
+      { k: "예약", v: all.length + "건" },
+      { k: "활성", v: activeList.length + "건" },
+      { k: "시간당 예상", v: stopped ? null : perHour + "건" },
+      { k: "다음 발행", v: stopped || nextIn == null ? null : mmss(nextIn) },
+      { k: "목적지별 유입", v: topDest || null, span: true },
+    ];
+    const selAttrs = selAttrsRaw.map(a => ({ k: a.k, v: a.v || "없음", _val: a.v ? attrVal : attrValFaint, _cell: "min-width:0;" + (a.span ? " grid-column:span 2;" : "") }));
+    const selActive = selSched ? isActive(selSched) : true;
+
+    // ---- 주입 ----
+    const NAMES = { cancelAfter: "접수 후 취소", cancelDuring: "진행 중 취소", dup: "중복" };
+    const onList = this.INJECTS.filter(i => s.on[i.key]).map(i => NAMES[i.key] + " " + s.rates[i.key] + "%");
+    if (s.on.burst) onList.push("폭주 " + s.burst.every + "분/" + s.burst.count + "건");
+    const burstEditable = inject && s.on.burst;
+
+    // ---- 폼 ----
+    const fMode = fm.mode || "";
+    const formValid = !!(fm.name && fMode && fm.from && fm.to && fm.period && (fMode === "A" || fm.ref));
+    const setForm = (patch) => this.setState(p => ({ form: { ...p.form, ...patch } }));
+    const stateTint = stopped ? { bg: t.chipBg, fg: t.chipText } : running ? { bg: t.okBg, fg: t.okInk } : { bg: t.warnBg, fg: t.warnInk };
+    const cmpIconCol = stopped ? t.textFaint : bad ? t.errInk : t.okInk;
+
+    return {
+      cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:640px; box-sizing:border-box; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
+      pageHdr: "display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px 16px; padding:12px 20px; min-height:57px; box-sizing:border-box; border-bottom:1px solid " + t.border + "; flex:none;",
+      hdrLeft: "display:flex; align-items:center; gap:12px; min-width:0; flex-wrap:wrap;",
+      hdrRight: "display:flex; align-items:center; gap:8px; flex:none; margin-left:auto;",
+      pageTitle: "font-size:16px; font-weight:600; color:" + t.text + "; white-space:nowrap;",
+
+      simSelectWrap: "position:relative; flex:none;",
+      simSelectBtn: "display:flex; align-items:center; gap:8px; height:32px; padding:0 10px 0 11px; border-radius:5px; cursor:pointer; font:inherit; font-size:12.5px; color:" + t.text + "; background:" + t.paper + "; border:1px solid " + t.border + ";",
+      simSelectDot: "width:7px; height:7px; border-radius:50%; flex:none; background:" + (hasSimulator ? t.success : t.textFaint) + ";",
+      simSelectLabelStyle: "font-weight:600; white-space:nowrap;",
+      simSelectLabel: hasSimulator ? cur.live + " · " + cur.id : "시뮬레이터 고르기…",
+      chevWrap: "display:flex; color:" + t.textMute + ";",
+      chevronIcon: this.icon("chevron-down", 14),
+      simDropdownOpen: s.simOpen === true,
+      onToggleSimDropdown: () => this.setState({ simOpen: !s.simOpen }),
+      onCloseSimDropdown: () => this.setState({ simOpen: false }),
+      dropdownBackdrop: "position:fixed; inset:0; z-index:40;",
+      simDropdown: "position:absolute; left:0; top:36px; z-index:41; min-width:260px; padding:4px 0; border-radius:6px; border:1px solid " + t.border + "; background:" + t.paper + "; box-shadow:0 8px 24px rgba(0,0,0," + (dark ? ".5" : ".14") + ");",
+      simOptions: this.SIMS.map(x => ({
+        label: x.live + " · " + x.id, meta: x.meta,
+        _style: "display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 12px; cursor:pointer; font-size:12.5px; background:" + (x.id === s.sim ? t.rowSel : "transparent") + ";",
+        _labelStyle: "font-weight:" + (x.id === s.sim ? "700" : "500") + "; color:" + (x.id === s.sim ? t.primary : t.text) + "; white-space:nowrap;",
+        _metaStyle: "font-size:11.5px; color:" + t.textFaint + "; white-space:nowrap;",
+        _onClick: () => this.setState({ sim: x.id, simOpen: false }),
+      })).concat([{
+        label: "연결 해제", meta: "",
+        _style: "display:flex; align-items:center; padding:8px 12px; cursor:pointer; font-size:12.5px; border-top:1px solid " + t.borderSoft + ";",
+        _labelStyle: "font-weight:500; color:" + t.textMute + ";", _metaStyle: "display:none;",
+        _onClick: () => this.setState({ sim: null, simOpen: false }),
+      }]),
+      stateChip: "display:inline-flex; align-items:center; gap:5px; height:22px; padding:0 9px; border-radius:11px; flex:none; white-space:nowrap; font-size:11.5px; font-weight:700; color:" + stateTint.fg + "; background:" + stateTint.bg + ";",
+      stateChipIcon: this.icon(running ? "play" : paused ? "pause" : "square", 11),
+      stateChipText: running ? "실행 중 · " + s.speed + "×" : paused ? "일시정지" : "정지",
+      elapsedStyle: "font-size:12px; font-weight:600; color:" + t.textFaint + "; font-variant-numeric:tabular-nums; white-space:nowrap;",
+      elapsedText: stopped ? "" : "경과 00:18:42",
+      injectBadge: "display:inline-flex; align-items:center; height:24px; padding:0 9px; border-radius:4px; cursor:pointer; flex:none; white-space:nowrap; font-size:11.5px; font-weight:700; color:" + (inject ? t.errInk : t.chipText) + "; background:" + (inject ? t.errBg : t.chipBg) + "; border:1px solid " + (inject ? t.errLine : "transparent") + ";",
+      injectBadgeText: inject ? "주입 " + onList.length : "주입 꺼짐",
+      injectSummary: inject ? (onList.join(" · ") || "항목 없음") : "",
+      ghostBtn: "white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;" + (stopped ? "" : ""),
+      primaryBtn: "display:inline-flex; align-items:center; gap:6px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:7px 14px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
+      primaryBtnIcon: this.icon(running ? "pause" : "play", 13),
+      primaryBtnLabel: running ? "일시정지" : stopped ? "시작" : "재개",
+      stopOff: stopped,
+      iconBtn: "flex:none; width:32px; height:32px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:5px; border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + "; cursor:pointer;",
+      gearIcon: this.icon("settings", 16),
+      onPrimary: () => this.setState({ run: running ? "paused" : "running" }),
+      onStop: () => this.setState({ run: "stopped" }),
+      onReset: () => this.setState({ run: "stopped", cancelled: {} }),
+
+      hasSimulator: hasSimulator, noSimulator: !hasSimulator,
+      emptySimWrap: "flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; padding:40px; text-align:center;",
+      emptySimCircle: "display:flex; align-items:center; justify-content:center; width:64px; height:64px; border-radius:50%; color:" + t.textFaint + "; background:" + t.chipBg + ";",
+      boltIconLg: this.icon("bolt", 28),
+      emptySimTitle: "font-size:14px; font-weight:700; color:" + t.text + ";",
+      emptySimLink: "font-size:12.5px; font-weight:700; color:" + t.primary + ";",
+
+      cmpStrip: "flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; padding:9px 20px; border-bottom:1px solid " + (bad ? t.errLine : t.border) + "; background:" + (bad ? t.errBg : t.headBg) + ";",
+      cmpHead: "flex:none; display:inline-flex; align-items:center; gap:6px;",
+      cmpIconStyle: "display:flex; color:" + cmpIconCol + ";",
+      cmpIcon: this.icon(stopped ? "do-disturb" : bad ? "alert-triangle" : "check-circle", 15),
+      cmpTitle: "font-size:12.5px; font-weight:700; white-space:nowrap; color:" + cmpIconCol + ";",
+      cmpTitleText: stopped ? "대조 없음" : bad ? "불일치 " + mismatch.length + "건" : "대조 일치",
+      cmpItems: "flex:1; min-width:0; display:flex; align-items:center; flex-wrap:wrap; gap:6px 16px;",
+      cmpCells: cmpCells,
+      cmpDur: "flex:none; display:inline-flex; align-items:baseline; gap:5px; white-space:nowrap;",
+      cmpDurLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; margin-left:6px;",
+      cmpDurVal: "font-size:13px; font-weight:700; font-variant-numeric:tabular-nums; color:" + t.text + ";",
+      avgText: stopped ? "—" : (paused ? "39.4초" : "42.6초"),
+      maxText: stopped ? "—" : (paused ? "104초" : "118초"),
+
+      bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:16px 20px 20px; overflow-x:auto; overflow-y:hidden;",
+      colList: "flex:0 1 452px; min-width:360px; display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      colMain: "flex:1 1 420px; min-width:360px; display:flex; flex-direction:column; min-height:0; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      colHead: "display:flex; align-items:center; gap:8px; padding:10px 16px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + "; flex:none;",
+      colTitle: "font-size:15px; font-weight:600; color:" + t.text + "; white-space:nowrap;",
+      countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 8px; border-radius:10px; font-size:11.5px; font-weight:700; white-space:nowrap; background:" + t.rowSel + "; color:" + t.primary + "; font-variant-numeric:tabular-nums;",
+      addBtn: "flex:none; margin-left:auto; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:6px 12px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
+      plusGlyph: "font-size:15px; line-height:1;",
+      schedCount: all.length,
+      filterBar: "display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 16px 12px; border-bottom:1px solid " + t.borderSoft + "; flex:none;",
+      searchWrap: "position:relative; flex:1 1 160px; min-width:0;",
+      kindChipRow: "flex:1 1 auto; min-width:0; display:flex; align-items:center; justify-content:flex-end; gap:6px; flex-wrap:wrap;",
+      searchInput: "width:100%; min-width:0; box-sizing:border-box; height:30px; padding:0 10px 0 28px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; outline:none;",
+      searchIconWrap: "position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
+      searchIcon: this.icon("search", 13),
+      query: s.query,
+      onQuery: (e) => this.setState({ query: e.target.value }),
+      chipRow: "flex:none; display:flex; align-items:center; gap:6px;",
+      stateChips: [{ key: "all", label: "전체" }, { key: "active", label: "활성" }, { key: "paused", label: "일시정지" }].map(c => ({
+        label: c.label, _style: pill(s.stateFilter === c.key), _onClick: () => this.setState({ stateFilter: c.key }),
+      })),
+      listHeadRow: "display:grid; " + rowGrid + " padding:10px 16px 10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none; scrollbar-gutter:stable; overflow:hidden;",
+      headCell: headCell,
+      headCellRight: headCell + " text-align:right;",
+      rowsBox: "flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; scrollbar-gutter:stable;",
+      schedRows: schedRows,
+      trashIcon: this.icon("trash", 14),
+      listEmpty: shown.length === 0,
+      listEmptyText: all.length === 0 ? "예약이 없습니다" : "조건에 맞는 예약이 없습니다",
+      emptyBox: "padding:22px 16px; text-align:center; font-size:12.5px; color:" + t.textFaint + "; font-style:italic;",
+      colFoot: "flex:none; padding:10px 16px; border-top:1px solid " + t.border + "; background:" + t.headBg + ";",
+      footMain: "font-size:12px; font-weight:600; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      footText: "시간당 예상 " + perHour + "건 · 다음 발행 " + (stopped || nextIn == null ? "—" : mmss(nextIn)),
+
+      bannerHead: "display:flex; align-items:center; justify-content:space-between; gap:12px; flex:none; padding:10px 20px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + ";",
+      bannerLeft: "display:flex; align-items:center; gap:8px; min-width:0;",
+      bannerActions: "flex:none; display:flex; align-items:center; gap:8px;",
+      detTitle: "font-size:16px; font-weight:700; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      selTitle: selSched ? selSched.name : "전체 예약",
+      selIsOne: !!selSched, selIsAll: !selSched,
+      selModeChip: chipCap(t.chipBg, t.chipText),
+      selModeText: selSched ? selSched.mode + " · " + MODE[selSched.mode] : "",
+      selStateChip: selActive ? chipCap(t.okBg, t.okInk) : chipCap(t.chipBg, t.chipText),
+      selStateText: selActive ? "활성" : "일시정지",
+      textBtn: "white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
+      selToggleLabel: selActive ? "일시정지" : "재개",
+      onSelToggle: () => selSched && this.setState({ paused: { ...s.paused, [selSched.name]: !s.paused[selSched.name] } }),
+      onSelEdit: () => selSched && this.setState({ form: { ...selSched, isNew: false, period: String(selSched.period), dev: String(selSched.dev), ref: selSched.ref || "", deadline: selSched.deadline ? String(selSched.deadline) : null } }),
+      attrRow: "flex:none; display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:14px 20px; padding:16px 20px; border-bottom:1px solid " + t.border + "; background:" + t.cardBg + ";",
+      attrKey: attrKey,
+      selAttrs: selAttrs,
+
+      subHead: "display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; flex:none; padding:10px 20px; min-height:53px; box-sizing:border-box;",
+      recentCount: recentFiltered.length,
+      kindChips: kindChips,
+      showReasons: s.kind === "reject" && reasonChips.length > 0,
+      reasonRow: "flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:0 20px 12px;",
+      reasonChips: reasonChips,
+      tableScroll: "flex:1; min-height:120px; display:flex; flex-direction:column; overflow-x:auto; overflow-y:hidden;",
+      recentHeadRow: "display:grid; " + recentGrid + " padding:10px 16px; background:" + t.headBg + "; border-top:1px solid " + t.border + "; border-bottom:1px solid " + t.border + "; flex:none; overflow:hidden; scrollbar-gutter:stable;",
+      recentBox: "flex:1; min-height:0; overflow-y:auto; scrollbar-gutter:stable;",
+      recentRows: recentRows,
+      cancelIcon: this.icon("x-circle", 14),
+      recentEmpty: recentRows.length === 0,
+      recentEmptyText: stopped ? "정지 상태 — 발행 기록이 없습니다" : "조건에 맞는 발행이 없습니다",
+
+      // ---- 다이얼로그 공통 ----
+      stop: (e) => { if (e) e.stopPropagation(); },
+      dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      dlgCard: "width:480px; max-width:100%; max-height:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:hidden;",
+      dlgCardWide: "width:540px; max-width:100%; max-height:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:hidden;",
+      dlgHead: "flex:none; display:flex; flex-direction:column; gap:5px; padding:18px 20px 12px;",
+      dlgTitle: "font-size:16px; font-weight:700; color:" + t.text + ";",
+      dlgSub: "font-size:12px; font-weight:600; color:" + t.textFaint + "; line-height:1.5;",
+      linkStyle: "color:" + t.primary + "; font-weight:700;",
+      dlgBody: "flex:1; min-height:0; padding:0 20px 16px; display:flex; flex-direction:column; gap:14px; overflow-y:auto;",
+      dlgFoot: "flex:none; display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      dlgCancel: "white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      dlgPrimary: "white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      dlgDivider: "height:1px; flex:none; background:" + t.borderSoft + ";",
+      fieldCol: "display:flex; flex-direction:column; gap:6px; min-width:0;",
+      fieldLabel: "font-size:12px; font-weight:700; color:" + t.textMute + "; line-height:20px;",
+      fieldLabelRow: "display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:20px;",
+      reqStar: "color:" + t.errInk + ";",
+      fieldInput: "width:100%; box-sizing:border-box; height:32px; padding:0 11px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;",
+      selectWrap: "position:relative; width:100%;",
+      fieldSelect: "width:100%; box-sizing:border-box; height:32px; padding:0 28px 0 11px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; appearance:none; -webkit-appearance:none; outline:none; cursor:pointer;",
+      selectChevron: "position:absolute; right:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
+      twoCol: "display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:14px 16px;",
+      segRow: "display:flex; align-items:stretch; overflow:hidden; border-radius:5px; border:1px solid " + t.border + ";",
+      unitWrap: "display:flex; align-items:stretch; width:100%;",
+      unitWrapSm: "display:flex; align-items:stretch; width:120px; flex:none;",
+      unitInput: "width:100%; min-width:0; box-sizing:border-box; height:32px; padding:0 10px; text-align:right; font-variant-numeric:tabular-nums; border-radius:5px 0 0 5px; border:1px solid " + t.border + "; border-right:none; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;",
+      unitTag: "flex:none; display:flex; align-items:center; justify-content:center; min-width:40px; box-sizing:border-box; padding:0 8px; border:1px solid " + t.border + "; border-radius:0 5px 5px 0; background:" + t.headBg + "; font-size:12px; font-weight:600; color:" + t.textMute + "; white-space:nowrap;",
+      stepBtnL: "flex:none; width:28px; height:28px; padding:0; border:none; border-right:1px solid " + t.border + "; background:" + t.headBg + "; color:" + t.textMute + "; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      stepBtnR: "flex:none; width:28px; height:28px; padding:0; border:none; border-left:1px solid " + t.border + "; background:" + t.headBg + "; color:" + t.textMute + "; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      stepVal: "display:flex; align-items:center; justify-content:center; min-width:46px; font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums; color:" + t.text + ";",
+
+      // ---- 설정 ----
+      settingsOpen: s.settings === true,
+      onOpenSettings: () => this.setState({ settings: true }),
+      onCloseSettings: () => this.setState({ settings: false }),
+      speedOpts: [1, 2, 5, 10].map(v => ({ label: v + "×", _style: seg(s.speed === v), _onClick: () => this.setState({ speed: v }) })),
+      deadlineOpts: [{ key: "payload", label: "운반물 기준" }, { key: "fixed", label: "고정값" }].map(d => ({ label: d.label, _style: seg(s.deadline === d.key), _onClick: () => this.setState({ deadline: d.key }) })),
+      deadlineFixed: s.deadline === "fixed",
+      overdueOpts: [{ key: "discard", label: "폐기" }, { key: "reissue", label: "재발행" }, { key: "human", label: "사람 대기" }].map(o => ({ label: o.label, _style: seg(s.overdue === o.key), _onClick: () => this.setState({ overdue: o.key }) })),
+      switchRow: "display:inline-flex; align-items:center; gap:8px; cursor:pointer;",
+      switchText: "font-size:12px; font-weight:700; color:" + (inject ? t.errInk : t.textFaint) + ";",
+      injectStateText: inject ? "켜짐" : "꺼짐",
+      switchTrack: sw(inject, t.error).track, switchKnob: sw(inject, t.error).knob,
+      onToggleInject: () => this.setState({ inject: !inject }),
+      injectList: "display:flex; flex-direction:column; border:1px solid " + t.borderSoft + "; border-radius:6px; overflow:hidden;",
+      injectRows: this.INJECTS.map(k => {
+        const on = inject && s.on[k.key], kk = sw(on, k.danger ? t.error : t.warn), v = s.rates[k.key];
+        const setRate = (d) => on && this.setState({ rates: { ...s.rates, [k.key]: Math.max(0, Math.min(100, v + d)) } });
+        return {
+          label: k.label, sub: k.sub, rateText: v + "%",
+          _row: "display:flex; align-items:center; gap:10px; padding:9px 12px; border-bottom:1px solid " + t.borderSoft + "; opacity:" + (inject ? "1" : ".5") + ";",
+          _track: kk.track, _knob: kk.knob,
+          _body: "display:flex; flex-direction:column; gap:1px; flex:1; min-width:0;",
+          _labelStyle: "font-size:13px; font-weight:700; color:" + (on ? t.text : t.textMute) + ";",
+          _subStyle: "font-size:11.5px; font-weight:600; color:" + (k.danger && on ? t.errInk : t.textFaint) + ";",
+          _stepWrap: "flex:none; display:flex; align-items:stretch; border:1px solid " + t.border + "; border-radius:5px; overflow:hidden; opacity:" + (on ? "1" : ".5") + ";",
+          _onDec: () => setRate(-1), _onInc: () => setRate(1),
+          _onToggle: () => inject && this.setState({ on: { ...s.on, [k.key]: !s.on[k.key] } }),
+        };
+      }),
+      burstRow: "display:flex; align-items:center; gap:10px; padding:9px 12px; opacity:" + (inject ? "1" : ".5") + ";",
+      burstTrack: sw(burstEditable, t.warn).track, burstKnob: sw(burstEditable, t.warn).knob,
+      onToggleBurst: () => inject && this.setState({ on: { ...s.on, burst: !s.on.burst } }),
+      burstBody: "display:flex; flex-direction:column; gap:1px; flex:1; min-width:0;",
+      burstLabel: "font-size:13px; font-weight:700; color:" + (burstEditable ? t.text : t.textMute) + ";",
+      burstSub: "font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
+      burstPair: "flex:none; display:flex; align-items:center; gap:6px;",
+      burstStepWrap: "display:flex; align-items:stretch; border:1px solid " + t.border + "; border-radius:5px; overflow:hidden; opacity:" + (burstEditable ? "1" : ".5") + ";",
+      burstEveryText: s.burst.every + "분",
+      burstCountText: s.burst.count + "건",
+      onBurstEveryDec: () => burstEditable && this.setState({ burst: { ...s.burst, every: Math.max(1, s.burst.every - 1) } }),
+      onBurstEveryInc: () => burstEditable && this.setState({ burst: { ...s.burst, every: s.burst.every + 1 } }),
+      onBurstCountDec: () => burstEditable && this.setState({ burst: { ...s.burst, count: Math.max(1, s.burst.count - 1) } }),
+      onBurstCountInc: () => burstEditable && this.setState({ burst: { ...s.burst, count: s.burst.count + 1 } }),
+
+      // ---- 예약 폼 ----
+      formOpen: !!s.form,
+      onAddSchedule: () => this.setState({ form: { isNew: true, name: "", mode: "", from: "", to: "", period: "", dev: "", payload: "", priority: null, ref: "", deadline: null } }),
+      onCloseForm: () => this.setState({ form: null }),
+      onSaveForm: () => formValid && this.setState({ form: null }),
+      formTitle: fm.isNew ? "예약 추가" : "예약 편집",
+      formSaveLabel: fm.isNew ? "추가" : "저장",
+      formSaveOff: !formValid,
+      formSaveStyle: "white-space:nowrap; background:" + (formValid ? t.primary : t.chipBg) + "; color:" + (formValid ? t.onPrimary : t.textFaint) + "; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:" + (formValid ? "pointer" : "default") + ";",
+      formName: fm.name || "",
+      onFormName: (e) => setForm({ name: e.target.value }),
+      modeRow: "display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px;",
+      formModeOpts: ["A", "B", "C"].map(k => {
+        const on = fMode === k;
+        return {
+          key: k, label: MODE[k],
+          _style: "display:flex; align-items:center; gap:8px; padding:8px 10px; border-radius:5px; cursor:pointer; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? t.rowSel : "transparent") + ";",
+          _badge: modeBadge(k),
+          _labelStyle: "font-size:12.5px; font-weight:700; color:" + (on ? t.primary : t.text) + "; white-space:nowrap;",
+          _onClick: () => setForm({ mode: k, ref: fMode === k ? fm.ref : "" }),
+        };
+      }),
+      formNeedsTemplate: fMode === "B",
+      formNeedsWorksheet: fMode === "C",
+      formRef: fm.ref || "",
+      onFormRef: (e) => setForm({ ref: e.target.value }),
+      placeOpts: this.PLACES,
+      payloadOpts: this.PAYLOADS,
+      formFrom: fm.from || "", formTo: fm.to || "",
+      onFormFrom: (e) => setForm({ from: e.target.value }),
+      onFormTo: (e) => setForm({ to: e.target.value }),
+      formPeriod: fm.period || "", formDev: fm.dev || "",
+      onFormPeriod: (e) => setForm({ period: e.target.value.replace(/[^0-9]/g, "") }),
+      onFormDev: (e) => setForm({ dev: e.target.value.replace(/[^0-9]/g, "") }),
+      formPayload: fm.payload || "",
+      onFormPayload: (e) => setForm({ payload: e.target.value }),
+      formPriorityOpts: [1, 2, 3, 4].map(p => ({ label: "P" + p, _style: seg(fm.priority === p), _onClick: () => setForm({ priority: p }) })),
+      deadlineRow: "display:flex; align-items:center; gap:10px;",
+      formDeadlineOpts: [{ key: "policy", label: "전역 정책" }, { key: "own", label: "이 예약만" }].map(d => ({
+        label: d.label, _style: seg((fm.deadline != null ? "own" : "policy") === d.key),
+        _onClick: () => setForm({ deadline: d.key === "own" ? (fm.deadline || "") : null }),
+      })),
+      formDeadlineOwn: fm.deadline != null,
+      formDeadline: fm.deadline || "",
+      onFormDeadline: (e) => setForm({ deadline: e.target.value.replace(/[^0-9]/g, "") }),
+    };
+  }
+}
+</script>
+</body>
+</html>

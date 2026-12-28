@@ -1,0 +1,293 @@
+# Public sources (`S-####`). Only sources a fact cites belong here.
+#
+# [[source]]
+# id = "S-0001"
+# title = "..."
+# publisher = "..."
+# year = 2024                 # optional; many web pages carry none
+# url = "https://..."          # optional
+
+[[source]]
+id = "S-0001"
+title = "Hithium deploys over 100 Guozi robots in Texas manufacturing plant"
+publisher = "Automated Warehouse"
+url = "https://www.automatedwarehouseonline.com/hithium-deploys-over-100-guozi-robots-texas-manufacturing-plant/"
+
+[[source]]
+id = "S-0002"
+title = "【世界机器人大会·应用案例】「大规模混合调度」木牛流马 AGV/AMR 服务汽车部件企业"
+publisher = "World Robot Conference"
+url = "https://www.worldrobotconference.com/news/latestnews/1745.html"
+
+[[source]]
+id = "S-0011"
+title = "Current and future lithium-ion battery manufacturing (Liu Y. et al.)"
+publisher = "iScience (Cell Press)"
+year = 2021
+url = "https://pmc.ncbi.nlm.nih.gov/articles/PMC8050716"
+
+[[source]]
+id = "S-0012"
+title = "(르포) LG화학 '차배터리 전초기지' 오창공장…\"주말없이 풀가동\""
+publisher = "뉴스토마토"
+year = 2016
+url = "https://newstomato.com/ReadNews.aspx?no=631065"
+
+[[source]]
+id = "S-0013"
+title = "Application of Autonomous Mobile Robots (AMRs) in the lithium battery factories (case study provided by IPLUSMOBOT)"
+publisher = "International Federation of Robotics (IFR)"
+url = "https://ifr.org/case-studies/application-of-amrs-in-the-lithium-battery-factories"
+
+[[source]]
+id = "S-0014"
+title = "Lithium-ion Battery Cell Manufacturing Gigafactory Case Study"
+publisher = "IMARC Engineering"
+url = "https://www.imarcengineering.com/case-study/lithium-ion-battery-cell-manufacturing-gigafactory"
+
+[[source]]
+id = "S-0015"
+title = "전기자동차 배터리 셀 적재를 위한 1,500 kg 용량 스태커 크레인 설계 (한국기계가공학회지 24권 10호)"
+publisher = "한국기계가공학회"
+year = 2025
+url = "https://scholarworks.gnu.ac.kr/item/8d3a2c15-1f21-4c54-a0f0-c3cf10983771"
+
+[[source]]
+id = "S-0016"
+title = "Electric Roll Handling Stacker: 10 CDD15 Units Delivered"
+publisher = "Sinolift"
+url = "https://sinoliftforklift.com/ten-more-cdd15-electric-roll-handling-stackers-for-lithium-battery-electrode-roll-handling/"
+
+[[source]]
+id = "S-0017"
+title = "The 'Not-So-Dry' Topic of Battery Dry Rooms"
+publisher = "Volta Foundation"
+url = "https://volta.foundation/the-not-so-dry-topic-of-battery-dry-rooms/"
+
+[[source]]
+id = "S-0018"
+title = "Battery Dry Room Guide: Dew Point Requirements & Design Basics"
+publisher = "Canrud"
+url = "https://www.canrud.com/knowledge/detail/battery-dry-room-guide-dew-point-requirements-design-basics-176"
+
+[[source]]
+id = "S-0019"
+title = "Dry Room for Large-Scale Research Facility (Giga-Fab)"
+publisher = "Weiss Technik"
+url = "https://www.weiss-technik.com/klimatechnik/en/dry-room/giga-fab"
+
+[[source]]
+id = "S-0021"
+title = "锂电行业AGV/AMR应用现状及竞争态势分析"
+publisher = "新战略移动机器人网 (XZL 研究院)"
+url = "http://www.xzlrobot.com/c11820.html"
+
+[[source]]
+id = "S-0022"
+title = "The L1200S from Grenzebach: an intelligent fleet for the Audi A8 (press release)"
+publisher = "Grenzebach"
+url = "https://www.grenzebach.com/fileadmin/Content/Metanavigation/Press/Files/Grenzebach_Press_Release_L1200S_Audi_Neckarsulm_EN.pdf"
+
+[[source]]
+id = "S-0023"
+title = "Battery Manufacturing Automation: How AMRs and Autonomous Forklifts Power EV Gigafactory Production"
+publisher = "Reeman"
+url = "https://reemanbot.com/posts/battery-manufacturing-automation-how-amrs-and-autonomous-forklifts-power-ev-gigafactory-production"
+
+[[source]]
+id = "S-0024"
+title = "Delta Electronics × Standard Robots (case)"
+publisher = "Standard Robots"
+url = "https://en.standard-robots.com/case-detail/id-24.html"
+
+[[source]]
+id = "S-0025"
+title = "Warehouse robot fleet sizing and AMR charging rules of thumb (web search summary; the page carrying the sentence is not identified)"
+publisher = "Web search summary of industry blogs"
+
+[[source]]
+id = "S-0026"
+title = "How AutoStore Works"
+publisher = "Kardex"
+url = "https://www.kardex.com/en-us/blog/how-autostore-works"
+
+[[source]]
+id = "S-0027"
+title = "AutoStore R5 Pro Release Explained"
+publisher = "Element Logic"
+url = "https://www.elementlogic.net/us/?p=1565"
+
+[[source]]
+id = "S-0028"
+title = "Battery AGV (Container Terminal Altenwerder)"
+publisher = "HHLA"
+url = "https://hhla.de/en/company/sustainability/renewable-energy/battery-agv"
+
+[[source]]
+id = "S-0029"
+title = "Robot"
+publisher = "Ocado Intelligent Automation"
+url = "https://ocadointelligentautomation.com/systems/robot"
+
+[[source]]
+id = "S-0030"
+title = "rmf_reservation_node (README)"
+publisher = "Open-RMF"
+url = "https://github.com/open-rmf/rmf_ros2/tree/main/rmf_reservation_node"
+
+[[source]]
+id = "S-0031"
+title = "Dock Planning 101"
+publisher = "MHI (Loading Dock Equipment Manufacturers, LODEM)"
+year = 2023
+url = "https://og.mhi.org/downloads/industrygroups/lodem/dock_planning_101.pdf"
+
+[[source]]
+id = "S-0032"
+title = "AMR MD Series Datasheet"
+publisher = "Omron"
+url = "https://files.omron.eu/downloads/latest/datasheet/en/i885_md_series_amr_%28autonomous_mobile_robot%29_datasheet_en.pdf?v=4"
+
+[[source]]
+id = "S-0033"
+title = "MiR250 Specifications"
+publisher = "Mobile Industrial Robots"
+url = "https://mobile-industrial-robots.com/products/robots/mir250/specifications"
+
+[[source]]
+id = "S-0034"
+title = "KMP 3000P"
+publisher = "KUKA"
+url = "https://www.kuka.com/en-us/products/amr-autonomous-mobile-robotics/mobile-platforms/kmp-3000p-omnimove"
+
+[[source]]
+id = "S-0035"
+title = "MiR600 Specifications"
+publisher = "Mobile Industrial Robots"
+url = "https://mobile-industrial-robots.com/products/robots/mir600/specifications"
+
+[[source]]
+id = "S-0036"
+title = "AMR 案例集 (MiR 사례 3 건)"
+publisher = "中国AGV网"
+url = "https://m.chinaagv.com/news/detail/202211/24531.html"
+
+[[source]]
+id = "S-0037"
+title = "US 12,721,092 — Method for arranging a semiconductor processing tool on a pedestal"
+publisher = "United States Patent and Trademark Office"
+url = "https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/12721092"
+
+[[source]]
+id = "S-0038"
+title = "海康机器人 移动机器人 产品对比 (official cn site, Api/Foreground/Robot/Compare responses, idSeries 1 · 2 · 6 · 7 · 8 · 9)"
+publisher = "Hikrobot"
+
+[[source]]
+id = "S-0039"
+title = "仙工智能 产品手册 NO.SEER00V06-2607-EN (2026-07)"
+publisher = "Seer Robotics (hosted by World Robot Conference)"
+year = 2026
+url = "https://www.worldrobotconference.com/profile/robot/download/2026/07/23/20260723165343000830_20260723165343A884.pdf"
+
+[[source]]
+id = "S-0040"
+title = "Lifting Robots"
+publisher = "Standard Robots"
+url = "https://en.standard-robots.com/products/cid-11.html"
+
+[[source]]
+id = "S-0041"
+title = "P-Series Robots specifications (P500R · P800R · P1200R)"
+publisher = "Geek+"
+url = "https://www.geekplus.com/hubfs/P-series.pdf?hsLang=en"
+
+[[source]]
+id = "S-0042"
+title = "OTTO 1500 Spec Sheet OTTO-DS001F-EN-AUG2026"
+publisher = "OTTO Motors"
+year = 2026
+url = "https://cdn.sanity.io/files/armc7p5y/production/65f37f30ec55c632329ba48e31cb7013ca96c80d.pdf?dl="
+
+[[source]]
+id = "S-0043"
+title = "VNP15(L)-07 Data Sheet V1.1"
+publisher = "VisionNav Robotics (hosted by howtorobot)"
+year = 2023
+url = "https://howtorobot.com/sites/default/files/2023-04/VNP15%28L%29-07-CE-EN-2023V1.1.pdf"
+
+[[source]]
+id = "S-0044"
+title = "Forklift Robots"
+publisher = "Standard Robots"
+url = "https://en.standard-robots.com/products/cid-4.html"
+
+[[source]]
+id = "S-0045"
+title = "Revocell LD-3000H Robotic Welding Cell"
+publisher = "Sumig"
+url = "https://www.sumig.com/en/Product/Detail/revocell-ld-3000h-robotic-welding-cell"
+
+[[source]]
+id = "S-0046"
+title = "Floor space requirements for palletizing systems — a layout planning guide"
+publisher = "Barry-Wehmiller"
+url = "https://www.bwpackaging.com/blog/floor-space-requirements-for-palletizing-systems--a-layout-planning-guide"
+
+[[source]]
+id = "S-0047"
+title = "A New AMHS Testbed for Semiconductor Manufacturing (Lee, Song, Chang, Park; WSC 2022)"
+publisher = "Winter Simulation Conference"
+year = 2022
+url = "https://informs-sim.org/wsc22papers/339.pdf"
+
+[[source]]
+id = "S-0048"
+title = "Coordinating Hundreds of Cooperative, Autonomous Vehicles in Warehouses (Wurman, D'Andrea, Mountz; AI Magazine 29(1))"
+publisher = "AAAI"
+year = 2008
+url = "https://ojs.aaai.org/aimagazine/index.php/aimagazine/article/download/2082/1981"
+
+[[source]]
+id = "S-0049"
+title = "rmf_lift_msgs/LiftState.msg"
+publisher = "Open-RMF"
+url = "https://raw.githubusercontent.com/open-rmf/rmf_internal_msgs/main/rmf_lift_msgs/msg/LiftState.msg"
+
+[[source]]
+id = "S-0050"
+title = "VDA 5050 — Interface for the Communication between Mobile Robots and a Fleet Control, v3.0.0"
+publisher = "VDA / VDMA"
+url = "https://raw.githubusercontent.com/VDA5050/VDA5050/main/VDA5050_EN.md"
+
+[[source]]
+id = "S-0051"
+title = "Fleet management skill path (course outline)"
+publisher = "MiR Academy (Mobile Industrial Robots)"
+url = "https://academy.mobile-industrial-robots.com/free-skill-paths/fleet-management/"
+
+[[source]]
+id = "S-0052"
+title = "Deadlock Avoidance Dynamic Routing Algorithm for a Massive Bidirectional AGV System (Kim, Chung, Jang; WSC 2022)"
+publisher = "Winter Simulation Conference"
+year = 2022
+url = "https://www.informs-sim.org/wsc22papers/141.pdf"
+
+[[source]]
+id = "S-0053"
+title = "US 10,875,592 B2 — Automobile manufacturing plant and method"
+publisher = "United States Patent and Trademark Office (via Google Patents)"
+url = "https://patents.google.com/patent/US10875592B2/en"
+
+[[source]]
+id = "S-0054"
+title = "Cost planning: industrial buildings"
+publisher = "steelconstruction.info"
+url = "https://steelconstruction.info/topics/cost-of-structural-steelwork/cost-planning-industrial-buildings/"
+
+[[source]]
+id = "S-0055"
+title = "移动机器人 产品手册 2025 Q4"
+publisher = "Hikrobot"
+year = 2025
+url = "https://www.hikrobotics.com/cn2/source/vision/video/2025/10/27/%E7%A7%BB%E5%8A%A8%E6%9C%BA%E5%99%A8%E4%BA%BA-2025%E9%98%85%E8%AF%BB%E7%89%88.pdf"

@@ -1,0 +1,261 @@
+syntax = "proto3";
+package probe.fleetsignal;
+
+import "common.proto";
+
+// ── Fleet → Solution: the update-ready signal ────────────────────────────
+//
+// The Fleet-to-Solution direction; the other way is `InitFleet`. ADR-048 §B-2
+// puts the software-update follow-through in Solution's hands: the Fleet makes
+// the robot safe (parks it at its service point and holds it) and then hands a
+// signal over; Solution owns the files, the manifest and the install.
+//
+// Solution hosts this on its own port (default 27421, not the 27420 agent
+// reporting surface): the audience is the Fleet, a different peer with a
+// different certificate. Fleet is the client here.
+//
+// Solution records the readiness and a background worker then runs `Stage` and
+// `Install` on that robot's host with the fleet-prepared safety basis. Releasing
+// the fleet's hold when the install completes is not wired yet.
+service FleetSignalService {
+  // Robot `robot_id` has parked at its service point and is ready to run
+  // `release_id`. Solution looks the robot up in its own master data and
+  // records the readiness; an unknown robot is refused (accepted = false).
+  rpc RobotReadyForUpdate(RobotReadyForUpdateRequest)
+      returns (RobotReadyForUpdateResponse);
+
+  // The fleet has let solution `solution_id` go after its `ShutdownFleet`: the
+  // work it started has ended and its roster is withdrawn. Solution moves the
+  // solution from `Stopping` to `Stopped`.
+  rpc FleetReleased(FleetReleasedRequest) returns (FleetReleasedResponse);
+
+  // The fleet has booted and asks for its handover: a fleet
+  // remembers no world, roster or job templates across a restart, and Solution
+  // owns them. Solution sends `InitFleet` (and `ShutdownFleet` again for a
+  // solution that was stopping) before it answers, so an answer of
+  // `HANDOVER_SENT` means the handover is already in.
+  rpc RequestHandover(RequestHandoverRequest) returns (RequestHandoverResponse);
+}
+
+// ── Fleet → Solution: the witness of a redundant pair ────────────────────
+//
+// Two fleets that each keep their own ledger database (ADR-081 D9) cannot hold their active lease in a ledger, so Solution holds it as the
+// third vote. It judges on its own monotonic clock only: a holder whose
+// renewals stop for a lease length has lapsed. The pair is Solution's
+// `fleet_pairs` row; a fleet names it with `pair_id` and its host.
+//
+// Same port and client certificates as `FleetSignalService`.
+service FleetWitnessService {
+  // Take the lease for run `fleet_epoch`. Granted when nobody holds it, when
+  // this run already does, or when the holder lapsed — and then, from the
+  // other host, only if the holder last reported this host's database as
+  // synchronous (a standby that fell behind is not promoted on its own).
+  rpc ClaimLease(ClaimLeaseRequest) returns (LeaseAnswer);
+  // Keep it, reporting how the other host's database stands. Refused
+  // (`not_holder`) once another run holds it.
+  rpc RenewLease(RenewLeaseRequest) returns (LeaseAnswer);
+  // Let it go on a clean stop, so the other fleet need not wait a lease out.
+  rpc ReleaseLease(ReleaseLeaseRequest) returns (LeaseAnswer);
+  // A standby that does not claim (it hears the active's beat) reports its own
+  // database every renewal period. This is how the witness learns that a host
+  // coming back holds the old primary, and has its agent rejoin it (ADR-081 D9).
+  // The answer names the holder; nothing is granted.
+  rpc ReportDatabase(ReportDatabaseRequest) returns (LeaseAnswer);
+}
+
+// A fleet's own ledger database, as it reads it.
+message OwnDb {
+  DbRole role = 1;
+  // The timeline a primary writes on; 0 on a standby or when unread.
+  uint32 timeline = 2;
+  // This run promoted it when it took the lease. Only the holder's first
+  // renewals carry it.
+  bool promoted = 3;
+}
+
+enum DbRole {
+  DB_ROLE_UNKNOWN = 0;
+  DB_ROLE_PRIMARY = 1;
+  DB_ROLE_STANDBY = 2;
+}
+
+message ReportDatabaseRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string pair_id = 2;
+  string fleet_epoch = 3;
+  string host = 4;
+  OwnDb own_db = 5;
+}
+
+// Something the witness recorded about the pair that the active fleet raises as
+// an alarm: an old primary's rejoin, or a database state a person must settle.
+// The fleet names it back in `acked_notices` once raised.
+message PairNotice {
+  int64 id = 1;
+  // The alarm code, `fleet_db_rejoined` or `fleet_pair_both_drive`. The latter stands until a
+  // notice with `state` = `over` among its params.
+  string code = 2;
+  map<string, string> params = 3;
+  // The alarm's sentence, for a console that does not know the code.
+  string message = 4;
+}
+
+// ── Fleet → Fleet: the beat between a replicated pair ────────────────────
+//
+// The active fleet beats the other one every renewal, over each network the
+// pair shares. The standby gives the active its vote while it hears the beat,
+// and does not claim the lease until the beat has been silent for a lease
+// length; the active keeps running on this vote while the witness does not
+// answer. Served by both fleets (the standby from its boot's standby stage) on
+// `FLEET_PAIR_ADDR`, with the fleet's client certificates.
+service FleetPairService {
+  // Refused `unknown_pair` for another pair, and `active` by a fleet that
+  // holds the lease itself.
+  rpc Beat(BeatRequest) returns (BeatAnswer);
+}
+
+message BeatRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string pair_id = 2;
+  string fleet_epoch = 3;
+  string host = 4;
+  // The fencing generation the beating fleet holds the lease at.
+  uint64 generation = 5;
+  // How its replication to the answering fleet's host stands: a standby told
+  // it fell behind does not claim the lease on its own.
+  StandbyDb standby_db = 6;
+  // The beating fleet's lease length: it runs on this vote for that long, so
+  // the answering fleet waits at least that long of silence before it claims.
+  uint32 ttl_ms = 7;
+}
+
+message BeatAnswer {
+  probe.common.MessageEnvelope envelope = 1;
+  bool granted = 2;
+  // The answering fleet's host, for the log.
+  string host = 3;
+  // Why it was refused: `unknown_pair` or `active`.
+  string reason = 4;
+}
+
+// How the holder's replication to the other host stands.
+enum StandbyDb {
+  STANDBY_DB_UNKNOWN = 0;
+  // The other host's database confirms every commit (synchronous standby).
+  STANDBY_DB_SYNCHRONOUS = 1;
+  // It is missing, or catching up: a failover now could lose commits.
+  STANDBY_DB_BEHIND = 2;
+}
+
+message ClaimLeaseRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string pair_id = 2;
+  string fleet_epoch = 3;
+  string host = 4;
+  // The lease length the pair runs on (`FLEET_LEASE_TTL_SECS`).
+  uint32 ttl_ms = 5;
+  OwnDb own_db = 6;
+  // The claiming fleet beats with the other one of its pair and has heard no beat
+  // from it since it started: it cannot know whether the other fleet last called
+  // its database behind. False from a fleet that runs no beat.
+  bool peer_unheard = 7;
+}
+
+message RenewLeaseRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string pair_id = 2;
+  string fleet_epoch = 3;
+  string host = 4;
+  uint32 ttl_ms = 5;
+  StandbyDb standby_db = 6;
+  OwnDb own_db = 7;
+  // Notices the fleet raised since its last renewal.
+  repeated int64 acked_notices = 8;
+}
+
+message ReleaseLeaseRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string pair_id = 2;
+  string fleet_epoch = 3;
+}
+
+message LeaseAnswer {
+  probe.common.MessageEnvelope envelope = 1;
+  bool granted = 2;
+  // How many times the lease has changed hands; the fencing number.
+  uint64 generation = 3;
+  // Who holds it now, for the log; empty when nobody does.
+  string holder_host = 4;
+  // Why it was refused — a short machine token: `unknown_pair`,
+  // `not_a_member`, `held`, `waiting_for_main`, `lease_length_differs`, `standby_behind`,
+  // `standby_unconfirmed`, `other_host_set_differently`, `not_holder`.
+  string reason = 5;
+  // To a granted renewal: what the holder raises as alarms and acknowledges.
+  repeated PairNotice notices = 6;
+}
+
+message RequestHandoverRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The run asking, for the log.
+  string fleet_epoch = 2;
+  // The solution the fleet's previous run served, from its run record; empty
+  // when it served none or the record is out of reach.
+  string last_solution_id = 3;
+  // The host the asking fleet runs on: Solution finds the fleet install there
+  // and hands over only a solution that chose it (ADR-082 D7).
+  string host = 4;
+  // The pair the fleet belongs to (`FLEET_PAIR_ID`); empty for a single fleet.
+  string pair_id = 5;
+  // The fleet's install on Solution's ledger (`PROBE_SW_INSTANCE_ID`, which the host
+  // agent passes it). Solution finds the install by it first: the host name changes,
+  // and every install on the host shares it. Empty before Solution has sent the id.
+  string sw_instance_id = 6;
+}
+
+enum HandoverAnswer {
+  HANDOVER_ANSWER_UNSPECIFIED = 0;
+  // `InitFleet` went out for `solution_id` and the fleet took it.
+  HANDOVER_SENT = 1;
+  // No solution is running for this fleet: it stands released until one starts.
+  HANDOVER_NONE = 2;
+}
+
+message RequestHandoverResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  HandoverAnswer answer = 2;
+  // The solution handed over; empty for `HANDOVER_NONE`.
+  string solution_id = 3;
+}
+
+message FleetReleasedRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+}
+
+message FleetReleasedResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // Whether Solution took it in; false for a solution that is not stopping.
+  bool accepted = 2;
+}
+
+message RobotReadyForUpdateRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  reserved 2;
+  reserved "robot_serial";
+  // The release the order asked this robot to run.
+  string release_id = 3;
+  // The robot's instance id (`robot_instances.id`).
+  string robot_id = 4;
+}
+
+message RobotReadyForUpdateResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // Whether Solution took the readiness in. False when the id names no
+  // robot Solution knows — the fleet and Solution disagree on the roster, which
+  // is the operator's to fix, not a reason to record a signal about a phantom.
+  bool accepted = 2;
+  // Set only when accepted = false. A short machine token, not a sentence
+  // (the same discipline as the fleet's RejectionReason): today only
+  // "unknown_robot".
+  string reason = 3;
+}

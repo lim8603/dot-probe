@@ -1,0 +1,66 @@
+[package]
+name = "probe-tls"
+version = "0.1.0"
+description = "Transport security for Probe servers — TLS material loading, mTLS policy, and site CA issuance"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+# Issues the site CA and certificates at installation. Binaries are named
+# `<owner>-<verb>` because every workspace binary lands in the same target/.
+[[bin]]
+name = "probe-cert-issue"
+path = "src/bin/cert_issue.rs"
+required-features = ["issue"]
+
+# Both issue certificates, so a build without `issue` has nothing to run them on.
+[[test]]
+name = "handshake"
+required-features = ["issue"]
+
+[[test]]
+name = "cert_issue_cli"
+required-features = ["issue"]
+
+[features]
+default = ["issue"]
+
+# The plaintext listener path is compiled only with this feature. A runtime switch
+# would eventually be flipped on site while troubleshooting; without the feature the
+# code does not exist in the binary.
+insecure-plaintext = []
+
+# Certificate issuance. Servers do not enable it, keeping rcgen out of shipped binaries.
+issue = ["dep:rcgen", "dep:time"]
+
+# gRPC client TLS (Solution and order-sim to Fleet); all tonic-aware code sits behind it.
+# Its connects go through `probe-net` so they fail the same way on every OS (ADR-092).
+grpc = ["dep:tonic", "dep:probe-net", "dep:hyper-util", "dep:tower"]
+
+[dependencies]
+anyhow.workspace = true
+rustls.workspace = true
+rustls-pemfile.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tracing.workspace = true
+# Expiry monitoring. Not behind `issue`: every server that uses a certificate must
+# know when it expires.
+x509-parser.workspace = true
+
+# `TlsListener` implements `axum::serve::Listener`. A core crate depending on a web
+# framework is unusual, but the alternative is three copies of the same listener.
+axum.workspace = true
+
+rcgen = { workspace = true, optional = true }
+time = { workspace = true, optional = true }
+tonic = { workspace = true, optional = true, features = ["tls-ring"] }
+probe-net = { path = "../probe-net", optional = true }
+# The connector tonic takes is a `tower` service over `hyper` I/O; both versions are
+# the ones tonic already pulls in.
+hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+tower = { version = "0.5", features = ["util"], optional = true }
+
+[lints]
+workspace = true

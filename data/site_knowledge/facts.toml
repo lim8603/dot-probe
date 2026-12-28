@@ -1,0 +1,1246 @@
+# Facts (`F-####`): a sentence, a value or a range with its unit (or neither,
+# for a statement only), where it holds, its grade and the sources it rests on.
+# Grades: a (primary: official drawing or spec sheet, site measurement, a
+# company's own published figure) | b (vendor catalogue, paper, institution's
+# report) | c (press, blog, quotation) | estimated (worked out from the facts in
+# `derived_from`) | unconfirmed.
+#
+# [[fact]]
+# id = "F-0001"
+# statement = "..."
+# value = 2.88                  # or range = { min = 2.8, typical = 2.9, max = 3.0 }
+# unit = "m"
+# applies_to = { size_class = ["forklift"] }   # or { universal = true }
+# grade = "b"
+# sources = [{ source = "S-0001", locator = "p. 4" }]
+# collected = 2026-10-17
+
+[[fact]]
+id = "F-0001"
+statement = "미국의 한 에너지저장 전지 공장은 지게차형 · 미니 스태커 · 하부 리프트 · 중량물 운반형 네 종류의 이동 로봇을 100 대 넘게 쓰며, 종류별 대수와 층수는 공개되지 않았다(100 은 하한)."
+value = 100
+unit = "count"
+applies_to = { industry = ["secondary_battery"] }
+grade = "b"
+sources = [{ source = "S-0001" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0002"
+statement = "이동 로봇 100 대 넘게 쓰는 미국의 한 에너지저장 전지 공장의 면적은 480,000 sq ft(약 44,593 m2)로 보도되었고, 건물 면적인지 부지 면적인지는 구분되지 않았다."
+value = 44593
+unit = "m2"
+applies_to = { industry = ["secondary_battery"] }
+grade = "b"
+sources = [{ source = "S-0001" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0003"
+statement = "미국의 한 에너지저장 전지 공장의 로봇 한 대당 면적은 약 446 m2 이하이며, 대수가 「100 대 이상」이라 이 값은 상한이고 중국 밖 사례라 제조 현장 시드의 직접 근거로는 쓰지 않는다."
+value = 446
+unit = "m2/robot"
+applies_to = { industry = ["secondary_battery"] }
+grade = "estimated"
+derived_from = ["F-0001", "F-0002"]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0004"
+statement = "중국 화둥 지역의 한 자동차 부품 공장은 지게차형 16 대와 잠입 리프트형 4 대, 모두 20 대의 이동 로봇을 혼합 배차로 운영한다(벤더 사례, 단일 출처)."
+value = 20
+unit = "count"
+applies_to = { industry = ["automotive"] }
+grade = "b"
+sources = [{ source = "S-0002" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0005"
+statement = "이동 로봇 20 대를 쓰는 중국 화둥 지역의 한 자동차 부품 공장의 면적은 「백 묘(百亩)」로만 표현되어 약 66,700 m2 로 환산되며, 토지인지 건물인지는 구분되지 않는다."
+value = 66700
+unit = "m2"
+applies_to = { industry = ["automotive"] }
+grade = "c"
+sources = [{ source = "S-0002" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0006"
+statement = "이동 로봇 20 대를 쓰는 중국 화둥 지역의 한 자동차 부품 공장은 2 층 건물에서 로봇을 운영한다."
+value = 2
+unit = "count"
+applies_to = { industry = ["automotive"] }
+grade = "b"
+sources = [{ source = "S-0002" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0007"
+statement = "이동 로봇 20 대를 쓰는 중국 화둥 지역의 한 자동차 부품 공장의 충전 시스템은 2 세트이며, 한 세트의 충전 위치 수는 공개되지 않아 충전기 비율은 산정할 수 없다."
+value = 2
+unit = "count"
+applies_to = { industry = ["automotive"] }
+grade = "b"
+sources = [{ source = "S-0002" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0008"
+statement = "중국 화둥 지역의 한 자동차 부품 공장의 로봇 한 대당 면적은 약 3,335 m2(66,700 m2 ÷ 20 대)이며, 부지와 건물이 구분되지 않은 면적이고 공개 제조 사례 가운데 가장 성긴 끝이다."
+value = 3335
+unit = "m2/robot"
+applies_to = { industry = ["automotive"] }
+grade = "estimated"
+derived_from = ["F-0004", "F-0005"]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0012"
+statement = "로봇 대수와 면적을 함께 공개한 제조 현장 두 곳의 로봇 한 대당 면적은 약 446 ~ 3,335 m2 로 갈리며, 점이 둘뿐이고 부지와 건물이 섞여 있어 한 값으로 고정하지 않는다."
+range = { min = 446, max = 3335 }
+unit = "m2/robot"
+applies_to = { industry = ["secondary_battery", "automotive"] }
+grade = "estimated"
+derived_from = ["F-0003", "F-0008"]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0023"
+statement = "이차전지 셀 공장의 공정은 전극 → 조립 → 활성화(화성) → 검사 · 모듈 · 팩 순서로 이어지며, 한국어 자료는 이를 4 단계로 부른다."
+applies_to = { industry = ["secondary_battery"] }
+grade = "b"
+sources = [{ source = "S-0011" }, { source = "S-0012" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0024"
+statement = "이차전지 전극 공정은 슬러리 믹싱 → 코팅 · 건조 → 압연 → 슬리팅 · 노칭 → 진공건조 순서로 이어진다."
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+grade = "b"
+sources = [{ source = "S-0011" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0025"
+statement = "산업용 이차전지 전극 코팅 · 건조 라인의 속도는 35 ~ 80 m/min 이며, 라인 길이는 이 값에서 나오지 않는다."
+range = { min = 35, max = 80 }
+unit = "m/min"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+grade = "b"
+sources = [{ source = "S-0011" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0026"
+statement = "산업용 이차전지 전극 압연(캘린더링) 라인의 속도는 60 ~ 100 m/min 이다."
+range = { min = 60, max = 100 }
+unit = "m/min"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+grade = "b"
+sources = [{ source = "S-0011" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0027"
+statement = "산업용 이차전지 전극 슬리팅 라인의 속도는 80 ~ 150 m/min 이다."
+range = { min = 80, max = 150 }
+unit = "m/min"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+grade = "b"
+sources = [{ source = "S-0011" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0028"
+statement = "이차전지 전극의 진공건조는 12 ~ 30 시간 걸린다."
+range = { min = 12, max = 30 }
+unit = "h"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+grade = "b"
+sources = [{ source = "S-0011" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0029"
+statement = "이차전지 조립 공정은 스태킹 또는 권취(라미네이션 카트리지로 운반) 뒤 탭 용접 · 패키징 · 전해액 주입 · 봉입으로 이어지며, 단계별 속도와 시간은 공개되지 않았다."
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+grade = "b"
+sources = [{ source = "S-0011" }, { source = "S-0013" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0030"
+statement = "이차전지 활성화 공정(화성 · 에이징 · 디가스)의 셀 체류는 최대 1.5 ~ 3 주이며, 에이징을 「수 주」로 적는 서술도 있다."
+range = { min = 1.5, max = 3 }
+unit = "week"
+applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
+grade = "b"
+sources = [{ source = "S-0011" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0031"
+statement = "연 5 GWh 급 한 이차전지 셀 공장 사례의 총 시설 면적은 78,000 m2 이며, 같은 사례의 구역별 내역 합(82,500 m2)이 이 총면적을 넘는다(컨설턴트 사례서, 단일 출처)."
+value = 78000
+unit = "m2"
+applies_to = { industry = ["secondary_battery"] }
+grade = "c"
+sources = [{ source = "S-0014" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0032"
+statement = "연 5 GWh 급 한 이차전지 셀 공장 사례의 드라이룸 단지는 12,000 m2 이며, 주 생산동(44,000 m2) 안에 드는지는 확인되지 않았다."
+value = 12000
+unit = "m2"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+grade = "c"
+sources = [{ source = "S-0014" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0033"
+statement = "연 5 GWh 급 한 이차전지 셀 공장 사례의 화성 · 에이징 창고는 별도 동으로 18,000 m2 이며, 층수와 랙 높이는 공개되지 않았다(단일 출처)."
+value = 18000
+unit = "m2"
+applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
+grade = "c"
+sources = [{ source = "S-0014" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0034"
+statement = "이차전지 셀 · 모듈 · 팩 적재용으로 설계한 한 스태커 크레인의 정격 하중은 1,500 kg 이며(학술지 초록), 화성 · 에이징 창고에 로봇이 어떻게 접하는지는 공개 사례가 없다."
+value = 1500
+unit = "kg"
+applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
+grade = "b"
+sources = [{ source = "S-0015" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0035"
+statement = "이차전지 전극 롤을 다루는 한 전동 롤 스태커의 선회 반경은 1,435 mm 이며, 공급사는 롤 창고 통로 폭을 「현장 조사 필요」라고만 하고 수동 운전인지 무인인지는 확인되지 않았다."
+value = 1435
+unit = "mm"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+grade = "b"
+sources = [{ source = "S-0016" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0036"
+statement = "이차전지 전극 롤을 다루는 한 전동 롤 스태커가 받는 롤 직경은 900 mm 이하이다."
+value = 900
+unit = "mm"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+grade = "b"
+sources = [{ source = "S-0016" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0037"
+statement = "이차전지 전극 롤을 다루는 한 전동 롤 스태커가 받는 롤 폭은 370 mm 또는 600 mm 이다."
+range = { min = 370, max = 600 }
+unit = "mm"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+grade = "b"
+sources = [{ source = "S-0016" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0038"
+statement = "이차전지 셀 공장의 드라이룸은 전극 공정 전체가 아니라 조립 공정, 특히 전해액 주입 · 봉입에 걸리며, 건물 안 위치와 면적 비율은 공개되지 않았다."
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+grade = "b"
+sources = [{ source = "S-0017" }, { source = "S-0018" }, { source = "S-0019" }, { source = "S-0012" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0039"
+statement = "일반 리튬이온 셀의 조립 · 전해액 주입 드라이룸 노점은 −40 °C 안팎이며, 고감도 화학계는 −50 ~ −80 °C 를, 국내 일부 정의는 −10 °C 이하를 든다."
+value = -40
+unit = "degC"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+grade = "b"
+sources = [{ source = "S-0018" }, { source = "S-0019" }, { source = "S-0014" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0040"
+statement = "이차전지 조립 구간에서 전해액 주입 · 봉입은 가장 건조한 방에 두고, 코팅 · 조립은 덜 건조한 방에 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+grade = "b"
+sources = [{ source = "S-0017" }, { source = "S-0018" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0041"
+statement = "한 이차전지 파일럿 라인의 전해액 주입실 노점은 −40 °C 이다."
+value = -40
+unit = "degC"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+grade = "c"
+sources = [{ source = "S-0017" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0042"
+statement = "한 이차전지 파일럿 라인의 조립실 노점은 약 −30 °C 로, 같은 라인의 주입실(−40 °C)보다 덜 건조하다."
+value = -30
+unit = "degC"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+grade = "c"
+sources = [{ source = "S-0017" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0044"
+statement = "이차전지 드라이룸에 설비 · 자재가 들어갈 때는 보통 일반 도어 없이 전실(에어락) 1 ~ 2 개를 거치며, 이는 로봇이 아니라 사람 · 설비 · 자재 기준의 서술이다."
+range = { min = 1, max = 2 }
+unit = "count"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+grade = "c"
+sources = [{ source = "S-0017" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0045"
+statement = "이차전지 드라이룸의 자재 에어락은 드라이룸 안 국소 습도 구배의 원인이 된다."
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+grade = "b"
+sources = [{ source = "S-0019" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0046"
+statement = "한 리튬전지 공장 전단 공정 현장에는 이동 로봇이 문 상태와 통신하며 지나가는 에어샤워 · 롤러 도어가 10 곳 넘게 있으며, 도어와 샤워의 순서 · 간격은 공개되지 않았다(벤더 제공 사례, 드라이룸 언급 없음)."
+value = 10
+unit = "count"
+applies_to = { industry = ["secondary_battery"] }
+grade = "b"
+sources = [{ source = "S-0013" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0047"
+statement = "이차전지 전극(전단) 공정 현장은 통로가 좁고 사람과 차량이 섞여 다니며, 혼재 운행의 행동 규칙은 공개되지 않았다."
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+grade = "b"
+sources = [{ source = "S-0013" }, { source = "S-0021" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0048"
+statement = "한 완성차 조립동은 AGV · 수동 트랙터 · 스태커 · 직원이 같은 구역을 함께 쓰고, 마주 오는 통행이 경로 어디서나 생길 수 있다고 밝힌다."
+applies_to = { industry = ["automotive"] }
+grade = "a"
+sources = [{ source = "S-0022" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0049"
+statement = "연 5 GWh 급 한 이차전지 셀 공장 사례의 1 단계 설비는 320 대 이상이며, 로봇 대수가 없어 설비 대 로봇 비는 산정할 수 없다(단일 출처)."
+value = 320
+unit = "count"
+applies_to = { industry = ["secondary_battery"] }
+grade = "c"
+sources = [{ source = "S-0014" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0050"
+statement = "연 5 GWh 급 한 이차전지 셀 공장 사례의 AGV 주행 통로 누적 길이는 4.2 km 이며, 폭 · 방향 · 로봇 대수는 공개되지 않았다(단일 출처)."
+value = 4.2
+unit = "km"
+applies_to = { industry = ["secondary_battery"] }
+grade = "c"
+sources = [{ source = "S-0014" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0051"
+statement = "로봇 종류와 대수를 공개한 제조 현장 사례에서 한 현장에 섞인 로봇 종류는 2 ~ 4 종이 흔하다."
+range = { min = 2, max = 4 }
+unit = "count"
+applies_to = { industry = ["secondary_battery", "automotive"] }
+grade = "estimated"
+derived_from = ["F-0001", "F-0004"]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0052"
+statement = "이차전지 전극 코팅 · 슬리팅 구간에서 롤을 나르는 옴니 캔틸레버 지게차 AMR 은 설비 · 보관 위치에 ±5 mm 로 도킹하며, 대수는 「여러 대」로만 밝혀졌다(벤더 제공 사례, 단일 출처)."
+value = 5
+unit = "mm"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+grade = "b"
+sources = [{ source = "S-0013" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0053"
+statement = "이차전지 조립 공정에서 라미네이션 카트리지를 나르는 카트리지 AMR 은 적재 · 하역 플랫폼에 ±1 mm 로 도킹한다(벤더 제공 사례, 단일 출처)."
+value = 1
+unit = "mm"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+grade = "b"
+sources = [{ source = "S-0013" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0054"
+statement = "한 리튬전지 공장은 카트리지 트롤리 8 대를 카트리지 AMR 10 대 이상으로 바꿨다(벤더 제공 사례, 10 은 하한)."
+value = 10
+unit = "count"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+grade = "b"
+sources = [{ source = "S-0013" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0055"
+statement = "컨베이어 탑 트레이 이재 AMR 이 이차전지 화성 · 에이징 창고 입출고에 쓰인다는 것은 벤더가 사용처로 나열한 것일 뿐 실사례는 공개되지 않았다."
+applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
+grade = "c"
+sources = [{ source = "S-0023" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0056"
+statement = "미국의 한 에너지저장 전지 공장이 쓰는 지게차형 AGV 의 정격 하중은 1.2 t 이다."
+value = 1.2
+unit = "t"
+applies_to = { industry = ["secondary_battery"], size_class = ["forklift"] }
+grade = "b"
+sources = [{ source = "S-0001" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0057"
+statement = "미국의 한 에너지저장 전지 공장이 쓰는 지게차형 AGV 의 들어 올림 높이는 7 m 이다."
+value = 7
+unit = "m"
+applies_to = { industry = ["secondary_battery"], size_class = ["forklift"] }
+grade = "b"
+sources = [{ source = "S-0001" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0058"
+statement = "미국의 한 에너지저장 전지 공장은 60 t 급 중량물 운반 로봇을 쓰며, 이차전지 셀 공장의 어느 구간을 맡는지는 공개되지 않았다."
+value = 60
+unit = "t"
+applies_to = { industry = ["secondary_battery"] }
+grade = "b"
+sources = [{ source = "S-0001" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0059"
+statement = "한 전자 부품 공장의 SMT 라인 16 개에는 자재를 공급 · 회수하는 AMR 8 대가 있다(벤더 사례)."
+value = 8
+unit = "count"
+applies_to = { industry = ["electronics_assembly"] }
+grade = "b"
+sources = [{ source = "S-0024" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0060"
+statement = "SMT 라인 16 개에 AMR 8 대를 쓰는 한 전자 부품 공장의 자동 충전 파일은 3 개다(벤더 사례)."
+value = 3
+unit = "count"
+applies_to = { industry = ["electronics_assembly"] }
+grade = "b"
+sources = [{ source = "S-0024" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0061"
+statement = "SMT 자재 공급 AMR 8 대에 충전 파일 3 개를 둔 한 전자 부품 공장의 충전기 대 로봇 비는 약 0.375 이다."
+value = 0.375
+unit = "ratio"
+applies_to = { industry = ["electronics_assembly"] }
+grade = "estimated"
+derived_from = ["F-0059", "F-0060"]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0062"
+statement = "창고 로봇은 가동 시간이 충전 시간의 약 5 배인 것이 좋다는 업계 경험칙이 있다(검색 요약, 문장의 출처 페이지 미특정)."
+value = 5
+unit = "ratio"
+applies_to = { industry = ["logistics_center"] }
+grade = "c"
+sources = [{ source = "S-0025" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0063"
+statement = "가동 : 충전 = 5 : 1 이면 로봇 한 대가 충전기를 약 1/6 점유하므로 충전기 대 로봇 비의 하한은 약 0.17 이며, 이 식은 원문에 없고 유도한 것이다."
+value = 0.17
+unit = "ratio"
+applies_to = { industry = ["logistics_center"] }
+grade = "estimated"
+derived_from = ["F-0062"]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0064"
+statement = "한 큐브형 자동창고의 표준 로봇은 10 대를 넘으면 충전기를 로봇 수의 75 % 이상 두도록 권장된다(예: 20 대 → 15 기)."
+value = 0.75
+unit = "ratio"
+applies_to = { industry = ["logistics_center"] }
+grade = "b"
+sources = [{ source = "S-0026" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0065"
+statement = "한 큐브형 자동창고의 급속 충전 로봇은 충전기 비율이 로봇 수의 약 10 ~ 18 % 라고 리셀러가 설명한다(검색 요약)."
+range = { min = 0.1, max = 0.18 }
+unit = "ratio"
+applies_to = { industry = ["logistics_center"] }
+grade = "c"
+sources = [{ source = "S-0027" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0066"
+statement = "한 항만 컨테이너 터미널은 배터리 AGV 충전 설비를 논리적으로 필요한 수의 2 배로 설치할 계획을 밝혔다."
+value = 2
+unit = "ratio"
+applies_to = { industry = ["logistics_center"] }
+grade = "a"
+sources = [{ source = "S-0028" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0067"
+statement = "한 그리드형 온라인 식료 물류센터 로봇은 충전기 대신 약 2 시간마다 60 초 미만으로 배터리를 교환한다."
+applies_to = { industry = ["logistics_center"] }
+grade = "b"
+sources = [{ source = "S-0029" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0068"
+statement = "공개된 충전기 대 로봇 비의 점들은 약 0.10 ~ 0.75 로 업종(SMT · 물류 · 항만)과 충전 방식에 따라 갈리며, 이차전지 현장의 충전기 수는 공개된 사례가 없다."
+range = { min = 0.1, max = 0.75 }
+unit = "ratio"
+applies_to = { industry = ["electronics_assembly", "logistics_center"] }
+grade = "estimated"
+derived_from = ["F-0061", "F-0063", "F-0064", "F-0065"]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0069"
+statement = "한 리튬전지 공장의 이동 로봇은 자동 충전한 뒤 복귀해 대기하며, 충전기 수와 위치는 공개되지 않았다(벤더 제공 사례, 단일 출처)."
+applies_to = { industry = ["secondary_battery"] }
+grade = "b"
+sources = [{ source = "S-0013" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0070"
+statement = "한 층의 대기 지점 수가 로봇 수 이상이면 대기 때문에 교착이 생기지 않는다(오픈소스 예약 노드 문서의 한 줄 서술, 증명 없음)."
+value = 1
+unit = "ratio"
+applies_to = { universal = true }
+grade = "a"
+sources = [{ source = "S-0030" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0071"
+statement = "미국 기준 트럭 도크 도어의 중심 간격은 최소 3.66 m(12 ft)이며, 이는 로봇 진입 포트 간격이 아니다."
+value = 3.66
+unit = "m"
+applies_to = { universal = true }
+grade = "b"
+sources = [{ source = "S-0031" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0072"
+statement = "미국 기준 트럭 도크 도어의 중심 간격은 4.27 m(14 ft) 이상이 흔하다."
+value = 4.27
+unit = "m"
+applies_to = { universal = true }
+grade = "b"
+sources = [{ source = "S-0031" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0073"
+statement = "한 벤더의 차동 구동 AMR 계열(두 모델 공통)은 제자리 회전 때 차체가 휩쓰는 스윙 반경이 729 mm 이다."
+value = 729
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0032" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0074"
+statement = "차체 폭 580 mm 인 한 벤더의 소형 AMR 의 차체 길이는 800 mm 이다."
+value = 800
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0033" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0075"
+statement = "차체 길이 800 mm 인 한 벤더의 소형 AMR 의 차체 폭은 580 mm 이다."
+value = 580
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0033" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0076"
+statement = "차체 800 × 580 mm 인 한 벤더의 소형 AMR 이 중심에서 회전하면 외접 반경은 약 494 mm 이다(보호 영역 제외 · 산출)."
+value = 494
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "estimated"
+derived_from = ["F-0074", "F-0075"]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0077"
+statement = "한 벤더의 전방향 3 t 급 이동 플랫폼(차체 2,200 × 1,200 mm)은 제자리 회전 반경이 1.3 m 이다."
+value = 1.3
+unit = "m"
+applies_to = { size_class = ["medium"] }
+grade = "a"
+sources = [{ source = "S-0034" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0078"
+statement = "차체 폭 580 mm 인 한 벤더의 소형 AMR 은 기본 설정에서 1,450 mm 폭의 통로를 운행한다."
+value = 1450
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0033" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0079"
+statement = "차체 폭 580 mm 인 한 벤더의 소형 AMR 두 대가 교행하려면 기본 설정에서 3,000 mm 폭이 필요하다."
+value = 3000
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0033" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0080"
+statement = "차체 폭 580 mm 인 한 벤더의 소형 AMR 두 대가 교행하는 폭은 풋프린트 최소화 · 보호 영역 뮤트 설정에서 1,700 mm 까지 줄어든다."
+value = 1700
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0033" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0081"
+statement = "한 벤더의 소형 AMR(적재 600 kg 급)의 차체 폭은 910 mm 이다."
+value = 910
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0035" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0082"
+statement = "차체 폭 910 mm 인 한 벤더의 소형 AMR 두 대가 교행하려면 기본 설정에서 3,500 mm 폭이 필요하다."
+value = 3500
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0035" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0083"
+statement = "차체 폭 910 mm 인 한 벤더의 소형 AMR 두 대가 교행하는 폭은 풋프린트 최소화 · 보호 영역 뮤트 설정에서 2,700 mm 까지 줄어든다."
+value = 2700
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0035" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0084"
+statement = "벤더가 밝힌 두 소형 AMR 의 최소 교행 폭은 차체 폭의 약 3 배(2.93 · 2.97)이며, 두 모델뿐이라 일반화하지 않는다."
+value = 2.95
+unit = "ratio"
+applies_to = { size_class = ["small"] }
+grade = "estimated"
+derived_from = ["F-0080", "F-0075", "F-0083", "F-0081"]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0085"
+statement = "한 완성차 조립동의 지상층 주 이동로는 폭 5 m 의 양방향 통로다(단일 출처)."
+value = 5
+unit = "m"
+applies_to = { industry = ["automotive"] }
+grade = "a"
+sources = [{ source = "S-0022" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0086"
+statement = "한 완성차 조립동의 지상층 보조 이동로는 폭 3.5 m 이상이다(단일 출처)."
+value = 3.5
+unit = "m"
+applies_to = { industry = ["automotive"] }
+grade = "a"
+sources = [{ source = "S-0022" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0087"
+statement = "한 완성차 조립동의 콕핏 층 이동로는 폭이 3.4 m 로 줄어든다(단일 출처)."
+value = 3.4
+unit = "m"
+applies_to = { industry = ["automotive"] }
+grade = "a"
+sources = [{ source = "S-0022" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0088"
+statement = "한 리튬전지 공장 전단 공정 현장의 설비 도킹 위치 통로 폭은 1,301 mm 이며, 이는 한 지점의 폭이고 로봇 폭이 공개되지 않아 교행 가능 여부는 판단할 수 없다(벤더 제공 사례)."
+value = 1301
+unit = "mm"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+grade = "b"
+sources = [{ source = "S-0013" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0089"
+statement = "중국의 한 전자 부품 공장에서 자동화 설비 열 사이 통로 폭은 1,800 mm 이며, 소형 AMR 이 다니는 「매우 좁은」 통로로 서술된다(벤더 사례)."
+value = 1800
+unit = "mm"
+applies_to = { industry = ["electronics_assembly"] }
+grade = "b"
+sources = [{ source = "S-0036" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0090"
+statement = "반도체 공정 설비 두 대 사이의 서비스 통로 폭 예로 1,030 mm 가 특허에 있다고 검색 요약이 전하며, 원문은 스캔 PDF 라 확인하지 못했다(미검증)."
+value = 1030
+unit = "mm"
+applies_to = { industry = ["semiconductor"] }
+grade = "c"
+sources = [{ source = "S-0037" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0093"
+statement = "한 벤더의 잠입 리프트 AMR 계열(적재 600 ~ 1,500 kg, 세 모델)의 차체 길이는 1,100 ~ 1,150 mm 이다."
+range = { min = 1100, max = 1150 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3S-600A · Q7-1000E · Q7P-1500E" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0094"
+statement = "한 벤더의 잠입 리프트 AMR 계열(적재 600 ~ 1,500 kg, 세 모델)의 차체 폭은 700 ~ 820 mm 이다."
+range = { min = 700, max = 820 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3S-600A · Q7-1000E · Q7P-1500E" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0095"
+statement = "한 벤더의 잠입 리프트 AMR 계열(적재 600 ~ 1,000 kg 두 모델)의 회전 지름은 1,200 ~ 1,230 mm 이며, 반지름으로는 600 ~ 615 mm 다."
+range = { min = 1200, max = 1230 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3S-600A · Q7-1000E" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0096"
+statement = "한 벤더의 소형 잠입 리프트 AMR 계열의 정격 적재는 600 ~ 1,500 kg 이다."
+range = { min = 600, max = 1500 }
+unit = "kg"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3S-600A · Q7-1000E · Q7P-1500E" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0097"
+statement = "다른 한 벤더의 잠입 리프트 AMR(적재 600 · 1,000 kg 두 모델)의 차체 길이는 950 ~ 1,152 mm 이다."
+range = { min = 950, max = 1152 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0039", locator = "p. 17 · CSL06-SR · CSL10-SR" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0098"
+statement = "다른 한 벤더의 잠입 리프트 AMR(적재 600 · 1,000 kg 두 모델)의 차체 폭은 650 ~ 804 mm 이다."
+range = { min = 650, max = 804 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0039", locator = "p. 17 · CSL06-SR · CSL10-SR" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0099"
+statement = "다른 한 벤더의 잠입 리프트 AMR(적재 600 · 1,000 kg 두 모델)의 회전 지름은 960 ~ 1,215 mm 이며, 반지름으로는 480 ~ 608 mm 다."
+range = { min = 960, max = 1215 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0039", locator = "p. 17 · CSL06-SR · CSL10-SR" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0100"
+statement = "또 다른 한 벤더의 잠입 리프트 AMR(적재 600 ~ 1,200 kg 세 모델)의 차체 길이는 948 ~ 1,150 mm 이다."
+range = { min = 948, max = 1150 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0040", locator = "600E-SRL · 600EL-SRL · 1200E-SRL" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0101"
+statement = "또 다른 한 벤더의 잠입 리프트 AMR(적재 600 ~ 1,200 kg 세 모델)의 차체 폭은 635 ~ 820 mm 이다."
+range = { min = 635, max = 820 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0040", locator = "600E-SRL · 600EL-SRL · 1200E-SRL" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0102"
+statement = "또 다른 한 벤더의 잠입 리프트 AMR(적재 600 ~ 1,200 kg 세 모델)의 회전 반경은 500 ~ 600 mm 이다."
+range = { min = 500, max = 600 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0040", locator = "600E-SRL · 600EL-SRL · 1200E-SRL" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0103"
+statement = "적재 1,000 kg 인 한 벤더의 잠입 리프트 AMR 의 차체 길이는 1,095 mm 이다."
+value = 1095
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0041", locator = "P800R" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0104"
+statement = "적재 1,000 kg 인 한 벤더의 잠입 리프트 AMR 의 차체 폭은 830 mm 이다."
+value = 830
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0041", locator = "P800R" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0105"
+statement = "적재 1,000 kg 인 한 벤더의 잠입 리프트 AMR 의 회전 지름은 1,095 mm(반지름 약 548 mm)로 차체 길이와 같다."
+value = 1095
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0041", locator = "P800R" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0106"
+statement = "라인 설비에 붙어 롤러 · 벨트 컨베이어로 짐을 주고받는 한 벤더의 컨베이어 탑 AMR(적재 100 ~ 400 kg 다섯 모델)의 차체 길이는 950 ~ 1,450 mm 이다."
+range = { min = 950, max = 1450 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3-CU1-100 · CU1-300L · CU1-400 · CU2-350 · CHU1-200L" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0107"
+statement = "한 벤더의 컨베이어 탑 AMR(적재 100 ~ 400 kg 다섯 모델)의 차체 폭은 630 ~ 990 mm 이다."
+range = { min = 630, max = 990 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3-CU1-100 · CU1-300L · CU1-400 · CU2-350 · CHU1-200L" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0108"
+statement = "한 벤더의 컨베이어 탑 AMR(회전 지름을 밝힌 세 모델)의 회전 지름은 995 ~ 1,520 mm 이며, 반지름으로는 약 498 ~ 760 mm 다."
+range = { min = 995, max = 1520 }
+unit = "mm"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3-CU1-100 · CU1-300L · CHU1-200L" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0109"
+statement = "한 벤더의 소형 컨베이어 탑 AMR 계열의 정격 적재는 100 ~ 400 kg 이다."
+range = { min = 100, max = 400 }
+unit = "kg"
+applies_to = { size_class = ["small"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q3-CU1-100 · CU1-300L · CU1-400" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0110"
+statement = "적재 2,000 kg 인 한 벤더의 대형 잠입 리프트 AMR 의 차체 길이는 1,523 mm 이다."
+value = 1523
+unit = "mm"
+applies_to = { size_class = ["medium"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q8-2000A" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0111"
+statement = "적재 2,000 kg 인 한 벤더의 대형 잠입 리프트 AMR 의 차체 폭은 1,150 mm 이다."
+value = 1150
+unit = "mm"
+applies_to = { size_class = ["medium"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q8-2000A" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0112"
+statement = "적재 2,000 kg 인 한 벤더의 대형 잠입 리프트 AMR 의 회전 지름은 1,780 mm(반지름 890 mm)이며, 같은 벤더의 단일 사양 문서는 1,792 mm 로 적는다."
+value = 1780
+unit = "mm"
+applies_to = { size_class = ["medium"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q8-2000A" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0113"
+statement = "한 벤더의 중형 잠입 리프트 AMR 의 정격 적재는 2,000 kg 이다."
+value = 2000
+unit = "kg"
+applies_to = { size_class = ["medium"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "Q8-2000A" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0114"
+statement = "한 벤더가 리튬전지 팩 운반용이라고 이름 붙인 전방향 리프트 AMR 세 모델(적재 1,000 ~ 2,500 kg)의 차체 길이는 1,900 ~ 2,100 mm 이다."
+range = { min = 1900, max = 2100 }
+unit = "mm"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"], size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "HL7-1000B · HL7-1500A · HL8-2500B" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0115"
+statement = "한 벤더가 리튬전지 팩 운반용이라고 이름 붙인 전방향 리프트 AMR 세 모델의 차체 폭은 모두 1,000 mm 이다."
+value = 1000
+unit = "mm"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"], size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "HL7-1000B · HL7-1500A · HL8-2500B" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0116"
+statement = "한 벤더가 리튬전지 팩 운반용이라고 이름 붙인 전방향 리프트 AMR 세 모델의 정격 적재는 1,000 ~ 2,500 kg 이며, 어떤 모듈 · 팩을 싣는지는 적혀 있지 않다."
+range = { min = 1000, max = 2500 }
+unit = "kg"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"], size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "HL7-1000B · HL7-1500A · HL8-2500B" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0117"
+statement = "적재 1,900 kg 인 한 벤더의 대형 AMR 의 차체 길이는 1,837 mm 이다."
+value = 1837
+unit = "mm"
+applies_to = { size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0042" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0118"
+statement = "적재 1,900 kg 인 한 벤더의 대형 AMR 의 차체 폭은 1,283 mm 이다."
+value = 1283
+unit = "mm"
+applies_to = { size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0042" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0119"
+statement = "한 벤더의 대형 AMR 은 차체 위 적재판에 1,900 kg 을 싣고, 유압 리프트 · 컨베이어 부착물을 달면 1,500 kg 을 싣는다."
+value = 1900
+unit = "kg"
+applies_to = { size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0042" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0120"
+statement = "정격 1.5 t 급인 한 벤더의 무인 지게차의 차체 길이(l1)는 2,543 mm 이다."
+value = 2543
+unit = "mm"
+applies_to = { size_class = ["forklift"] }
+grade = "a"
+sources = [{ source = "S-0043", locator = "l1 × b1 × h1" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0121"
+statement = "정격 1.5 t 급인 한 벤더의 무인 지게차의 차체 폭(b1)은 1,344 mm 이다."
+value = 1344
+unit = "mm"
+applies_to = { size_class = ["forklift"] }
+grade = "a"
+sources = [{ source = "S-0043", locator = "l1 × b1 × h1" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0122"
+statement = "적재 1,500 kg 인 다른 한 벤더의 균형추형 무인 지게차의 차체 길이는 2,630 mm 이다."
+value = 2630
+unit = "mm"
+applies_to = { size_class = ["forklift"] }
+grade = "a"
+sources = [{ source = "S-0044", locator = "GULF-MP15" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0123"
+statement = "적재 1,500 kg 인 다른 한 벤더의 균형추형 무인 지게차의 차체 폭은 1,250 mm 이다."
+value = 1250
+unit = "mm"
+applies_to = { size_class = ["forklift"] }
+grade = "a"
+sources = [{ source = "S-0044", locator = "GULF-MP15" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0124"
+statement = "적재 1,500 kg 인 다른 한 벤더의 균형추형 무인 지게차의 회전 반경은 1,330 mm 이며, 직각 적재 통로 폭은 밝히지 않았다."
+value = 1330
+unit = "mm"
+applies_to = { size_class = ["forklift"] }
+grade = "a"
+sources = [{ source = "S-0044", locator = "GULF-MP15" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0125"
+statement = "한 벤더의 균형추형 무인 지게차의 정격 적재는 1,500 kg 이다."
+value = 1500
+unit = "kg"
+applies_to = { size_class = ["forklift"] }
+grade = "a"
+sources = [{ source = "S-0044", locator = "GULF-MP15" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0126"
+statement = "한 벤더의 로봇 용접 셀 외곽 폭은 4,500 mm(깊이 6,160 mm · 바닥 27.7 m2)이며, 이동 로봇 등이 짐을 주고받는 접근 지점은 하나, 작업 스테이션은 둘이다."
+value = 4500
+unit = "mm"
+applies_to = { universal = true }
+grade = "a"
+sources = [{ source = "S-0045", locator = "Revocell LD-3000H" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0127"
+statement = "한 벤더의 로봇 용접 셀 외곽 깊이는 6,160 mm(폭 4,500 mm)이다."
+value = 6160
+unit = "mm"
+applies_to = { universal = true }
+grade = "a"
+sources = [{ source = "S-0045", locator = "Revocell LD-3000H" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0128"
+statement = "로봇 팔레타이징 셀은 기계 · 안전 펜스 · 컨베이어 · 버퍼를 합쳐 대략 한 변 15 ~ 25 ft(약 4.6 ~ 7.6 m)의 정사각 바닥을 차지한다고 한 장비사가 설명한다."
+range = { min = 4.6, max = 7.6 }
+unit = "m"
+applies_to = { universal = true }
+grade = "c"
+sources = [{ source = "S-0046", locator = "FAQ" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0129"
+statement = "반도체 웨이퍼 팹은 중앙 간선 통로(인터베이) 양쪽에 평행한 베이(인트라베이)가 붙는 척추형 배치를 쓴다."
+applies_to = { industry = ["semiconductor"] }
+grade = "b"
+sources = [{ source = "S-0047" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0130"
+statement = "반도체 팹의 인트라베이 천장 반송 궤도는 단방향 루프이며, 중간의 지름길만 양방향이다."
+applies_to = { industry = ["semiconductor"] }
+grade = "b"
+sources = [{ source = "S-0047" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0131"
+statement = "선반을 통째로 나르는 창고 로봇 시스템은 가운데 격자에 선반을 보관하고 둘레에 작업 스테이션을 둔다."
+applies_to = { industry = ["logistics_center"] }
+grade = "b"
+sources = [{ source = "S-0048" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0132"
+statement = "선반 운반 로봇 창고에서 전기 작업용 고소작업차를 바닥에 들일 때 넓은 구역을 막고 로봇이 그 구역을 돌아가게 한 일이 있다."
+applies_to = { industry = ["logistics_center"] }
+grade = "b"
+sources = [{ source = "S-0048" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0133"
+statement = "오픈소스 다중 로봇 미들웨어의 엘리베이터 상태 메시지에서 엘리베이터 제어는 한 세션이 쥐며, 그 세션은 종료 요청 전까지 유지된다."
+applies_to = { universal = true }
+grade = "a"
+sources = [{ source = "S-0049" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0134"
+statement = "이동 로봇 · 관제 통신 표준 3.0 은 층마다 맵을 따로 두고, 엘리베이터를 탄 로봇은 출발 층 맵에서 사라져 도착 층 맵의 엘리베이터 노드에 나타난다고 정한다(호출 · 점유 메시지는 범위 밖)."
+applies_to = { universal = true }
+grade = "a"
+sources = [{ source = "S-0050", locator = "§6.3 · §7.3" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0135"
+statement = "한 완성차 조립동은 AGV 30 대를 세 개 층에서 운영하며, 층 사이는 화물 엘리베이터로 오간다."
+value = 3
+unit = "count"
+applies_to = { industry = ["automotive"] }
+grade = "a"
+sources = [{ source = "S-0022" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0136"
+statement = "한 이동 로봇 벤더의 관제 소프트웨어에는 구역 안에 동시에 들어가는 로봇 수를 제한하는 구역 종류가 있다는 교육 목차 서술이 있으며, 동작 상세는 확인되지 않았다."
+applies_to = { universal = true }
+grade = "c"
+sources = [{ source = "S-0051" }]
+collected = 2026-10-14
+
+[[fact]]
+id = "F-0137"
+statement = "대규모 양방향 AGV 시스템의 교착은 마주 보는 두 대가 서로 기다리는 정면 교착과 네 대 이상이 고리를 이루는 순환 대기 두 종류이며, 순환 대기는 방향 허용만 바꿔서는 막을 수 없다고 한 논문이 서술한다."
+applies_to = { universal = true }
+grade = "b"
+sources = [{ source = "S-0052" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0138"
+statement = "완성차 공장의 공정동은 프레스에서 시작해 차체 → 도장 → 조립 → 마무리 순으로 직렬로 늘어선다고 한 특허가 적는다."
+applies_to = { industry = ["automotive"] }
+grade = "b"
+sources = [{ source = "S-0053" }]
+collected = 2026-10-13
+
+[[fact]]
+id = "F-0139"
+statement = "영국의 단층 철골 산업 건물(포털 프레임)은 한 경간을 25 ~ 40 m 로 둔다고 강구조 기술 정보 사이트가 적는다."
+range = { min = 25, max = 40 }
+unit = "m"
+applies_to = { universal = true }
+grade = "b"
+sources = [{ source = "S-0054" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0140"
+statement = "영국의 단층 철골 산업 건물(포털 프레임)은 프레임 사이를 6 ~ 10 m, 전형적으로 8 m 로 둔다고 강구조 기술 정보 사이트가 적는다."
+range = { min = 6, typical = 8, max = 10 }
+unit = "m"
+applies_to = { universal = true }
+grade = "b"
+sources = [{ source = "S-0054" }]
+collected = 2026-10-17
+
+[[fact]]
+id = "F-0141"
+statement = "한 벤더가 이차전지 전공정의 극판 롤 운반용으로 내놓은 롤러 컨베이어 탑 AMR(적재 1,000 kg)의 차체 긴 변은 1,680 mm 이다."
+value = 1680
+unit = "mm"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"], size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "CU1-1000L" }, { source = "S-0055", locator = "p. 29" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0142"
+statement = "한 벤더가 이차전지 전공정의 극판 롤 운반용으로 내놓은 롤러 컨베이어 탑 AMR(적재 1,000 kg)의 차체 짧은 변은 1,300 mm 이다."
+value = 1300
+unit = "mm"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"], size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "CU1-1000L" }, { source = "S-0055", locator = "p. 29" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0143"
+statement = "한 벤더가 이차전지 전공정의 극판 롤 운반용으로 내놓은 롤러 컨베이어 탑 AMR의 정격 적재는 1,000 kg 이다."
+value = 1000
+unit = "kg"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"], size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "CU1-1000L" }, { source = "S-0055", locator = "p. 29" }]
+collected = 2026-10-18

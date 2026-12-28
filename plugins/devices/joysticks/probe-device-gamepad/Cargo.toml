@@ -1,0 +1,16 @@
+[package]
+name = "probe-device-gamepad"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Standard gamepad (Xbox, PlayStation, ...) JoystickPort driver via gilrs (ADR-018)."
+
+[dependencies]
+probe-device = { path = "../../../../ports/probe-device" }
+gilrs = "0.11"
+tracing.workspace = true
+
+[lints]
+workspace = true

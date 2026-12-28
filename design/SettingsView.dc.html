@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" rel="stylesheet" />
+<style>
+body { margin: 0; }
+a { color: #1565C0; }
+a:hover { color: #0D47A1; }
+</style>
+</helmet>
+
+<div style="{{ cWrap }}">
+
+  <div style="{{ pageHdr }}">
+    <div style="{{ hdrLeft }}">
+      <span style="{{ pageTitle }}">설정</span>
+      <span style="{{ hdrNote }}">{{ scopeText }}</span>
+      <button style="{{ guideBtn }}" style-hover="{{ guideBtnHover }}" onClick="{{ openGuide }}" title="페이지 안내">{{ helpIcon }}</button>
+    </div>
+  </div>
+
+  <div style="{{ splitRow }}">
+  <div style="{{ tabRow }}">
+    <sc-for list="{{ tabs }}" as="tb" hint-placeholder-count="2">
+      <button style="{{ tb._style }}" onClick="{{ tb._onClick }}">
+        <span>{{ tb.label }}</span>
+        <sc-if value="{{ tb.hasBadge }}" hint-placeholder-val="{{ false }}">
+          <span style="{{ tb._badgeStyle }}">{{ tb.badgeIcon }}{{ tb.badge }}</span>
+        </sc-if>
+      </button>
+    </sc-for>
+  </div>
+
+  <div style="{{ mainCol }}">
+  <div style="{{ bodyScroll }}">
+
+    <sc-if value="{{ readOnly }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ roBanner }}">
+        <span style="{{ roIcon }}">{{ lockIcon }}</span>
+        <span style="{{ roText }}">{{ roTextValue }}</span>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ isGeneral }}" hint-placeholder-val="{{ true }}">
+      <div style="{{ section }}">
+        <div style="{{ sectionHead }}">
+          <span style="{{ sectionTitle }}">이 서버</span>
+        </div>
+        <div style="{{ fieldRow }}">
+          <div style="{{ fieldCol }}">
+            <span style="{{ fieldLabel }}">서버 이름</span>
+            <input style="{{ serverNameInput }}" value="{{ serverName }}" onChange="{{ onServerName }}" disabled="{{ readOnly }}" placeholder="예: probe-sol-01"></input>
+            <span style="{{ fieldKey }}">server.name</span>
+          </div>
+        </div>
+      </div>
+
+      <div style="{{ section }}">
+        <div style="{{ sectionHead }}">
+          <span style="{{ sectionTitle }}">일괄 추가 접두어 기본값</span>
+        </div>
+        <div style="{{ prefixGrid }}">
+          <sc-for list="{{ prefixFields }}" as="pf" hint-placeholder-count="3">
+            <div style="{{ fieldCard }}">
+              <span style="{{ fieldLabel }}">{{ pf.label }}</span>
+              <input style="{{ pf._inputStyle }}" value="{{ pf.value }}" onChange="{{ pf._onChange }}" disabled="{{ readOnly }}" placeholder="{{ pf.placeholder }}"></input>
+              <div style="{{ previewRow }}">
+                <span style="{{ previewLabel }}">미리보기</span>
+                <span style="{{ previewChip }}">{{ pf.preview }}</span>
+              </div>
+              <span style="{{ fieldKey }}">{{ pf.key }}</span>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ isClock }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ clockTop }}">
+        <div style="{{ fieldCard }}">
+          <div style="{{ cardHead }}">
+            <span style="{{ fieldLabel }}">시간 기준</span>
+            <div style="{{ segWrap }}">
+              <sc-for list="{{ sourceSegs }}" as="sg" hint-placeholder-count="2">
+                <button style="{{ sg._style }}" onClick="{{ sg._onClick }}" disabled="{{ readOnly }}">{{ sg.label }}</button>
+              </sc-for>
+            </div>
+          </div>
+          <div style="{{ fieldCol }}">
+            <span style="{{ subLabel }}">{{ srcSubLabel }}</span>
+            <sc-if value="{{ isNtp }}" hint-placeholder-val="{{ true }}">
+              <div style="{{ ntpBox }}">
+                <sc-for list="{{ ntpRows }}" as="nr" hint-placeholder-count="2">
+                  <span style="{{ ntpChip }}" title="{{ nr.value }}"><span style="{{ ntpChipText }}">{{ nr.value }}</span><button style="{{ ntpChipX }}" onClick="{{ nr._onRemove }}" disabled="{{ readOnly }}" title="이 주소 빼기">{{ xSm }}</button></span>
+                </sc-for>
+                <sc-if value="{{ ntpMore }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ ntpMoreChip }}" title="{{ ntpMoreTip }}">{{ ntpMoreText }}</span>
+                </sc-if>
+                <input style="{{ ntpDraftInput }}" value="{{ ntpDraft }}" onChange="{{ onNtpDraft }}" onKeyDown="{{ onNtpKey }}" disabled="{{ ntpAddBlocked }}" placeholder="{{ ntpPlaceholder }}" title="주소를 적고 Enter"></input>
+              </div>
+            </sc-if>
+            <sc-if value="{{ isSelf }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ selfBox }}">{{ alertSm }}<span>외부 기준 없음</span></div>
+            </sc-if>
+          </div>
+          <span style="{{ fieldKey }}">clock.source · clock.ntp_servers</span>
+        </div>
+
+        <div style="{{ fieldCard }}">
+          <div style="{{ cardHead }}"><span style="{{ fieldLabel }}">허용 오차</span></div>
+          <div style="{{ tolGrid }}">
+            <sc-for list="{{ tolFields }}" as="tf" hint-placeholder-count="2">
+              <div style="{{ fieldCol }}">
+                <span style="{{ tf._labelStyle }}">{{ tf.icon }}{{ tf.label }}</span>
+                <div style="{{ unitWrap }}">
+                  <input style="{{ tf._inputStyle }}" value="{{ tf.value }}" onChange="{{ tf._onChange }}" disabled="{{ readOnly }}" inputMode="numeric"></input>
+                  <span style="{{ unitTag }}">ms</span>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+          <sc-if value="{{ tolBad }}" hint-placeholder-val="{{ false }}">
+            <span style="{{ tolBadText }}">{{ tolBadMsg }}</span>
+          </sc-if>
+          <span style="{{ fieldKey }}">clock.warn_ms · clock.error_ms</span>
+        </div>
+      </div>
+
+      <div style="{{ section }}">
+        <div style="{{ tableHead }}">
+          <div style="{{ sectionHead }}">
+            <span style="{{ sectionTitle }}">호스트</span>
+            <span style="{{ sectionMeta }}">{{ hostCountText }}</span>
+          </div>
+          <div style="{{ headActions }}">
+            <sc-if value="{{ hasLastResult }}" hint-placeholder-val="{{ false }}">
+              <button style="{{ linkBtn }}" onClick="{{ openResult }}">{{ lastResultText }}</button>
+            </sc-if>
+            <button style="{{ syncAllBtn }}" onClick="{{ openSyncAll }}" disabled="{{ syncAllBlocked }}" title="{{ syncAllTitle }}">
+              <span style="display:flex;">{{ refreshIcon }}</span>{{ syncAllLabel }}
+            </button>
+          </div>
+        </div>
+
+        <sc-if value="{{ isRunning }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ runBand }}">
+            <span style="display:flex;">{{ refreshIcon }}</span>
+            <span>{{ runText }}</span>
+          </div>
+        </sc-if>
+
+        <div style="{{ tableBox }}">
+          <div style="{{ gridHead }}">
+            <span style="{{ hc }}">수준</span>
+            <span style="{{ hc }}">호스트</span>
+            <span style="{{ hcR }}">오차</span>
+            <span style="{{ hcR }}">왕복</span>
+            <span style="{{ hcGap }}">시간 서비스</span>
+            <span style="{{ hc }}">관리</span>
+            <span style="{{ hcR }}">잰 때</span>
+            <span style="{{ hcR }}">액션</span>
+          </div>
+          <sc-for list="{{ hostRows }}" as="h" hint-placeholder-count="6">
+            <div style="{{ h._rowStyle }}">
+              <div style="{{ cellCol }}">
+                <span style="{{ h._levelStyle }}">{{ h.levelIcon }}{{ h.levelText }}</span>
+                <span style="{{ subText }}">{{ h.sinceText }}</span>
+              </div>
+              <div style="{{ cellCol }}">
+                <div style="{{ nameLine }}">
+                  <span style="{{ hostName }}">{{ h.name }}</span>
+                  <sc-if value="{{ h.isSolution }}" hint-placeholder-val="{{ false }}">
+                    <span style="{{ solChip }}">{{ serverIcon }}시간 서버</span>
+                  </sc-if>
+                </div>
+                <span style="{{ subText }}">{{ h.kindText }}</span>
+              </div>
+              <div style="{{ cellColR }}">
+                <span style="{{ h._offStyle }}">{{ h.offText }}</span>
+                <span style="{{ subText }}">{{ h.dirText }}</span>
+              </div>
+              <span style="{{ numMute }}">{{ h.rttText }}</span>
+              <div style="{{ cellColGap }}">
+                <span style="{{ h._syncStyle }}">{{ h.syncText }}</span>
+                <sc-if value="{{ h.hasRoleErr }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ roleErr }}" title="{{ h.roleErr }}">{{ alertSm }}{{ h.roleErr }}</span>
+                </sc-if>
+              </div>
+              <div style="{{ selWrap }}">
+                <select style="{{ mgmtSelect }}" onChange="{{ h._onMgmt }}" disabled="{{ readOnly }}">
+                  <sc-for list="{{ h.mgmtOptions }}" as="o" hint-placeholder-count="2">
+                    <option value="{{ o.value }}" selected="{{ o.sel }}">{{ o.label }}</option>
+                  </sc-for>
+                </select>
+                <span style="{{ selChevron }}">{{ chevronIcon }}</span>
+              </div>
+              <div style="{{ cellColR }}">
+                <span style="{{ numMute }}">{{ h.measuredText }}</span>
+                <sc-if value="{{ h.stale }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ staleChip }}" title="얼마나 지나야 「오래됨」인가 — 계약 준비 중">오래됨 *</span>
+                </sc-if>
+              </div>
+              <div style="display:flex; justify-content:flex-end;">
+                <button style="{{ h._syncBtnStyle }}" onClick="{{ h._onSync }}" disabled="{{ h.syncBlocked }}" title="{{ h.syncTitle }}">{{ refreshIcon }}</button>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+        <span style="{{ legend }}">* 계약 준비 중</span>
+      </div>
+    </sc-if>
+
+  </div>
+
+  <div style="{{ saveBar }}">
+    <span style="{{ saveNote }}">{{ saveNoteText }}</span>
+    <button style="{{ saveBtn }}" onClick="{{ onSave }}" disabled="{{ saveBlocked }}">저장</button>
+  </div>
+  </div>
+  </div>
+
+  <sc-if value="{{ showConfirm }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ scrim }}" onClick="{{ closeDlg }}"></div>
+    <div style="{{ dlg }}">
+      <div style="{{ dlgHead }}">
+        <span style="{{ dlgTitle }}">{{ confirmTitle }}</span>
+        <span style="{{ guideClose }}" onClick="{{ closeDlg }}">{{ closeIcon }}</span>
+      </div>
+      <div style="{{ dlgBody }}">
+        <span style="{{ dlgText }}">{{ confirmText }}</span>
+        <sc-if value="{{ hasExcluded }}" hint-placeholder-val="{{ false }}">
+          <span style="{{ dlgMute }}">{{ excludedText }}</span>
+        </sc-if>
+      </div>
+      <div style="{{ dlgFoot }}">
+        <button style="{{ ghostBtn }}" onClick="{{ closeDlg }}">취소</button>
+        <button style="{{ primaryBtn }}" onClick="{{ runSync }}">동기화</button>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ showResult }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ scrim }}" onClick="{{ closeDlg }}"></div>
+    <div style="{{ dlgWide }}">
+      <div style="{{ dlgHead }}">
+        <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+          <span style="{{ dlgTitle }}">동기화 결과</span>
+          <span style="{{ sectionMeta }}">{{ resultMeta }}</span>
+        </div>
+        <span style="{{ guideClose }}" onClick="{{ closeDlg }}">{{ closeIcon }}</span>
+      </div>
+      <div style="{{ resultList }}">
+        <div style="{{ resHead }}">
+          <span style="{{ hc }}">결과</span>
+          <span style="{{ hc }}">호스트</span>
+          <span style="{{ hc }}">사유 · 기준</span>
+          <span style="{{ hcR }}">맞춘 뒤 오차</span>
+        </div>
+        <sc-for list="{{ resultRows }}" as="r" hint-placeholder-count="5">
+          <div style="{{ resRow }}">
+            <span style="{{ r._okStyle }}">{{ r.icon }}{{ r.okText }}</span>
+            <span style="{{ hostName }}">{{ r.name }}</span>
+            <span style="{{ r._reasonStyle }}">{{ r.reason }}</span>
+            <span style="{{ numMute }}">{{ r.offText }}</span>
+          </div>
+        </sc-for>
+      </div>
+      <div style="{{ dlgFoot }}">
+        <button style="{{ ghostBtn }}" onClick="{{ closeDlg }}">닫기</button>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ showGuide }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ guideScrim }}" onClick="{{ closeGuide }}"></div>
+    <div style="{{ guideDrawer }}">
+      <div style="{{ guideHead }}">
+        <span style="{{ guideTitle }}">페이지 안내</span>
+        <span style="{{ guideClose }}" onClick="{{ closeGuide }}">{{ closeIcon }}</span>
+      </div>
+      <div style="{{ guideBody }}">
+        <sc-for list="{{ guideSections }}" as="gs" hint-placeholder-count="3">
+          <div style="{{ guideSec }}">
+            <span style="{{ guideSecTitle }}">{{ gs.title }}</span>
+            <span style="{{ guideSecBody }}">{{ gs.body }}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1180,&quot;height&quot;:720},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;},&quot;role&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;administrator&quot;,&quot;manager&quot;,&quot;developer&quot;,&quot;operator&quot;],&quot;default&quot;:&quot;administrator&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;tab&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;general&quot;,&quot;clock&quot;],&quot;default&quot;:&quot;general&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;clockSource&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;ntp&quot;,&quot;self&quot;],&quot;default&quot;:&quot;ntp&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;sync&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;idle&quot;,&quot;confirm&quot;,&quot;running&quot;,&quot;result&quot;],&quot;default&quot;:&quot;idle&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    const sync = props.sync || "idle";
+    this.state = {
+      tab: props.tab || "general",
+      robot: "RBT-", equipment: "EQP-", payload: "PLD-", serverName: "probe-sol-01",
+      source: props.clockSource || "ntp", ntp: ["ntp.site.local", "10.0.0.2"],
+      warnMs: "1000", errorMs: "5000",
+      mgmt: {},
+      dlg: sync === "confirm" ? { scope: "all" } : sync === "result" ? { result: true } : null,
+      running: sync === "running",
+      hasResult: sync === "result",
+      guide: props.guide === true, saved: false,
+    };
+    // GET /host-clocks — 나쁜 순서(오류 → 경고 → 정상) 뒤 이름순. 시각은 보는 쪽 PC 시간대
+    this.HOSTS = [
+      { id: "i-18", name: "r-018", kind: "Robot", serial: "SN-AMR-0018", off: 6420, rtt: 38, level: "error", since: "13:52", at: "14:05:02", synced: false, src: null, roleErr: null, mgmt: "solution" },
+      { id: "i-07", name: "f1-conv-02", kind: "Equipment", off: -1830, rtt: 12, level: "warn", since: "13:40", at: "14:05:01", synced: true, src: "현장 NTP", roleErr: null, mgmt: "site_it" },
+      { id: "i-33", name: "nuc-a933", kind: "Robot", serial: "SN-AMR-0033", off: 1210, rtt: 240, level: "warn", since: "13:20", at: "13:31:40", synced: false, src: null, roleErr: null, mgmt: "solution", stale: true },
+      { id: "i-01", name: "hq-ops-01", kind: "Server", off: 48, rtt: 6, level: "ok", since: "09:12", at: "14:05:03", synced: true, src: "probe-sol-01", roleErr: null, mgmt: "solution" },
+      { id: "i-00", name: "probe-sol-01", kind: "Server", off: 2, rtt: 1, level: "ok", since: "09:00", at: "14:05:03", synced: true, src: "ntp.site.local", roleErr: "루프백(127.0.0.1)으로만 알려져 시간 서버 역할을 받지 못했습니다", mgmt: "solution", solution: true },
+      { id: "i-22", name: "r-022", kind: "Robot", serial: "SN-AMR-0022", off: -120, rtt: 30, level: "ok", since: "10:41", at: "14:05:02", synced: true, src: "probe-sol-01", roleErr: null, mgmt: "solution" },
+    ];
+    // GET /host-clocks/sync/latest — 실패 먼저
+    this.RESULT = [
+      { name: "r-018", ok: false, reason: "chronyc: 506 Cannot talk to daemon" },
+      { name: "nuc-a933", ok: false, reason: "에이전트 응답 없음" },
+      { name: "hq-ops-01", ok: true, reason: "chrony · probe-sol-01", off: 3 },
+      { name: "probe-sol-01", ok: true, reason: "chrony · ntp.site.local", off: 1 },
+      { name: "r-022", ok: true, reason: "chrony · probe-sol-01", off: -4 },
+    ];
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#121212", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
+      headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc", warn: "#FFB74D", error: "#EF5350", success: "#66BB6A", okInk: "#66BB6A",
+      warnSoft: "rgba(255,183,77,.14)", errSoft: "rgba(239,83,80,.16)", selBg: "rgba(66,165,245,.16)",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
+      headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64", warn: "#EF6C00", error: "#D32F2F", success: "#2E7D32", okInk: "#2E7D32",
+      warnSoft: "#FFF3E0", errSoft: "#FFEBEE", selBg: "rgba(21,101,192,.08)",
+    };
+  }
+
+  icon(name, size) {
+    const s = size || 14;
+    const svg = (children) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", style: { flex: "none" } }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    const c = (cx, cy, r, k) => React.createElement("circle", { key: k, cx: cx, cy: cy, r: r });
+    const rc = (x, y, w, h, r, k) => React.createElement("rect", { key: k, x: x, y: y, width: w, height: h, rx: r });
+    switch (name) {
+      // icon-map §23 — 새 이름 없음(§2 · §3 · §4 · §10 · §19 재사용)
+      case "help": return svg([c(12, 12, 10, "a"), p("M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4", "b"), p("M12 17h.01", "c")]);
+      case "lock": return svg([rc(3, 11, 18, 11, 2, "a"), p("M7 11V7a5 5 0 0 1 10 0v4", "b")]);
+      case "close": return svg([p("M18 6 6 18", "a"), p("M6 6l12 12", "b")]);
+      case "check-circle": return svg([c(12, 12, 9, "a"), p("m8.5 12.2 2.4 2.4 4.6-4.8", "b")]);
+      case "alert-triangle": return svg([p("M12 4.5 21 19.5H3z", "a"), p("M12 10v4", "b"), p("M12 17h.01", "c")]);
+      case "x-circle": return svg([c(12, 12, 9, "a"), p("m15 9-6 6", "b"), p("m9 9 6 6", "c")]);
+      case "refresh": return svg([p("M3 12a9 9 0 0 1 15.5-6.2L21 8", "a"), p("M21 3v5h-5", "b"), p("M21 12a9 9 0 0 1-15.5 6.2L3 16", "c"), p("M3 21v-5h5", "d")]);
+      case "server": return svg([rc(3, 4, 18, 7, 2, "a"), rc(3, 13, 18, 7, 2, "b"), p("M7 7.5h.01", "c"), p("M7 16.5h.01", "d")]);
+      case "trash": return svg([p("M3 6h18", "a"), p("M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "b"), p("M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6", "c")]);
+      case "chevron": return svg([p("m6 9 6 6 6-6", "a")]);
+      default: return null;
+    }
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const s = this.state;
+    const dark = !!this.props.dark;
+    const role = this.props.role || "administrator";
+    const readOnly = !(role === "administrator" || role === "developer"); // 역할 전순서 developer ⊃ administrator ⊃ manager ⊃ operator
+    const mono = "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace";
+    const inputCss = (bad, w) => "width:" + (w || "100%") + "; box-sizing:border-box; height:34px; padding:0 11px; border-radius:5px; border:1px solid " + (bad ? t.warn : t.border) + "; background:" + (readOnly ? t.headBg : t.paper) + "; color:" + (readOnly ? t.textMute : t.text) + "; font:inherit; font-size:13px; font-weight:600;";
+
+    // ---------- 일반 ----------
+    const pad = (n) => String(n).padStart(3, "0");
+    const mk = (label, stateKey, contractKey) => {
+      const v = s[stateKey] || "";
+      const bad = !v.trim();
+      return {
+        key: contractKey, label: label, value: v,
+        placeholder: "예: " + (stateKey === "payload" ? "PLD-" : stateKey === "equipment" ? "EQP-" : "RBT-"),
+        preview: (v.trim() || "—") + (v.trim() ? pad(1) : ""),
+        _inputStyle: inputCss(bad),
+        _onChange: (e) => this.setState({ [stateKey]: e.target.value, saved: false }),
+      };
+    };
+    const fields = [
+      mk("로봇 개체", "robot", "batch.default_prefix.robot"),
+      mk("설비 개체", "equipment", "batch.default_prefix.equipment"),
+      mk("운반물 개체", "payload", "batch.default_prefix.payload"),
+    ];
+    const anyEmpty = fields.some(f => !f.value.trim()) || !s.serverName.trim();
+
+    // ---------- 시계 ----------
+    const hosts = this.HOSTS.map(h => Object.assign({}, h, { mgmt: s.mgmt[h.id] || h.mgmt }));
+    const nErr = hosts.filter(h => h.level === "error").length;
+    const nWarn = hosts.filter(h => h.level === "warn").length;
+    const LV = {
+      error: { text: "오류", icon: "x-circle", ink: t.errInk, bg: t.errSoft },
+      warn: { text: "경고", icon: "alert-triangle", ink: t.warnInk, bg: t.warnSoft },
+      ok: { text: "정상", icon: "check-circle", ink: t.okInk, bg: "transparent" },
+    };
+    const KIND = { Server: "서버", Robot: "로봇", Equipment: "설비" };
+    const fmt = (n) => Math.abs(n).toLocaleString("en-US");
+    const isNtp = s.source === "ntp";
+    const warnN = parseInt(s.warnMs, 10), errN = parseInt(s.errorMs, 10);
+    const inRange = (n) => Number.isInteger(n) && n >= 1 && n <= 3600000;
+    const tolBad = !inRange(warnN) || !inRange(errN) || warnN >= errN;
+    const syncTargets = hosts.filter(h => h.mgmt === "solution" && !h.solution);
+    const excluded = hosts.filter(h => h.mgmt === "site_it");
+    const scope = s.dlg && s.dlg.scope;
+    const oneHost = scope && scope !== "all" ? hosts.find(h => h.id === scope) : null;
+    // 숫자 둘(오차 · 왕복)은 오른쪽 정렬 한 묶음 · 글자 칸과는 넓은 틈으로 가른다
+    const colsGrid = "grid-template-columns:108px minmax(180px,1.5fr) 96px 72px minmax(150px,1.1fr) 132px 72px 44px; column-gap:16px;";
+    const rowBase = "display:grid; " + colsGrid + " align-items:center; padding:10px 16px; border-bottom:1px solid " + t.borderSoft + ";";
+
+    const hostRows = hosts.map(h => {
+      const lv = LV[h.level];
+      const site = h.mgmt === "site_it";
+      const blocked = readOnly || site || h.solution || s.running;
+      return {
+        name: h.name, isSolution: !!h.solution,
+        kindText: (KIND[h.kind] || "—") + (h.serial ? " · " + h.serial : ""),
+        levelIcon: this.icon(lv.icon, 13), levelText: lv.text,
+        _levelStyle: "display:inline-flex; align-items:center; gap:5px; align-self:flex-start; height:22px; padding:0 8px; border-radius:11px; font-size:12px; font-weight:700; color:" + lv.ink + "; background:" + lv.bg + ";" + (h.level === "ok" ? " padding-left:0;" : ""),
+        sinceText: h.since + "부터",
+        offText: (h.off > 0 ? "+" : h.off < 0 ? "−" : "±") + fmt(h.off) + " ms",
+        dirText: h.off > 0 ? "앞섬" : h.off < 0 ? "늦음" : "같음",
+        _offStyle: "font-size:13px; font-weight:700; font-variant-numeric:tabular-nums; color:" + (h.level === "ok" ? t.text : lv.ink) + ";",
+        rttText: h.rtt + " ms",
+        syncText: h.synced ? "동기 · " + h.src : "미동기",
+        _syncStyle: "font-size:12.5px; font-weight:600; color:" + (h.synced ? t.text : t.warnInk) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+        hasRoleErr: !!h.roleErr, roleErr: h.roleErr,
+        mgmtOptions: [
+          { value: "solution", label: "서버가 맞춤", sel: h.mgmt === "solution" },
+          { value: "site_it", label: "현장 IT", sel: h.mgmt === "site_it" },
+        ],
+        _onMgmt: (e) => { const v = e.target.value; this.setState(p => ({ mgmt: Object.assign({}, p.mgmt, { [h.id]: v }) })); },
+        measuredText: h.at, stale: !!h.stale,
+        syncBlocked: blocked,
+        syncTitle: h.solution ? "시간 서버 — 맞추는 대상이 아닙니다" : site ? "현장 IT 가 관리 — 맞추기에서 빠집니다" : "이 호스트만 다시 맞추기",
+        _syncBtnStyle: "width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:5px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (blocked ? t.textFaint : t.primary) + "; cursor:" + (blocked ? "not-allowed" : "pointer") + "; opacity:" + (blocked ? ".45" : "1") + ";",
+        _onSync: () => { if (!blocked) this.setState({ dlg: { scope: h.id } }); },
+        _rowStyle: rowBase + (site ? " background:" + t.headBg + ";" : ""),
+      };
+    });
+
+    const tabBtn = (on) => "display:flex; align-items:center; justify-content:space-between; gap:7px; width:100%; height:36px; padding:0 10px; border:none; border-radius:6px; font:inherit; font-size:13px; text-align:left; cursor:pointer; font-weight:" + (on ? "700" : "600") + "; background:" + (on ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.09)") : "transparent") + "; color:" + (on ? t.primary : t.text) + "; box-shadow:" + (on ? "inset 3px 0 0 " + t.primary : "none") + ";";
+    const badBadge = nErr + nWarn;
+    const seg = (on) => "flex:1; height:30px; border:none; border-radius:5px; font:inherit; font-size:12.5px; font-weight:" + (on ? "700" : "600") + "; cursor:" + (readOnly ? "default" : "pointer") + "; background:" + (on ? t.paper : "transparent") + "; color:" + (on ? t.text : t.textMute) + "; box-shadow:" + (on ? "0 1px 2px rgba(0,0,0,.12)" : "none") + ";";
+    const btnGhost = "height:32px; padding:0 14px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;";
+    const btnPrimary = "height:32px; padding:0 16px; border-radius:5px; border:none; background:" + t.primary + "; color:" + t.onPrimary + "; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;";
+    const syncAllBlocked = readOnly || s.running || syncTargets.length === 0;
+    const resOk = this.RESULT.filter(r => r.ok).length;
+    const saveBlocked = readOnly || anyEmpty || (s.tab === "clock" && tolBad);
+
+    return {
+      cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:640px; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
+      pageHdr: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 20px 10px;",
+      hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
+      pageTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
+      hdrNote: "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:11.5px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0;",
+      scopeText: "이 서버의 모든 솔루션에 적용됩니다",
+      guideBtn: "flex:none; width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:50%; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; cursor:pointer;",
+      guideBtnHover: "border-color:" + t.primary + "; color:" + t.primary + ";",
+      helpIcon: this.icon("help", 14),
+
+      // 설정 분류 = 왼쪽 목록(마스터) — 분류가 늘어도 한 줄이 넘치지 않는다
+      splitRow: "flex:1; min-height:0; display:flex; border-top:1px solid " + t.border + ";",
+      tabRow: "flex:none; width:188px; box-sizing:border-box; display:flex; flex-direction:column; gap:2px; padding:12px 10px; overflow-y:auto; border-right:1px solid " + t.border + "; background:" + t.headBg + ";",
+      mainCol: "flex:1; min-width:0; min-height:0; display:flex; flex-direction:column;",
+      tabs: [
+        { key: "general", label: "일반" },
+        { key: "clock", label: "시간 동기화" },
+      ].map(tb => ({
+        label: tb.label,
+        hasBadge: tb.key === "clock" && badBadge > 0,
+        badge: String(badBadge), badgeIcon: this.icon(nErr ? "x-circle" : "alert-triangle", 11),
+        _badgeStyle: "display:inline-flex; align-items:center; gap:3px; height:18px; padding:0 6px; border-radius:9px; font-size:11px; font-weight:700; background:" + (nErr ? t.error : t.warn) + "; color:" + (nErr ? t.onError : t.onWarning) + ";",
+        _style: tabBtn(s.tab === tb.key),
+        _onClick: () => this.setState({ tab: tb.key }),
+      })),
+      isGeneral: s.tab === "general", isClock: s.tab === "clock",
+
+      bodyScroll: "flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:18px; padding:18px 20px 20px;",
+      readOnly: readOnly,
+      roBanner: "display:flex; align-items:center; gap:9px; padding:10px 12px; border-radius:7px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
+      roIcon: "display:flex; flex:none; color:" + t.textMute + ";",
+      lockIcon: this.icon("lock", 14),
+      roText: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; line-height:1.5;",
+      roTextValue: "편집은 administrator 이상만 할 수 있습니다 — 지금 권한에서는 값만 보입니다.",
+
+      section: "display:flex; flex-direction:column; gap:10px;",
+      sectionHead: "display:flex; align-items:center; gap:9px;",
+      sectionTitle: "font-size:13.5px; font-weight:700; color:" + t.text + ";",
+      sectionMeta: "font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:9px; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;",
+      fieldRow: "display:grid; grid-template-columns:repeat(auto-fit, minmax(216px, 320px)); gap:12px;",
+      fieldCol: "display:flex; flex-direction:column; gap:7px; min-width:0;",
+      serverName: s.serverName,
+      serverNameInput: inputCss(!s.serverName.trim()) + " font-family:" + mono + ";",
+      onServerName: (e) => this.setState({ serverName: e.target.value, saved: false }),
+
+      prefixGrid: "display:grid; grid-template-columns:repeat(auto-fit, minmax(216px, 1fr)); gap:12px;",
+      fieldCard: "display:flex; flex-direction:column; gap:10px; padding:13px 14px; border-radius:8px; border:1px solid " + t.border + "; background:" + (dark ? "rgba(255,255,255,.02)" : "#fcfdfe") + "; min-width:0;",
+      fieldLabel: "font-size:12px; font-weight:700; color:" + t.textMute + ";",
+      prefixFields: fields,
+      previewRow: "display:flex; align-items:center; gap:8px;",
+      previewLabel: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em;",
+      previewChip: "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:5px; font-size:12px; font-weight:700; background:" + t.chipBg + "; color:" + t.chipText + "; font-family:" + mono + ";",
+      fieldKey: "font-size:10.5px; font-weight:600; color:" + t.textFaint + "; font-family:" + mono + ";",
+
+      clockTop: "display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px; align-items:start;",
+      subLabel: "display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:700; color:" + t.textMute + ";",
+      srcSubLabel: isNtp ? "NTP 주소 (" + s.ntp.length + " / 8)" : "기준",
+      ntpMore: s.ntp.length > 2,
+      ntpMoreText: "+" + (s.ntp.length - 2),
+      ntpMoreTip: s.ntp.slice(2).join(", "),
+      ntpMoreChip: "flex:none; display:inline-flex; align-items:center; height:24px; padding:0 7px; border-radius:4px; font-size:12px; font-weight:700; background:" + t.chipBg + "; color:" + t.textMute + ";",
+      ntpChipText: "min-width:0; overflow:hidden; text-overflow:ellipsis;",
+      ntpBox: "display:flex; align-items:center; flex-wrap:nowrap; overflow:hidden; gap:4px; height:34px; box-sizing:border-box; padding:4px 6px; border-radius:5px; border:1px solid " + t.border + "; background:" + (readOnly ? t.chipBg : t.paper) + ";",
+      ntpChip: "flex:0 1 auto; min-width:0; max-width:140px; display:inline-flex; align-items:center; gap:2px; height:24px; padding:0 2px 0 8px; border-radius:4px; font-size:12px; font-weight:600; font-family:" + mono + "; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;",
+      ntpChipX: "flex:none; display:flex; align-items:center; justify-content:center; width:20px; height:20px; padding:0; border:none; border-radius:3px; background:transparent; color:" + t.textMute + "; cursor:" + (readOnly ? "default" : "pointer") + ";",
+      xSm: this.icon("close", 12),
+      ntpDraft: s.ntpDraft || "",
+      ntpPlaceholder: s.ntp.length >= 8 ? "" : "+ 주소",
+      ntpDraftInput: "flex:1 1 60px; min-width:60px; height:24px; padding:0 4px; border:none; outline:none; background:transparent; color:" + t.text + "; font:inherit; font-size:12px; font-family:" + mono + ";",
+      onNtpDraft: (e) => this.setState({ ntpDraft: e.target.value }),
+      onNtpKey: (e) => {
+        if (e.key !== "Enter") return;
+        const v = (s.ntpDraft || "").trim();
+        if (!v || readOnly || s.ntp.length >= 8 || s.ntp.indexOf(v) >= 0) return;
+        this.setState(p => ({ ntp: p.ntp.concat([v]), ntpDraft: "", saved: false }));
+      },
+      selfBox: "display:flex; align-items:center; gap:6px; height:34px; box-sizing:border-box; padding:0 11px; border-radius:5px; border:1px dashed " + t.warn + "; background:" + t.warnSoft + "; color:" + t.warnInk + "; font-size:12.5px; font-weight:700;",
+      cardHead: "display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:28px;",
+      isSelf: !isNtp, isNtp: isNtp,
+      alertSm: this.icon("alert-triangle", 12),
+      noRefChip: "display:inline-flex; align-items:center; gap:4px; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:700; background:" + t.warnSoft + "; color:" + t.warnInk + ";",
+      segWrap: "flex:none; display:flex; gap:2px; padding:2px; border-radius:6px; background:" + t.chipBg + ";",
+      sourceSegs: [{ k: "ntp", label: "외부 NTP" }, { k: "self", label: "이 서버 시계" }].map(g => ({
+        label: g.label, _style: seg(s.source === g.k) + " flex:none; height:24px; padding:0 10px; font-size:12px; white-space:nowrap;",
+        _onClick: () => !readOnly && this.setState({ source: g.k, saved: false }),
+      })),
+      ntpList: "display:flex; flex-direction:column; gap:6px;",
+      ntpRow: "display:flex; align-items:center; gap:6px;",
+      ntpInput: inputCss(false) + " flex:1; font-family:" + mono + ";",
+      ntpRows: s.ntp.slice(0, 2).map((v, i) => ({
+        value: v,
+        _onChange: (e) => { const val = e.target.value; this.setState(p => ({ ntp: p.ntp.map((x, j) => j === i ? val : x), saved: false })); },
+        _onRemove: () => this.setState(p => ({ ntp: p.ntp.filter((_, j) => j !== i), saved: false })),
+      })),
+      iconBtn: "flex:none; width:30px; height:30px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:5px; border:none; background:transparent; color:" + t.textMute + "; cursor:pointer;",
+      trashIcon: this.icon("trash", 15),
+      ntpAddBlocked: readOnly || s.ntp.length >= 8,
+      ntpCountText: s.ntp.length + " / 8",
+      addNtpBtn: "align-self:flex-start; height:28px; padding:0 4px; border:none; background:transparent; font:inherit; font-size:12.5px; font-weight:700; color:" + (readOnly || s.ntp.length >= 8 ? t.textFaint : t.primary) + "; cursor:" + (readOnly || s.ntp.length >= 8 ? "not-allowed" : "pointer") + ";",
+      addNtp: () => { if (!readOnly && s.ntp.length < 8) this.setState(p => ({ ntp: p.ntp.concat([""]), saved: false })); },
+
+      tolGrid: "display:grid; grid-template-columns:1fr 1fr; gap:12px; align-items:start;",
+      tolFields: [
+        { k: "warnMs", label: "경고", lv: "warn" },
+        { k: "errorMs", label: "오류", lv: "error" },
+      ].map(f => ({
+        label: f.label, value: s[f.k], icon: this.icon(LV[f.lv].icon, 12),
+        _labelStyle: "display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:700; color:" + LV[f.lv].ink + ";",
+        _inputStyle: inputCss(tolBad) + " padding-right:40px; text-align:right; font-variant-numeric:tabular-nums;",
+        _onChange: (e) => this.setState({ [f.k]: e.target.value.replace(/[^0-9]/g, ""), saved: false }),
+      })),
+      unitWrap: "position:relative;",
+      unitTag: "position:absolute; right:10px; top:50%; transform:translateY(-50%); font-size:11px; font-weight:700; color:" + t.textFaint + "; pointer-events:none;",
+      tolBad: tolBad,
+      tolBadText: "font-size:11.5px; font-weight:600; color:" + t.warnInk + ";",
+      tolBadMsg: (!inRange(warnN) || !inRange(errN)) ? "1 ~ 3,600,000 ms 사이 정수" : "경고 문턱이 오류 문턱보다 작아야 합니다",
+
+      tableHead: "display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;",
+      hostCountText: hosts.length + "대",
+      headActions: "display:flex; align-items:center; gap:12px;",
+      hasLastResult: s.hasResult && !s.running,
+      lastResultText: "마지막 결과 · 실패 " + (this.RESULT.length - resOk),
+      linkBtn: "border:none; background:transparent; padding:0; font:inherit; font-size:12.5px; font-weight:700; color:" + t.primary + "; cursor:pointer;",
+      openResult: () => this.setState({ dlg: { result: true } }),
+      refreshIcon: this.icon("refresh", 14),
+      syncAllLabel: s.running ? "동기화 중…" : "전체 동기화",
+      syncAllBlocked: syncAllBlocked,
+      syncAllTitle: readOnly ? "administrator 이상만 할 수 있습니다" : "",
+      syncAllBtn: "display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 14px; border-radius:5px; border:none; font:inherit; font-size:12.5px; font-weight:700; background:" + t.primary + "; color:" + t.onPrimary + "; cursor:" + (syncAllBlocked ? "not-allowed" : "pointer") + "; opacity:" + (syncAllBlocked ? ".5" : "1") + ";",
+      openSyncAll: () => { if (!syncAllBlocked) this.setState({ dlg: { scope: "all" } }); },
+      isRunning: !!s.running,
+      runBand: "display:flex; align-items:center; gap:8px; padding:9px 12px; border-radius:6px; background:" + t.selBg + "; color:" + t.primary + "; font-size:12.5px; font-weight:700;",
+      runText: "호스트 " + syncTargets.length + "대의 답을 기다리는 중 — 모두 답하면 결과가 뜹니다",
+
+      tableBox: "border:1px solid " + t.border + "; border-radius:8px; overflow-x:auto;",
+      gridHead: "display:grid; " + colsGrid + " align-items:center; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; min-width:960px;",
+      hc: "font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
+      hcGap: "font-size:11.5px; font-weight:700; color:" + t.textMute + "; padding-left:8px;",
+      hcR: "font-size:11.5px; font-weight:700; color:" + t.textMute + "; text-align:right;",
+      hostRows: hostRows.map(r => Object.assign(r, { _rowStyle: r._rowStyle + " min-width:960px;" })),
+      cellCol: "display:flex; flex-direction:column; gap:3px; min-width:0;",
+      cellColGap: "display:flex; flex-direction:column; gap:3px; min-width:0; padding-left:8px;",
+      cellColR: "display:flex; flex-direction:column; align-items:flex-end; gap:3px; min-width:0;",
+      nameLine: "display:flex; align-items:center; gap:6px; min-width:0;",
+      hostName: "font-size:13px; font-weight:600; color:" + t.text + "; font-family:" + mono + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      serverIcon: this.icon("server", 11),
+      solChip: "flex:none; display:inline-flex; align-items:center; gap:4px; height:18px; padding:0 7px; border-radius:9px; font-size:10.5px; font-weight:700; background:" + t.selBg + "; color:" + t.primary + ";",
+      subText: "font-size:11.5px; font-weight:500; color:" + t.textMute + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      numMute: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; text-align:right; font-variant-numeric:tabular-nums;",
+      roleErr: "display:flex; align-items:flex-start; gap:4px; font-size:11.5px; font-weight:600; color:" + t.errInk + "; line-height:1.4;",
+      selWrap: "position:relative; min-width:0;",
+      mgmtSelect: "appearance:none; -webkit-appearance:none; width:100%; height:30px; padding:0 8px 0 26px; border-radius:5px; border:1px solid " + t.border + "; background:" + (readOnly ? t.headBg : t.paper) + "; color:" + t.text + "; font:inherit; font-size:12px; font-weight:600; cursor:" + (readOnly ? "default" : "pointer") + ";",
+      selChevron: "position:absolute; left:8px; top:50%; transform:translateY(-50%); display:flex; color:" + t.textMute + "; pointer-events:none;",
+      chevronIcon: this.icon("chevron", 13),
+      staleChip: "display:inline-flex; align-items:center; height:18px; padding:0 7px; border-radius:9px; font-size:10.5px; font-weight:700; background:" + t.warnSoft + "; color:" + t.warnInk + ";",
+      legend: "font-size:11px; font-weight:600; color:" + t.textFaint + ";",
+
+      saveBar: "flex:none; display:flex; align-items:center; gap:10px; padding:11px 20px; border-top:1px solid " + t.border + "; background:" + t.headBg + ";",
+      saveNote: "flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; font-weight:600; color:" + (anyEmpty ? t.warnInk : t.textFaint) + ";",
+      saveNoteText: readOnly ? "읽기 전용 — 편집 권한이 없습니다" : anyEmpty ? "빈 칸은 저장할 수 없습니다" : s.saved ? "저장되었습니다" : "",
+      saveBlocked: saveBlocked,
+      saveBtn: "white-space:nowrap; border:none; border-radius:5px; padding:8px 18px; font:inherit; font-size:12.5px; font-weight:700; cursor:" + (saveBlocked ? "not-allowed" : "pointer") + "; opacity:" + (saveBlocked ? ".5" : "1") + "; background:" + t.primary + "; color:" + t.onPrimary + ";",
+      onSave: () => { if (!saveBlocked) this.setState({ saved: true }); },
+
+      scrim: "position:absolute; inset:0; z-index:20; background:" + (dark ? "rgba(0,0,0,.55)" : "rgba(33,33,33,.36)") + ";",
+      dlg: "position:absolute; z-index:21; left:50%; top:50%; transform:translate(-50%,-50%); width:420px; max-width:92%; display:flex; flex-direction:column; border-radius:10px; background:" + t.paper + "; border:1px solid " + t.border + "; box-shadow:0 18px 48px rgba(0,0,0,.28);",
+      dlgWide: "position:absolute; z-index:21; left:50%; top:50%; transform:translate(-50%,-50%); width:640px; max-width:94%; max-height:86%; display:flex; flex-direction:column; border-radius:10px; background:" + t.paper + "; border:1px solid " + t.border + "; box-shadow:0 18px 48px rgba(0,0,0,.28);",
+      dlgHead: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:14px 18px; border-bottom:1px solid " + t.border + ";",
+      dlgTitle: "font-size:14px; font-weight:700; color:" + t.text + ";",
+      dlgBody: "display:flex; flex-direction:column; gap:8px; padding:16px 18px;",
+      dlgText: "font-size:13px; color:" + t.text + "; line-height:1.6;",
+      dlgMute: "font-size:12.5px; color:" + t.textMute + "; line-height:1.6;",
+      dlgFoot: "flex:none; display:flex; justify-content:flex-end; gap:8px; padding:12px 18px; border-top:1px solid " + t.border + "; background:" + t.headBg + "; border-radius:0 0 10px 10px;",
+      ghostBtn: btnGhost, primaryBtn: btnPrimary,
+      showConfirm: !!(s.dlg && s.dlg.scope),
+      confirmTitle: oneHost ? oneHost.name + " 다시 맞추기" : "전체 동기화",
+      confirmText: oneHost ? "이 호스트의 시계를 이 서버 시계에 맞춥니다." : "호스트 " + syncTargets.length + "대의 시계를 이 서버 시계에 맞춥니다. 모두 답할 때까지 수 초에서 수십 초 걸립니다.",
+      hasExcluded: !oneHost && excluded.length > 0,
+      excludedText: "현장 IT 관리 " + excluded.length + "대는 빠집니다 — " + excluded.map(h => h.name).join(", "),
+      closeDlg: () => this.setState({ dlg: null }),
+      runSync: () => this.setState({ dlg: null, running: true }),
+
+      showResult: !!(s.dlg && s.dlg.result),
+      resultMeta: "14:05:40 · 성공 " + resOk + " · 실패 " + (this.RESULT.length - resOk),
+      resultList: "flex:1; min-height:0; overflow-y:auto;",
+      resHead: "display:grid; grid-template-columns:72px minmax(0,1fr) minmax(0,1.8fr) 96px; gap:12px; padding:9px 18px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      resRow: "display:grid; grid-template-columns:72px minmax(0,1fr) minmax(0,1.8fr) 96px; gap:12px; align-items:center; padding:10px 18px; border-bottom:1px solid " + t.borderSoft + ";",
+      resultRows: this.RESULT.map(r => ({
+        name: r.name, reason: r.reason,
+        icon: this.icon(r.ok ? "check-circle" : "x-circle", 13),
+        okText: r.ok ? "성공" : "실패",
+        _okStyle: "display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:700; color:" + (r.ok ? t.okInk : t.errInk) + ";",
+        _reasonStyle: "font-size:12px; font-weight:500; color:" + (r.ok ? t.textMute : t.text) + "; font-family:" + (r.ok ? "inherit" : mono) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+        offText: r.ok ? (r.off > 0 ? "+" : r.off < 0 ? "−" : "±") + fmt(r.off) + " ms" : "—",
+      })),
+
+      showGuide: !!s.guide,
+      openGuide: () => this.setState({ guide: true }),
+      closeGuide: () => this.setState({ guide: false }),
+      closeIcon: this.icon("close", 15),
+      guideScrim: "position:absolute; inset:0; z-index:18; background:" + (dark ? "rgba(0,0,0,.5)" : "rgba(33,33,33,.32)") + ";",
+      guideDrawer: "position:absolute; top:0; right:0; bottom:0; z-index:19; width:340px; max-width:86%; display:flex; flex-direction:column; background:" + t.paper + "; border-left:1px solid " + t.border + "; box-shadow:-8px 0 28px rgba(0,0,0,.22);",
+      guideHead: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:14px 16px; border-bottom:1px solid " + t.border + ";",
+      guideTitle: "font-size:13.5px; font-weight:700; color:" + t.text + ";",
+      guideClose: "display:flex; cursor:pointer; color:" + t.textMute + ";",
+      guideBody: "flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:16px; padding:16px;",
+      guideSec: "display:flex; flex-direction:column; gap:5px;",
+      guideSecTitle: "font-size:12.5px; font-weight:700; color:" + t.text + ";",
+      guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
+      guideSections: [
+        { title: "일괄 추가 접두어", body: "일괄 추가 다이얼로그가 열릴 때 채워질 기본값이다. 그 자리에서 고치면 그 번만 바뀐다." },
+        { title: "서버 이름", body: "다른 서버의 호스트 검색에 이 서버가 보이는 이름이다." },
+        { title: "시간 동기화", body: "이 서버가 1분마다 호스트 시계를 자기 시계와 견준다. 오차 = 호스트 − 이 서버. 왕복 시간의 절반만큼은 불확실하다." },
+        { title: "관리 방식", body: "「현장 IT」 호스트는 재기만 하고 맞추기에서 빠진다." },
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>

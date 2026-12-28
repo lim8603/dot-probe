@@ -1,0 +1,1373 @@
+# Assumptions (`A-###`): values used until a fact replaces them, each saying
+# where that fact is to be looked for.
+#
+# [[assumption]]
+# id = "A-001"
+# statement = "..."
+# value = 4.0
+# unit = "m"
+# applies_to = { industry = ["secondary_battery"] }
+# where_to_look = "..."
+# recorded = 2026-10-18
+
+[[assumption]]
+id = "A-001"
+statement = "이차전지 레퍼런스 현장은 로봇 한 대당 바닥 면적을 450 m2 로 두며, 이는 공개 제조 사례 범위(약 446 ~ 3,335 m2)의 가장 밀한 끝을 반올림해 한 값으로 고정한 채택값이고 그 끝 값(446 이하, 상한)보다 조금 크다."
+value = 450
+unit = "m2/robot"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "로봇 대수와 건물 면적을 함께 공개한 이차전지 · 제조 공장 사례 · 현장 도면"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-002"
+statement = "이차전지 셀 공장 레퍼런스 현장의 유형은 긴 띠 직렬 배치에 순환 본선 · 막다른 가지 · 셀 구조(독립 설비 + 이송 로봇)를 겹친 것으로 보며, 이는 결정이 아니라 후보 판단이다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "이차전지 셀 공장의 공개 배치도 · 학습용 현장 CAD 도면"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-003"
+statement = "이차전지 레퍼런스 현장의 설비 띠 높이는 30 m 로 두며, 이 값이 건물 높이 하한(50 대에서 98 m)을 정한다."
+value = 30
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "설비 외곽 깊이와 열 구성(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면) · 건물 단면 · 인허가 평면도"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-004"
+statement = "이차전지 레퍼런스 현장의 띠 안 설비 열 최소 깊이는 7.5 m 로 두며, 띠 개수가 이 값으로 정해진다."
+value = 7.5
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "설비 외곽 폭 · 깊이(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-005"
+statement = "이차전지 레퍼런스 현장의 건물 길이:폭은 4.5 : 1 로 두며, 이는 공개된 이차전지 점(약 4.9, 추정)보다 낮고 직접 근거가 없다(대수가 작으면 골격 하한 때문에 더 낮아진다)."
+value = 4.5
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "건물 가로 × 세로를 공개한 이차전지 · 제조 공장(대수 · 면적 사례 조사) · 인허가 평면도 · 학습용 현장 CAD 도면"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-006"
+statement = "이차전지 레퍼런스 현장에서 반입 · 원자재 구역은 건물 길이(= 면적)의 10 % 를 차지한다고 두며, 이 구역의 존재 자체도 가정이다."
+value = 0.1
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "공정 구역별 면적 비(인허가 평면도 · 투자 발표 자료 · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-007"
+statement = "이차전지 레퍼런스 현장에서 전극 구역은 건물 길이(= 면적)의 26 % 를 차지한다고 둔다."
+value = 0.26
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+where_to_look = "공정 구역별 면적 비(인허가 평면도 · 투자 발표 자료 · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-008"
+statement = "이차전지 레퍼런스 현장에서 조립 구역은 건물 길이(= 면적)의 23 % 를 차지한다고 두며, 한 사례 공장의 드라이룸 단지 비(12,000 ÷ 78,000 ≈ 0.15)는 진공건조 · 버퍼를 함께 담는 이 구역과 직접 비교되지 않는다."
+value = 0.23
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "공정 구역별 면적 비(인허가 평면도 · 투자 발표 자료 · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-009"
+statement = "이차전지 레퍼런스 현장에서 활성화 구역은 건물 길이(= 면적)의 23 % 를 차지한다고 두며, 한 사례 공장의 화성 · 에이징 창고 비(18,000 ÷ 78,000 ≈ 0.23)와 같으나 그것을 근거로 삼았다는 기록은 없다."
+value = 0.23
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
+where_to_look = "공정 구역별 면적 비(인허가 평면도 · 투자 발표 자료 · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-010"
+statement = "이차전지 레퍼런스 현장에서 모듈 · 팩 · 출하 구역은 건물 길이(= 면적)의 18 % 를 차지한다고 두며, 다섯 구역 몫의 합은 1 이다."
+value = 0.18
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "공정 구역별 면적 비(인허가 평면도 · 투자 발표 자료 · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-011"
+statement = "이차전지 레퍼런스 현장의 반입 · 원자재 구역은 한쪽에 정비 · 신규 로봇 반입 블록을, 다른 쪽에 바닥 적치 두 줄을 둔다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "공장 물류 다이어그램(반입 · 적치) · 반송 수요 조사(공정별 반송 빈도) · 현장 경험자에게 정비 위치 확인"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-012"
+statement = "이차전지 레퍼런스 현장에서 사람 · 차량 혼재 구역은 반입 · 원자재 구역의 한쪽 면에 둔다(혼재 자체는 사실이나 위치는 근거가 없다)."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "사람 · 지게차 동선 규칙(ISO 3691-4 · 현장 안전 규정) · 현장 경험자에게 확인"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-013"
+statement = "이차전지 레퍼런스 현장의 전극 구역은 한쪽에 코팅 · 건조 라인 두 줄을, 다른 쪽에 압연 · 슬리팅 · 롤 자동창고를 폭 가중 1 : 1 : 1.8 로 두고 창고 옆에 협소 통로를 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+where_to_look = "설비 배치 · 롤 보관 · 코팅 라인 길이(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-014"
+statement = "이차전지 레퍼런스 현장의 조립 구역은 한쪽에 드라이룸(라미네이션 · 스태킹 · 진입 제한 주입 · 봉입실)을, 다른 쪽에 매거진 버퍼 · 셀 트레이 버퍼와 진공건조를 두며, 진공건조를 조립 구역에 둔 것은 전극 공정의 마지막 단계라는 분류와 다르다."
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "버퍼 · 진공건조 배치(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-015"
+statement = "이차전지 레퍼런스 현장의 활성화 구역은 한쪽에 방향성 구역이 있는 화성 · 에이징 자동창고를, 다른 쪽에 OCV 검사 · 디가스 두 줄을 두며, 「디가스 → OCV」 흐름은 공개 공정표로 확인되지 않는다."
+applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
+where_to_look = "화성 · 에이징 배치(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면) · 화성 장비사 자료"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-016"
+statement = "이차전지 레퍼런스 현장의 모듈 · 팩 · 출하 구역은 한쪽에 완제품 적치 두 줄을, 다른 쪽에 모듈 · 모듈 검사와 팩 · 팩 검사 라인을 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 라인 · 완제품 창고(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-017"
+statement = "이차전지 레퍼런스 현장의 로봇 가운데 16 % 는 전극 구역을 맡는 롤 운반 옴니 캔틸레버 지게차 AMR 로 둔다(모델의 존재만 근거가 있고 몫 · 구역 지정은 가정)."
+value = 0.16
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+where_to_look = "모델별 대수(로봇 원형 제원 조사 · 공정별 반송 빈도) · 현장 경험자에게 크기 계층 확인"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-018"
+statement = "이차전지 레퍼런스 현장의 로봇 가운데 20 % 는 조립 구역을 맡는 카트리지 AMR 로 둔다(모델의 존재만 근거가 있다)."
+value = 0.2
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "모델별 대수(로봇 원형 제원 조사 · 공정별 반송 빈도) · 현장 경험자에게 크기 계층 확인"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-019"
+statement = "이차전지 레퍼런스 현장의 로봇 가운데 24 % 는 활성화 구역을 맡는 컨베이어 탑 트레이 이재 AMR 로 두며, 이 모델의 근거는 벤더의 사용처 나열뿐이고 몫이 가장 큰 근거는 없다."
+value = 0.24
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
+where_to_look = "모델별 대수(로봇 원형 제원 조사 · 공정별 반송 빈도) · 현장 경험자에게 크기 계층 확인 · 화성 · 에이징 반송 빈도"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-020"
+statement = "이차전지 레퍼런스 현장의 로봇 가운데 12 % 는 반입 · 출하 구역의 도크 · 바닥 적치 · 완제품 적치를 맡는 팔레트 지게차 AMR 로 둔다."
+value = 0.12
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"], size_class = ["forklift"] }
+where_to_look = "팔레트 지게차 제원(로봇 원형 제원 조사(벤더 데이터시트)) · 반입 · 출하 반송 수요"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-021"
+statement = "이차전지 레퍼런스 현장의 로봇 가운데 18 % 는 전 구역에서 키팅 · 소모품을 나르는 소형 AMR 로 두며, 소형 AMR 공개 사례는 SMT 자재 공급뿐이다."
+value = 0.18
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"], size_class = ["small"] }
+where_to_look = "소형 AMR 제원(로봇 원형 제원 조사(벤더 데이터시트)) · 현장 경험자에게 크기 계층 확인"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-022"
+statement = "이차전지 레퍼런스 현장의 로봇 가운데 10 % 는 모듈 · 팩 구역을 맡는 대형 AMR 로 두며, 여섯 모델 몫의 합은 1 이다."
+value = 0.1
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"], size_class = ["large"] }
+where_to_look = "대형 AMR 제원(로봇 원형 제원 조사(벤더 데이터시트)) · 모듈 · 팩 반송 단위"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-023"
+statement = "이차전지 레퍼런스 현장은 측위 프로파일을 넷으로 두고, 롤 운반 지게차 AMR 과 팔레트 지게차 AMR 이 첫째를 함께 쓴다(프로파일을 모델마다 나눈 것도 가정이다)."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 측위 좌표계가 갈린 단위(회사 · 모델 · 로봇) 확인 · ADR-031"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-024"
+statement = "이차전지 레퍼런스 현장의 둘째 측위 프로파일은 카트리지 AMR 과 트레이 이재 AMR 이 함께 쓴다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 측위 좌표계가 갈린 단위(회사 · 모델 · 로봇) 확인 · ADR-031"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-025"
+statement = "이차전지 레퍼런스 현장의 셋째 측위 프로파일은 키팅 · 소모품용 소형 AMR 이 쓴다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 측위 좌표계가 갈린 단위(회사 · 모델 · 로봇) 확인 · ADR-031"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-026"
+statement = "이차전지 레퍼런스 현장의 넷째 측위 프로파일은 모듈 · 팩용 대형 AMR 이 쓴다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 측위 좌표계가 갈린 단위(회사 · 모델 · 로봇) 확인 · ADR-031"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-027"
+statement = "이차전지 레퍼런스 현장은 로봇 모델을 6 종으로 두고 모델별 대수를 몫 × 전체 대수의 반올림으로 정하며(잔여는 마지막 모델), 6 종은 공개 사례(2 ~ 4 종)의 범위를 넘는다."
+value = 6
+unit = "count"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "로봇 원형 제원 조사(벤더 데이터시트) · 현장 경험자에게 크기 계층 확인"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-028"
+statement = "이차전지 레퍼런스 현장의 반입 쪽 도크 수는 로봇 한 대당 0.04 개(최소 2 개)로 둔다."
+value = 0.04
+unit = "count/robot"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "반입 · 출하 트럭 수 / 일(반송 수요 조사(공정별 반송 빈도)) · 인허가 도면 · 시공 사례의 도크 수"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-029"
+statement = "이차전지 레퍼런스 현장의 출하 쪽 도크 수는 로봇 한 대당 0.04 개(최소 2 개)로 둔다."
+value = 0.04
+unit = "count/robot"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "반입 · 출하 트럭 수 / 일(반송 수요 조사(공정별 반송 빈도)) · 인허가 도면 · 시공 사례의 도크 수"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-030"
+statement = "이차전지 레퍼런스 현장의 도크 간격은 7.0 m 로 두며, 트럭 도크 도어 간격 기준은 로봇 진입 포트 간격이 아니라 근거가 되지 않는다."
+value = 7.0
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "로봇 진입 폭 · 도크 앞 대기 공간(로봇 원형 제원 조사(벤더 데이터시트)) · 도크 설계 지침"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-031"
+statement = "이차전지 레퍼런스 현장의 양방향 차선 쌍은 두 차선 중심 간격을 4.0 m 로 둔다."
+value = 4.0
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "로봇 폭 · 교행 폭(로봇 원형 제원 조사(벤더 데이터시트)) · 통로 폭 규격(ISO 3691-4 · 벤더 레이아웃 가이드)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-032"
+statement = "이차전지 레퍼런스 현장의 우회전 호 반경은 3.0 m 로 두며(좌회전은 반대 차선을 건너 7.0 m), 호를 쓴다는 것은 증언이 있으나 반경 값은 근거가 없다."
+value = 3.0
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "로봇 회전 반경 · 조향 방식(로봇 원형 제원 조사(벤더 데이터시트)) · 현장 경험자에게 택타임 기준 곡선 반경 확인"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-033"
+statement = "이차전지 레퍼런스 현장은 정지점 사이 링크를 4.0 m 이하로 나눈다."
+value = 4.0
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "노드 간격 관행(학습용 현장 CAD 도면 · 제품의 노드 간격 기준)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-034"
+statement = "이차전지 레퍼런스 현장의 최소 링크 길이는 2.6 m(외접 반지름 1.3 m 의 두 배로 읽힘)로 두며, 어느 모델에서 온 값인지 기록이 없다."
+value = 2.6
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "최대 모델 풋프린트 · 외접 반지름(로봇 원형 제원 조사(벤더 데이터시트))"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-035"
+statement = "이차전지 레퍼런스 현장의 설비 열과 차선 쌍 사이 여유는 3.0 m 로 둔다."
+value = 3.0
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "설비 앞 회전 공간 규칙(현장 경험자에게 확인) · 설비 앞 통로 폭(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면 · 실제 도면다움 기준 조사(현장 CAD))"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-036"
+statement = "이차전지 레퍼런스 현장은 교차와 교차 사이가 24 m 이상이면 가운데에 U턴 링을 둔다."
+value = 24
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 U턴 길 간격 관행 확인 · 교행 통로 현장 도면"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-037"
+statement = "이차전지 레퍼런스 현장의 바닥 적치 블록은 폭 12 m × 깊이 10 m, 블록 간격 4 m, 포트 셋(중심과 좌우 4 m)의 지게차 진입형으로 둔다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "반입 적치 구역 크기(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-038"
+statement = "이차전지 레퍼런스 현장의 코팅 · 건조 라인은 길이 50 ~ 90 m × 깊이 6 m, 포트는 양 끝에서 3 m 안쪽의 지게차 진입형으로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+where_to_look = "코터 · 건조로 장비사 자료(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-039"
+statement = "이차전지 레퍼런스 현장의 압연 설비는 폭 14 m × 깊이 10 m, 포트 둘(중심 좌우 3 m)의 지게차 진입형으로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+where_to_look = "이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-040"
+statement = "이차전지 레퍼런스 현장의 슬리팅 설비는 폭 12 m × 깊이 10 m, 포트 둘(중심 좌우 3 m)의 지게차 진입형으로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+where_to_look = "이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-041"
+statement = "이차전지 레퍼런스 현장의 진공건조 설비는 폭 14 m × 깊이 10 m, 포트 둘(중심 좌우 3 m)의 컨베이어 이재형으로 두며, 건조 시간(12 ~ 30 h)은 대수 산정 입력일 뿐 외곽의 근거가 아니다."
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "진공건조 장비 · 대수 산정(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-042"
+statement = "이차전지 레퍼런스 현장의 매거진 버퍼 랙은 폭 16 m × 깊이 9 m, 포트 둘(중심 좌우 4 m)의 컨베이어 이재형으로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "버퍼 용량 산정(체류 × 처리량 · 이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-043"
+statement = "이차전지 레퍼런스 현장의 셀 트레이 버퍼 랙은 폭 16 m × 깊이 9 m, 포트 둘(중심 좌우 4 m)의 컨베이어 이재형으로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "버퍼 용량 산정(체류 × 처리량 · 이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-044"
+statement = "이차전지 레퍼런스 현장의 라미네이션 설비는 폭 8 m × 깊이 6 m, 중심 포트 하나의 컨베이어 이재형으로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-045"
+statement = "이차전지 레퍼런스 현장의 스태킹 설비는 폭 8 m × 깊이 6 m, 중심 포트 하나의 컨베이어 이재형으로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-046"
+statement = "이차전지 레퍼런스 현장의 전해액 주입 · 봉입실은 폭 18 m × 깊이 8 m, 포트 둘(중심 좌우 4 m)의 컨베이어 이재형으로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "주입 · 봉입 장비 · 드라이룸 평면(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-047"
+statement = "이차전지 레퍼런스 현장의 OCV 검사 설비는 폭 8 m × 깊이 7 m, 중심 포트 하나의 컨베이어 이재형으로 두며, OCV 라는 공정 이름은 공개 공정표에 없다."
+applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
+where_to_look = "화성 후 검사(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-048"
+statement = "이차전지 레퍼런스 현장의 디가스 설비는 폭 8 m × 깊이 6 m, 중심 포트 하나의 컨베이어 이재형으로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
+where_to_look = "이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-049"
+statement = "이차전지 레퍼런스 현장의 모듈 조립 라인은 길이 18 ~ 28 m × 깊이 8 m, 포트 둘(중심 좌우 6 m)의 컨베이어 이재형으로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 라인(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-050"
+statement = "이차전지 레퍼런스 현장의 팩 조립 라인은 길이 18 ~ 28 m × 깊이 8 m, 포트 둘(중심 좌우 6 m)의 컨베이어 이재형으로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 라인(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-051"
+statement = "이차전지 레퍼런스 현장의 모듈 검사 · 포장 라인은 길이 16 ~ 24 m × 깊이 8 m, 포트 둘(중심 좌우 6 m)의 컨베이어 이재형으로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 라인(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-052"
+statement = "이차전지 레퍼런스 현장의 팩 검사 · 포장 라인은 길이 16 ~ 24 m × 깊이 8 m, 포트 둘(중심 좌우 6 m)의 컨베이어 이재형으로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 라인(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-053"
+statement = "이차전지 레퍼런스 현장의 완제품 적치 블록은 폭 16 m × 깊이 10 m, 블록 간격 4 m, 포트 셋(중심과 좌우 5 m)의 지게차 진입형으로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "완제품 창고 · 출하 도크(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-054"
+statement = "이차전지 레퍼런스 현장에서 바닥 적치 · 코팅 · 압연 · 슬리팅 · 완제품 적치 다섯 설비는 지게차 진입(후진)형으로, 나머지 열두 설비는 컨베이어 이재형으로 둔다(접근 방식이 설비 인터페이스 × 로봇 종류로 정해진다는 원리만 증언이 있다)."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 설비별 접근 방식 확인 · 설비 포트 면 · 인터페이스(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-055"
+statement = "이차전지 레퍼런스 현장의 평가용 공정 흐름은 반입 도크 → 바닥 적치 → 코팅 → 롤 창고 → 압연 → 슬리팅 → 진공건조 → 매거진 버퍼 → 스태킹, 라미네이션 → 주입 · 봉입 → 셀 트레이 버퍼 → 화성 창고 → 디가스 → OCV → 모듈 → 모듈 검사, 팩 → 완제품 → 출하 도크의 17 쌍으로 두며, 반송 빈도 · 운반 단위 · 우선순위는 없고 스태킹 ↔ 라미네이션, 모듈 검사 → 팩은 이어지지 않는다."
+value = 17
+unit = "count"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "반송 수요 조사(공정별 반송 빈도) · 공장 물류 다이어그램"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-056"
+statement = "이차전지 레퍼런스 현장의 외곽 차선은 남북 벽에서 7.0 m 떨어뜨려 두며, 건물 높이 하한과 충전 · 대기 포켓 길이가 이 값에 달려 있다."
+value = 7.0
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "건물 외곽 통로 폭 · 벽 두께(실제 도면다움 기준 조사(현장 CAD))"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-057"
+statement = "이차전지 레퍼런스 현장은 건물 동서 양 끝에서 첫 구역까지 6.0 m 씩 비워 둔다."
+value = 6.0
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "도크 앞 공간 · 끝 통로 폭(실제 도면다움 기준 조사(현장 CAD))"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-058"
+statement = "이차전지 레퍼런스 현장의 반쪽 구역 안쪽 여유는 1 m 로 둔다."
+value = 1
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "실제 도면다움 기준 조사(현장 CAD)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-059"
+statement = "이차전지 레퍼런스 현장의 구간 최소 폭은 스토커 24 m · 드라이룸 같은 방 80 m · 정비 블록 10 m 로 둔다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "드라이룸 · 화성 창고 평면(대수 · 면적 사례 조사 · 이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-060"
+statement = "이차전지 레퍼런스 현장의 구간 통로 여유는 차선 쌍 경계에서 7 m, 단일 · 협소 경계에서 3 m 로 둔다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "설비 앞 통로 폭 · 구역 경계 통로 폭(실제 도면다움 기준 조사(현장 CAD))"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-061"
+statement = "이차전지 레퍼런스 현장에서 간격을 따로 정하지 않은 설비 사이는 6.0 m 로 둔다(바닥 적치 · 완제품 적치는 4 m)."
+value = 6.0
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "설비 사이 간격(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-062"
+statement = "이차전지 레퍼런스 현장의 설비 깊이는 띠 높이에서 통로 쌍을 뺀 절반에서 0.5 m 를 더 뺀다."
+value = 0.5
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "설비 사이 간격(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-063"
+statement = "이차전지 레퍼런스 현장의 설비 포트 접점은 설비 면 안쪽 1.0 m 에 둔다(접점이 막다른 곳이라는 구조만 제품 규약이고 1 m 는 근거가 없다)."
+value = 1.0
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "포크 진입 길이 · 설비 앞 노드 간격(현장 경험자에게 확인 · 로봇 원형 제원 조사(벤더 데이터시트))"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-064"
+statement = "이차전지 레퍼런스 현장의 코팅 · 건조 라인 포트는 양 끝에서 3 m 안쪽에 둔다."
+value = 3
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+where_to_look = "포트 위치(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-065"
+statement = "이차전지 레퍼런스 현장은 포트 자리를 설비 면 가장자리에서 1 m 안쪽에서 찾되 0.5 m 단위로 ±4 m 까지 옮기고, 이웃 정지점과 최소 링크 길이 + 0.2 m 안이면 붙인다(생성 해상도에 가까운 규칙)."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "설비 포트 면 길이(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-066"
+statement = "이차전지 레퍼런스 현장의 스토커 포트 레인은 본선 차선에서 6 m(우회전 반경의 두 배) 떨어지고 스토커 블록은 레인에서 4.5 m 뒤에 둔다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "스토커 앞 통로 폭 · 입출고 레인 간격(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-067"
+statement = "이차전지 레퍼런스 현장의 스토커 포트는 구간 시작에서 6 m 뒤부터 6 m 간격의 쌍으로 20 m 마다 두고 끝에 4 m 를 비운다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "스토커 포트 간격(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-068"
+statement = "이차전지 레퍼런스 현장의 방향성 구역은 레인 좌우 1.4 m(폭 2.8 m)로, 구간 끝에서 4 m 안쪽까지 둔다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "구역 폭 관행(현장 경험자에게 확인)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-069"
+statement = "이차전지 레퍼런스 현장의 드라이룸은 구역 경계에서 12 m 안쪽에 두고, 순환 레인은 벽 안쪽 4 m, 아래 레인은 아래 벽에서 10 m 또는 깊이의 0.42 배 가운데 큰 값, 설비 열은 레인에서 6 m, 진입 제한 설비는 벽 안쪽 2 m 에 둔다(건물 속 건물 형상만 근거가 있다)."
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "드라이룸 평면(대수 · 면적 사례 조사 · 이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-070"
+statement = "이차전지 레퍼런스 현장의 드라이룸 전실 체인은 롤러 도어 → 에어샤워 → 전실 도어를 3.0 m · 6.5 m 간격으로 두고, 문마다 한 대만 들어가는 2.6 × 3.2 m 구역과 3.0 m 간격의 정지점을 둔다(로봇이 전실을 지나는 방식은 공개 근거가 없어 순서도 의도 배치다)."
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "전실 · 에어샤워 평면 치수(현장 경험자에게 로봇 전실 통과 방식 확인 · 드라이룸 장비사)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-071"
+statement = "이차전지 레퍼런스 현장의 정비 블록은 높이 6 m 로, 대기 뱅크는 수집 레인 간격 10 m · 가지 ±3.5 m · 두 번째 가지 간격 3.4 m · 다른 가로 레인과 2.8 m 이상 · 뱅크 사이 9.5 m 이상으로 둔다(대기 지점을 로봇 수 이상 채우려고 더한 규칙)."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "대기 · 안전 대기 영역 설계 지침 · 현장 경험자에게 확인"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-072"
+statement = "이차전지 레퍼런스 현장의 사람 · 차량 혼재 표시 구역은 양쪽으로 4 m 여백을 둔다(표시용 구역)."
+value = 4
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "사람 · 지게차 동선 규칙(ISO 3691-4 · 현장 안전 규정)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-073"
+statement = "이차전지 레퍼런스 현장의 교차로 구역은 교차점 중심 한 변 10 m 로 두며, 한 대 점유 구역이라 넓으면 교통이 직렬화된다."
+value = 10
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "교차로 정지 구역 관행(현장 경험자에게 확인 · 교통 규칙 문헌)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-074"
+statement = "이차전지 레퍼런스 현장의 U턴 링은 반지름 2 m(차선 쌍 간격의 절반)로, 교차에서 7 m 이상 떨어뜨리고 정지점과 3.0 m 를 둔다."
+value = 2
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 U턴 길 반경 확인"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-075"
+statement = "이차전지 레퍼런스 현장의 도크는 벽에서 1.0 m, 첫 도크는 반쪽 구역 시작에서 2 m 뒤, 정지점과 3.0 m, 폭 1 m 로 두고 로봇은 후진으로 들어간다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "도크 앞 공간 · 로봇 진입 방식(현장 경험자에게 확인 · 시공 사례)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-076"
+statement = "이차전지 레퍼런스 현장의 충전기와 대기 지점은 벽면 쪽 3.5 m 길이 막다른 가지(포켓)에 두며, 포켓 사이 3.0 m 이상, 구역 끝 여유 2 m 로 둔다."
+value = 3.5
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "충전기 외곽 치수 · 접근 여유(충전기 · 대기 영역 설계 지침) · 충전 방식(로봇 원형 제원 조사(벤더 데이터시트))"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-077"
+statement = "이차전지 레퍼런스 현장은 충전기를 모델 몫 비율로, 대기 지점을 구역별 로봇 부하 비율로 나눈다(잔여는 마지막 모델 · 가장 큰 구역)."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "충전 위치 · 구역별 대기 규칙(현장 경험자에게 확인)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-078"
+statement = "이차전지 레퍼런스 현장의 좌회전 호 반경은 우회전 반경 3 m 에 반대 차선을 건너는 폭을 더한 7 m 로 둔다."
+value = 7
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "로봇 회전 반경 · 조향 방식(로봇 원형 제원 조사(벤더 데이터시트)) · 현장 경험자에게 택타임 기준 곡선 반경 확인"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-079"
+statement = "이차전지 레퍼런스 현장에서 호의 접점이 다른 정지점과 최소 링크 길이 안에 들면 호를 빼고 직각 회전으로 남긴다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "최대 모델 풋프린트 · 외접 반지름(로봇 원형 제원 조사(벤더 데이터시트))"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-080"
+statement = "이차전지 레퍼런스 현장의 정지점 사이 기본 확보 간격은 최소 링크 길이 + 0.2 m = 2.8 m 로 둔다."
+value = 2.8
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "최대 모델 풋프린트 · 외접 반지름(로봇 원형 제원 조사(벤더 데이터시트))"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-081"
+statement = "이차전지 레퍼런스 현장의 링크 폭은 양쪽 차선 진입 링크 4.0 m · 충전 · 대기 막다른 가지 3.5 m · 협소 통로 1.3 m 로 두며, 협소 1.3 m 는 한 도킹 지점의 폭을 통과 통로로 늘려 쓴 것이다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "링크 폭 기준(배경 벽 자동 계산이 기본 · TASK-165)"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-082"
+statement = "이차전지 레퍼런스 현장의 호 링크 속도 상한은 1.2 m/s 와 √(0.3 · R) m/s 가운데 작은 값으로 둔다."
+value = 1.2
+unit = "m/s"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "로봇 최고 속도 · 횡가속(로봇 원형 제원 조사(벤더 데이터시트))"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-083"
+statement = "이차전지 레퍼런스 현장의 이동 시간 평가는 직선 1.2 m/s · 횡가속 0.3 m/s2 · 꺾임마다 정지 2 s · 회전 45°/s 로 가정하며, 「꺾임 = 정지」는 증언을 따른 것이고 제품 추종기의 거동이 아니다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "로봇 속도 · 가속 · 회전 속도(로봇 원형 제원 조사(벤더 데이터시트))"
+recorded = 2026-10-17
+
+[[assumption]]
+id = "A-084"
+statement = "이차전지 레퍼런스 현장의 바닥 적치 블록 외곽 폭은 12 m 로 두며(깊이 10 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 12
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "반입 적치 구역 크기(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-085"
+statement = "이차전지 레퍼런스 현장의 바닥 적치 블록 외곽 깊이는 10 m 로 두며(폭 12 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 10
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "반입 적치 구역 크기(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-086"
+statement = "이차전지 레퍼런스 현장의 코팅 · 건조 라인 외곽 폭은 50 ~ 90 m 로 두며(깊이 6 m 와 짝, 폭은 라인이 늘어선 방향의 길이다), 공개 근거가 없는 배치 시안 값이다."
+range = { min = 50, max = 90 }
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+where_to_look = "코터 · 건조로 장비사 자료(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-087"
+statement = "이차전지 레퍼런스 현장의 코팅 · 건조 라인 외곽 깊이는 6 m 로 두며(폭 50 ~ 90 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 6
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+where_to_look = "코터 · 건조로 장비사 자료(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-088"
+statement = "이차전지 레퍼런스 현장의 압연 설비 외곽 폭은 14 m 로 두며(깊이 10 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 14
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+where_to_look = "이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-089"
+statement = "이차전지 레퍼런스 현장의 압연 설비 외곽 깊이는 10 m 로 두며(폭 14 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 10
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+where_to_look = "이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-090"
+statement = "이차전지 레퍼런스 현장의 슬리팅 설비 외곽 폭은 12 m 로 두며(깊이 10 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 12
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+where_to_look = "이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-091"
+statement = "이차전지 레퍼런스 현장의 슬리팅 설비 외곽 깊이는 10 m 로 두며(폭 12 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 10
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+where_to_look = "이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-092"
+statement = "이차전지 레퍼런스 현장의 진공 오븐 외곽 폭은 14 m 로 두며(깊이 10 m 와 짝, 앞면으로 넣고 뒷면으로 빼는 관통형이라 깊이 방향으로 롤이 지나간다), 공개 근거가 없는 배치 시안 값이다."
+value = 14
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode", "cell_assembly"] }
+where_to_look = "진공 오븐 장비 · 대수 산정(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-093"
+statement = "이차전지 레퍼런스 현장의 진공 오븐 외곽 깊이는 10 m 로 두며(폭 14 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 10
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode", "cell_assembly"] }
+where_to_look = "진공 오븐 장비 · 대수 산정(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-094"
+statement = "이차전지 레퍼런스 현장의 매거진 버퍼 랙 외곽 폭은 16 m 로 두며(깊이 9 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 16
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "버퍼 용량 산정(체류 × 처리량)(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-095"
+statement = "이차전지 레퍼런스 현장의 매거진 버퍼 랙 외곽 깊이는 9 m 로 두며(폭 16 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 9
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "버퍼 용량 산정(체류 × 처리량)(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-096"
+statement = "이차전지 레퍼런스 현장의 셀 트레이 버퍼 랙 외곽 폭은 16 m 로 두며(깊이 9 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 16
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "버퍼 용량 산정(체류 × 처리량)(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-097"
+statement = "이차전지 레퍼런스 현장의 셀 트레이 버퍼 랙 외곽 깊이는 9 m 로 두며(폭 16 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 9
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "버퍼 용량 산정(체류 × 처리량)(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-098"
+statement = "이차전지 레퍼런스 현장의 라미네이션 설비 외곽 폭은 8 m 로 두며(깊이 6 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 8
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-099"
+statement = "이차전지 레퍼런스 현장의 라미네이션 설비 외곽 깊이는 6 m 로 두며(폭 8 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 6
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-100"
+statement = "이차전지 레퍼런스 현장의 스태킹 설비 외곽 폭은 8 m 로 두며(깊이 6 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 8
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-101"
+statement = "이차전지 레퍼런스 현장의 스태킹 설비 외곽 깊이는 6 m 로 두며(폭 8 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 6
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-102"
+statement = "이차전지 레퍼런스 현장의 전해액 주입 · 봉입실 외곽 폭은 18 m 로 두며(깊이 8 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 18
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "주입 · 봉입 장비 · 드라이룸 평면(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-103"
+statement = "이차전지 레퍼런스 현장의 전해액 주입 · 봉입실 외곽 깊이는 8 m 로 두며(폭 18 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 8
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "주입 · 봉입 장비 · 드라이룸 평면(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-104"
+statement = "이차전지 레퍼런스 현장의 OCV 검사 설비 외곽 폭은 8 m 로 두며(깊이 7 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 8
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
+where_to_look = "화성 후 검사(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-105"
+statement = "이차전지 레퍼런스 현장의 OCV 검사 설비 외곽 깊이는 7 m 로 두며(폭 8 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 7
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
+where_to_look = "화성 후 검사(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-106"
+statement = "이차전지 레퍼런스 현장의 디가스 설비 외곽 폭은 8 m 로 두며(깊이 6 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 8
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
+where_to_look = "이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-107"
+statement = "이차전지 레퍼런스 현장의 디가스 설비 외곽 깊이는 6 m 로 두며(폭 8 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 6
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
+where_to_look = "이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-108"
+statement = "이차전지 레퍼런스 현장의 모듈 조립 라인 외곽 폭은 18 ~ 28 m 로 두며(깊이 8 m 와 짝, 폭은 라인이 늘어선 방향의 길이다), 공개 근거가 없는 배치 시안 값이다."
+range = { min = 18, max = 28 }
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 라인(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-109"
+statement = "이차전지 레퍼런스 현장의 모듈 조립 라인 외곽 깊이는 8 m 로 두며(폭 18 ~ 28 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 8
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 라인(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-110"
+statement = "이차전지 레퍼런스 현장의 팩 조립 라인 외곽 폭은 18 ~ 28 m 로 두며(깊이 8 m 와 짝, 폭은 라인이 늘어선 방향의 길이다), 공개 근거가 없는 배치 시안 값이다."
+range = { min = 18, max = 28 }
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 라인(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-111"
+statement = "이차전지 레퍼런스 현장의 팩 조립 라인 외곽 깊이는 8 m 로 두며(폭 18 ~ 28 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 8
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 라인(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-112"
+statement = "이차전지 레퍼런스 현장의 모듈 검사 · 포장 라인 외곽 폭은 16 ~ 24 m 로 두며(깊이 8 m 와 짝, 폭은 라인이 늘어선 방향의 길이다), 공개 근거가 없는 배치 시안 값이다."
+range = { min = 16, max = 24 }
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 라인(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-113"
+statement = "이차전지 레퍼런스 현장의 모듈 검사 · 포장 라인 외곽 깊이는 8 m 로 두며(폭 16 ~ 24 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 8
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 라인(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-114"
+statement = "이차전지 레퍼런스 현장의 팩 검사 · 포장 라인 외곽 폭은 16 ~ 24 m 로 두며(깊이 8 m 와 짝, 폭은 라인이 늘어선 방향의 길이다), 공개 근거가 없는 배치 시안 값이다."
+range = { min = 16, max = 24 }
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 라인(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-115"
+statement = "이차전지 레퍼런스 현장의 팩 검사 · 포장 라인 외곽 깊이는 8 m 로 두며(폭 16 ~ 24 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 8
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 라인(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-116"
+statement = "이차전지 레퍼런스 현장의 완제품 적치 블록 외곽 폭은 16 m 로 두며(깊이 10 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 16
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "완제품 창고 · 출하 도크(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-117"
+statement = "이차전지 레퍼런스 현장의 완제품 적치 블록 외곽 깊이는 10 m 로 두며(폭 16 m 와 짝), 공개 근거가 없는 배치 시안 값이다."
+value = 10
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "완제품 창고 · 출하 도크(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-118"
+statement = "이차전지 레퍼런스 현장에 시험용으로 넣는 고정 로봇 셀의 외곽 폭은 4.5 ~ 7.6 m 로 두며, 용접 셀 한 사례(폭 4.5 m · 사양서)와 팔레타이징 셀 서술(한 변 약 4.6 ~ 7.6 m · 장비사 설명)을 묶은 범위다."
+range = { min = 4.5, max = 7.6 }
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "고정 로봇 셀(용접 · 팔레타이징 · 조립 셀) 제조사 사양서 · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-119"
+statement = "이차전지 레퍼런스 현장에 시험용으로 넣는 고정 로봇 셀의 외곽 깊이는 4.6 ~ 7.6 m 로 두며, 용접 셀 한 사례(깊이 6.16 m · 사양서)는 이 범위 안에 든다."
+range = { min = 4.6, max = 7.6 }
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "고정 로봇 셀(용접 · 팔레타이징 · 조립 셀) 제조사 사양서 · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-120"
+statement = "이차전지 레퍼런스 현장에 시험용으로 넣는 고정 로봇 셀은 이동 로봇이 짐을 주고받는 포트를 1 ~ 2 개 가지며, 사양서가 밝힌 용접 셀 한 사례의 접근 지점은 하나다."
+range = { min = 1, max = 2 }
+unit = "count"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "고정 로봇 셀 제조사 사양서의 투입 · 배출 위치 · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-121"
+statement = "이차전지 레퍼런스 현장의 서쪽 끝 정비 · 대기 구역은 건물 길이의 10 % 를 차지한다고 두며, 반입 · 출하 지게차 구역을 따로 나누기 전까지 반입 구역 자리를 이 구역이 쓴다."
+value = 0.1
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 도면의 정비 · 충전 · 대기 구역 면적 · 현장 경험자에게 정비 구역 배치 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-122"
+statement = "이차전지 레퍼런스 현장의 정비 · 대기 구역은 남북 양쪽 모두 정비 블록과 대기 뱅크로 채운다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 도면의 정비 · 대기 구역 구성 · 현장 경험자에게 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-123"
+statement = "이차전지 레퍼런스 현장의 조립 구역은 한쪽에 라미네이션 · 스태킹과 진입 제한 주입 · 봉입실을, 다른 쪽에 매거진 버퍼 · 셀 트레이 버퍼를 두며, 진공 오븐은 전극 구역과의 경계에 선다."
+applies_to = { industry = ["secondary_battery"], process_area = ["cell_assembly"] }
+where_to_look = "이차전지 셀 공장의 공개 배치도 · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-124"
+statement = "이차전지 레퍼런스 현장의 모듈 · 팩 구역은 한쪽에 모듈 · 팩 조립 라인을, 다른 쪽에 모듈 · 팩 검사 · 포장 라인을 두며, 완제품 적치는 지게차 구역을 나눌 때 더한다."
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 공장의 공개 배치도 · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-125"
+statement = "이차전지 레퍼런스 현장의 로봇 가운데 30 % 는 전극 구역과 진공 오븐 뒤 조립 구역에서 롤을 나르는 롤 운반 리프트 로봇으로 둔다(구역 지정과 몫 모두 가정이다)."
+value = 0.3
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 공정 구역별 로봇 대수 확인 · 롤 반송 빈도에서 대수 산정"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-126"
+statement = "이차전지 레퍼런스 현장의 로봇 가운데 32 % 는 조립 · 활성화 구역에서 매거진 · 트레이를 주고받는 컨베이어 탑 AMR 로 둔다."
+value = 0.32
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 공정 구역별 로봇 대수 확인 · 트레이 반송 빈도에서 대수 산정"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-127"
+statement = "이차전지 레퍼런스 현장의 로봇 가운데 16 % 는 모듈 · 팩 구역을 맡는 모듈 · 팩 운반 대형 AMR 로 둔다."
+value = 0.16
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 모듈 · 팩 구역 로봇 대수 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-128"
+statement = "이차전지 레퍼런스 현장의 로봇 가운데 22 % 는 전 구역에서 키팅 · 소모품을 나르는 소형 잠입 리프트 AMR 로 두며, 네 모델 몫의 합은 1 이다."
+value = 0.22
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 소형 AMR 대수 확인 · 키팅 반송 빈도"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-129"
+statement = "이차전지 레퍼런스 현장의 U턴 링은 차선 쌍이 다른 통로와 만나는 교차에서 7 m 이상 떨어뜨려 둔다."
+value = 7
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 U턴 길 위치 관행 확인 · 교행 통로 현장 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-130"
+statement = "이차전지 레퍼런스 현장의 컨베이어 이재 설비는 짐을 주고받는 면을 바닥에서 0.7 m 높이에 둔다."
+value = 0.7
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "설비사 이재 높이 사양 · 컨베이어 탑 AMR 의 롤러 높이(벤더 데이터시트)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-131"
+statement = "이차전지 레퍼런스 현장의 롤 걸쇠 거치대는 롤을 거는 높이를 바닥에서 1.0 m 에 둔다."
+value = 1.0
+unit = "m"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode", "cell_assembly"] }
+where_to_look = "전극 설비사의 롤 거치대 사양 · 현장 경험자에게 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-132"
+statement = "이차전지 레퍼런스 현장의 롤 자동창고 블록은 구간 폭을 채워 길이 24 ~ 120 m, 포트 레인에서 4.5 m 뒤부터 반쪽 구역 끝까지의 깊이 10 ~ 40 m 로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"] }
+where_to_look = "롤 자동창고 공급사 사양 · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-133"
+statement = "이차전지 레퍼런스 현장의 화성 · 에이징 자동창고 블록은 구간 폭을 채워 길이 24 ~ 160 m, 포트 레인에서 4.5 m 뒤부터 반쪽 구역 끝까지의 깊이 10 ~ 40 m 로 둔다."
+applies_to = { industry = ["secondary_battery"], process_area = ["formation"] }
+where_to_look = "화성 · 에이징 창고 공급사 사양 · 학습용 현장 CAD 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-134"
+statement = "이차전지 레퍼런스 현장의 기둥은 건물 길이 방향으로 8 m 마다 선다고 두며, 단층 철골 산업 건물의 프레임 간격(F-0140, 전형 8 m)을 빌린 값이고 배터리 양산 공장의 값은 찾지 못했다."
+value = 8
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "학습용 현장 CAD 도면의 기둥 격자 · 배터리 공장 구조 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-135"
+statement = "이차전지 레퍼런스 현장의 기둥 줄은 건물 폭 방향으로 약 33 m 경간마다 서며(폭을 그 경간에 가장 가까운 등분으로 나눈다), 단층 철골 산업 건물의 경간 범위(F-0139, 25 ~ 40 m)에서 고른 값이다."
+value = 33
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "학습용 현장 CAD 도면의 기둥 격자 · 배터리 공장 구조 도면"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-136"
+statement = "이차전지 레퍼런스 현장의 기둥 단면은 한 변 0.6 m 정사각형으로 둔다."
+value = 0.6
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "학습용 현장 CAD 도면 · 철골 기둥 단면 규격"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-137"
+statement = "이차전지 레퍼런스 현장의 외벽 두께는 0.3 m 로 둔다."
+value = 0.3
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "학습용 현장 CAD 도면 · 공장 외벽(샌드위치 패널 · 조적) 규격"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-138"
+statement = "이차전지 레퍼런스 현장은 기둥 단면과 설비 외곽 사이를 1.0 m 이상 띄우며, 설비 정비 · 점검 여유로 둔 값이다."
+value = 1.0
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "학습용 현장 CAD 도면의 기둥 · 설비 이격 · 설비사 설치 가이드의 정비 공간"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-139"
+statement = "이차전지 레퍼런스 현장의 로봇 모델은 경로에서 0.5 m 넘게 벗어나면 이탈로 본다."
+value = 500
+unit = "mm"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "로봇 벤더의 경로 추종 오차 사양 · 현장 운영 기준"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-140"
+statement = "이차전지 레퍼런스 현장의 로봇 모델은 경로 방향에서 45° 넘게 틀어지면 이탈로 본다."
+value = 45
+unit = "deg"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "로봇 벤더의 헤딩 오차 사양 · 현장 운영 기준"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-141"
+statement = "이차전지 레퍼런스 현장은 정비 · 대기 구역에 키팅 공급처(자재를 담은 카트가 나가고 빈 카트가 돌아오는 공급대)를 두며, 한 대는 길이 8 ~ 12 m · 깊이 6 m 에 통로 쪽 포트 둘이다. 시험용 배치를 위한 채택값이다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 키팅 공급처 위치 · 크기 · 카트 회전 방식 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-142"
+statement = "이차전지 레퍼런스 현장은 공정 구역마다 라인 옆에 키팅 카트 정차 자리를 두며, 한 자리는 폭 3 m · 깊이 2 m 에 포트 하나다. 시험용 배치를 위한 채택값이다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 경험자에게 라인 옆 키팅 정차 자리 수 · 크기 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-143"
+statement = "이차전지 레퍼런스 현장의 키팅 카트는 거치대에서 0.7 m 높이로 들어 올려 옮기며, 소형 잠입 리프트 AMR 의 리프트 행정 안에 들게 잡은 값이다."
+value = 0.7
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "키팅 카트 · 거치대 사양 · 소형 잠입 리프트 AMR 의 리프트 행정(벤더 데이터시트)"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-144"
+statement = "이차전지 레퍼런스 현장의 전극 롤은 축을 차체 좌우로 눕혀 실어, 차체 앞뒤로 1.0 m(외경) · 좌우로 1.6 m(축 길이) · 높이 1.0 m 에 무게 800 kg 으로 두며, 롤 운반 리프트 로봇의 차체(좌우 1.68 m)와 정격 하중(1,000 kg) 안에 든다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "전극 롤 폭 · 외경 · 무게(설비사 · 소재사 사양) · 현장 경험자 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-145"
+statement = "이차전지 레퍼런스 현장의 매거진 · 셀 트레이는 한 번에 길이 0.8 m · 폭 0.6 m · 높이 0.4 m 에 무게 80 kg 으로 옮기며, 소형 컨베이어 탑 AMR 의 정격 하중 안에 든다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "매거진 · 트레이 규격(설비사 사양) · 한 번에 싣는 단수"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-146"
+statement = "이차전지 레퍼런스 현장의 모듈 · 팩은 지그에 얹어 길이 2.0 m · 폭 1.2 m · 높이 0.6 m 에 무게 700 kg 으로 옮기며, 모듈 · 팩 운반 대형 AMR 의 정격 하중 안에 든다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "모듈 · 팩 · 지그 치수와 무게(고객사 제품 사양) · 현장 경험자 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-147"
+statement = "이차전지 레퍼런스 현장의 키팅 카트는 자재를 실은 채 길이 1.0 m · 폭 0.7 m · 높이 1.2 m 에 무게 300 kg 으로 두며, 소형 잠입 리프트 AMR 의 정격 하중 안에 든다."
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "키팅 카트 규격 · 적재 자재 무게 · 현장 경험자 확인"
+recorded = 2026-10-24
+
+[[assumption]]
+id = "A-148"
+statement = "이차전지 레퍼런스 현장의 출하 컨베이어는 폭 1.6 m · 길이 4.0 m 로 두며, 모듈 · 팩 운반 대형 AMR 이 모듈 · 팩(길이 2.0 m · 폭 1.2 m)을 리프트로 내려놓는 이재대 하나와 벽까지의 이송 구간을 담는다."
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "출하 컨베이어 · 이재대 규격(설비사 자료) · 완제품 출하 동선(학습용 현장 CAD 도면)"
+recorded = 2026-10-26
+
+[[assumption]]
+id = "A-149"
+statement = "이차전지 레퍼런스 현장의 완제품은 모듈 · 팩 구역 남쪽 반쪽(검사 · 포장 라인 쪽) 동쪽 끝의 출하 컨베이어로 동쪽 벽을 관통해 나가며, 컨베이어는 포트 하나의 사용률이 상한(A-162)을 넘지 않도록 물동량에 맞춘 수만큼 동쪽 벽을 따라 나란히 둔다. 반입 · 출하 지게차 구역을 따로 나누기 전까지 출하 도크 자리를 이 컨베이어가 대신한다."
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "완제품 창고 · 출하 도크(이차전지 설비 치수 · 포트 · 버퍼 조사(장비사 자료) · 학습용 현장 CAD 도면)"
+recorded = 2026-10-26
+
+[[assumption]]
+id = "A-150"
+statement = "이차전지 레퍼런스 현장의 주문 규칙은 모델마다 로봇의 70 % 가 늘 주문을 수행하도록 주기를 잡으며, 공정별 반송 빈도가 없는 동안 쓰는 시험용 채택값이다."
+value = 0.7
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "반송 수요 조사(공정별 반송 빈도 · 대수 산정식) · 현장 로봇 가동률 기록"
+recorded = 2026-10-26
+
+[[assumption]]
+id = "A-151"
+statement = "이차전지 레퍼런스 현장의 주문 한 건은 배차부터 내려놓기까지 평균 300 초(5 분)가 걸린다고 두며, 50 대 주행 실측이 이 값을 바꾼다."
+value = 300
+unit = "s"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "레퍼런스 시드 50 대 주행 실측(주문 한 건의 배차 · 주행 · 이재 시간 분포)"
+recorded = 2026-10-26
+
+[[assumption]]
+id = "A-152"
+statement = "이차전지 레퍼런스 현장의 주문 규칙은 주기의 앞뒤 20 % 안에서 흔들려 발행되며, 설비 작업 주기가 들쭉날쭉한 것을 흉내 내는 시험용 채택값이다."
+value = 0.2
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "반송 수요 조사(공정별 작업 주기의 흩어짐 · 시간대 분포)"
+recorded = 2026-10-26
+
+[[assumption]]
+id = "A-153"
+statement = "이차전지 레퍼런스 현장의 팩 조립 라인이 낸 팩은 팩 검사 · 포장 라인을 거쳐 출하되며, 공정 흐름(A-055)의 「팩 → 완제품」을 모듈 · 팩 구역의 라인 구성(A-124)에 맞춰 푼 것이다."
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "모듈 · 팩 공정 흐름(공장 물류 다이어그램 · 학습용 현장 CAD 도면)"
+recorded = 2026-10-26
+
+[[assumption]]
+id = "A-154"
+statement = "이차전지 레퍼런스 현장의 AMR 은 바깥 지지 바퀴 사이 거리(지지 폭)를 차체 폭의 80 % 로 두며, 차체 가장자리 안쪽에 캐스터 · 구동륜이 서는 흔한 꼴을 본뜬 시험용 채택값이다."
+value = 0.8
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "AMR 제원표의 윤거 · 바퀴 배치 도면(로봇 제원 조사)"
+recorded = 2026-10-26
+
+[[assumption]]
+id = "A-155"
+statement = "이차전지 레퍼런스 현장의 AMR 은 짐 없는 차체의 무게 중심을 바닥에서 0.3 m 로 두며, 배터리를 바닥에 깔아 무게 중심이 낮은 차체를 본뜬 시험용 채택값이다."
+value = 0.3
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "AMR 제원표의 차체 무게 · 무게 중심 높이(로봇 제원 조사)"
+recorded = 2026-10-26
+
+[[assumption]]
+id = "A-156"
+statement = "이차전지 레퍼런스 현장의 AMR 은 노드에 서려고 감속하는 동안 안전 필드가 차체 앞으로 0.81 m 까지 닿는다고 두며, 50 대 시드의 곡선 옆 정지 노드(n00643)를 네 기종 모두에 대해 그 곡선과 함께 잡는 최소값이다. 시드 네 기종의 사다리 계산값은 1.40 m 로 이보다 길다(ADR-079 Am.15 · ADR-105 #410) — 1.40 m 로 두면 3.5 m 간격의 이웃 노드 223 쌍이 승격 게이트를 막는다."
+value = 0.81
+unit = "m"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 스캐너 필드 세트 그림 · 제동 시험(로봇 제원 조사)"
+recorded = 2026-11-06
+
+[[assumption]]
+id = "A-157"
+statement = "이차전지 레퍼런스 현장의 AMR 은 노드에 서는 정상 감속을 0.55 m/s² 로 튜닝한다고 둔다 — 시드 네 기종의 사다리(ADR-079 Am.15 · 확인 기한 200 ms)가 서려고 다가오는 동안 앞 필드를 차체 앞 0.80 m 까지만 넘기는 가장 센 감속(0.5567 m/s² 이하)으로, A-156 의 앞 여유 0.81 m 안에 든다. 튜닝 전 직진 감속 1.2 m/s² 에서는 1.40 m 까지 넘는다(ADR-105 #410 · ADR-099 D1 현장 튜닝 칸). 비상 · 보호 제동은 이 값과 무관하다."
+value = 0.55
+unit = "m/s2"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 주행 튜닝 기록 · 제동 시험 · 스캐너 필드 세트 그림(로봇 제원 조사)"
+recorded = 2026-11-06
+
+[[assumption]]
+id = "A-158"
+statement = "이차전지 레퍼런스 현장의 AMR 은 빈 차도 진행 저크 2.0 m/s³ 의 S 커브로 출발 · 정지하도록 튜닝한다고 둔다 — 바닥 · 휠 재질 · 평탄도로 슬립이 잦고 사다리꼴은 흔들린 자세를 바로잡을 시간이 모자라 현장은 S 커브를 많이 쓴다(ADR-099 Am.5). 저크 0.7 – 2.0 모두 곡선 진입 과속이 없었고, 10 m 출발 → 정지 한 번에 감속 0.55 사다리꼴 대비 +0.58 s 다. 로봇 모델의 경고 필드는 이 저크와 가속 0.8 m/s² 로 그린다(가속 중 침범까지 셈 · 시드 세트 7 바깥 경계 4.31 → 9.83 m). 비상 · 보호 제동은 저크를 따르지 않는다."
+value = 2.0
+unit = "m/s3"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "현장 주행 튜닝 기록(가감속 프로파일 · 저크) · 스캐너 경고 필드 그림(로봇 제원 조사)"
+recorded = 2026-11-07
+
+[[assumption]]
+id = "A-159"
+statement = "이차전지 레퍼런스 현장을 로봇 100 대로 돌릴 때는 로봇 한 대당 바닥 면적을 1,350 m2 로 둔다 — 길 골격(남 · 북 외곽과 척추 하나)은 로봇이 늘어도 통로 수가 그대로라, 450 m2 로 300 대를 넣으면 로봇 한 대당 길이 63 m 로 줄어(50 대는 96 m) 교차로가 막혔다. 그 건물을 100 대가 쓰면 로봇 한 대당 길이 그 세 배가 된다. 공개 제조 사례 범위(약 446 ~ 3,335 m2) 안의 값이다."
+value = 1350
+unit = "m2/robot"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "로봇 대수와 건물 면적을 함께 공개한 이차전지 · 제조 공장 사례 · 현장 도면 · 300 대 주행 판의 교차로 구역 점유 기록"
+recorded = 2026-11-11
+
+[[assumption]]
+id = "A-160"
+statement = "이차전지 레퍼런스 현장은 로봇 100 대마다 공정 라인 한 줄(베이)을 두고, 증설은 라인을 남북으로 나란히 놓는 것으로 본다 — 통로 뼈대(남 · 북 외곽과 척추 하나)는 로봇 수와 무관해, 한 줄을 키워 로봇을 더 넣으면 로봇 한 대당 길이 줄어든다(A-159). 라인마다 자기 외곽 · 척추 · 벽 포켓을 갖고, 경계 설비로 갈리지 않는 세로 통로가 라인들을 꿰뚫어 잇는다."
+value = 100
+unit = "robot"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "라인 증설을 남북 병렬로 한 이차전지 · 제조 공장 사례 · 현장 도면 · 라인 한 줄이 맡는 로봇 대수 기록"
+recorded = 2026-11-11
+
+[[assumption]]
+id = "A-161"
+statement = "이차전지 레퍼런스 현장의 출하 컨베이어 포트는 완제품을 한 번 내려놓는 데 로봇이 45 s 를 쓴다고 둔다 — 진입과 도킹에 약 20 s, 이재 핸드셰이크에 약 13 s, 나머지는 이탈이다. 이 동안 다른 로봇은 그 포트에 들어갈 수 없다."
+value = 45
+unit = "s"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "현장 출하 포트의 사이클 타임 기록(도킹 · 이재 · 이탈 구간별) · 컨베이어 이재 핸드셰이크 사양 · 장비사 자료"
+recorded = 2026-11-11
+
+[[assumption]]
+id = "A-162"
+statement = "이차전지 레퍼런스 현장의 출하 컨베이어 포트 하나의 사용률은 0.6 을 넘지 않게 둔다 — 포트가 하나인 대기 줄은 사용률이 그보다 높으면 기다리는 로봇과 대기 시간이 급히 길어진다."
+value = 0.6
+unit = "ratio"
+applies_to = { industry = ["secondary_battery"], process_area = ["module_pack"] }
+where_to_look = "현장 출하 도크 · 출하 포트의 가동률과 대기 줄 길이 기록 · 물류 설비 설계 기준"
+recorded = 2026-11-11
+
+[[assumption]]
+id = "A-163"
+statement = "공정 라인 세 줄을 나란히 놓은 이차전지 레퍼런스 건물(13.5 만 m2)은 로봇 200 대가 쓰는 것으로 보고, 로봇 한 대당 바닥 면적을 675 m2 로 둔다 — 같은 건물에 300 대(450 m2)를 넣은 주행 판 둘은 교차로 한 자리의 막힘을 고친 뒤에도 일하는 로봇의 32 ~ 33 % 만 움직였고, 100 대(1,350 m2)는 64 % 가 움직였다. 현장 판단으로 이 건물은 200 대 안팎의 규모다. 공개 제조 사례 범위(약 446 ~ 3,335 m2) 안의 값이다."
+value = 675
+unit = "m2/robot"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "로봇 대수와 건물 면적을 함께 공개한 이차전지 · 제조 공장 사례 · 현장 도면 · 200 대 주행 판의 움직임 비율"
+recorded = 2026-11-12
+
+[[assumption]]
+id = "A-164"
+statement = "로봇 200 대가 공정 라인 세 줄을 쓰는 이차전지 레퍼런스 현장은 라인 한 줄에 로봇 67 대까지를 둔다(67 · 67 · 66) — 라인 수는 건물이 정하고(A-160 의 100 대 라인과 같은 건물), 로봇은 라인에 고르게 나눈다."
+value = 67
+unit = "robot"
+applies_to = { industry = ["secondary_battery"] }
+where_to_look = "라인 한 줄이 맡는 로봇 대수 기록 · 현장 도면"
+recorded = 2026-11-12

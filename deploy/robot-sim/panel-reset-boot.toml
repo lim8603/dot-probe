@@ -1,0 +1,51 @@
+# The panel reset drill's robot of its own (deploy/drills/panel_reset_drill.py, TASK-206
+# S6): run as a robot server with PROBE_RESPAWN_EXIT_CODES naming 75, so an agent would
+# start it again after a system reset. Its battery, silent for its first 40 s within
+# the 90 s it may take, keeps it in start-up that long; its panel's reset button is
+# held from 20 s after start for 3 s, past the 2 s long press, as a person at the
+# robot would. Starting up, the robot takes that system reset: it says so in its
+# frames until its broker has one, and the process ends with 75.
+# See ADR-090.
+
+[robot]
+name = "panel-reset-boot"
+control_interval_ms = 20
+
+[self_test]
+brake = "none"
+brake_release_test = false
+main_contactor = "none"
+localization_motion = "none"
+
+# On cell 1's start node, where robot-sim would have put it.
+[simulation]
+level = "localization"
+start = { x = 14.0, y = 30.0 }
+
+[algorithms.localization]
+type = "reflector"
+
+[algorithms.navigation]
+type = "stub"
+
+[algorithms.perception]
+type = "stub"
+
+[[devices]]
+id = "battery_main"
+type = "virtual_battery"
+initial_soc = 0.85
+drain_per_cycle = 0.00001
+idle_drain_per_cycle = 0.000001
+full_draw_mps = 1.5
+first_answer_s = 90
+silent_at_boot_s = 40
+
+[[devices]]
+id = "panel"
+type = "virtual_system_panel"
+reset_held_from_s = 20
+reset_held_for_s = 3
+
+[system_panel]
+long_press_s = 2

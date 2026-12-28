@@ -1,0 +1,50 @@
+# Site types: layout grammars sites follow, with the records that show them
+# and the test elements they typically bring.
+#
+# [[site_type]]
+# id = "long_strip"
+# name = "..."
+# statement = "..."
+# grounds = ["F-0001", "M-07"]
+# test_elements = ["speed_door"]
+
+[[site_type]]
+id = "long_strip"
+name = "긴 띠 직렬 공정"
+statement = "길이:폭이 크게 벌어진 긴 건물에 공정이 한 방향으로 늘어서고, 창고와 라인 사이 왕복이 길다. 꾸러미가 드는 근거는 공정이 직렬이라는 기록이며, 건물 길이:폭 값을 공개한 사례는 근거로 들지 않는다."
+grounds = ["F-0023", "F-0138"]
+test_elements = ["head_on_deadlock", "single_use_port", "wait_pool", "boundary_chain"]
+
+[[site_type]]
+id = "spine_bay"
+name = "척추형 베이"
+statement = "가운데 간선 통로 양쪽에 단방향 루프 베이가 붙고, 간선과 베이가 만나는 곳에 보관 설비가 선다."
+grounds = ["F-0129", "F-0130"]
+test_elements = ["intersection_one_at_a_time", "single_use_port", "one_way_loop_with_branches"]
+
+[[site_type]]
+id = "loop_with_branches"
+name = "순환 본선과 막다른 가지"
+statement = "순환 본선에서 포트 · 충전기 · 설비가 양방향 막다른 가지로 갈라지고, 공간이 있는 본선 · 외곽 · 횡단은 단방향 차선 쌍과 곡선 꺾임 · U턴 길로 그린다. 이 유형은 판단이며 꾸러미가 그 배치를 보인 현장 기록을 들지 않는다."
+test_elements = ["one_way_loop_with_branches", "narrow_no_passing", "zone_limits", "intersection_one_at_a_time"]
+
+[[site_type]]
+id = "grid_storage"
+name = "격자 저장과 외곽 스테이션"
+statement = "가운데 격자에 짐을 보관하고 둘레에 작업 스테이션과 그 앞 대기열을 둔다."
+grounds = ["F-0131"]
+test_elements = ["single_use_port", "intersection_one_at_a_time", "head_on_deadlock", "blocked_path"]
+
+[[site_type]]
+id = "multi_floor"
+name = "다층"
+statement = "층마다 맵을 따로 두고 층 사이를 엘리베이터로 오가며, 엘리베이터는 한 번에 한 세션만 쥐는 자원이다."
+grounds = ["F-0135", "F-0006", "F-0134", "F-0133"]
+test_elements = ["elevator_session", "floor_change_bottleneck", "reverse_entry_port", "boundary_chain"]
+
+[[site_type]]
+id = "cell_layout"
+name = "셀 구조"
+statement = "설비가 컨베이어 · 천장 반송에 이어지지 않고 독립적으로 놓여, 설비 사이 반송을 이동 로봇이 맡는다."
+grounds = ["M-07", "M-09", "M-10"]
+test_elements = ["restart_rotation_at_equipment", "wait_pool", "single_use_port", "pass_behind_or_wait", "boundary_chain"]

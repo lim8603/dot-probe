@@ -1,0 +1,267 @@
+{
+  "loading": "加载中…",
+  "conn": {
+    "live": "已连接",
+    "stale": "已断开 · 最后数值",
+    "unauthorized": "认证已过期 · 请刷新"
+  },
+  "picker": {
+    "barLabel": "仿真方案",
+    "pick": "选择仿真方案",
+    "none": "没有运行中的仿真",
+    "noResults": "没有搜索结果。",
+    "consoleUnknown": "无法读取 {{name}} 订单模拟器地址",
+    "boundElsewhere": "该订单模拟器当前正在运行其他方案",
+    "boundElsewhereName": "运行中的方案：{{name}}",
+    "groupRunning": "运行中",
+    "groupIdle": "待运行"
+  },
+  "runBar": {
+    "stopped": "已停止",
+    "start": "开始",
+    "stop": "停止",
+    "reset": "重置",
+    "controlFailed": "控制请求失败：{{detail}}",
+    "notStartedBySolution": "尚无解决方案启动此模拟器 — 请以模拟模式启动一个解决方案",
+    "runningAt": "运行中 · {{rate}}×",
+    "elapsedAt": "已用 {{time}}"
+  },
+  "reconcile": {
+    "title": "对照",
+    "published": "发布",
+    "accepted": "受理",
+    "rejected": "拒绝",
+    "cancelled": "取消",
+    "completed": "完成",
+    "failed": "失败",
+    "deadline_exceeded": "超期",
+    "inFlight": "进行中 {{count}} 条",
+    "unreachable": "未送达 {{count}} 条",
+    "orphaned": "因管控重启丢失的订单 {{count}} 条",
+    "unreachableHint": "不是调度拒绝，而是请求未送达",
+    "diversion": {
+      "cancel_refused": "取消被拒绝",
+      "destination_changed": "目的地已更改",
+      "destination_refused": "更改目的地被拒绝",
+      "destination_unanswered": "更改目的地无答复",
+      "other": "其他"
+    }
+  },
+  "schedules": {
+    "defaultJobName": "默认场景",
+    "title": "预约列表",
+    "paused": "已暂停",
+    "col": {
+      "name": "预约",
+      "period": "周期",
+      "next": "下次",
+      "action": "操作"
+    },
+    "empty": {
+      "title": "暂无预约",
+      "body": "没有预约就不会发布订单 — 以仿真方式启动解决方案后会载入场景中的预约。",
+      "boundBody": "即使启动也不会发布订单。请先通过添加行创建预约。"
+    },
+    "add": "添加",
+    "addUnbound": "解决方案绑定此模拟器后即可编辑 — 请先启动仿真解决方案。",
+    "delete": "删除 {{name}}",
+    "all": "全部预约",
+    "allSub": "启用 {{active}} / {{total}} · 每小时 {{perHour}} 条",
+    "search": "名称 · 起点 · 终点",
+    "filter": {
+      "label": "预约状态",
+      "all": "全部",
+      "active": "启用",
+      "paused": "已暂停"
+    },
+    "noMatch": "没有符合条件的预约",
+    "foot": "预计每小时 {{perHour}} 条 · 下次发布 {{next}}",
+    "footIdle": "预计每小时 {{perHour}} 条",
+    "pause": "暂停 {{name}}",
+    "resume": "恢复 {{name}}"
+  },
+  "recent": {
+    "title": "发布记录",
+    "empty": "尚未发布订单",
+    "col": {
+      "time": "时间",
+      "order": "订单",
+      "schedule": "预约",
+      "result": "结果",
+      "action": "操作",
+      "reason": "原因"
+    },
+    "withdraw": "取消",
+    "withdrawing": "取消中…",
+    "withdrawError": {
+      "forbidden": "无权限",
+      "refused": "管控未受理",
+      "unreachable": "无法连接管控"
+    },
+    "filterLabel": "结果",
+    "reasonLabel": "拒绝原因",
+    "noMatch": "没有符合条件的发布",
+    "group": {
+      "all": "全部",
+      "in_flight": "进行中",
+      "completed": "完成",
+      "rejected": "拒绝",
+      "cancelled": "取消",
+      "failed": "失败",
+      "deadline_exceeded": "超出期限",
+      "exception": "异常等待",
+      "unreachable": "未送达",
+      "orphaned": "因重启丢失"
+    },
+    "sameName": "有 {{count}} 个同名预约，其发布记录一并显示：发布记录只用名称标识预约",
+    "cancelRefused": "取消被拒绝：{{why}}",
+    "divertedTo": "新目的地 {{place}}"
+  },
+  "result": {
+    "received": "已接收",
+    "processing": "进行中",
+    "exception": "异常等待",
+    "completed": "已完成",
+    "partially_completed": "部分完成",
+    "failed": "失败",
+    "deadline_exceeded": "超期",
+    "orphaned": "因重启丢失",
+    "rejected": "已拒绝",
+    "cancelled": "已取消",
+    "refused": "被拒绝",
+    "unreachable": "未送达"
+  },
+  "cancelKind": {
+    "before_start": "分配前取消",
+    "in_flight": "分配后取消"
+  },
+  "missionCount": "{{count}} 个任务",
+  "reasons": {
+    "destination_unavailable": "目的地不可用",
+    "no_route": "无路径",
+    "no_capable_robot": "无匹配能力的机器人",
+    "position_unknown": "位置未知",
+    "queue_overflow": "队列超限",
+    "fleet_not_ready": "管控未就绪",
+    "external_id_conflict": "外部编号冲突"
+  },
+  "empty": {
+    "noSimulator": {
+      "title": "订单仿真器未运行",
+      "body": "以仿真方式启动解决方案后即会运行。"
+    }
+  },
+  "dialog": {
+    "addTitle": "添加预约行",
+    "editTitle": "编辑预约 — {{name}}",
+    "name": "名称 · 工位",
+    "origin": "出发",
+    "destination": "目的地",
+    "period": "周期（秒）",
+    "periodInvalid": "请输入 1 以上的整数",
+    "jitterInvalid": "请输入 0 以上的整数",
+    "limit": "发布上限（条）",
+    "limitNone": "留空则无限",
+    "limitHint": "发布到该数量后此预约停止。停止后重新启动解决方案，或按「重置」时，从 0 重新计数。",
+    "jitter": "偏差（秒）",
+    "payload": "载荷类型",
+    "priority": "优先级",
+    "priorityLevel": {
+      "0": "低",
+      "1": "普通",
+      "2": "高",
+      "3": "紧急"
+    },
+    "paused": "以暂停状态添加",
+    "cancel": "取消",
+    "save": "保存",
+    "add": "添加",
+    "nameTaken": "已有同名预约：发布记录无法区分两者"
+  },
+  "title": "订单仿真",
+  "settings": {
+    "title": "全部预约设置",
+    "cancelRate": "取消比例",
+    "cancelRateHint": "按此比例取消已发布的订单，如同上位系统撤回。分配前和分配后的取消会混合出现。",
+    "cancelRateInvalid": "0 – 100",
+    "seed": "随机种子",
+    "seedHint": "生成预约偏差和抽取取消订单的随机数起始值。种子和预约相同时，按相同的间隔发布，并取消相同的订单。",
+    "seedInvalid": "请输入 0 以上的整数",
+    "noJob": "添加一条预约后即可编辑",
+    "cancelDestination": "取消被拒绝时的去处",
+    "cancelDestinationHint": "运载物已在机器人上而管控拒绝取消时，请求管控把该运载物送到这里。留空为该订单的出发地。",
+    "toOrigin": "订单的出发地",
+    "firstFiring": "首次发布",
+    "firstFiringHint": "启动或重置后，每个预约何时发布第一个订单。已在运行的预约的下一次发布不变。",
+    "firingOwn": "模拟器默认",
+    "firing": {
+      "one_period_out": "一个周期之后",
+      "spread": "在首个周期内均匀分布"
+    }
+  },
+  "steps": {
+    "title": "作业步骤",
+    "planned": "由调度决定",
+    "dictated": "直接指定",
+    "hint": "订单按此顺序执行，而不是按出发地和目的地。",
+    "add": "添加步骤",
+    "kindOf": "步骤 {{n}} 类型",
+    "targetOf": "步骤 {{n}} 目标",
+    "up": "上移步骤 {{n}}",
+    "down": "下移步骤 {{n}}",
+    "delete": "删除步骤 {{n}}",
+    "empty": "请至少添加一个步骤",
+    "dropFirst": "放货排在取货之前，调度会拒绝此预约的所有订单",
+    "kind": {
+      "move": "移动",
+      "pick": "取货",
+      "drop": "放货",
+      "work_instruction": "作业指导"
+    }
+  },
+  "detail": {
+    "none": "无",
+    "route": "起点 → 终点",
+    "period": "周期",
+    "next": "下次发布",
+    "published": "累计发布",
+    "limit": "发布上限",
+    "unlimited": "无限",
+    "payload": "载荷",
+    "priority": "优先级",
+    "reservations": "预约",
+    "active": "启用",
+    "perHour": "预计每小时",
+    "inflow": "按终点的流入",
+    "count": "{{count}} 条",
+    "stateActive": "启用",
+    "stateDone": "发布结束",
+    "pause": "暂停",
+    "resume": "恢复",
+    "edit": "编辑"
+  },
+  "server": {
+    "order_sim": {
+      "token_refused": "订单模拟器未接受登录信息 — 请重新登录",
+      "role_required": "订单模拟器仅限 Developer 或 Administrator 角色使用",
+      "not_started": "尚无解决方案启动此模拟器 — 请以模拟模式启动一个解决方案",
+      "withdrawal_not_taken": "管控未受理取消请求",
+      "withdrawal_refused": "管控拒绝取消订单：{{reason}}",
+      "fleet_unreachable": "无法连接管控，订单未取消 — 请确认管控正在运行"
+    }
+  },
+  "cancelRefusal": {
+    "payload_aboard": "运载物在机器人上",
+    "payload_may_be_aboard": "运载物可能在机器人上"
+  },
+  "destinationRefusal": {
+    "unknown_order": "管控中没有该订单",
+    "ended": "订单已结束",
+    "not_taken_in": "尚未受理",
+    "unavailable": "位置不可用",
+    "no_route": "无路径",
+    "handover_started": "正在卸下",
+    "not_confirmed_aboard": "运载物未确认",
+    "not_one_drop": "卸货处不是一个"
+  }
+}

@@ -1,0 +1,79 @@
+# Probe execution tier (dev)
+#
+# Our own programs on Linux, next to the data tier (`docker-compose.yml`).
+#   - linux-build : pinned toolchain; builds the Linux binaries and runs the Linux
+#                   test and real-time drills. Profile `tools` keeps it out of `up`.
+#   - fleet-redundancy : the other host of a redundant control pair (TASK-193 R8) —
+#                   an agent that runs the Linux fleet-serve from `managed.json`.
+#                   Profile `drill`; `deploy/drills/r8_redundancy.py` builds the
+#                   binaries, writes its `managed.json` and starts it.
+# The drive server + agent join this file as a service with B43.
+#
+# Usage (from the repo root):
+#   docker compose -f deploy/docker-compose.execution.yml run --rm linux-build \
+#     cargo test -p probe-runtime
+#   docker compose -f deploy/docker-compose.execution.yml run --rm linux-build \
+#     cargo test -p probe-runtime --lib -- --ignored --nocapture ticks_do_not_drift
+#
+# The container kernel is Docker's (WSL2 on Windows), not PREEMPT_RT: SCHED_FIFO and
+# mlockall take effect, latency figures do not stand for a real-time target.
+
+name: probe-execution-tier
+
+services:
+  linux-build:
+    build:
+      context: .
+      dockerfile: Dockerfile.linux-build
+    image: probe-linux-build:1.96.0
+    profiles: ["tools"]
+    volumes:
+      - ..:/src:ro
+      - target:/target
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-git:/usr/local/cargo/git
+    # SCHED_FIFO and mlockall for the realtime plan (ADR-078).
+    cap_add:
+      - SYS_NICE
+    ulimits:
+      memlock: -1
+      rtprio: 99
+
+  fleet-redundancy:
+    image: probe-linux-build:1.96.0
+    profiles: ["drill"]
+    container_name: fleet-redundancy
+    # The fleet names its host from HOSTNAME: the host-switch alarm reads this.
+    hostname: fleet-redundancy
+    command: ["/target/debug/agent-serve"]
+    environment:
+      PROBE_AGENT_DATA_DIR: /drill/agent
+      PROBE_AGENT_REPORT_URL: http://host.docker.internal:27420
+      RUST_LOG: info
+    volumes:
+      - ..:/src:ro
+      - target:/target:ro
+      - ../storages/r8/fleet-redundancy:/drill
+    # Host side of each surface; the drill's virtual address forwards to them.
+    ports:
+      - "127.0.0.1:21261:21061"   # fleet gRPC
+      - "127.0.0.1:8281:8081"     # fleet HTTP (GET /status, WS)
+      - "127.0.0.1:2083:1883"     # embedded MQTT broker
+      - "127.0.0.1:27512:27412"   # agent control
+    # The ledger and Redis are reached on the data tier's network only, so
+    # disconnecting it cuts this host off its ledger and nothing else.
+    networks:
+      - default
+      - data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+networks:
+  data:
+    name: probe-data-tier_default
+    external: true
+
+volumes:
+  target:
+  cargo-registry:
+  cargo-git:

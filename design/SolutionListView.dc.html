@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+
+<div style="{{ cWrap }}">
+  <div style="{{ pageHdr }}">
+    <div style="{{ hdrLeft }}">
+      <span style="{{ crumbRoot }}">솔루션</span>
+      <span style="{{ crumbSep }}">/</span>
+      <span style="{{ crumb }}">솔루션 관리</span>
+      <span style="{{ guideWrap }}">
+        <button style="{{ guideBtn }}" style-hover="{{ guideBtnHover }}" onClick="{{ toggleGuide }}" title="페이지 안내">{{ guideIconEl }}</button>
+      </span>
+    </div>
+  </div>
+
+  <div style="{{ bodyRow }}">
+    <div style="{{ colList }}">
+      <div style="{{ colHead }}">
+        <div style="{{ colHeadLeft }}">
+          <span style="{{ hdrTitle }}">솔루션 목록</span>
+          <span style="{{ countBadge }}">{{ total }}</span>
+        </div>
+        <button style="{{ addBtn }}" onClick="{{ openAdd }}"><span style="font-size:15px; line-height:1;">+</span> 추가</button>
+      </div>
+
+      <div style="{{ filterBar }}">
+        <div style="{{ chipGroup }}">
+          <sc-for list="{{ lifeFilters }}" as="lf" hint-placeholder-count="4">
+            <div style="{{ lf._style }}" onClick="{{ lf._onClick }}">{{ lf.label }}</div>
+          </sc-for>
+        </div>
+        <div style="{{ filterRow2 }}">
+          <div style="{{ filterCtrlWrap }}">
+            <span style="{{ filterSearchIcon }}">{{ searchIconEl }}</span>
+            <select style="{{ filterSelect }}" onChange="{{ onOrgFilter }}">
+              <sc-for list="{{ orgOptions }}" as="op" hint-placeholder-count="8">
+                <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
+              </sc-for>
+            </select>
+            <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+          </div>
+          <input style="{{ searchInput }}" placeholder="솔루션 이름" value="{{ search }}" onChange="{{ onSearchChange }}"></input>
+        </div>
+      </div>
+
+      <div style="{{ listHeadRow }}">
+        <div style="{{ headCellSort }}" onClick="{{ sortByName }}">솔루션 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
+        <div style="{{ headCellRight }}">액션</div>
+      </div>
+
+      <div style="{{ rowsBox }}">
+        <sc-for list="{{ rows }}" as="r" hint-placeholder-count="6">
+          <div style="{{ r._row }}" onClick="{{ r._onSelect }}">
+            <div style="{{ rowLeft }}">
+              <div style="{{ rowNameRow }}">
+                <span style="{{ r._nameStyle }}">{{ r.name }}</span>
+                <span style="{{ r._lifeStyle }}"><span style="{{ r._lifeDot }}"></span>{{ r.lifeLabel }}</span>
+                <sc-if value="{{ r.outdated }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ chipWarn }}">업데이트 가능</span>
+                </sc-if>
+              </div>
+              <span style="{{ r._metaStyle }}">{{ r.meta }}</span>
+            </div>
+            <button style="{{ textBtn }}" onClick="{{ r._onCopy }}" title="복제 — 이 솔루션을 그대로 베낍니다">{{ copyIconEl }}</button>
+          </div>
+        </sc-for>
+        <sc-if value="{{ listEmpty }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ emptyBox }}">조건에 맞는 솔루션이 없습니다</div>
+        </sc-if>
+      </div>
+
+      <div style="{{ pager }}">
+        <span style="{{ pagerLabel }}">페이지당 6</span>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span style="{{ pagerLabel }}">{{ range }}</span>
+          <button style="{{ pagerBtnPrev }}" onClick="{{ prevPage }}">‹</button>
+          <button style="{{ pagerBtnNext }}" onClick="{{ nextPage }}">›</button>
+        </div>
+      </div>
+    </div>
+
+    <div style="{{ colDetail }}">
+      <sc-if value="{{ hasSel }}" hint-placeholder-val="{{ true }}">
+        <dc-import name="SolutionDetailFrame" style="width:100%; height:100%;" embedded="true" lifecycle="{{ selLife }}" solution-name="{{ selName }}" org="{{ selOrg }}" map-pin="{{ selMapVer }}" dark="{{ darkVal }}" hint-size="100%,100%"></dc-import>
+      </sc-if>
+      <sc-if value="{{ noSel }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ phWrap }}">
+          <div style="{{ phIcon }}">{{ phIconEl }}</div>
+          <div style="{{ phTitle }}">솔루션을 선택하세요</div>
+        </div>
+      </sc-if>
+    </div>
+  </div>
+
+  <sc-if value="{{ showNotice }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ noticeBar }}">{{ notice }}</div>
+  </sc-if>
+
+  <sc-if value="{{ showGuide }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ guideScrim }}" onClick="{{ closeGuide }}"></div>
+    <div style="{{ guideDrawer }}">
+      <div style="{{ guideHead }}">
+        <span style="{{ guideHeadTitle }}">페이지 안내</span>
+        <button style="{{ guideCloseBtn }}" onClick="{{ closeGuide }}">✕</button>
+      </div>
+      <div style="{{ guideBody }}">
+        <sc-for list="{{ guideSections }}" as="g" hint-placeholder-count="3">
+          <div style="{{ guideSec }}">
+            <div style="{{ guideSecTitle }}">{{ g.title }}</div>
+            <div style="{{ guideSecBody }}">{{ g.body }}</div>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ addOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closeAdd }}">
+      <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">솔루션 추가</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ dlgField }}">
+            <label style="{{ dlgLabel }}">이름</label>
+            <input style="{{ dlgInput }}" placeholder="예: 1충 피킹" value="{{ addName }}" onChange="{{ onAddName }}"></input>
+          </div>
+          <div style="{{ dlgField }}">
+            <label style="{{ dlgLabel }}">조직 <span style="{{ reqMark }}">필수</span></label>
+            <select style="{{ dlgSelect }}" onChange="{{ onAddOrg }}">
+              <option value="" selected="{{ addOrgEmpty }}">조직 선택</option>
+              <sc-for list="{{ addOrgOptions }}" as="ao" hint-placeholder-count="7">
+                <option value="{{ ao.value }}" selected="{{ ao.sel }}">{{ ao.label }}</option>
+              </sc-for>
+            </select>
+          </div>
+            <div style="{{ dlgTwoCol }}">
+              <div style="{{ dlgFieldGrow }}">
+                <label style="{{ dlgLabel }}">오더 시뮬레이터 <span style="{{ reqMark }}">필수</span></label>
+                <select style="{{ dlgSelect }}" onChange="{{ onAddOrderSim }}">
+                  <option value="" selected="{{ addOrderSimEmpty }}">소프트웨어 선택</option>
+                  <sc-for list="{{ addOrderSimOptions }}" as="os" hint-placeholder-count="3">
+                    <option value="{{ os.value }}" selected="{{ os.sel }}">{{ os.label }}</option>
+                  </sc-for>
+                </select>
+              </div>
+              <div style="{{ dlgFieldGrow }}">
+                <label style="{{ dlgLabel }}">로봇 시뮬레이터 <span style="{{ reqMark }}">필수</span></label>
+                <select style="{{ dlgSelect }}" onChange="{{ onAddRobotSim }}">
+                  <option value="" selected="{{ addRobotSimEmpty }}">소프트웨어 선택</option>
+                  <sc-for list="{{ addRobotSimOptions }}" as="rs" hint-placeholder-count="3">
+                    <option value="{{ rs.value }}" selected="{{ rs.sel }}">{{ rs.label }}</option>
+                  </sc-for>
+                </select>
+              </div>
+            </div>
+          <div style="{{ fleetSec }}">
+            <div style="{{ fleetHead }}">
+              <label style="{{ dlgLabel }}">관제</label>
+              <div style="{{ fleetSwRow }}" onClick="{{ onToggleRedund }}">
+                <span style="{{ fleetSwText }}">이중화</span>
+                <span style="{{ fleetSwTrack }}"><span style="{{ fleetSwKnob }}"></span></span>
+              </div>
+            </div>
+            <sc-for list="{{ fleetSlots }}" as="fs" hint-placeholder-count="1">
+              <div style="{{ fleetSlot }}">
+                <div style="{{ fleetSlotRow }}">
+                  <span style="{{ fs._tag }}">{{ fs.tag }}</span>
+                  <select style="{{ fs._select }}" value="{{ fs.value }}" onChange="{{ fs._onChange }}">
+                    <option value="">{{ fs.emptyLabel }}</option>
+                    <sc-for list="{{ fs.options }}" as="fo" hint-placeholder-count="6">
+                      <option value="{{ fo.value }}" disabled="{{ fo.dis }}">{{ fo.label }}</option>
+                    </sc-for>
+                  </select>
+                  <div style="{{ fs._mainWrap }}" onClick="{{ fs._onMain }}"><span style="{{ fs._radio }}"><span style="{{ fs._dot }}"></span></span>메인</div>
+                </div>
+                <sc-if value="{{ fs.hasErr }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ fleetErr }}">{{ fs.err }}</div>
+                </sc-if>
+              </div>
+            </sc-for>
+            <sc-if value="{{ fleetHasHelp }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ dlgHelp }}">{{ fleetHelp }}</div>
+            </sc-if>
+          </div>
+          <div style="{{ dlgTwoCol }}">
+            <div style="{{ dlgFieldGrow }}">
+              <label style="{{ dlgLabel }}">핀할 배경</label>
+              <select style="{{ dlgSelect }}" onChange="{{ onAddMap }}">
+                <sc-for list="{{ addMapOptions }}" as="mo" hint-placeholder-count="4">
+                  <option value="{{ mo.value }}" selected="{{ mo.sel }}">{{ mo.label }}</option>
+                </sc-for>
+              </select>
+            </div>
+            <div style="{{ dlgFieldVer }}">
+              <label style="{{ dlgLabel }}">버전</label>
+              <select style="{{ dlgSelect }}" onChange="{{ onAddMapVer }}">
+                <sc-for list="{{ addVerOptions }}" as="vo" hint-placeholder-count="3">
+                  <option value="{{ vo.value }}" selected="{{ vo.sel }}">{{ vo.label }}</option>
+                </sc-for>
+              </select>
+            </div>
+          </div>
+          <div style="{{ dlgField }}">
+            <label style="{{ dlgLabel }}">출발점</label>
+            <div style="{{ dlgSeg }}">
+              <sc-for list="{{ addSeedOptions }}" as="so" hint-placeholder-count="2">
+                <div style="{{ so._style }}" onClick="{{ so._onClick }}">{{ so.label }}</div>
+              </sc-for>
+            </div>
+          </div>
+          <sc-if value="{{ addSeedIsCopy }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ dlgField }}">
+              <label style="{{ dlgLabel }}">복제할 솔루션</label>
+              <select style="{{ dlgSelect }}" onChange="{{ onAddSeedSrc }}">
+                <sc-for list="{{ addSeedSrcOptions }}" as="ss" hint-placeholder-count="5">
+                  <option value="{{ ss.value }}" selected="{{ ss.sel }}">{{ ss.label }}</option>
+                </sc-for>
+              </select>
+              <div style="{{ cloneBox }}">
+                <sc-for list="{{ cloneRows }}" as="cr" hint-placeholder-count="2">
+                  <div style="{{ cloneRow }}"><span style="{{ cr._k }}">{{ cr.k }}</span><span style="{{ cr._v }}">{{ cr.v }}</span></div>
+                </sc-for>
+              </div>
+            </div>
+          </sc-if>
+        </div>
+        <div style="{{ dlgFoot }}">
+          <span style="{{ dlgFootNote }}">{{ addFootNote }}</span>
+          <button style="{{ dlgCancel }}" onClick="{{ closeAdd }}">취소</button>
+          <button style="{{ dlgPrimary }}" onClick="{{ onCreate }}" disabled="{{ addBlocked }}">추가</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1180,&quot;height&quot;:700},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.SOLUTIONS = [
+      { name: "Zone-A 피킹 라인", org: "그린로지스틱스", life: "live", mapRef: "Zone-A 창고 @ v3", outdated: false, robotCount: 12, gate: "pass" },
+      { name: "1층 피킹", org: "물류사업부", life: "live", mapRef: "1F 창고 @ v3", outdated: true, robotCount: 8, gate: "pass" },
+      { name: "2층 반송", org: "1공장 운영팀", life: "live", mapRef: "2F 창고 @ v2", outdated: false, robotCount: 6, gate: "pass" },
+      { name: "B1 자동창고", org: "델타 물류센터", life: "live", mapRef: "B1 창고 @ v4", outdated: false, robotCount: 10, gate: "pass" },
+      { name: "야드 셔틀 (검증중)", org: "오션허브 터미널", life: "draft", mapRef: "야드 CAD @ v1", outdated: false, robotCount: 4, gate: "pending" },
+      { name: "2공장 라인 A (후보)", org: "스마트팩토리 코리아", life: "draft", mapRef: "2공장 CAD @ v2", outdated: true, robotCount: 5, gate: "fail" },
+      { name: "3층 입고", org: "", life: "draft", mapRef: "3F 창고 @ v1", outdated: false, robotCount: 3, gate: "pending" },
+      { name: "구 피킹 라인 v1", org: "물류사업부", life: "retired", mapRef: "1F 창고 @ v1", outdated: false, robotCount: 0, gate: "pass" },
+    ];
+    this.state = { lifeFilter: "all", search: "", sortDir: "asc", page: 0, notice: "", orgFilter: "all",
+      addOpen: false, addName: "", addOrg: "", addMap: "1F 창고", addMapVer: "v3", addSeed: "blank", addSeedSrc: "1층 피킹",
+      addOrderSim: "", addRobotSim: "", guide: false,
+      fleet: { redund: false, a: "", b: "", main: "a" } };
+  }
+
+  // 관제 설치본(요청 34) — 짝 · 단독 사용 · 호스트는 서버 409 사유와 같은 규칙으로 미리 막는다
+  fleets(self) {
+    return [
+      { id: "fleet-1a", host: "host-a", ver: "3.2.0", pair: "p1", pairMain: true, used: "1층 피킹", live: true },
+      { id: "fleet-1b", host: "host-b", ver: "3.2.0", pair: "p1", pairMain: false, used: "1층 피킹", live: true },
+      { id: "fleet-2a", host: "host-c", ver: "3.2.0", pair: null, used: "2층 반송", live: true },
+      { id: "fleet-3a", host: "host-d", ver: "3.2.0", pair: null, used: null },
+      { id: "fleet-3b", host: "host-d", ver: "3.1.4", pair: null, used: null },
+      { id: "fleet-4a", host: "host-e", ver: "3.2.0", pair: null, used: null },
+    ].map(f => f.used && f.used === self ? Object.assign({}, f, { used: null, pair: null, mine: true }) : f);
+  }
+  fleetLabel(f) {
+    const u = f.used ? f.used + (f.live ? " 라이브" : "") : "";
+    const tail = f.mine ? " · 이 솔루션" : f.pair ? " · " + u + " " + (f.pairMain ? "메인" : "대기") : u ? " · " + u : "";
+    return f.id + " · " + f.host + " · v" + f.ver + tail;
+  }
+  josa(w, a, b) {
+    const c = w.charCodeAt(w.length - 1);
+    if (c >= 0xAC00 && c <= 0xD7A3) return w + ((c - 0xAC00) % 28 ? a : b);
+    return w + b;
+  }
+  fleetCheck(v) {
+    const J = (w, a, b) => this.josa(w, a, b);
+    const all = this.fleets(v.self), get = (id) => all.filter(f => f.id === id)[0] || null;
+    const a = get(v.a), b = get(v.b), r = { a: "", b: "", main: "", missing: false };
+    if (!v.redund) {
+      if (a && a.pair) r.a = J(a.id, "은", "는") + " " + a.used + " 이중화 짝의 " + (a.pairMain ? "메인" : "대기") + "입니다 — 단독으로 쓰려면 " + a.used + "의 이중화를 먼저 끄세요";
+      return r;
+    }
+    if (!a || !b) { r.missing = true; return r; }
+    if (a.id === b.id) { r.b = "관제 1과 같은 설치본입니다"; return r; }
+    if (a.host === b.host) { r.b = "관제 1과 같은 호스트(" + a.host + ")입니다 — 다른 호스트여야 합니다"; return r; }
+    [["a", a, b], ["b", b, a]].forEach(([k, x, y]) => {
+      if (x.pair && x.pair !== y.pair) r[k] = J(x.id, "은", "는") + " " + x.used + " 이중화 짝에 들어 있습니다 — 다른 짝에 넣을 수 없습니다";
+      else if (!x.pair && x.used) r[k] = J(x.id, "은", "는") + " " + J(x.used, "이", "가") + " 단독으로 씁니다 — 짝으로 묶을 수 없습니다";
+    });
+    if (!r.a && !r.b && a.pair && a.pair === b.pair) {
+      const pm = a.pairMain ? a : b, chosen = v.main === "b" ? b : a;
+      if (chosen.id !== pm.id) r.main = "이 짝의 메인은 " + pm.id + "입니다";
+    }
+    return r;
+  }
+  fleetVals(t, dark, v, set, selectCss, label) {
+    const chk = this.fleetCheck(v), all = this.fleets(v.self);
+    const slots = (v.redund ? ["a", "b"] : ["a"]).map((k, i) => {
+      const err = chk[k] || (v.main === k ? chk.main : "");
+      const isMain = v.main === k;
+      return {
+        tag: "관제 " + (i + 1), value: v[k] || "",
+        emptySel: !v[k], emptyLabel: v.redund ? "고르기…" : "서버 설정 주소",
+        options: all.map(f => ({ value: f.id, label: this.fleetLabel(f), sel: v[k] === f.id, dis: !!(v.draft && f.live && !f.mine) })),
+        hasErr: !!err, err: err,
+        _tag: v.redund ? "flex:none; width:44px; font-size:12px; font-weight:700; color:" + t.textMute + ";" : "display:none;",
+        _select: selectCss + " flex:1; min-width:0; border-color:" + (err ? t.errInk : t.border) + ";",
+        _mainWrap: v.redund ? "flex:none; display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-size:12.5px; font-weight:700; color:" + (isMain ? t.primary : t.textMute) + ";" : "display:none;",
+        _radio: "display:flex; align-items:center; justify-content:center; width:15px; height:15px; box-sizing:border-box; border-radius:50%; border:1.5px solid " + (isMain ? t.primary : t.border) + ";",
+        _dot: isMain ? "width:7px; height:7px; border-radius:50%; background:" + t.primary + ";" : "display:none;",
+        _onChange: (e) => set({ [k]: e.target.value }),
+        _onMain: () => set({ main: k }),
+      };
+    });
+    return {
+      slots: slots,
+      bad: chk.missing || !!(chk.a || chk.b || chk.main),
+      note: chk.missing ? "이중화는 관제 둘을 골라야 합니다" : (chk.a || chk.b || chk.main) ? "관제 칸을 고쳐야 " + label + " 수 있습니다" : "",
+      help: [v.redund ? "메인 = 처음 시작할 때 활성이 되는 쪽" : "", v.draft && all.some(f => f.live && !f.mine) ? "흐린 줄 = 라이브 관제 — 초안은 쓸 수 없습니다" : ""].filter(Boolean).join(" · "),
+      track: "position:relative; display:inline-flex; width:32px; height:18px; flex:none; border-radius:9px; background:" + (v.redund ? t.primary : (dark ? "rgba(255,255,255,.16)" : "rgba(0,0,0,.16)")) + ";",
+      knob: "position:absolute; top:2px; left:" + (v.redund ? "16px" : "2px") + "; width:14px; height:14px; border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.3);",
+    };
+  }
+
+  // 시뮬레이터 후보 = 소프트웨어 설치본(계열 · 버전)
+  simInstances(kind) {
+    if (kind === "order") return ["probe-simorder 1.4.0 (sim-01)", "probe-simorder 1.3.2 (sim-02)"];
+    return ["probe-simrobot 2.4.1 (sim-01)", "probe-simrobot 2.3.7 (sim-03)"];
+  }
+
+  maps() {
+    return [
+      { name: "1F 창고", vers: ["v3", "v2", "v1"] },
+      { name: "2F 창고", vers: ["v2", "v1"] },
+      { name: "B1 창고", vers: ["v4", "v3"] },
+      { name: "Zone-A 창고", vers: ["v3", "v2"] },
+      { name: "야드 CAD", vers: ["v1"] },
+      { name: "3F 창고", vers: [] },
+    ];
+  }
+
+  activeOrgs() {
+    return ["1공장 운영팀", "그린로지스틱스", "델타 물류센터", "물류사업부", "설비보전팀", "스마트팩토리 코리아", "오션허브 터미널"];
+  }
+
+  icon(name, size) {
+    const sz = size || 13;
+    const svg = (children) => React.createElement("svg", { width: sz, height: sz, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" }, children);
+    if (name === "search") return svg([React.createElement("circle", { key: "a", cx: 11, cy: 11, r: 7 }), React.createElement("path", { key: "b", d: "m20 20-3.5-3.5" })]);
+    if (name === "help") return svg([React.createElement("circle", { key: "a", cx: 12, cy: 12, r: 10 }), React.createElement("path", { key: "b", d: "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" }), React.createElement("path", { key: "c", d: "M12 17h.01" })]);
+    if (name === "list") return svg([React.createElement("path", { key: "a", d: "M9 6h11M9 12h11M9 18h11" }), React.createElement("circle", { key: "b", cx: 4.5, cy: 6, r: 1 }), React.createElement("circle", { key: "c", cx: 4.5, cy: 12, r: 1 }), React.createElement("circle", { key: "d", cx: 4.5, cy: 18, r: 1 })]);
+    if (name === "copy") return svg([React.createElement("rect", { key: "a", x: 9, y: 9, width: 11, height: 11, rx: 2 }), React.createElement("path", { key: "b", d: "M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" })]);
+    return svg([React.createElement("path", { key: "a", d: "m6 9 6 6 6-6" })]);
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
+      headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
+      headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
+    };
+  }
+
+  lifeChip(life, t, dark) {
+    // 35 A — 수명 주기 칩 하나가 라이브(실물 로봇) · 시뮬레이션(초안) · 보관을 든다. 목록 · 상세 · 관제 선택기 같은 모양
+    if (life === "live") return { label: "라이브", bg: dark ? "#66BB6A" : "#2E7D32", color: dark ? "#121212" : "#fff", dot: dark ? "#121212" : "#C5E1A5", border: "transparent" };
+    if (life === "retired") return { label: "보관", bg: t.chipBg, color: t.textMute, dot: t.textFaint, border: "transparent" };
+    return { label: "시뮬레이션", bg: "transparent", color: t.primary, dot: t.primary, border: t.primary };
+  }
+
+  gateChip(gate, t, dark) {
+    if (gate === "pass") return { label: "Pass", color: "#2E7D32" };
+    if (gate === "fail") return { label: "Fail", color: "#D32F2F" };
+    return { label: "–", color: t.textFaint };
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const s = this.state;
+    const dark = !!this.props.dark;
+
+    const filterDefs = [{ key: "all", label: "전체" }, { key: "live", label: "라이브" }, { key: "draft", label: "시뮬레이션" }, { key: "retired", label: "보관" }];
+    const chipBase = "padding:6px 14px; font-size:12.5px; font-weight:600; border-radius:14px; cursor:pointer; border:1px solid " + t.border + "; color:" + t.textMute + "; white-space:nowrap; flex:none;";
+    const chipOn = "padding:6px 14px; font-size:12.5px; font-weight:600; border-radius:14px; cursor:pointer; border:1px solid " + t.primary + "; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") + "; color:" + t.primary + "; white-space:nowrap; flex:none;"
+    const lifeFilters = filterDefs.map(fd => ({ label: fd.label, _style: s.lifeFilter === fd.key ? chipOn : chipBase, _onClick: () => this.setState({ lifeFilter: fd.key, page: 0 }) }));
+
+    let filtered = this.SOLUTIONS.filter(sol =>
+      (s.lifeFilter === "all" || sol.life === s.lifeFilter) &&
+      (s.orgFilter === "all" || sol.org === s.orgFilter) &&
+      (!s.search || sol.name.toLowerCase().indexOf(s.search.toLowerCase()) !== -1)
+    );
+    filtered = [...filtered].sort((a, b) => {
+      const cmp = a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+      return s.sortDir === "asc" ? cmp : -cmp;
+    });
+
+    const PAGE = 6;
+    const start = s.page * PAGE;
+    const pageItems = filtered.slice(start, start + PAGE);
+    const end = Math.min(start + PAGE, filtered.length);
+    const hasPrev = s.page > 0;
+    const hasNext = end < filtered.length;
+
+    // 1페이지 — 고른 솔루션이 오른쪽 상세 카드로 선다(브레드크럼 마지막 칸이 없다)
+    const selId = s.selId !== undefined && s.selId !== null ? s.selId : (filtered[0] ? filtered[0].name : null);
+    const sel = this.SOLUTIONS.filter(x => x.name === selId)[0] || filtered[0] || null;
+
+    const rows = pageItems.map(sol => {
+      const lc = this.lifeChip(sol.life, t, dark);
+      const on = sel && sol.name === sel.name;
+      return {
+        name: sol.name, outdated: sol.outdated,
+        meta: (sol.org || "미지정") + " · 배경 " + sol.mapRef + " · 로봇 " + sol.robotCount + "대",
+        lifeLabel: lc.label,
+        _row: "display:flex; align-items:center; gap:10px; padding:11px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? (dark ? "rgba(66,165,245,.14)" : "rgba(21,101,192,.08)") : "transparent") + "; border-left:3px solid " + (on ? t.primary : "transparent") + ";",
+        _nameStyle: "font-size:13.5px; font-weight:700; color:" + (on ? t.primary : t.text) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+        _metaStyle: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+        _lifeStyle: "flex:none; display:inline-flex; align-items:center; gap:5px; height:20px; box-sizing:border-box; padding:0 9px; border-radius:10px; font-size:11px; font-weight:700; border:1.5px solid " + lc.border + "; background:" + lc.bg + "; color:" + lc.color + ";",
+        _lifeDot: "width:6px; height:6px; border-radius:50%; background:" + lc.dot + ";",
+        _onSelect: () => this.setState({ selId: sol.name, notice: "" }),
+        _onCopy: (e) => { if (e) e.stopPropagation(); this.setState({ addOpen: true, addSeed: "copy", addSeedSrc: sol.name, notice: "", fleet: { redund: false, a: "", b: "", main: "a" } }); },
+      };
+    });
+
+    const curMapObj = this.maps().find(m => m.name === s.addMap);
+    const curMapVers = curMapObj ? curMapObj.vers : ["v1"];
+    const noVersion = curMapVers.length === 0;
+    // 새 솔루션 = 시뮬레이션 — 라이브는 승격만이 만든다(#232)
+    const simMissing = !s.addOrderSim || !s.addRobotSim;
+    const fleetSet = (patch) => this.setState(p => ({ fleet: Object.assign({}, p.fleet, patch) }));
+    const fv = this.fleetVals(t, dark, Object.assign({ draft: true }, s.fleet), fleetSet, "box-sizing:border-box; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px;", "추가할");
+    const addBlocked = !s.addOrg || noVersion || simMissing || fv.bad;
+
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;";
+
+    return {
+      cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:640px; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
+      pageHdr: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 20px; border-bottom:1px solid " + t.border + ";",
+      hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
+      // 제목 = 브레드크럼 마지막 칸(D7) — 메뉴 낱말 「솔루션 관리」가 그대로 선다
+      crumbRoot: "font-size:16px; font-weight:600; color:" + t.textFaint + ";",
+      crumbSep: "font-size:14px; font-weight:600; color:" + t.textFaint + ";",
+      crumb: "font-size:16px; font-weight:700; color:" + t.text + ";",
+      bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:16px 20px 20px;",
+      colList: "flex:none; width:452px; display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      colDetail: "flex:1; min-width:0; display:flex; flex-direction:column; min-height:0; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      colHead: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 16px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + ";",
+      colHeadLeft: "display:flex; align-items:center; gap:8px; min-width:0;",
+      filterBar: "display:flex; flex-direction:column; gap:8px; padding:10px 16px 12px; border-bottom:1px solid " + t.borderSoft + ";",
+      filterRow2: "display:flex; align-items:center; gap:8px; min-width:0;",
+      listHeadRow: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      rowLeft: "flex:1; min-width:0; display:flex; flex-direction:column; gap:3px;",
+      rowNameRow: "display:flex; align-items:center; gap:7px; min-width:0;",
+      listEmpty: pageItems.length === 0,
+      emptyBox: "padding:24px; text-align:center; font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
+      hasSel: !!sel, noSel: !sel,
+      selName: sel ? sel.name : "",
+      selLife: sel ? sel.life : "draft",
+      selOrg: sel ? (sel.org || "미지정") : "",
+      selMapVer: sel ? String(sel.mapRef).split(" ").pop() : "v1",
+      darkVal: dark,
+      phWrap: "flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:40px;",
+      phIcon: "width:64px; height:64px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:" + (dark ? "#262626" : "#f1f3f5") + "; color:" + t.textMute + "; margin-bottom:14px;",
+      phIconEl: this.icon("list", 28),
+      phTitle: "font-size:16px; font-weight:600; color:" + t.textMute + ";",
+      guideWrap: "position:relative; display:flex; align-items:center; flex:none;",
+      guideBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:50%; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; cursor:pointer;",
+      guideBtnHover: "border-color:" + t.primary + "; color:" + t.primary + ";",
+      guideIconEl: this.icon("help", 14),
+      showGuide: !!s.guide,
+      toggleGuide: () => this.setState({ guide: !s.guide }),
+      closeGuide: () => this.setState({ guide: false }),
+      guideScrim: "position:absolute; inset:0; z-index:24; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      guideDrawer: "position:absolute; top:0; right:0; bottom:0; z-index:25; width:380px; max-width:86%; display:flex; flex-direction:column; background:" + t.paper + "; border-left:1px solid " + t.border + "; box-shadow:-8px 0 24px rgba(0,0,0,.18);",
+      guideHead: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:15px 18px; border-bottom:1px solid " + t.border + "; flex:none;",
+      guideHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      guideCloseBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; cursor:pointer;",
+      guideBody: "flex:1; overflow:auto; padding:16px 18px 22px; display:flex; flex-direction:column; gap:18px;",
+      guideSec: "display:flex; flex-direction:column; gap:5px;",
+      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textMute + "; letter-spacing:.03em;",
+      guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
+      guideSections: [
+        { title: "라이브 · 시뮬레이션 · 보관", body: "라이브는 실물 로봇을 제어한다. 새 솔루션은 시뮬레이션으로 시작하고 승격 게이트를 통과하면 라이브가 된다. 라이브를 멈추면 보관된다." },
+        { title: "추가", body: "배경과 발행 버전을 골라 초안으로 시작한다. 복제는 원본의 구성을 가져온다." },
+      ],
+      hdr: "display:flex; align-items:center; justify-content:space-between; padding:16px 20px; border-bottom:1px solid " + t.border + ";",
+      hdrTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
+      countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
+      total: filtered.length,
+      addBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+
+      toolbarRow: "display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 20px; border-bottom:1px solid " + t.border + ";",
+      chipGroup: "display:flex; gap:6px; flex-wrap:wrap;",
+      lifeFilters: lifeFilters,
+      chipGroupWrap: "",
+      filterLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; flex:none;",
+      filterCtrlWrap: "position:relative; flex:1; min-width:0;",
+      filterSelect: "width:100%; box-sizing:border-box; height:30px; padding:0 28px; border-radius:6px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
+      filterSearchIcon: "position:absolute; left:10px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
+      filterChevron: "position:absolute; right:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
+      searchIconEl: this.icon("search", 13),
+      chevronIconEl: this.icon("chevronDown", 13),
+      orgOptions: [{ value: "all", label: "전체 조직", sel: s.orgFilter === "all" }].concat(this.activeOrgs().map(o => ({ value: o, label: o, sel: s.orgFilter === o }))),
+      onOrgFilter: (e) => this.setState({ orgFilter: e.target.value, page: 0 }),
+
+      searchInput: "flex:1; min-width:0; box-sizing:border-box; height:30px; padding:0 10px; border-radius:6px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;",
+      search: s.search,
+      onSearchChange: (e) => this.setState({ search: e.target.value, page: 0 }),
+
+      headCell: headCell,
+      headCellRight: headCell + " text-align:right;",
+      headCellSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
+      arrowName: "font-size:10px; color:" + t.primary + ";",
+      arrowNameChar: s.sortDir === "asc" ? "▲" : "▼",
+      sortByName: () => this.setState({ sortDir: s.sortDir === "asc" ? "desc" : "asc" }),
+
+      rowsBox: "flex:1; overflow:auto;",
+      rows: rows,
+      chipWarn: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:9px; font-size:10.5px; font-weight:700; background:#F57C00; color:" + t.onWarning + ";",
+      textBtn: "flex:none; display:flex; align-items:center; justify-content:center; width:28px; height:28px; box-sizing:border-box; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:4px; cursor:pointer;",
+      copyIconEl: this.icon("copy", 14),
+
+      showNotice: !!s.notice, notice: s.notice,
+      noticeBar: "padding:10px 20px; font-size:12.5px; font-weight:500; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") + "; color:" + t.primary + "; border-top:1px solid " + t.border + ";",
+
+      pager: "display:flex; align-items:center; justify-content:space-between; padding:10px 20px; border-top:1px solid " + t.border + ";",
+      pagerLabel: "font-size:12px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      range: filtered.length ? (start + 1) + "–" + end + " / " + filtered.length : "0 / 0",
+      pagerBtnPrev: "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (hasPrev ? t.text : t.textFaint) + "; font-size:16px; line-height:1; cursor:" + (hasPrev ? "pointer" : "default") + "; display:flex; align-items:center; justify-content:center;",
+      pagerBtnNext: "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (hasNext ? t.text : t.textFaint) + "; font-size:16px; line-height:1; cursor:" + (hasNext ? "pointer" : "default") + "; display:flex; align-items:center; justify-content:center;",
+      prevPage: () => hasPrev && this.setState({ page: s.page - 1 }),
+      nextPage: () => hasNext && this.setState({ page: s.page + 1 }),
+
+      addOpen: !!s.addOpen,
+      openAdd: () => this.setState({ addOpen: true, notice: "", fleet: { redund: false, a: "", b: "", main: "a" } }),
+      closeAdd: () => this.setState({ addOpen: false }),
+      stopClick: (e) => e.stopPropagation(),
+      dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      dlgCard: "width:440px; max-width:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:hidden;",
+      dlgHead: "display:flex; flex-direction:column; gap:5px; padding:18px 20px 12px;",
+      dlgTitle: "font-size:16px; font-weight:700; color:" + t.text + ";",
+      dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:12px;",
+      dlgField: "display:flex; flex-direction:column; gap:5px;",
+      dlgFieldGrow: "flex:1; min-width:0; display:flex; flex-direction:column; gap:5px;",
+      dlgFieldVer: "width:96px; flex:none; display:flex; flex-direction:column; gap:5px;",
+      dlgTwoCol: "display:flex; gap:12px;",
+      dlgLabel: "display:flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
+      reqMark: "font-size:10px; font-weight:700; color:" + t.primary + "; border:1px solid " + t.primary + "; border-radius:3px; padding:0 4px;",
+      dlgInput: "box-sizing:border-box; width:100%; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;",
+      dlgSelect: "box-sizing:border-box; width:100%; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; cursor:pointer;",
+      dlgSeg: "display:flex; gap:6px;",
+      dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      dlgFootNote: "flex:1; min-width:0; margin-right:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
+      dlgCancel: "flex:none; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgPrimary: "flex:none; white-space:nowrap; background:" + (addBlocked ? t.chipBg : t.primary) + "; color:" + (addBlocked ? t.textFaint : "#fff") + "; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:" + (addBlocked ? "default" : "pointer") + ";",
+
+      addName: s.addName,
+      onAddName: (e) => this.setState({ addName: e.target.value }),
+      addOrgEmpty: !s.addOrg,
+      addOrgOptions: this.activeOrgs().map(o => ({ value: o, label: o, sel: s.addOrg === o })),
+      onAddOrg: (e) => this.setState({ addOrg: e.target.value }),
+      addMapOptions: this.maps().map(m => ({ value: m.name, label: m.name, sel: s.addMap === m.name })),
+      onAddMap: (e) => {
+        const m = this.maps().find(x => x.name === e.target.value);
+        this.setState({ addMap: e.target.value, addMapVer: m ? m.vers[0] : "v1" });
+      },
+      addVerOptions: curMapVers.length
+        ? curMapVers.map((v, i) => ({ value: v, label: v + (i === 0 ? " (최신)" : ""), sel: s.addMapVer === v }))
+        : [{ value: "", label: "발행된 버전 없음", sel: true }],
+      onAddMapVer: (e) => this.setState({ addMapVer: e.target.value }),
+      addSeedOptions: [{ k: "blank", label: "빈 솔루션" }, { k: "copy", label: "기존 솔루션 복제" }].map(o => ({
+        label: o.label,
+        _onClick: () => this.setState({ addSeed: o.k }),
+        _style: "flex:1; text-align:center; padding:7px 10px; border-radius:5px; font-size:12.5px; font-weight:600; cursor:pointer; border:1px solid " +
+          (s.addSeed === o.k ? t.primary : t.border) + "; color:" + (s.addSeed === o.k ? t.primary : t.textMute) + "; background:" +
+          (s.addSeed === o.k ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : "transparent") + ";",
+      })),
+
+      fleetSec: "display:flex; flex-direction:column; gap:6px;",
+      fleetHead: "display:flex; align-items:center; justify-content:space-between; gap:10px;",
+      fleetSwRow: "display:inline-flex; align-items:center; gap:8px; cursor:pointer;",
+      fleetSwText: "font-size:12px; font-weight:700; color:" + t.textMute + ";",
+      fleetSwTrack: fv.track, fleetSwKnob: fv.knob,
+      fleetSlots: fv.slots,
+      fleetSlot: "display:flex; flex-direction:column; gap:4px;",
+      fleetSlotRow: "display:flex; align-items:center; gap:10px;",
+      fleetErr: "font-size:11.5px; font-weight:600; line-height:1.5; color:" + t.errInk + ";",
+      fleetHasHelp: !!fv.help, fleetHelp: fv.help,
+      onToggleRedund: () => fleetSet({ redund: !s.fleet.redund, b: "", main: "a" }),
+      dlgHelp: "font-size:11.5px; font-weight:600; line-height:1.5; color:" + t.textFaint + ";",
+      addOrderSimEmpty: !s.addOrderSim,
+      addOrderSimOptions: this.simInstances("order").map(v => ({ value: v, label: v, sel: s.addOrderSim === v })),
+      onAddOrderSim: (e) => this.setState({ addOrderSim: e.target.value }),
+      addRobotSimEmpty: !s.addRobotSim,
+      addRobotSimOptions: this.simInstances("robot").map(v => ({ value: v, label: v, sel: s.addRobotSim === v })),
+      onAddRobotSim: (e) => this.setState({ addRobotSim: e.target.value }),
+
+      addSeedIsCopy: s.addSeed === "copy",
+      addSeedSrcOptions: this.SOLUTIONS.map(x => ({ value: x.name, label: x.name, sel: s.addSeedSrc === x.name })),
+      onAddSeedSrc: (e) => this.setState({ addSeedSrc: e.target.value }),
+      cloneRows: (() => {
+        const src = this.SOLUTIONS.filter(x => x.name === s.addSeedSrc)[0];
+        const rows = [
+          { k: "따라감", v: "배경 핀 · 오버레이 · 규칙 · 시뮬레이션 시나리오" },
+          { k: "새로 고름", v: "관제 · 시뮬레이터" },
+        ];
+        if (src && src.life === "live") rows.push({ k: "쓸 수 없음", v: src.name + "의 라이브 관제", warn: true });
+        return rows.map(r => ({ k: r.k, v: r.v, _k: "flex:none; width:64px; font-size:11.5px; font-weight:700; color:" + (r.warn ? t.errInk : t.textMute) + ";", _v: "flex:1; min-width:0; font-size:12px; font-weight:600; color:" + (r.warn ? t.errInk : t.text) + ";" }));
+      })(),
+      cloneBox: "display:flex; flex-direction:column; gap:5px; padding:9px 11px; border-radius:6px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
+      cloneRow: "display:flex; align-items:baseline; gap:10px;",
+      addBlocked: addBlocked,
+      addFootNote: noVersion ? "이 배경은 발행된 버전이 없어 핀할 수 없습니다"
+        : !s.addOrg ? "조직을 골라야 추가할 수 있습니다"
+        : simMissing ? ((!s.addOrderSim && !s.addRobotSim) ? "시뮬레이터 둘을 골라야 시작할 수 있습니다"
+            : !s.addOrderSim ? "오더 시뮬레이터를 골라야 시작할 수 있습니다"
+            : "로봇 시뮬레이터를 골라야 시작할 수 있습니다")
+        : fv.bad ? fv.note
+        : "만들면 상세로 열립니다",
+      onCreate: () => {
+        if (addBlocked) return;
+        const nm = (s.addName || "새 솔루션").trim();
+        this.SOLUTIONS.unshift({ name: nm, org: s.addOrg, life: "draft", mapRef: (s.addMap || "") + " " + (s.addMapVer || "v1"), outdated: false, robotCount: 0, gate: "none" });
+        this.setState({ addOpen: false, addName: "", notice: "", selId: nm, lifeFilter: "all", page: 0 });
+      },
+    };
+  }
+}
+
+</script>
+</body>
+</html>

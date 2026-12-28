@@ -1,0 +1,10 @@
+# REQ-104 T3 양보 — 돌아갈 길 없는 고리에서 한 대가 대기 노드로 물러남 (ADR-103 D5 · #401)
+
+| 항목 | 내용 |
+| --- | --- |
+| 요청자 | 주 세션 #401 |
+| 범위 | `3cb56f94..afc79b26` 의 코드 커밋 **하나** = `afc79b26`(관제 — `FleetCore::give_way` · `give_way_answer` · `held_for_giving_way` · `task_priority` · `being_sent_round` · `clear_the_way` · `YieldRank` · `GiveWay` · `call_back_from_wait` 의 물러나는 로봇 제외 · 취소 미도달 · 작업 완료 · 미션 종료 정리 · `SitePolicy::laden_yield` = `traffic.laden` · 시험대 `Scene::sent` · `laden` · `laden_holding` · `Outcome::aside` · `set_up_whole`) |
+| 렌즈 | ① **고리 판정** — `give_way` 는 고리 전원이 그 틱 `reroute_blocked` 에서 「돌아갈 길 없음」(`no_way_round`)일 때만 건다. 전원이 노드 · 통로 대기가 아닌 고리(구역 대기가 섞임)는 걸리지 않는다 — 그것이 맞는지 · 돌아가기 판정이 시간 조건(`reroute_after_ms` · `may_change_course` · `where_course_changes`)으로 건너뛴 로봇이 있는 고리가 영영 양보에 닿지 못하는 꼴이 있는지. ② **물러나는 동안** — 취소 답(`give_way_answer`) 뒤 작업은 `Pending` 이지만 `held_for_giving_way` 가 배정에서 뺀다(대기 이동이 `wait_moves` 에 있는 동안). 이동이 실패 · 끊김 · 로봇 트립으로 사라질 때 작업이 다시 나가는지 · 이동이 돌아가기(`reroute_cancels` 경로)로 새 id 를 받을 때 보류가 유지되는지 · 같은 틱에 밀기(`push_idle_blockers`)나 `send_idle_to_wait` 이 같은 로봇에 다른 이동을 덮어쓰는 꼴이 있는지. ③ **자리** — `free_wait_node_where` 에 넘기는 `off`(다른 로봇들의 `nodes_held_ahead`)와 허용 조건(다른 로봇들의 전체 경로 위가 아님)이 「상대가 요청한 자원 · 상대의 남은 경로」(D5)를 덮는지 · 지나온 경로까지 빼서 쓸 수 있는 자리를 놓치는지. ④ **짐** — `carrying_robots()` 로 짐 판정 · `holds` 에서 짐 든 로봇을 후보에서 빼는 것 · 짐 든 로봇이 물러난 뒤 작업이 `allocate_pinned` 로 같은 로봇에 돌아오는지(`laden` 은 자유 배정에서 잠김). ⑤ **취소 답의 경쟁** — 같은 작업에 돌아가기 취소와 양보 취소가 함께 서는 꼴(`being_sent_round` · `yield_cancels` 검사)이 막혔는지 · 늦은 취소 사본이 대기 이동을 끊지 않는지 |
+| 알려진 것 | 게이트(Windows · HEAD `afc79b26`) = fmt · clippy workspace 둘 · 관제 `PROBE_REQUIRE_DB=1` 1,096/0 · `probe-system` 43/0(관제 크레이트에 기대는 크레이트가 없어 `cargo test --workspace` 는 돌리지 않음). 변이 = Y1 `give_way` 호출 끔 → TC-12 · 짐 장면 깸 · Y2 배정 보류 끔 → TC-12 · 짐 장면 깸 · Y3 `holds` 무시 → 짐 장면만 깸. **시험하지 않은 것** = 실제 로봇 · ⑱ 주행(50 대 주행에서 양보가 걸리는 꼴이 나오는지) · 세 대 이상 고리의 양보(시험대 장면 없음) · 주문 우선순위가 다른 두 로봇의 양보 순서(순위 함수 · `task_priority` 단위 시험만) · 회피 링크 끝 · 통행 방향 쪽 자리 고르기(T3b 몫 · 구현 안 함) |
+| 배경 | ADR-103 D5 · §#401 구현 · TASK-236 TC-12 · 세션 로그 #401 §T3 양보 |
+| 기준점 | `afc79b26` — develop · 이 요청을 쓸 때의 코드 head |

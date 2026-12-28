@@ -1,0 +1,20 @@
+[package]
+name = "probe-clock"
+version = "0.1.0"
+description = "SimClock, DeterminismLevel, and Seeded RNG for Probe"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+rand = { version = "0.9", features = ["small_rng"] }
+rand_chacha = "0.9"
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

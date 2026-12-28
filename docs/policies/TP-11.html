@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-11_끝나면 대기 자리로</title>
+<meta name="claude:search" content="일을 마친 로봇이 길에 남아 남을 막지 않도록 관제가 대기 자리로 보내는 규칙을 그림으로 설명합니다. 기종별 자리, 가까운 빈 자리 고르기, 자리가 모자랄 때를 단계 버튼으로 봅니다. AMR 대기 위치 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-11 · 상태: 검증 · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-11 · Status: verified · based on the code of 2026-12-25</p>
+<h1 data-l="ko">일이 끝나면 대기 자리로</h1>
+<h1 data-l="en">Go to a waiting spot when done</h1>
+<p><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF"><span data-l="ko">← 목차</span><span data-l="en">← Contents</span></a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">B에서 일을 마친 로봇이 그대로 서 있습니다. A는 C로 가야 하는데 지나갈 수 없습니다. 작업 자리, 도크 입구, 통로 끝은 다음 로봇도 쓰는 곳입니다.</p>
+<p data-l="en">A robot that finished its job at B just stays there. A has to reach C but cannot get past. Work spots, dock entries and lane ends are places the next robot needs too.</p>
+<p class="legend" data-l="ko">그림은 시험 장면의 지점 이름과 좌표입니다(A에서 M까지 10 m). P = 대기 자리, 옅은 사각 = 대기 구역.</p>
+<p class="legend" data-l="en">Spot names and positions are those of a test scene (A to M is 10 m). P = waiting spot, pale box = waiting zone.</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. How it works</h2>
+<div class="card">
+<p data-l="ko">일이 없고 짐을 싣지 않은 로봇은 관제가 대기 자리로 보냅니다(기본 설정). 충전을 마친 로봇도 같습니다. 현장에서 「그 자리에서 기다림」으로 바꿀 수 있습니다.</p>
+<p data-l="en">A robot with no work and no load is sent to a waiting spot (default setting). A robot that finished charging is too. A site can change this to "wait where it is".</p>
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">점으로 이은 선 = 가는 길 · 파랑 A는 리프트형, 주황 B와 자주 C는 다른 기종</p>
+<p class="legend" data-l="en">Dotted line = way driven · blue A is a lift-type robot, orange B and purple C are another model</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">안 풀리는 경우: 대기 자리가 다 찼다</h3>
+<h3 data-l="en">Not solved: every waiting spot is taken</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">B의 로봇은 갈 곳이 없어 그 자리에 남습니다. 5초마다 다시 찾습니다. 남의 길을 막으면 <a href="https://claude.ai/artifact/CwFLtR33TwpujUEpa1hdoK">돌아가기</a>나 <a href="https://claude.ai/artifact/BmWDDQdzE2MswhwEfLi3KG">비켜 세우기</a>를 씁니다. 둘 다 안 되면 그 길을 지나야 하는 새 일을 미루고, 30초(기본) 넘게 밀리면 알람을 올립니다.</p>
+<p data-l="en">The robot at B has nowhere to go and stays. The fleet manager looks again every 5 seconds. If it blocks others, they are <a href="https://claude.ai/artifact/CwFLtR33TwpujUEpa1hdoK">sent another way</a> or it is <a href="https://claude.ai/artifact/BmWDDQdzE2MswhwEfLi3KG">moved aside</a>. If neither works, new jobs that must pass it are held back, and an alarm is raised after 30 seconds (default).</p>
+</div>
+<div class="card">
+<h3 data-l="ko">그 밖에 안 풀리는 경우</h3>
+<h3 data-l="en">Other cases not solved</h3>
+<ul>
+<li data-l="ko">짐을 실은 로봇, 고장 난 로봇, 자기 위치를 모르는 로봇은 보내지 않습니다.</li>
+<li data-l="en">A loaded robot, a faulted robot, or one that does not know where it is, is not sent.</li>
+<li data-l="ko">자리는 기종별로만 정할 수 있습니다. 로봇 한 대에 전용 자리를 주지는 못합니다.</li>
+<li data-l="en">Spots can be set aside per robot model only, not for one particular robot.</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3>
+<h3 data-l="en">Costs and risks</h3>
+<ul>
+<li data-l="ko">일 없이 달리는 거리가 생기고 배터리를 씁니다. 길 위의 차량도 늘어납니다.</li>
+<li data-l="en">Robots drive without a job, which uses battery and adds traffic.</li>
+<li data-l="ko">서 있던 로봇이 새 일 없이도 움직입니다. 주변 사람이 알고 있어야 합니다.</li>
+<li data-l="en">A standing robot starts moving without a new job. People nearby need to know this.</li>
+<li data-l="ko">지도에 대기 자리가 로봇 수만큼 필요합니다. 모자라면 위의 상황이 생깁니다.</li>
+<li data-l="en">The map needs about as many waiting spots as there are robots. With too few, the case above happens.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var t=PK.t;
+var S=PK.stage({
+  nodes:{A:[0,0],M:[10,0],B:[20,0],C:[35,0]},
+  links:[["A","M","two"],["M","B","two"],["B","C","two"]],
+  scale:17,pad:62,view:[0,-6,35,6],
+  labels:{A:[0,32],M:[0,32],B:[0,32],C:[0,32]}
+});
+function A(p,o){return S.robot(p,"a","A",o)}
+function B(p,o){return S.robot(p,"b","B",o)}
+function C(p,o){return S.robot(p,"c","C",o)}
+/* Wait zone, waiting spots and their words, drawn under the robots. */
+function base(){
+  return S.zone(5,-2.6,15,2.6,t("대기 구역","Waiting zone"))+S.graph()+S.parking("A")+S.parking("M")+S.parking("C")+
+    S.text("A",t("리프트형만","Lift type only"),{dy:50,cls:"nid"})+S.text("B",t("일하는 자리","Work spot"),{dy:50,cls:"nid"});
+}
+function draw(label,body){return S.svg(base()+body,label)}
+function say(p,ko,en,c){return S.text(p,t(ko,en),{dy:-28,c:c||"fg"})}
+
+var steps=[
+[["대기 자리 셋","Three waiting spots"],
+ ["A는 리프트형만 설 수 있는 자리, M은 대기 구역 안의 자리, C는 누구나 설 수 있는 자리입니다.","A takes lift-type robots only, M lies in a waiting zone, and C takes any robot."],
+ function(){return draw(t("대기 자리 A, M, C","Waiting spots A, M and C"),"")}],
+[["B에서 일이 끝납니다","A job ends at B"],
+ ["리프트형 로봇 A가 일을 마쳤고 다음 일이 없습니다. 짐도 없습니다.","Lift-type robot A has finished and has no next job. It carries nothing."],
+ function(){return draw(t("A가 B에서 일을 마친 장면","A has finished at B"),A("B")+say("B","일 끝","Done"))}],
+[["자기 기종 자리가 먼저입니다","Its own kind of spot comes first"],
+ ["M이 더 가깝지만, 리프트형 전용 자리 A가 비어 있으면 A로 갑니다.","M is nearer, but if the lift-only spot A is free, the robot goes to A."],
+ function(){return draw(t("A가 M을 지나 A 자리로 가는 장면","A drives past M to spot A"),S.path(["B","M","A"],"a")+A("A"))}],
+[["다른 기종은 가까운 빈 자리로","Others take the nearest free spot"],
+ ["B는 A 자리에 설 수 없어 M으로 갑니다. 「가깝다」는 직선 거리가 아니라 달려갈 길로 잽니다.","B may not use spot A, so it goes to M. \"Nearest\" is measured along the way it drives, not in a straight line."],
+ function(){return draw(t("B가 M으로 가는 장면","B goes to M"),S.path(["B","M"],"b")+A("A")+B("M"))}],
+[["임자 있는 자리는 건너뜁니다","Taken spots are skipped"],
+ ["누가 서 있거나 가고 있는 자리는 고르지 않습니다. C 로봇은 더 먼 C 자리로 갑니다.","A spot with a robot on it or heading to it is not chosen. Robot C goes to the farther spot C."],
+ function(){return draw(t("C가 가장 오른쪽 자리로 가는 장면","C goes to the far spot"),S.path(["B","C"],"c")+A("A")+B("M")+C("C"))}],
+[["가는 중에 일이 오면 바로 받습니다","A job on the way is taken at once"],
+ ["대기 자리에 닿기 전이라도 일이 생기면 이동을 거두고 일을 줍니다.","If work appears before the robot reaches the spot, the move is called off and the job is given."],
+ function(){return draw(t("B가 M으로 가다가 일을 받아 C로 가는 장면","On its way to M, B gets a job and heads to C"),
+   S.path(["B","M"],"b",0,true)+S.cross([12.5,0])+S.path([[16,0],"C"],"b")+B([16,0])+say([16,0],"새 일","New job","ok"))}],
+[["자리가 모자라면 비켜 줍니다","Short of spots: make room"],
+ ["B가 갈 수 있는 M에 리프트형 A가 서 있습니다. A는 자기 자리로 갈 수 있으니 옮기고, B가 M을 받습니다.","A lift-type robot stands on M, which B may use. It has a spot of its own to go to, so it moves there and B gets M."],
+ function(){return draw(t("A가 M에서 A 자리로 옮기고 B가 M으로 가는 장면","A moves from M to its own spot and B takes M"),
+   S.path(["M","A"],"a",-6)+S.path(["B","M"],"b",6)+A("A")+say("A","① 먼저","① first")+B("B")+say("B","② 다음","② next")+C("C"))}]
+];
+PK.stepper("fig-step",steps);
+
+PK.onLang(function(){
+  document.getElementById("fig-problem").innerHTML=draw(t("일을 마친 로봇이 B에 남아 A가 C로 못 가는 장면","A finished robot stays at B and A cannot reach C"),
+    S.path(["M","B","C"],"a")+B("B")+say("B","일 끝, 그대로","Done, still here","bad")+A("M",{wait:1})+S.waits("M","B",60));
+  document.getElementById("fig-limit").innerHTML=draw(t("대기 자리가 모두 차서 B의 로봇이 남는 장면","All waiting spots are taken, so the robot at B stays"),
+    A("A")+S.robot("M","g","D")+C("C")+B("B")+say("B","갈 곳 없음","Nowhere to go","bad"));
+});
+})();
+</script>
+</body>
+</html>

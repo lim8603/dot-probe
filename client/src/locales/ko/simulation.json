@@ -1,0 +1,267 @@
+{
+  "loading": "불러오는 중…",
+  "conn": {
+    "live": "연결됨",
+    "stale": "연결 끊김 · 마지막 값",
+    "unauthorized": "인증 만료 · 새로고침 필요"
+  },
+  "picker": {
+    "barLabel": "시뮬레이션 솔루션",
+    "pick": "시뮬레이션 솔루션 선택",
+    "none": "실행 중인 시뮬레이션이 없습니다",
+    "noResults": "검색 결과가 없습니다.",
+    "consoleUnknown": "{{name}} 주문 시뮬레이터 주소를 읽지 못했습니다",
+    "boundElsewhere": "이 주문 시뮬레이터는 지금 다른 솔루션을 실행 중입니다",
+    "boundElsewhereName": "실행 중인 솔루션: {{name}}",
+    "groupRunning": "실행 중",
+    "groupIdle": "대기"
+  },
+  "runBar": {
+    "stopped": "정지됨",
+    "start": "시작",
+    "stop": "정지",
+    "reset": "리셋",
+    "controlFailed": "제어 요청이 실패했습니다: {{detail}}",
+    "notStartedBySolution": "아직 어느 솔루션도 이 시뮬레이터를 켜지 않았습니다 — 솔루션을 시뮬레이션 모드로 시작하세요",
+    "runningAt": "실행 중 · {{rate}}×",
+    "elapsedAt": "경과 {{time}}"
+  },
+  "reconcile": {
+    "title": "대조",
+    "published": "발행",
+    "accepted": "수용",
+    "rejected": "거부",
+    "cancelled": "취소",
+    "completed": "완료",
+    "failed": "실패",
+    "deadline_exceeded": "기한 초과",
+    "inFlight": "진행 중 {{count}}건",
+    "unreachable": "도달 실패 {{count}}건",
+    "orphaned": "관제 재시작으로 잃은 주문 {{count}}건",
+    "unreachableHint": "관제가 거부한 것이 아니라 요청이 닿지 않았습니다",
+    "diversion": {
+      "cancel_refused": "취소 거절",
+      "destination_changed": "목적지 바뀜",
+      "destination_refused": "목적지 변경 거절",
+      "destination_unanswered": "목적지 변경 답 없음",
+      "other": "그 밖"
+    }
+  },
+  "schedules": {
+    "defaultJobName": "기본 시나리오",
+    "title": "예약 목록",
+    "paused": "일시정지",
+    "col": {
+      "name": "예약",
+      "period": "주기",
+      "next": "다음",
+      "action": "액션"
+    },
+    "empty": {
+      "title": "예약이 없습니다",
+      "body": "예약이 없으면 주문이 나가지 않습니다 — 솔루션을 시뮬레이션으로 시작하면 시나리오의 예약이 들어옵니다.",
+      "boundBody": "시작해도 주문이 나가지 않습니다. 행 추가로 예약을 먼저 걸어 주세요."
+    },
+    "add": "추가",
+    "addUnbound": "솔루션이 결속되면 편집할 수 있습니다 — 시뮬레이션 솔루션을 시작해 주세요.",
+    "delete": "{{name}} 삭제",
+    "all": "전체 예약",
+    "allSub": "활성 {{active}} / {{total}} · 시간당 {{perHour}}건",
+    "search": "이름 · 출발 · 목적지",
+    "filter": {
+      "label": "예약 상태",
+      "all": "전체",
+      "active": "활성",
+      "paused": "일시정지"
+    },
+    "noMatch": "조건에 맞는 예약이 없습니다",
+    "foot": "시간당 예상 {{perHour}}건 · 다음 발행 {{next}}",
+    "footIdle": "시간당 예상 {{perHour}}건",
+    "pause": "{{name}} 일시정지",
+    "resume": "{{name}} 재개"
+  },
+  "recent": {
+    "title": "발행 기록",
+    "empty": "아직 발행된 주문이 없습니다",
+    "col": {
+      "time": "시각",
+      "order": "주문",
+      "schedule": "예약",
+      "result": "결과",
+      "action": "액션",
+      "reason": "사유"
+    },
+    "withdraw": "취소",
+    "withdrawing": "취소 중…",
+    "withdrawError": {
+      "forbidden": "권한 없음",
+      "refused": "관제가 받지 않음",
+      "unreachable": "관제에 닿지 못함"
+    },
+    "filterLabel": "결과",
+    "reasonLabel": "거부 사유",
+    "noMatch": "조건에 맞는 발행이 없습니다",
+    "group": {
+      "all": "전체",
+      "in_flight": "진행 중",
+      "completed": "완료",
+      "rejected": "거부",
+      "cancelled": "취소",
+      "failed": "실패",
+      "deadline_exceeded": "기한 초과",
+      "exception": "예외 대기",
+      "unreachable": "도달 실패",
+      "orphaned": "재시작으로 잃음"
+    },
+    "sameName": "같은 이름의 예약이 {{count}}건 있어 그 발행이 함께 보입니다 — 발행 기록은 예약을 이름으로만 적습니다",
+    "cancelRefused": "취소 거절: {{why}}",
+    "divertedTo": "새 목적지 {{place}}"
+  },
+  "result": {
+    "received": "접수됨",
+    "processing": "진행 중",
+    "exception": "예외 대기",
+    "completed": "완료",
+    "partially_completed": "부분 완료",
+    "failed": "실패",
+    "deadline_exceeded": "기한 초과",
+    "orphaned": "재시작으로 잃음",
+    "rejected": "거부됨",
+    "cancelled": "취소됨",
+    "refused": "거부됨",
+    "unreachable": "도달 실패"
+  },
+  "cancelKind": {
+    "before_start": "할당 전 취소",
+    "in_flight": "할당 뒤 취소"
+  },
+  "missionCount": "임무 {{count}}건",
+  "reasons": {
+    "destination_unavailable": "목적지 사용 불가",
+    "no_route": "경로 없음",
+    "no_capable_robot": "능력 맞는 로봇 없음",
+    "position_unknown": "위치 미상",
+    "queue_overflow": "대기열 초과",
+    "fleet_not_ready": "관제 미준비",
+    "external_id_conflict": "주문 번호 충돌"
+  },
+  "empty": {
+    "noSimulator": {
+      "title": "주문 시뮬레이터가 꺼져 있습니다",
+      "body": "솔루션을 시뮬레이션으로 시작하면 켜집니다."
+    }
+  },
+  "dialog": {
+    "addTitle": "예약 행 추가",
+    "editTitle": "예약 편집 — {{name}}",
+    "name": "이름 · 설비",
+    "origin": "출발",
+    "destination": "목적지",
+    "period": "주기(초)",
+    "periodInvalid": "1 이상의 정수를 입력하세요",
+    "jitterInvalid": "0 이상의 정수를 입력하세요",
+    "limit": "발행 한도(건)",
+    "limitNone": "비우면 무한",
+    "limitHint": "이만큼 발행하면 이 예약은 멈춥니다. 솔루션을 멈췄다 다시 시작하거나 「리셋」을 누르면 0부터 다시 셉니다.",
+    "jitter": "편차(초)",
+    "payload": "운반물 종류",
+    "priority": "우선순위",
+    "priorityLevel": {
+      "0": "낮음",
+      "1": "보통",
+      "2": "높음",
+      "3": "긴급"
+    },
+    "paused": "일시정지로 추가",
+    "cancel": "취소",
+    "save": "저장",
+    "add": "추가",
+    "nameTaken": "같은 이름의 예약이 있습니다 — 발행 기록이 두 예약을 가르지 못합니다"
+  },
+  "title": "주문 시뮬레이션",
+  "settings": {
+    "title": "전체 예약 설정",
+    "cancelRate": "취소 비율",
+    "cancelRateHint": "발행한 주문 가운데 이 비율을 상위가 거두는 것처럼 취소합니다. 할당 전의 취소와 할당 뒤의 취소가 섞여 나옵니다.",
+    "cancelRateInvalid": "0 – 100",
+    "seed": "난수 씨앗",
+    "seedHint": "예약의 편차와 취소할 주문을 뽑는 난수의 시작값입니다. 씨앗과 예약이 같으면 같은 간격으로 발행하고 같은 주문을 취소합니다.",
+    "seedInvalid": "0 이상의 정수를 입력하세요",
+    "noJob": "예약을 하나 추가하면 고칠 수 있습니다",
+    "cancelDestination": "취소 거절 때 보낼 곳",
+    "cancelDestinationHint": "운반물이 로봇에 있어 관제가 취소를 거절하면, 그 운반물을 이곳으로 보내 달라고 관제에 요청합니다. 비우면 그 주문의 출발지입니다.",
+    "toOrigin": "주문의 출발지",
+    "firstFiring": "첫 발행",
+    "firstFiringHint": "시작하거나 리셋한 뒤 예약마다 첫 주문을 언제 내는지 정합니다. 이미 도는 예약의 다음 발행은 그대로입니다.",
+    "firingOwn": "시뮬레이터 기본",
+    "firing": {
+      "one_period_out": "한 주기 뒤",
+      "spread": "첫 주기 안에 고르게"
+    }
+  },
+  "steps": {
+    "title": "작업 단계",
+    "planned": "관제가 정함",
+    "dictated": "직접 지정",
+    "hint": "주문은 출발과 목적지 대신 이 순서를 따릅니다.",
+    "add": "단계 추가",
+    "kindOf": "{{n}}단계 종류",
+    "targetOf": "{{n}}단계 대상",
+    "up": "{{n}}단계 위로",
+    "down": "{{n}}단계 아래로",
+    "delete": "{{n}}단계 삭제",
+    "empty": "단계를 하나 이상 추가하세요",
+    "dropFirst": "받기보다 놓기가 먼저 있어 관제가 이 예약의 주문을 모두 거부합니다",
+    "kind": {
+      "move": "이동",
+      "pick": "받기",
+      "drop": "놓기",
+      "work_instruction": "작업 지시"
+    }
+  },
+  "detail": {
+    "none": "없음",
+    "route": "출발 → 목적지",
+    "period": "주기",
+    "next": "다음 발행",
+    "published": "누적 발행",
+    "limit": "발행 한도",
+    "unlimited": "무한",
+    "payload": "운반물",
+    "priority": "우선순위",
+    "reservations": "예약",
+    "active": "활성",
+    "perHour": "시간당 예상",
+    "inflow": "목적지별 유입",
+    "count": "{{count}}건",
+    "stateActive": "활성",
+    "stateDone": "발행 끝",
+    "pause": "일시정지",
+    "resume": "재개",
+    "edit": "편집"
+  },
+  "server": {
+    "order_sim": {
+      "token_refused": "주문 시뮬레이터가 로그인 정보를 받아들이지 않았습니다 — 다시 로그인하세요",
+      "role_required": "주문 시뮬레이터는 Developer 또는 Administrator 역할만 다룰 수 있습니다",
+      "not_started": "아직 어느 솔루션도 이 시뮬레이터를 켜지 않았습니다 — 솔루션을 시뮬레이션 모드로 시작하세요",
+      "withdrawal_not_taken": "관제가 주문 취소를 받지 않았습니다",
+      "withdrawal_refused": "관제가 주문 취소를 거절했습니다: {{reason}}",
+      "fleet_unreachable": "관제에 닿지 못해 주문을 취소하지 못했습니다 — 관제가 켜져 있는지 확인하세요"
+    }
+  },
+  "cancelRefusal": {
+    "payload_aboard": "운반물이 로봇에 있음",
+    "payload_may_be_aboard": "운반물이 로봇에 있을 수 있음"
+  },
+  "destinationRefusal": {
+    "unknown_order": "관제에 없는 주문",
+    "ended": "이미 끝난 주문",
+    "not_taken_in": "아직 접수 전",
+    "unavailable": "쓸 수 없는 자리",
+    "no_route": "경로 없음",
+    "handover_started": "이미 내리는 중",
+    "not_confirmed_aboard": "운반물 확인 안 됨",
+    "not_one_drop": "내릴 곳이 하나가 아님"
+  }
+}

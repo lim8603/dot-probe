@@ -1,0 +1,663 @@
+syntax = "proto3";
+package probe.agent;
+
+import "common.proto";
+
+// ── Upper axis: Solution <-> probe-agent ─────────────────────────────
+//
+// The agent is a delegate, not a courier (ADR-048): it takes delegated work from
+// above and commands and queries the managed software below. This file holds the
+// upper axis only.
+//
+// The lower axis (agent <-> managed software) is a public contract that third-party
+// vendors implement, so it lives in `managed_sw.proto`. Keeping it separate means the
+// document handed to a vendor does not carry our internal remote-command surface.
+//
+// Each direction has its own service: a service can only have one provider, and the
+// agent is the server for control but the client for reporting.
+//
+// This axis speaks of hosts, matching the `sw_instances` ledger: the subject is the
+// machine the software runs on, not a robot instance.
+
+// ── Discovery ─────────────────────────────────────────────────────────
+
+// Discovery reply payload. The UDP broadcast reply and the mDNS TXT record carry the
+// same fields so the ledger sees one shape from both paths (ADR-047 Decision 1).
+//
+// A reply is only a candidate. It becomes an `sw_instances` row when an
+// Administrator approves it; discovery is not trust (ADR-047 Decision 3).
+message AgentAnnouncement {
+  // Persisted on the host and stable across restarts, so repeated replies fold into one candidate.
+  string agent_id = 1;
+  string host_name = 2;
+  // Port `AgentControlService` listens on. The address is deliberately absent: the
+  // source the receiver observes (UDP source address or mDNS A record) beats an address
+  // the responder claims (NAT, multiple NICs, false claims).
+  uint32 control_port = 3;
+  string agent_version = 4;
+  // "windows" / "linux" / "macos"; selects the install procedure in a release.
+  string os = 5;
+  // Version of the discovery payload itself. The agent answers any readable probe
+  // regardless of version; the receiver keeps the candidate with this value and decides
+  // compatibility.
+  uint32 protocol_version = 6;
+  // Echoes the probe's nonce so the receiver accepts only this round's replies; a late
+  // reply from an earlier round would keep a vanished host as a candidate. Empty on the
+  // mDNS path, which has no probe.
+  string nonce = 7;
+  // The Solution server this host is enrolled with; empty when none. A hint for another
+  // server's scan: the agent itself refuses a second server's `Enroll` (ADR-047 Amendment 2).
+  // UDP path only; the mDNS record is fixed at start.
+  string owner_server_id = 8;
+  string owner_server_name = 9;
+}
+
+// UDP broadcast probe. Solution sends it to the subnet and agents reply with
+// `AgentAnnouncement`. The nonce marks the round.
+message AgentProbe {
+  uint32 protocol_version = 1;
+  string nonce = 2;
+}
+
+// ── AgentControlService ───────────────────────────────────────────────
+// Provider: probe-agent (listens on the host) · Consumer: Solution
+//
+// After approval this surface uses the ADR-041 trust model; it adds no new one.
+//
+// A host enrolled with a server takes commands (stage, install, control, rollback, configure,
+// time) only from that server: every call carries the caller's server id in the
+// `probe-server-id` metadata, and the agent refuses a different one with PERMISSION_DENIED.
+// Reads and `ReadClock` are open. A host enrolled with nobody takes commands from anyone
+// (ADR-047 Amendment 2).
+service AgentControlService {
+  // Liveness and what the host holds. Right after approval Solution uses this to set
+  // the ledger `state` for the first time; until then it is `Unknown`, never an
+  // unobserved `Running`.
+  rpc GetStatus(GetStatusRequest) returns (AgentStatus);
+
+  // What this host is: the machine itself, not what runs on it.
+  //
+  // A separate call because the lifetimes differ. Indicators change every second and
+  // travel on the health stream; these values change when someone opens the machine.
+  // `HostIndicators` carries only their `revision`.
+  //
+  // Never put this in the discovery reply. Broadcast is unauthenticated, so hardware
+  // specs and a NIC list there would broadcast reconnaissance data. This call runs on the
+  // authenticated control surface (ADR-041).
+  //
+  // Fails rather than returning empty values when the host cannot be read, so callers
+  // can tell "no CPU" from "could not ask".
+  rpc GetHostInfo(GetHostInfoRequest) returns (HostInfo);
+
+  // Staging and installing are separate phases: `Stage` only downloads and never
+  // installs, so it may run while the robot works; only `Install` requires the safety
+  // conditions (ADR-048 Decision 1). Progress streams end with a frame carrying the
+  // error on failure.
+  rpc Stage(StageCommand) returns (stream TransferProgress);
+  rpc Install(InstallCommand) returns (stream InstallProgress);
+  rpc Control(ControlCommand) returns (ControlAck);
+  rpc Rollback(RollbackCommand) returns (stream InstallProgress);
+
+  // What Solution owns about one managed program: the operator's options and the
+  // install's ledger id. Solution sends them when they change, after an install and
+  // when the agent reports another value; the agent keeps them in its ledger so they
+  // survive its own restart.
+  rpc Configure(ConfigureCommand) returns (ControlAck);
+
+  // The host's wall clock, stamped on arrival and on reply. Solution keeps the send and
+  // receive stamps and works out offset and round trip the NTP way (TASK-194).
+  rpc ReadClock(ReadClockRequest) returns (ClockReading);
+
+  // Approval tells the host which server it now belongs to. A host enrolled with another
+  // server refuses unless `take_over` is set; a person asked for that (ADR-047 Amendment 2).
+  // The owner enrolling again proves itself with its `probe-owner-token` metadata.
+  rpc Enroll(EnrollRequest) returns (EnrollReply);
+  // The owner lets go, when its ledger row is deleted: judged by its `probe-owner-token`
+  // metadata. Anyone else is refused.
+  rpc Leave(LeaveRequest) returns (ControlAck);
+
+  // Points the OS time service (chrony, w32time): the server's host serves and follows the
+  // site NTP or its own clock, every other host follows the server's host (ADR-080).
+  rpc SetTimeRole(TimeRoleRequest) returns (TimeReply);
+  // Measure again now and step to it.
+  rpc ResyncTime(ResyncTimeRequest) returns (TimeReply);
+  // What the OS time service says.
+  rpc GetTimeStatus(GetTimeStatusRequest) returns (TimeReply);
+
+  // Runs a file shipped inside an installed release and streams what it prints (ADR-083).
+  // Only a file of the signed release runs: the path is relative to the installed version's
+  // folder, and the file must still match the same entry of the signed artifact byte for
+  // byte. Nothing is handed to a shell. The caller decides what to run and reads the result;
+  // the agent only runs it. Refused before the stream opens when the package is unknown,
+  // busy (install, rollback or another run) or the file does not verify. Once started, a
+  // run finishes even if the caller goes away, unless it outlives its time limit.
+  rpc Exec(ExecCommand) returns (stream ExecOutput);
+}
+
+message ExecCommand {
+  probe.common.MessageEnvelope envelope = 1;
+  string package_name = 2;
+  // As the entry is named in the release archive, relative to the version's folder;
+  // empty runs the package's own executable, whatever its name on the host's OS.
+  // `.ps1` runs under PowerShell (`-File`) and `.sh` under `sh`; anything else runs as is.
+  string path = 3;
+  // Passed as separate arguments, never through a shell.
+  repeated string args = 4;
+  // 0 takes the default (10 minutes); at most 86400. Past it the whole process tree is
+  // killed.
+  uint32 timeout_secs = 5;
+  // What happens to the processes the file started once the file itself has ended.
+  ExecDescendants descendants = 6;
+}
+
+// Unspecified keeps them: a file whose job is to start something, a database for one,
+// must leave it running.
+enum ExecDescendants {
+  EXEC_DESCENDANTS_UNSPECIFIED = 0;
+  // They go on running; the agent stops reading their output.
+  EXEC_DESCENDANTS_KEEP = 1;
+  // They are killed with the file's end, so a run leaves nothing behind.
+  EXEC_DESCENDANTS_END = 2;
+}
+
+// Output in arrival order. The last frame carries `end`.
+message ExecOutput {
+  probe.common.MessageEnvelope envelope = 1;
+  bytes stdout = 2;
+  bytes stderr = 3;
+  ExecEnd end = 4;
+}
+
+message ExecEnd {
+  // Absent when the program did not end on its own (timed out, or could not be waited on).
+  optional int32 exit_code = 1;
+  bool timed_out = 2;
+  // Output past the cap (1 MiB across both streams) was dropped.
+  bool truncated = 3;
+  // Why the run did not complete normally; empty when it did.
+  string error = 4;
+}
+
+message TimeRoleRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // true: serve the others and follow `upstream` (empty = own clock). false: follow `server`.
+  bool serve = 2;
+  repeated string upstream = 3;
+  string server = 4;
+}
+
+message ResyncTimeRequest {
+  probe.common.MessageEnvelope envelope = 1;
+}
+
+message GetTimeStatusRequest {
+  probe.common.MessageEnvelope envelope = 1;
+}
+
+// `ok` false carries the reason (no right to change the time settings, no known time service,
+// the tool's own message). The status is read after the change, when it can be.
+message TimeReply {
+  probe.common.MessageEnvelope envelope = 1;
+  bool ok = 2;
+  string reason = 3;
+  TimeStatus status = 4;
+}
+
+message TimeStatus {
+  bool synced = 1;
+  string source = 2;
+  uint32 stratum = 3;
+  optional double offset_ms = 4;
+}
+
+message EnrollRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string server_id = 2;
+  string server_name = 3;
+  bool take_over = 4;
+  // The agent the server expects at the address it called. Another agent there refuses
+  // (FAILED_PRECONDITION): an address a host gave up — a new DHCP lease, a reused port —
+  // must not enroll whichever host answers on it now. Empty skips the check.
+  string agent_id = 5;
+}
+
+message EnrollReply {
+  probe.common.MessageEnvelope envelope = 1;
+  bool enrolled = 2;
+  // Who holds the host when `enrolled` is false.
+  string owner_server_id = 3;
+  string owner_server_name = 4;
+  // The request came from this host itself: the server runs here (ADR-080 — this agent serves
+  // time to the others).
+  bool same_host = 5;
+  // Handed out when this enrolment made the server the owner: every command, a later
+  // enrolment and `Leave` carry it as `probe-owner-token` metadata. Empty when the owner
+  // enrolled again with its token, or when refused. The agent keeps only its hash.
+  string owner_token = 6;
+}
+
+message LeaveRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string server_id = 2;
+}
+
+message ReadClockRequest {
+  probe.common.MessageEnvelope envelope = 1;
+}
+
+// Both stamps are UTC nanoseconds since the Unix epoch, read as close to the wire as the
+// handler can.
+message ClockReading {
+  probe.common.MessageEnvelope envelope = 1;
+  int64 received_unix_nanos = 2;
+  int64 replied_unix_nanos = 3;
+}
+
+message GetStatusRequest {
+  probe.common.MessageEnvelope envelope = 1;
+}
+
+message GetHostInfoRequest {
+  probe.common.MessageEnvelope envelope = 1;
+}
+
+// Machine identity and specification. Does not overlap `GetStatus`: that answers what
+// runs now, this answers what the machine is.
+message HostInfo {
+  probe.common.MessageEnvelope envelope = 1;
+
+  // The two keys the release catalogue selects a build by.
+  //
+  // `arch` matters: an x86_64 build on an aarch64 host installs successfully and only
+  // fails at startup, after extraction, on a machine that may be working. Reading it
+  // before choosing a build moves that failure to before anything is written.
+  string os = 2;    // linux / windows / macos
+  string arch = 3;  // x86_64 / aarch64
+
+  string os_version = 4;  // kernel / release string
+  string os_name = 5;     // distribution / product name
+  // Name the host calls itself. Not unique: machines cloned from one disk all report
+  // the same name.
+  string host_name = 6;
+
+  string cpu_model = 7;
+  uint32 core_count = 8;
+  // Totals: properties of the machine, not what is free now.
+  uint64 memory_total_bytes = 9;
+  uint64 disk_total_bytes = 10;
+
+  // Hardware addresses of the interfaces, sorted so two reads of the same machine
+  // compare equal and can serve as a fingerprint.
+  //
+  // MAC rather than IP because DHCP assigns addresses while a MAC comes with the
+  // machine; the question asked of a host that lost its identity file is "have we seen
+  // this machine before", which an address cannot answer.
+  repeated string mac_addresses = 11;
+
+  // Short hash of the fields above except `os_name` and `host_name`. A cache decides
+  // whether to fetch again from this value alone; static is not immutable (RAM upgrade,
+  // disk swap, OS upgrade). Produced by the agent only, so every reader compares against
+  // the same hash.
+  string revision = 12;
+}
+
+message AgentStatus {
+  probe.common.MessageEnvelope envelope = 1;
+  AgentAnnouncement identity = 2;
+  // Software the agent manages on this host.
+  repeated ManagedSoftware managed = 3;
+  uint64 uptime_secs = 4;
+}
+
+// One piece of software running (or only staged) on a host.
+message ManagedSoftware {
+  string package_name = 1;
+  string version = 2;
+  SoftwareState state = 3;
+  // Release downloaded but not yet installed (the result of `Stage`). Empty = none.
+  string staged_version = 4;
+  // The restart option the agent holds, so Solution sees a drift and sends it again.
+  RestartPolicy restart_policy = 5;
+  // The ledger id the agent holds for this install (`ConfigureCommand.sw_instance_id`);
+  // empty when none was sent. Solution sends it again when it differs.
+  string sw_instance_id = 6;
+  // The start options the agent holds, so Solution sees a drift and sends them again. Absent
+  // from an agent that predates them, which Solution reads as "not known", not as all off.
+  AutostartOptions autostart = 7;
+  // The work the agent is doing on this package right now ("an install", "a rollback", "a run"),
+  // "a restart" for one that is about to be started again, after it died or on request, or "a
+  // start" for one whose turn after a boot is still to come; empty when none. The
+  // work goes on after its caller disconnects, so a caller that lost the stream learns here
+  // whether it has ended.
+  string busy_with = 8;
+  // The program's turn after a boot has come and it is not started: its options say
+  // `ask_first`. It stays down until it is started with `Control`, which Solution does once
+  // it may run.
+  bool awaits_start = 9;
+}
+
+// How the agent starts a managed program without being told to. It acts only on what is
+// recorded here; nothing recorded starts nothing. See ADR-048.
+message AutostartOptions {
+  // Start the program once after each host boot.
+  bool enabled = 1;
+  // Seconds to wait, once the program's turn has come, before starting it.
+  uint32 start_delay_secs = 2;
+  // Programs start in ascending order; the same number starts together, and a number's turn
+  // comes once every program of the one before is ready (or a bound has passed).
+  uint32 start_order = 3;
+  // After the agent itself restarts within one boot, start the program again when the OS
+  // process list shows it is not running. Off leaves a program a person stopped stopped.
+  bool after_agent_restart = 4;
+  // When the program's turn comes, report `awaits_start` and leave the start to Solution.
+  // Set by Solution, not by a person, on a fleet that is or was one of a redundant pair:
+  // whether it may run depends on the other host, and what is recorded here may be from
+  // before this host went down. See ADR-081.
+  bool ask_first = 5;
+}
+
+enum SoftwareState {
+  SOFTWARE_STATE_UNSPECIFIED = 0;
+  SOFTWARE_RUNNING = 1;
+  SOFTWARE_STOPPED = 2;
+  // Nobody can tell: the agent is unreachable, or it did not start this software, has no
+  // lower axis of it to ask and holds no process record. Does not mean the software is not
+  // running.
+  SOFTWARE_UNREACHABLE = 3;
+  // The process is alive in the OS but does not answer `Alive`. Happens when the agent
+  // lost its handle by restarting and recovered the process from the OS process list.
+  // Kept apart from `Unreachable` (no process at all) because it is the only state that
+  // allows `CONTROL_FORCE_STOP`.
+  SOFTWARE_UNRESPONSIVE = 4;
+  // It kept dying: past three restarts in ten minutes the agent stopped restarting it
+  //. An operator start clears it.
+  SOFTWARE_CRASH_LOOP = 5;
+}
+
+// What the agent does when a program it started dies on its own. An exit
+// with code 0 is never restarted: the program ended itself.
+enum RestartPolicy {
+  // Not said: the agent keeps what it holds (a new entry restarts).
+  RESTART_POLICY_UNSPECIFIED = 0;
+  RESTART_OFF = 1;
+  RESTART_ON_FAILURE = 2;
+  // As ON_FAILURE, and on a crash loop within an hour of an install it goes back to the
+  // previous version once.
+  RESTART_ON_FAILURE_ROLLBACK = 3;
+}
+
+// ── Update phases ─────────────────────────────────────────────────────
+
+// Transfer phase. Uses bandwidth, not the robot's time.
+message StageCommand {
+  probe.common.MessageEnvelope envelope = 1;
+  string release_id = 2;
+  // The agent pulls bytes over `ReleaseDeliveryService`; there is no download URL.
+  reserved 3;
+  reserved "download_url";
+  string package_hash = 4;  // SHA-256
+  string signature = 5;     // Ed25519; the agent verifies it again itself before installing
+  // What is being staged. Must match the ledger `package_name` so the install attaches
+  // the new release to the right managed software. Fallback only: the name and
+  // `version` carried by the delivery stream win when present.
+  string package_name = 6;
+  string version = 7;
+}
+
+message TransferProgress {
+  probe.common.MessageEnvelope envelope = 1;
+  uint64 received_bytes = 2;
+  uint64 total_bytes = 3;
+  string error_message = 4;
+}
+
+// Install phase. Safety comes first: the four conditions the fleet establishes
+// (position, power, task, mode) AND the ones the agent asks the lower axis (error,
+// backup, log) (ADR-048 §3).
+message InstallCommand {
+  probe.common.MessageEnvelope envelope = 1;
+  string release_id = 2;
+  // Optional copy of the release manifest (install folder, post-install script,
+  // executable, liveness check). The signed `probe-manifest.json` inside the package is
+  // authoritative; a non-empty field here that disagrees with it rejects the install,
+  // so an authenticated caller cannot make the host run an arbitrary executable.
+  InstallManifest manifest = 3;
+  // Per-host values (robot number and so on), applied as the process environment.
+  // Outside the signature: putting them in the manifest would need one signature per
+  // host and break the one-release-one-signature premise. The authenticated channel
+  // (mTLS plus Administrator) protects them instead, and the agent records the values it
+  // actually applied in its ledger. Empty on an update keeps the values the host already
+  // has; a non-empty map replaces them whole.
+  map<string, string> instance_config = 4;
+  // Who established the safety for this install.
+  SafetyBasis safety_basis = 5;
+  // Values laid over the ones the program would otherwise get — those `instance_config`
+  // carries, or the ones the host already has — so a caller sets what it owns and leaves
+  // the rest as it is. The agent's ledger then holds the whole of what it applied. With
+  // this map the version that is already current is not refused: it is started again on the
+  // values, from the files it runs on, or left as it is when it runs on them already. An
+  // install that fails goes
+  // back to the values from before, and leaves a program it found stopped as it was. An
+  // agent that predates the field ignores it.
+  map<string, string> instance_overrides = 6;
+}
+
+// The safety conditions are the AND of two owners (ADR-048 §3). The command states who
+// established the fleet-side four; it decides how silence on the lower axis is read.
+enum SafetyBasis {
+  SAFETY_BASIS_UNSPECIFIED = 0;
+  // A person on site established it (first install). There is no managed software to
+  // ask yet, and the judge is the person who just saw the robot. The only basis that
+  // admits a first install on a host.
+  SAFETY_BASIS_HUMAN_AT_SITE = 1;
+  // The fleet established it: it sent the robot somewhere safe and holds task
+  // assignment. Silence on the lower axis then means "not reached", so it cannot justify
+  // proceeding; rejected for a first install because the fleet cannot know the machine
+  // yet.
+  SAFETY_BASIS_FLEET_PREPARED = 2;
+}
+
+message InstallManifest {
+  string install_dir = 1;
+  string post_install_script = 2;
+  string executable = 3;
+  repeated string args = 4;
+  // Port on which to ask the lower axis `Alive`. 0 = no lower axis; only process
+  // existence is checked.
+  uint32 peer_port = 5;
+}
+
+message InstallProgress {
+  probe.common.MessageEnvelope envelope = 1;
+  InstallState state = 2;
+  string message = 3;
+  // On an `INSTALL_FAILED` frame that is a safety refusal: the same three
+  // fields as `ControlAck`. Empty otherwise, and `message` is what the
+  // operator reads.
+  string reason_code = 4;
+  map<string, string> reason_params = 5;
+  uint32 retry_after_secs = 6;
+}
+
+enum InstallState {
+  INSTALL_STATE_UNSPECIFIED = 0;
+  INSTALL_SAFETY_CHECK = 1;    // lower axis QuerySafety
+  INSTALL_VERIFYING = 2;       // signature verified again (ADR-047)
+  INSTALL_EXTRACTING = 3;
+  INSTALL_POST_SCRIPT = 4;
+  INSTALL_STARTING = 5;
+  INSTALL_HEALTH_CHECK = 6;    // lower axis Alive
+  INSTALL_COMPLETED = 7;
+  INSTALL_ROLLING_BACK = 8;    // BR-AGT-02: the agent rolls back on its own
+  INSTALL_FAILED = 9;
+}
+
+message ControlCommand {
+  probe.common.MessageEnvelope envelope = 1;
+  string package_name = 2;
+  ControlVerb verb = 3;
+}
+
+enum ControlVerb {
+  CONTROL_VERB_UNSPECIFIED = 0;
+  CONTROL_START = 1;
+  CONTROL_STOP = 2;
+  CONTROL_RESTART = 3;
+  // Force-kill by OS pid, bypassing QuerySafety. Meant for an `Unresponsive` instance
+  // (process alive but not answering `Alive`), where there is no one to ask for the
+  // safety veto. The lower-axis gate that Stop and Restart honor does not run for this
+  // verb; the guard is on the caller (Solution: Developer tier, and machine-bound
+  // instances are rejected).
+  CONTROL_FORCE_STOP = 4;
+}
+
+message ControlAck {
+  probe.common.MessageEnvelope envelope = 1;
+  bool accepted = 2;
+  string error_message = 3;
+  // A refusal by the managed software, as its code and values when it gave one
+  // (see `SafetyVerdict.reason_code`); empty otherwise, and `error_message` is
+  // what the operator reads.
+  string reason_code = 4;
+  map<string, string> reason_params = 5;
+  // Seconds before asking again, from the refusal; 0 = no estimate.
+  uint32 retry_after_secs = 6;
+}
+
+message ConfigureCommand {
+  probe.common.MessageEnvelope envelope = 1;
+  string package_name = 2;
+  // Unspecified keeps the option the agent holds.
+  RestartPolicy restart_policy = 3;
+  // This install's id on Solution's ledger. The agent starts the program with it as
+  // `PROBE_SW_INSTANCE_ID`, so the program names its install without relying on the
+  // host name. Empty keeps the one the agent holds.
+  string sw_instance_id = 4;
+  // Absent keeps the start options the agent holds; present replaces all four.
+  AutostartOptions autostart = 5;
+}
+
+message RollbackCommand {
+  probe.common.MessageEnvelope envelope = 1;
+  string package_name = 2;
+}
+
+// ── AgentReportingService ─────────────────────────────────────────────
+// Provider: Solution · Consumer: probe-agent
+//
+// The direction is reversed: `AgentControlService` has the agent as server, here the
+// agent is the client and Solution listens. Hence two services.
+//
+// Solution serves this on a port separate from its axum API and requires mTLS;
+// sharing the port would blur the `insecure-plaintext` boundary (ADR-041).
+
+service AgentReportingService {
+  // Periodic report. A stream because the connection itself is the liveness signal:
+  // when it drops, Solution knows "unknown from now on" at once instead of waiting for
+  // the next frame. A unary call would need yet another timeout to tell silence from
+  // delay.
+  rpc ReportHealth(stream HealthReport) returns (HealthAck);
+}
+
+// One frame for one host: a single aggregate (ADR-048), not one frame per managed software.
+message HealthReport {
+  probe.common.MessageEnvelope envelope = 1;
+  string agent_id = 2;
+  string host_name = 3;
+  HostIndicators host = 4;
+  // State of what this host manages, in the same shape `AgentControlService.GetStatus`
+  // returns, so a reader sees the same thing from both paths.
+  repeated ManagedSoftware managed = 5;
+  uint64 agent_uptime_secs = 6;
+}
+
+// Only what `probe-system` observes that matters remotely. Frames are periodic, so
+// their size is standing bandwidth.
+//
+// Static values (totals, core count) do not live here: they change when someone opens
+// the machine while frames go out every second, and carrying them at that rate is
+// standing waste. The source of truth is `GetHostInfo`; here `host_info_revision`
+// says "the spec you cached is still valid".
+message HostIndicators {
+  reserved 2, 4, 6;
+  reserved "memory_total_bytes", "disk_total_bytes", "core_count";
+
+  // 0.0 to 1.0, already normalized by core count, so a reader needs no core count to
+  // interpret it.
+  double cpu_utilization = 1;
+  uint64 memory_used_bytes = 3;
+  // Sum of free space over all mounts. Which mount is irrelevant for remote decisions;
+  // when it matters, query the host with `GetStatus`.
+  uint64 disk_free_bytes = 5;
+  uint64 host_uptime_secs = 7;
+  // Why the indicators could not be read. Empty = the values above are valid. Separates
+  // 0 from "could not read"; without it a full disk and an unread one look the same.
+  string degraded_reason = 8;
+
+  // Same value and same producer as `HostInfo.revision`. The receiver compares it with
+  // its stored `sw_instances.host_info_revision` to decide, without a round trip,
+  // whether to fetch `GetHostInfo` again.
+  //
+  // Valid even when `degraded_reason` is set: a broken indicator read and the machine's
+  // specification are different facts.
+  string host_info_revision = 9;
+
+  // 0.0 to 1.0, a ratio like `cpu_utilization`, so a reader needs no swap total. Absent when
+  // the host has no swap.
+  optional double swap_in_use_ratio = 10;
+  // Share of the last 10 s in which some task waited for memory (Linux PSI `some avg10`),
+  // 0.0 to 1.0. It rises before anything is killed: the early sign of a host running short.
+  // Absent where the platform does not measure it.
+  optional double memory_pressure = 11;
+}
+
+// Sent once when the stream closes. The agent sets the reporting interval; unlike the
+// lower axis `HostHealthAck`, this ack returns none, because Solution does not know
+// better than the agent how often it should speak.
+message HealthAck {
+  probe.common.MessageEnvelope envelope = 1;
+  uint64 accepted_frames = 2;
+}
+
+// ── ReleaseDeliveryService ────────────────────────────────────────────
+// Provider: Solution · Consumer: probe-agent
+//
+// Bytes are pulled. The receiver decides when to receive: if Solution pushed to 100
+// hosts at once, pacing would live only on the sender and a host with a full disk
+// could not refuse.
+//
+// The agent-to-Solution channel already runs on mTLS. An HTTP download URL would add a
+// second authentication scheme (signed query parameters or short-lived tokens),
+// contrary to ADR-047 Decision 4, which adds no new trust model.
+
+service ReleaseDeliveryService {
+  // Streams one release in chunks. The receiver judges integrity: the sender saying "it
+  // is fine" is not evidence (ADR-047: install because the signature verifies, not
+  // because the sender is trusted).
+  rpc DownloadRelease(DownloadReleaseRequest) returns (stream ReleaseChunk);
+}
+
+message DownloadReleaseRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string release_id = 2;
+  // Who is downloading. Recorded in the ledger; not an authorization basis, which is
+  // mTLS.
+  string agent_id = 3;
+  // Resume point: the stream carries the release from this byte on. The first chunk
+  // still describes the whole release (size, hash, signature), so a receiver that
+  // resumed from the wrong place fails the hash like any other corruption. Past the
+  // end is OUT_OF_RANGE.
+  uint64 offset = 4;
+}
+
+message ReleaseChunk {
+  bytes data = 1;
+  // First chunk only, and always the whole release's size, whatever the offset. The
+  // receiver needs it up front to refuse before starting rather than after receiving
+  // everything when the disk is short.
+  uint64 total_bytes = 2;
+  string package_hash = 3;  // SHA-256, first chunk
+  string signature = 4;     // Ed25519, first chunk
+  string package_name = 5;
+  string version = 6;
+}

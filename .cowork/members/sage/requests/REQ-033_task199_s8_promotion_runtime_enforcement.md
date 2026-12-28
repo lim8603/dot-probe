@@ -1,0 +1,11 @@
+# REQ-033 TASK-199 S8 — 승격 · 고정의 런타임 집행 (팩 · 롤백 · 작업양식 핀 · SW 핀 · 검증 + 전환)
+
+| 항목 | 내용 |
+| --- | --- |
+| 요청자 | 주 세션 #243 (TASK-199 S8 · 감사 H13 · H14 · H16 · H17 · 중간 「020 §3 검증 + 전환 원자」 · ADR-020 Amendment(#243) · ADR-065 Amendment 2 · Master 「런타임은 핀을 따른다」 · 「롤백 = 해시 대조로 옛 팩 · 불일치면 거절」 · 「초안은 선언한 것만」) |
+| 범위 | `b055f5a6..e3f5fee3` 의 코드 커밋 둘. **① Solution** `f2e12a9c` — `entities/solutions.rs`(`layout_checks` 조립 조건 · `restore_check` · `GateEvaluation` · `promote` 의 팩 결정 · `switch_live` 의 `version` 조건 · `refuse_while_live_runs` · `check_live_start` · `fleet_sw_drift` · `declared_skeletons`) · `entities/job_templates.rs`(`runtime_skeletons`) · `fleet_client.rs`(`job_template_configs` 솔루션별) · 시험(`lifecycle.rs` 다섯 · `job_template_runtime.rs` · `solution_fleet_installs.rs` 드리프트 · `common::make_assemblable` · 대역 `templates` 기록) **② 콘솔** `e3f5fee3` — `PromotionGatePanel.tsx` · `SolutionDetailView.tsx`(`errorText`) · `FleetCard.tsx`(드리프트 줄) · 로캘 · e2e `solutions.spec.ts` 두 시나리오 |
+| 렌즈 | **① 롤백 판정 (가장 중요)**: 은퇴 솔루션 승격이 조립을 건너뛰고 기록된 팩을 쓰는 것 — 다른 검사(로스터 · 관제 · 핀)는 오늘 조건으로 판정하는데, 오버레이 판정(경로 · 포트 · 기하)이 기록된 팩과 다른 근거(은퇴 솔루션의 오버레이 행)를 읽는 어긋남 · `pack_for` 의 읽기 오류(일시 DB 오류)도 `rollback_pack_mismatch` 로 분류되는 것 **② 팩 결정의 순서**: 게이트 행을 커밋한 뒤 409 로 거절하는 두 경로 · `changed_while_promoting` 은 게이트 행까지 되돌리는 것 · 경로 결함과 조립 성공이 함께 「passed」로 보이는 표시 **③ 작업양식 집합**: 초안 = 선언한 head 로 좁힌 거동 변경(시뮬레이션의 `UnknownJobTemplate`) · 핀 JSON 을 읽지 못하는 원소는 조용히 빠진다(`runtime_skeletons` 의 `filter_map`) · 작업양식 저장의 재동기화가 모든 실행 중 솔루션을 도는 비용 **④ 드리프트**: 백업 관제 · artifact 없는 설치본 · 핀에 없는 패키지 · 은퇴 솔루션도 보고하는 것 **⑤ 판정-전환 틈**: `version` 조건이 막는 것과 못 막는 것(관제 승계 · 오버라이드 이동 · 시뮬레이터 해제는 같은 트랜잭션) |
+| 배경 | 설계 = `.cowork/04_implementation/tasks/TASK-199_S8_design.md` · ADR-020 §3 Amendment(#243) · ADR-065 Amendment 2 |
+| 기준점 | `b055f5a6` — 이 앞의 코드는 REQ-001 ~ 032 로 보냈다 |
+| 알려진 한계 | 판정-전환 틈은 DB 트리거(게이트 행 INSERT 때 `version` 을 올림)로 재현했다 — 실제 동시 요청 경합은 아니다 · e2e 전체 145 통과 뒤 스펙 두 시나리오만 고쳐 그 둘을 다시 돌렸다 · `InitFleet` 의 작업양식 집합은 `SyncFleet` 과 같은 함수(`job_template_configs`)를 부른다는 코드 읽기로 대신했다(통합 시험은 `sync-fleet` 경로) |
+| 재현 테스트 | 순서 · 경합이 얽힌 지적은 재현 테스트 초안을 보고서에 함께 적어 주세요(PROP-006 D5). 도우미 = `lifecycle.rs` `force_promote` · `create_solution_on` · 트리거 시험 `a_draft_changed_after_the_verdict_is_not_switched_live` · `common::make_assemblable` · `job_template_runtime.rs` `running_draft` · `last_templates` |

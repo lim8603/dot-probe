@@ -1,0 +1,72 @@
+# The hands drill's robot-sim robot (deploy/drills/hands_drill.py): dev-amr.toml with what
+# a person has to do with at the robot. An operating switch turned to manual lets one
+# drive it by hand (POST /robots/{id}/drive_by_hand), a panel resets it, and a safety
+# scanner stops it by its emergency stop button and its fields. It has no contactor, so
+# it refuses to check the charge contactor after a charge. See ADR-101.
+
+[robot]
+name = "hands-drill"
+control_interval_ms = 20
+
+[self_test]
+brake = "none"
+brake_release_test = false
+main_contactor = "none"
+localization_motion = "none"
+
+# The pose is simulated, and found but while the cause place_lost stands; the roster sets where each robot starts.
+[simulation]
+level = "localization"
+
+[algorithms.localization]
+type = "reflector"
+
+[algorithms.navigation]
+type = "stub"
+
+[algorithms.perception]
+type = "stub"
+
+[[devices]]
+id = "battery_main"
+type = "virtual_battery"
+initial_soc = 0.85
+drain_per_cycle = 0.00001
+idle_drain_per_cycle = 0.000001
+full_draw_mps = 1.5
+
+[[devices]]
+id = "operating_switch"
+type = "virtual_operating_switch"
+position = "automatic"
+
+[[devices]]
+id = "panel"
+type = "virtual_system_panel"
+
+[system_panel]
+long_press_s = 2
+
+[[devices]]
+id = "scanner"
+type = "virtual_safety_scanner"
+self_test_s = 1
+
+# The equipment at a port answers the handshake as `scenario` says (run-local-stack
+# -RobotEquipment sets it).
+[[devices]]
+id = "pio"
+type = "virtual_pio"
+scenario = "normal"
+
+[attachment]
+id = "conveyor-1"
+type = "virtual_conveyor"
+transfer_ms = 2000
+
+[[transfer_sides]]
+angle_rad = 0.0
+
+[docking]
+tolerance_m = 0.005
+tolerance_rad = 0.01

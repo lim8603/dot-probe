@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+@keyframes dcspin { to { transform: rotate(360deg); } }
+@keyframes dcindeterminate { 0% { left:-40%; width:40%; } 50% { width:60%; } 100% { left:100%; width:40%; } }
+body { margin: 0; }
+a { color: #1565C0; } a:hover { color: #0D47A1; }
+</style>
+</helmet>
+<div style="{{ overlay }}">
+  <div style="{{ card }}">
+    <div style="{{ head }}">
+      <span style="{{ title }}">릴리즈 등록</span>
+      <button style="{{ closeBtn }}" title="닫기">{{ closeIcon }}</button>
+    </div>
+
+    <sc-if value="{{ isFail }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ banner }}">
+        <div style="display:flex; align-items:flex-start; gap:10px;">
+          <span style="{{ bannerIconWrap }}">{{ errIcon }}</span>
+          <div style="flex:1; min-width:0;">
+            <div style="{{ bannerTitle }}">서명 검증에 실패했습니다 — 패키지가 등록되지 않았습니다</div>
+            <div style="{{ bannerCaption }}">서명 값을 확인한 뒤 다시 등록해 주세요. 입력한 내용은 유지됩니다.</div>
+          </div>
+        </div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ isSuccess }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ successBanner }}">
+        <div style="display:flex; align-items:flex-start; gap:10px;">
+          <span style="{{ successIconWrap }}">{{ checkIcon }}</span>
+          <div style="flex:1; min-width:0;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span style="{{ successTitle }}">패키지가 등록되었습니다</span>
+              <span style="{{ verifiedChip }}">서명 검증됨</span>
+            </div>
+            <div style="{{ hashRow }}">
+              <span style="{{ hashLabel }}">SHA-256</span>
+              <span style="{{ hashVal }}">{{ hashText }}</span>
+              <button style="{{ copyBtn }}" onClick="{{ onCopyHash }}" title="해시 복사">{{ copyIcon }}</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </sc-if>
+
+    <div style="{{ body }}">
+      <div style="{{ formDim }}">
+
+        <div style="{{ fieldCol }}">
+          <label style="{{ label }}">패키지 <span style="{{ reqStar }}">*</span></label>
+          <div style="position:relative;">
+            <select style="{{ selectInput }}" style-focus="{{ inputFocus }}" value="{{ seriesVal }}" onChange="{{ onSeries }}">
+              <option value="p0">probe-agent</option>
+              <option value="p1">fleet-control</option>
+              <option value="p2">order-sim</option>
+              <option value="p3">robot-sim</option>
+              <option value="p4">robot-drive</option>
+            </select>
+            <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+          <div style="{{ fieldCol }}">
+            <label style="{{ label }}">버전 <span style="{{ reqStar }}">*</span></label>
+            <input style="{{ verInput }}" style-focus="{{ inputFocus }}" value="{{ verVal }}" onChange="{{ onVer }}" placeholder="예: 2.4.1">
+          </div>
+          <div style="{{ fieldCol }}">
+            <label style="{{ label }}">OS <span style="{{ reqStar }}">*</span></label>
+            <div style="position:relative;">
+              <select style="{{ selectInput }}" style-focus="{{ inputFocus }}" value="{{ osVal }}" onChange="{{ onOs }}">
+                <option value="linux">Linux</option>
+                <option value="windows">Windows</option>
+                <option value="macos">macOS</option>
+              </select>
+              <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div style="{{ fieldCol }}">
+          <label style="{{ label }}">배포 대상</label>
+          <div style="{{ inheritBox }}">
+            <span style="{{ inheritValue }}">{{ targetLabel }}</span>
+            <span style="{{ inheritChip }}">패키지에서 상속 · 변경 불가</span>
+          </div>
+        </div>
+
+        <div style="{{ fieldCol }}">
+          <label style="{{ label }}">패키지 파일 <span style="{{ reqStar }}">*</span></label>
+          <sc-if value="{{ hasFile }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ fileRow }}">
+              <span style="{{ fileIconWrap }}">{{ fileIcon }}</span>
+              <div style="flex:1; min-width:0;">
+                <div style="{{ fileName }}">{{ fileNameText }}</div>
+                <div style="{{ fileSize }}">{{ fileSizeText }}</div>
+              </div>
+              <button style="{{ fileRemoveBtn }}" onClick="{{ onRemoveFile }}" title="제거">{{ trashIcon }}</button>
+            </div>
+          </sc-if>
+          <sc-if value="{{ noFile }}" hint-placeholder-val="{{ true }}">
+            <div style="{{ pickRow }}">
+              <span style="{{ pickText }}">.bin · .tar.gz · .zip</span>
+              <button style="{{ pickBtn }}" onClick="{{ onPickFile }}">파일 선택</button>
+            </div>
+          </sc-if>
+          <div style="{{ helpText }}">최대 256 MB</div>
+        </div>
+
+        <div style="{{ fieldCol }}">
+          <label style="{{ label }}">서명 <span style="{{ reqStar }}">*</span></label>
+          <input style="{{ sigInput }}" style-focus="{{ inputFocus }}" value="{{ sigVal }}" onChange="{{ onSig }}" placeholder="예: 3f8a…c91e">
+        </div>
+
+      </div>
+
+      <sc-if value="{{ isUploading }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ progressTrack }}"><div style="{{ progressBar }}"></div></div>
+      </sc-if>
+    </div>
+
+    <div style="{{ footer }}">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <button style="{{ cancelBtn }}">취소</button>
+        <button style="{{ saveBtn }}">
+          <sc-if value="{{ isUploading }}" hint-placeholder-val="{{ false }}"><span style="{{ spinner }}"></span></sc-if>
+          {{ saveLabel }}
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:720,&quot;height&quot;:840},&quot;state&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;idle&quot;,&quot;options&quot;:[&quot;idle&quot;,&quot;file-selected&quot;,&quot;uploading&quot;,&quot;verify-failed&quot;,&quot;success&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = this.defaults(props.state);
+  }
+
+  defaults(st) {
+    const empty = st === "idle";
+    return {
+      series: "p0",
+      os: "linux",
+      version: empty ? "" : "2.4.1",
+      fileName: empty ? "" : "probe-agent_2.4.1_linux.bin",
+      fileSize: empty ? "" : "48.2 MB",
+      sig: empty ? "" : "3f8a91d0c4e7b2a6f5d9013c8e6a2b4f7d0c9e11a3f8a91d0c4e7b2a6f5d9c91e",
+      copied: false,
+    };
+  }
+
+  SERIES() {
+    return {
+      p0: { name: "probe-agent", target: "server" },
+      p1: { name: "fleet-control", target: "server" },
+      p2: { name: "order-sim", target: "server" },
+      p3: { name: "robot-sim", target: "server" },
+      p4: { name: "robot-drive", target: "robot_controller" },
+    };
+  }
+
+  componentDidUpdate(prevProps) {
+    if (prevProps.state !== this.props.state) this.setState(this.defaults(this.props.state));
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#3d3d3d", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#121212", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
+      inputBg: "#242424", headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
+      error: "#EF5350", errorBg: "#2a1616", errorBorder: "#5c2b2b", errorBody: "#e5a6a3",
+      success: "#66BB6A", successBg: "rgba(102,187,106,.12)", successBorder: "#3a5c3d",
+      trackOff: "#4a4a4a", scrim: "rgba(0,0,0,.65)", dropBorder: "#4a4a4a", dropBg: "#1a1a1a",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#c9ced4", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
+      inputBg: "#ffffff", headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
+      error: "#D32F2F", errorBg: "#FDECEA", errorBorder: "#f5c6c2", errorBody: "#9c4640",
+      success: "#2E7D32", successBg: "rgba(46,125,50,.08)", successBorder: "#c8e6c9",
+      trackOff: "#bdbdbd", scrim: "rgba(33,33,33,.5)", dropBorder: "#c9ced4", dropBg: "#fafbfc",
+    };
+  }
+
+  icon(name, size) {
+    const s = size || 16;
+    const svg = (children, sw) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: sw || 2, strokeLinecap: "round", strokeLinejoin: "round" }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    const rc = (x, y, w, h, rx, k) => React.createElement("rect", { key: k, x: x, y: y, width: w, height: h, rx: rx });
+    if (name === "x") return svg([p("M18 6 6 18", "a"), p("m6 6 12 12", "b")]);
+    if (name === "chevron") return svg([p("m6 9 6 6 6-6", "a")]);
+    if (name === "upload") return svg([p("M12 3v12", "a"), p("m7 8 5-5 5 5", "b"), p("M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2", "c")]);
+    if (name === "file") return svg([p("M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "a"), p("M14 2v6h6", "b")]);
+    if (name === "trash") return svg([p("M3 6h18", "a"), p("M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "b"), p("M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "c")]);
+    if (name === "warn") return svg([p("m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3", "a"), p("M12 9v4", "b"), p("M12 17h.01", "c")]);
+    if (name === "check") return svg([p("M20 6 9 17l-5-5", "a")]);
+    if (name === "checkCircle") return svg([p("M21.8 10A10 10 0 1 1 17 3.34", "a"), p("m9 11 3 3L22 4", "b")]);
+    if (name === "copy") return svg([rc(8, 8, 14, 14, 2, "a"), p("M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2", "b")]);
+    return svg([]);
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const st = this.props.state ?? "idle";
+    const isUploading = st === "uploading";
+    const isFail = st === "verify-failed";
+    const isSuccess = st === "success";
+    const hasFile = !!this.state.fileName;
+
+    const inputBase = "width:100%; box-sizing:border-box; height:40px; padding:0 12px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.inputBg + "; color:" + t.text + "; font:inherit; font-size:14px; outline:none;";
+    const btnBase = "display:inline-flex; align-items:center; justify-content:center; gap:8px; white-space:nowrap; border-radius:4px; padding:0 16px; height:36px; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer;";
+    const canSave = !isUploading && !isSuccess && this.state.version.trim() && hasFile && this.state.sig.trim();
+    const TARGETS = { server: "서버", robot_controller: "로봇 컨트롤러", charger_fw: "충전기 펌웨어" };
+    const series = this.SERIES()[this.state.series] || this.SERIES().p0;
+
+    return {
+      overlay: "position:relative; width:100%; min-height:100%; box-sizing:border-box; display:flex; align-items:center; justify-content:center; padding:32px 24px; background:" + t.scrim + "; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif;",
+      isUploading: isUploading, isFail: isFail, isSuccess: isSuccess, hasFile: hasFile, noFile: !hasFile,
+
+      card: "width:560px; max-width:100%; display:flex; flex-direction:column; max-height:100%; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 40px rgba(0,0,0,.28); overflow:hidden; color:" + t.text + ";",
+      head: "flex:none; display:flex; align-items:center; justify-content:space-between; padding:16px 16px 16px 24px; border-bottom:1px solid " + t.borderSoft + ";",
+      title: "font-size:17px; font-weight:600; color:" + t.text + ";",
+      closeBtn: "width:32px; height:32px; display:flex; align-items:center; justify-content:center; border:none; background:transparent; color:" + t.textMute + "; border-radius:50%; cursor:pointer;",
+      closeIcon: this.icon("x", 18),
+
+      banner: "flex:none; margin:16px 24px 0; padding:12px 14px; border-radius:6px; background:" + t.errorBg + "; border:1px solid " + t.errorBorder + ";",
+      bannerIconWrap: "color:" + t.errInk + "; display:flex; margin-top:1px;",
+      errIcon: this.icon("warn", 18),
+      bannerTitle: "font-size:13.5px; font-weight:600; color:" + t.errInk + "; line-height:1.45;",
+      bannerCaption: "font-size:12px; color:" + t.errorBody + "; margin-top:3px; line-height:1.5;",
+
+      successBanner: "flex:none; margin:16px 24px 0; padding:12px 14px; border-radius:6px; background:" + t.successBg + "; border:1px solid " + t.successBorder + ";",
+      successIconWrap: "color:" + t.success + "; display:flex; margin-top:1px;",
+      checkIcon: this.icon("checkCircle", 18),
+      successTitle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
+      verifiedChip: "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:600; background:" + t.success + "; color:" + t.onSuccess + ";",
+      hashRow: "display:flex; align-items:center; gap:8px; margin-top:8px;",
+      hashLabel: "font-size:11.5px; color:" + t.textFaint + "; font-weight:600;",
+      hashVal: "font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace; font-size:12.5px; color:" + t.text + ";",
+      hashText: this.state.copied ? "복사됨" : "9d4a1f7e",
+      copyBtn: "width:22px; height:22px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:4px; cursor:pointer; padding:0;",
+      copyIcon: this.icon("copy", 12),
+      onCopyHash: () => {
+        try { navigator.clipboard.writeText("9d4a1f7e"); } catch (_) {}
+        this.setState({ copied: true });
+        setTimeout(() => this.setState({ copied: false }), 1200);
+      },
+
+      body: "flex:1; min-height:0; overflow-y:auto; padding:20px 24px;",
+      formDim: "display:flex; flex-direction:column; gap:16px;" + (isUploading || isSuccess ? " opacity:.55; pointer-events:none;" : ""),
+
+      fieldCol: "display:flex; flex-direction:column; gap:6px;",
+      label: "font-size:13px; font-weight:600; color:" + t.textMute + ";",
+      reqStar: "color:" + t.errInk + ";",
+      helpText: "font-size:12px; color:" + t.textFaint + "; line-height:1.5;",
+      inputFocus: "border-color:" + t.primary + "; box-shadow:0 0 0 1px " + t.primary + " inset;",
+
+      nameInput: inputBase, nameVal: this.state.name, onName: (e) => this.setState({ name: e.target.value }),
+      verInput: inputBase, verVal: this.state.version, onVer: (e) => this.setState({ version: e.target.value }),
+      seriesVal: this.state.series, onSeries: (e) => this.setState({ series: e.target.value }),
+      osVal: this.state.os, onOs: (e) => this.setState({ os: e.target.value }),
+      targetLabel: TARGETS[series.target],
+      inheritBox: "display:flex; align-items:center; gap:10px; height:40px; padding:0 12px; border-radius:4px; border:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      inheritValue: "font-size:14px; font-weight:600; color:" + t.text + ";",
+      inheritChip: "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + ";",
+
+      selectInput: inputBase + " appearance:none; -webkit-appearance:none; padding-right:34px; cursor:pointer;",
+      selectChevron: "position:absolute; right:10px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
+      chevronIcon: this.icon("chevron", 16),
+      targetVal: series.target, onTarget: () => {},
+
+      pickRow: "display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:40px; padding:6px 8px 6px 12px; box-sizing:border-box; border:1px dashed " + t.border + "; border-radius:6px;",
+      pickText: "min-width:0; font-size:12.5px; color:" + t.textMute + ";",
+      pickBtn: "flex:none; height:28px; padding:0 12px; border:1px solid " + t.border + "; border-radius:4px; background:transparent; color:" + t.textMute + "; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
+      dropzone: "display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; padding:24px; border-radius:6px; border:2px dashed " + t.dropBorder + "; background:" + t.dropBg + "; cursor:pointer;",
+      dropIconWrap: "color:" + t.textMute + "; display:flex;",
+      uploadIcon: this.icon("upload", 24),
+      dropTitle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
+      dropSub: "font-size:12px; color:" + t.textFaint + ";",
+      onPickFile: () => this.setState({ fileName: "probe-agent_2.4.1_linux.bin", fileSize: "48.2 MB" }),
+
+      fileRow: "display:flex; align-items:center; gap:12px; padding:10px 14px; border-radius:6px; border:1px solid " + t.border + "; background:" + t.headBg + ";",
+      fileIconWrap: "color:" + t.primary + "; display:flex;",
+      fileIcon: this.icon("file", 22),
+      fileName: "font-size:13.5px; font-weight:600; color:" + t.text + "; word-break:break-all;",
+      fileSize: "font-size:12px; color:" + t.textFaint + "; margin-top:2px;",
+      fileNameText: this.state.fileName,
+      fileSizeText: this.state.fileSize,
+      fileRemoveBtn: "flex:none; width:28px; height:28px; display:flex; align-items:center; justify-content:center; border:none; background:transparent; color:" + t.textMute + "; border-radius:4px; cursor:pointer;",
+      trashIcon: this.icon("trash", 16),
+      onRemoveFile: () => this.setState({ fileName: "", fileSize: "" }),
+
+      sigInput: inputBase + " font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace; font-size:12.5px;",
+      sigVal: this.state.sig, onSig: (e) => this.setState({ sig: e.target.value }),
+
+      progressTrack: "position:relative; height:3px; border-radius:2px; background:" + t.borderSoft + "; overflow:hidden; margin-top:16px;",
+      progressBar: "position:absolute; top:0; height:100%; border-radius:2px; background:" + t.primary + "; animation:dcindeterminate 1.2s ease-in-out infinite;",
+
+      footer: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 24px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      metaCaption: "font-size:11.5px; color:" + t.textFaint + ";",
+      cancelBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + ";" + (isUploading ? " opacity:.5; pointer-events:none;" : ""),
+      saveBtn: btnBase + " border:none; color:#fff; background:" + (canSave || isUploading ? t.primary : t.trackOff) + ";" + (canSave || isUploading ? "" : " cursor:not-allowed; opacity:.6;") + (isSuccess ? " opacity:.5; pointer-events:none;" : ""),
+      saveLabel: isUploading ? "등록 중…" : isSuccess ? "등록됨" : "등록",
+      spinner: "width:14px; height:14px; border-radius:50%; border:2px solid rgba(255,255,255,.4); border-top-color:#fff; animation:dcspin .8s linear infinite; display:inline-block;",
+    };
+  }
+}
+</script>
+</body>
+</html>

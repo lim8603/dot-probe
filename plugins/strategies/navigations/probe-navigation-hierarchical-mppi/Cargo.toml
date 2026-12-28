@@ -1,0 +1,23 @@
+[package]
+name = "probe-navigation-hierarchical-mppi"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Hierarchical MPPI NavigationPort stack — A*, path smoothing, MPPI, Node-Link (ADR-013)."
+
+[dependencies]
+probe-robot = { path = "../../../../core/probe-robot" }
+probe-math = { path = "../../../../core/probe-math" }
+probe-world = { path = "../../../../core/probe-world" }
+probe-navigation = { path = "../../../../ports/probe-navigation" }
+probe-perception-traversal-grid = { path = "../../perceptions/probe-perception-traversal-grid" }
+serde = { workspace = true }
+thiserror = { workspace = true }
+rand = { workspace = true }
+rand_distr = { workspace = true }
+rayon = { workspace = true }
+
+[lints]
+workspace = true

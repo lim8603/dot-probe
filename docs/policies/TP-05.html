@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-05_교차로 들어가는 조건</title>
+<meta name="claude:search" content="로봇이 교차로 안에서 멈춰 길을 막지 않도록, 관제가 나갈 자리까지 빈 로봇만 교차로에 들이는 규칙을 그림으로 설명합니다. 교차로에는 한 번에 한 대만 들어가며, 서로 부딪치지 않는 로봇도 기다리는 한계를 함께 보여 줍니다. AMR 교차로 진입 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-05 · 상태: 검증 · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-05 · Status: verified · based on the code of 2026-12-25</p>
+<h1 data-l="ko">교차로는 나갈 수 있을 때만 들어간다</h1>
+<h1 data-l="en">Enter a junction only if you can leave it</h1>
+<p><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF"><span data-l="ko">← 목차</span><span data-l="en">← Contents</span></a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">나가는 지점 N6에 B가 서 있는데 A가 교차로에 들어가면, A는 교차로 안에서 멈춥니다. B는 교차로로 들어가야 하는데 A가 막고 있습니다. 서로를 기다리는 교착이 되고, 교차로를 지나는 다른 로봇도 모두 막힙니다.</p>
+<p data-l="en">B stands at N6, the spot where A would leave the junction. If A drives in anyway, A stops inside. B needs to drive into the junction, but A is there. Each waits for the other (a deadlock), and every other robot that needs the junction is stuck as well.</p>
+<p class="legend" data-l="ko">그림은 시험 장면의 실제 지점 이름과 좌표입니다(가로 지점 간격 4 m). 색 사각형이 교차로 구역입니다. 화살촉은 달리는 방향입니다.</p>
+<p class="legend" data-l="en">Spot names and positions are those of a test scene (4 m apart along the main way). The shaded box is the junction zone. Arrowheads show the driving direction.</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. How it works</h2>
+<div class="card">
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">빗금 = 로봇이 차지한 자리 · 점선 = 미리 잡은 자리(원은 지점, 사각형은 교차로) · 점으로 이은 선 = 가려는 길 · 긴 점선 화살표 = 누구를 기다리는지 · ‖ = 기다리는 중 · ① ② = 들어갈 차례</p>
+<p class="legend" data-l="en">Hatched = held · dashed = reserved (ring: a spot, box: the junction) · dotted line = planned way · long dash-dot arrow = waiting for that robot · ‖ = waiting · ① ② = order of entry</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">안 풀리는 경우: 부딪치지 않아도 기다린다</h3>
+<h3 data-l="en">Not solved: robots wait even when their ways never meet</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">A는 왼쪽 길로 내려가고 B는 오른쪽 길로 올라갑니다. 두 길은 만나지 않지만, 한 교차로 구역 안에 있으므로 B는 A가 나갈 때까지 기다립니다. 지금 관제는 가려는 길이 겹치는지 보지 않고 구역에 한 대만 들입니다.</p>
+<p data-l="en">A drives down the left way and B drives up the right way. The two never cross, yet both lie in one junction zone, so B waits until A is out. The fleet manager does not check whether the ways cross. It lets one robot into a zone, no more.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">그 밖에 안 풀리는 경우</h3>
+<h3 data-l="en">Other cases not solved</h3>
+<ul>
+<li data-l="ko">교차로 안에서 로봇이 고장으로 서면, 그 로봇을 옮길 때까지 교차로 전체가 닫힙니다.</li>
+<li data-l="en">If a robot breaks down inside the junction, the whole junction stays closed until that robot is moved.</li>
+<li data-l="ko">출구가 계속 막혀 있으면 로봇은 교차로 앞에서 계속 기다립니다. 30초(기본) 넘게 서 있으면 알람이 뜹니다.</li>
+<li data-l="en">If the exit stays blocked, the robot keeps waiting in front of the junction. After 30 seconds (default) an alarm is raised.</li>
+<li data-l="ko">지도에 구역을 그려 두지 않은 교차로에는 이 규칙이 적용되지 않습니다.</li>
+<li data-l="en">A crossing with no zone drawn on the map does not get this rule.</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3>
+<h3 data-l="en">Costs and risks</h3>
+<ul>
+<li data-l="ko">지나가는 로봇이 많거나 교차로가 클수록 기다리는 시간이 늘어납니다.</li>
+<li data-l="en">The busier or larger the junction, the longer robots wait.</li>
+<li data-l="ko">관제는 켜져 있는 구역이면 종류를 가리지 않고 한 대만 들입니다. 구역을 크게 그리면 그만큼 넓은 곳이 한 대의 것이 됩니다.</li>
+<li data-l="en">The one-robot rule applies to every zone that is switched on, whatever its kind. A large zone gives that whole area to a single robot.</li>
+<li data-l="ko">허가는 출구까지 한 번에 나오므로, 그 사이의 지점은 로봇이 지나갈 때까지 다른 로봇이 쓰지 못합니다.</li>
+<li data-l="en">Permission covers the whole way to the exit, so no other robot can use those spots until this one has passed.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var t=PK.t;
+var line=["N2","N3","N4","N5","N6","N7","N8","N9"];
+var nodes={U:[16,-12],V:[16,12],S:[20,3],T:[20,12]},links=[["U","N4"],["N4","V"],["N6","S"],["S","T"]];
+var labels={U:[-34,5],V:[-34,5],S:[-24,-20],T:[34,5]};
+line.forEach(function(n,i){
+  nodes[n]=[8+4*i,0];
+  labels[n]=[n==="N4"?-18:0,32];
+  if(i)links.push([line[i-1],n]);
+});
+var S=PK.stage({nodes:nodes,links:links,scale:17,pad:40,view:[8,-12,36,12],labels:labels});
+
+/* Junction box of (x0..x1, y0..y1); c = holder's colour, "" when free; held = solid and hatched. */
+function box(St,x0,y0,x1,y1,c,held,labelOnTop){
+  var a=St.xy([x0,y1]),b=St.xy([x1,y0]),col="var(--"+(c||"lane")+")";
+  var at='x="'+a[0]+'" y="'+a[1]+'" width="'+(b[0]-a[0])+'" height="'+(b[1]-a[1])+'" rx="4"';
+  var s=St.zone(x0,y0,x1,y1,"",c);
+  if(c&&held)s+='<defs><pattern id="box-'+c+'" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="12" stroke="'+col+'" stroke-width="3"/></pattern></defs><rect '+at+' fill="url(#box-'+c+')" fill-opacity=".35" stroke="'+col+'" stroke-width="3"/>';
+  if(c&&!held)s+='<rect '+at+' fill="none" stroke="'+col+'" stroke-width="3" stroke-dasharray="9 6"/>';
+  var lx=labelOnTop?(a[0]+b[0])/2:b[0]-6,ly=labelOnTop?a[1]-6:b[1]-8;
+  return s+'<text x="'+lx+'" y="'+ly+'" text-anchor="'+(labelOnTop?"middle":"end")+'" class="nid">'+t("교차로","Junction")+'</text>';
+}
+function Z(c,held){return box(S,14,-5,22,5,c,held)}
+function draw(label,under,over){return S.svg(under+S.graph()+over,label)}
+function A(p,o){return S.robot(p,"a","A",o)}
+function B(p,o){return S.robot(p,"b","B",o)}
+function C(p,o){return S.robot(p,"c","C",o)}
+var WAIT={wait:1};
+
+var steps=[
+[["A는 교차로를 지나가야 합니다","A has to cross the junction"],
+ ["A는 N9까지 갑니다. B는 교차로를 나가는 지점 N6에 일 없이 서 있습니다.","A is going to N9. B stands idle at N6, where A would leave the junction."],
+ function(){return draw(t("A가 교차로로 다가가고 B는 N6에 서 있는 장면","A approaches the junction while B stands at N6"),
+   Z(""),S.hold("N6","b")+S.path(["N2","N3","N4","N5","N6","N7","N8","N9"],"a",-7)+A("N2")+B("N6"))}],
+[["출구가 차 있으면 들어가지 않습니다","Exit taken: A stays out"],
+ ["A는 교차로 바로 앞 N3에서 기다리고, 교차로는 빈 채로 둡니다. 단, 출구의 로봇이 이 교차로를 거치지 않고 곧 떠날 로봇이면, A는 들어가서 출구 앞에서 기다립니다.","A waits at N3, just before the junction, and the junction stays free. One exception: if the robot at the exit is about to drive off without using this junction, A goes in and waits just before the exit."],
+ function(){return draw(t("A가 N3에서 B를 기다리고 교차로는 비어 있는 장면","A waits at N3 for B and the junction is empty"),
+   Z(""),S.hold("N3","a")+S.hold("N6","b")+S.waits("N3","N6",70)+A("N3",WAIT)+B("N6"))}],
+[["B가 교차로로 들어올 일을 받습니다","B gets work that leads into the junction"],
+ ["B의 길은 N6 → S → T입니다. B의 출구 T는 비어 있으므로 B가 교차로를 받습니다.","B's way is N6 → S → T. B's exit, T, is free, so B gets the junction."],
+ function(){return draw(t("B가 교차로를 미리 잡은 장면","The junction is reserved for B"),
+   Z("b"),S.hold("N3","a")+S.hold("N6","b")+S.resv("S","b")+S.resv("T","b")+S.path(["N6","S","T"],"b",0)+A("N3",WAIT)+B("N6"))}],
+[["교차로에는 한 대만 들어갑니다","One robot in the junction"],
+ ["B가 안에 있는 동안 A는 기다립니다.","A waits while B is inside."],
+ function(){return draw(t("B가 교차로 안을 지나는 동안 A가 기다리는 장면","A waits while B drives through the junction"),
+   Z("b",1),S.hold("N3","a")+S.hold("S","b")+S.resv("T","b")+S.waits("N3","S",40)+A("N3",WAIT)+B("S"))}],
+[["B가 나가면 A가 받습니다","B leaves, A gets it"],
+ ["허가는 출구 N6까지 한 번에 나옵니다. A는 그 사이의 지점을 함께 잡습니다.","A is cleared all the way to the exit, N6, in one go, and reserves the spots up to there."],
+ function(){return draw(t("A가 교차로와 N6까지 미리 잡은 장면","A has reserved the junction and the spots up to N6"),
+   Z("a"),S.hold("N3","a")+S.resv("N4","a")+S.resv("N5","a")+S.resv("N6","a")+S.hold("T","b")+A("N3")+B("T"))}],
+[["A는 안에서 멈추지 않고 지나갑니다","A passes without stopping inside"],
+ ["출구까지 자리가 있으므로 A는 교차로를 그대로 빠져나갑니다. 교차로가 맞붙어 있으면 출구까지의 구역을 한꺼번에 받습니다.","With room all the way to the exit, A drives straight out. Where junction zones touch, A gets all of them up to the exit at once."],
+ function(){return draw(t("A가 교차로를 지나 N7에 있는 장면","A is past the junction, at N7"),
+   Z(""),S.hold("N7","a")+S.resv("N8","a")+S.hold("T","b")+A("N7")+B("T"))}],
+[["여럿이 기다리면 먼저 기다린 로봇부터","Longest wait goes first"],
+ ["다른 때의 장면입니다. C가 A보다 먼저 기다리기 시작했으므로, B가 나가면 C가 먼저 들어갑니다. 고르는 차례가 늘 같으면 뒤 순서의 로봇이 끝없이 밀릴 수 있기 때문입니다.","Another moment: C started waiting before A, so C goes in first when B leaves. With a fixed order, a robot at the back of it could be passed over forever."],
+ function(){return draw(t("B가 안에 있고 C와 A가 차례를 기다리는 장면","B is inside while C and A wait their turn"),
+   Z("b",1),S.hold("N5","b")+S.hold("U","c")+S.hold("N3","a")+C("U",WAIT)+A("N3",WAIT)+B("N5")+S.text("U","① "+t("먼저","first"),{dx:54,dy:5,c:"c"})+S.text("N3","②",{dy:-28,c:"a"}))}]
+];
+PK.stepper("fig-step",steps);
+
+/* Two one-way aisles under one zone, from a second test scene. */
+var two={},ways=[],lab={},i;
+for(i=5;i<=10;i++){two["s"+i]=[8,(8-i)*4];lab["s"+i]=[-44,5];if(i>5)ways.push(["s"+(i-1),"s"+i]);}
+for(i=6;i<=11;i++){two["n"+i]=[12,(i-8)*4];lab["n"+i]=[44,5];if(i>6)ways.push(["n"+(i-1),"n"+i]);}
+var L=PK.stage({nodes:two,links:ways,scale:17,pad:70,labels:lab});
+
+PK.onLang(function(){
+  document.getElementById("fig-problem").innerHTML=draw(t("A는 교차로 안에서, B는 출구에서 서로를 기다리는 교착","A inside the junction and B at the exit deadlocked"),
+    Z("a",1),S.hold("N5","a")+S.hold("N6","b")+S.path(["N6","S"],"b",0)+S.waits("N5","N6",80)+S.waits("N6","N5",80)+S.deadlock([23,-8],t("교착","Deadlock"))+A("N5",WAIT)+B("N6",WAIT));
+  document.getElementById("fig-limit").innerHTML=L.svg(box(L,6,-2,14,6,"a",1,1)+L.graph()+
+    L.hold("s7","a")+L.hold("n7","b")+L.path(["s7","s8","s9","s10"],"a",0)+L.path(["n7","n8","n9","n10"],"b",0)+L.waits("n7","s7",-30)+L.robot("s7","a","A")+L.robot("n7","b","B",WAIT),
+    t("만나지 않는 두 길인데 B가 A를 기다리는 장면","B waits for A although their ways never meet"));
+});
+})();
+</script>
+</body>
+</html>

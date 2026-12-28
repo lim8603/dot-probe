@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-18_벗어난 로봇 복귀</title>
+<meta name="claude:search" content="지점에서 조금 벗어나 출발하지 못하는 로봇을 관제가 제자리 회전 없이 가장 가까운 지점으로 다시 올리는 규칙을 그림으로 설명합니다. 단계 버튼으로 조건 확인부터 도착까지 넘겨 보고, 사람이 옮겨야 하는 경우를 확인합니다. AMR 경로 재합류 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-18 · 상태: 검증 · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-18 · Status: verified · based on the code of 2026-12-25</p>
+<h1 data-l="ko">길에서 조금 벗어난 로봇은 지점으로 다시 올린다</h1>
+<h1 data-l="en">A robot just off the route is brought back to a spot</h1>
+<p><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF"><span data-l="ko">← 목차</span><span data-l="en">← Contents</span></a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">로봇은 지점 위에 있거나 길이 가는 방향을 보고 있어야 출발합니다. 사람이 수동으로 움직이다가 지점에 정확히 올리지 못하고 자동으로 바꾸면, A는 일을 받지 못하고 서 있습니다. 길 중간에서 제자리 회전을 하면 옆 로봇과 부딪칠 수 있어 그렇게도 하지 않습니다.</p>
+<p data-l="en">A robot can set off only if it is on a spot, or faces the way its lane runs. If a person drives it by hand, leaves it a little off the spot and switches back to automatic, A stands there without work. It does not turn on the spot between spots either, since that could hit robots nearby.</p>
+<p class="legend" data-l="ko">좌표는 시험 장면의 값입니다. N1(0, 0)에서 N2(10, 0)로 가는 일방통행 길이며, 지점 이름은 알아보기 쉽게 바꿨습니다. 작은 삼각은 로봇이 보는 방향입니다.</p>
+<p class="legend" data-l="en">Positions are those of a test scene: a one-way lane from N1 (0, 0) to N2 (10, 0). Spot names are changed for readability. The small triangle shows where the robot faces.</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. How it works</h2>
+<div class="card">
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">큰 점선 원 = 지점에서 1 m · 옅은 부채꼴 = 로봇 앞뒤 축에서 30° 안 · 점선 테두리 = 미리 잡은 자리 · 점으로 이은 선 = 갈 길 · ‖ = 기다리는 중 · ! = 알람</p>
+<p class="legend" data-l="en">Large dashed circle = 1 m from the spot · shaded wedge = within 30° of the robot's front-to-back line · dashed ring = spot reserved · dotted line = way to drive · ‖ = waiting · ! = alarm</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">안 풀리는 경우: 너무 멀거나 지점이 옆에 있다</h3>
+<h3 data-l="en">Not solved: too far away, or the spot is off to the side</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">A는 지점이 옆쪽이라 돌지 않고는 닿을 수 없고, B는 1 m보다 멉니다. 둘 다 알람이 뜨고 사람이 옮겨야 합니다. 옆으로 바로 움직이는 메카넘 로봇은 각도 제한이 없습니다. 곡선으로 달리지 못하는 로봇은 30°가 아니라 거의 정면이나 정후면(기본 5°)일 때만 됩니다.</p>
+<p data-l="en">A has the spot off to its side and cannot reach it without turning. B is farther than 1 m. Both raise an alarm and a person has to move them. A mecanum robot, which can slide sideways, has no angle limit. A robot that cannot drive curves needs the spot almost straight ahead or behind (5° by default), not 30°.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">그 밖에 안 풀리는 경우</h3>
+<h3 data-l="en">Other cases not solved</h3>
+<ul>
+<li data-l="ko">지점까지의 거리가 그 지점과 가장 가까운 다른 지점 사이 거리의 절반을 넘으면, 어느 지점인지 애매해 보내지 않습니다.</li>
+<li data-l="en">If the robot is farther from the spot than half the distance to that spot's nearest neighbour, it is not clear which spot it belongs to, so it is not sent.</li>
+<li data-l="ko">로봇이 거절하거나 가다가 실패하면 다시 시도하지 않고 알람을 남깁니다.</li>
+<li data-l="en">If the robot refuses, or fails on the way, it is not tried again. The alarm stays.</li>
+<li data-l="ko">수동이거나 배정에서 빠진 로봇, 위치를 모르거나 통신이 끊긴 로봇, 이 명령을 모르는 로봇 프로그램에는 하지 않습니다.</li>
+<li data-l="en">It is not done for a robot in manual mode, taken out of work assignment, lost about its position, out of contact, or running software that does not know this order.</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3>
+<h3 data-l="en">Costs and risks</h3>
+<ul>
+<li data-l="ko">지도에 그린 길 밖을 최대 1 m 지납니다. 그 구간을 지키는 것은 로봇의 안전 스캐너입니다.</li>
+<li data-l="en">The robot crosses up to 1 m that the map does not draw. Its safety scanner is what protects that stretch.</li>
+<li data-l="ko">그 지점과 옆 지점을 다른 로봇이 쓰고 있으면 비워질 때까지 알람을 띄운 채 기다립니다.</li>
+<li data-l="en">If another robot holds the spot or one next to it, the robot waits, with the alarm up, until it is free.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var t=PK.t,K=130;
+var S=PK.stage({nodes:{N2:[10,0]},scale:K,pad:30,view:[7.6,-1.1,11.4,1.1],labels:{N2:[26,30]}});
+
+/* The one-way lane from N1, off the drawing to the left, to N2. */
+function lane(){
+  var a=S.xy([7.5,0]),b=S.xy([10,0]),x=(a[0]+b[0])/2-70,y=b[1];
+  return '<line x1="'+a[0]+'" y1="'+y+'" x2="'+b[0]+'" y2="'+y+'" stroke="var(--lane)" stroke-width="2"/><path d="M'+(x+7)+' '+y+'l-12 -6v12z" fill="var(--lane)"/>'+
+    S.text([7.75,0],"N1 →",{dy:22,cls:"nid"});
+}
+function reach(){
+  var q=S.xy("N2");
+  return '<circle cx="'+q[0]+'" cy="'+q[1]+'" r="'+K+'" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="7 5"/>'+S.text([10,1],"1 m",{dx:22,dy:14,cls:"nid"});
+}
+/* 30 degrees either side of the backward axis of a robot facing -x. */
+function wedge(p){
+  var q=S.xy(p),r=135,h=r*Math.sin(Math.PI/6),w=r*Math.cos(Math.PI/6);
+  return '<path d="M'+q[0]+' '+q[1]+'L'+(q[0]+w)+' '+(q[1]-h)+'A'+r+' '+r+' 0 0 1 '+(q[0]+w)+' '+(q[1]+h)+'Z" fill="var(--a)" fill-opacity=".10" stroke="var(--a)" stroke-opacity=".5"/>';
+}
+/* Arc from (9.4, .3), tangent to the robot's backward heading, onto N2: radius .75 m. */
+function arc(u){var f=u*Math.asin(0.8);return [9.4+0.75*Math.sin(f),-0.45+0.75*Math.cos(f)]}
+var WAY=[0,.2,.4,.6,.8,1].map(arc);
+var SW=arc(1);
+function deg(u){return 180-u*Math.asin(0.8)*180/Math.PI}
+function R(p,c,n,h,o){o=o||{};o.heading=h;return S.robot(p,c,n,o)}
+function mark(p){var q=S.xy(p);return S.octagon([q[0]-6,q[1]-34])}
+function note(p,dx,dy,ko,en,c){return S.text(p,t(ko,en),{dx:dx,dy:dy,c:c||"fg"})}
+function draw(label,body){return S.svg(lane()+S.graph()+body,label)}
+var P=[9.4,0.3];
+
+var steps=[
+[["길 옆에 선 로봇","A robot beside the lane"],
+ ["A는 N2에서 0.67 m 떨어져 있고 길이 가는 방향과 반대를 봅니다. 이대로는 출발할 지점이 없습니다.","A is 0.67 m from N2 and faces against the lane. There is no spot it can set off for."],
+ function(){return draw(t("A가 N2 옆에 거꾸로 선 장면","A stands beside N2 facing the wrong way"),
+   R(P,"a","A",180)+note(P,-20,-34,"출발 불가","cannot set off","bad"))}],
+[["데려올 수 있는지 봅니다","Can it be brought back?"],
+ ["지점이 1 m 안에 있고, 로봇의 앞이나 뒤에서 30° 안에 있어야 합니다. A는 뒤쪽 27°라 됩니다.","The spot has to be within 1 m, and within 30° of straight ahead or straight behind. For A it is 27° off straight behind, so it can."],
+ function(){return draw(t("N2가 1 m 안과 A의 뒤쪽 30° 안에 있는 장면","N2 is within 1 m and within 30 degrees behind A"),
+   reach()+wedge(P)+R(P,"a","A",180))}],
+[["잠시 기다리고 자리를 잡습니다","Wait, then reserve the spot"],
+ ["자동으로 바꾼 지 10초가 지나야 합니다. 수동으로 움직이던 사람이 비켜설 시간입니다. 그리고 N2와 옆 지점이 비었으면 N2를 잡습니다.","Ten seconds must have passed since the switch to automatic, so the person who drove it can step away. Then, if N2 and the spots beside it are free, N2 is reserved."],
+ function(){return draw(t("관제가 N2를 잡고 10초를 기다리는 장면","The fleet manager reserves N2 and waits ten seconds"),
+   S.resv("N2","a")+R(P,"a","A",180,{wait:1})+note(P,-20,-34,"10초","10 s"))}],
+[["돌지 않고 곡선으로 들어갑니다","It curves in without turning on the spot"],
+ ["로봇은 출발 경고를 먼저 냅니다. 그리고 지금 보는 방향에서 이어지는 곡선을 아주 느리게, 여기서는 뒤로 갑니다.","The robot gives its start warning first. Then it drives very slowly along a curve that starts from the way it faces now, here backwards."],
+ function(){return draw(t("A가 뒤로 곡선을 그리며 N2로 가는 장면","A backs along a curve toward N2"),
+   S.resv("N2","a")+S.path(WAY,"a")+R(arc(.5),"a","A",deg(.5)))}],
+[["지점에 올라섭니다","On the spot"],
+ ["A는 N2에 비스듬한 방향으로 섭니다. 필요한 회전은 다음 일을 받을 때 지점 위에서 합니다. 알람은 뜨지 않습니다.","A stands on N2 at an angle. Any turn it needs is made on the spot when the next work starts. No alarm is raised."],
+ function(){return draw(t("A가 N2에 올라선 장면","A stands on N2"),S.hold("N2","a")+R(SW,"a","A",deg(1)))}],
+[["두 대면 한 대씩","One at a time"],
+ ["같은 지점 옆에 두 대가 서 있으면 한 대만 보냅니다. 다른 한 대는 알람을 띄운 채 지점이 빌 때까지 기다립니다.","If two robots stand by the same spot, only one is sent. The other waits, with an alarm, until the spot is free."],
+ function(){return draw(t("N2 위아래의 두 로봇 중 A만 출발하는 장면","Of two robots beside N2 only A is sent"),
+   S.resv("N2","a")+S.path(WAY,"a")+R(P,"a","A",180)+R([9.4,-0.3],"b","B",180,{wait:1})+mark([9.4,-0.3]))}]
+];
+PK.stepper("fig-step",steps);
+
+PK.onLang(function(){
+  document.getElementById("fig-problem").innerHTML=draw(t("자동으로 바꾼 로봇이 지점 옆에 거꾸로 선 장면","A robot switched back to automatic stands beside the spot facing the wrong way"),
+    R(P,"a","A",180)+mark(P)+S.dim([9.4,0],"N2","0.6 m",26)+note(P,-90,5,"N2 옆 0.3 m","0.3 m beside"));
+  document.getElementById("fig-limit").innerHTML=draw(t("지점이 옆에 있는 A와 1 m 밖의 B","A with the spot to its side and B more than 1 m away"),
+    reach()+R([9.9,0.6],"a","A",180)+mark([9.9,0.6])+R([8.3,-0.4],"b","B",90)+mark([8.3,-0.4])+
+    note([9.9,0.6],-92,5,"옆쪽","off to side","bad")+note([8.3,-0.4],0,38,"1 m 밖","over 1 m","bad"));
+});
+})();
+</script>
+</body>
+</html>

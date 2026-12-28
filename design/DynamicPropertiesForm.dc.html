@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+@keyframes dcspin { to { transform: rotate(360deg); } }
+body { margin: 0; }
+a { color: #1565C0; } a:hover { color: #0D47A1; }
+</style>
+</helmet>
+<div style="{{ overlay }}">
+  <div style="{{ card }}">
+    <div style="{{ head }}">
+      <span style="{{ title }}">{{ titleText }}</span>
+      <button style="{{ closeBtn }}" title="닫기">{{ closeIcon }}</button>
+    </div>
+
+    <div style="{{ body }}">
+      <div style="{{ formDim }}">
+
+        <div style="{{ sectionLabel }}">기본 정보</div>
+
+        <div style="{{ fieldCol }}">
+          <label style="{{ label }}">이름 <span style="{{ reqStar }}">*</span></label>
+          <input style="{{ nameInput }}" style-focus="{{ inputFocus }}" value="{{ nameVal }}" onChange="{{ onName }}" placeholder="예: 충전 스테이션 A-1">
+          <sc-if value="{{ nameErr }}" hint-placeholder-val="{{ false }}"><div style="{{ errText }}">필수 항목입니다</div></sc-if>
+        </div>
+
+        <div style="{{ fieldCol }}">
+          <label style="{{ label }}">설비 타입 <span style="{{ reqStar }}">*</span></label>
+          <div style="position:relative;">
+            <select style="{{ selectInput }}" style-focus="{{ inputFocus }}" value="{{ typeVal }}" onChange="{{ onType }}">
+              <option value="charger">충전기</option>
+              <option value="battery_swap">배터리 교체 스테이션</option>
+              <option value="shutter">셔터</option>
+              <option value="door">도어</option>
+              <option value="conveyor">컨베이어</option>
+              <option value="elevator">엘리베이터</option>
+              <option value="workstation">워크스테이션</option>
+            </select>
+            <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
+          </div>
+        </div>
+
+        <div style="{{ divider }}"></div>
+        <div style="{{ fieldCol }}">
+          <span style="{{ sectionLabel }}">타입 제원</span>
+        </div>
+
+        <sc-if value="{{ isNoSchema }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ noSchemaBanner }}">
+            이 타입은 제원 스키마가 없어 JSON으로 직접 편집합니다.
+          </div>
+          <div style="{{ fieldCol }}">
+            <label style="{{ label }}">제원 JSON</label>
+            <textarea style="{{ jsonInput }}" style-focus="{{ inputFocus }}" rows="8" value="{{ jsonVal }}" onChange="{{ onJson }}" spellcheck="false"></textarea>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isCharger }}" hint-placeholder-val="{{ true }}">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+            <div style="{{ fieldCol }}">
+              <label style="{{ label }}">정격 출력 <span style="{{ reqStar }}">*</span></label>
+              <div style="{{ powerWrap }}">
+                <input style="{{ unitInput }}" value="{{ powerVal }}" onChange="{{ onPower }}" placeholder="0">
+                <span style="{{ adornment }}">kW</span>
+              </div>
+              <sc-if value="{{ powerErr }}" hint-placeholder-val="{{ false }}"><div style="{{ errText }}">숫자만 입력할 수 있습니다</div></sc-if>
+            </div>
+            <div style="{{ fieldCol }}">
+              <label style="{{ label }}">지원 로봇 전압 <span style="{{ reqStar }}">*</span></label>
+              <div style="{{ voltWrap }}">
+                <input style="{{ unitInput }}" value="{{ voltVal }}" onChange="{{ onVolt }}" placeholder="0">
+                <span style="{{ adornment }}">V</span>
+              </div>
+              <sc-if value="{{ voltErr }}" hint-placeholder-val="{{ false }}"><div style="{{ errText }}">숫자만 입력할 수 있습니다</div></sc-if>
+            </div>
+          </div>
+
+          <div style="{{ fieldCol }}">
+            <label style="{{ label }}">커넥터 타입 <span style="{{ reqStar }}">*</span></label>
+            <div style="position:relative;">
+              <select style="{{ selectInput }}" style-focus="{{ inputFocus }}" value="{{ connVal }}" onChange="{{ onConn }}">
+                <option value="CCS">CCS</option>
+                <option value="PIN">핀 접점</option>
+                <option value="WIRELESS">무선</option>
+              </select>
+              <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
+            </div>
+          </div>
+
+          <div style="{{ switchRow }}">
+            <div style="flex:1; min-width:0;">
+              <div style="{{ switchLabel }}">자동 도킹</div>
+            </div>
+            <button style="{{ switchTrack }}" onClick="{{ toggleAutoDock }}" title="자동 도킹 전환">
+              <span style="{{ switchThumb }}"></span>
+            </button>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isConveyor }}" hint-placeholder-val="{{ false }}">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+            <div style="{{ fieldCol }}">
+              <label style="{{ label }}">벨트 폭 <span style="{{ reqStar }}">*</span></label>
+              <div style="{{ beltWrap }}">
+                <input style="{{ unitInput }}" value="{{ beltVal }}" onChange="{{ onBelt }}" placeholder="0">
+                <span style="{{ adornment }}">mm</span>
+              </div>
+              <sc-if value="{{ beltErr }}" hint-placeholder-val="{{ false }}"><div style="{{ errText }}">숫자만 입력할 수 있습니다</div></sc-if>
+            </div>
+            <div style="{{ fieldCol }}">
+              <label style="{{ label }}">구동 속도 <span style="{{ reqStar }}">*</span></label>
+              <div style="{{ speedWrap }}">
+                <input style="{{ unitInput }}" value="{{ speedVal }}" onChange="{{ onSpeed }}" placeholder="0">
+                <span style="{{ adornment }}">m/s</span>
+              </div>
+              <sc-if value="{{ speedErr }}" hint-placeholder-val="{{ false }}"><div style="{{ errText }}">숫자만 입력할 수 있습니다</div></sc-if>
+            </div>
+          </div>
+
+          <div style="{{ fieldCol }}">
+            <label style="{{ label }}">반송 방향 <span style="{{ reqStar }}">*</span></label>
+            <div style="position:relative;">
+              <select style="{{ selectInput }}" style-focus="{{ inputFocus }}" value="{{ dirVal }}" onChange="{{ onDir }}">
+                <option value="FWD">정방향</option>
+                <option value="REV">역방향</option>
+                <option value="BOTH">양방향</option>
+              </select>
+              <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
+            </div>
+          </div>
+        </sc-if>
+
+      </div>
+    </div>
+
+    <div style="{{ footer }}">
+      <div style="{{ metaCaption }}">{{ lastEdited }}</div>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <button style="{{ cancelBtn }}">취소</button>
+        <button style="{{ saveBtn }}">
+          <sc-if value="{{ isSaving }}" hint-placeholder-val="{{ false }}"><span style="{{ spinner }}"></span></sc-if>
+          {{ saveLabel }}
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:720,&quot;height&quot;:820},&quot;mode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;create&quot;,&quot;options&quot;:[&quot;create&quot;,&quot;edit&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;equipmentType&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;charger&quot;,&quot;options&quot;:[&quot;charger&quot;,&quot;conveyor&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;state&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;idle&quot;,&quot;options&quot;:[&quot;idle&quot;,&quot;invalid&quot;,&quot;no-schema&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = this.formDefaults(props);
+  }
+
+  formDefaults(props) {
+    const invalid = props.state === "invalid";
+    return {
+      name: invalid ? "" : (props.equipmentType === "conveyor" ? "입고 컨베이어 1호기" : "충전 스테이션 A-1"),
+      type: props.equipmentType === "conveyor" ? "conveyor" : "charger",
+      power: invalid ? "칠" : "7.5",
+      volt: invalid ? "이십사" : "24",
+      connector: "CCS",
+      autoDock: true,
+      belt: invalid ? "육백" : "600",
+      speed: invalid ? "일점이" : "1.2",
+      dir: "FWD",
+      json: '{\n  "cycle_time_sec": 12,\n  "max_weight_kg": 30\n}',
+    };
+  }
+
+  componentDidUpdate(prevProps) {
+    if (prevProps.state !== this.props.state || prevProps.equipmentType !== this.props.equipmentType)
+      this.setState(this.formDefaults(this.props));
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#3d3d3d", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
+      inputBg: "#242424", headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
+      error: "#EF5350", warnBg: "#2a2114", warnText: "#FFB74D", warnBody: "#d7b98c",
+      trackOff: "#4a4a4a", scrim: "rgba(0,0,0,.65)",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#c9ced4", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
+      inputBg: "#ffffff", headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
+      error: "#D32F2F", warnBg: "#FFF4E5", warnText: "#663C00", warnBody: "#8a6533",
+      trackOff: "#bdbdbd", scrim: "rgba(33,33,33,.5)",
+    };
+  }
+
+  icon(name, size) {
+    const s = size || 16;
+    const svg = (children, sw) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: sw || 2, strokeLinecap: "round", strokeLinejoin: "round" }, children);
+    const p = (d, k) => React.createElement("path", { key: k, d: d });
+    if (name === "x") return svg([p("M18 6 6 18", "a"), p("m6 6 12 12", "b")]);
+    if (name === "chevron") return svg([p("m6 9 6 6 6-6", "a")]);
+    return svg([]);
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const st = this.props.state ?? "idle";
+    const mode = this.props.mode ?? "create";
+    const isEdit = mode === "edit";
+    const isSaving = st === "saving";
+    const showValidation = st === "invalid";
+    const isNoSchema = st === "no-schema";
+    const eqType = this.props.equipmentType ?? "charger";
+    const isCharger = !isNoSchema && eqType === "charger";
+    const isConveyor = !isNoSchema && eqType === "conveyor";
+    const numRe = /^\d+(\.\d+)?$/;
+
+    const nameErr = showValidation && !this.state.name.trim();
+    const powerErr = showValidation && isCharger && !numRe.test(this.state.power.trim());
+    const voltErr = showValidation && isCharger && !numRe.test(this.state.volt.trim());
+    const beltErr = showValidation && isConveyor && !numRe.test(this.state.belt.trim());
+    const speedErr = showValidation && isConveyor && !numRe.test(this.state.speed.trim());
+
+    const inputBase = (err) => "width:100%; box-sizing:border-box; height:40px; padding:0 12px; border-radius:4px; border:1px solid " + (err ? t.error : t.border) + "; background:" + t.inputBg + "; color:" + t.text + "; font:inherit; font-size:14px; outline:none;" + (err ? " box-shadow:0 0 0 1px " + t.error + " inset;" : "");
+    const unitWrap = (err) => "display:flex; align-items:center; height:40px; box-sizing:border-box; border-radius:4px; border:1px solid " + (err ? t.error : t.border) + "; background:" + t.inputBg + "; overflow:hidden;" + (err ? " box-shadow:0 0 0 1px " + t.error + " inset;" : ""),
+    const btnBase = "display:inline-flex; align-items:center; justify-content:center; gap:8px; white-space:nowrap; border-radius:4px; padding:0 16px; height:36px; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer;";
+
+    return {
+      overlay: "position:relative; width:100%; min-height:100%; box-sizing:border-box; display:flex; align-items:center; justify-content:center; padding:32px 24px; background:" + t.scrim + "; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif;",
+      isSaving: isSaving, isNoSchema: isNoSchema, isCharger: isCharger, isConveyor: isConveyor,
+
+      card: "width:560px; max-width:100%; display:flex; flex-direction:column; max-height:100%; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 40px rgba(0,0,0,.28); overflow:hidden; color:" + t.text + ";",
+      head: "flex:none; display:flex; align-items:center; justify-content:space-between; padding:16px 16px 16px 24px; border-bottom:1px solid " + t.borderSoft + ";",
+      title: "font-size:17px; font-weight:600; color:" + t.text + ";",
+      titleText: isEdit ? "설비 편집" : "설비 추가",
+      closeBtn: "width:32px; height:32px; display:flex; align-items:center; justify-content:center; border:none; background:transparent; color:" + t.textMute + "; border-radius:50%; cursor:pointer;",
+      closeIcon: this.icon("x", 18),
+
+      body: "flex:1; min-height:0; overflow-y:auto; padding:20px 24px;",
+      formDim: "display:flex; flex-direction:column; gap:16px;" + (isSaving ? " opacity:.55; pointer-events:none;" : ""),
+
+      sectionLabel: "font-size:12px; font-weight:700; letter-spacing:.06em; color:" + t.textFaint + ";",
+      sectionCaption: "font-size:12px; color:" + t.textFaint + "; font-weight:400; text-transform:none; letter-spacing:normal;",
+      divider: "height:1px; background:" + t.borderSoft + "; margin-top:4px;",
+      fieldCol: "display:flex; flex-direction:column; gap:6px;",
+      label: "font-size:13px; font-weight:600; color:" + t.textMute + ";",
+      reqStar: "color:" + t.errInk + ";",
+      helpText: "font-size:12px; color:" + t.textFaint + "; line-height:1.5;",
+      errText: "font-size:12px; color:" + t.errInk + "; font-weight:500;",
+      inputFocus: "border-color:" + t.primary + "; box-shadow:0 0 0 1px " + t.primary + " inset;",
+
+      nameInput: inputBase(nameErr),
+      nameVal: this.state.name,
+      onName: (e) => this.setState({ name: e.target.value }),
+      nameErr: nameErr, nameOk: !nameErr,
+
+      selectInput: inputBase(false) + " appearance:none; -webkit-appearance:none; padding-right:34px; cursor:pointer;",
+      selectChevron: "position:absolute; right:10px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
+      chevronIcon: this.icon("chevron", 16),
+      typeVal: this.state.type,
+      onType: (e) => this.setState({ type: e.target.value }),
+
+      unitInput: "flex:1; min-width:0; height:100%; border:none; outline:none; background:transparent; padding:0 12px; font:inherit; font-size:14px; color:" + t.text + "; text-align:right; font-variant-numeric:tabular-nums;",
+      adornment: "flex:none; padding:0 12px; font-size:13px; color:" + t.textMute + "; border-left:1px solid " + t.borderSoft + "; align-self:stretch; display:flex; align-items:center; background:" + t.headBg + ";",
+
+      powerWrap: unitWrap(powerErr),
+      powerVal: this.state.power,
+      onPower: (e) => this.setState({ power: e.target.value }),
+      powerErr: powerErr, powerOk: !powerErr,
+
+      voltWrap: unitWrap(voltErr),
+      voltVal: this.state.volt,
+      onVolt: (e) => this.setState({ volt: e.target.value }),
+      voltErr: voltErr, voltOk: !voltErr,
+
+      connVal: this.state.connector,
+      onConn: (e) => this.setState({ connector: e.target.value }),
+
+      switchRow: "display:flex; align-items:flex-start; gap:16px; padding:2px 0;",
+      switchLabel: "font-size:14px; font-weight:600; color:" + t.text + "; margin-bottom:3px;",
+      toggleAutoDock: () => this.setState(s => ({ autoDock: !s.autoDock })),
+      switchTrack: "flex:none; position:relative; width:44px; height:24px; border-radius:12px; border:none; cursor:pointer; padding:0; transition:background .15s; background:" + (this.state.autoDock ? t.primary : t.trackOff) + ";",
+      switchThumb: "position:absolute; top:3px; left:" + (this.state.autoDock ? "23px" : "3px") + "; width:18px; height:18px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.3); transition:left .15s;",
+
+      beltWrap: unitWrap(beltErr),
+      beltVal: this.state.belt,
+      onBelt: (e) => this.setState({ belt: e.target.value }),
+      beltErr: beltErr, beltOk: !beltErr,
+
+      speedWrap: unitWrap(speedErr),
+      speedVal: this.state.speed,
+      onSpeed: (e) => this.setState({ speed: e.target.value }),
+      speedErr: speedErr, speedOk: !speedErr,
+
+      dirVal: this.state.dir,
+      onDir: (e) => this.setState({ dir: e.target.value }),
+
+      noSchemaBanner: "font-size:12.5px; color:" + t.warnText + "; background:" + t.warnBg + "; border:1px solid " + (this.props.dark ? "#5c4a26" : "#f3ddb9") + "; border-radius:6px; padding:10px 12px; line-height:1.5;",
+      jsonInput: "width:100%; box-sizing:border-box; padding:10px 12px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.inputBg + "; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace; font-size:13px; line-height:1.6; outline:none; resize:vertical; min-height:150px;",
+      jsonVal: this.state.json,
+      onJson: (e) => this.setState({ json: e.target.value }),
+
+      footer: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 24px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      metaCaption: "font-size:12px; color:" + t.textFaint + ";",
+      lastEdited: isEdit ? "마지막 수정: 박제어 · 물류1팀 · 2026-07-11 09:30" : "",
+      cancelBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + ";",
+      saveBtn: btnBase + " border:none; background:" + t.primary + "; color:" + t.onPrimary + ";" + (isSaving ? " opacity:.85;" : ""),
+      saveLabel: isSaving ? "저장 중…" : "저장",
+      spinner: "width:14px; height:14px; border-radius:50%; border:2px solid rgba(255,255,255,.4); border-top-color:#fff; animation:dcspin .8s linear infinite; display:inline-block;",
+    };
+  }
+}
+</script>
+</body>
+</html>

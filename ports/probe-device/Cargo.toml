@@ -1,0 +1,15 @@
+[package]
+name = "probe-device"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Device port traits and sensor data types — hardware abstraction for AGV/AMR sensors, actuators, and peripherals."
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

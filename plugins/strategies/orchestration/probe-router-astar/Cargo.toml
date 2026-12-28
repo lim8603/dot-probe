@@ -1,0 +1,18 @@
+[package]
+name = "probe-router-astar"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "A* fleet-routing PlannerPort reference implementation over the probe-world RouteGraph (ADR-016)."
+
+[dependencies]
+probe-orchestration = { path = "../../../../ports/probe-orchestration" }
+probe-world = { path = "../../../../core/probe-world" }
+
+[dev-dependencies]
+uuid = { workspace = true }
+
+[lints]
+workspace = true

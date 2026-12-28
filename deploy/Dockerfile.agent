@@ -1,0 +1,53 @@
+# probe-agent in a Linux container.
+#
+# For verification only. One host cannot produce the clone scenario: a clone is
+# detected when the same `agent_id` answers from different addresses, and two
+# agents on one machine answer from the same address. Containers answer from
+# different places, which is what makes that combination possible.
+#
+# Not a shipping configuration. Containerizing the agent for real needs decisions
+# this file does not make: base image policy, data volumes, and how discovery works
+# behind NAT (below).
+#
+# ## Discovery behind NAT
+#
+# Neither broadcast nor mDNS crosses container NAT as is. For verification the UDP
+# probe port is published on different loopback addresses of the host so the server
+# sees two sources. Shipping the agent in containers on site would make this a
+# design decision (host networking, macvlan, or address registration instead of
+# discovery).
+#
+# ```bash
+# docker build -f deploy/Dockerfile.agent -t probe-agent:dev .
+# ```
+
+FROM rust:1.96.0-bookworm AS builder
+WORKDIR /src
+
+# protoc — called by the `probe-proto` build.rs.
+RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY . .
+
+# Debug build: this is for verification, and a release build costs time it does not need.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build -p probe-agent-server --features serve,insecure-plaintext \
+        --bin agent-serve \
+    && cp /src/target/debug/agent-serve /usr/local/bin/agent-serve
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /usr/local/bin/agent-serve /usr/local/bin/agent-serve
+
+# Where `agent-id` and `managed.json` live. Clone verification shares this
+# directory between containers, the same state as a site cloning a whole disk.
+ENV PROBE_AGENT_DATA_DIR=/data
+ENV PROBE_AGENT_DISCOVERY_PORT=27411
+ENV PROBE_AGENT_CONTROL_ADDR=0.0.0.0:27412
+VOLUME ["/data"]
+EXPOSE 27411/udp 27412
+
+ENTRYPOINT ["/usr/local/bin/agent-serve"]

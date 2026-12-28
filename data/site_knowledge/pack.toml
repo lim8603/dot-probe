@@ -1,0 +1,5 @@
+# Site knowledge pack: the background facts reference seed specs cite, kept
+# where a model running the console can read them too. Statements are Korean
+# sentences of our own, never quoted text; ids never change once given.
+# Format and checks: `servers/solution/src/seed/knowledge.rs`. See ADR-100.
+schema = 1

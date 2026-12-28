@@ -1,0 +1,12 @@
+# Force LF line endings on all platforms
+* text=auto eol=lf
+
+# Ensure shell scripts always use LF (even on Windows checkout)
+*.sh text eol=lf
+
+# Binary files — do not normalize
+*.png binary
+*.jpg binary
+*.ico binary
+*.wasm binary
+*.pdf binary

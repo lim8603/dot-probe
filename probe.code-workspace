@@ -1,0 +1,19 @@
+{
+	"folders": [
+		{
+			"path": "."
+		}
+	],
+	"settings": {
+		// Design mockups (*.dc.html) carry template placeholders in style
+		// attributes (style="{{ shell }}", 224 in AppShell.dc.html), which the
+		// built-in CSS service diagnoses as invalid CSS the moment the file is
+		// opened (#120 saw the same class at 210). Real styles live in MUI
+		// CSS-in-JS, so HTML-embedded CSS validation guards nothing here.
+		"html.validate.styles": false,
+		// Second diagnoser of the same class: Edge Tools' webhint flags every
+		// style attribute ("CSS inline styles should not be used", 500+ across
+		// the mockups). Static-HTML hints have no real target in this repo.
+		"vscode-edge-devtools.webhint": false
+	}
+}

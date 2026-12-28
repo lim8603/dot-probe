@@ -1,0 +1,52 @@
+[package]
+name = "probe-system"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "OS resource monitoring for Probe: CPU, memory, disk, load average and uptime via sysinfo."
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+# NOTE: sysinfo does not compile to wasm32; the `SysinfoBackend` impl is cfg-gated
+# off for wasm targets. Consumers compiling for wasm must use `StubSystemMonitor`
+# or wrap `SystemMonitorPort` with their own backend.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sysinfo = "0.38"
+
+# Windows-only: the PDH `PhysicalDisk` query for I/O saturation, the firmware
+# table the hardware value is read from, and the volatile
+# registry key that tells one boot from the next. Pinned to the version sysinfo
+# already pulls in, so the graph holds one copy.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_System_Performance",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_Security",
+    "Win32_Foundation",
+] }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints.rust]
+# The crate holds Windows PDH FFI (`io_backend::windows_pdh`), which needs
+# `unsafe` blocks. The workspace `unsafe_code = "forbid"` cannot be overridden
+# by `#[allow(unsafe_code)]`, so this crate opts out of the workspace tables,
+# downgrades the lint to `deny` and allows it only on the FFI functions.
+unsafe_code = "deny"
+
+[lints.clippy]
+# `priority = -1` so the two named lints below outrank the groups — without
+# it clippy refuses the table (`lint_groups_priority`).
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Mirrors `[workspace.lints.clippy]`. Opting out of the workspace tables for
+# `unsafe_code` drops these too, so they are restated here; otherwise the
+# no-unwrap gate would have a hole exactly where the OS calls live.
+unwrap_used = "deny"
+expect_used = "deny"

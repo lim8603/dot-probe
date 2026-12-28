@@ -1,0 +1,54 @@
+# The demo's data tier (`demo.py`), apart from the development one in docker-compose.yml:
+# containers, ports and data of its own, so that emptying it touches nothing else.
+#
+# Every port is bound to this machine alone, as Docker would otherwise open it on every
+# interface. `demo.py` makes up the password at each start: a Docker Engine before 28 lets other
+# hosts of the network reach such a port all the same. The data goes with the containers
+# (`docker compose down --volumes`).
+
+name: probe-demo
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: probe
+      POSTGRES_PASSWORD: ${DEMO_PASSWORD-}
+      POSTGRES_DB: probe_demo_solution
+    ports:
+      - "127.0.0.1:25432:5432"
+    healthcheck:
+      # Over TCP: while it sets itself up the server answers on its socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "probe", "-d", "probe_demo_solution"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  timescale:
+    image: timescale/timescaledb:2.30.1-pg16
+    environment:
+      POSTGRES_USER: probe
+      POSTGRES_PASSWORD: ${DEMO_PASSWORD-}
+      POSTGRES_DB: probe_demo_fleet
+    ports:
+      - "127.0.0.1:25433:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "probe", "-d", "probe_demo_fleet"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  redis:
+    image: redis:7.4.10-alpine
+    # As the development stack's, whose file says why.
+    command: ["redis-server", "--maxmemory", "1gb", "--maxmemory-policy", "noeviction",
+              "--requirepass", "${DEMO_PASSWORD-}"]
+    environment:
+      REDISCLI_AUTH: ${DEMO_PASSWORD-}
+    ports:
+      - "127.0.0.1:26379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 5s
+      retries: 60

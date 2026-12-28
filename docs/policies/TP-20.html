@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-20_길 위의 문 지나기</title>
+<meta name="claude:search" content="길 가운데 있는 자동문을 로봇이 직접 열고 지나는 방법을 그림으로 설명합니다. 단계 버튼으로 열기, 지나기, 닫기, 문이 안 열릴 때 돌아가기를 넘겨 보고, 풀리지 않는 경우를 확인합니다. AMR 문 통과 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-20 · 상태: 검증 · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-20 · Status: verified · based on the code of 2026-12-25</p>
+<h1 data-l="ko">길 위의 문은 로봇이 열고 지납니다</h1>
+<h1 data-l="en">A robot opens the door on its way</h1>
+<p><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF"><span data-l="ko">← 목차</span><span data-l="en">← Contents</span></a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">통로 가운데에 자동문이 있습니다. 문은 누가 열어 달라고 해야 열리고, 로봇이 지나는 동안에는 닫히면 안 됩니다. 양쪽에서 온 로봇이 동시에 문을 다루면 한 로봇이 지나는 중에 다른 로봇이 닫아 달라고 할 수 있습니다.</p>
+<p data-l="en">There is an automatic door in the middle of a lane. Someone has to ask it to open, and it must not close while a robot is going through. If robots on both sides work the door at once, one could ask it to close while the other is inside.</p>
+<p class="legend" data-l="ko">문 시험(실제 서버와 시뮬레이터 로봇)에 쓴 지점 이름과 좌표를 90도 돌려 그렸습니다. DW1과 DW2 사이는 2 m이고 문은 그 가운데에 있습니다. DA에서 R1, R2를 거쳐 DB로 가면 문을 돌아갑니다.</p>
+<p class="legend" data-l="en">Spot names and positions are those of the door drill (real servers, simulated robots), turned by 90 degrees. DW1 and DW2 are 2 m apart with the door between them. The way DA, R1, R2, DB goes round the door.</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. How it works</h2>
+<div class="card">
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">벽 두 토막 사이의 굵은 선 = 닫힌 문 · 비스듬히 젖힌 선 = 열린 문 · 네모 = 한 번에 한 대만 드는 문 앞뒤 구역 · 물결 = 로봇과 문이 주고받는 무선 신호 · ‖ = 기다리는 중</p>
+<p class="legend" data-l="en">Thick line between two wall pieces = door shut · tilted line = door open · box = area around the door that only one robot may hold · waves = radio signals between robot and door · ‖ = waiting</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">안 풀리는 경우: 문 말고 길이 없는데 문이 안 열린다</h3>
+<h3 data-l="en">Not solved: the door will not open and there is no other way</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">돌아갈 길이 없으면 그 작업은 실패합니다. 알람이 뜨고, 사람이 문을 확인해야 합니다.</p>
+<p data-l="en">With no way round, the task fails. An alarm is raised and a person has to check the door.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">그 밖에 안 풀리는 경우</h3>
+<h3 data-l="en">Other cases not solved</h3>
+<ul>
+<li data-l="ko">지나간 뒤 문이 닫히지 않으면 로봇은 제 갈 길을 가고 문에 「열린 채」 알람이 섭니다. 다음 로봇이 닫거나 사람이 확인할 때까지 문은 열려 있습니다.</li>
+<li data-l="en">If the door will not close behind the robot, the robot drives on and a "left open" alarm stands on the door. It stays open until a later robot closes it or a person confirms it.</li>
+<li data-l="ko">문 안에서 주행에 실패하거나 시간이 다 되면 로봇은 그 자리에 남습니다. 비상 알람이 뜨고 사람이 풀어야 합니다.</li>
+<li data-l="en">If the drive fails or time runs out inside the door, the robot stays there. An emergency alarm is raised and a person has to reset it.</li>
+<li data-l="ko">무선 모듈이 없거나 문을 다룰 줄 모르는 로봇(타사 표준 방식 포함)에게는 그 문을 지나는 길을 주지 않습니다. 타사 로봇을 위해 관제가 대신 문을 여는 기능은 아직 없습니다(계획).</li>
+<li data-l="en">A robot without the radio module, or one that cannot work doors (including third-party standard robots), gets no route through the door. The fleet manager opening a door for them is not built yet (planned).</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3>
+<h3 data-l="en">Costs and risks</h3>
+<ul>
+<li data-l="ko">문마다 두 번 서고(열기 전, 닫기 전) 문 구간은 느리게 달립니다. 한 방향으로 줄지어 와도 한 대씩 열고 닫습니다.</li>
+<li data-l="en">The robot stops twice at each door (before opening, before closing) and drives slowly through it. Even robots going the same way take turns, each opening and closing the door.</li>
+<li data-l="ko">지나는 중에 문 신호가 끊기면 마지막으로 본 「열림」을 믿고 지나갑니다. 문 신호는 서로 맞추는 약속이지 안전 장치가 아닙니다.</li>
+<li data-l="en">If the door goes silent while the robot is passing, the robot trusts the last "open" it saw and goes on. The signals coordinate robot and door; they are not a safety device.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var t=PK.t;
+var S=PK.stage({
+  nodes:{DA:[0,0],DW1:[2,0],DW2:[4,0],DB:[8,0],R1:[2,-2.5],R2:[6,-2.5]},
+  links:[["DA","DW1","two"],["DW1","DW2","two"],["DW2","DB","two"],["DA","R1","two"],["R1","R2","two"],["R2","DB","two"]],
+  scale:66,pad:46,view:[0,-2.5,8,1.5],
+  labels:{DA:[-4,-24],DW1:[-14,-24],DW2:[14,-24],DB:[4,-24],R1:[-24,22],R2:[24,22]}
+});
+var WAIT={wait:1};
+function line(a,b,attr){var p=S.xy(a),q=S.xy(b);return '<path d="M'+p[0]+' '+p[1]+'L'+q[0]+' '+q[1]+'" fill="none" '+attr+'/>'}
+function door(open){
+  var wall='stroke="var(--fg)" stroke-width="7"';
+  var s=line([3,.95],[3,.45],wall)+line([3,-.45],[3,-.95],wall);
+  s+=open?line([3,.45],[3.5,.95],'stroke="var(--ok)" stroke-width="5"'):line([3,.45],[3,-.45],'stroke="var(--bad)" stroke-width="5"');
+  return s+S.text([3,1.25],open?t("문 열림","Door open"):t("문 닫힘","Door shut"));
+}
+/* Area around the door; `c` = the robot holding it. */
+function zone(c,name){
+  if(!c)return S.zone(1.5,-.5,4.5,.5);
+  return S.zone(1.5,-.5,4.5,.5,"",c)+S.text([4.1,-.95],t(name+"의 구역","held by "+name),{c:c});
+}
+/* Radio waves between a robot at x and the door, with what is said. */
+function signal(x,word){
+  var q=S.xy([(x+3)/2,.55]),s="";
+  [6,11,16].forEach(function(r){s+='<path d="M'+(q[0]-r)+' '+q[1]+'a'+r+' '+r+' 0 0 1 '+(2*r)+' 0" fill="none" stroke="var(--fg)" stroke-width="1.5"/>'});
+  return s+S.text([x<3?1.3:5,1],word);
+}
+function A(p,o){return S.robot(p,"a","A",o)}
+function B(p,o){return S.robot(p,"b","B",o)}
+function draw(label,body,hide){return S.svg(S.graph(hide)+body,label)}
+
+var WAY=["DA","DW1","DW2","DB","R2"],ROUND=["DW1","DA","R1","R2","DB"];
+var steps=[
+[["관제가 문이 있는 길이라고 알려 줍니다","The fleet manager says there is a door"],
+ ["A에게 길을 보낼 때 어느 지점 사이에 문이 있는지 함께 보냅니다. 문을 다룰 수 없는 로봇에게는 이 길을 주지 않습니다.","With A's route it also sends where the door is. A robot that cannot work doors does not get this route."],
+ function(){return draw(t("A가 문을 지나는 길을 받은 장면","A has a route through the door"),
+   zone()+door(false)+S.path(WAY,"a",-6)+A("DA")+B("R1"))}],
+[["A는 문 앞에서 서서 열어 달라고 합니다","A stops in front and asks the door to open"],
+ ["A는 DW1에 서서 문과 무선으로 신호를 주고받습니다. 문 앞뒤는 A의 구역이 되어, 뒤에 온 B는 구역 밖에서 기다립니다. 반대쪽에서 온 로봇도 같습니다.","A stands at DW1 and talks to the door by radio. The area around the door is now A's, so B, coming behind, waits outside it. A robot from the other side would wait too."],
+ function(){return draw(t("A는 문 앞에 서고 B는 뒤에서 기다리는 장면","A stands at the door and B waits behind"),
+   zone("a","A")+door(false)+signal(2,t("열어 주세요","Please open"))+A("DW1")+B("DA",WAIT))}],
+[["열린 것을 확인한 뒤에 지나갑니다","It goes only after seeing the door open"],
+ ["A는 지나는 동안 내내 「지나는 중」 신호를 켜 둡니다. 문 안에서는 비상정지가 걸려도 이 신호를 내리지 않습니다. 문이 덜 열린 것으로 보이면 그 자리에 서서 다시 열리기를 기다립니다.","A keeps a \"passing\" signal on all the way. Inside the door it never drops it, not even on an emergency stop. If the door shows as not open, A stands still until it opens again."],
+ function(){return draw(t("A가 열린 문을 지나는 장면","A drives through the open door"),
+   zone("a","A")+door(true)+S.path(["DW1","DB","R2"],"a",-6)+A([3,0],{heading:0})+B("DA",WAIT))}],
+[["문 뒤에서 닫아 달라고 합니다","Past the door it asks the door to close"],
+ ["A는 DW2에 서서 문이 닫힌 것을 확인하고 신호를 모두 끕니다. 그 뒤에 A가 떠나면 구역이 풀립니다.","A stands at DW2, sees the door shut and turns its signals off. The area is free once A leaves."],
+ function(){return draw(t("A가 문 뒤에서 문을 닫는 장면","A closes the door from the other side"),
+   zone("a","A")+door(false)+signal(4,t("닫아 주세요","Please close"))+A("DW2")+B("DA",WAIT))}],
+[["B의 차례입니다","Now it is B's turn"],
+ ["B가 구역에 들어와 같은 순서로 열고, 지나고, 닫습니다.","B enters the area and does the same: open, pass, close."],
+ function(){return draw(t("A는 지나갔고 B가 문을 열어 달라고 하는 장면","A has gone and B asks the door to open"),
+   zone("b","B")+door(false)+signal(2,t("열어 주세요","Please open"))+A("R2")+B("DW1"))}],
+[["문이 안 열리면 돌아갑니다","If the door will not open, go round"],
+ ["문 앞에서 정해진 시간(표준값: 열림 확인 30초) 안에 열리지 않으면 알람을 올립니다. 돌아갈 길이 있으면 관제는 같은 작업을 그 문을 피하는 길로 다시 보냅니다.","If the door does not open within the set time (standard: 30 seconds to confirm open), an alarm is raised. If there is another way, the fleet manager sends the same task again along a route that avoids the door."],
+ function(){return draw(t("문이 안 열려 A가 R1과 R2로 돌아가는 장면","The door stays shut and A goes round by R1 and R2"),
+   door(false)+S.cross([3,0])+S.path(ROUND,"a",7)+A("DW1"))}]
+];
+PK.stepper("fig-step",steps);
+
+PK.onLang(function(){
+  document.getElementById("fig-problem").innerHTML=draw(t("닫힌 문 양쪽에 A와 B가 선 장면","A and B on the two sides of a shut door"),
+    door(false)+S.path(["DA","DW1","DW2","DB"],"a",-6)+S.path(["DB","DW2","DW1","DA"],"b",6)+A("DA")+B("DB"));
+  document.getElementById("fig-limit").innerHTML=draw(t("돌아갈 길이 없는 문 앞에서 A의 작업이 실패한 장면","A's task fails in front of a door with no way round"),
+    door(false)+S.cross([3,0])+S.octagon([S.xy("DW1")[0]-4,S.xy("DW1")[1]+38])+S.text("DW1",t("작업 실패","Task failed"),{dx:58,dy:44,c:"bad"})+A("DW1",WAIT),["R1","R2"]);
+});
+})();
+</script>
+</body>
+</html>

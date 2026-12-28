@@ -1,0 +1,28 @@
+syntax = "proto3";
+package probe.common;
+
+// ── MessageEnvelope ─────────────────────────────────────────────────
+// Common header included in every gRPC message.
+
+message MessageEnvelope {
+  string message_id = 1;       // UUID — unique message identifier
+  string correlation_id = 2;   // UUID — request-response tracing (optional)
+  uint64 sim_time_ms = 3;      // Simulation time in milliseconds (probe-clock)
+  string world_pack_hash = 4;  // Current World Pack SHA-256 hash
+  string producer = 5;         // Originating service name
+  string timestamp = 6;        // ISO 8601 UTC wall-time (logging only)
+  string session_id = 7;       // UUID — the service session the sender works in (ADR-084); empty = none
+}
+
+// ── Common Types ────────────────────────────────────────────────────
+
+message Pagination {
+  int32 page = 1;       // 0-based
+  int32 page_size = 2;  // default: 20, max: 100
+}
+
+message PaginatedResponse {
+  int32 total_count = 1;
+  int32 page = 2;
+  int32 page_size = 3;
+}

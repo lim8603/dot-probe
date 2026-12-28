@@ -1,0 +1,65 @@
+# dev-amr.toml with a charge contactor: the robot of a charge drill that never needs
+# a charge itself. The charge seed (deploy/seed-protocol-port.ps1 -ChargeDrill)
+# declares the contactor for the model its robots share, so every robot of its site
+# is fitted with one, or the fleet stands robot_capability_missing on it.
+
+[robot]
+name = "dev-amr-contactor"
+control_interval_ms = 20
+
+[self_test]
+brake = "none"
+brake_release_test = false
+main_contactor = "none"
+localization_motion = "none"
+
+# The pose is simulated and always found; the roster sets where each robot starts.
+[simulation]
+level = "localization"
+
+[algorithms.localization]
+type = "reflector"
+
+[algorithms.navigation]
+type = "stub"
+
+[algorithms.perception]
+type = "stub"
+
+[[devices]]
+id = "battery_main"
+type = "virtual_battery"
+initial_soc = 0.85
+drain_per_cycle = 0.00001
+# Drains drain_per_cycle each read at full draw, driving at full_draw_mps,
+# and idle_drain_per_cycle standing; in proportion to the speed between.
+# Assumed: about 2 A standing (computer, scanners, controllers) against
+# 20 A driving flat out on a 48 V pack.
+idle_drain_per_cycle = 0.000001
+full_draw_mps = 1.5
+
+# The contactor bank: main, precharge and charge, each reporting its auxiliary
+# contact.
+[[devices]]
+id = "contactor"
+type = "virtual_contactor"
+aux_feedback = true
+
+# The equipment at a port answers the handshake as `scenario` says: "normal", or
+# "stall:N", "error:N" or "silent" from step N, or "misplaced" (run-local-stack -RobotEquipment).
+[[devices]]
+id = "pio"
+type = "virtual_pio"
+scenario = "normal"
+
+[attachment]
+id = "conveyor-1"
+type = "virtual_conveyor"
+transfer_ms = 2000
+
+[[transfer_sides]]
+angle_rad = 0.0
+
+[docking]
+tolerance_m = 0.005
+tolerance_rad = 0.01

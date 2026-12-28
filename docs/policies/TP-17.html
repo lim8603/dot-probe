@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-17_지점에서 한 번만 바꾸기</title>
+<meta name="claude:search" content="관제가 움직이는 로봇의 명령을 바꿀 때 지점에 세운 뒤 바꾸고, 같은 지점에서 연달아 바꾸지 않으며, 로봇은 시작한 제자리 회전을 마치는 규칙을 그림으로 설명합니다. 단계 버튼으로 과정을 넘겨 보고 비용과 예외를 확인합니다. AMR 명령 변경 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-17 · 상태: 검증 · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-17 · Status: verified · based on the code of 2026-12-25</p>
+<h1 data-l="ko">로봇의 방향은 지점에서 한 번만 바꾼다</h1>
+<h1 data-l="en">Change a robot's course at a spot, and only once</h1>
+<p><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF"><span data-l="ko">← 목차</span><span data-l="en">← Contents</span></a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">관제는 더 급한 일이 생기거나 길이 막히면 움직이는 로봇의 명령을 바꿉니다. 로봇이 제자리에서 도는 중에 바로 취소하면, 지점에서 조금 벗어나 비스듬히 선 채 어느 길로도 출발하지 못할 수 있습니다. 50대 시뮬레이터 주행에서 실제로 0.25 m 벗어나 5.8° 틀어진 채 섰고, 뒤로 18대가 섰습니다. 회전이 연달아 이어지면 위치 오차도 쌓입니다.</p>
+<p data-l="en">The fleet manager changes a moving robot's order when more urgent work arrives or the way is blocked. If it cancels while the robot is turning on the spot, the robot can end up slightly off the spot, at an angle, unable to set off along any lane. In a simulation with 50 robots, one stopped 0.25 m off and 5.8° askew, and 18 robots queued behind it. Turns made back to back also add up position error.</p>
+<p class="legend" data-l="ko">그림의 배치는 설명용이며 실제 지점이 아닙니다. 벗어난 거리와 각도는 알아보기 쉽게 크게 그렸습니다.</p>
+<p class="legend" data-l="en">The layout is made up to explain the idea. The offset and angle are drawn larger than they were.</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. How it works</h2>
+<div class="card">
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">빗금 테두리 = 로봇이 차지한 자리 · 점선 테두리 = 달려도 된다고 내준 자리 · 점으로 이은 선 = 가려는 길 · 작은 삼각 = 로봇이 보는 방향 · ‖ = 기다리는 중 · P = 대기 자리</p>
+<p class="legend" data-l="en">Hatched ring = spot held · dashed ring = spot the robot may drive to · dotted line = planned way · small triangle = direction the robot faces · ‖ = waiting · P = waiting spot</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">비용: 돌아선 로봇은 한동안 다시 돌려보내지 않는다</h3>
+<h3 data-l="en">Cost: a robot that has turned is not redirected again for a while</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">A가 N4에서 방향을 바꾼 직후 그 길이 막혔습니다. 돌아갈 길이 있어도 A는 같은 지점에서 1분을 기다린 뒤에야 다시 바꿉니다. 그동안 뒤의 B도 기다립니다. 일을 다시 맡기려는 변경은 1분이 지나도 하지 않고, 다른 지점에 닿은 뒤에 합니다.</p>
+<p data-l="en">Right after A changed course at N4, its new way got blocked. Even if there is a way round, A waits one minute at that spot before it is changed again, and B waits behind it. A change made just to hand A new work is not made at all until A reaches another spot.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">이 규칙이 걸리지 않는 경우</h3>
+<h3 data-l="en">Where the rule does not apply</h3>
+<ul>
+<li data-l="ko">사람이 내린 취소와 주문 취소는 기다리지 않고 바로 보냅니다. 로봇이 돌던 중이면 회전만 마칩니다.</li>
+<li data-l="en">A cancel given by a person, or a cancelled order, is sent at once. A turning robot only finishes its turn.</li>
+<li data-l="ko">안전 정지는 회전 중에도 그 자리에서 섭니다. 다시 움직일 때 남은 회전을 마칩니다.</li>
+<li data-l="en">A safety stop halts the robot at once, also mid-turn. It finishes the turn when it moves again.</li>
+<li data-l="ko">마주 선 두 대 중 한 대를 물리는 규칙과, 꺼진 길을 피하는 규칙에는 「같은 지점에서 두 번」 제한이 걸려 있지 않습니다.</li>
+<li data-l="en">The rule that backs off one of two robots facing each other, and the one that avoids a switched-off lane, are not held back by the once-per-spot limit.</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3>
+<h3 data-l="en">Costs and risks</h3>
+<ul>
+<li data-l="ko">이미 내준 길 끝까지 간 뒤에 바꾸므로 새 명령이 늦어집니다. 그 사이 다른 로봇이 그 일을 받으면 부르던 것은 거둡니다.</li>
+<li data-l="en">The robot first drives to the end of what it was allowed, so the new order comes later. If another robot takes the work meanwhile, the call is dropped.</li>
+<li data-l="ko">관제의 교통 조율일 뿐 안전 장치가 아닙니다.</li>
+<li data-l="en">This is traffic control by the fleet manager, not a safety device.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var t=PK.t;
+var S=PK.stage({
+  nodes:{N1:[0,0],N2:[4,0],N3:[8,0],N4:[12,0],W:[16,0],Q:[12,4]},
+  links:[["N1","N2"],["N2","N3"],["N3","N4"],["N4","W"],["N4","Q"]],
+  scale:34,pad:44,view:[0,0,16,4],
+  labels:{N1:[0,34],N2:[0,34],N3:[0,34],N4:[0,34],W:[0,34],Q:[30,5]}
+});
+var OLD=["N1","N2","N3","N4","W"],NEW=["N4","Q"];
+var WAIT={wait:1,heading:0};
+function A(p,o){return S.robot(p,"a","A",o||{heading:0})}
+function B(p,o){return S.robot(p,"b","B",o||{heading:0})}
+function draw(label,body){return S.svg(S.graph()+S.parking("W")+body,label)}
+function note(p,dx,dy,ko,en,c){return S.text(p,t(ko,en),{dx:dx,dy:dy,c:c||"fg"})}
+function allowed(){return S.resv("N2","a")+S.resv("N3","a")+S.resv("N4","a")}
+
+var steps=[
+[["가는 길에 새 일이 생깁니다","New work turns up on the way"],
+ ["A는 대기 자리 W로 가는 중입니다. 관제는 N4까지 달려도 된다고 내준 상태이고, 이때 Q의 일을 A에게 맡기려 합니다.","A is driving to the waiting spot W and may drive as far as N4. Now the fleet manager wants A for work at Q."],
+ function(){return draw(t("A가 N1에서 W로 가는 중에 Q에 새 일이 생긴 장면","A drives from N1 toward W when new work appears at Q"),
+   S.path(OLD,"a")+S.hold("N1","a")+allowed()+A("N1")+note("Q",-56,-22,"새 일","new work"))}],
+[["바로 취소하지 않습니다","No cancel yet"],
+ ["내준 길은 그대로 두고 더 늘려 주지만 않습니다. A는 평소처럼 달립니다.","The fleet manager leaves what it already allowed and simply adds nothing more. A keeps driving as usual."],
+ function(){return draw(t("A가 내준 길 N4까지 계속 달리는 장면","A keeps driving toward N4"),
+   S.path(["N2","N3","N4"],"a")+S.hold([6,0],"a")+S.resv("N3","a")+S.resv("N4","a")+A([6,0])+note("N4",0,-34,"여기까지","up to here","a"))}],
+[["지점 위에 섭니다","It stops on a spot"],
+ ["A는 내준 길의 끝 N4 위에, 달려온 방향 그대로 섭니다. 길 중간이나 회전 중에 서지 않습니다.","A stops right on N4, the end of its allowed way, facing the way it came. It never stops mid-lane or mid-turn."],
+ function(){return draw(t("A가 N4에 선 장면","A stands on N4"),S.hold("N4","a")+A("N4"))}],
+[["그때 명령을 바꿉니다","Then the order changes"],
+ ["관제가 이전 이동을 취소하고 Q로 가는 명령을 냅니다. A는 N4에서 한 번만 돕니다.","The fleet manager cancels the old move and sends A to Q. A turns once, on N4."],
+ function(){return draw(t("A가 N4에서 Q 쪽으로 돌아선 장면","A has turned toward Q on N4"),
+   S.path(NEW,"a")+S.hold("N4","a")+S.resv("Q","a")+A("N4",{heading:90}))}],
+[["같은 지점에서 또 바꾸지 않습니다","No second change on the same spot"],
+ ["N4에서 실제로 돈 A는 다른 지점에 닿기 전까지 관제가 스스로 다시 바꾸지 않습니다. 아직 돌지 않았다면 바로 바꿔도 회전은 한 번이라 괜찮습니다.","Once A has turned on N4, the fleet manager does not change it again on its own until A reaches another spot. If A has not turned yet, changing again is fine: it still turns only once."],
+ function(){return draw(t("N4에서 돌아선 A는 다시 바꾸지 않는 장면","A has turned on N4 and is not changed there again"),
+   S.path(NEW,"a")+S.hold("N4","a")+A("N4",{heading:90})+S.cross([14,2])+note([14,2],0,28,"또 바꾸기","change again","bad"))}],
+[["도는 중에 취소를 받으면 마저 돕니다","A cancel mid-turn waits for the turn"],
+ ["사람의 취소처럼 기다릴 수 없는 취소가 회전 중에 오면, 로봇은 회전을 마친 뒤에 섭니다. 달리는 중에 받으면 속도를 줄여 섭니다.","If a cancel that cannot wait, such as one from a person, arrives mid-turn, the robot finishes turning and then stops. If it arrives while driving, the robot slows to a stop."],
+ function(){
+   var q=S.xy("N4");
+   var arc='<path d="M'+(q[0]+28)+' '+q[1]+'A28 28 0 0 0 '+q[0]+' '+(q[1]-28)+'" fill="none" stroke="var(--a)" stroke-width="3" stroke-dasharray="5 4"/><path d="M'+(q[0]-7)+' '+(q[1]-28)+'l10 -6v12z" fill="var(--a)"/>';
+   return draw(t("A가 회전 중 취소를 받고 회전을 마치는 장면","A gets a cancel mid-turn and finishes the turn"),
+     S.hold("N4","a")+A("N4",{heading:45})+arc+note("N4",-80,-34,"회전 마치고 정지","finish, then stop"))}]
+];
+PK.stepper("fig-step",steps);
+
+PK.onLang(function(){
+  var q=S.xy("N4");
+  document.getElementById("fig-problem").innerHTML=draw(t("A가 N4 앞에서 비스듬히 선 채 뒤에 B가 기다리는 장면","A stands askew short of N4 and B waits behind"),
+    A([10.6,0],{heading:40,fault:false})+S.octagon([q[0]-44,q[1]-42])+S.hold("N2","b")+B("N2",WAIT)+S.waits("N2",[10.6,0],40)+
+    note([10.6,0],0,-62,"돌다 만 방향, 출발 불가","half turned, cannot set off","bad"));
+  document.getElementById("fig-limit").innerHTML=draw(t("N4에서 돌아선 A가 막힌 Q 앞에서 기다리고 뒤에 B가 기다리는 장면","A has turned on N4 and waits for blocked Q while B waits behind"),
+    S.hold("Q","g")+S.robot("Q","g","C")+S.hold("N4","a")+S.hold("N3","b")+A("N4",{heading:90,wait:1})+B("N3",WAIT)+
+    S.waits("N4","Q",-40)+note("N4",74,-24,"최대 1분","up to 1 min","bad"));
+});
+})();
+</script>
+</body>
+</html>

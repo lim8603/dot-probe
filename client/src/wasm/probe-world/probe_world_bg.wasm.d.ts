@@ -1,0 +1,38 @@
+/* tslint:disable */
+/* eslint-disable */
+export const memory: WebAssembly.Memory;
+export const __wbg_wasmworldmodel_free: (a: number, b: number) => void;
+export const __wbg_wasmworldpack_free: (a: number, b: number) => void;
+export const curveBendableLine: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const curveFacts: (a: any) => [number, number, number];
+export const curveHeadings: (a: any) => [number, number, number];
+export const curveJoining: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+export const curvePolyline: (a: any, b: number) => [number, number, number, number];
+export const curveReversed: (a: any) => [number, number, number];
+export const curveRoundedCorner: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+export const curveWithEnds: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
+export const driveLimits: (a: any, b: any) => [number, number, number];
+export const kernelIdentity: () => [number, number, number];
+export const polygonContains: (a: number, b: number, c: number, d: number) => number;
+export const wasmworldmodel_equipmentById: (a: number, b: number, c: number) => [number, number, number];
+export const wasmworldmodel_equipmentsByType: (a: number, b: number, c: number) => [number, number, number];
+export const wasmworldmodel_isObstacle: (a: number, b: number, c: number) => number;
+export const wasmworldmodel_isWalkable: (a: number, b: number, c: number) => number;
+export const wasmworldmodel_new: (a: number, b: number) => [number, number, number];
+export const wasmworldmodel_routeNodeCount: (a: number) => number;
+export const wasmworldmodel_shortestPath: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const wasmworldmodel_toJson: (a: number) => [number, number, number, number];
+export const wasmworldmodel_zoneAtPoint: (a: number, b: number, c: number) => [number, number, number];
+export const wasmworldmodel_zoneById: (a: number, b: number, c: number) => [number, number, number];
+export const wasmworldpack_computeHash: (a: number) => [number, number];
+export const wasmworldpack_loadWorldModel: (a: number) => [number, number, number];
+export const wasmworldpack_manifest: (a: number) => [number, number, number];
+export const wasmworldpack_new: (a: number, b: number) => [number, number, number];
+export const __wbindgen_malloc: (a: number, b: number) => number;
+export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+export const __wbindgen_exn_store: (a: number) => void;
+export const __externref_table_alloc: () => number;
+export const __wbindgen_externrefs: WebAssembly.Table;
+export const __externref_table_dealloc: (a: number) => void;
+export const __wbindgen_free: (a: number, b: number, c: number) => void;
+export const __wbindgen_start: () => void;

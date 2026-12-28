@@ -1,0 +1,6 @@
+# Pin the workspace to the toolchain the repo is verified against (the same policy as
+# the compose image pins: versions are fixed, and a bump is a deliberate commit of its
+# own after the gates ran green).
+[toolchain]
+channel = "1.96.0"
+components = ["rustfmt", "clippy"]

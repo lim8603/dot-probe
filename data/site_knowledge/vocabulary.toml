@@ -1,0 +1,60 @@
+# The words a record's `applies_to` may use besides the product's own
+# (size classes, capabilities). Ids are snake_case; `name` is what a person reads.
+# An industry's `code` (four capitals, unique) heads the names of its seeds:
+# `BATT-100` is the battery seed run by 100 robots.
+#
+# [[process_area]]
+# id = "electrode"
+# industry = "secondary_battery"
+# name = "전극"
+
+
+[[industry]]
+id = "secondary_battery"
+code = "BATT"
+name = "이차전지"
+
+[[industry]]
+id = "automotive"
+code = "AUTO"
+name = "자동차"
+
+[[industry]]
+id = "tire"
+code = "TIRE"
+name = "타이어"
+
+[[industry]]
+id = "electronics_assembly"
+code = "ELEC"
+name = "전자 조립"
+
+[[industry]]
+id = "logistics_center"
+code = "LOGI"
+name = "물류센터"
+
+[[industry]]
+id = "semiconductor"
+code = "SEMI"
+name = "반도체"
+
+[[process_area]]
+id = "electrode"
+industry = "secondary_battery"
+name = "전극"
+
+[[process_area]]
+id = "cell_assembly"
+industry = "secondary_battery"
+name = "조립"
+
+[[process_area]]
+id = "formation"
+industry = "secondary_battery"
+name = "활성화(화성 · 에이징)"
+
+[[process_area]]
+id = "module_pack"
+industry = "secondary_battery"
+name = "모듈 · 팩"

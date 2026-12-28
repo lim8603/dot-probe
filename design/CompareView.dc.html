@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+
+<div style="{{ cWrap }}">
+  <div style="{{ hdr }}">
+    <span style="{{ hdrTitle }}">솔루션 비교</span>
+    <span style="{{ selCountTag }}">{{ selCount }}/5개 선택</span>
+  </div>
+
+  <div style="{{ body }}">
+    <div style="{{ bundleSection }}">
+      <div style="{{ bundleSectionTitle }}">Run Bundle 선택</div>
+      <div style="{{ bundleHeadRow }}">
+        <div></div>
+        <div style="{{ headCell }}">솔루션명</div>
+        <div style="{{ headCell }}">번들 시각</div>
+        <div style="{{ headCell }}">시드</div>
+        <div style="{{ headCell }}">라이프사이클</div>
+      </div>
+      <sc-for list="{{ bundles }}" as="b" hint-placeholder-count="5">
+        <div style="{{ b._rowStyle }}" onClick="{{ b._onToggle }}">
+          <span style="{{ b._checkStyle }}">{{ b._checkMark }}</span>
+          <div style="{{ cellStrong }}">{{ b.solName }}</div>
+          <div style="{{ cellMute }}">{{ b.time }}</div>
+          <div style="{{ cellMute }}">{{ b.seed }}</div>
+          <div><span style="{{ b._lifeStyle }}">{{ b.lifeLabel }}</span></div>
+        </div>
+      </sc-for>
+    </div>
+
+    <div style="{{ chartSection }}">
+      <div style="{{ sectionRow }}">
+        <div style="{{ sectionTitle }}">KPI 비교</div>
+        <div style="{{ segGroup }}">
+          <div style="{{ segBar }}" onClick="{{ setBar }}">Bar</div>
+          <div style="{{ segRadar }}" onClick="{{ setRadar }}">Radar</div>
+        </div>
+      </div>
+
+      <sc-if value="{{ notEnough }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ emptyChart }}">2개 이상의 Run Bundle을 선택하면 비교 차트가 표시됩니다.</div>
+      </sc-if>
+
+      <sc-if value="{{ isBarMode }}" hint-placeholder-val="{{ true }}">
+        <sc-if value="{{ hasEnough }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ barChartRow }}">
+            <sc-for list="{{ barAxes }}" as="ax" hint-placeholder-count="3">
+              <div style="{{ barAxisCol }}">
+                <div style="{{ barAxisLabel }}">{{ ax.label }}</div>
+                <div style="{{ barGroup }}">
+                  <sc-for list="{{ ax.bars }}" as="bb" hint-placeholder-count="3">
+                    <div style="{{ barItemCol }}">
+                      <div style="{{ bb._style }}"></div>
+                      <div style="{{ barValueLabel }}">{{ bb.value }}</div>
+                    </div>
+                  </sc-for>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+      </sc-if>
+
+      <sc-if value="{{ isRadarMode }}" hint-placeholder-val="{{ false }}">
+        <sc-if value="{{ hasEnough }}" hint-placeholder-val="{{ false }}">
+          <svg width="280" height="260" viewBox="0 0 280 260" style="margin:0 auto; display:block;">
+            <polygon points="140,20 235.3,185 44.7,185" fill="none" stroke="{{ radarGridColor }}" stroke-width="1"></polygon>
+            <polygon points="140,75 187.6,157.5 92.4,157.5" fill="none" stroke="{{ radarGridColor }}" stroke-width="1"></polygon>
+            <line x1="140" y1="130" x2="140" y2="20" stroke="{{ radarGridColor }}"></line>
+            <line x1="140" y1="130" x2="235.3" y2="185" stroke="{{ radarGridColor }}"></line>
+            <line x1="140" y1="130" x2="44.7" y2="185" stroke="{{ radarGridColor }}"></line>
+            <sc-for list="{{ radarSeries }}" as="rs" hint-placeholder-count="3">
+              <polygon points="{{ rs.points }}" fill="{{ rs.fill }}" stroke="{{ rs.stroke }}" stroke-width="2"></polygon>
+            </sc-for>
+            <text x="140" y="12" text-anchor="middle" font-size="11" fill="{{ radarTextColor }}">Makespan</text>
+            <text x="235" y="202" text-anchor="middle" font-size="11" fill="{{ radarTextColor }}">Utilization</text>
+            <text x="45" y="202" text-anchor="middle" font-size="11" fill="{{ radarTextColor }}">Autonomy</text>
+          </svg>
+          <div style="{{ legendRow }}">
+            <sc-for list="{{ radarLegend }}" as="lg" hint-placeholder-count="3">
+              <span style="{{ legendItem }}"><span style="{{ lg._dotStyle }}"></span>{{ lg.label }}</span>
+            </sc-for>
+          </div>
+        </sc-if>
+      </sc-if>
+    </div>
+
+    <div style="{{ diffSection }}">
+      <div style="{{ diffSectionTitle }}">구성 diff</div>
+      <sc-if value="{{ hasSel }}" hint-placeholder-val="{{ true }}">
+        <div style="{{ diffTable }}">
+          <div style="{{ diffHeadRow }}">
+            <div style="{{ headCell }}">구성 축</div>
+            <sc-for list="{{ selBundles }}" as="sb" hint-placeholder-count="3">
+              <div style="{{ headCell }}">{{ sb.solName }}</div>
+            </sc-for>
+          </div>
+          <sc-for list="{{ diffRows }}" as="dr" hint-placeholder-count="6">
+            <div style="{{ diffRow }}">
+              <div style="{{ diffAxisLabel }}">{{ dr.axis }}</div>
+              <sc-for list="{{ dr.cells }}" as="dc" hint-placeholder-count="3">
+                <div style="{{ dc._style }}">{{ dc.value }}</div>
+              </sc-for>
+            </div>
+          </sc-for>
+        </div>
+      </sc-if>
+    </div>
+
+    <div style="{{ footerRow }}">
+      <button style="{{ promoteLink }}" onClick="{{ onPromoteClick }}">승격 게이트로 →</button>
+    </div>
+    <sc-if value="{{ showNotice }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ noticeBar }}">{{ notice }}</div>
+    </sc-if>
+  </div>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1180,&quot;height&quot;:800},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.BUNDLES = [
+      { id: "b1", solName: "Zone-A 피킹 라인", time: "2026-07-13 22:10", seed: "SD-2291", life: "draft", makespan: 62, util: 78, auto: 84, mapRef: "Zone-A 창고 @ v3", overlay: "노드 24 · 링크 31", traffic: "Cost-Aware A* · 규칙셋 B", robots: "AMR-Lift 300 ×4", sw: "v2.4.1", rules: 3 },
+      { id: "b2", solName: "1층 피킹 (후보)", time: "2026-07-12 09:40", seed: "SD-2288", life: "draft", makespan: 58, util: 82, auto: 88, mapRef: "1F 창고 @ v3", overlay: "노드 26 · 링크 34", traffic: "Cost-Aware A* · 규칙셋 B", robots: "AMR-Lift 300 ×5", sw: "v2.4.1", rules: 3 },
+      { id: "b3", solName: "1층 피킹 (v2 실험)", time: "2026-07-10 15:22", seed: "SD-2274", life: "draft", makespan: 71, util: 69, auto: 80, mapRef: "1F 창고 @ v3", overlay: "노드 24 · 링크 30", traffic: "Dijkstra · 규칙셋 A", robots: "AMR-Lift 300 ×4", sw: "v2.3.9", rules: 2 },
+      { id: "b4", solName: "2층 반송", time: "2026-07-08 11:05", seed: "SD-2260", life: "live", makespan: 66, util: 74, auto: 82, mapRef: "2F 창고 @ v2", overlay: "노드 18 · 링크 22", traffic: "Cost-Aware A* · 규칙셋 A", robots: "AMR-Tow 500 ×3", sw: "v2.4.1", rules: 2 },
+    ];
+    this.state = { selected: { b1: true, b2: true }, mode: "bar", notice: "" };
+  }
+
+  palette() {
+    return this.props.dark ? {
+      pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
+      headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
+    } : {
+      pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
+      headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
+    };
+  }
+
+  renderVals() {
+    const t = this.palette();
+    const s = this.state;
+    const dark = !!this.props.dark;
+
+    const seriesColors = ["#1565C0", "#00897B", "#F57C00", "#8E24AA", "#D32F2F"];
+    const selIds = Object.keys(s.selected).filter(k => s.selected[k]);
+    const selCount = selIds.length;
+
+    const rowBase = "display:grid; grid-template-columns:24px 1.6fr 1.2fr 0.9fr 0.9fr; align-items:center; gap:10px; padding:9px 12px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + ";";
+    const rowSel = "display:grid; grid-template-columns:24px 1.6fr 1.2fr 0.9fr 0.9fr; align-items:center; gap:10px; padding:9px 12px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (dark ? "rgba(66,165,245,.10)" : "rgba(21,101,192,.05)") + ";";
+    const checkOn = "width:17px; height:17px; border-radius:4px; border:1px solid " + t.primary + "; background:" + t.primary + "; color:" + t.onPrimary + "; font-size:11px; line-height:15px; text-align:center; flex:none;";
+    const checkOff = "width:17px; height:17px; border-radius:4px; border:1px solid " + (dark ? "#555" : "#bdbdbd") + "; background:transparent; flex:none;";
+
+    const lifeChip = (life) => life === "live"
+      ? { label: "Live", style: "font-size:11.5px; font-weight:700; color:" + (this.props.dark ? "#66BB6A" : "#2E7D32") + ";" }
+      : { label: "Draft", style: "font-size:11.5px; font-weight:700; color:" + t.textFaint + ";" };
+
+    const bundles = this.BUNDLES.map((b, idx) => {
+      const on = !!s.selected[b.id];
+      const canToggle = on || selCount < 5;
+      const lc = lifeChip(b.life);
+      return {
+        solName: b.solName, time: b.time, seed: b.seed, lifeLabel: lc.label, _lifeStyle: lc.style,
+        _rowStyle: on ? rowSel : rowBase,
+        _checkStyle: on ? checkOn : checkOff, _checkMark: on ? "✓" : "",
+        _onToggle: () => canToggle && this.setState(p => ({ selected: { ...p.selected, [b.id]: !p.selected[b.id] } })),
+      };
+    });
+
+    const selBundlesRaw = this.BUNDLES.filter(b => s.selected[b.id]);
+    const hasEnough = selBundlesRaw.length >= 2;
+    const colorOf = (id) => seriesColors[this.BUNDLES.findIndex(b => b.id === id) % seriesColors.length];
+
+    const barAxisDefs = [{ key: "makespan", label: "Makespan (분)" }, { key: "util", label: "Utilization (%)" }, { key: "auto", label: "Autonomy (%)" }];
+    const barAxes = barAxisDefs.map(ad => ({
+      label: ad.label,
+      bars: selBundlesRaw.map(b => ({ value: b[ad.key], _style: "width:26px; height:" + (b[ad.key] * 1.1) + "px; background:" + colorOf(b.id) + "; border-radius:3px 3px 0 0;" })),
+    }));
+
+    // radar: 3 axes, equilateral triangle grid — center (140,130), radius 110; vertices at -90°/30°/150°
+    const center = { x: 140, y: 130 };
+    const axisPoints = [{ x: 140, y: 20 }, { x: 235.3, y: 185 }, { x: 44.7, y: 185 }]; // makespan(inverted below), util, auto
+    const radarSeries = selBundlesRaw.map(b => {
+      const vals = [100 - b.makespan, b.util, b.auto]; // invert makespan so higher=better visually
+      const pts = vals.map((v, i) => {
+        const frac = Math.max(0.08, Math.min(1, v / 100));
+        const vx = center.x + (axisPoints[i].x - center.x) * frac;
+        const vy = center.y + (axisPoints[i].y - center.y) * frac;
+        return vx.toFixed(1) + "," + vy.toFixed(1);
+      }).join(" ");
+      const col = colorOf(b.id);
+      return { points: pts, fill: col + "33", stroke: col };
+    });
+    const radarLegend = selBundlesRaw.map(b => ({ label: b.solName, _dotStyle: "width:8px; height:8px; border-radius:50%; background:" + colorOf(b.id) + "; display:inline-block; margin-right:5px;" }));
+
+    const diffAxisDefs = [
+      { key: "mapRef", label: "핀한 배경@버전" },
+      { key: "overlay", label: "오버레이 노드·링크" },
+      { key: "traffic", label: "트래픽 알고리즘·규칙셋" },
+      { key: "robots", label: "로봇 배정" },
+      { key: "sw", label: "소프트웨어" },
+      { key: "rules", label: "규칙 수" },
+    ];
+    const cellBase = "font-size:12.5px; color:" + t.textMute + "; padding:9px 12px; border-bottom:1px solid " + t.borderSoft + ";";
+    const cellDiff = "font-size:12.5px; font-weight:700; color:" + t.primary + "; padding:9px 12px; border-bottom:1px solid " + t.borderSoft + "; background:" + (dark ? "rgba(66,165,245,.10)" : "rgba(21,101,192,.06)") + ";";
+    const diffRows = diffAxisDefs.map(ad => {
+      const vals = selBundlesRaw.map(b => String(b[ad.key]));
+      const allSame = vals.every(v => v === vals[0]);
+      return {
+        axis: ad.label,
+        cells: selBundlesRaw.map((b, i) => ({ value: String(b[ad.key]), _style: allSame ? cellBase : cellDiff })),
+      };
+    });
+
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;";
+    const segOn = "padding:6px 14px; font-size:12.5px; font-weight:600; border-radius:6px; cursor:pointer; background:" + (dark ? "rgba(66,165,245,0.14)" : "rgba(21,101,192,0.08)") + "; color:" + t.primary + ";";
+    const segOff = "padding:6px 14px; font-size:12.5px; font-weight:500; border-radius:6px; cursor:pointer; color:" + t.textMute + ";";
+    const winner = selBundlesRaw.length ? [...selBundlesRaw].sort((a, b) => (b.util + b.auto - b.makespan) - (a.util + a.auto - a.makespan))[0] : null;
+
+    return {
+      cWrap: "display:flex; flex-direction:column; height:100%; min-height:640px; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
+      hdr: "display:flex; align-items:center; justify-content:space-between; padding:16px 20px; border-bottom:1px solid " + t.border + ";",
+      hdrTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
+      selCountTag: "font-size:12.5px; font-weight:600; color:" + t.textMute + ";",
+      selCount: selCount,
+
+      body: "flex:1; overflow:auto; padding:20px; display:flex; flex-direction:column; gap:24px;",
+      sectionTitle: "font-size:14px; font-weight:700; color:" + t.text + "; margin-bottom:10px;",
+      bundleSectionTitle: "font-size:14px; font-weight:700; color:" + t.text + "; padding:14px 16px 10px;",
+      diffSectionTitle: "font-size:14px; font-weight:700; color:" + t.text + "; padding:14px 16px 10px;",
+
+      bundleSection: "border:1px solid " + t.border + "; border-radius:8px; overflow:hidden; flex:none;",
+      bundleHeadRow: "display:grid; grid-template-columns:24px 1.6fr 1.2fr 0.9fr 0.9fr; gap:10px; padding:9px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; margin:0;",
+      headCell: headCell,
+      bundles: bundles,
+      cellStrong: "font-size:13px; font-weight:600; color:" + t.text + ";",
+      cellMute: "font-size:12.5px; color:" + t.textMute + ";",
+
+      chartSection: "border:1px solid " + t.border + "; border-radius:8px; padding:16px 16px 20px; display:flex; flex-direction:column; flex:none;",
+      sectionRow: "display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;",
+      segGroup: "display:flex; gap:3px; padding:3px; border-radius:8px; background:" + (dark ? "#262626" : "#eef0f2") + ";",
+      segBar: s.mode === "bar" ? segOn : segOff,
+      segRadar: s.mode === "radar" ? segOn : segOff,
+      setBar: () => this.setState({ mode: "bar" }),
+      setRadar: () => this.setState({ mode: "radar" }),
+      isBarMode: s.mode === "bar", isRadarMode: s.mode === "radar",
+      notEnough: !hasEnough, hasEnough: hasEnough,
+      emptyChart: "padding:40px; text-align:center; font-size:13px; color:" + t.textFaint + ";",
+
+      barChartRow: "display:flex; gap:32px; justify-content:center; padding:12px 0;",
+      barAxisCol: "display:flex; flex-direction:column; align-items:center; gap:8px;",
+      barAxisLabel: "font-size:12px; font-weight:600; color:" + t.textMute + ";",
+      barGroup: "display:flex; align-items:flex-end; gap:8px; height:110px;",
+      barAxes: barAxes,
+      barItemCol: "display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:4px; height:100%;",
+      barValueLabel: "font-size:11px; font-weight:600; color:" + t.textFaint + ";",
+
+      radarGridColor: t.border, radarTextColor: t.textMute,
+      radarSeries: radarSeries, radarLegend: radarLegend,
+      legendRow: "display:flex; gap:14px; justify-content:center; margin-top:10px;",
+      legendItem: "font-size:12px; color:" + t.textMute + "; display:inline-flex; align-items:center;",
+
+      diffSection: "border:1px solid " + t.border + "; border-radius:8px; overflow:hidden; flex:none;",
+      hasSel: selBundlesRaw.length > 0,
+      diffTable: "display:flex; flex-direction:column;",
+      diffHeadRow: "display:grid; grid-template-columns:1.4fr repeat(" + Math.max(selBundlesRaw.length, 1) + ", 1fr); gap:8px; padding:9px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      selBundles: selBundlesRaw.map(b => ({ solName: b.solName })),
+      diffRows: diffRows.map(dr => ({ axis: dr.axis, cells: dr.cells })),
+      diffRow: "display:grid; grid-template-columns:1.4fr repeat(" + Math.max(selBundlesRaw.length, 1) + ", 1fr); gap:8px;",
+      diffAxisLabel: "font-size:12.5px; font-weight:600; color:" + t.text + "; padding:9px 12px; border-bottom:1px solid " + t.borderSoft + ";",
+
+      footerRow: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding-top:8px; border-top:1px solid " + t.border + "; flex:none;",
+      footerNote: "font-size:12.5px; color:" + t.textMute + "; max-width:600px; line-height:1.6;",
+      promoteLink: "flex:none; background:transparent; color:" + t.primary + "; border:1.5px solid " + t.primary + "; border-radius:6px; padding:10px 18px; font:inherit; font-size:13.5px; font-weight:700; cursor:pointer;",
+      onPromoteClick: () => winner && this.setState({ notice: "\"" + winner.solName + "\" 상세의 「승격 게이트」 탭으로 이동합니다." }),
+      showNotice: !!s.notice, notice: s.notice,
+      noticeBar: "margin-top:10px; padding:10px 14px; font-size:12.5px; font-weight:500; border-radius:6px; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") + "; color:" + t.primary + ";",
+    };
+  }
+}
+
+</script>
+</body>
+</html>

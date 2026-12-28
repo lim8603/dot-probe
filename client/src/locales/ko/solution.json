@@ -1,0 +1,4378 @@
+{
+  "workInstructions": {
+    "title": "작업지시서",
+    "filterPlaceholder": "이름으로 검색…",
+    "columns": {
+      "name": "이름",
+      "version": "버전",
+      "updatedAt": "수정일"
+    },
+    "create": {
+      "title": "작업지시서 추가",
+      "name": "이름"
+    },
+    "add": {
+      "source": "원본",
+      "sourceFile": "파일에서 가져오기",
+      "sourceBlank": "빈 것에서 시작",
+      "namePlaceholder": "예: 피킹 표준 절차 B",
+      "file": "파일",
+      "stepCount": "스텝 {{count}}개",
+      "fileFoot": "가져온 지시서가 v1 로 섭니다",
+      "blankFoot": "빈 초안이 v1 로 섭니다",
+      "errors": {
+        "notJson": "JSON 으로 읽을 수 없는 파일입니다",
+        "notPack": "팩 꼴이 아닙니다 — { pack, steps } · { name, steps } · 스텝 배열 중 하나여야 합니다"
+      }
+    },
+    "validation": {
+      "required": "필수 항목입니다"
+    },
+    "detail": {
+      "export": "내보내기",
+      "name": "이름",
+      "save": "저장",
+      "saved": "저장되었습니다",
+      "conflict": "다른 곳에서 먼저 변경되어 최신 내용을 다시 불러왔습니다",
+      "readonlyViewer": "읽기 전용 — 편집 권한이 없습니다",
+      "referencedHint": "참조 중인 솔루션이 있어 삭제할 수 없습니다",
+      "placeholderTitle": "작업지시서를 선택하세요"
+    },
+    "versions": {
+      "title": "작업지시서 버전"
+    },
+    "steps": {
+      "title": "작업 스텝",
+      "add": "스텝 추가",
+      "empty": "스텝을 추가해 지시서를 구성하세요",
+      "emptyRead": "등록된 스텝이 없습니다",
+      "body": "지시 본문",
+      "bodyPlaceholder": "지정된 랙 앞에 정차하고 QR 코드를 스캔하여 위치를 확인한다.",
+      "charCount": "{{count}}자 · 로봇이 자연어로 해석해 수행합니다",
+      "attach": "첨부 추가",
+      "attachHint": "사진 · 도면 · 체크리스트 (향후 지원)",
+      "category": "카테고리",
+      "categoryNone": "없음",
+      "categories": {
+        "move": "이동",
+        "perceive": "인식",
+        "manipulate": "조작",
+        "verify": "확인"
+      },
+      "moveUp": "위로 이동",
+      "edit": "스텝 편집",
+      "collapse": "접기",
+      "bodyEmpty": "본문을 입력하세요",
+      "moveDown": "아래로 이동",
+      "delete": "스텝 삭제",
+      "countCaption": "총 {{count}} 스텝"
+    }
+  },
+  "organizations": {
+    "title": "조직",
+    "filterPlaceholder": "이름으로 검색…",
+    "columns": {
+      "name": "이름",
+      "code": "코드",
+      "location": "위치",
+      "createdAt": "등록일",
+      "state": "상태"
+    },
+    "form": {
+      "createTitle": "조직 추가",
+      "editTitle": "조직 편집",
+      "name": "이름",
+      "code": "코드",
+      "codeHelper": "선택 — 식별 코드 (예: ACME-KR)",
+      "location": "위치",
+      "locationHelper": "사업장 · 동 등 자유 형식 (선택)",
+      "description": "설명",
+      "state": "상태"
+    },
+    "validation": {
+      "required": "필수 항목입니다"
+    },
+    "detail": {
+      "placeholderTitle": "조직을 선택하세요",
+      "dataTitle": "이 조직의 데이터",
+      "dataError": "참조 수를 불러오지 못했습니다: {{detail}}"
+    },
+    "field": {
+      "label": "조직",
+      "unassigned": "미지정",
+      "unknown": "알 수 없는 조직",
+      "manufacturerLabel": "제조사",
+      "manufacturerUnassigned": "미지정"
+    },
+    "filter": {
+      "all": "전체 조직",
+      "allManufacturers": "전체 제조사"
+    },
+    "states": {
+      "Active": "활성",
+      "Inactive": "비활성"
+    },
+    "entities": {
+      "users": "사용자",
+      "maps": "배경",
+      "robot_instances": "로봇",
+      "payload_instances": "운반물",
+      "equipments": "설비",
+      "work_instruction_packs": "작업지시서",
+      "job_templates": "작업양식",
+      "solutions": "솔루션",
+      "protocols": "규약",
+      "sw_instances": "소프트웨어"
+    },
+    "inactiveNotice": "비활성 — 새로운 데이터에 이 조직을 지정할 수 없습니다. 이미 지정된 데이터는 그대로 유지됩니다.",
+    "delete": {
+      "blockedTitle": "이 조직을 참조하는 데이터가 있어 삭제할 수 없습니다",
+      "blockedRefsLabel": "참조 중인 데이터",
+      "blockedCount": "{{count}}건",
+      "deactivate": "비활성으로 전환",
+      "close": "닫기"
+    }
+  },
+  "equipments": {
+    "title": "설비",
+    "columns": {
+      "name": "타입",
+      "kind": "종류",
+      "instanceCount": "개체 수",
+      "createdAt": "등록일"
+    },
+    "form": {
+      "createTitle": "설비 타입 추가",
+      "editTitle": "설비 타입 편집",
+      "name": "타입 이름",
+      "kind": "종류",
+      "specSection": "타입 제원",
+      "noSchema": "이 종류는 제원 스키마가 없어 JSON으로 직접 편집합니다.",
+      "specJson": "제원 JSON",
+      "width_mm": "폭 W (mm)",
+      "depth_mm": "깊이 D (mm)",
+      "height_mm": "높이 H (mm)",
+      "ports": "포트 배열"
+    },
+    "kinds": {
+      "Charger": "충전기",
+      "SwapStation": "배터리 교환소",
+      "Shutter": "셔터",
+      "Door": "도어",
+      "Conveyor": "컨베이어",
+      "Elevator": "엘리베이터",
+      "Workstation": "작업대"
+    },
+    "props": {
+      "rated_power_kw": "정격 출력",
+      "supported_voltage_v": "지원 로봇 전압",
+      "connector_type": "커넥터 타입",
+      "auto_docking": "자동 도킹",
+      "belt_width_mm": "벨트 폭",
+      "drive_speed_mps": "구동 속도",
+      "transfer_direction": "반송 방향",
+      "spare_batteries": "예비 배터리 수",
+      "swap_time_min": "교체 소요 시간"
+    },
+    "propHelp": {
+      "supported_voltage_v": "호환 로봇의 배터리 전압",
+      "auto_docking": "로봇이 이 충전기에 자동으로 도킹하도록 허용합니다",
+      "belt_width_mm": "유효 반송 폭",
+      "drive_speed_mps": "정격 반송 속도",
+      "transfer_direction": "반입출 기본 방향"
+    },
+    "propOptions": {
+      "connector_type": {
+        "CCS": "CCS",
+        "PinContact": "핀 접점",
+        "Wireless": "무선"
+      },
+      "transfer_direction": {
+        "Forward": "정방향",
+        "Reverse": "역방향",
+        "Bidirectional": "양방향"
+      }
+    },
+    "validation": {
+      "nameRequired": "필수 항목입니다",
+      "propertiesJson": "JSON 객체 형식이어야 합니다",
+      "specRequired": "필수 항목입니다",
+      "specNumber": "숫자만 입력할 수 있습니다",
+      "kindRequired": "종류를 골라야 합니다",
+      "manufacturerRequired": "벤더 타입은 제조사를 골라야 합니다",
+      "positive": "0보다 큰 정수를 입력하세요"
+    },
+    "filterPlaceholder": "타입 이름으로 검색…",
+    "system": {
+      "badge": "범용"
+    },
+    "instances": {
+      "title": "개체",
+      "columns": {
+        "name": "이름",
+        "organization": "소유 조직",
+        "capabilities": "능력",
+        "registeredAt": "등록일",
+        "placement": "설치 위치"
+      },
+      "form": {
+        "name": "이름",
+        "extraProperties": "기타 속성"
+      },
+      "deleteBlocked": "레이아웃 {{count}}곳에 배치되어 있습니다",
+      "card": {
+        "title": "설비 속성",
+        "edit": "편집"
+      },
+      "swap": {
+        "action": "타입 교체",
+        "title": "타입 교체",
+        "subtitle": "{{name}} 가 가리키는 타입을 바꿉니다",
+        "note": "포트는 새 타입의 칸을 따르고, 같은 키의 설정은 이어받습니다",
+        "empty": "같은 종류의 다른 타입이 없습니다 — 먼저 타입을 등록합니다",
+        "pick": "타입을 고르세요",
+        "apply": "타입 교체",
+        "done": "{{name}} → {{type}} — 그 타입의 개체 목록에서 보입니다"
+      },
+      "ports": {
+        "title": "포트",
+        "count": "{{count}}포트",
+        "disabledCount": "비활성 {{count}}",
+        "none": "포트 없음",
+        "alias": "별칭",
+        "commId": "통신 ID",
+        "use": "사용",
+        "commIdMissing": "필요합니다"
+      },
+      "unplaced": "미배치",
+      "morePlacements": "외 {{count}}곳",
+      "filterAll": "전체",
+      "filterUnplaced": "미배치"
+    },
+    "detail": {
+      "placeholderTitle": "설비 타입을 선택하세요",
+      "updatedAt": "수정일",
+      "systemLocked": "범용(시스템 제공) 타입은 고칠 수 없습니다",
+      "on": "사용",
+      "off": "미사용",
+      "ports": "포트 배열",
+      "dims": "치수 W × D × H"
+    },
+    "ports": {
+      "summary": "{{count}}포트 · {{rows}}×{{cols}}",
+      "levels": "{{levels}}단"
+    }
+  },
+  "swPackages": {
+    "verified": "검증됨",
+    "columns": {
+      "version": "버전",
+      "size": "크기",
+      "createdAt": "등록일",
+      "os": "OS"
+    },
+    "targets": {
+      "server": "서버",
+      "robot_controller": "로봇 컨트롤러",
+      "charger_fw": "충전기 펌웨어"
+    },
+    "filter": {
+      "all": "전체",
+      "allTargets": "전체 대상",
+      "allStates": "전체 상태"
+    },
+    "filterPlaceholder": "이름으로 검색…",
+    "upload": {
+      "title": "릴리즈 추가",
+      "version": "버전",
+      "versionPlaceholder": "예: 2.4.1",
+      "file": "패키지 파일",
+      "signature": "서명",
+      "submit": "추가",
+      "submitting": "추가 중…",
+      "submitted": "추가됨",
+      "failTitle": "서명 검증에 실패했습니다 — 릴리즈가 추가되지 않았습니다",
+      "failCaption": "서명 값을 확인한 뒤 다시 추가해 주세요. 입력한 내용은 유지됩니다.",
+      "successTitle": "릴리즈가 추가되었습니다",
+      "copyHash": "해시 복사",
+      "verifiedChip": "서명 검증됨",
+      "errorTitle": "추가에 실패했습니다",
+      "series": "패키지",
+      "os": "OS"
+    },
+    "validation": {
+      "required": "필수 항목입니다",
+      "signatureHex": "128자리 16진수 서명이어야 합니다",
+      "fileRequired": "패키지 파일을 선택해 주세요",
+      "fileTooLarge": "256 MB를 초과합니다"
+    },
+    "detail": {
+      "familyLoading": "불러오는 중…",
+      "immutable": "불변 이력",
+      "description": "설명",
+      "artifactsTitle": "아티팩트"
+    },
+    "os": {
+      "linux": "Linux",
+      "windows": "Windows",
+      "macos": "macOS"
+    }
+  },
+  "users": {
+    "title": "사용자",
+    "columns": {
+      "username": "이름",
+      "role": "역할",
+      "state": "상태",
+      "createdAt": "등록일"
+    },
+    "roles": {
+      "Developer": "개발자",
+      "Administrator": "관리자",
+      "Manager": "매니저",
+      "Operator": "오퍼레이터"
+    },
+    "states": {
+      "Active": "활성",
+      "Inactive": "대기",
+      "Locked": "잠금",
+      "Deleted": "삭제됨"
+    },
+    "form": {
+      "createTitle": "사용자 추가",
+      "editTitle": "사용자 편집",
+      "username": "사용자명",
+      "roleLocked": "잠김",
+      "roleLockNote": "자기 등급 이하만 부여할 수 있습니다 — {{role}}로 로그인",
+      "contact": "연락처",
+      "noteHelp": "자유 형식 (선택) · {{max}}자까지",
+      "note": "메모",
+      "contactHelp": "내선 · 전화 · 메일 등 자유 형식 (선택)",
+      "usernameHelp": "로그인에 사용하는 고유 이름",
+      "role": "역할",
+      "password": "비밀번호",
+      "passwordConfirm": "비밀번호 확인"
+    },
+    "validation": {
+      "usernameRequired": "필수 항목입니다",
+      "usernameReserved": "예약된 이름입니다 (admin·역할명 사용 불가)",
+      "usernameMax": "{{max}}자까지입니다",
+      "passwordRequired": "필수 항목입니다",
+      "passwordMin": "{{min}}자 이상이어야 합니다",
+      "passwordMax": "{{max}}바이트를 초과할 수 없습니다",
+      "noteMax": "메모는 {{max}}자까지입니다",
+      "contactMax": "연락처는 {{max}}자까지입니다",
+      "organizationRequired": "조직을 선택하세요"
+    },
+    "filter": {
+      "all": "전체",
+      "allRoles": "전체 역할",
+      "allStates": "전체 상태"
+    },
+    "filterPlaceholder": "이름으로 검색…",
+    "waiting": "활성화 대기 {{count}}건",
+    "activation": {
+      "title": "계정 활성화",
+      "done": "{{name}} 계정을 활성화했습니다."
+    },
+    "refusal": {
+      "title": "계정 신청 거절",
+      "message": "‘{{name}}’의 계정 신청을 거절할까요?",
+      "caption": "신청한 계정이 지워집니다. 같은 아이디로 다시 신청할 수 있습니다."
+    },
+    "detail": {
+      "placeholderTitle": "사용자를 선택하세요",
+      "updatedAt": "수정일",
+      "failedLogins": "로그인 실패 횟수",
+      "lockedUntil": "잠금 해제 시각",
+      "contact": "연락처",
+      "askedAt": "신청 시각",
+      "outOfReach": "{{role}} 계정은 {{viewer}} 권한으로 고칠 수 없습니다",
+      "alreadyDeleted": "이미 삭제된 계정입니다",
+      "selfBlocked": "자기 계정은 지우거나 잠글 수 없습니다",
+      "lockedIndefinite": "관리자 잠금 (무기한)",
+      "note": "메모",
+      "notLocked": "잠금 없음"
+    },
+    "actions": {
+      "changePassword": "비밀번호 변경",
+      "lock": "계정 잠금",
+      "unlock": "잠금 해제",
+      "activate": "활성화",
+      "refuse": "거절"
+    },
+    "password": {
+      "title": "비밀번호 변경",
+      "new": "새 비밀번호",
+      "confirm": "새 비밀번호 확인",
+      "mismatch": "두 값이 다릅니다",
+      "submit": "변경",
+      "changed": "비밀번호를 변경했습니다."
+    },
+    "lock": {
+      "locked": "계정을 잠갔습니다.",
+      "unlocked": "잠금을 해제했습니다."
+    },
+    "activity": {
+      "title": "사용자 이력",
+      "columns": { "time": "시각", "kind": "구분", "action": "행위", "target": "대상", "result": "결과" },
+      "kinds": { "all": "전체", "login": "로그인", "action": "조작", "permission": "권한" },
+      "results": { "ok": "성공", "failed": "실패" },
+      "empty": "해당 구분의 이력이 없습니다",
+      "loadFailed": "활동 이력을 불러오지 못했습니다: {{detail}}",
+      "more": "더 보기 ({{shown}} / {{total}})",
+      "targets": { "user": "사용자", "solution": "솔루션", "map": "배경", "work_instruction": "작업지시서", "simulation_job": "시뮬레이션 잡", "simulation_reservation": "시뮬레이션 예약", "sw_instance": "설치본", "sw_package": "패키지", "sw_update_signal": "업데이트", "setting": "설정", "fleet_pair": "관제 짝", "robot_model": "로봇 모델", "robot_instance": "로봇" },
+      "actions": {
+        "auth_login": "로그인",
+        "auth_login_failed": "로그인 실패",
+        "user_create": "사용자 생성",
+        "user_update": "사용자 수정",
+        "user_delete": "사용자 삭제",
+        "user_password_change": "비밀번호 변경",
+        "user_lock": "계정 잠금",
+        "user_unlock": "잠금 해제",
+        "user_signup": "계정 신청",
+        "user_activate": "계정 활성화",
+        "user_signup_refuse": "계정 신청 거절",
+        "solution_start": "솔루션 시작",
+        "solution_stop": "솔루션 정지",
+        "solution_promote": "솔루션 승격",
+        "solution_retire": "솔루션 보관",
+        "solution_clone": "솔루션 복제",
+        "work_instruction_submit": "작업지시서 검토 요청",
+        "work_instruction_approve": "작업지시서 승인",
+        "work_instruction_reject": "작업지시서 반려",
+        "simulation_job_create": "시뮬레이션 잡 생성",
+        "simulation_job_update": "시뮬레이션 잡 수정",
+        "simulation_job_delete": "시뮬레이션 잡 삭제",
+        "simulation_job_activate": "시뮬레이션 잡 활성",
+        "simulation_job_deactivate": "시뮬레이션 잡 비활성",
+        "simulation_reservation_create": "시뮬레이션 예약 생성",
+        "simulation_reservation_update": "시뮬레이션 예약 수정",
+        "simulation_reservation_delete": "시뮬레이션 예약 삭제",
+        "sw_instance_other_seen_stopped": "상대 관제가 멈춘 것을 확인함",
+        "sw_instance_autostart_set": "설치본 자동 시작 변경",
+        "sw_package_autostart_set": "패키지 자동 시작 변경",
+        "sw_update_signal_retry": "업데이트 다시 설치",
+        "sw_update_signal_cancel": "업데이트 취소",
+        "setting_set": "설정 변경",
+        "fleet_pair_settings": "이중화 설정 저장",
+        "robot_model_robot_settings": "로봇 모델 설정 변경",
+        "robot_counters_replace_part": "로봇 부품 교체 기록",
+        "robot_counters_set_baseline": "로봇 누적값 기준 입력",
+        "robot_counters_restore": "로봇 누적값 복원",
+        "solution_stop_fleet_unanswered": "솔루션 정지 · 관제 응답 없음",
+        "solution_stop_confirmed_without_fleet": "관제 응답 없이 솔루션 정지 확정",
+        "solution_override_set": "관제 객체 끄기 · 켜기",
+        "solution_override_clear": "관제 객체 설계값으로 되돌림"
+      }
+    },
+    "rbac": {
+      "title": "권한",
+      "permission": "권한",
+      "thisUser": "이 사용자",
+      "allowed": "허용",
+      "denied": "거부"
+    },
+    "permissions": {
+      "solution_read": "솔루션 조회",
+      "solution_write": "솔루션 편집",
+      "solution_operate": "솔루션 운영 (시작·정지)",
+      "solution_promote": "솔루션 승격 (라이브 전환)",
+      "users_manage": "사용자 관리",
+      "fleet_read": "관제 조회",
+      "fleet_manualTask": "관제 수동 작업 지시",
+      "robot_read": "주행 조회",
+      "robot_manualControl": "주행 수동 제어",
+      "robot_counters_replacePart": "부품 교체 기록",
+      "robot_counters_baseline": "출고 기준점",
+      "robot_counters_restore": "누적값 복구",
+      "analysis_read": "분석 조회",
+      "solution_sw_install": "호스트에 소프트웨어 설치 · 업데이트",
+      "solution_package_register": "소프트웨어 패키지 · 릴리즈 등록",
+      "solution_forceStop": "소프트웨어 강제 종료",
+      "fleet_override": "관제 객체 끄기 · 켜기",
+      "fleet_changePriority": "주문 우선순위 바꾸기",
+      "fleet_configRetention": "관제 기록 보관 설정",
+      "fleet_configIntake": "관제 주문 접수 한도 설정",
+      "fleet_configNetwork": "관제 길 이탈 · 교체 전 이동 거리 설정",
+      "fleet_configComms": "관제 통신 끊김 판정 설정",
+      "fleet_configSwUpdate": "관제 소프트웨어 업데이트 결과 시한 설정",
+      "fleet_configDriveStall": "관제 주행 정지 감시 시간 설정",
+      "fleet_configLayoutRollout": "관제 레이아웃 교체 받기 설정",
+      "fleet_configClockTolerance": "관제 로봇 시계 문턱 설정",
+      "fleet_withdrawWorld": "월드 교체 예약 철회",
+      "fleet_releaseEstop": "관제 비상정지 해제",
+      "solution_confirmStop": "정지 확정(관제 확인 없이)",
+      "settings_write": "전역 설정 변경",
+      "simulation_read": "시뮬레이션 조회"
+    }
+  },
+  "common": {
+    "deleteBlocked": {
+      "instances": "개체 {{count}}개가 이 타입을 씁니다",
+      "solutions": "솔루션 {{count}}개가 이 모델을 배정합니다",
+      "system": "시스템 제공 항목은 지울 수 없습니다"
+    },
+    "runtimeLink": "운영"
+  },
+  "robots": {
+    "title": "로봇",
+    "kind": {
+      "all": "전체 종류",
+      "agv": "AGV",
+      "amr": "AMR",
+      "forklift": "지게차형",
+      "cobot": "협동로봇",
+      "manipulator": "매니퓰레이터",
+      "humanoid": "휴머노이드",
+      "quadruped": "4족"
+    },
+    "drive": {
+      "differential": "차동 구동",
+      "steering": "조향",
+      "mecanum": "메카넘",
+      "omni": "옴니",
+      "bipedal": "2족 보행",
+      "quadrupedal": "4족 보행"
+    },
+    "filterPlaceholder": "모델명으로 검색…",
+    "columns": {
+      "name": "모델",
+      "capabilities": "능력",
+      "kind": "종류",
+      "instanceCount": "개체",
+      "createdAt": "등록일"
+    },
+    "detail": {
+      "dims": "치수 W × D × H",
+      "maxPayload": "최대 적재",
+      "acceptedPayloads": "받는 운반물",
+      "carriesNone": "싣지 않음",
+      "battery": "배터리",
+      "comm": "통신",
+      "serialPrefix": "시리얼 접두어",
+      "prefixGlobal": "전역 설정 ({{prefix}})",
+      "reach": "작업 반경",
+      "turningRadius": "회전 반경",
+      "batteryCycle": "배터리 주기",
+      "batteryCycleValue": "가동 {{runtime}}분 · 충전 {{charge}}분",
+      "deviation": "주행 이탈 문턱",
+      "deviationValue": "선까지 {{distance}} mm · 헤딩 {{heading}}°",
+      "curveFloor": "곡선 하한 반경",
+      "curveFloorValue": "{{mm}} mm",
+      "sideMargin": "안전 필드 옆 여유",
+      "sideMarginValue": "{{mm}} mm",
+      "frontMargin": "안전 필드 앞 여유",
+      "frontMarginValue": "{{mm}} mm",
+      "frontMarginSide": "옆 여유와 같음",
+      "drive": "구동 방식",
+      "slots": "적재 자리",
+      "noSlots": "적재 자리 없음 — 운반물을 싣지 않는 모델입니다",
+      "updatedAt": "수정일",
+      "placeholderTitle": "모델을 선택하세요"
+    },
+    "form": {
+      "createTitle": "로봇 모델 추가",
+      "editTitle": "로봇 모델 편집",
+      "name": "모델명",
+      "capabilities": "능력",
+      "capabilityParams": "능력 세부값",
+      "kind": "로봇 종류",
+      "drive": "구동 방식",
+      "driveNone": "미지정",
+      "driveLocked": "고정형은 구동 방식이 없습니다",
+      "multiLoad": "다중 적재",
+      "singleLoad": "자리 1 — 한 번에 하나만 싣습니다",
+      "batteryPlaceholder": "예: LiFePO₄ 60V",
+      "batteryChoice": {
+        "DC 48V (equipment power)": "DC 48V (설비 전원)",
+        "AC 380V (equipment power)": "AC 380V (설비 전원)",
+        "DC 48V (설비 전원)": "DC 48V (설비 전원)",
+        "AC 380V (설비 전원)": "AC 380V (설비 전원)"
+      },
+      "commPlaceholder": "예: Wi-Fi 6E",
+      "serialPrefix": "시리얼 접두어",
+      "serialPrefixHelp": "비우면 전역 설정값({{prefix}})",
+      "width_mm": "폭 W (mm)",
+      "depth_mm": "깊이 D (mm)",
+      "height_mm": "높이 H (mm)",
+      "maxPayloadKg": "최대 적재 (kg)",
+      "battery": "배터리",
+      "comm": "통신",
+      "reachMm": "작업 반경 (mm)",
+      "turningRadiusMm": "회전 반경 (mm)",
+      "runtimeMin": "만충 가동 시간 (분)",
+      "chargeTimeMin": "충전 시간 (분)",
+      "pathDeviationMm": "경로 이탈 거리 (mm)",
+      "headingDeviationDeg": "헤딩 오차 (°)",
+      "curveRadiusFloorMm": "곡선 하한 반경 (mm)",
+      "fieldSideMarginMm": "안전 필드 옆 여유 (mm)",
+      "fieldFrontMarginMm": "안전 필드 앞 여유 (mm)",
+      "fieldFrontMarginHint": "서려고 다가올 때 몸 앞으로 닿는 거리 · 비우면 옆 여유와 같음",
+      "slots": "적재 자리"
+    },
+    "validation": {
+      "required": "필수 항목입니다",
+      "positive": "0보다 큰 정수를 입력하세요",
+      "nonNegative": "0 이상의 수를 입력하세요",
+      "share": "0보다 크고 1 이하인 수를 입력하세요",
+      "headingRange": "1 – 180 사이의 정수를 입력하세요",
+      "sideMarginRange": "0 – 1000 사이의 정수를 입력하세요",
+      "frontMarginRange": "0 – 5000 사이의 정수를 입력하세요",
+      "json": "JSON 객체 형식이어야 합니다"
+    },
+    "instances": {
+      "counters": {
+        "action": "누적 기록",
+        "title": "누적 기록 · {{serial}}",
+        "loading": "불러오는 중…",
+        "none": "이 로봇에서 받은 누적 기록이 없습니다.",
+        "received": "마지막 수신 {{when}}",
+        "part": {
+          "brake": "브레이크",
+          "contactor": "컨택터"
+        },
+        "commandedHint": "명령 속도로 계산한 값입니다. 밀림 · 미끄러짐은 들어가지 않습니다.",
+        "write": {
+          "replace": "부품 교체 기록",
+          "baseline": "출고 기준점",
+          "replaceTitle": "부품 교체 기록",
+          "replaceConsequence": "고른 부품의 누적값을 0부터 다시 셉니다. 기록한 사람이 남고, 되돌릴 수 없습니다.",
+          "replaceSubmit": "교체 기록",
+          "part": "교체한 부품",
+          "newSerial": "새 부품 시리얼(있으면)",
+          "replaced": "{{part}} 교체를 기록했습니다.",
+          "baselineTitle": "출고 기준점 기록",
+          "baselineConsequence": "지금 값을 출고 기준점으로 기록합니다. 이전 값은 지우지 않고 남기며, 되돌릴 수 없습니다.",
+          "baselineSubmit": "기준점 기록",
+          "baselineSet": "출고 기준점을 기록했습니다.",
+          "retryIn": "{{secs}}초 뒤 다시 시도하세요.",
+          "refusalReason": "사유: {{reason}}.",
+          "restore": "누적값 복구",
+          "restoreTitle": "이전 누적값 복구",
+          "restoreConsequence": "서버가 보관한 이전 누적값을 새 제어기가 센 값에 더합니다. 한 번만 할 수 있고, 되돌릴 수 없습니다.",
+          "restoreSubmit": "복구",
+          "restored": "이전 누적값을 복구했습니다.",
+          "restoreUnavailable": "제어기를 바꿔 기록이 처음부터 다시 시작된 로봇만 복구할 수 있습니다.",
+          "restoreBlocked": { "not_connected": "로봇이 연결되어 있지 않아 지금은 복구할 수 없습니다.", "needs_update": "이 로봇의 소프트웨어는 제어기를 지정한 복구를 지원하지 않습니다. 먼저 소프트웨어를 업데이트하세요." },
+          "previousRestoreUnknown": "이전 제어기의 복구 결과를 아직 모릅니다. 서버가 가진 마지막 사본으로 복구하므로, 이전 제어기가 센 값은 빠질 수 있습니다.",
+          "closesRestore": "지금 기록하면 이전 누적값을 더 이상 복구할 수 없습니다. 제어기를 바꿨다면 먼저 복구하세요.",
+          "unknownOutcome": "로봇에 이미 기록됐을 수 있어 같은 요청으로만 다시 보냅니다.",
+          "newRequest": "새 요청으로",
+          "newRequestHint": "앞 요청이 로봇에 닿았다면 두 번 기록됩니다.",
+          "refusal": {
+            "robot_counters_not_connected": "로봇과 연결되어 있지 않습니다.",
+            "robot_counters_unsupported": "이 로봇의 소프트웨어는 이 기록을 지원하지 않습니다. 먼저 소프트웨어를 업데이트하세요.",
+            "robot_counters_failed": "로봇이 기록하지 못했습니다.",
+            "robot_counters_no_fleet": "이 로봇을 가진 실행 중인 솔루션이 없습니다.",
+            "robot_counters_answer_mismatch": "로봇이 다른 요청의 기록으로 답했습니다. 누적 기록을 다시 열어 확인하세요.",
+            "robot_counters_no_copy": "복구할 이전 누적값이 서버에 없습니다.",
+            "robot_counters_no_first_row": "서버에 처음 기록이 없어 이전 누적값을 이어 붙일 수 없습니다.",
+            "robot_counters_copy_stale": "로봇은 복구했지만, 그사이 옛 제어기의 늦은 기록이 들어와 서버의 사본이 낡았습니다. 다시 보내도 같습니다. 누적 기록을 확인하세요.",
+            "robot_counters_row_refused": "로봇은 기록했지만, 그 기록이 서버의 누적 기록에 이어지지 않았습니다. 다시 보내도 같습니다. 누적 기록을 확인하세요.",
+            "robot_counters_request_outdated": "이전 방식으로 만든 요청이라 다시 보낼 수 없습니다. 새 요청으로 보내세요.",
+            "robot_counters_wrong_controller": "응답한 제어기는 이 요청의 대상이 아니어서 적용하지 않았습니다. 이 요청이 다른 제어기에 먼저 닿았는지는 아직 모릅니다. 이 요청은 다시 보내지 않으니, 새 요청으로 보내세요.",
+            "robot_counters_restore_target_unsupported": "이 로봇의 소프트웨어는 제어기를 지정한 복구를 지원하지 않습니다. 먼저 소프트웨어를 업데이트하세요.",
+            "robot_counters_not_restorable": "지금 연결된 제어기는 복구를 기다리는 제어기가 아니어서 로봇에 보내지 않았습니다. 누적 기록을 다시 열어 확인하세요."
+          }
+        },
+        "chain": {
+          "verified": "기록 대조됨",
+          "unverified": "대조하지 못함",
+          "unverifiedHint": "중간 보고가 빠져 앞 기록과 이어지는지 확인하지 못했습니다.",
+          "unverifiedReason": {
+            "controller_replaced": "제어기가 바뀐 뒤라 빠진 중간 보고를 지금은 로봇에 물을 수 없습니다. 그동안 이 구간은 대조하지 못한 채로 남습니다."
+          },
+          "mismatch": "받은 기록이 서로 맞지 않습니다 — {{reason}}",
+          "restorable": "새 제어기가 기록을 처음부터 시작했습니다. 제어기를 바꿨다면 이전 누적값을 복구하세요.",
+          "unknownRestores": "결과를 아직 모르는 복구 요청: {{count}}건",
+          "overlappedRestores": "겹친 앞 복구: {{count}}건",
+          "reason": {
+            "hash": "내용이 해시와 다릅니다",
+            "body_unreadable": "내용을 읽을 수 없습니다",
+            "seq_differs": "순번이 다릅니다",
+            "robot_differs": "다른 로봇의 기록입니다",
+            "prev_hash": "앞 기록과 이어지지 않습니다",
+            "chain_restarted": "기록이 처음부터 다시 시작됐습니다",
+            "decreased": "누적값이 줄었습니다",
+            "value_invalid": "값이 잘못됐습니다",
+            "part_changed": "교체 기록 없이 부품 시리얼이 바뀌었습니다",
+            "forked": "같은 기록이 두 갈래로 나뉘었습니다(제어기 디스크를 복제했을 수 있습니다) · 확인이 필요합니다",
+            "copy_stale": "복구 뒤 옛 제어기의 늦은 기록이 들어와 서버의 사본이 낡았습니다 · 확인이 필요합니다",
+            "restores_overlapped": "앞 복구의 결과를 모르는 채 다음 제어기를 복구해 앞 제어기가 센 값이 빠졌을 수 있습니다 · 그 제어기의 기록을 확인하세요",
+            "identity_missing": "로봇 소프트웨어가 기록의 신원을 싣지 않아 받지 않았습니다 · 먼저 로봇 소프트웨어를 업데이트하세요",
+            "held": "앞선 복구가 확인될 때까지 로봇이 쓴 기록을 따로 두었습니다 · 다시 쓰지 말고 누적 기록을 다시 열어 확인하세요"
+          }
+        },
+        "group": {
+          "running": "가동",
+          "work": "주행 · 작업",
+          "charge": "충전",
+          "boot": "기동",
+          "other": "기타"
+        },
+        "item": {
+          "pc_on_s": "로봇 PC 켜짐",
+          "server_run_s": "주행 소프트웨어 가동",
+          "automatic_s": "자동 모드",
+          "task_s": "임무 수행",
+          "odometer_m": "주행 거리",
+          "tasks_done": "완료한 임무",
+          "transfers": "이적재",
+          "estop_entries": "비상정지",
+          "charges": "충전 횟수",
+          "charge_s": "충전 시간",
+          "charge_ah": "충전량",
+          "os_boots": "PC 부팅",
+          "server_starts": "주행 소프트웨어 시작",
+          "engagements": "체결",
+          "main_closes": "주 컨택터 투입",
+          "charge_closes": "충전 컨택터 투입"
+        },
+        "amount": {
+          "hoursMinutes": "{{h}}시간 {{m}}분",
+          "minutes": "{{m}}분",
+          "seconds": "{{s}}초",
+          "km": "{{n}} km",
+          "m": "{{n}} m",
+          "ah": "{{n}} Ah",
+          "times": "{{n}}회",
+          "tasks": "{{n}}건",
+          "raw": "{{n}} {{unit}}"
+        }
+      },
+      "title": "개체",
+      "inherited": "모델 값",
+      "overridden": "재정의 {{count}}",
+      "columns": {
+        "serial": "시리얼",
+        "override": "능력",
+        "organization": "조직",
+        "runtime": "운영",
+        "installPose": "설치 위치",
+        "placement": "배치 솔루션",
+        "seedPose": "초기 위치"
+      },
+      "form": {
+        "createTitle": "개체 추가 — {{model}}",
+        "editTitle": "개체 편집",
+        "serial": "시리얼 번호",
+        "override": "능력 재정의",
+        "overrideHelp": "비워 두면 모델 능력을 그대로 씁니다",
+        "seedX": "x (m)",
+        "seedY": "y (m)",
+        "seedTheta": "방향 (rad)",
+        "seedPoseTitle": "초기 위치",
+        "installPoseTitle": "설치 위치 · 베이스 방향",
+        "reachNote": "작업 반경은 모델이 듭니다 — {{reach}} mm",
+        "seedHelp": "비워 두면 미지정 — 관제에서 지정 필요",
+        "node": "노드",
+        "nodeSolution": "솔루션",
+        "nodeManual": "직접 입력"
+      },
+      "validation": {
+        "serialRequired": "필수 항목입니다",
+        "seedNumber": "숫자를 입력하세요",
+        "seedAllOrNone": "x · y · 방향을 모두 입력하거나 모두 비워야 합니다"
+      },
+      "unplaced": "미배치",
+      "deleteBlocked": {
+        "title": "이 로봇은 지금 삭제할 수 없습니다",
+        "solutions": "배정된 솔루션",
+        "live": "로봇을 주행 구역에서 치운 뒤, 라이브 솔루션의 로봇 배정에서 먼저 빼십시오.",
+        "running": "솔루션을 정지하거나, 로봇 배정에서 먼저 빼십시오."
+      },
+      "morePlacements": "외 {{count}}곳",
+      "noSoftware": "소프트웨어 미설치",
+      "softwareLink": "소프트웨어에서 관리",
+      "seedUnset": "미지정",
+      "swap": {
+        "action": "모델 교체",
+        "tip": "이 개체가 가리키는 모델을 바꿉니다 — 배치 · 시리얼은 그대로입니다",
+        "title": "모델 교체",
+        "subtitle": "{{serial}} 가 가리키는 모델을 바꿉니다",
+        "note": "배치 · 시리얼 · 소프트웨어는 바뀌지 않습니다 — 적재 자리와 포트가 호환돼야 합니다",
+        "empty": "같은 종류의 다른 모델이 없습니다 — 먼저 모델을 등록합니다",
+        "pick": "모델을 고르세요",
+        "apply": "모델 교체",
+        "slots": "적재 {{count}}자리",
+        "done": "{{serial}} → {{model}} — 그 모델의 개체 목록에서 보입니다"
+      }
+    }
+  },
+  "references": {
+    "tab": "참조",
+    "title": "참조 솔루션",
+    "loading": "불러오는 중…",
+    "error": "참조 솔루션을 불러오지 못했습니다: {{detail}}",
+    "empty": "참조하는 솔루션이 없습니다",
+    "solution": "솔루션",
+    "lifecycle": "상태",
+    "pin": "고정 버전",
+    "pending": "예정",
+    "outdated": "업데이트 가능",
+    "outdatedHint": "최신 v{{latest}} 보다 낮은 고정 버전 — 고정 버전 바꾸기는 솔루션 상세에서 합니다"
+  },
+  "protocols": {
+    "takenOver": {
+      "label": "이재 중 사람이 수동으로 돌리면",
+      "error": {
+        "name": "오류로 끝냄",
+        "then": "설비에 오류를 알리고 이재를 끝냅니다. 사람이 운반물을 정리하고 리셋해야 합니다."
+      },
+      "wait": {
+        "name": "기다림",
+        "then": "로봇의 이재 장치를 멈추고, 설비에는 알리지 않은 채 신호를 그대로 둡니다. 그 단계의 타임아웃 안에 사람이 손으로 다 옮기고 자동으로 되돌리면 이어 갑니다. 늦거나, 덜 옮겼거나, 옮기지 않고 되돌리면 오류로 끝냅니다."
+      }
+    },
+    "branch": {
+      "shared": "공통 열림",
+      "title": "갈래 · {{name}}",
+      "when": "조건 · 설비가 세우는 신호 {{signals}}"
+    },
+    "title": "설비 규약",
+    "filterPlaceholder": "이름으로 검색…",
+    "list": {
+      "refCount": "{{count}}곳",
+      "refNone": "없음"
+    },
+    "columns": {
+      "name": "이름",
+      "medium": "매체",
+      "version": "버전",
+      "references": "참조",
+      "direction": "방향"
+    },
+    "system": {
+      "badge": "표준 템플릿"
+    },
+    "medium": {
+      "all": "매체 전체",
+      "IR": "IR",
+      "RF": "RF",
+      "NONE": "신호 없음"
+    },
+    "direction": {
+      "both": "양방향",
+      "equipment_to_robot": "설비 → 로봇",
+      "robot_to_equipment": "로봇 → 설비"
+    },
+    "behavior": {
+      "LEVEL_HOLD": "레벨 유지",
+      "REQ": "요청",
+      "STATE_MIRROR": "상태 반영",
+      "FAULT": "이상",
+      "DONT_CARE": "비교 제외"
+    },
+    "template": {
+      "bidirectional": "양방향",
+      "transfer": "이재",
+      "load": "적재",
+      "door": "도어",
+      "charger": "충전기",
+      "custom": "사용자 정의"
+    },
+    "contact": {
+      "high": "Active High",
+      "low": "Active Low"
+    },
+    "detail": {
+      "medium": "매체",
+      "contact": "접점 레벨",
+      "template": "출발 템플릿",
+      "organization": "소유 조직",
+      "references": "참조 솔루션",
+      "placeholderTitle": "규약을 선택하세요",
+      "clone": "복제",
+      "referencedHint": "참조 중인 솔루션이 {{count}}곳 있어 지울 수 없습니다",
+      "systemDeleteHint": "표준 템플릿은 지울 수 없습니다",
+      "systemLocked": "표준 템플릿은 고칠 수 없습니다 — 복제해 조직 규약으로 만듭니다",
+      "referencesSplit": "라이브 {{live}} · 초안 {{draft}}",
+      "referencePlacements": "{{count}}대"
+    },
+    "versions": {
+      "title": "규약 버전"
+    },
+    "form": {
+      "createTitle": "규약 추가",
+      "name": "이름",
+      "template": "출발 템플릿",
+      "medium": "매체",
+      "activeLow": "접점 Active Low"
+    },
+    "clone": {
+      "title": "규약 복제 — {{name}}",
+      "name": "새 이름",
+      "submit": "복제",
+      "cancel": "취소",
+      "done": "규약을 복제했습니다",
+      "failed": "복제 실패: {{detail}}"
+    },
+    "validation": {
+      "required": "필수 항목입니다"
+    },
+    "editor": {
+      "signal": "신호",
+      "stage": "단계",
+      "timeout": "타임아웃",
+      "bit": "비트",
+      "behavior": "거동",
+      "addStage": "단계 추가",
+      "removeStage": "마지막 단계 삭제",
+      "addSignal": "신호 추가",
+      "signalCount": "신호 {{count}}",
+      "stageCount": "{{count}}단계",
+      "removeSignal": "신호 삭제",
+      "sequence": "단계 시퀀스",
+      "bits": "신호 · 비트 자리",
+      "stages": "단계 설정",
+      "combo": "신호 조합",
+      "empty": "단계 없음",
+      "role": "역할",
+      "action": "동작",
+      "none": "없음",
+      "cell": {
+        "on": "켜짐",
+        "off": "꺼져 있어야 함",
+        "any": "상관없음"
+      },
+      "cellHint": "칸을 누를 때마다 켜짐 → 꺼져 있어야 함 → 상관없음",
+      "cellPicksBranch": "갈래 조건 · 켜져 있어야 함",
+      "roles": {
+        "material": "운반물 감지",
+        "pause": "일시정지",
+        "error": "오류",
+        "charging": "충전 중",
+        "door_open": "문 열림",
+        "door_closed": "문 닫힘"
+      },
+      "actions": {
+        "dock": "도크 진입",
+        "transfer": "이재",
+        "transfer_done": "이재 완료",
+        "charge_connect": "충전 연결",
+        "charge_disconnect": "충전 분리",
+        "undock": "도크 이탈",
+        "pass": "문 통과"
+      }
+    }
+  },
+  "port": {
+    "use": "사용",
+    "useOn": "사용",
+    "useOff": "사용 안 함",
+    "useOverride": "설비에 등록된 값은 「{{unit}}」입니다",
+    "useRevert": "기준값",
+    "direction": "방향",
+    "directionHint": "운반물이 이 포트를 지나는 쪽 — 비우면 양방향",
+    "directionOption": {
+      "In": "입고",
+      "Out": "출고",
+      "Both": "양방향"
+    },
+    "offset": "접점 오프셋",
+    "offsetHint": "접점 노드에서 이 포트까지 — X 는 도크 안쪽, Y 는 그 왼쪽, Z 는 접점 바닥에서 적재면까지입니다. 세 축을 다 적어야 실측값이 됩니다",
+    "offsetAxis": {
+      "x": "X",
+      "y": "Y",
+      "z": "Z"
+    },
+    "offsetNone": "재본 적 없음",
+    "sensesPayload": "재하 감지",
+    "sensesPayloadOn": "감지",
+    "sensesPayloadOff": "감지 안 함",
+    "protocol": "규약",
+    "protocolNone": "규약 없음",
+    "protocolOpen": "규약 열기",
+    "protocolTail": "{{medium}} · v{{version}} · {{count}}단계",
+    "timeout": "타임아웃",
+    "timeoutDefault": "기본",
+    "timeoutSet": "설정",
+    "timeoutSetCount": "설정 {{count}}",
+    "timeoutBranches": "갈래 뒤 단계",
+    "timeoutBranchesHelp": "한 값이 모든 갈래의 같은 순서 단계에 함께 적용됩니다",
+    "executor": "실행 주체",
+    "executorRobot": "로봇",
+    "executorFleet": "관제",
+    "executorFleetLater": "관제가 실행하는 포트는 스피드 도어 연동과 함께 열립니다",
+    "retries": "재시도 횟수",
+    "retriesHelp": "이재 전에 실패했을 때 처음부터 다시 하는 횟수입니다(0 = 다시 하지 않음). 다시 해도 안전한지는 설비마다 다르고, 설비 자재 센서를 읽을 수 있는 규약에서만 씁니다.",
+    "retriesCount": "{{count}}회",
+    "pauseLimit": "일시정지 한도",
+    "pauseLimitHelp": "설비가 일시정지를 보낸 동안 한 단계를 붙잡아 둘 수 있는 시간입니다. 넘으면 그 단계가 시한 초과로 끝납니다. 비우면 로봇의 기본 한도를 씁니다.",
+    "commIdRfOnly": "RF 규약일 때만 씁니다"
+  },
+  "cellArray": {
+    "rows": "행",
+    "cols": "열",
+    "levels": "단",
+    "ports": "포트",
+    "cellMode": "셀 구조",
+    "add": { "rows": "행 추가", "cols": "열 추가", "levels": "단 추가", "ports": "포트 추가" },
+    "remove": { "rows": "행 삭제", "cols": "열 삭제", "levels": "단 삭제", "ports": "포트 삭제" },
+    "levelLabel": "{{level}}단",
+    "disabledCount": "비활성 {{count}}",
+    "none": "자리 없음 (0 × 0 × 0)",
+    "empty": "행 · 열 · 단을 늘리면 셀이 생깁니다 — 키는 A1 … 이고 단이 둘 이상이면 A1-L2 처럼 붙습니다",
+    "gridLabel": "셀 격자",
+    "gridHelp": "shift 연속 · ctrl 다중 · 끌어서 영역 · 머리칸으로 단 · 열 전체",
+    "selectColumn": "{{col}}열 전체 선택",
+    "selectRow": "{{name}} 전체 선택",
+    "selectedCount": "{{count}}개 선택",
+    "multipleValues": "여러 값",
+    "deselect": "선택 해제",
+    "selectAll": "전체 선택",
+    "noneSelected": "선택 없음",
+    "label": "별칭",
+    "labelHelp": "키는 그대로 보이고 별칭은 보조 표시입니다",
+    "enabled": "사용",
+    "disabledText": "사용 안 함",
+    "payloads": "받는 운반물",
+    "anyPayload": "모든 운반물",
+    "sameForAll": "모든 자리에 같게"
+  },
+  "settings": {
+    "title": "설정",
+    "readOnly": "읽기 전용",
+    "readOnlyBanner": "읽기 전용 — 편집 권한이 없습니다",
+    "note": {
+      "prefixEmpty": "빈 접두어는 저장할 수 없습니다",
+      "serverNameEmpty": "서버 이름은 비울 수 없습니다",
+      "serverNameLong": "서버 이름은 {{max}}자까지입니다",
+      "ratio": "충전기 비율은 0 – 100 사이의 숫자여야 합니다",
+      "ntpEmpty": "외부 NTP 를 쓰려면 주소를 하나 이상 넣으세요",
+      "tolerance": "허용 오차는 1 – 3,600,000 ms 사이 정수여야 합니다",
+      "toleranceOrder": "경고 문턱이 오류 문턱보다 작아야 합니다",
+      "login": "로그인 설정이 허용 범위를 벗어났습니다"
+    },
+    "batchPrefix": {
+      "title": "일괄 추가 접두어 기본값",
+      "robot": "로봇",
+      "equipment": "설비",
+      "payload": "운반물"
+    },
+    "gate": {
+      "title": "승격 게이트",
+      "chargerRatio": "로봇 대비 충전기 비율",
+      "unit": "%",
+      "invalid": "0 ~ 100 사이의 숫자여야 합니다"
+    },
+    "login": {
+      "lock": "로그인 잠금",
+      "session": "로그인 유지",
+      "maxFailedLogins": {
+        "label": "잠그는 실패 횟수",
+        "hint": "이만큼 이어서 틀리면 계정을 잠급니다"
+      },
+      "lockDuration": {
+        "label": "잠금 시간",
+        "hint": "잠긴 계정은 이 시간이 지나면 풀립니다. 이미 잠긴 계정은 그대로입니다"
+      },
+      "accessTtl": {
+        "label": "로그인 확인 간격",
+        "hint": "이 간격으로 로그인을 다시 확인합니다. 바꾼 권한과 잠근 계정은 늦어도 이 시간 안에 적용됩니다"
+      },
+      "refreshTtl": {
+        "label": "로그인 유지 시간",
+        "hint": "콘솔을 이 시간 넘게 쓰지 않으면 다시 로그인해야 합니다. 이미 로그인한 사람은 다음 확인 때부터 적용됩니다"
+      },
+      "unit": {
+        "times": "번",
+        "minutes": "분",
+        "hours": "시간"
+      },
+      "range": "기본값 {{default}}{{unit}} · {{min}}부터 {{max}}까지",
+      "invalid": "{{min}}부터 {{max}}까지의 정수여야 합니다"
+    },
+    "preview": "예: {{sample}}",
+    "save": "저장",
+    "saved": "설정을 저장했습니다.",
+    "saveUnknown": "저장이 중간에 끊겼고 서버의 설정을 다시 읽지 못해({{detail}}), 지금 저장된 값을 알 수 없습니다. 다시 시도해 설정을 읽어 오면 저장할 수 있습니다.",
+    "category": {
+      "label": "설정 분류",
+      "general": "일반",
+      "login": "로그인",
+      "clock": "시간 동기화",
+      "badge": {
+        "warn": "경고 호스트 {{count}}대",
+        "error": "오류 · 경고 호스트 {{count}}대"
+      }
+    },
+    "server": {
+      "title": "이 서버",
+      "name": "서버 이름",
+      "namePlaceholder": "예: probe-sol-01"
+    },
+    "clock": {
+      "readFailed": "호스트 시계를 읽지 못했습니다: {{detail}}",
+      "source": {
+        "title": "시간 기준",
+        "ntp": "외부 NTP",
+        "self": "이 서버 시계",
+        "reference": "기준",
+        "noReference": "외부 기준 없음"
+      },
+      "ntp": {
+        "label": "NTP 주소 ({{count}} / {{max}})",
+        "placeholder": "주소를 적고 Enter",
+        "add": "NTP 주소 추가",
+        "refused": {
+          "empty": "주소를 적으세요",
+          "space": "주소에 공백을 넣을 수 없습니다",
+          "duplicate": "이미 있는 주소입니다",
+          "full": "주소는 {{max}}개까지입니다"
+        }
+      },
+      "tolerance": {
+        "title": "허용 오차",
+        "warnMs": "경고",
+        "errorMs": "오류",
+        "range": "1 – {{max}} ms 사이 정수",
+        "order": "경고 문턱보다 커야 합니다"
+      },
+      "hosts": {
+        "title": "호스트 시계",
+        "meta": "1분마다 잼 · {{count}}대",
+        "empty": "아직 잰 호스트가 없습니다 — 에이전트가 붙으면 1분 안에 나타납니다",
+        "col": {
+          "level": "수준",
+          "host": "호스트",
+          "offset": "오차",
+          "rtt": "왕복",
+          "service": "시간 서비스",
+          "management": "관리",
+          "measured": "잰 때",
+          "action": "액션"
+        },
+        "level": {
+          "ok": "정상",
+          "warn": "경고",
+          "error": "오류",
+          "stale": "낡음",
+          "unmeasured": "아직 재지 못함"
+        },
+        "since": "{{time}}부터",
+        "staleSince": "{{time}} 뒤로 답이 없음",
+        "staleHint": "{{time}} 뒤로 이 호스트의 답이 없습니다 — 오차와 수준은 마지막 값입니다",
+        "unmeasuredHint": "승인된 뒤로 이 호스트가 아직 한 번도 답하지 않았습니다 — 답이 오면 오차와 수준이 나옵니다",
+        "timeServer": "시간 서버",
+        "kind": {
+          "Server": "서버",
+          "Robot": "로봇",
+          "Equipment": "설비"
+        },
+        "synced": "동기 · {{source}}",
+        "syncedNoSource": "동기",
+        "unsynced": "미동기",
+        "management": {
+          "label": "관리",
+          "solution": "서버가 맞춤",
+          "site_it": "사내 IT"
+        },
+        "reason": {
+          "server_host_unknown": "이 서버가 어느 호스트인지 몰라 시간 서버 역할을 정하지 못했습니다",
+          "server_host_loopback": "루프백 주소로만 알려져 시간 서버 역할을 받지 못했습니다",
+          "agent_unreachable": "에이전트가 답하지 않습니다",
+          "agent_owned_elsewhere": "다른 서버가 관리하는 에이전트입니다",
+          "agent_call_failed": "에이전트 호출이 실패했습니다",
+          "agent_refused": "에이전트가 요청을 받지 않았습니다"
+        },
+        "syncAll": "전체 동기화",
+        "syncing": "동기화 중…",
+        "syncOne": "{{name}} 다시 맞추기",
+        "blockedServer": "시간 서버 — 맞추는 대상이 아닙니다",
+        "blockedSite": "사내 IT 가 관리 — 맞추기에서 빠집니다",
+        "running": "호스트가 모두 답할 때까지 기다립니다",
+        "confirm": {
+          "allText": "이 서버가 관리하는 호스트 모두(시간 서버 · 아직 재지 못한 호스트 포함)의 시계를 이 서버 시계에 맞춥니다. 모두 답할 때까지 수 초에서 수십 초 걸립니다.",
+          "oneText": "이 호스트의 시계를 이 서버 시계에 맞춥니다.",
+          "excluded": "사내 IT 관리 {{count}}대는 빠집니다 — {{names}}",
+          "run": "동기화",
+          "cancel": "취소"
+        },
+        "result": {
+          "title": "동기화 결과",
+          "meta": "{{time}} · 성공 {{ok}} · 실패 {{failed}}",
+          "last": "마지막 결과 · 실패 {{count}}",
+          "lastOk": "마지막 결과 · 모두 성공",
+          "lastRunning": "마지막 동기화 · 끝나지 않음",
+          "metaRunning": "{{time}} 시작 · 끝나지 않음 · 성공 {{ok}} · 실패 {{failed}}",
+          "ok": "성공",
+          "failed": "실패",
+          "col": {
+            "result": "결과",
+            "host": "호스트",
+            "reason": "사유 · 기준",
+            "offset": "맞춘 뒤 오차"
+          },
+          "close": "닫기"
+        },
+        "managementFailed": "관리 방식을 바꾸지 못했습니다: {{detail}}",
+        "syncFailed": "동기화를 마치지 못했습니다: {{detail}}"
+      }
+    },
+    "validation": {
+      "required": "필수 항목입니다"
+    }
+  },
+  "batch": {
+    "title": "개체 추가 · {{owner}}",
+    "prefix": "시리얼 접두어",
+    "prefixHelp": "예: TOTE- (뒤에 번호가 붙습니다)",
+    "prefixDefaultHelp": "기본값은 <settingsLink>설정</settingsLink>에서 바꿉니다 — 여기서 고쳐 쓸 수 있습니다",
+    "prefixAsset": "자산번호 접두어",
+    "startNo": "시작 번호",
+    "startNoHelp": "0001 처럼 적으면 자릿수가 유지됩니다",
+    "count": "수량",
+    "countHelp": "1 ~ {{max}}",
+    "preview": "생성될 시리얼 ({{count}}개)",
+    "previewAsset": "생성될 자산번호 ({{count}}개)",
+    "created": "개체 {{count}}개를 만들었습니다.",
+    "validation": {
+      "prefixRequired": "필수 항목입니다",
+      "integer": "0 이상의 정수만 입력할 수 있습니다",
+      "countRange": "1 ~ {{max}} 사이여야 합니다"
+    }
+  },
+  "driveLimits": {
+    "axis": {
+      "speed_mps": "최고 속도",
+      "accel_mps2": "가속",
+      "decel_mps2": "정상 감속",
+      "angular_accel_radps2": "회전 가속",
+      "lateral_accel_mps2": "횡가속",
+      "jerk_mps3": "진행 저크",
+      "lateral_jerk_mps3": "옆 저크"
+    },
+    "source": {
+      "hardware": "하드웨어",
+      "site_tuning": "설치 후 튜닝",
+      "gross_mass": "총중량",
+      "pair": "쌍",
+      "pinned": "고정",
+      "tag": "프로파일 · {{tag}}",
+      "calculated": "계산 · {{rule}}",
+      "battery": "배터리",
+      "slowing_held": "감속에 묶임",
+      "alarm_grade": "알람 등급",
+      "fleet_traffic": "관제 교통 상한",
+      "unknown": "알 수 없음"
+    },
+    "rule": {
+      "vehicle_tipping": "로봇 넘어짐",
+      "load_tipping": "짐 넘어짐",
+      "sliding": "미끄러짐",
+      "unknown": "알 수 없음"
+    },
+    "none": "없음",
+    "blank": "비움 · {{axes}}",
+    "bands": {
+      "title": "떨림 대역",
+      "low": "아래(m/s)",
+      "high": "위(m/s)",
+      "accel": "지날 때 최소 가속(m/s²)",
+      "add": "+ 대역",
+      "remove": "이 대역을 지웁니다"
+    },
+    "table": {
+      "title": "축별 제한값",
+      "axis": "축",
+      "limit": "제한값",
+      "source": "출처",
+      "noSource": "출처 없음",
+      "refused": "계산할 수 없는 값이 있습니다 — {{reason}}",
+      "pickRobotModel": "로봇 모델",
+      "pickPayload": "운반물"
+    },
+    "validation": {
+      "limit": "0 보다 큰 수를 입력하세요",
+      "number": "세 칸 모두 숫자로 입력하세요",
+      "order": "아래가 위보다 작아야 합니다",
+      "accel": "지날 때 가속은 0 보다 커야 합니다"
+    },
+    "live": {
+      "title": "주행 제한값",
+      "notReported": "로봇이 보고한 제한값이 없습니다",
+      "withoutSettings": "주행 설정을 받지 않아 하드웨어 · 설치 후 튜닝 제한값으로 달립니다",
+      "failed": "관제에서 읽지 못했습니다: {{detail}}"
+    },
+    "payload": {
+      "tabInstances": "개체",
+      "tabDrive": "주행 제한값",
+      "cog": "무게 중심 높이",
+      "cogHalf": "비움 · 높이의 절반",
+      "tags": "주행 프로파일",
+      "pinned": "고정 숫자"
+    },
+    "robot": {
+      "tab": "주행 · 차체",
+      "profile": "주행 제한값",
+      "body": "차체",
+      "bodyMass": "차체 중량 (kg)",
+      "supportWidth": "지지 폭 (mm)",
+      "deckHeight": "적재면 높이 (mm)",
+      "bodyCog": "차체 무게 중심 높이 (mm)",
+      "stabilityMargin": "안정 한계 사용 비율",
+      "stabilityMarginHint": "넘어짐과 미끄러짐의 한계 가운데 이만큼까지만 씁니다(0 초과 1 이하). 작을수록 천천히 가속하고 돕니다. 비우면 {{value}} 입니다",
+      "byDefault": "기본 {{value}}",
+      "overrides": "운반물별 주행 제한값",
+      "overridePayload": "운반물",
+      "overrideAxes": "정한 축",
+      "overrideBands": "대역",
+      "overrideAdd": "+ 운반물",
+      "overrideEdit": "주행 제한값 편집",
+      "overrideRemove": "주행 제한값 삭제",
+      "overrideDialogAdd": "운반물별 주행 제한값 추가",
+      "overrideDialogEdit": "운반물별 주행 제한값 편집",
+      "overrideNoPayload": "더 추가할 운반물이 없습니다",
+      "overrideRemoveConfirm": "{{payload}} 주행 제한값을 지웁니다"
+    }
+  },
+  "robotSettings": {
+    "tab": "설정",
+    "readFailed": "설정을 읽지 못했습니다: {{detail}}",
+    "byFile": "로봇 파일 값",
+    "default": "기본 {{value}}",
+    "unchecked": "판정 안 함",
+    "range": "{{min}}부터 {{max}} {{unit}}까지",
+    "leaveWithin": "높이 {{mm}} mm 전",
+    "saved": "설정을 저장했습니다. 로봇마다 받을 수 있을 때 적용합니다.",
+    "group": {
+      "startWarning": "출발 경고",
+      "afterCharge": "충전 뒤 점검",
+      "dockAndTransfer": "도킹과 이재",
+      "startAndReset": "켤 때와 리셋",
+      "alarms": "일시정지와 알람",
+      "batteryTemperature": "배터리 온도",
+      "structure": "모델 구조",
+      "preciseDrive": "정밀 접근"
+    },
+    "name": {
+      "start_warning-standstill_ms": "서 있던 시간",
+      "start_warning-warning_ms": "경고 시간",
+      "start_up-block_work_until_tested": "브레이크 시험 전 새 일 막기",
+      "start_up-first_pose_timeout_ms": "첫 위치 찾기 한도",
+      "after_charge-contactor": "컨택터 점검",
+      "after_charge-steer": "조향 점검",
+      "after_charge-every_charges": "점검 주기",
+      "docking-position_um": "도킹 허용 거리",
+      "docking-heading_urad": "도킹 허용 각도",
+      "fork-leave": "리프트 출발 시점",
+      "fork-leave-within_mm": "남은 높이",
+      "fork-wait_ms": "리프트 대기 한도",
+      "fork-under_mm": "적재면 아래 여유",
+      "fork-over_mm": "적재면 위 여유",
+      "panel-long_press_ms": "리셋 단추 누르는 시간",
+      "battery_temperature-warning_c": "배터리 온도 경고",
+      "battery_temperature-danger_c": "배터리 온도 위험",
+      "battery_temperature-emergency_c": "배터리 온도 비상",
+      "battery_temperature-low_c": "배터리 온도 저온",
+      "alarms-codes": "알람",
+      "alarms-codes-grade": "알람 등급",
+      "alarms-codes-debounce_ms": "알람 떨림 거르기",
+      "alarms-codes-stop": "알람 정지 방식",
+      "alarms-codes-resume_hold_ms": "알람 재개 대기",
+      "alarms-codes-slow_permille": "알람 감속",
+      "alarms-codes-blocks_work": "알람의 새 일 막기",
+      "alarms-resume_hold_ms": "다시 출발하기까지",
+      "faces-transfer_mrad": "이재 쪽",
+      "faces-charge_mrad": "충전 쪽",
+      "braking-without_regen": "회생 없이 감속",
+      "precise_drive-align_urad": "방향 맞춤 각도",
+      "precise_drive-depart_urad": "출발 허용 각도",
+      "precise_drive-approach_zone_mm": "저속 구간",
+      "precise_drive-creep_mmps": "저속 속도",
+      "precise_drive-settle_mmps": "마지막 속도",
+      "precise_drive-stop_um": "멈춤 거리",
+      "precise_drive-node_stop_um": "노드 멈춤 거리",
+      "precise_drive-arrive_offset_um": "도착 허용 거리",
+      "start_warning": "출발 경고",
+      "start_up": "기동",
+      "after_charge": "충전 뒤 점검",
+      "docking": "도킹",
+      "fork": "리프트",
+      "panel": "리셋 단추",
+      "battery_temperature": "배터리 온도",
+      "alarms": "알람",
+      "faces": "장치가 달린 쪽",
+      "braking": "감속",
+      "precise_drive": "정밀 접근",
+      "drive": "주행 설정",
+      "settings": "모든 설정",
+      "unknown": "알 수 없는 설정"
+    },
+    "hint": {
+      "start_warning-standstill_ms": "이보다 오래 서 있던 로봇은 스스로 출발하기 전에 경고합니다",
+      "start_warning-warning_ms": "경고하며 서 있는 시간입니다. 경고를 끄는 것은 로봇 파일에서만 됩니다",
+      "start_up-first_pose_timeout_ms": "켠 뒤 위치를 찾는 한도입니다. 넘으면 알람을 올립니다. 다음에 켤 때부터 적용됩니다",
+      "after_charge-contactor": "충전을 마치면 충전 컨택터가 열렸는지 봅니다. 확인할 접점이 없는 로봇은 이 값을 거절합니다",
+      "after_charge-every_charges": "충전을 몇 번 할 때마다 점검할지 정합니다",
+      "docking-position_um": "도킹 자리에서 이보다 벗어나면 설비 작업을 하지 않습니다. 각도와 함께 정합니다",
+      "docking-heading_urad": "도킹 방향에서 이보다 틀어지면 설비 작업을 하지 않습니다. 거리와 함께 정합니다",
+      "fork-leave": "진입 노드에서 리프트를 얼마나 기다렸다 출발할지 정합니다. 리프트가 없는 로봇은 이 값을 거절합니다",
+      "fork-leave-within_mm": "목표 높이까지 이만큼 남으면 출발합니다",
+      "fork-wait_ms": "그 높이를 기다리는 한도입니다. 넘으면 알람을 올립니다",
+      "panel-long_press_ms": "리셋 단추를 이만큼 누르고 있으면 시스템을 리셋합니다",
+      "start_up-block_work_until_tested": "켠 뒤 브레이크 해제 시험이 확인될 때까지 새 일을 받지 않을지 정합니다",
+      "alarms-resume_hold_ms": "일시정지의 원인이 풀린 뒤 이만큼 기다렸다가 다시 출발합니다. 따로 정한 알람은 그 값을 씁니다",
+      "battery_temperature-warning_c": "셀 온도가 이 값을 넘으면 경고를 올리고 속도를 낮춥니다. 넷을 함께 정합니다",
+      "battery_temperature-danger_c": "셀 온도가 이 값을 넘으면 일시정지합니다. 넷을 함께 정합니다",
+      "battery_temperature-emergency_c": "셀 온도가 이 값을 넘으면 정지합니다. 배터리가 스스로 끊는 온도는 바뀌지 않습니다",
+      "battery_temperature-low_c": "셀 온도가 이 값보다 낮으면 정지합니다. 배터리가 스스로 끊는 온도는 바뀌지 않습니다",
+      "braking-without_regen": "배터리로 전력을 되돌리지 않고도 감속하는 모델인지 정합니다. 가능으로 정하면 배터리의 충전 한계 때문에 속도를 낮추지 않습니다",
+      "after_charge-steer": "충전을 마치면 조향 바퀴를 돌려 조향이 맞는지 봅니다. 조향 바퀴가 없는 로봇은 이 값을 거절합니다",
+      "fork-under_mm": "적재면에서 이만큼 아래로 포크가 드나듭니다. 작으면 운반물에 닿을 수 있습니다. 리프트가 없는 로봇은 이 값을 거절합니다",
+      "fork-over_mm": "적재면에서 이만큼 위로 운반물을 듭니다. 작으면 운반물이 끌릴 수 있습니다. 리프트가 없는 로봇은 이 값을 거절합니다",
+      "faces-transfer_mrad": "이재 장치가 달린 쪽입니다. 앞이 0, 왼쪽이 90, 오른쪽이 -90 이고 여럿이면 쉼표로 나눕니다",
+      "faces-charge_mrad": "충전 접점이 달린 쪽입니다. 앞이 0, 왼쪽이 90, 오른쪽이 -90 이고 여럿이면 쉼표로 나눕니다",
+      "precise_drive-align_urad": "정밀 구간에 들기 전에 방향 오차를 이만큼까지 줄입니다. 출발 허용 각도보다 클 수 없습니다",
+      "precise_drive-depart_urad": "방향이 이보다 틀어져 있으면 먼저 돌고 나서 출발합니다. 이 모델의 헤딩 오차보다 작아야 합니다",
+      "precise_drive-approach_zone_mm": "멈출 자리에서 이만큼 앞부터 천천히 갑니다",
+      "precise_drive-creep_mmps": "저속 구간에서 가는 속도입니다",
+      "precise_drive-settle_mmps": "멈추기 직전에도 이보다 느리게 가지 않습니다. 저속 속도보다 클 수 없습니다",
+      "precise_drive-stop_um": "멈출 자리까지 이만큼 남으면 멈춥니다",
+      "precise_drive-node_stop_um": "노드 가운데에서 이 안에 있으면 노드에 선 것으로 봅니다",
+      "precise_drive-arrive_offset_um": "멈춘 자리가 이보다 벗어나면 실패로 봅니다"
+    },
+    "choice": {
+      "yes": "점검함",
+      "no": "점검 안 함",
+      "at_once": "바로",
+      "within": "높이에 가까워지면",
+      "block": {
+        "yes": "막음",
+        "no": "안 막음"
+      },
+      "able": {
+        "yes": "가능",
+        "no": "불가"
+      }
+    },
+    "unit": {
+      "seconds": "초",
+      "mm": "mm",
+      "degrees": "°",
+      "charges": "번",
+      "celsius": "℃",
+      "mmps": "mm/s"
+    },
+    "value": {
+      "seconds": "{{value}}초",
+      "mm": "{{value}} mm",
+      "degrees": "{{value}}°",
+      "charges": "충전 {{value}}번마다",
+      "celsius": "{{value}} ℃",
+      "mmps": "{{value}} mm/s"
+    },
+    "invalid": {
+      "range": "{{min}}부터 {{max}}까지의 숫자여야 합니다",
+      "pair": "거리와 각도를 함께 정해야 합니다",
+      "whole": "{{min}}부터 {{max}}까지의 정수여야 합니다",
+      "four": "네 온도를 함께 정해야 합니다",
+      "faces": "{{min}}부터 {{max}}까지의 각도를 쉼표로 나눠 적어야 합니다"
+    },
+    "reason": {
+      "not_fitted": "장치 없음",
+      "out_of_range": "범위 벗어남",
+      "conflicts": "다른 값과 안 맞음",
+      "stop_lowered": "정지 등급 못 낮춤",
+      "safety_bound": "안전에 묶인 값",
+      "unknown_alarm": "없는 알람",
+      "unsupported": "SW 가 아직 받지 않음",
+      "unknown": "까닭 모름"
+    },
+    "live": {
+      "refused": "거절",
+      "refusedCount": "거절 {{count}}",
+      "waitingCount": "대기 {{count}}",
+      "takesNone": "설정을 받지 않음",
+      "failed": "읽지 못함",
+      "fromFile": "로봇 파일",
+      "unsaid": "로봇 응답 전",
+      "until": {
+        "standing": "일이 끝나면 적용",
+        "next_start": "다시 켜면 적용",
+        "standing_unloaded": "일이 끝나고 운반물을 내리면 적용"
+      },
+      "column": {
+        "name": "이름",
+        "set": "정한 값",
+        "now": "지금 값",
+        "status": "상태"
+      }
+    },
+    "alarm": {
+      "add": "알람 추가",
+      "edit": "알람 설정",
+      "remove": "설정 지우기",
+      "none": "따로 정한 알람 없음",
+      "search": "이름으로 검색…",
+      "unread": "알람 목록을 읽지 못했습니다: {{detail}}",
+      "common": "공통 {{value}}",
+      "asBuilt": "기본",
+      "field": {
+        "alarm": "알람",
+        "grade": "등급",
+        "stop": "멈추는 방식",
+        "resumeHold": "재개 대기",
+        "slow": "속도 제한",
+        "blocksWork": "새 일",
+        "debounce": "떨림 거르기"
+      },
+      "hint": {
+        "grade": "알람이 섰을 때 로봇이 하는 일을 정합니다",
+        "stop": "일시정지할 때 부드럽게 설지, 바로 설지 정합니다",
+        "resumeHold": "원인이 풀린 뒤 이만큼 기다렸다가 다시 출발합니다.",
+        "slow": "알람이 선 동안 낼 수 있는 속도의 비율입니다.",
+        "blocksWork": "알람이 선 동안 새 일을 받지 않을지 정합니다",
+        "debounce": "원인이 이만큼 이어져야 알람을 올립니다."
+      },
+      "stop": {
+        "decelerate": "감속 정지",
+        "immediate": "즉시 정지"
+      },
+      "blocks": {
+        "yes": "새 일 막음",
+        "no": "새 일 안 막음"
+      },
+      "said": {
+        "resumeHold": "재개 대기 {{value}}초",
+        "slow": "속도 {{value}} %",
+        "debounce": "떨림 거르기 {{value}} ms"
+      },
+      "effect": {
+        "pauses": "일시정지, 풀리면 스스로 재개",
+        "stops": "정지, 사람이 풀 때까지",
+        "slows": "속도 {{value}} %"
+      },
+      "held": {
+        "safety_bound": "안전 센서와 제동은 로봇에서만 정함",
+        "stop": "정지 등급은 못 낮춤",
+        "pause": "일시정지는 못 낮추고 못 늦춤",
+        "ends_charge": "충전을 끝내는 알람은 못 낮추고 못 늦춤",
+        "link_lost": "경고까지만"
+      },
+      "steps": {
+        "PIO_TIMEOUT_RECEIVE": "받기 신호 교환의 단계 시간 초과(모든 단계)",
+        "PIO_TIMEOUT_DELIVER": "놓기 신호 교환의 단계 시간 초과(모든 단계)",
+        "PIO_TIMEOUT_CHARGE": "충전 신호 교환의 단계 시간 초과(모든 단계)",
+        "PIO_TIMEOUT_DOOR": "문 통과 신호 교환의 단계 시간 초과(모든 단계)"
+      }
+    },
+    "face": {
+      "front": "앞",
+      "left": "왼쪽",
+      "back": "뒤",
+      "right": "오른쪽",
+      "leftBy": "왼쪽 {{deg}}°",
+      "rightBy": "오른쪽 {{deg}}°"
+    },
+    "folded": {
+      "set": "정한 값 {{n}}",
+      "none": "정한 값 없음"
+    }
+  },
+  "payloadTags": {
+    "title": "주행 프로파일",
+    "filterPlaceholder": "이름으로 검색…",
+    "empty": "주행 프로파일이 없습니다",
+    "columns": {
+      "name": "이름",
+      "payloads": "운반물"
+    },
+    "detail": {
+      "placeholderTitle": "주행 프로파일을 선택하세요",
+      "placeholderDescription": "운반물의 성질(액체 · 진동에 약함 등)마다 이름을 붙여 여러 운반물에 다는 주행 제한값(축별 제한값 · 마찰계수 · 떨림 대역)의 묶음입니다.",
+      "payloadCount": "운반물 {{count}}",
+      "presets": "축별 제한값",
+      "friction": "마찰계수"
+    },
+    "form": {
+      "createTitle": "주행 프로파일 추가",
+      "name": "이름"
+    },
+    "validation": {
+      "required": "이름을 입력하세요",
+      "taken": "같은 이름의 주행 프로파일이 있습니다"
+    },
+    "deleteBlocked": "이 주행 프로파일을 쓰는 운반물이 {{count}}개 있습니다"
+  },
+  "payloads": {
+    "title": "운반물",
+    "filterPlaceholder": "이름으로 검색…",
+    "columns": {
+      "name": "이름",
+      "dimensions": "치수(mm)",
+      "weight": "중량(kg)",
+      "createdAt": "등록일"
+    },
+    "tracking": {
+      "on": "개체 추적",
+      "off": "타입만"
+    },
+    "detail": {
+      "noExposureLimit": "한도 없음",
+      "dimensions": "치수(mm)",
+      "handling": "적재 방식",
+      "labelRule": "인식 방식",
+      "weight": "중량",
+      "volume": "부피",
+      "material": "재질",
+      "placeholderTitle": "운반물을 선택하세요"
+    },
+    "form": {
+      "createTitle": "운반물 타입 추가",
+      "editTitle": "운반물 타입 편집",
+      "name": "이름",
+      "weight": "중량 (kg)",
+      "volume": "부피 (m³)",
+      "maxExposure": "노출 한도",
+      "maxExposureHint": "주문을 받은 때부터 이 시간 안에 끝나지 않으면 관제가 그 주문을 「기한 초과」로 끝냅니다. 비우면 한도가 없습니다",
+      "onCancelByPolicy": "솔루션 정책을 따름",
+      "onCancelPolicyNow": "지금 정책: {{answer}}",
+      "onCancelPolicyMixed": "지금 정책: 솔루션마다 다름",
+      "onCancelHint": "이 운반물을 실은 로봇이 있을 때 상위 시스템이 주문을 취소하라고 하면 어떻게 할지 정합니다. 작업양식으로 낸 주문은 운반물 종류를 말하지 않아 늘 솔루션 정책을 따릅니다",
+      "seconds": "초",
+      "material": "재질",
+      "length_mm": "깊이 D (mm)",
+      "width_mm": "폭 W (mm)",
+      "height_mm": "높이 H (mm)",
+      "handling": "적재 방식",
+      "handlingKinds": { "standard_single": "표준 슬롯 · 단일 적재", "standard_stacked": "표준 슬롯 · 다단 적재", "fork_stacked": "포크 슬롯 · 다단 적재" },
+      "labelRule": "인식 방식",
+      "labelRuleKinds": { "qr": "QR", "barcode": "바코드", "rfid": "RFID 태그", "nfc": "NFC 태그", "none": "없음 (타입만 추적)" },
+      "handlingNotes": "취급 주의사항",
+      "instanceTracking": "개체를 시리얼로 추적",
+      "trackingOffWarning": "추적을 끄면 이미 등록된 개체가 이 화면에서 보이지 않습니다. 개체가 삭제되지는 않으며, 다시 켜면 그대로 나타납니다."
+    },
+    "validation": {
+      "required": "필수 항목입니다",
+      "exposure": "1 이상의 정수(초)만 입력할 수 있습니다. 한도가 없으면 비웁니다",
+      "number": "숫자만 입력할 수 있습니다",
+      "dimension": "1 이상의 정수(mm)만 입력할 수 있습니다"
+    },
+    "instances": {
+      "title": "개체",
+      "notTracked": "이 타입은 개체 추적을 하지 않습니다",
+      "columns": {
+        "serial": "시리얼",
+        "organization": "조직",
+        "state": "상태",
+        "registeredAt": "등록일",
+        "location": "위치",
+        "locationUnknown": "위치 미확인",
+        "locationSeenAt": "마지막 {{time}}"
+      },
+      "states": {
+        "Active": "활성",
+        "Quarantined": "격리",
+        "Retired": "폐기"
+      },
+      "form": {
+        "createTitle": "개체 추가 — {{type}}",
+        "editTitle": "개체 편집",
+        "serial": "시리얼 번호",
+        "state": "상태",
+        "maxUsage": "최대 사용횟수",
+        "maxUsageHelp": "비우면 무제한 — 지금은 기록만 하고, 횟수에 닿아도 알리지 않습니다"
+      },
+      "validation": {
+        "serialRequired": "필수 항목입니다",
+        "integer": "0 이상의 정수만 입력할 수 있습니다",
+        "tooLarge": "{{max}} 이하여야 합니다"
+      },
+      "swap": {
+        "action": "타입 교체",
+        "tip": "이 개체가 가리키는 타입을 바꿉니다 — 시리얼 · 이력은 그대로입니다",
+        "title": "타입 교체",
+        "subtitle": "{{serial}} 가 가리키는 타입을 바꿉니다",
+        "note": "시리얼 · 등록 이력은 바뀌지 않습니다 — 치수와 적재 방식이 호환돼야 합니다",
+        "empty": "개체를 추적하는 다른 타입이 없습니다 — 먼저 타입을 등록합니다",
+        "pick": "타입을 고르세요",
+        "apply": "타입 교체",
+        "done": "{{serial}} → {{type}} — 그 타입의 개체 목록에서 보입니다"
+      }
+    }
+  },
+  "solutions": {
+    "runMode": {
+      "SIMULATION": "시뮬레이션",
+      "LIVE": "라이브"
+    },
+    "simulator": {
+      "order": "주문 시뮬레이터",
+      "robot": "로봇 시뮬레이터",
+      "loading": "불러오는 중…",
+      "none": "등록된 소프트웨어 설치본이 없습니다"
+    },
+    "fleet": {
+      "title": "관제",
+      "redundancy": "이중화",
+      "slot": "관제 {{n}}",
+      "main": "메인",
+      "mainOf": "관제 {{n}}을 메인으로",
+      "mainHint": "메인 = 처음 시작할 때 활성이 되는 쪽",
+      "default": "서버 설정 주소",
+      "choose": "고르기…",
+      "loading": "불러오는 중…",
+      "tail": {
+        "mine": "이 솔루션",
+        "pairMain": "{{solution}} 메인",
+        "pairBackup": "{{solution}} 대기",
+        "live": "{{solution}} 라이브",
+        "livePairMain": "{{solution}} 라이브 메인",
+        "livePairBackup": "{{solution}} 라이브 대기"
+      },
+      "role": {
+        "main": "메인",
+        "backup": "대기"
+      },
+      "refusal": {
+        "fleet_in_pair_alone": "{{solution}} 이중화 짝의 {{role}} 관제입니다 — 단독으로 쓰려면 {{solution}}의 이중화를 먼저 끄세요",
+        "fleet_in_pair_alone_held": "이중화 짝 {{pair}}의 {{role}} 관제입니다 — 짝의 관제가 아직 리스를 쥐고 있어 먼저 정지해야 합니다",
+        "fleet_in_other_pair": "{{solution}} 이중화 짝에 든 관제입니다 — 다른 짝에 넣을 수 없습니다",
+        "fleet_used_alone": "{{solution}} 솔루션이 단독으로 쓰는 관제입니다 — 짝으로 묶을 수 없습니다",
+        "fleet_same_host": "관제 1과 같은 호스트({{host}})입니다 — 다른 호스트여야 합니다",
+        "fleet_same_install": "관제 1과 같은 설치본입니다",
+        "fleet_pair_main": "이 짝의 메인은 {{install}}입니다",
+        "fleet_serving": "{{install}}에서 {{solution}} 솔루션이 돌고 있습니다 — 그 솔루션을 먼저 정지하세요",
+        "fleet_serving_stopping": "{{install}}에서 {{solution}} 솔루션이 아직 정지하는 중입니다 — 정지가 끝나면 시작하세요",
+        "fleet_serving_default": "서버 설정 주소의 관제에서 {{solution}} 솔루션이 돌고 있습니다 — 그 솔루션을 먼저 정지하세요",
+        "fleet_missing": "라이브 솔루션은 메인 관제가 있어야 합니다",
+        "fleet_live_reserved": "{{background}} 배경의 라이브 관제입니다({{solution}}) — 다른 관제를 고르세요"
+      },
+      "missing": "이중화는 관제 둘을 골라야 합니다",
+      "blockedCreate": "관제 칸을 고쳐야 추가할 수 있습니다",
+      "blockedSave": "관제 칸을 고쳐야 저장할 수 있습니다",
+      "mode": {
+        "redundant": "이중화",
+        "single": "단독",
+        "default": "서버 설정 주소"
+      },
+      "summaryRedundant": "이중화 · 메인 {{main}}",
+      "place": {
+        "main": "메인",
+        "backup": "백업"
+      },
+      "columns": {
+        "place": "자리",
+        "install": "설치본",
+        "host": "호스트"
+      },
+      "active": "지금 활성",
+      "noActive": "리스를 쥔 관제가 없습니다",
+      "swDrift": "{{host}}의 {{package}}가 {{installed}}로 돌고 있습니다 — 승격 때 고정한 판은 {{pinned}}입니다",
+      "change": "관제 바꾸기",
+      "changed": "관제를 바꿨습니다",
+      "changeBlocked": {
+        "running": "실행 중에는 바꿀 수 없습니다 — 먼저 정지하세요",
+        "stopping": "정지 중에는 바꿀 수 없습니다 — 정지가 끝나면 바꾸세요",
+        "retired": "보관된 솔루션은 바꿀 수 없습니다",
+        "editing": "편집을 마친 뒤 바꾸세요"
+      },
+      "liveReservedHelp": "흐린 줄은 다른 라이브의 관제라 고를 수 없습니다",
+      "origin": {
+        "inherited": "승격 · {{solution}}의 관제를 물려받음 · {{time}}",
+        "first": "승격 · 첫 라이브 — 고른 관제가 이 배경의 라이브 관제가 됨 · {{time}}",
+        "default": "승격 · 관제를 고르지 않음(서버 설정 주소) · {{time}}"
+      }
+    },
+    "title": "솔루션",
+    "filterPlaceholder": "이름으로 검색…",
+    "filterAll": "전체",
+    "updateAvailable": "업데이트 가능",
+    "updateAvailableHint": "배경 v{{latest}} 이 발행됐습니다 — 이 솔루션은 v{{pinned}} 위에 있습니다",
+    "rowMeta": "{{org}} · 배경 {{map}} {{version}} · 로봇 {{count}}대",
+    "unpinned": "버전 없음",
+    "deleteBlocked": {
+      "live": "라이브 솔루션은 지울 수 없습니다",
+      "running": "실행 중에는 지울 수 없습니다 — 먼저 정지"
+    },
+    "detailPlaceholderTitle": "솔루션을 고르세요",
+    "columns": {
+      "name": "이름"
+    },
+    "state": {
+      "created": "생성됨",
+      "running": "실행 중",
+      "runningSimulation": "실행 중 (시뮬레이션)",
+      "runningLive": "실행 중 (라이브)",
+      "stopped": "정지됨",
+      "stopping": "정지 중",
+      "error": "오류"
+    },
+    "lifecycle": {
+      "draft": "시뮬레이션",
+      "live": "라이브",
+      "retired": "보관"
+    },
+    "validation": {
+      "required": "필수 항목입니다"
+    },
+    "form": {
+      "createTitle": "솔루션 추가",
+      "name": "이름",
+      "background": "배경",
+      "orgNarrowed": "아래 후보를 이 조직으로 좁혔습니다 — 다른 조직 {{n}}건은 목록에 없습니다",
+      "noBackgrounds": "등록된 배경이 없습니다",
+      "mapVersionLoading": "불러오는 중…",
+      "mapVersion": "배경 버전",
+      "noMapVersions": "발행된 배경 버전이 없습니다 — 임포트 후 발행",
+      "seed": "출발점",
+      "seedBlank": "빈 솔루션",
+      "seedCopy": "기존 솔루션 복제",
+      "source": "복제할 솔루션",
+      "carries": {
+        "follows": "따라감",
+        "followsValue": "배경 고정 버전 · 오버레이 · 규칙 · 시뮬레이션 시나리오",
+        "chooses": "새로 고름",
+        "choosesValue": "관제 · 시뮬레이터",
+        "unusable": "쓸 수 없음",
+        "unusableValue": "{{source}}의 라이브 관제"
+      }
+    }
+  },
+  "detail": {
+    "backToList": "목록으로",
+    "updateBackground": "배경 업데이트",
+    "editLayout": "레이아웃 편집",
+    "clone": "복제",
+    "start": "시작",
+    "stop": "정지",
+    "started": "솔루션을 시작했습니다",
+    "stopped": "솔루션 정지를 요청했습니다",
+    "stopDialog": {
+      "title": "정지",
+      "graceful": "일을 마치고 정지",
+      "gracefulSub": "시작한 임무가 끝난 뒤 멈춥니다",
+      "immediate": "즉시 정지",
+      "immediateSub": "멈춘 임무의 주문은 예외 대기로 갑니다",
+      "liveGracefulOnly": "라이브 솔루션은 일을 마치고 멈춥니다",
+      "submit": "정지"
+    },
+    "stoppingBand": {
+      "title": "정지 중",
+      "meta": "{{time}} 요청 · {{min}}분 경과",
+      "blocking": "막는 임무 *",
+      "pending": "계약 준비 중",
+      "legend": "* 계약 준비 중",
+      "confirm": "정지 확정",
+      "confirmSub": "{{name}} · 관제 확인 없음",
+      "confirmWarn": "관제가 비우지 못한 임무가 남아 있을 수 있습니다. 확정은 감사 기록에 남습니다.",
+      "confirmed": "정지를 확정했습니다"
+    },
+    "cloneName": "{{name}} (복제)",
+    "saved": "솔루션을 저장했습니다",
+    "liveEditNote": "라이브는 로봇 배정만 저장됩니다",
+    "attrs": {
+      "organization": "조직",
+      "robots": "로봇 배정",
+      "robotsValue": "{{count}}대",
+      "updatedAt": "최근 업데이트"
+    },
+    "reasons": {
+      "notDraft": "초안만 할 수 있습니다 — 라이브 · 보관은 복사해서 고칩니다",
+      "liveEdit": "라이브는 로봇 배정 탭에서만 고칩니다 — 나머지는 복사해서 고칩니다",
+      "editing": "편집 중입니다 — 저장하거나 취소한 뒤 씁니다",
+      "running": "실행 중에는 승격할 수 없습니다 — 먼저 정지",
+      "retired": "보관된 솔루션은 실행할 수 없습니다",
+      "stopping": "정지하는 중입니다 — 관제가 진행 중인 일을 마치면 정지됩니다"
+    },
+    "referenceSheet": "참조표 내보내기",
+    "referenceSheetHint": "초안이라 승격 전 값이 실립니다",
+    "referenceSheetFailed": "참조표를 내려받지 못했습니다: {{detail}}",
+    "referenceSheetFormats": { "json": "JSON", "csv": "CSV", "xlsx": "Excel (xlsx)" },
+    "tabs": {
+      "composition": "구성",
+      "robots": "로봇 배정",
+      "policies": "정책",
+      "gate": "승격 게이트",
+      "history": "실행 이력"
+    },
+    "manifest": {
+      "runMode": "실행 모드",
+      "runModeSimulators": "시뮬레이터 없음",
+      "runModeByPromotion": "라이브로 올리는 것은 승격 게이트입니다",
+      "title": "고정된 구성",
+      "count": "{{count}}건",
+      "background": "배경",
+      "viewLineage": "버전 계보 보기",
+      "policies": "정책·규칙",
+      "policyCount": "{{count}}건",
+      "noPolicies": "설정된 정책이 없습니다",
+      "swPins": "소프트웨어 고정 버전",
+      "noSwPins": "고정된 소프트웨어가 없습니다",
+      "protocolPins": "규약 고정 버전",
+      "noProtocolPins": "고정된 규약이 없습니다",
+      "protocolPinsPlanned": "예정",
+      "protocolPinsDraftNone": "오버레이가 참조하는 규약이 없습니다",
+      "workInstructions": "작업지시서",
+      "jobTemplates": "작업양식",
+      "payloads": "운반물",
+      "declarePlaceholder": "선택",
+      "noDeclaration": "선언된 것이 없습니다",
+      "noMasterPins": "고정된 것이 없습니다",
+      "swPlaceholder": "소프트웨어 선택",
+      "swPreserved": "목록에 없는 기존 고정 버전 {{count}}건은 저장 시 유지됩니다",
+      "overlay": "오버레이",
+      "overlayLoading": "불러오는 중…",
+      "overlayCounts": "노드 {{nodes}} · 링크 {{links}} · 구역 {{zones}} · 설비 {{equipments}} · 포트 {{ports}}",
+      "overlayEmpty": "아직 그린 레이아웃이 없습니다"
+    },
+    "robots": {
+      "retiredNote": "보관된 솔루션 — 배정 내역은 읽기 전용입니다",
+      "model": "로봇 모델",
+      "robots": "로봇",
+      "count": "대수",
+      "countValue": "{{count}}대",
+      "noCandidates": "배정할 로봇이 없습니다",
+      "addTitle": "배정 추가",
+      "listTitle": "배정 내역",
+      "pickPlaceholder": "로봇 선택",
+      "empty": "배정된 로봇이 없습니다",
+      "remove": {
+        "title": "로봇 배정에서 빼기",
+        "place": "빠진 로봇과 통신이 끊기면 관제는 그 자리가 비었다고 보고 다른 로봇을 보냅니다.",
+        "orders": "하던 주문을 끝내야 그 로봇이 쓰던 길이 풀립니다. 운반물을 실은 주문은 「예외 대기」에서 정리하고, 나머지 주문은 취소하세요.",
+        "check": "위 로봇을 주행 구역에서 치웠습니다",
+        "checkFirst": "로봇을 주행 구역에서 치웠는지 먼저 확인하세요",
+        "submit": "빼고 저장"
+      }
+    },
+    "policies": {
+      "groups": {
+        "charge": "충전",
+        "traffic": "작업 · 교통",
+        "orders": "주문",
+        "payloadHold": "예외 대기"
+      },
+      "options": {
+        "charge": {
+          "low_soc": {
+            "label": "충전 시작",
+            "hint": "쉬는 로봇의 충전량이 이 값 이하가 되면 충전하러 보냅니다"
+          },
+          "target_soc": {
+            "label": "충전 종료",
+            "hint": "이 충전량에 이르면 충전을 끝내고 충전기를 비웁니다. 충전 시작보다 높아야 합니다"
+          },
+          "release_for_work_soc": {
+            "label": "작업 투입 최소 충전량",
+            "hint": "다른 로봇이 맡을 수 없는 작업이 있으면, 충전 중인 로봇을 이 충전량부터 작업에 내보냅니다"
+          },
+          "release_for_urgent": {
+            "label": "급한 주문이 오면 충전 중단",
+            "hint": "다른 로봇이 맡을 수 없는 급한 주문이면, 작업 투입 최소 충전량에 이르기 전에도 충전 중인 로봇을 내보냅니다. 기다려서 저절로 올라간 우선순위는 세지 않습니다",
+            "values": {
+              "off": "사용 안 함",
+              "urgent": "긴급만",
+              "high": "높음 이상"
+            }
+          },
+          "release_for_urgent_soc": {
+            "label": "급한 주문 투입 최소 충전량",
+            "hint": "급한 주문에는 이 충전량부터 내보냅니다. 충전 시작보다 높아야 합니다"
+          },
+          "when_done": {
+            "label": "충전 뒤 일이 없으면",
+            "hint": "대기 노드로 가면 다음 로봇이 충전기를 씁니다. 로봇마다 충전기가 있으면 머무름",
+            "values": {
+              "wait_node": "대기 노드로 이동",
+              "stay": "충전기에 머무름"
+            }
+          }
+        },
+        "work": {
+          "when_done": {
+            "label": "작업 뒤 일이 없으면",
+            "hint": "대기 노드로 가면 도킹 입구나 통로 끝에서 다음 로봇을 막지 않습니다",
+            "values": {
+              "wait_node": "대기 노드로 이동",
+              "stay": "그 자리에 머무름"
+            }
+          }
+        },
+        "traffic": {
+          "laden": {
+            "label": "짐을 실은 로봇",
+            "hint": "마주친 로봇끼리 돌아갈 길이 없을 때 짐을 실은 로봇도 비켜 줄지 정합니다. 빈 로봇이 먼저 비킵니다. 비켜 주지 않으면 짐을 실은 두 로봇이 마주칠 때 정체 알람을 내고 사람을 기다립니다",
+            "values": {
+              "gives_way": "비켜 줌",
+              "holds": "비켜 주지 않음"
+            }
+          },
+          "give_way_to": {
+            "label": "비켜설 자리",
+            "hint": "빈 노드는 도킹 · 도킹 입구 · 문 옆이 아닌, 다른 로봇의 길 밖 노드입니다. 대기 노드만 쓰면 빈 대기 노드가 없을 때 정체 알람을 내고 사람을 기다립니다",
+            "values": {
+              "free_node": "대기 노드, 없으면 빈 노드",
+              "wait_node": "대기 노드만"
+            }
+          },
+          "release_nodes": {
+            "label": "미리 내주는 길",
+            "hint": "막는 것이 없을 때 로봇이 향하는 노드부터 몇 노드까지 길을 미리 내줄지 정합니다. 서는 데 더 긴 거리가 필요한 로봇에는 그만큼 내줍니다. 늘리면 덜 멈추지만, 다른 로봇이 쓸 수 없는 노드가 많아집니다"
+          },
+          "reroute_after_s": {
+            "label": "막힌 길 우회",
+            "hint": "길을 막고 선 로봇을 비켜 세울 수 없을 때, 이 시간만큼 기다린 뒤 돌아가는 길로 보냅니다. 0 = 바로"
+          },
+          "speed_cap": {
+            "label": "막힌 로봇 감속",
+            "hint": "켜면 앞 로봇에 막힌 로봇을 관제가 미리 늦춰, 앞 로봇이 길을 비울 무렵 허가 끝에 닿게 합니다. 관제 계약 7 이상인 로봇에만 적용됩니다. 끄면 지금처럼 허가 끝까지 달려가 섭니다",
+            "values": {
+              "on": "사용",
+              "off": "미사용"
+            }
+          }
+        },
+        "order_targets": {
+          "label": "주문의 위치 이름",
+          "hint": "포트 라벨은 레이아웃을 고치면 바뀔 수 있어, 상위 시스템(MES)과 연동하면 ID 만 쓰는 것이 안전합니다",
+          "values": {
+            "auto": "ID, 없으면 포트 라벨",
+            "id": "ID 만"
+          }
+        },
+        "orders": {
+          "waiting": {
+            "label": "기다리는 주문의 우선순위",
+            "hint": "올리면 급한 주문이 이어져도 덜 급한 주문이 끝내 밀리지 않습니다. 긴급까지 올라갑니다",
+            "values": {
+              "keep": "그대로 둠",
+              "raise": "기다리면 한 단계씩 올림"
+            }
+          },
+          "raise_after_s": {
+            "label": "한 단계 올리는 시간",
+            "hint": "한 우선순위에서 로봇을 이만큼 기다릴 때마다 한 단계 올립니다"
+          }
+        },
+        "stop": {
+          "unstarted": {
+            "label": "정지 때 시작 안 한 작업",
+            "hint": "솔루션을 정상 정지할 때 아직 시작하지 않은 작업을 어떻게 할지 정합니다",
+            "values": {
+              "cancel": "취소하고 상위에 알림",
+              "hold": "보관했다가 다음 솔루션에서 실행"
+            }
+          }
+        },
+        "restart": {
+          "quarantine": {
+            "label": "연이은 재시작 때 진행 중 주문",
+            "hint": "관제가 기동 직후 두 번 연이어 죽으면, 두 번 모두 진행 중이던 주문을 사람이 볼 때까지 멈추고 알람을 냅니다",
+            "values": {
+              "on": "멈추고 알람",
+              "off": "다시 실행"
+            }
+          }
+        },
+        "payload_hold": {
+          "min_grade": {
+            "label": "적재 확인 근거",
+            "hint": "멈췄던 로봇에 운반물이 아직 실려 있다고 받아들일 최소 근거입니다. 기본(설비 확인)에서는 원인이 풀려도 사람이 확인해야 재개합니다",
+            "values": {
+              "L1": "로봇 적재 센서",
+              "L2": "설비가 확인한 인계",
+              "L3": "임무 진행으로 추정"
+            }
+          },
+          "exception_report": {
+            "label": "예외 대기를 상위에 알림",
+            "hint": "알리지 않으면 상위 시스템은 주문이 끝날 때까지 처리 중으로 봅니다. 알리면 예외 대기 때 예외를, 재개 때 처리 중을 받습니다",
+            "values": {
+              "silent": "알리지 않음",
+              "notify": "알림"
+            }
+          },
+          "on_stop": {
+            "label": "정지 때 예외 대기 임무",
+            "hint": "정지가 기다리지 않으면 다음 솔루션이 재개하거나 정리합니다",
+            "values": {
+              "inherit": "다음 솔루션에 넘김",
+              "wait": "끝날 때까지 기다림"
+            }
+          },
+          "on_cancel": {
+            "label": "운반물을 실은 주문의 취소",
+            "hint": "상위 시스템이 운반물을 실었거나 실었을 수 있는 주문을 취소하라고 할 때의 답입니다. 아직 싣지 않은 주문은 이 값과 상관없이 취소됩니다",
+            "values": {
+              "refuse_continue": "거절하고 원래 목적지로 계속 감",
+              "refuse_wait": "거절하고 서서 새 목적지를 기다림",
+              "accept_hold": "받고, 둘 곳이 정해질 때까지 보류"
+            }
+          }
+        }
+      },
+      "default": "기본값 {{value}}",
+      "unit": {
+        "percent": "%",
+        "seconds": "초",
+        "nodes": "노드"
+      },
+      "invalid": {
+        "range": "0 – 100 % 사이여야 합니다",
+        "aboveStart": "충전 시작보다 높아야 합니다",
+        "belowTarget": "충전 종료보다 낮아야 합니다",
+        "raiseSeconds": "1 – 86400 사이의 정수여야 합니다",
+        "wholeSeconds": "0 이상의 정수여야 합니다",
+        "releaseNodes": "1 – 10 사이의 정수여야 합니다"
+      },
+      "applied": "관제 적용 값: {{value}}",
+      "boot": "이번 기동 때 판정: {{value}} — {{from}}에 따름",
+      "bootFrom": {
+        "policy": "지난 인계 정책",
+        "default": "기본값"
+      },
+      "appliedAt": "관제가 {{time}}에 받은 정책으로 운영 중입니다",
+      "appliedOther": "관제가 이 솔루션을 운영하고 있지 않아 적용 값과 비교하지 않습니다",
+      "appliedFailed": "관제 적용 값을 읽지 못했습니다: {{reason}}",
+      "appliedNoSession": "관제 적용 값을 읽지 못했습니다: 관제에 쓸 로그인 정보가 없습니다 — 다시 로그인하세요",
+      "ignored": "관제가 읽지 않은 키: {{keys}}",
+      "unknownStored": "옵션이 아닌 키: {{keys}} — 관제는 읽지 않습니다",
+      "unknownEditing": "옵션이 아닌 키: {{keys}} — 저장하면 빠집니다",
+      "raw": "JSON 원문",
+      "refused": "저장하지 못했습니다: {{reason}}",
+      "routeCost": {
+        "title": "경로 비용",
+        "note": "관제 배치 설정이 정한 값입니다. 정책이 아니어서 여기서 바꾸지 않습니다",
+        "by": {
+          "label": "경로 비용 방식",
+          "hint": "시간 기준은 속도 · 코너 · 길 위의 로봇을 더해 가장 빨리 닿는 길을 고르고, 거리 기준은 가장 짧은 길을 고릅니다",
+          "values": {
+            "time": "시간 기준",
+            "metres": "거리 기준"
+          }
+        },
+        "pivots": {
+          "label": "제자리 회전 로봇",
+          "hint": "차동 · 메카넘 구동 로봇과 구동 방식을 알리지 않은 로봇입니다"
+        },
+        "steers": {
+          "label": "조향 로봇",
+          "hint": "조향식 구동 로봇입니다"
+        },
+        "drive": "{{cruise}} m/s · 회전 {{turn}}초/rad · 코너 정지 {{stop}}초",
+        "driveHint": "순항 속도 · 1 라디안을 도는 시간 · 코너마다 회전 밖에 드는 시간입니다. 거리 기준에서도 작업 할당의 예상 시간에 씁니다",
+        "busy": {
+          "title": "혼잡 가중",
+          "standing_ms": {
+            "label": "서 있는 로봇",
+            "hint": "길 위 노드나 링크에 서 있는 로봇 한 대가 더하는 시간"
+          },
+          "following_ms": {
+            "label": "앞서 가는 로봇",
+            "hint": "같은 방향으로 앞서 가는 로봇 한 대가 더하는 시간"
+          },
+          "opposing_ms": {
+            "label": "마주 오는 로봇",
+            "hint": "반대 방향으로 오는 로봇 한 대가 더하는 시간"
+          },
+          "bound_ms": {
+            "label": "노드로 오는 로봇",
+            "hint": "그 노드로 오고 있는 로봇 한 대가 더하는 시간"
+          },
+          "zone_turn_ms": {
+            "label": "구역 대기",
+            "hint": "구역을 기다리는 차례 하나가 더하는 시간"
+          },
+          "cap_ms": {
+            "label": "상한",
+            "hint": "링크나 노드 하나가 더할 수 있는 가장 긴 시간"
+          },
+          "every_ms": {
+            "label": "읽기 주기",
+            "hint": "혼잡을 한 번 읽어 쓰는 시간"
+          }
+        }
+      }
+    },
+    "history": {
+      "time": "시각",
+      "event": "이벤트",
+      "detail": "상세",
+      "empty": "기록된 이력이 없습니다",
+      "forced": "강제 승인",
+      "actions": {
+        "solution.start": "시작",
+        "solution.stop": "정지",
+        "solution.promote": "승격 (라이브 전환)",
+        "solution.retire": "라이브 해제 (전환됨)",
+        "solution.clone": "복사 생성",
+        "solution.fleet_released": "관제 풀림 (라이브 관제)",
+        "solution.stop.fleet_unanswered": "정지 · 관제 응답 없음",
+        "solution.stop.confirmed_without_fleet": "관제 응답 없이 정지 확정",
+        "solution.override.set": "관제 객체 끄기 · 켜기",
+        "solution.override.clear": "관제 객체 설계값으로 되돌림"
+      }
+    },
+    "repin": {
+      "title": "배경 업데이트",
+      "subtitle": "{{name}} · 현재 v{{version}}",
+      "selected": "고른 버전",
+      "noNewer": "지금 버전 말고 발행된 버전이 없습니다",
+      "selectedValue": "v{{version}} · {{date}}",
+      "mapVersion": "배경 버전",
+      "current": "현재",
+      "latest": "최신",
+      "submit": "배경 바꾸기",
+      "done": "배경 버전을 바꿨습니다"
+    }
+  },
+  "gate": {
+    "transitionAlreadyLive": "아래는 올라올 때의 판정 기록입니다.",
+    "transitionPromote": "초안 → 라이브",
+    "transitionReactivate": "보관 → 라이브 (재활성화)",
+    "overlaySummary": "노드 {{nodes}} · 링크 {{links}} · 영역 {{zones}} · 설비 {{equipments}}",
+    "overlayLoading": "불러오는 중…",
+    "softwareSummary": "{{names}}",
+    "softwareNone": "없음",
+    "summary": { "title": "대상 요약", "background": "고정한 배경", "overlay": "오버레이", "software": "소프트웨어" },
+    "overall": { "none": "판정 전", "blocked": "승격 차단됨", "passed": "통과" },
+    "replaceLive": "현재 라이브: {{name}} → 전환됨",
+    "firstLive": "이 배경의 첫 라이브입니다",
+    "candidate": "{{name}} · v{{version}}",
+    "candidateNone": "발행 버전 없음",
+    "checklist": "검증 체크리스트",
+    "neverRun": "아직 판정한 적이 없습니다 — 승격을 실행하면 검증이 함께 돌아갑니다.",
+    "verdictAt": "판정 시각: {{when}}",
+    "lastVerdict": "지난 판정: {{when}} — 그 시점의 기록이며, 승격을 실행할 때 다시 검증합니다.",
+    "justRan": "방금 판정한 결과입니다.",
+    "checkRunning": "검증 진행 중…",
+    "checks": {
+      "robots_assigned": "로봇 배정",
+      "robots_fit_nodes": "로봇 수 ≤ 켜진 노드 수",
+      "chargers_enough": "충전기 수",
+      "payload_handling_covered": "운반물 적재 방식 커버",
+      "payload_weight_set": "운반물 무게 입력",
+      "payload_tipping_computable": "운반물 넘어짐 계산 입력",
+      "model_tipping_computable": "로봇 모델 넘어짐 계산 입력",
+      "battery_swap_enough": "예비 배터리 수",
+      "deviation_limits_set": "이탈 문턱 입력",
+      "policy_valid": "정책 값이 어휘 · 범위 안",
+      "policy_keys_known": "정책에 모르는 키 없음",
+      "live_fleet": "라이브 관제",
+      "route_connected": "경로 그래프 연결",
+      "links_unique": "노드쌍당 링크 하나",
+      "link_speed_positive": "링크 속도 > 0",
+      "links_not_crossing": "링크 교차 · 겹침 없음",
+      "port_reachable": "포트 도달 가능",
+      "dock_shape": "도크 모양",
+      "wait_nodes_enough": "대기 가능 노드 수",
+      "door_drawn": "문 모양",
+      "door_links_speed_limited": "문 통과 링크 속도 제한",
+      "link_fits_two_robots": "링크 길이 vs 로봇 두 대",
+      "node_pairs_settled": "간섭 노드 쌍 해소",
+      "node_pairs_held_together": "함께 잡히는 노드 쌍",
+      "parallel_links_spaced": "나란한 링크 간격",
+      "two_way_link_wide": "양방향 링크 폭",
+      "turning_radius_fits": "회전 반경",
+      "curves_above_radius_floor": "곡선 하한 반경",
+      "links_avoid_walls": "벽 통과 링크 없음",
+      "door_wide_enough": "문 폭 vs 로봇 폭",
+      "door_leaf_clear": "문짝 궤적 vs 멈추는 자리",
+      "rf_port_has_protocol": "RF 포트 규약",
+      "signal_less_port_evidence": "신호 없는 이재의 근거",
+      "instruction_targets_resolve": "작업양식 목적지 해석",
+      "job_templates_have_steps": "작업양식 단계 있음",
+      "background_assembles": "배경 고정 버전 · 월드 IR 조립",
+      "recorded_ports_current": "기록된 포트 = 지금 설비",
+      "pins_resolve": "고정 버전 확인",
+      "replay": "Replay 재현",
+      "benchmark": "Benchmark KPI",
+      "contract": "Contract 테스트"
+    },
+    "groups": {
+      "composition": "구성",
+      "route_graph": "경로 그래프",
+      "geometry": "기하",
+      "ports_instructions": "포트 · 지시서",
+      "simulation": "시뮬레이션"
+    },
+    "status": {
+      "passed": "통과",
+      "failed": "실패",
+      "skipped": "미실행",
+      "waived": "예외"
+    },
+    "results": {
+      "robots_assigned": {
+        "pass": "로봇이 배정되어 있습니다"
+      },
+      "robots_fit_nodes": {
+        "pass": "로봇마다 설 노드가 있습니다"
+      },
+      "chargers_enough": {
+        "pass": "충전기가 설정 비율만큼 있습니다"
+      },
+      "payload_handling_covered": {
+        "pass": "선언한 운반물마다 나를 수 있는 로봇이 배정되어 있습니다"
+      },
+      "payload_weight_set": {
+        "pass": "선언한 운반물마다 무게가 있습니다"
+      },
+      "payload_tipping_computable": {
+        "pass": "선언한 운반물마다 넘어짐 한계를 계산할 길이 · 폭 · 높이가 있습니다"
+      },
+      "model_tipping_computable": {
+        "pass": "짐을 싣는 로봇 모델마다 지지 폭 · 적재면 높이 · 차체 무게 중심 높이가 있습니다"
+      },
+      "battery_swap_enough": {
+        "pass": "교체장치의 예비 배터리가 로봇 주기에 충분합니다"
+      },
+      "deviation_limits_set": {
+        "pass": "주행하는 로봇 모델마다 경로 이탈 거리와 헤딩 오차가 있습니다"
+      },
+      "policy_valid": {
+        "pass": "정책의 모든 값이 관제가 받는 어휘 · 범위 안에 있습니다"
+      },
+      "policy_keys_known": {
+        "pass": "정책의 모든 키가 관제 옵션입니다"
+      },
+      "live_fleet": {
+        "pass": "고른 관제가 이 배경의 라이브 관제가 됩니다"
+      },
+      "links_unique": {
+        "pass": "같은 노드쌍에 링크가 하나씩입니다"
+      },
+      "link_speed_positive": {
+        "pass": "속도 0 인 링크가 없습니다"
+      },
+      "links_not_crossing": {
+        "pass": "노드 없이 만나는 링크가 없습니다"
+      },
+      "port_reachable": {
+        "pass": "켜진 포트마다 로봇이 닿는 노드가 있습니다"
+      },
+      "dock_shape": {
+        "pass": "켜진 설비 포트마다 접점이 도크 안 막다른 노드이고, 진입 · 반대 링크가 정밀 주행으로 같은 헤딩을 지킵니다"
+      },
+      "wait_nodes_enough": {
+        "pass": "배정 로봇 수만큼 대기 가능 노드가 있습니다"
+      },
+      "door_drawn": {
+        "pass": "문마다 로봇이 실행하는 포트가 양쪽 노드에 하나씩 있고, 두 노드가 링크로 이어지며, 문이 그 사이에 있습니다"
+      },
+      "door_links_speed_limited": {
+        "pass": "문을 지나는 링크마다 속도 제한이 있습니다"
+      },
+      "link_fits_two_robots": {
+        "pass": "모든 링크에 가장 큰 로봇 두 대가 설 수 있습니다"
+      },
+      "node_pairs_settled": {
+        "pass": "서거나 도는 로봇끼리 필드가 닿는 노드 쌍이 없거나, 모두 관제가 함께 잡아 풀 수 있습니다"
+      },
+      "node_pairs_held_together": {
+        "pass": "서거나 도는 로봇끼리 필드가 닿는 노드 쌍이 없습니다"
+      },
+      "parallel_links_spaced": {
+        "pass": "나란한 링크가 로봇 폭 이상 떨어져 있습니다"
+      },
+      "two_way_link_wide": {
+        "pass": "양방향 링크마다 로봇 두 대가 교행할 폭이 있습니다"
+      },
+      "turning_radius_fits": {
+        "pass": "모든 꺾임을 배정 로봇이 돌 수 있습니다"
+      },
+      "curves_above_radius_floor": {
+        "pass": "모든 곡선이 배정 로봇 모델의 곡선 하한 반경보다 완만합니다"
+      },
+      "links_avoid_walls": {
+        "pass": "벽을 가로지르는 링크가 없습니다"
+      },
+      "door_wide_enough": {
+        "pass": "문마다 지나는 로봇이 짐을 싣고도 들어갑니다"
+      },
+      "door_leaf_clear": {
+        "pass": "문 양쪽 노드에 멈춘 로봇이 문짝 궤적 밖에 섭니다"
+      },
+      "rf_port_has_protocol": {
+        "pass": "통신 ID 가 있는 포트마다 규약이 있습니다"
+      },
+      "signal_less_port_evidence": {
+        "pass": "신호 없는 이재 포트마다 짐을 확인할 근거가 있습니다"
+      },
+      "instruction_targets_resolve": {
+        "pass": "작업양식의 목적지가 모두 레이아웃에 있습니다"
+      },
+      "job_templates_have_steps": {
+        "pass": "선언한 작업양식마다 실행할 단계가 있습니다"
+      },
+      "route_connected": {
+        "pass": "모든 노드가 서로 닿습니다"
+      },
+      "background_assembles": {
+        "pass": "고정된 배경 버전 위에서 월드 IR 조립 확인됨"
+      },
+      "recorded_ports_current": {
+        "pass": "팩에 기록된 포트가 지금 등록된 설비의 포트와 같습니다"
+      },
+      "pins_resolve": {
+        "pass": "소프트웨어 · 규약 · 작업지시서 · 작업양식 · 릴리즈 고정 버전을 모두 찾았습니다"
+      }
+    },
+    "advisory": "경고",
+    "advisoryHint": "승격을 막지 않는 검사입니다 — 결과는 기록에 남습니다",
+    "waiverReason": "예외 사유: {{reason}}",
+    "waiverPending": "예외 등록됨 — 다음 판정부터 적용",
+    "waive": "예외 허용",
+    "unwaive": "예외 해제",
+    "waiveCaption": "이 솔루션에서만 이 검사를 예외로 둡니다. 사유는 게이트 기록에 남고, 통과로 표시되지는 않습니다.",
+    "waiveReason": "예외 사유",
+    "waiveConfirm": "예외 기록",
+    "waived": "「{{name}}」 검사를 예외로 기록했습니다",
+    "unwaived": "「{{name}}」 검사의 예외를 해제했습니다",
+    "forceTitle": "일부 검증 항목이 실패했습니다",
+    "forceCaption": "사유를 입력하고 강제 승인 후에만 승격할 수 있습니다 (실패 {{count}}건)",
+    "forceReason": "사유",
+    "forceReasonPlaceholder": "강제 승인 사유를 입력하세요",
+    "forceAck": "실패 항목을 무시하고 승격합니다",
+    "rbacCaption": "승격은 Admin 권한이 필요합니다",
+    "submit": "승격 실행",
+    "forceSubmit": "강제 승격 실행",
+    "checking": "검증 중…",
+    "promoted": "{{name}} 솔루션이 라이브로 전환되었습니다"
+  },
+  "lineage": {
+    "title": "버전 계보",
+    "subtitle": "배경 · {{name}}",
+    "empty": "발행된 월드팩이 없습니다",
+    "published": "발행됨(불변)",
+    "pinnedHere": "이 솔루션이 고정한 버전",
+    "copyHash": "해시 복사",
+    "pinsTitle": "이 배경을 고정한 솔루션",
+    "noPins": "이 배경을 고정한 솔루션이 없습니다",
+    "stale": "업데이트 가능",
+    "noAutoPropagate": "자동 반영되지 않습니다 — 각 솔루션에서 '배경 업데이트'를 실행해야 합니다"
+  },
+  "backgrounds": {
+    "title": "배경 도면",
+    "filterPlaceholder": "이름으로 검색…",
+    "deleteBlocked": "솔루션 {{count}}개가 이 배경을 씁니다",
+    "columns": {
+      "name": "이름"
+    },
+    "detail": {
+      "sourceType": "소스 종류",
+      "placeholderTitle": "배경을 선택하세요",
+      "sourceFile": "원본 소스",
+      "crs": "좌표계",
+      "origin": "원점",
+      "scale": "축척",
+      "createdAt": "등록일",
+      "notPublished": "미발행",
+      "currentVersion": "현재 v{{version}}",
+      "newVersion": "파일에서 새 버전",
+      "extent": "도면 범위",
+      "scaleValue": "도면 1단위 = {{metres}} m",
+      "openEditor": "편집기 열기",
+      "openEditorNoVersion": "발행된 버전이 없습니다"
+    },
+    "editor": {
+      "close": "편집기 닫기",
+      "closeTip": "배경 상세로 돌아갑니다",
+      "from": "v{{version}} 에서 출발",
+      "ghost": "겹쳐 보기",
+      "ghostOff": "겹쳐 보기 끄기",
+      "ghostTag": "v{{version}} 겹쳐 보기",
+      "undo": "되돌리기",
+      "redo": "다시 실행",
+      "save": "저장",
+      "loading": "배경을 불러오는 중…",
+      "loadFailed": "배경을 열지 못했습니다: {{detail}}",
+      "calibrateOnly": "보정만",
+      "rasterNote": "래스터 원본 — 선분 편집은 없습니다",
+      "noVersion": "발행된 버전이 없습니다",
+      "tools": {
+        "select": "선택 · 끝점 이동",
+        "segment": "선분 그리기",
+        "layer": "레이어",
+        "snapOn": "스냅 켜짐 — 격자 · 끝점",
+        "snapOff": "스냅 꺼짐",
+        "calibrate": "보정 — 원점 · 스케일 · 회전"
+      },
+      "segment": {
+        "title": "선분",
+        "none": "고른 선분이 없습니다",
+        "layer": "레이어",
+        "start": "시작점",
+        "end": "끝점",
+        "startX": "시작점 X",
+        "startY": "시작점 Y",
+        "endX": "끝점 X",
+        "endY": "끝점 Y",
+        "length": "길이",
+        "delete": "선분 삭제",
+        "drawTitle": "선분 그리기",
+        "drawLayer": "그릴 레이어",
+        "snap": "스냅",
+        "snapOn": "격자 {{metres}} m · 끝점",
+        "snapOff": "꺼짐"
+      },
+      "layers": {
+        "title": "레이어",
+        "meta": "{{n}}개 · {{pattern}}",
+        "name": "레이어 이름",
+        "semantic": "분류",
+        "add": "레이어 추가",
+        "newName": "레이어",
+        "delete": "레이어 삭제",
+        "deleteLast": "마지막 레이어는 지울 수 없습니다",
+        "hide": "숨김",
+        "show": "표시",
+        "nameEmpty": "이름을 적으세요",
+        "nameDuplicate": "같은 이름의 레이어가 있습니다",
+        "pattern": {
+          "structure": "실선",
+          "drawing": "긴 파선",
+          "excluded": "점선"
+        }
+      },
+      "calibrate": {
+        "title": "보정",
+        "origin": "원점",
+        "scale": "스케일",
+        "rotation": "회전",
+        "pickPoint": "지도에서 집기",
+        "pickTwo": "두 점 집기",
+        "cancelPick": "집기 취소",
+        "originX": "원점 X",
+        "originY": "원점 Y",
+        "measured": "실측",
+        "alignTo": "맞출 각도",
+        "span": "P1 ({{x1}}, {{y1}}) → P2 ({{x2}}, {{y2}})",
+        "unit": "도면 1단위",
+        "unitValue": "{{metres}} m",
+        "reset": "보정 초기화",
+        "originMark": "원점"
+      },
+      "hint": {
+        "select": "선분을 클릭해 고르고, 끝점을 끌어 옮깁니다 · Delete 삭제",
+        "segment": "두 점을 클릭해 선분을 그립니다 · Esc 취소",
+        "origin": "좌표 원점(0, 0)이 될 자리를 클릭하세요",
+        "scaleFirst": "실측 거리를 아는 두 점 중 첫 점을 클릭하세요",
+        "scaleSecond": "둘째 점을 클릭하세요",
+        "rotateFirst": "좌표축과 나란해야 할 선의 첫 점을 클릭하세요",
+        "rotateSecond": "둘째 점을 클릭하세요"
+      },
+      "saveDialog": {
+        "kindAdd": "추가",
+        "kindRemove": "삭제",
+        "kindMove": "이동",
+        "kindLayer": "레이어",
+        "segments": "선분 {{n}}개",
+        "segmentsRelayered": "선분 {{n}}개를 다른 레이어로",
+        "layers": "레이어 {{n}}개",
+        "layersChanged": "레이어 {{n}}개의 이름 · 분류",
+        "title": "저장",
+        "sub": "{{name}} · v{{version}} 에서 출발",
+        "outcome": "저장하면 v{{next}} 이 됩니다 — 저장 후에는 고칠 수 없습니다",
+        "changes": "이 버전에 담기는 변경",
+        "kindCalibrate": "보정",
+        "changeOrigin": "원점 ({{fromX}}, {{fromY}}) → ({{toX}}, {{toY}}) m",
+        "changeScale": "도면 1단위 {{from}} → {{to}} m",
+        "changeRotation": "회전 {{from}}° → {{to}}°",
+        "foot": "타일은 저장 뒤 다시 생성됩니다",
+        "rendering": "타일을 만드는 중…",
+        "storing": "저장하는 중…",
+        "saved": "v{{version}} 으로 저장했습니다",
+        "failed": "저장하지 못했습니다",
+        "duplicate": "같은 내용의 버전이 이미 있습니다 — 새 버전을 만들지 않았습니다"
+      },
+      "closeDialog": {
+        "title": "편집기 닫기",
+        "message": "저장하지 않은 변경이 있습니다 — 닫으면 사라집니다",
+        "lost": "{{n}}건이 사라집니다",
+        "discard": "저장하지 않고 닫기"
+      }
+    },
+    "add": {
+      "source": "원본",
+      "sourceFile": "파일",
+      "sourceFileHelp": "DXF · PNG — 레이어 매핑 · 발행으로 이어집니다",
+      "sourceBlank": "빈 배경",
+      "sourceBlankHelp": "도면 없이 크기만으로 빈 v1 을 만듭니다",
+      "namePlaceholder": "예: 3F 창고",
+      "file": "원본 파일",
+      "sizeLocked": "분석값 · 잠김",
+      "sourceUnits": "도면 단위",
+      "width": "폭",
+      "height": "높이",
+      "fileFoot": "파일을 고르면 레이어 매핑 · 발행 단계로 이어집니다",
+      "blankFoot": "추가하면 빈 v1 로 시작합니다 — 원점 (0, 0) · m 단위",
+      "blankDone": "빈 배경이 v1 로 만들어졌습니다.",
+      "validation": {
+        "positive": "0보다 큰 수를 입력하세요"
+      }
+    },
+    "versions": {
+      "title": "발행 배경 버전"
+    },
+    "import": {
+      "title": "배경 임포트",
+      "targetVersion": "{{name}} → v{{version}}",
+      "back": "이전",
+      "backToStep": "이전 단계로",
+      "next": "다음",
+      "start": "임포트 시작",
+      "steps": {
+        "upload": "파일 업로드",
+        "mapping": "레이어 매핑",
+        "crs": "좌표계",
+        "generate": "생성"
+      },
+      "errors": {
+        "tooLarge": "파일이 너무 큽니다 (최대 64 MB)"
+      },
+      "upload": {
+        "layerCount": "레이어 {{count}}개",
+        "detectedUnit": "단위 자동 감지 (×{{scale}})",
+        "unitlessDrawing": "단위 미지정 도면"
+      },
+      "semantics": {
+        "structure": "벽·구조물",
+        "drawing": "도면",
+        "excluded": "제외"
+      },
+      "mapping": {
+        "layer": "DXF 레이어명",
+        "entities": "엔티티 수",
+        "semantic": "반입 구분",
+        "bulkTo": "나머지 모두 {{semantic}}(으)로",
+        "bulkScope": "일괄 지정은 아직 손대지 않은 레이어에만 적용됩니다 — 이미 지정한 매핑은 유지됩니다.",
+        "preview": "도면 미리보기",
+        "unmappedDefault": "미매핑 레이어는 기본적으로 도면으로 분류됩니다."
+      },
+      "crs": {
+        "unitPreset": "단위 스케일",
+        "units": {
+          "mm": "mm → m (×0.001)",
+          "cm": "cm → m (×0.01)",
+          "m": "m → m (×1)",
+          "inch": "in → m (×0.0254)",
+          "ft": "ft → m (×0.3048)"
+        },
+        "custom": "직접 입력",
+        "unitScale": "도면 1단위 (m)",
+        "rasterNotice": "이미지 배경은 레이어가 없어 매핑 단계를 건너뜁니다 — 축척(픽셀당 미터)을 여기서 정합니다.",
+        "yAxis": "Y축 방향",
+        "yAxisUp": "위로 증가",
+        "yAxisDown": "아래로 증가",
+        "originX": "원점 오프셋 x (m)",
+        "originY": "원점 오프셋 y (m)",
+        "extentPreview": "도면 범위",
+        "extentValue": "폭 {{width}} m × 높이 {{height}} m",
+        "extentPreviewNote": "미리보기입니다 — 실제 범위는 제외 레이어를 뺀 기하로 서버가 산출합니다.",
+        "fixedNotice": "이 좌표계는 이 배경 버전에 고정됩니다. 편집기의 모든 오버레이 좌표가 이 기준을 따릅니다."
+      },
+      "generate": {
+        "tasks": {
+          "convert": "도면 변환·해시 계산",
+          "tiles": "타일 피라미드 생성",
+          "store": "자산 기록·버전 등록"
+        },
+        "runningCaption": "타일 생성이 진행되는 동안 이 창을 닫을 수 없습니다",
+        "doneTitle": "배경 버전이 생성되었습니다",
+        "failedTitle": "임포트에 실패했습니다",
+        "browseList": "배경 목록에서 보기",
+        "tileCountValue": "{{count}}장",
+        "result": {
+          "extent": "도면 범위",
+          "tileLevels": "타일 레벨",
+          "tileCount": "타일 수"
+        }
+      }
+    },
+    "form": {
+      "createTitle": "배경 추가",
+      "name": "이름",
+      "description": "배경 설명",
+      "descriptionPlaceholder": "이 배경이 어디인지 — 예: 3공장 3층 자동화 창고"
+    },
+    "validation": {
+      "required": "필수 항목입니다"
+    }
+  },
+  "jobTemplates": {
+    "title": "작업양식",
+    "filterPlaceholder": "이름으로 검색…",
+    "columns": {
+      "name": "이름",
+      "steps": "스텝 수",
+      "version": "버전",
+      "createdAt": "등록일",
+      "updatedAt": "수정일"
+    },
+    "form": {
+      "createTitle": "작업양식 추가",
+      "name": "이름",
+      "description": "설명"
+    },
+    "add": {
+      "source": "원본",
+      "sourceFile": "파일에서 가져오기",
+      "sourceBlank": "빈 것에서 시작",
+      "namePlaceholder": "예: 야간 반송 임무",
+      "descriptionPlaceholder": "이 양식이 무엇을 하는지 한 줄",
+      "file": "파일",
+      "blankFoot": "빈 골격이 v1 로 섭니다 — 스텝은 카드의 「편집」에서",
+      "errors": {
+        "notJson": "JSON 으로 읽을 수 없는 파일입니다",
+        "notSkeleton": "골격 꼴이 아닙니다 — { mission_skeleton } 또는 스텝 배열이어야 합니다",
+        "invalidSkeleton": "골격이 규칙에 맞지 않습니다 — kind 는 Primitive | PackRef, 고정작업은 action, 작업지시서는 pack_id, 빈 자리 {} 는 이름이 필요합니다"
+      }
+    },
+    "validation": {
+      "required": "필수 항목입니다"
+    },
+    "versions": {
+      "title": "작업양식 버전"
+    },
+    "steps": {
+      "title": "임무 골격",
+      "add": "스텝 추가",
+      "empty": "스텝이 없습니다. 순차 골격을 추가하세요.",
+      "kind": "종류",
+      "kinds": {
+        "Primitive": "고정작업",
+        "PackRef": "작업지시서"
+      },
+      "action": "동작",
+      "pack": "작업지시서",
+      "noPacks": "등록된 작업지시서가 없습니다",
+      "target": "노드",
+      "targetPlaceholder": "예: STK-01 또는 {station}",
+      "targetHint": "노드 이름 또는 {자리} — 자리는 주문이 채웁니다",
+      "targetEmptySlot": "빈 자리 {}는 채울 수 없습니다 — 자리에 이름을 주세요",
+      "moveUp": "위로",
+      "moveDown": "아래로",
+      "delete": "삭제",
+      "countCaption": "총 {{count}} 스텝",
+      "invalid": "고정작업은 동작이, 작업지시서는 선택이 필요합니다"
+    },
+    "detail": {
+      "export": "내보내기",
+      "placeholderTitle": "작업양식을 선택하세요",
+      "updatedAt": "수정일",
+      "slots": "주문이 채우는 자리",
+      "slotKindNode": "노드",
+      "noSteps": "등록된 스텝이 없습니다",
+      "unknownPack": "지워진 작업지시서",
+      "referencedHint": "참조 중인 솔루션이 있어 삭제할 수 없습니다"
+    }
+  },
+  "layoutEditor": {
+    "untitled": "이름 없는 솔루션",
+    "backgroundPin": "배경 {{name}} · v{{version}}",
+    "backgroundPinName": "배경 {{name}}",
+    "backgroundPinTip": "배경은 이 화면에서 바꾸지 않습니다. 다른 버전으로 바꾸려면 솔루션 상세의 「배경 업데이트」를 씁니다",
+    "leaveDialog": {
+      "title": "저장하지 않은 변경",
+      "message": "저장하지 않은 변경이 있습니다 — 나가면 사라집니다",
+      "discard": "저장하지 않고 나가기"
+    },
+    "newZoneName": "새 영역",
+    "save": "저장",
+    "saved": "오버레이를 저장했습니다",
+    "saveFailed": "오버레이 저장에 실패했습니다: {{detail}}",
+    "unitWriteFailed": "설비에 쓰지 못했습니다 — {{detail}}",
+    "savedState": "저장됨",
+    "unsaved": "변경사항 있음",
+    "undo": "되돌리기",
+    "redo": "다시 실행",
+    "lockedByLifecycle": "초안 솔루션만 편집할 수 있습니다 — 복사한 뒤 고칩니다",
+    "lockedByPermission": "편집 권한이 없습니다",
+    "conflictTitle": "다른 사용자가 이 레이아웃을 먼저 저장했습니다",
+    "conflictReload": "다시 불러오기",
+    "panel": {
+      "place": "배치",
+      "overlay": "속성"
+    },
+    "moveLock": {
+      "locked": "이동 잠김",
+      "unlocked": "이동 가능",
+      "lockedTip": "잠금을 풀면 놓인 노드 · 설비를 드래그로 옮길 수 있습니다",
+      "unlockedTip": "잠그면 드래그 이동이 막힙니다 — 새로 놓기와 영역 꼭짓점 편집은 그대로입니다",
+      "placeHint": "이동 잠김 — 놓인 노드 · 설비를 옮기려면 위 머리 띠의 「이동 잠김」을 누릅니다"
+    },
+    "transform": {
+      "title": "이동 · 회전",
+      "scopePicked": "고른 노드 {{n}}개",
+      "scopeAll": "레이아웃 전체 — 노드 {{nodes}} · 설비 {{equipments}} · 구역 {{zones}}",
+      "dx": "X 이동",
+      "dy": "Y 이동",
+      "angle": "회전",
+      "pivot": "회전 기준",
+      "pivotCentre": "가운데 {{at}}",
+      "pivotOrigin": "원점 (0, 0)",
+      "background": "배경은 그대로 둡니다 — 회전은 반시계 방향이 + 입니다",
+      "apply": "적용",
+      "notNumber": "숫자를 적으세요",
+      "nothing": "이동이나 회전 값을 적으세요"
+    },
+    "hint": {
+      "drawing": "클릭으로 점 추가, 더블클릭으로 완성, Esc 취소",
+      "node": "클릭으로 노드 배치, Esc 취소",
+      "link": "노드 → 노드 순서로 클릭해 연결, Esc 취소",
+      "port": "노드를 클릭해 포트 추가, Esc 취소",
+      "equipment": "도면을 눌러 고른 설비를 놓습니다, Esc 취소",
+      "measure": "두 점을 클릭해 거리 측정"
+    },
+    "status": {
+      "zoom": "줌 {{scale}}",
+      "selection": "선택: 영역 \"{{name}}\" (정점 {{vertices}})",
+      "selectionGeneric": "선택: {{kind}} \"{{name}}\"",
+      "noSelection": "선택: 없음",
+      "selectionMulti": "선택: {{kind}} {{count}}개",
+      "measure": "거리: {{meters}} m",
+      "kind": {
+        "zone": "영역",
+        "node": "노드",
+        "link": "링크",
+        "port": "포트",
+        "equipment": "설비",
+        "layout": "레이아웃"
+      }
+    },
+    "tools": {
+      "select": "선택",
+      "zone": "영역 그리기",
+      "delete": "삭제",
+      "node": "노드",
+      "link": "링크",
+      "port": "포트",
+      "equipment": "설비",
+      "measure": "측정"
+    },
+    "layers": {
+      "zones": "영역",
+      "nodes": "노드",
+      "links": "링크",
+      "ports": "포트",
+      "equipments": "설비",
+      "shown": "보임",
+      "hidden": "숨김"
+    },
+    "properties": {
+      "name": "이름",
+      "taxonomy": "분류",
+      "vertices": "정점 수",
+      "constraints": "제약",
+      "servicePoint": "정비 · 대기 지점",
+      "servicePointHint": "노는 로봇이 서는 자리 · 소프트웨어 업데이트가 로봇을 세우는 자리 — 승격 게이트가 대기 노드로 셉니다",
+      "waitModels": "기다릴 수 있는 기종",
+      "waitModelsNodeHint": "비우면 노드가 든 대기 구역의 값을 따르고, 구역에도 없으면 모든 기종이 기다립니다",
+      "waitModelsZoneHint": "비우면 모든 기종이 기다립니다 · 따로 정한 노드는 자기 값을 따릅니다",
+      "waitModelsInForce": "따르는 값",
+      "waitModelsAll": "모든 기종",
+      "waitSourceNode": "노드",
+      "waitSourceZone": "구역 · {{names}}",
+      "waitOwnNodes": "따로 정한 노드",
+      "waitOwnNodesCount": "{{count}}곳",
+      "waitOwnNodesPick": "고르기",
+      "arrivalRadius": "인식 거리",
+      "arrivalRadiusDefault": "기본 {{value}} m",
+      "arrivalRadiusHint": "로봇이 이 노드에 왔다고 보는 거리입니다. 비우면 레이아웃의 기본값을 씁니다.",
+      "layoutArrivalRadiusHint": "노드마다 따로 정하지 않았을 때 로봇이 노드에 왔다고 보는 거리입니다. 노드 속성에서 노드별로 바꿀 수 있습니다.",
+      "attitude": "자세",
+      "attitudeOption": {
+        "forward": "전진",
+        "backward": "후진",
+        "left": "왼쪽 옆으로",
+        "right": "오른쪽 옆으로",
+        "angle": "진행 방향 기준 각도",
+        "global": "지도 기준 고정 헤딩"
+      },
+      "attitudeAngle": "각도",
+      "turnInPlace": "제자리 회전",
+      "turnInPlaceHint": "이 링크를 출발할 때 제자리에서 돌아 자세를 맞출 수 있습니다. 「회전 불가」 노드에서는 돌지 않습니다.",
+      "precise": "정밀 주행",
+      "preciseHint": "끝 노드에 저속으로 다가가 mm 단위로 멈춥니다. 도크로 드나드는 링크에 켭니다.",
+      "constraint": {
+        "charging-only": "충전 전용",
+        "no-stop": "정차 금지",
+        "dock": "도크",
+        "no-rotation": "회전 불가"
+      },
+      "position": "위치",
+      "level": "단",
+      "levelLabel": "{{level}}단",
+      "levelHint": "같은 노드에 쌓인 포트의 순서 — 비우면 단일 포트",
+      "portOwner": "소유 설비",
+      "portOwnerHint": "이 포트가 붙은 설비 — 작업양식이 「어느 설비의 몇 번 포트」로 가리킵니다",
+      "portOwnerMissing": "소유 설비를 정하지 않으면 작업양식이 이 포트를 가리킬 수 없습니다",
+      "portOwnerNone": "없음 (물리만)",
+      "portOwnerOption": "{{name}} · 포트 {{count}}개",
+      "portCommId": "통신 ID",
+      "portCommIdPlaceholder": "예: STK02-A",
+      "portCommIdHint": "RF 매체에서만 씁니다 — 로봇이 이 포트를 무선으로 지정하는 주소입니다",
+      "portCommIdMissing": "RF 설비의 포트는 통신 ID 가 있어야 합니다",
+      "contactNode": "접점 노드",
+      "portsOnNode": "이 노드의 포트 {{count}}개",
+      "contactNodeNone": "없음",
+      "contactNodeHint": "로봇이 이 포트를 다루려고 서는 노드 — 켜진 포트는 승격 전에 정해야 합니다",
+      "unitPorts": "이 개체의 포트 {{count}}개",
+      "unitPortsUnplaced": "접점 없음 {{count}}",
+      "disabledTag": "사용 안 함",
+      "from": "시작 노드",
+      "to": "도착 노드",
+      "speedLimit": "제한 속도",
+      "cost": "비용",
+      "width": "폭",
+      "widthAuto": "배경에서 자동",
+      "curve": "곡선",
+      "curveLength": "곡선 길이",
+      "curveMinRadius": "최소 반경",
+      "curveStraight": "굽지 않음",
+      "curveInvalid": "읽을 수 없는 곡선 — {{reason}}",
+      "theta": "방향각",
+      "posX": "위치 X",
+      "posY": "위치 Y",
+      "portFilterAll": "전체 {{count}}",
+      "thisLayout": "이 도면",
+      "contactNodeMissing": "접점 노드 없음",
+      "portOwnerMissingShort": "소유 설비 없음",
+      "id": "id",
+      "duplicateId": "중복 id",
+      "multiSelected": "{{count}}개 선택",
+      "mixed": "여러 값",
+      "label": "라벨",
+      "pickFromMap": "지도에서 집기",
+      "align": "정렬",
+      "alignHow": {
+        "left": "왼쪽 맞춤",
+        "right": "오른쪽 맞춤",
+        "top": "위 맞춤",
+        "bottom": "아래 맞춤",
+        "distribute-h": "가로 등간격",
+        "distribute-v": "세로 등간격"
+      },
+      "masterData": "등록 정보",
+      "equipmentType": "설비 타입",
+      "delete": "삭제",
+      "empty": "도면에서 고른 것의 속성이 여기에 보입니다",
+      "instanceOpen": "열기",
+      "instanceHint": "이름 · 타입 · 속성은 「설비」 화면에서 고칩니다",
+      "instanceGeneric": "범용 타입",
+      "protocol": "규약",
+      "protocolSelect": "규약",
+      "protocolNone": "없음 (물리만)",
+      "protocolOpen": "「설비 규약」에서 열기",
+      "protocolHint": "규약 본문은 「설비 규약」 화면에서 고칩니다 — 여기서는 참조와 타임아웃 오버라이드만",
+      "protocolStages": "{{count}}단계",
+      "protocolVersion": "v{{version}}",
+      "protocolOverrides": "타임아웃 오버라이드",
+      "protocolOverrideCount": "오버라이드 {{count}}",
+      "protocolEdit": "편집",
+      "protocolStage": "단계",
+      "protocolBase": "기준",
+      "protocolCurrent": "현재",
+      "protocolDefault": "기본값",
+      "protocolClose": "닫기"
+    },
+    "curveTools": {
+      "roundCorner": "모서리 둥글리기",
+      "corner": "꺾임",
+      "radius": "반경",
+      "transition": "완화 길이",
+      "transitionHint": "양 끝에서 곡률이 0 부터 서서히 커지는 길이입니다. 0 이면 원호입니다.",
+      "removeCorner": "꺾이던 노드 지우기",
+      "removeCornerKept": "다른 링크나 포트가 쓰는 노드라 남깁니다",
+      "setback": "접점 거리",
+      "apply": "둥글리기",
+      "shape": "모양",
+      "join": "S자",
+      "joinHint": "양 끝을 이어진 차선 방향에 맞춘 곡선으로 바꿉니다",
+      "free": "자유 곡선",
+      "freeHint": "지도에서 제어점을 끌어 굽힙니다",
+      "straighten": "직선",
+      "reason": {
+        "kernel": "곡선 계산 모듈을 불러오지 못했습니다",
+        "noLane": "끝 노드에 차선이 될 다른 링크가 없습니다",
+        "lanesDiffer": "끝 노드의 링크 방향이 여럿이라 차선을 정할 수 없습니다",
+        "notACorner": "두 링크가 이 노드를 지나 이어질 때만 둥글릴 수 있습니다",
+        "curvedLink": "꺾임의 링크가 이미 곡선입니다",
+        "doesNotTurn": "두 링크가 꺾이지 않습니다",
+        "radius": "반경은 0 보다 커야 합니다",
+        "tooLong": "링크가 짧습니다 — 꺾임에서 {{setback}} m 가 필요합니다",
+        "drivesDiffer": "두 링크의 주행 방식(자세 · 회전 · 정밀)이 달라 곡선에 줄 방식을 정할 수 없습니다"
+      }
+    },
+    "taxonomy": {
+      "work": "작업 영역",
+      "route": "통행 영역",
+      "restricted": "금지 영역",
+      "charge": "충전 영역",
+      "wait": "대기존",
+      "safety": "안전 영역"
+    },
+    "picker": {
+      "placing": "{{name}} — 도면에서 놓을 자리를 누르세요",
+      "loading": "설비 목록을 불러오는 중…",
+      "loadFailed": "설비 목록을 불러오지 못했습니다: {{detail}}",
+      "empty": "등록된 설비가 없습니다 — 「설비」 화면에서 먼저 등록하세요",
+      "unplaced": "미배치",
+      "placedHere": "이 도면에 있음",
+      "placedElsewhere": "{{name}}에 배치됨",
+      "tipPlacedHere": "같은 설비를 두 번 놓을 수 없습니다",
+      "tipElsewhere": "다른 솔루션에 배치된 설비입니다 — 이동형이면 그대로 고릅니다",
+      "register": "＋ 설비 등록"
+    }
+  },
+  "software": {
+    "title": "소프트웨어",
+    "package": "패키지",
+    "release": "릴리즈",
+    "updates": {
+      "title": "업데이트 기록",
+      "placeholderTitle": "업데이트를 고르세요",
+      "filterPlaceholder": "로봇 시리얼 검색",
+      "columns": {
+        "robot": "로봇",
+        "release": "릴리즈",
+        "status": "상태",
+        "signaledAt": "받은 시각"
+      },
+      "status": {
+        "pending": "대기",
+        "installing": "설치 중",
+        "installed": "설치됨",
+        "failed": "실패",
+        "cancelled": "취소"
+      },
+      "attrs": {
+        "failureReason": "실패 사유",
+        "attemptedAt": "설치 시작",
+        "completedAt": "끝난 시각",
+        "fleet": "관제 반영"
+      },
+      "fleetHeard": "반영됨 · {{at}}",
+      "fleetOwed": "관제에 보내는 중",
+      "retry": "다시 설치",
+      "cancel": "업데이트 취소",
+      "retryDone": "다시 설치를 시작합니다. 결과는 이 목록에 다시 섭니다.",
+      "cancelDone": "업데이트를 취소했습니다. 관제가 로봇을 일로 돌려보냅니다.",
+      "retryOnlyFailed": "실패한 업데이트만 다시 설치합니다",
+      "installingLocked": "설치 중에는 다시 설치하거나 취소할 수 없습니다",
+      "settledLocked": "이미 끝난 업데이트입니다",
+      "cancelTitle": "업데이트 취소",
+      "cancelMessage": "{{name}} 업데이트를 취소하고 로봇을 일로 돌려보냅니다.",
+      "cancelCaption": "업데이트 주문은 취소로 끝나고 되돌릴 수 없습니다. 다시 하려면 업데이트 주문을 새로 냅니다. 로봇은 설치 전 버전으로 계속 운행합니다."
+    },
+    "tabs": {
+      "packages": "패키지",
+      "releases": "릴리즈",
+      "instances": "설치본",
+      "discovery": "발견",
+      "updates": "업데이트 기록"
+    },
+    "scope": {
+      "label": "좁힘",
+      "clearAll": "전체 해제"
+    },
+    "states": {
+      "Unknown": "알 수 없음",
+      "Running": "실행 중",
+      "Stopped": "정지",
+      "Unresponsive": "무응답",
+      "Unreachable": "연결 끊김",
+      "CrashLoop": "반복 죽음"
+    },
+    "hostKinds": {
+      "Server": "서버",
+      "Robot": "로봇",
+      "Equipment": "설비"
+    },
+    "packages": {
+      "title": "패키지",
+      "columns": {
+        "name": "계열",
+        "target": "분류",
+        "releases": "릴리즈",
+        "latest": "최신 버전",
+        "instances": "설치본"
+      },
+      "filterPlaceholder": "이름으로 검색…",
+      "placeholderTitle": "패키지를 선택하세요",
+      "manufacturer": "제조사",
+      "supportedOs": "지원 OS",
+      "drillTitle": "이 패키지에서 보기",
+      "drillReleases": "릴리즈 {{count}}건 보기",
+      "drillInstances": "설치본 {{count}}건 보기",
+      "drillReleasesSub": "버전 · 해시 · 서명",
+      "drillInstancesSub": "조직 · 호스트 · 상태",
+      "form": {
+        "addTitle": "패키지 추가",
+        "name": "이름"
+      }
+    },
+    "releases": {
+      "title": "릴리즈",
+      "notes": "릴리즈 노트",
+      "columns": {
+        "name": "패키지 · 버전",
+        "signature": "서명",
+        "artifacts": "아티팩트"
+      },
+      "artifactCount": "{{count}}건",
+      "artifactColumns": {
+        "os": "OS",
+        "size": "크기",
+        "signature": "서명"
+      },
+      "placeholderTitle": "릴리즈를 선택하세요",
+      "allVerified": "서명 모두 검증됨",
+      "drillTitle": "이 릴리즈가 도는 곳",
+      "drillInstances": "설치본 보기",
+      "drillInstancesSub": "이 버전이 설치된 호스트",
+      "drillPackage": "패키지 보기"
+    },
+    "instances": {
+      "title": "설치본",
+      "searchPlaceholder": "호스트 · 개체 이름 · 주소로 찾기",
+      "placeholderTitle": "설치본을 선택하세요",
+      "columns": {
+        "host": "조직 · 호스트",
+        "kind": "분류",
+        "package": "패키지 · 버전",
+        "state": "상태",
+        "autostart": "자동 시작"
+      },
+      "agentVersion": "에이전트 버전",
+      "hostOs": "호스트 OS",
+      "installedAt": "설치 시각",
+      "address": {
+        "service_url": "서비스 주소",
+        "console_url": "콘솔 주소",
+        "default": "기본 — {{value}}"
+      },
+      "restart": {
+        "label": "자동 재기동",
+        "help": "스스로 죽으면 에이전트가 다시 띄웁니다. 10분 안 3번을 넘으면 멈추고, 자동 롤백이면 설치 1시간 안의 새 버전을 직전 버전으로 한 번 되돌립니다.",
+        "off": "끔",
+        "on_failure": "재기동",
+        "on_failure_rollback": "재기동 + 자동 롤백"
+      },
+      "orgInherited": "이 호스트의 에이전트 값을 따름",
+      "opsTitle": "원격 조작",
+      "drillTitle": "이 설치본이 속한 곳",
+      "drillPackage": "{{name}} 패키지 보기",
+      "drillPackageSub": "분류 · 릴리즈 이력"
+    },
+    "autostart": {
+      "title": "자동 시작",
+      "field": {
+        "enabled": "자동 시작",
+        "start_delay_secs": "시작 지연",
+        "start_order": "시작 순서",
+        "after_agent_restart": "에이전트 재시작 뒤 자동 시작"
+      },
+      "help": {
+        "enabled": "호스트가 켜질 때마다 에이전트가 이 프로그램을 한 번 띄웁니다. 이중화 짝의 관제는 상대와 함께 돌 수 없으면 상대가 멈춰 있을 때만 뜹니다.",
+        "start_delay_secs": "자기 차례가 온 뒤 기다리는 시간입니다.",
+        "start_order": "작은 번호부터 띄웁니다. 같은 번호는 함께 띄우고, 앞 번호가 준비되거나 1분이 지나면 다음 번호로 넘어갑니다.",
+        "after_agent_restart": "같은 부팅 안에서 에이전트만 다시 떴을 때, 이 프로그램이 돌고 있지 않으면 다시 띄웁니다."
+      },
+      "on": "켬",
+      "off": "끔",
+      "seconds": "초",
+      "range": "{{min}}–{{max}}",
+      "hosts": "호스트 {{count}}대",
+      "own": "이 설치본만",
+      "common": "공통값",
+      "ownCount": "이 설치본만 {{count}}칸",
+      "commonValue": "공통값 {{value}}",
+      "neighbors": {
+        "host": "이 호스트",
+        "package": "다른 패키지",
+        "before": "앞 {{names}}",
+        "together": "함께 {{names}}",
+        "after": "뒤 {{names}}"
+      },
+      "confirm": {
+        "title": "자동 시작 저장",
+        "lead": "{{name}} 를 가진 호스트 {{count}}대에 곧바로 보냅니다.",
+        "kept": "이 설치본만 다르게 둔 칸은 그대로입니다",
+        "more": "외 {{count}}대"
+      },
+      "saved": "{{host}} 의 자동 시작을 저장했습니다."
+    },
+    "ops": {
+      "observe": "상태 확인",
+      "observed": "상태를 확인했습니다.",
+      "install": "패키지 설치",
+      "installGo": "설치",
+      "installed": "설치가 끝났습니다.",
+      "start": "기동",
+      "stop": "정지",
+      "update": "업데이트",
+      "kill": "강제 종료",
+      "killed": "프로세스를 강제 종료했습니다.",
+      "killConfirmTitle": "강제 종료하시겠습니까?",
+      "killConfirmBody": "{{host}} 의 {{package}} 프로세스를 강제로 종료합니다.\n\n안전 질의를 건너뛰므로 되돌릴 수 없습니다 — 작업 중인지 아무도 판정하지 않은 채 프로세스가 사라집니다.",
+      "killConfirmGo": "강제 종료",
+      "requested": {
+        "Start": "기동 요청이 받아들여졌습니다.",
+        "Stop": "정지 요청이 받아들여졌습니다.",
+        "Restart": "재기동 요청이 받아들여졌습니다."
+      }
+    },
+    "opsReason": {
+      "unreachable": "연결이 끊겨 원격 조작을 할 수 없습니다 — 먼저 연결을 고치세요",
+      "unresponsive": "프로세스는 도는데 응답하지 않습니다 — 강제 종료만 가능합니다",
+      "alreadyRunning": "이미 실행 중입니다",
+      "alreadyStopped": "이미 정지 상태입니다",
+      "unavailable": "지금 상태에서는 할 수 없습니다",
+      "forceStopState": "강제 종료는 무응답 상태에서만 가능합니다",
+      "machineBound": "로봇·설비에 결속된 설치본입니다 — 강제 종료 전에 관제 안전 질의가 먼저 필요합니다",
+      "crashLoopStopped": "다시 띄우기를 멈춰 돌고 있지 않습니다"
+    },
+    "refusal": {
+      "fleet_busy": "관제에서 임무 {{missions}}건이 진행 중이고 로봇 {{charging}}대가 충전 중입니다 — 솔루션을 먼저 정지하세요",
+      "orders_in_flight": "처리 중인 주문이 {{count}}건 있습니다",
+      "retry": "({{secs}}초 뒤 다시 시도하세요)"
+    },
+    "discovery": {
+      "searchPlaceholder": "호스트 이름 · 주소로 찾기",
+      "rescan": "다시 검색",
+      "scanning": "검색 중…",
+      "scanTargets": "이번 검색에서 찾을 주소",
+      "scanTargetsEmpty": "비우면 서버 설정대로",
+      "scanTargetsHelp": "라우터 너머의 호스트는 브로드캐스트가 닿지 않으므로 IP 주소를 쉼표나 빈칸으로 나눠 적습니다. 적으면 그 주소에만 묻습니다. 저장되지 않아 화면을 다시 열면 비어 있습니다.",
+      "scanTargetInvalid": "「{{target}}」은(는) IPv4 주소가 아닙니다 — 호스트 이름과 서브넷(10.0.0.0/24)은 쓸 수 없습니다",
+      "scanTuning": "고급",
+      "scanTunedCount": "고급 · {{count}}개 지정",
+      "scanServerSetting": "서버 설정",
+      "scanPort": "에이전트 포트",
+      "scanPortInvalid": "1 – 65535 의 정수",
+      "scanWindow": "답을 기다리는 시간(초)",
+      "scanWindowInvalid": "{{min}} – {{max}}초",
+      "scanMdns": "mDNS 검색",
+      "scanMdnsOn": "함께 사용",
+      "scanMdnsOff": "사용 안 함",
+      "empty": "답한 호스트가 없습니다",
+      "listFailed": "후보 목록을 읽지 못했습니다: {{detail}}",
+      "scanFailed": "검색하지 못했습니다: {{detail}}",
+      "registered": "등록됨",
+      "unregistered": "미등록",
+      "pickTitle": "등록할 호스트를 고르세요",
+      "hostName": "이름",
+      "hostNameHelp": "에이전트가 알린 호스트명입니다. 복제한 기계는 이름이 같을 수 있으니 여기서 고칩니다.",
+      "robot": "로봇",
+      "equipment": "설비",
+      "release": "설치된 에이전트 릴리즈",
+      "releaseHelp": "OS 빌드는 이 호스트가 알린 OS 로 정해집니다.",
+      "organizationHelp": "소유자 조직입니다. 이 호스트의 다른 설치본이 이 값을 따릅니다.",
+      "approve": "설치본으로 등록",
+      "approving": "등록 중…",
+      "approveHint": "호스트당 한 번",
+      "manualTitle": "주소로 직접 등록",
+      "manualDescription": "브로드캐스트가 닿지 않는 호스트는 주소를 알면 여기서 등록합니다",
+      "hostAddress": "주소",
+      "hostAddressHelp": "에이전트의 `주소:포트` 입니다.",
+      "releaseManualHelp": "이 호스트에 깔린 판을 고릅니다.",
+      "organizationManualHelp": "가리킬 에이전트가 없으므로 이 행은 조직을 직접 듭니다 — 값을 따르는 행과 다른 예외입니다.",
+      "registerManual": "주소로 등록",
+      "noteManualNoAgent": "이 행은 어느 에이전트에도 매이지 않아 원격 조작이 열리지 않습니다 — 결함이 아니라 그 설치본의 사실입니다. 나중에 발견되면 승인으로 이어 붙입니다.",
+      "clonedChip": "복제 {{count}}대",
+      "ownedElsewhereChip": "다른 서버 소속 · {{server}}",
+      "ownedElsewhereTitle": "이 호스트는 다른 서버 「{{server}}」에 등록돼 있습니다.",
+      "ownedElsewhereBody": "그대로는 승인할 수 없습니다. 이 서버로 가져오면 그 서버는 더 이상 이 호스트를 제어할 수 없습니다.",
+      "takeOver": "이 서버로 가져온다",
+      "enrolledBeforeTitle": "이 호스트는 예전 승인으로 이미 이 서버에 등록돼 있는데, 설치본 목록에는 없습니다.",
+      "enrolledBeforeBody": "그대로는 승인할 수 없습니다. 다시 등록하면 예전 등록의 제어 권한이 바로 무효가 되고, 되돌릴 수 없습니다. 이 서버의 데이터베이스를 복사해 쓰는 다른 서버가 있으면 그 서버는 이 호스트를 더 이상 제어할 수 없습니다. 호스트에서 실행 중인 소프트웨어는 바뀌지 않습니다.",
+      "enrollAgain": "이 서버에 다시 등록한다",
+      "clonedTitle": "이 정체를 여러 대가 나눠 쓰고 있습니다 — 등록할 수 없습니다",
+      "clonedBody": "같은 식별자가 서로 다른 주소에서 답했습니다. 세팅을 마친 디스크를 복제해 만든 기계들이고, 식별자 파일이 그 복제에 함께 실려 갔습니다. 이대로 한 대를 등록하면 나머지는 다음 검색부터 「등록됨」으로 보이고, 그 뒤로는 어느 기계에 명령이 가는지 알 수 없습니다.",
+      "clonedAddresses": "답한 주소",
+      "clonedFix": "고치는 법 — 한 대만 남기고 나머지 호스트에서 에이전트 설치 폴더의 `agent-id` 파일을 지운 뒤 에이전트를 재시작합니다. 다음 기동에 스스로 새 식별자를 만듭니다. 그 다음 다시 검색하세요.",
+      "bindMode": "어떻게 세울까요",
+      "bindNew": "새 설치본으로",
+      "bindExisting": "기존 설치본에 잇기",
+      "rebindTarget": "이을 설치본",
+      "rebindHelp": "이 호스트와 같은 OS 의 에이전트 설치본만 고를 수 있습니다.",
+      "rebind": "이 설치본에 잇기",
+      "rebindNote": "디스크를 갈거나 식별자 파일을 잃으면 에이전트가 새 식별자를 만듭니다 — 같은 기계인데 알아보지 못하는 상태입니다. 새로 등록하면 옛 설치본은 연결이 끊긴 채 남고, 여기서 이으면 그 아래 설치본까지 다시 살아납니다.",
+      "hostInfoTitle": "이 호스트는 무슨 기계인가",
+      "hostInfoUnavailable": "사양을 읽지 못했습니다: {{detail}}. 승인은 그대로 할 수 있습니다.",
+      "arch": "OS · 아키텍처",
+      "osName": "OS 판",
+      "cpu": "CPU",
+      "cores": "코어",
+      "coresValue": "{{count}}개",
+      "memory": "메모리",
+      "disk": "디스크",
+      "macs": "하드웨어 주소",
+      "matchFound": "지문이 일치하는 행을 찾았습니다 — 「{{name}}」 · 같은 기계일 수 있습니다 ({{reasons}})",
+      "reasonMac": "하드웨어 주소 {{count}}개",
+      "blocked": {
+        "busy": "등록이 진행 중입니다",
+        "scanning": "검색이 끝나면 등록할 수 있습니다",
+        "candidate": "고른 후보가 검색에 가려졌습니다 — 검색어를 지우세요",
+        "hostName": "이름을 입력하세요",
+        "release": "설치된 에이전트 릴리즈를 고르세요",
+        "build": "호스트 OS 를 고르세요",
+        "robot": "로봇을 고르세요",
+        "equipment": "설비를 고르세요",
+        "takeOver": "다른 서버 소속 호스트입니다 — 「이 서버로 가져온다」를 체크하세요",
+        "enrollAgain": "예전에 이 서버에 등록된 호스트입니다 — 「이 서버에 다시 등록한다」를 체크하세요",
+        "rebindTarget": "이을 설치본을 고르세요"
+      },
+      "reason": {
+        "cpu": "CPU",
+        "cores": "코어 수",
+        "memory": "메모리",
+        "disk": "디스크"
+      }
+    }
+  },
+  "fleetPairs": {
+    "title": "관제 이중화",
+    "empty": "관제 짝이 없습니다",
+    "columns": {
+      "name": "이름",
+      "hosts": "메인 · 백업",
+      "holder": "쥔 쪽",
+      "standbyDb": "대기 DB"
+    },
+    "holder": {
+      "main": "메인 · {{host}}",
+      "backup": "백업 · {{host}}",
+      "other": "짝 밖 · {{host}}",
+      "none": "아무도 안 쥠",
+      "noneLast": "아무도 안 쥠 · 마지막 {{host}}"
+    },
+    "standby": {
+      "unknown": "모름",
+      "synchronous": "동기",
+      "behind": "뒤처짐",
+      "labelled": "대기 DB {{state}}",
+      "hint": "리스를 쥔 관제가 마지막으로 알린 다른 호스트 DB 의 상태 — 동기일 때만 스스로 넘겨받습니다"
+    },
+    "side": {
+      "main": "메인",
+      "backup": "백업"
+    },
+    "detail": {
+      "placeholderTitle": "관제 짝을 고르세요",
+      "holder": "쥔 쪽",
+      "generation": "세대",
+      "holds": "쥠",
+      "host": "호스트",
+      "install": "설치본",
+      "db": "DB 주소",
+      "dbLabel": {
+        "main": "메인 DB 주소",
+        "backup": "백업 DB 주소"
+      },
+      "dbInvalid": "postgres:// 또는 postgresql:// 로 시작해야 합니다",
+      "maskRefused": "가려진 비밀번호(***)로는 저장할 수 없습니다. 비밀번호를 입력하세요",
+      "changedMeanwhile": "그사이 다른 곳에서 이 설정이 바뀌었습니다. 확인하고 다시 저장하세요",
+      "usedBy": "쓰는 솔루션",
+      "none": "없음"
+    },
+    "role": {
+      "active": "활성",
+      "standby": "대기",
+      "standbyManual": "대기 · 스스로 안 넘겨받음",
+      "stopped": "정지",
+      "unknown": "모름"
+    },
+    "settings": {
+      "title": "이중화 설정",
+      "saved": "저장한 값",
+      "runs": {
+        "main": "메인에서 도는 값",
+        "backup": "백업에서 도는 값"
+      },
+      "reading": "읽는 중",
+      "unknown": "모름",
+      "never": "없음",
+      "differs": "저장한 값과 다름",
+      "seconds": "초",
+      "secs": "{{secs}}초",
+      "ha": {
+        "label": "자동 전환",
+        "hint": "활성 관제를 잃었을 때 다른 쪽이 넘겨받게 합니다. 「관제가 스스로」는 두 관제가 함께 돌며 활성을 정하고, 「별도 제품」은 따로 둔 이중화 제품이나 사람이 관제를 시작하고 정지합니다.",
+        "off": "끔",
+        "builtin": "관제가 스스로",
+        "external": "별도 제품"
+      },
+      "ha_db": {
+        "label": "DB 배치",
+        "hint": "「함께 하나」는 두 관제가 한 DB 를 쓰고, 「각자 하나」는 호스트마다 DB 를 두고 동기 복제합니다.",
+        "shared": "함께 하나",
+        "replicated": "각자 하나"
+      },
+      "lease": {
+        "label": "넘겨받기까지의 시간",
+        "hint": "활성 관제를 잃은 뒤 다른 쪽이 넘겨받기까지 기다리는 시간입니다. 그동안 로봇을 모는 관제가 없습니다."
+      },
+      "later": "저장해도 도는 관제는 바뀌지 않습니다. 두 호스트에 관제를 설치할 때 적용됩니다.",
+      "neverLine": "저장한 적이 없어, 두 관제는 각 호스트의 설정 파일대로 돕니다.",
+      "applied": "두 관제가 저장한 값으로 돌고 있습니다.",
+      "appliedOff": "저장한 값대로 관제 하나만 돌고 있습니다. 다른 쪽은 정지한 채로 두세요.",
+      "untold": "답하지 않는 관제가 있어, 저장한 값으로 도는지 확인하지 못했습니다.",
+      "ignored": "설치는 끝났지만 {{hosts}}의 관제가 저장한 값과 다르게 돕니다. 관제를 다시 설치하세요. 그래도 다르면 그 호스트의 에이전트가 옛 버전인지, 에이전트를 거치지 않고 띄운 관제가 있는지 확인하세요.",
+      "bothActive": "두 관제가 모두 활성이라고 답합니다. 둘이 함께 로봇을 몰 수 있습니다 — 둘 중 하나를 정지하세요.",
+      "noneAfterOutage": "정전으로 두 호스트가 꺼졌다 켜지면 아무 관제도 뜨지 않습니다. {{host}}의 관제는 자동 시작이 꺼져 있고, 정지해 둔 {{other}}의 관제는 스스로 뜨지 않습니다 — {{host}}의 자동 시작도 켜세요. 양쪽에 켜 두어도 둘이 함께 돌지 않습니다.",
+      "startedInPlace": "사람이 시작한 {{host}}의 관제가 {{other}} 대신 몰고 있습니다. 지금은 {{host}}를 잃으면 이어 갈 쪽이 없습니다 — 이중화로 되돌리려면 자동 전환을 켜서 저장한 뒤 {{other}}에 관제를 설치하세요. {{host}}의 관제는 멈추지 않습니다.",
+      "startedInPlaceOff": "사람이 시작한 {{host}}의 관제가 {{other}} 대신 몰고 있습니다. 지금은 {{host}}를 잃으면 이어 갈 쪽이 없습니다 — 이중화로 되돌리려면 라인을 세울 수 있을 때, 자동 전환을 켜서 저장하고 두 관제를 정지한 뒤 {{host}}, {{other}} 순서로 관제를 설치하세요.",
+      "offNeverOn": "이대로 끄면 메인을 잃었을 때 백업을 사람이 켤 수 없습니다. 백업을 켤 수 있게 두려면, 먼저 자동 전환을 켠 채 두 호스트에 한 번 설치한 뒤 끄세요.",
+      "offForGood": "백업 호스트를 아주 치우려면, 솔루션에서 이중화를 꺼 짝을 푼 뒤 남은 호스트에 관제를 다시 설치하세요.",
+      "offUpgrade": "끈 동안에는 백업의 관제 버전을 올릴 수 없습니다. 버전을 올릴 때는 자동 전환을 켜서 저장하고 두 호스트에 설치한 뒤 다시 끄세요. 백업만 옛 버전으로 남으면 메인을 잃었을 때 이어 가지 못할 수 있습니다.",
+      "autostartGo": "자동 시작 설정"
+    },
+    "rollout": {
+      "title": "저장한 값이 아직 적용되지 않았습니다",
+      "risk": "라인을 세울 수 있을 때 시작하고, 두 호스트를 이어서 끝까지 설치하세요. 한쪽만 설치된 때 메인 호스트가 죽으면 백업이 넘겨받지 않으며, 메인 호스트가 다시 살아나야 풀립니다.",
+      "riskOn": "적용하는 중입니다. 끝나기 전에 메인 호스트가 죽으면 백업이 넘겨받지 않으며, 메인 호스트가 다시 살아나야 풀립니다 — 남은 단계를 이어서 끝내세요.",
+      "riskOff": "라인을 세울 수 있을 때 시작하고, 이어서 끝까지 하세요. 대기 관제를 정지한 뒤로는 활성 관제를 잃어도 스스로 넘겨받을 쪽이 없습니다.",
+      "activeUntold": "어느 쪽이 활성인지 확인하지 못했습니다. 관제가 답하는지 먼저 확인하세요.",
+      "stop": "두 관제 정지: {{hosts}}",
+      "stopUntold": "두 관제 정지",
+      "stopStandby": "대기 관제 정지: {{hosts}}",
+      "stopStandbyUntold": "대기 관제 정지",
+      "install": "{{hosts}}에 관제 설치",
+      "installUntold": "활성 관제의 호스트에 관제 설치",
+      "leaveStopped": "{{hosts}}의 관제는 정지한 채로 두기",
+      "leaveStoppedUntold": "정지한 대기 관제는 그대로 두기",
+      "done": "끝남",
+      "stopGo": "{{host}} 정지",
+      "installGo": "설치 화면",
+      "unreached": "{{host}}의 에이전트가 답하지 않습니다. 그 호스트와 연결을 살린 뒤 이어서 하세요.",
+      "unresponsive": "{{host}}의 관제가 돌고 있지만 응답하지 않아 여기서는 정지할 수 없습니다. 설치 화면에서 상태를 확인하세요."
+    },
+    "stop": {
+      "title": "{{host}}의 관제 정지",
+      "body": "이 관제가 로봇을 몰고 있으면 로봇이 멈춥니다. 이중화로 돌고 있고 다른 쪽이 넘겨받을 수 있을 때만, 그쪽이 이어서 몹니다.",
+      "failed": "정지하지 못했습니다: {{reason}}"
+    },
+    "installing": {
+      "restarts": "설치하면 {{host}}의 관제를 다시 켭니다. 정지해 둔 관제도 켜집니다.",
+      "carries": "저장한 이중화 설정이 함께 적용됩니다. 지금 버전을 다시 골라도 됩니다.",
+      "stopOther": "{{other}}의 관제 정지",
+      "stopped": "{{other}}의 관제를 정지했습니다. 이제 다시 시도하세요.",
+      "former": "{{other}}의 관제와는 짝이 풀렸지만, 같은 짝이던 둘이 함께 돌면 같은 로봇을 몰 수 있습니다. 이제 서로 상관없는 관제면 {{host}}의 관제 설치본을 지우고 다시 등록하세요.",
+      "orSeen": "{{other}}의 호스트를 살릴 수 없으면, 그곳에서 관제가 멈춘 것을 직접 확인한 뒤 이어 갈 수 있습니다.",
+      "orTakeOver": "{{other}}의 관제를 다시 시작할 수 없으면, 빠진 주문이 있을 수 있음을 확인한 뒤 {{host}}에서 이어 갈 수 있습니다.",
+      "turnOffFirst": "{{other}}의 호스트를 살릴 수 없으면, 「관제 이중화」 화면에서 자동 전환을 「끔」으로 저장한 뒤 {{host}}에서 다시 「기동」을 누르세요. 그러면 {{other}}의 관제가 멈춘 것을 확인하고 이어 갈 수 있습니다.",
+      "records": {
+        "other": "마지막 기록은 {{other}}에 있어, {{host}}에서 이어 가면 빠지는 주문이 있을 수 있습니다.",
+        "unknown": "마지막 기록이 두 호스트 가운데 어느 쪽에 있는지 알 수 없어, {{host}}에서 이어 가면 빠지는 주문이 있을 수 있습니다."
+      },
+      "seen": {
+        "start": "멈춘 것을 확인하고 기동",
+        "install": "멈춘 것을 확인하고 설치"
+      }
+    },
+    "add": {
+      "title": "관제 짝 추가",
+      "submit": "추가",
+      "name": "이름",
+      "nameTaken": "이미 있는 이름입니다",
+      "mainHost": "메인 호스트",
+      "backupHost": "백업 호스트",
+      "sameHost": "메인과 백업은 다른 호스트여야 합니다"
+    },
+    "deleteBlocked": {
+      "usedBy": "솔루션 {{name}}이(가) 이 짝을 씁니다 — 그 솔루션의 이중화를 먼저 끄세요",
+      "held": "이 짝의 관제가 리스를 쥐고 있습니다 — 짝을 먼저 정지하세요"
+    },
+    "deleteRefused": "그사이 이 짝을 쓰기 시작했습니다 — 목록을 다시 읽었습니다",
+    "gone": "그사이 이 짝이 지워졌습니다 — 목록을 다시 읽었습니다",
+    "maskRefusedAway": "「{{name}}」 짝의 DB 저장이 거절되었습니다 — 가려진 비밀번호(***)로는 저장할 수 없습니다. 그 짝을 다시 편집해 비밀번호를 입력하세요",
+    "changedAway": "「{{name}}」 짝의 DB 저장이 거절되었습니다 — 그사이 다른 곳에서 설정이 바뀌었습니다. 그 짝을 다시 편집해 확인하세요",
+    "seen": {
+      "title": {
+        "start": "{{host}}의 관제 기동",
+        "install": "{{host}}에 관제 설치"
+      },
+      "risk": "{{other}}의 관제가 아직 돌고 있으면 두 관제가 함께 로봇을 몹니다. 그 호스트에서 관제가 멈춘 것을 직접 확인하세요.",
+      "mayLack": {
+        "other": "마지막 기록은 {{other}}에 있습니다. {{other}}에서 응답한 주문 가운데 {{host}}에 없는 것이 있을 수 있습니다. 빠진 것이 있는지는 여기서 알 수 없습니다.",
+        "unknown": "마지막 기록이 {{other}}에 있는지 {{host}}에 있는지 알 수 없습니다. {{other}}에 있으면, 그곳에서 응답한 주문 가운데 {{host}}에 없는 것이 있을 수 있습니다."
+      },
+      "check": "{{other}}의 관제가 멈춘 것을 그 호스트에서 확인했습니다",
+      "checkTakesOver": "{{other}}의 관제가 멈춘 것을 확인했고, 빠진 주문이 있을 수 있음을 압니다",
+      "checkFirst": "멈춘 것을 확인했다고 표시해야 이어 갈 수 있습니다",
+      "onRecord": "확인한 사람이 이력에 남습니다"
+    }
+  },
+  "guide": {
+    "title": "페이지 안내",
+    "open": "페이지 안내",
+    "close": "닫기",
+    "notice": "공지",
+    "unread": "못 본 공지",
+    "pages": {
+      "organizations": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "조직 명부",
+            "body": "명부는 하나이고 역할이 둘이다 — 소유자와 제조사. 「소유한 …」은 이 조직의 것이고, 「만든 …」은 이 조직이 만든 카탈로그 항목이다."
+          },
+          "s2": {
+            "title": "이 조직의 데이터",
+            "body": "카드를 누르면 해당 목록이 이 조직으로 필터링된다."
+          },
+          "s3": {
+            "title": "삭제와 비활성",
+            "body": "참조가 남아 있으면 삭제되지 않는다 — 참조를 모두 정리한 뒤 다시 지울 수 있다. 비활성으로 전환하면 새 데이터에 이 조직을 지정할 수 없고, 기존 참조는 이력으로 남는다."
+          }
+        }
+      },
+      "users": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "역할 상한",
+            "body": "역할은 자기 등급 이하만 부여할 수 있고 개발자 등급은 개발자만 부여한다. 자기보다 높은 역할을 가진 계정은 고칠 수 없다 — 조직별 상한은 없다."
+          },
+          "s2": {
+            "title": "역할 4종",
+            "body": "사다리는 전순서 포함이다 — 개발자 ⊃ 관리자 ⊃ 매니저 ⊃ 오퍼레이터. 위 역할이 아래 권한을 전부 가진다. 다만 소프트웨어 패키지 · 릴리즈 등록과 강제 종료는 개발자만 한다 — 관리자도 못 한다. 권한은 역할이 정하고, 사용자별로 따로 주는 권한은 없다."
+          },
+          "s3": {
+            "title": "비밀번호",
+            "body": "관리자가 새 비밀번호를 직접 지정한다. 사내망에서 쓰는 제품이라 메일을 보내지 않는다."
+          },
+          "s4": {
+            "title": "계정 잠금",
+            "body": "잠긴 계정은 로그인만 막힌다. 이력과 이 계정이 만든 데이터는 그대로 남는다."
+          },
+          "s5": {
+            "title": "편집",
+            "body": "카드는 읽기로 열린다. 「편집」을 눌러 연락처 · 역할 · 조직을 고치고 저장한다 — 역할을 바꾸면 권한 표가 함께 바뀐다. 사용자명은 바꾸지 않고, 비밀번호는 「비밀번호 변경」으로 따로 정한다."
+          },
+          "s6": {
+            "title": "계정 신청",
+            "body": "계정이 없는 사람은 로그인 화면에서 계정을 신청한다. 신청한 계정은 「대기」이고 로그인할 수 없다. 관리자가 역할과 조직을 정해 활성화하면 그때부터 로그인할 수 있다. 거절하면 계정이 지워지고 그 아이디를 다시 쓸 수 있다."
+          }
+        }
+      },
+      "backgrounds": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "배경과 버전",
+            "body": "배경은 하나이고 발행 버전이 여럿이다. 새 버전을 발행하면 옛 버전은 그대로 남는다."
+          },
+          "s2": {
+            "title": "배경 설명 · 버전 출처",
+            "body": "배경 설명은 이 배경이 어디인지 말한다(고정). 버전에는 사람이 적는 설명이 없다 — 발행자와 출처(임포트 · 빈 배경 · 복원)만 기록된다."
+          },
+          "s3": {
+            "title": "추가",
+            "body": "파일이면 원본을 고르고 레이어 매핑 · 발행으로 이어진다 — 크기는 분석값으로 채워지고 잠긴다. 빈 배경이면 크기만 적는다 — 원점 (0, 0) · m 단위 프레임으로 v1 이 선다."
+          },
+          "s4": {
+            "title": "되돌리기",
+            "body": "「버전」 탭에서 옛 버전을 새 버전으로 되돌린다. 역사는 지워지지 않고 되돌린 것도 한 버전이 된다."
+          },
+          "s5": {
+            "title": "참조 솔루션",
+            "body": "이 배경을 고정한 솔루션과 고정 버전이다. 고정 버전이 최신보다 낮으면 화살표가 붙는다 — 고정 버전 바꾸기는 솔루션 상세에서 한다."
+          },
+          "s6": {
+            "title": "아직 없는 것",
+            "body": "받는 파일은 DXF · PNG 다 — PDF 임포트는 준비 중이다. 「편집기 열기」는 최신 버전에서 출발해 원점 · 스케일 · 회전을 보정하고, 「저장」이 그 결과를 새 버전으로 만든다 — 래스터(PNG) 원본은 선분이 없어 열리지 않는다. 파일에서 새 버전을 세우는 길은 「파일에서 새 버전」의 위저드다."
+          },
+          "s7": {
+            "title": "임포트 위저드",
+            "body": "「파일에서 새 버전」이 여는 전면 화면이다(새 배경은 「+ 추가」가 파일까지 받는다). 레이어 매핑의 미리보기는 발행에 쓰는 렌더러로 그린 실제 도면이고, 반입 구분은 아직 반영되지 않는다. 「나머지 모두 …」는 아직 손대지 않은 레이어에만 적용된다. 좌표계 단계의 도면 범위는 미리보기이고, 실제 범위는 제외 레이어를 뺀 기하로 서버가 잰다. 이미지 원본은 축척을 픽셀당 미터로 적는다(예: 0.05 = 1px 5cm)."
+          }
+        }
+      },
+      "robots": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "모델과 개체",
+            "body": "모델은 카탈로그이고 개체는 실물이다. 개체는 접두어 · 시작 번호 · 수량으로 한 번에 만든다. 초기 위치(x · y · 방향)는 여기서 등록하고 — 개체가 놓인 솔루션의 노드를 고르면 x · y 가 채워진다 — 측위 상태와 실시간 위치는 관제에서 본다."
+          },
+          "s2": {
+            "title": "로봇 종류",
+            "body": "이동 · 고정 · 휴머노이드 · 4족. 종류가 개체 칸을 정한다 — 이동은 초기 위치와 방향, 고정은 설치 위치 · 베이스 방향이고 작업 반경은 모델이 든다. 회전 반경은 조향식만 들고, 승격 게이트가 꺾임마다 앞뒤 링크 길이와 대조한다."
+          },
+          "s5": {
+            "title": "추가와 편집",
+            "body": "「+ 추가」는 모델명 · 제조사 · 종류만 받는다 — 만들면 카드가 편집으로 열리고 나머지 칸을 거기서 채운다. 만충 가동 · 충전 시간은 승격 게이트가 교체장치의 예비 배터리 수를 어림하는 재료다. 능력은 목록에서 고르고, 카탈로그 밖 벤더 능력은 x- 로 시작한다."
+          },
+          "s3": {
+            "title": "소프트웨어",
+            "body": "시리얼 아래 줄은 그 로봇에 설치된 소프트웨어 버전이다. 읽기 전용이고 설치 · 기동 · 정지 · 업데이트는 소프트웨어 화면에서 한다."
+          },
+          "s4": {
+            "title": "적재 자리",
+            "body": "행 × 열 × 단으로 선언하면 셀 키가 자동으로 생긴다 — A1 …이고 단이 둘 이상이면 A1-L2 처럼 단이 붙는다. 가감은 행 · 열 · 단 단위이고 개별 칸은 지우지 않는다 — 고장난 칸은 「사용」을 끈다. 칸 고르기는 shift 연속 · ctrl 다중 · 끌어서 영역 · 머리칸으로 단 · 열 전체. 설비 타입 「포트 배열」과 같은 조각이다."
+          }
+        }
+      },
+      "equipments": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "세 층",
+            "body": "타입은 카탈로그, 개체는 실물, 배치는 도면 위의 자리다. 이 화면은 앞의 둘을 든다 — 도면에 놓는 것은 레이아웃 편집기의 몫이다."
+          },
+          "s2": {
+            "title": "범용 타입",
+            "body": "어떤 설비인지 아직 모르면 시스템이 제공하는 범용 타입 아래에 등록한다. 벤더가 확정되면 개체에서 타입만 교체하고, 배치 · 포트 · 직접통신은 그대로 남는다. 범용 타입은 삭제되지 않는다."
+          },
+          "s3": {
+            "title": "포트 배열",
+            "body": "가감은 행 · 열 · 단 단위이고 개별 포트는 지우지 않는다 — 고장난 포트는 「사용」을 끈다. 키는 A1 …이고 단이 둘 이상이면 A1-L2 처럼 단이 붙는다. 칸 고르기는 shift 연속 · ctrl 다중 · 끌어서 영역 · 머리칸으로 단 · 열 전체. 칸을 누르면 별칭 · 방향 · 오프셋 · 사용을 정하고, 그 값이 개체를 등록할 때 그 개체의 포트로 복사된다 — 그 뒤로는 개체의 포트 표가 정본이다."
+          },
+          "s4": {
+            "title": "전원과 규약",
+            "body": "전기 사양은 설치 도면이 든다. 규약은 이 화면이 든다 — 개체의 포트마다 고르고, 매체가 RF 인 규약에서만 통신 ID 칸이 선다. 규약 본문은 「설비 규약」 화면에서 고친다."
+          },
+          "s5": {
+            "title": "방향과 접점 오프셋",
+            "body": "포트가 입고인지 출고인지, 접점에서 얼마나 떨어져 있는지는 그 실물과 도크의 사실이라 어느 도면에 놓아도 따라다닌다. 그래서 정본은 이 화면에 있다. 레이아웃 편집기에서도 접점 오프셋과 통신 ID 를 고칠 수 있고, 편집기를 저장하면 이 개체에 쓴다 — 편집기가 정하는 것은 설비의 자리와 포트마다의 접점 노드, 그리고 이 배치에서만 끄는 「사용」이다."
+          },
+          "s6": {
+            "title": "추가와 편집",
+            "body": "「+ 추가」는 이름 · 종류 · 제조사만 받는다 — 만들면 카드가 편집으로 열리고 치수 · 포트 배열 · 제원을 거기서 채운다. 타입 제원은 이 타입의 모든 개체가 공유하고, 설비 속성 카드의 값은 그 한 대만의 값이다 — 비우면 타입 값을 따른다. 개체의 포트는 개체 소유라 타입을 고쳐도 등록된 개체에 닿지 않는다. 범용 타입은 고칠 수 없다."
+          }
+        }
+      },
+      "protocols": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "규약은 고객사의 것",
+            "body": "조직 없는 전역 규약은 두지 않는다. 표준 템플릿은 시스템이 제공하고 읽기 전용이다 — 복제해 조직의 규약으로 만든다."
+          },
+          "s2": {
+            "title": "격자",
+            "body": "행은 신호, 열은 단계다. 칸을 눌러 그 단계에서 그 신호가 서는지 정한다 — 고치면 저장 막대가 뜬다."
+          },
+          "s3": {
+            "title": "참조 솔루션",
+            "body": "이 규약을 고정한 솔루션과 그 고정 버전이다. 초안 솔루션은 아직 고정 버전이 서지 않아 「예정」으로 보인다."
+          },
+          "s4": {
+            "title": "편집과 버전",
+            "body": "「+ 추가」는 출발 템플릿 · 이름 · 조직 · 매체 · 접점까지 받고, 만들면 상세 카드가 열린다. 카드는 읽기로 열린다. 「편집」을 눌러 이름 · 매체 · 접점 · 조직 · 격자를 고치고 저장한다 — 고정한 솔루션이 있으면 저장이 새 버전을 낳는다. 라이브 솔루션이 고정한 버전은 그대로이고, 고정 버전 바꾸기는 솔루션 상세에서 한다."
+          },
+          "s5": {
+            "title": "삭제",
+            "body": "참조 중인 솔루션이 있으면 지워지지 않는다. 대신 복제해 새 규약을 만든다."
+          },
+          "s6": {
+            "title": "되돌리기",
+            "body": "「버전」 탭에서 옛 버전을 새 버전으로 복원한다. 역사는 지워지지 않고 되돌린 것도 한 버전이 된다."
+          }
+        }
+      },
+      "payloadTags": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "주행 프로파일은 직접 만든다",
+            "body": "제품은 주행 프로파일을 하나도 싣지 않는다. 액체 · 진동에 약한 짐처럼 나르는 짐의 성질마다 프로파일을 만들고 축별 제한값 · 마찰계수 · 떨림 대역을 적는다. 빈 축은 그 프로파일이 말하지 않는 축이다."
+          },
+          "s2": {
+            "title": "바로 반영된다",
+            "body": "프로파일을 고치면 그 프로파일을 쓰는 운반물 모두의 주행 제한값이 바로 바뀐다. 운반물이 그 축에 숫자를 고정했으면 고정 숫자가 이긴다. 운반물이 쓰고 있는 프로파일은 지울 수 없다."
+          }
+        }
+      },
+      "payloads": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "타입과 개체",
+            "body": "개체 추적을 켠 타입만 개체를 등록한다. 한 라인에서 RFID 캐리어는 추적하고 파렛트는 타입만으로 운영한다. 사용 횟수 · 마지막 위치 · 마지막 로봇은 아직 자동으로 채워지지 않는다. 운반물이 옮겨져도 목록의 위치는 바뀌지 않는다."
+          },
+          "s2": {
+            "title": "개체 추가",
+            "body": "접두어 · 시작 번호 · 수량으로 한 번에 만든다. 만들어질 시리얼은 그 자리에서 미리 보인다."
+          },
+          "s3": {
+            "title": "치수와 중량",
+            "body": "치수 · 중량은 속성 격자가 든다. 이름 옆에는 다시 적지 않는다."
+          },
+          "s4": {
+            "title": "편집",
+            "body": "타입 카드는 읽기로 열린다. 「편집」을 눌러 이름 · 추적 · 치수 · 중량 · 적재 방식 · 인식 방식 · 재질 · 부피 · 메모를 고치고 저장한다. 추적을 끄면 등록된 개체가 화면에서 보이지 않는다 — 삭제되지는 않는다."
+          }
+        }
+      },
+      "workInstructions": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "추가",
+            "body": "빈 것에서 시작하거나 파일에서 가져온다. 파일은 「내보내기」가 내린 JSON 그대로다 — 되돌려 넣으면 스텝이 실린 지시서가 선다."
+          },
+          "s2": {
+            "title": "스텝",
+            "body": "스텝의 본체는 로봇이 해석하는 자연어 본문이고, 카테고리(이동 · 인식 · 조작 · 확인)는 고르지 않아도 된다."
+          },
+          "s3": {
+            "title": "편집과 버전",
+            "body": "카드는 읽기로 열린다. 「편집」을 눌러 이름 · 조직 · 스텝을 고치고 저장한다 — 라이브 솔루션이 이 지시서를 고정하고 있으면 저장이 새 버전을 낳고, 아니면 제자리다. 승인 절차는 없다. 라이브 솔루션이 고정한 버전이 곧 쓰이는 버전이다."
+          },
+          "s4": {
+            "title": "되돌리기",
+            "body": "「버전」 탭에서 옛 버전을 새 버전으로 복원한다. 역사는 지워지지 않고 되돌린 것도 한 버전이 된다."
+          }
+        }
+      },
+      "jobTemplates": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "골격과 주문",
+            "body": "작업양식은 임무의 골격이다. 빈 자리는 주문이 채운다 — 자리는 스텝의 노드에서 나오고, 칩에 종류가 적혀 있다."
+          },
+          "s2": {
+            "title": "추가",
+            "body": "빈 것에서 시작하거나 파일에서 가져온다. 스텝은 카드의 「편집」에서 고친다 — 고정작업은 동작이, 작업지시서 스텝은 지시서가 필요하다. 노드 칸에는 노드 이름을 쓰거나 {자리}를 쓰고, 자리는 주문이 채운다."
+          },
+          "s3": {
+            "title": "내보내기",
+            "body": "작업양식 상세의 「내보내기」가 골격을 파일로 내린다 — 추가 다이얼로그의 「파일에서 가져오기」와 왕복한다."
+          },
+          "s4": {
+            "title": "아직 없는 것",
+            "body": "분기 · 동기가 있는 시각적 DAG 와 채워진 골격 미리보기는 모델 상세화 뒤에 온다 — 지금 골격은 순차 스텝만 표현한다."
+          },
+          "s5": {
+            "title": "편집과 버전",
+            "body": "작업양식은 저장마다 새 버전이 선다 — 저장 막대가 「저장하면 v{n+1}」을 말한다. 「버전」 탭에서 옛 골격으로 되돌릴 수 있고, 되돌린 것도 한 버전이 된다."
+          }
+        }
+      },
+      "software": {
+        "notices": {
+          "layers": {
+            "title": "세 층",
+            "body": "패키지는 계열, 릴리즈는 그 버전, 설치본은 호스트에 실제로 깔린 것이다. 설치 · 기동 · 정지 · 업데이트는 설치본 탭 한 곳에서만 한다."
+          },
+          "remote-ops": {
+            "title": "원격 조작",
+            "body": "버튼은 관측된 상태에 따라 열리고 닫힌다. 닫힌 버튼은 그 자리에서 사유를 말한다 — 강제 종료는 무응답일 때만 열린다."
+          },
+          "org-inherit": {
+            "title": "소유 조직",
+            "body": "조직은 그 호스트의 probe-agent 한 곳에서 정하고, 같은 호스트의 다른 설치본은 그것을 물려받는다."
+          }
+        },
+        "sections": {
+          "s1": {
+            "title": "패키지",
+            "body": "이름과 분류는 패키지의 정체라 편집에서 바꾸지 않는다 — 고치는 것은 설명과 제조사다. 분류는 버전이 올라가도 바뀌지 않아 릴리즈에서는 정하지 않고, 설치를 막지 않는 라벨이다 — 설치를 가르는 것은 호스트 OS 하나다. 제조사는 이 소프트웨어를 만든 조직으로, 설치본을 소유한 조직과 다른 축이다."
+          },
+          "s2": {
+            "title": "릴리즈",
+            "body": "릴리즈는 패키지 아래에 추가한다 — 새 패키지가 필요하면 패키지 탭에서 먼저 만든다. 한 버전은 OS별 파일을 따로 들고, 같은 버전의 다른 OS 빌드는 따로 올린다. 파일과 해시는 추가할 때 고정되고, 빌드 때 발급된 서명이 맞지 않으면 추가되지 않는다. 파일은 256 MB 까지다."
+          },
+          "s3": {
+            "title": "설치본",
+            "body": "분류와 개체는 호스트의 성질이라 등록할 때 한 번 정한다 — 설치할 때마다 묻지 않는다. 설치 · 업데이트는 그 호스트 OS 의 파일이 있는 버전만 고를 수 있다."
+          },
+          "s4": {
+            "title": "발견",
+            "body": "발견은 브로드캐스트 · mDNS 로 묻고 각 호스트의 에이전트가 답한다. 브로드캐스트는 서브넷을 넘지 못하므로, 라우터 너머의 호스트는 「이번 검색에서 찾을 주소」에 IP 주소를 적어 찾는다. 그래도 답이 없으면 「주소로 직접 등록」을 쓴다."
+          },
+          "s5": {
+            "title": "권한",
+            "body": "패키지 · 릴리즈 추가는 개발자만 한다. 설치 · 기동 · 정지는 관리자 이상, 강제 종료는 개발자만 한다."
+          },
+          "s6": {
+            "title": "업데이트가 실패하면",
+            "body": "설치가 실패하면 로봇은 서비스 지점에 선 채 관제에 알람이 섭니다. 다시 설치하거나 업데이트를 취소하세요."
+          }
+        }
+      },
+      "solutions": {
+        "notices": {},
+        "sections": {
+          "s1": { "title": "라이프사이클", "body": "초안에서 만들고 승격 게이트를 통과하면 라이브가 된다. 같은 배경의 다른 솔루션이 라이브로 올라가면 이전 라이브는 보관된다 — 그 전에 이전 라이브를 정지해야 한다." },
+          "s2": { "title": "추가", "body": "배경과 발행 버전을 골라 초안으로 시작한다. 초안은 고른 버전 위에 그리고, 새 버전이 발행돼도 움직이지 않는다 — 옮기려면 「배경 업데이트」를 쓴다. 복사는 원본의 구성을 가져온다." },
+          "s3": { "title": "권한", "body": "승격은 Admin 이, 그 밖의 변경은 Dev 또는 Admin 이 한다. 권한이 없으면 버튼이 보이지 않고, 지금 상태 때문에 못 쓰는 버튼은 잠기고 사유가 툴팁에 선다." },
+          "s4": { "title": "편집", "body": "구성 · 로봇 배정 · 정책은 머리의 「편집」으로 카드 안에서 고치고, 바닥의 「저장」이 한 번에 저장한다. 라이브는 로봇 배정만 고친다. 정책은 규칙 · 트래픽 정책 JSON 이다 — 규칙 저작 화면은 운영 > 규칙에 선다." },
+          "s5": { "title": "고정 버전", "body": "초안에서 고른 소프트웨어 · 규약 · 작업지시서 · 작업양식은 승격할 때 그때의 최신 버전으로 고정된다. 라이브는 고정된 버전으로 돈다." }
+        }
+      },
+      "layoutEditor": {
+        "notices": {},
+        "sections": {
+          "s1": { "title": "배치", "body": "등록된 설비를 「배치」 칸에서 고른 뒤 도면을 누르면 그 자리에 놓인다. 편집기는 설비를 만들지 않는다 — 새 설비는 「설비」 화면에서 등록한다." },
+          "s2": { "title": "이동 잠금", "body": "열 때마다 이동이 잠긴다. 새로 놓기와 영역 꼭짓점 편집은 막지 않는다. 놓인 노드 · 설비를 끌어 옮기려면 머리 띠의 「이동 잠김」을 눌러 푼다." },
+          "s3": { "title": "저장과 나가기", "body": "저장하면 도면에 그린 영역 · 노드 · 링크 · 포트 · 설비 배치가 새로 쓰인다. 저장하지 않은 변경이 있으면 닫기 · 새로 고침 앞에서 한 번 묻는다." },
+          "s4": { "title": "편집할 수 있는 솔루션", "body": "초안 솔루션만 고칠 수 있다. 라이브 · 보관 솔루션은 읽기로 열리며, 고치려면 복사해 새 초안에서 고친다." }
+        }
+      },
+      "fleetPairs": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "무엇인가",
+            "body": "관제 둘을 한 짝으로 묶어 한쪽이 멈추면 다른 쪽이 넘겨받게 한다. 이 서버가 증인으로 리스를 한쪽에만 준다. 짝은 솔루션 하나의 것이 아니다 — 여러 솔루션이 같은 두 설치본을 고를 수 있다."
+          },
+          "s2": {
+            "title": "쥔 쪽 · 대기 DB",
+            "body": "쥔 쪽은 지금 리스를 가진 호스트다. 대기 DB 는 쥔 쪽이 마지막으로 알린 다른 호스트 DB 의 상태이고, 동기일 때만 대기 관제가 스스로 넘겨받는다."
+          },
+          "settings": {
+            "title": "이중화 설정",
+            "body": "저장한 값은 다음에 관제를 설치할 때 그 호스트에 실려 간다. 그래서 저장한 값과 도는 값을 나란히 보이고, 다르면 바꾸는 값에 맞는 순서를 보인다. 도는 값은 각 관제에 직접 물은 답이고, 답하지 않으면 모름이다. 자동 전환을 켜고 끄거나 DB 배치를 바꿀 때는 두 관제가 함께 로봇을 몰지 않도록 먼저 정지해야 하고, 그러지 않으면 설치가 거절된다. 상대 관제가 멈췄는지 아무도 답하지 못하면 그 에이전트가 답할 때까지 시작도 거절된다. 자동 전환을 끈 짝과 이미 푼 짝에서는, 그 호스트에서 멈춘 것을 직접 확인한 사람이 확인을 남기고 이어 갈 수 있다."
+          },
+          "s3": {
+            "title": "지우기",
+            "body": "솔루션이 이 짝에서 돌거나 짝의 관제가 리스를 쥐고 있으면 지울 수 없다. 솔루션의 이중화를 끄거나 짝을 정지한 뒤 지운다."
+          },
+          "s4": {
+            "title": "권한",
+            "body": "추가 · 삭제 · DB 주소 고치기는 관리자(administrator) 이상이다. 비밀번호는 *** 로 보이고, 그대로 저장하면 저장된 비밀번호가 남는다."
+          }
+        }
+      },
+      "settings": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "무엇을 정하나",
+            "body": "일괄 추가 다이얼로그가 열릴 때 접두어 칸에 채워질 기본값이다. 사람이 그 자리에서 고칠 수 있고, 고친 값은 그 번만 쓰인다."
+          },
+          "s2": {
+            "title": "사람 입력이 없는 경로",
+            "body": "임포트 · API 처럼 접두어를 물을 자리가 없는 경로는 이 값을 그대로 쓴다."
+          },
+          "s3": {
+            "title": "권한",
+            "body": "관리자(administrator)만 편집한다. 그 아래 역할은 값만 본다."
+          },
+          "s4": {
+            "title": "관제 보관 값과 다르다",
+            "body": "이력 · 녹화 · 주문의 보관 기간은 관제마다 다른 값이라 되감기 바의 「관제 설정」에 있다. 이 페이지는 솔루션 서버 전역 값만 든다."
+          },
+          "s5": {
+            "title": "승격 게이트 비율",
+            "body": "「로봇 대비 충전기 비율」은 승격 게이트의 충전기 검사가 쓰는 값이다. 충전기 수가 ⌈비율 × 배정 로봇 수⌉ 에 못 미치면 경고로 기록되고, 승격을 막지는 않는다. 기본값 30% 는 로봇의 70% 가 늘 일하고 나머지 30% 가 동시에 충전할 자리를 둔다는 운영 경험에서 왔다."
+          },
+          "s6": {
+            "title": "서버 이름",
+            "body": "다른 솔루션 서버가 네트워크를 훑을 때 이 서버에 등록된 호스트를 이 이름으로 보인다. 비울 수 없고 80자까지다."
+          },
+          "s7": {
+            "title": "시간 기준",
+            "body": "「외부 NTP」면 이 서버의 호스트가 적은 사내 NTP 주소(8개까지)를 따르고, 「이 서버 시계」면 자기 시계를 기준으로 삼는다. 어느 쪽이든 이 서버가 관리하는 호스트에 시간을 준다. 외부 기준이 없으면 그 사실을 늘 보인다."
+          },
+          "s8": {
+            "title": "허용 오차",
+            "body": "호스트 시계가 이 서버 시계와 경고 문턱만큼 어긋나면 경고, 오류 문턱만큼 어긋나면 오류로 센다. 다음 측정(1분 안)부터 새 문턱을 쓴다. 「시간 동기화」 분류의 수는 경고 · 오류 호스트 수다."
+          }
+        }
+      }
+    }
+  },
+  "server": {
+    "live_needs_world_pack": "라이브에는 월드팩이 있어야 합니다 — 「배경 조립」 검사가 통과해야 하며, 예외 승인이나 강제 승인으로 대신할 수 없습니다. 라이브인 솔루션이면 복제해 다시 승격하세요",
+    "rollback_pack_missing": "되살릴 월드팩 기록이 없어 롤백할 수 없습니다 — 복제해 다시 승격하세요",
+    "rollback_pack_mismatch": "기록된 월드팩이 해시와 맞지 않아 롤백할 수 없습니다 — 복제해 다시 승격하세요",
+    "changed_while_promoting": "검사하는 사이 솔루션이 바뀌었습니다 — 승격을 다시 실행하세요",
+    "simulation_not_draft": "{{solution}} 솔루션은 초안이 아니어서 시뮬레이션 시나리오를 바꿀 수 없습니다 — 복제한 초안에서 바꾸세요",
+    "solution": {
+      "live_exists": "이 배경에는 이미 라이브 솔루션이 있습니다 — 다시 읽은 뒤 승격하세요",
+      "live_owns_no_simulators": "라이브 솔루션에는 시뮬레이터를 둘 수 없습니다 — 두 시뮬레이터를 비우거나 시뮬레이션 모드를 유지하세요",
+      "live_gate_on_record": "라이브 솔루션의 게이트 판정은 기록입니다 — 예외는 초안에서 바꾸세요",
+      "fleet_address_unknown": "이 솔루션의 관제 주소를 알 수 없습니다: {{reason}}",
+      "order_sim_address_unknown": "이 솔루션의 주문 시뮬레이터 주소를 알 수 없습니다: {{reason}}",
+      "map_version_not_published": "고른 배경 버전이 이 솔루션 배경의 발행 버전이 아닙니다 — 다시 고르세요",
+      "stop_before_fleet_change": "솔루션을 먼저 정지하세요 — 관제는 시작할 때의 설치본으로 돕니다",
+      "live_definition_frozen": "라이브 솔루션의 구성은 바꿀 수 없습니다 — 복제해 고치세요",
+      "retired_read_only": "보관된 솔루션은 읽기 전용입니다 — 복제해 고치세요",
+      "profile_frozen": "초안을 벗어난 솔루션의 실행 모드는 승격으로만 바뀝니다",
+      "assignment_not_instance": "배정한 로봇 가운데 지워진 것이 있습니다({{id}}) — 로봇 배정에서 빼고 저장하세요",
+      "assignment_other_model": "배정한 로봇({{id}})의 모델이 그사이 바뀌었습니다 — 다시 읽어 배정하세요",
+      "not_running_no_sync": "돌고 있지 않은 솔루션은 동기화할 관제가 없습니다 — 먼저 시작하세요",
+      "fleet_sync_failed": "관제에 반영하지 못했습니다: {{reason}}",
+      "no_fleet_configured": "솔루션이 관제를 고르지 않았고 서버에 관제 주소(FLEET_GRPC_URL)도 설정되어 있지 않습니다",
+      "not_in_simulation_no_sync": "시뮬레이션으로 도는 솔루션만 시뮬레이터에 반영할 수 있습니다 — 먼저 시작하세요",
+      "no_order_simulator_configured": "서버에 주문 시뮬레이터(ORDER_SIM_GRPC_URL)가 설정되어 있지 않습니다",
+      "order_sim_sync_failed": "주문 시뮬레이터에 반영하지 못했습니다: {{reason}}",
+      "delete_running": "실행 중이거나 정지 중인 솔루션은 지울 수 없습니다 — 먼저 정지하세요",
+      "delete_live": "라이브 솔루션은 지울 수 없습니다 — 다른 솔루션을 먼저 승격하세요",
+      "already_running": "솔루션이 이미 실행 중입니다 — 다시 읽어 상태를 확인하세요",
+      "retired_cannot_start": "보관된 솔루션은 시작할 수 없습니다 — 먼저 라이브로 다시 승격하세요",
+      "live_profile_needs_promotion": "라이브 모드 솔루션은 승격 게이트를 먼저 통과해야 합니다 — 라이브로 승격하세요",
+      "started_fleet_failed": "솔루션은 시작했지만 관제에 로봇을 넘기지 못했습니다: {{reason}}",
+      "started_scenario_failed": "솔루션은 시작했지만 시뮬레이션 시나리오를 넘기지 못했습니다: {{reason}}",
+      "stopping_scenario_failed": "솔루션은 정지 중이지만 시뮬레이터를 멈추지 못했습니다: {{reason}}",
+      "not_stopping": "정지 중인 솔루션만 정지 확정할 수 있습니다 — 다시 읽어 상태를 확인하세요",
+      "profile_change_while_active": "실행 중이거나 정지 중에는 실행 모드를 바꿀 수 없습니다 — 먼저 정지하세요",
+      "already_live": "이미 라이브인 솔루션입니다",
+      "running_before_promote": "솔루션을 정지하고(관제가 마칠 때까지) 승격하세요",
+      "current_live_running": "지금 라이브인 솔루션이 실행 중입니다 — 먼저 정지하고 전환하세요",
+      "policy_unknown_keys": "정책에 어떤 관제 옵션도 아닌 키가 있습니다: {{keys}}",
+      "policy_out_of_range": "정책 {{key}} 값이 범위를 벗어났습니다",
+      "policy_low_soc_not_below_target": "충전을 시작하는 잔량은 목표 잔량보다 낮아야 합니다",
+      "policy_invalid": "정책을 읽을 수 없습니다: {{reason}}",
+      "simulators_missing": "시뮬레이션으로 시작하려면 주문 시뮬레이터와 로봇 시뮬레이터를 솔루션에 지정하세요 — 솔루션을 시작하면 그 소프트웨어가 함께 켜집니다",
+      "order_simulator_missing": "시뮬레이션으로 시작하려면 주문 시뮬레이터를 솔루션에 지정하세요 — 솔루션을 시작하면 그 소프트웨어가 함께 켜집니다",
+      "robot_simulator_missing": "시뮬레이션으로 시작하려면 로봇 시뮬레이터를 솔루션에 지정하세요 — 솔루션을 시작하면 그 소프트웨어가 함께 켜집니다"
+    },
+    "resource": {
+      "not_found": "대상을 찾을 수 없습니다 — 이미 지워졌을 수 있으니 목록을 다시 읽으세요",
+      "changed": "그사이 다른 사람이 바꿨습니다 — 다시 읽은 뒤 저장하세요"
+    },
+    "record": {
+      "duplicate": "같은 값이 이미 있어 저장할 수 없습니다 (제약 {{constraint}})",
+      "reference_invalid": "다른 데이터와의 참조가 맞지 않습니다 — 고른 대상이 지워졌거나 다른 데이터가 이 항목을 쓰고 있습니다 (제약 {{constraint}})",
+      "check_violated": "값이 허용 범위를 벗어났습니다 (제약 {{constraint}})"
+    },
+    "equipment_type": {
+      "name_taken": "같은 이름의 설비 타입가 이미 있습니다 — 다른 이름을 쓰세요",
+      "system_keeps_kind": "기본 설비 타입의 분류(kind)는 바꿀 수 없습니다",
+      "system_undeletable": "기본 설비 타입는 지울 수 없습니다",
+      "in_use": "설비 {{count}}대가 이 타입을 씁니다 — 설비를 먼저 지우거나 다른 타입으로 바꾸세요"
+    },
+    "organization": {
+      "code_taken": "같은 코드의 조직이 이미 있습니다 — 다른 코드를 쓰세요",
+      "name_taken": "같은 이름의 조직이 이미 있습니다 — 다른 이름을 쓰세요",
+      "referenced": "이 조직을 참조하는 데이터가 {{count}}건 있어 지울 수 없습니다 — 대신 비활성으로 전환하세요"
+    },
+    "payload_tag": {
+      "name_taken": "같은 이름의 주행 프로파일이 이미 있습니다 — 다른 이름을 쓰세요",
+      "in_use": "운반물 {{count}}종이 이 주행 프로파일을 씁니다 — 운반물에서 먼저 빼세요"
+    },
+    "payload": {
+      "name_taken": "같은 이름의 운반물이 이미 있습니다 — 다른 이름을 쓰세요",
+      "cog_above_height": "무게 중심 높이 {{cog}}mm 가 운반물 높이 {{height}}mm 보다 높습니다 — 값을 고치세요",
+      "tags_missing": "고른 주행 프로파일 가운데 지워진 것이 있습니다 — 다시 읽은 뒤 저장하세요",
+      "name_held_by_live": "라이브 솔루션 {{solution}}이(가) 선언한 운반물이라 이름을 바꿀 수 없습니다(주문이 이름으로 부릅니다) — 새 버전의 솔루션에서 새 운반물을 선언하세요",
+      "system_undeletable": "범용 기본 운반물은 지울 수 없습니다",
+      "in_use_by_units": "운반물 개체 {{count}}개가 이 종류를 씁니다 — 개체를 먼저 지우거나 옮기세요",
+      "declared_by_solutions": "솔루션 {{count}}곳이 이 운반물을 선언했습니다 — 솔루션에서 먼저 빼세요"
+    },
+    "protocol": {
+      "name_taken": "그 조직에 같은 이름의 규약이 이미 있습니다 — 다른 이름을 쓰세요",
+      "medium_none_with_signals": "매체가 「신호 없음」인 규약은 설비와 신호를 주고받지 않습니다 — 신호를 지우거나 매체를 바꾸세요",
+      "run_too_long": "한 번의 실행이 {{count}}단계입니다 — 최대 {{max}}단계까지입니다",
+      "stage_name_empty": "단계 {{stage}}의 이름이 비어 있습니다",
+      "stage_expect_on_and_off": "단계 {{stage}}: 신호 {{signal}}을(를) 켜짐과 꺼짐으로 동시에 기다립니다",
+      "action_order": "단계 {{stage}}: 동작은 도크 진입 · 이재 · 이재 완료 · 충전 연결 · 충전 분리 · 도크 이탈 · 문 통과 순서로 한 번씩만 할 수 있습니다",
+      "transfer_done_early": "단계 {{stage}}: 시작하지 않은 이재의 「이재 완료」를 기다립니다",
+      "move_and_charge": "단계 {{stage}}: 한 실행은 운반물을 옮기거나 충전하거나 하나만 합니다",
+      "disconnect_unconnected": "단계 {{stage}}: 닫지 않은 접점을 여는 「충전 분리」입니다",
+      "transfer_unawaited": "단계 {{stage}}: 이재를 시작하고 「이재 완료」로 기다리는 단계 없이 끝납니다",
+      "charge_left_connected": "단계 {{stage}}: 충전 접점을 닫고 「충전 분리」 단계 없이 끝납니다",
+      "charge_needs_charging_role": "충전하는 규약은 설비 → 로봇 신호에 「충전 중」 역할이 있어야 합니다 — 충전기 출력이 꺼져야 접점을 엽니다",
+      "shared_stage_action": "단계 {{stage}}: 양방향 규약의 공통 단계는 설비에서 아무 동작도 하지 않습니다 — 동작은 갈래 단계에 두세요",
+      "needs_material_role": "양방향 규약은 설비 → 로봇 신호에 「운반물 감지」 역할이 있어야 합니다 — 운반물 유무가 갈래를 정합니다",
+      "branch_no_condition": "갈래 {{branch}}: 갈래를 고르는 설비 신호가 하나도 없습니다 — 그 신호를 지웠다면 다시 만드세요",
+      "branch_no_stages": "갈래 {{branch}}: 단계가 없습니다 — 단계를 추가하세요",
+      "branch_first_stage_expect": "갈래 {{branch}}: 첫 단계가 갈래 조건 신호 {{signal}}을(를) 켜짐으로 기다려야 합니다",
+      "branch_material_unnamed": "갈래 {{branch}}: 이재를 시작하는 단계까지 {{signal}} 신호를 켜짐이나 꺼짐으로 지정하세요 — 설비의 운반물 유무가 갈래의 방향입니다",
+      "branch_condition_repeated": "갈래 {{branch}}: 다른 갈래와 조건이 같습니다 — 설비의 응답으로는 어느 갈래인지 알 수 없습니다",
+      "signal_name_empty": "{{bit}}번 비트의 신호 이름이 비어 있습니다",
+      "signal_bit_taken": "신호 {{signal}}: {{bit}}번 비트를 같은 방향의 다른 신호가 쓰고 있습니다",
+      "signal_name_duplicate": "같은 방향에 신호 {{signal}}이(가) 두 개입니다",
+      "signal_role_taken": "신호 {{signal}}: 같은 방향의 다른 신호가 이미 그 역할을 맡고 있습니다",
+      "robot_role_not_error": "신호 {{signal}}: 로봇이 내는 신호의 역할은 「오류」만 됩니다",
+      "role_needs_state_mirror": "신호 {{signal}}: 이 역할은 거동이 「상태 반영」이어야 합니다",
+      "role_needs_fault": "신호 {{signal}}: 일시정지 · 오류 역할은 거동이 「이상」이어야 합니다",
+      "door_does_more": "도어 규약의 실행은 문을 지나는 것만 합니다 — 다른 동작을 빼세요",
+      "door_needs_one_pass": "도어 규약에는 「문 통과」 동작 단계가 정확히 하나 있어야 합니다",
+      "pass_only_for_door": "「문 통과」 동작은 도어 규약에만 둘 수 있습니다",
+      "standard_readonly": "표준 템플릿은 고칠 수 없습니다 — 복제해 조직 규약으로 만드세요",
+      "standard_undeletable": "표준 템플릿은 지울 수 없습니다",
+      "already_head": "이미 최신 버전입니다 — 되돌릴 것이 없습니다",
+      "referenced": "솔루션 {{count}}곳이 이 규약을 참조하고 있어 지울 수 없습니다"
+    },
+    "payload_instance": {
+      "serial_taken": "같은 시리얼의 운반물 개체가 이미 있습니다",
+      "real_to_generic": "실제 운반물 종류의 개체는 범용 종류로 되돌리지 않습니다 — 시뮬레이션용은 복제하세요",
+      "type_not_tracked": "이 운반물 종류는 개체 추적을 하지 않습니다 — 운반물 종류에서 개체 추적을 켠 뒤 등록하세요",
+      "already_this_type": "이 개체는 이미 그 운반물 종류입니다",
+      "target_not_tracked": "「{{name}}」은(는) 개체 추적을 하지 않아 개체를 옮길 수 없습니다 — 먼저 그 종류의 개체 추적을 켜세요",
+      "type_changes_by_swap": "운반물 종류는 「타입 교체」로만 바꿉니다 — 그사이 바뀌었다면 다시 읽은 뒤 저장하세요"
+    },
+    "robot_instance": {
+      "serial_taken": "같은 시리얼의 로봇이 이미 있습니다",
+      "has_install": "이 로봇에 묶인 소프트웨어 설치본이 있어 지울 수 없습니다 — 설치본을 먼저 지우세요",
+      "real_to_generic": "실제 모델의 로봇은 범용 모델로 되돌리지 않습니다 — 시뮬레이션용은 복제하세요",
+      "already_this_model": "이 로봇은 이미 그 모델입니다",
+      "kind_mismatch": "모델 교체는 같은 종류 안에서만 됩니다 — 「{{name}}」은(는) 다른 종류입니다",
+      "updates_unfinished": "이 로봇에 끝나지 않은 소프트웨어 업데이트가 {{count}}건 있습니다 — 업데이트 기록에서 먼저 끝내세요",
+      "assigned": "라이브이거나 실행 중인 솔루션 {{count}}곳에 배정된 로봇입니다({{names}}) — 그 솔루션의 로봇 배정에서 먼저 빼십시오. 라이브 솔루션이면 로봇을 주행 구역에서 치운 뒤에 빼십시오",
+      "counters_refused": "로봇이 요청을 거절했습니다: {{reason}}"
+    },
+    "sw_package": {
+      "name_taken": "같은 이름의 패키지가 이미 있습니다 — 다른 이름을 쓰세요",
+      "has_releases": "릴리즈가 있는 패키지는 지울 수 없습니다 — 릴리즈를 먼저 지우세요"
+    },
+    "release": {
+      "version_taken": "이 패키지에 같은 버전의 릴리즈가 이미 있습니다",
+      "os_registered": "이 버전에는 그 OS의 빌드가 이미 등록되어 있습니다 — 새 버전으로 올리세요",
+      "build_registered": "내용이 같은 파일(SHA-256)의 빌드가 이미 등록되어 있습니다",
+      "installed": "이 릴리즈의 빌드를 쓰는 설치본이 있어 지울 수 없습니다 — 설치본을 먼저 지우세요",
+      "pinned": "솔루션 {{count}}곳이 이 릴리즈를 고정하고 있어 지울 수 없습니다",
+      "no_build_for_os": "이 릴리즈에는 {{os}} 빌드가 없습니다 (있는 빌드: {{available}})",
+      "no_builds": "이 릴리즈에는 빌드가 하나도 없습니다 — 빌드를 먼저 올리세요",
+      "hash_mismatch": "저장된 패키지 파일의 해시가 기록과 다릅니다 — 파일이 손상됐으니 다시 올리세요",
+      "signature_invalid": "서명이 맞지 않습니다 — 신뢰하는 키로 서명한 파일인지 확인하세요"
+    },
+    "user": {
+      "username_taken": "이미 쓰는 사용자명입니다(삭제된 계정의 이름 포함) — 다른 이름을 쓰세요",
+      "username_reserved": "「{{username}}」은(는) 예약된 이름입니다 — admin · 역할 이름은 쓸 수 없습니다",
+      "username_invalid": "사용자명은 {{max}}자까지이고, 비워 두거나 앞뒤에 공백을 둘 수 없습니다",
+      "awaiting_activation": "활성화를 기다리는 계정입니다 — 먼저 활성화하세요",
+      "not_awaiting_activation": "이미 활성화된 계정입니다",
+      "password_too_short": "비밀번호는 {{min}}자 이상이어야 합니다",
+      "password_too_long": "비밀번호는 {{max}}바이트를 넘을 수 없습니다",
+      "lock_self": "자기 계정은 잠글 수 없습니다",
+      "delete_self": "자기 계정은 지울 수 없습니다",
+      "last_administrator_role": "마지막 관리자의 역할은 바꿀 수 없습니다 — 다른 관리자를 먼저 만드세요",
+      "last_administrator_delete": "마지막 관리자는 지울 수 없습니다 — 다른 관리자를 먼저 만드세요"
+    },
+    "sw_instance": {
+      "agent_registered": "이 에이전트는 이미 설치본 목록에 등록되어 있습니다",
+      "duplicate_on_host": "그 호스트에 같은 빌드의 설치본이 이미 있습니다",
+      "hosts_installs": "이 호스트 에이전트를 쓰는 설치본이 있어 지울 수 없습니다 — 그 설치본을 먼저 지우세요",
+      "used_by_solution": "솔루션이 이 설치본을 지정하고 있어 지울 수 없습니다 — 솔루션에서 먼저 빼세요",
+      "in_fleet_pair": "관제 짝에 든 설치본은 지울 수 없습니다 — 짝을 먼저 지우세요",
+      "no_host_agent": "이 설치본은 호스트 에이전트에 연결되어 있지 않습니다 — 원격 조작은 에이전트를 통해서만 됩니다",
+      "no_build_for_os": "{{version}} 버전에는 {{os}} 빌드가 없습니다 — 설치는 호스트의 OS로만 정해집니다",
+      "staging_broke_off": "내려받는 중에 호스트 에이전트가 끊겼습니다: {{reason}}",
+      "install_broke_off": "설치 중에 호스트 에이전트가 끊겼습니다: {{reason}} — 상태를 확인한 뒤 다시 하세요",
+      "staging_silent": "내려받는 중에 호스트 에이전트의 응답이 끊겼습니다",
+      "install_silent": "설치 중에 호스트 에이전트의 응답이 끊겼습니다 — 상태를 확인한 뒤 다시 하세요",
+      "stage_refused": "호스트 에이전트가 내려받기를 거절했습니다: {{reason}}",
+      "staging_failed": "내려받기에 실패했습니다: {{reason}}",
+      "install_refused": "호스트 에이전트가 설치를 거절했습니다: {{reason}}",
+      "install_unconfirmed": "호스트 에이전트가 결과를 말하지 않고 설치를 끝냈습니다 — 설치 상태를 확인하세요",
+      "install_failed": "설치에 실패했습니다: {{reason}}",
+      "install_failed_unexplained": "설치에 실패했습니다 — 에이전트가 사유를 말하지 않았습니다",
+      "nothing_requested": "{{address}} 호스트 에이전트가 답하지 않았습니다 — 아무것도 요청하지 않았습니다",
+      "nothing_stopped": "{{address}} 호스트 에이전트가 답하지 않았습니다 — 아무것도 강제 종료하지 않았습니다",
+      "nothing_installed": "{{address}} 호스트 에이전트가 답하지 않았습니다 — 아무것도 설치하지 않았습니다",
+      "call_refused": "호스트 에이전트가 요청을 거절했습니다: {{reason}}",
+      "control_refused": "소프트웨어가 요청을 거절했습니다: {{reason}}",
+      "control_refused_unexplained": "소프트웨어가 요청을 거절했습니다",
+      "force_stop_bound": "로봇이나 설비에 묶인 설치본은 강제 종료할 수 없습니다 — 장비를 안전 상태로 두는 확인이 먼저 필요합니다. 호스트만의 프로세스는 가능합니다",
+      "force_stop_failed": "호스트 에이전트가 강제 종료하지 못했습니다: {{reason}}",
+      "force_stop_failed_unexplained": "호스트 에이전트가 프로세스를 강제 종료하지 못했습니다",
+      "host_address_spaces": "호스트 주소에는 공백이나 줄바꿈 없이 호스트와 포트만 적으세요",
+      "service_url_scheme": "서비스 주소는 http:// 또는 https:// 로 시작해야 합니다",
+      "console_url_scheme": "콘솔 주소는 ws:// · wss:// · http:// · https:// 중 하나로 시작해야 합니다",
+      "not_registered": "고른 설치본({{id}})이 더는 없습니다 — 다시 골라 주세요"
+    },
+    "fleet_pair": {
+      "name_taken": "같은 이름의 관제 짝이 이미 있습니다 — 다른 이름을 쓰세요",
+      "install_paired": "그 관제 설치본은 이미 다른 관제 짝에 들어 있습니다",
+      "unnameable": "{{main}} · {{backup}} 의 관제 짝에 붙일 이름이 모두 쓰이고 있습니다 — 같은 이름의 짝 하나를 지워 주세요",
+      "main_password_masked": "메인 호스트의 DB URL 에 저장된 것이 아닌 가려진 비밀번호가 있습니다 — 비밀번호를 입력하세요",
+      "backup_password_masked": "백업 호스트의 DB URL 에 저장된 것이 아닌 가려진 비밀번호가 있습니다 — 비밀번호를 입력하세요",
+      "database_changed": "그사이 호스트의 DB 설정이 바뀌었습니다 — 다시 읽어 주세요",
+      "lease_held": "이 짝의 관제가 리스를 쥐고 있습니다 — 짝을 먼저 정지하세요",
+      "used_by_solution": "솔루션 {{solution}}이(가) 이 짝을 씁니다 — 그 솔루션의 이중화를 먼저 끄세요",
+      "settings_refused": "넘겨받기까지의 시간은 {{min}}초에서 {{max}}초 사이로 정하세요",
+      "no_installs": "이 짝에는 관제 설치본이 없어 설정을 보낼 곳이 없습니다 — 솔루션에서 관제 둘을 고르세요",
+      "other_running": "{{other}}의 관제가 돌고 있습니다. 지금 {{host}}의 관제를 켜면 둘이 함께 로봇을 몹니다 — {{other}}의 관제를 먼저 정지하세요",
+      "other_running_by_report": "{{other}}의 관제가 조금 전까지 돌고 있다고 보고했지만, 지금은 그 호스트에 접속되지 않아 여기서 정지할 수 없습니다. {{host}}의 관제를 켜면 둘이 함께 로봇을 몰 수 있습니다 — {{other}}에 가서 관제를 정지하세요. 정지했거나 그 호스트가 막 꺼졌으면 1분 뒤에 다시 하세요",
+      "other_unknown": "{{other}}의 관제가 멈췄는지 확인하지 못했습니다. 돌고 있으면 {{host}}의 관제와 둘이 함께 로봇을 몹니다 — {{other}}의 에이전트가 답하게 한 뒤 다시 하세요",
+      "takes_over": "마지막으로 몰던 관제는 {{other}}에 있고, 지금은 멈춰 있습니다. {{host}}에서 이어 가면 {{other}}에서 응답한 주문 가운데 빠지는 것이 있을 수 있습니다 — {{other}}의 관제를 시작할 수 있으면 그쪽을 시작하세요",
+      "takes_over_records_unknown": "마지막 기록이 두 호스트 가운데 어느 쪽에 있는지 알 수 없습니다. {{other}}의 관제는 지금 멈춰 있습니다. 마지막으로 몰던 쪽이 {{other}}이면, {{host}}에서 이어 갈 때 빠지는 주문이 있을 수 있습니다 — 마지막으로 몰던 쪽을 알면 그쪽을 시작하세요",
+      "other_held_last": "마지막 기록은 {{other}}에 있어, 설치나 재기동으로는 {{host}}의 관제를 켜지 않습니다. 켜면 {{other}}에서 응답한 주문이 빠질 수 있습니다 — {{other}}의 관제를 시작하거나, 자동 전환을 켜서 저장하고 {{host}}에 설치해 기록을 맞추세요. {{other}}를 살릴 수 없으면, {{host}}에서 「기동」을 눌러 확인하고 이어 갈 수 있습니다",
+      "other_held_last_records_unknown": "마지막 기록이 두 호스트 가운데 어느 쪽에 있는지 알 수 없어, 설치나 재기동으로는 {{host}}의 관제를 켜지 않습니다. 마지막으로 몰던 쪽이 {{other}}이면 그곳에서 응답한 주문이 빠질 수 있습니다 — 마지막으로 몰던 쪽을 알면 그쪽을 시작하세요. {{host}}에서 「기동」을 누르면 확인하고 이어 갈 수 있습니다",
+      "under_way": "이 짝의 관제를 설치하거나 켜는 중입니다 — 끝난 뒤 다시 하세요"
+    },
+    "simulation": {
+      "job_already_active": "이 솔루션에는 이미 활성 시뮬레이션이 있습니다 — 다시 읽은 뒤 고르세요"
+    },
+    "equipment": {
+      "has_install": "이 설비에 묶인 소프트웨어 설치본이 있어 지울 수 없습니다 — 설치본을 먼저 지우세요",
+      "ports_wired": "레이아웃에서 노드에 이어진 포트입니다 — 먼저 배선을 푸세요: {{wired}}",
+      "port_comm_id_too_long": "포트 {{port}}의 통신 ID 는 {{max}}바이트를 넘을 수 없습니다",
+      "port_protocol_missing": "포트 {{port}}이(가) 가리키는 규약이 없습니다 — 규약을 다시 고르세요",
+      "port_protocol_other_organization": "포트 {{port}}의 규약 「{{protocol}}」은(는) 다른 조직의 것입니다 — 표준 템플릿이나 이 설비 조직의 규약을 고르세요",
+      "port_stage_out_of_range": "포트 {{port}}: 규약 「{{protocol}}」은(는) {{count}}단계인데 {{stage}}번 단계의 타임아웃이 있습니다 — 타임아웃을 다시 설정하세요",
+      "kind_mismatch": "타입 교체는 같은 분류 안에서만 됩니다 — 「{{name}}」은(는) 다른 분류입니다",
+      "placed": "설비가 솔루션 레이아웃 {{count}}곳에 놓여 있습니다 — 레이아웃에서 먼저 빼세요",
+      "real_to_generic": "실제 설비 타입를 쓰는 설비는 범용 종류로 되돌리지 않습니다 — 시뮬레이션용은 복제하세요"
+    },
+    "auth": {
+      "invalid_credentials": "아이디 또는 비밀번호가 맞지 않습니다",
+      "user_gone": "계정이 더는 없습니다 — 다시 로그인하세요",
+      "account_disabled": "사용할 수 없는 계정입니다 — 관리자에게 문의하세요",
+      "awaiting_activation": "활성화를 기다리는 계정입니다 — 관리자가 활성화하면 로그인할 수 있습니다",
+      "signups_full": "활성화를 기다리는 계정이 {{max}}개라 더 신청할 수 없습니다 — 관리자에게 문의하세요"
+    },
+    "account": {
+      "locked": "계정이 잠겼습니다 — 나중에 다시 시도하거나 관리자에게 문의하세요",
+      "locked_after_failures": "로그인에 여러 번 실패해 계정이 잠겼습니다 — 나중에 다시 시도하거나 관리자에게 문의하세요"
+    },
+    "permission": {
+      "user_management": "사용자 관리는 관리자 이상만 할 수 있습니다",
+      "assign_role": "자기 역할보다 높은 역할은 줄 수 없습니다",
+      "edit_account": "자기 역할보다 높은 계정은 고칠 수 없습니다",
+      "set_password": "자기 역할보다 높은 계정의 비밀번호는 바꿀 수 없습니다",
+      "lock_account": "자기 역할보다 높은 계정은 잠그거나 풀 수 없습니다",
+      "delete_account": "자기 역할보다 높은 계정은 지울 수 없습니다",
+      "promotion": "승격은 관리자 이상만 할 수 있습니다",
+      "software_install": "호스트의 소프트웨어 설치 · 업데이트는 관리자 이상만 할 수 있습니다",
+      "software_register": "소프트웨어 패키지 등록은 개발자만 할 수 있습니다",
+      "force_stop": "호스트 프로세스 강제 종료는 개발자만 할 수 있습니다",
+      "master_write": "등록 정보는 관리자 이상만 바꿀 수 있습니다",
+      "confirm_stop": "관제 확인 없이 정지를 확정하려면 관리자 이상이어야 합니다",
+      "solution_operate": "솔루션 운영(시작 · 정지)은 매니저 이상만 할 수 있습니다",
+      "override_write": "라이브 솔루션에서 대상을 켜고 끄려면 매니저 이상이어야 합니다",
+      "simulation": "시뮬레이션 영역은 관리자 이상만 쓸 수 있습니다",
+      "part_replacement": "부품 교체 기록은 매니저 이상만 할 수 있습니다",
+      "factory_baseline": "로봇의 출고 기준점 기록은 개발자만 할 수 있습니다",
+      "counters_restore": "로봇 누적값 복구은 매니저 이상만 할 수 있습니다"
+    },
+    "agent": {
+      "no_scan_target": "검색할 대상이 없습니다 — 찾을 주소를 적거나 서버의 {{env}} 설정을 확인하세요",
+      "scan_target_invalid": "검색 대상 「{{target}}」이(가) IP 주소가 아닙니다 — 적은 주소를 고치세요. 주소를 적지 않았다면 서버의 검색 대상 설정을 확인하세요",
+      "cloned": "에이전트 ID {{agent}}이(가) {{count}}개 주소({{addresses}})에서 응답했습니다 — 디스크 하나를 복제해 신원이 겹칩니다. 한 대만 남기고 나머지의 <root>/agent-id 를 지운 뒤 에이전트를 다시 시작하세요",
+      "no_build_for_os": "이 릴리즈에는 그 호스트의 OS({{os}}) 빌드가 없습니다 — 빌드를 올리거나 다른 릴리즈를 고르세요",
+      "enrolled_here_before": "이 호스트는 예전 승인으로 이미 이 서버에 등록되어 있는데 설치본 목록에는 없습니다 — 가져오기 없이는 승인할 수 없습니다",
+      "enrolled_elsewhere": "이 호스트는 다른 서버(「{{server}}」)에 등록되어 있습니다 — 다시 검색해 「이 서버로 가져온다」를 켜고 승인하면 옮겨 오며, 그 서버는 더는 명령할 수 없습니다",
+      "unaddressable": "{{address}} 주소로 접속할 수 없습니다: {{reason}}",
+      "unreachable": "{{address}} 호스트가 답하지 않았습니다 — 검색한 뒤 꺼졌을 수 있으니 다시 검색하세요",
+      "describe_refused": "호스트가 자기 정보를 알려 주기를 거절했습니다: {{reason}}",
+      "cloned_identity": "에이전트 ID {{agent}}이(가) 여러 주소에서 응답했습니다 — 복제된 신원을 먼저 정리한 뒤 설치본에 묶으세요",
+      "already_this_row": "이 행은 이미 그 신원으로 응답합니다 — 다시 묶을 것이 없습니다",
+      "identity_taken": "에이전트 ID {{agent}}은(는) 이미 다른 설치본에 묶여 있습니다",
+      "row_not_host_agent": "그 행은 호스트 에이전트가 아닙니다 — 신원은 에이전트 행에만 묶을 수 있습니다",
+      "other_os": "이 설치본은 {{row_os}} 빌드인데 이 호스트는 {{os}}입니다 — 신원만 잃은 같은 장비가 아닙니다"
+    },
+    "sw_update": {
+      "retry_not_failed": "실패한 업데이트만 다시 설치할 수 있습니다 — 목록을 다시 읽으세요",
+      "cancel_not_allowed": "실패했거나 대기 중인 업데이트만 취소할 수 있습니다 — 설치 중인 것은 끊지 않습니다. 목록을 다시 읽으세요"
+    },
+    "batch": {
+      "serials_taken": "번호 {{count}}개가 이미 있습니다: {{serials}} — 시작 번호를 바꿔 다시 하세요. 만든 것은 없습니다"
+    },
+    "job_template": {
+      "pinned": "솔루션 {{count}}곳이 이 작업양식을 고정하고 있어 지울 수 없습니다",
+      "already_head": "이미 최신 버전입니다 — 되돌릴 것이 없습니다"
+    },
+    "work_instruction": {
+      "pinned": "솔루션 {{count}}곳이 이 작업지시서를 고정하고 있어 지울 수 없습니다",
+      "already_head": "이미 최신 버전입니다 — 되돌릴 것이 없습니다",
+      "snapshot_unreadable": "v{{version}} 버전을 읽을 수 없습니다: {{reason}}"
+    },
+    "robot_model": {
+      "body_mass_not_positive": "차체 질량은 0 보다 커야 합니다 — 모르면 비워 두세요",
+      "slot_payloads_missing": "적재 칸이 가리키는 운반물 가운데 지워진 것이 있습니다 — 적재 칸의 운반물을 다시 고르세요",
+      "system_undeletable": "범용 기본 로봇 모델은 지울 수 없습니다",
+      "in_use": "로봇 {{count}}대가 이 모델을 씁니다 — 로봇을 먼저 지우거나 모델을 바꾸세요",
+      "assigned": "솔루션 {{count}}곳에 배정된 모델입니다 — 솔루션의 로봇 배정에서 먼저 빼세요",
+      "settings_refused": "저장할 수 없는 설정이 {{count}}개 있습니다",
+      "heading_deviation_within_departure": "헤딩 오차는 {{least}}° 이상이어야 합니다 — 이 모델의 출발 허용 각도가 {{depart}}° 입니다"
+    },
+    "settings": {
+      "prefix_too_long": "번호 접두어는 {{max}}자까지입니다"
+    },
+    "background": {
+      "dxf_unreadable": "도면(DXF)을 읽지 못했습니다: {{reason}}",
+      "drawing_empty": "도면에 그릴 수 있는 도형(선 · 폴리라인 · 원 · 호)이 없습니다",
+      "image_unreadable": "이미지(PNG)를 읽지 못했습니다: {{reason}}",
+      "image_empty": "이미지에 픽셀이 없습니다",
+      "staged_import_gone": "올린 도면이 더는 없습니다 — 도면을 다시 올려 주세요",
+      "source_missing": "이 버전의 원본 파일이 디스크에 없어 다시 발행할 수 없습니다",
+      "duplicate_publish": "같은 도면 · 레이어 지정 · 좌표계로 발행한 버전이 이 배경에 이미 있습니다",
+      "version_pinned": "솔루션이 고정한 배경 버전입니다 — 먼저 다른 버전으로 다시 고정하세요",
+      "newest_in_use": "솔루션이 쓰는 배경의 최신 버전이라 지울 수 없습니다 — 지우면 그 레이아웃이 옛 좌표계로 옮겨집니다",
+      "assets_missing": "이 버전의 파일이 디스크에 없어 되살릴 수 없습니다",
+      "already_newest": "이미 최신 버전입니다 — 되돌릴 것이 없습니다",
+      "nothing_to_render": "그릴 도형이 없습니다 — 구조나 도면 선이 하나 이상 있어야 합니다",
+      "referenced": "솔루션이 이 배경이나 그 월드팩을 고정하고 있습니다 — 그 솔루션을 먼저 지우세요"
+    },
+    "overlay": {
+      "live_solution": "라이브 솔루션의 레이아웃은 고칠 수 없습니다 — 복제해 고치세요",
+      "retired_solution": "보관된 솔루션의 레이아웃은 고칠 수 없습니다 — 복제해 고치세요",
+      "wait_models_on_other_zone": "영역 {{zone}}은(는) 대기존이 아닌데 대기 로봇 모델이 남아 있습니다 — 분류를 대기존으로 되돌려 모델을 모두 뺀 뒤 다시 바꾸세요",
+      "comm_id_too_long": "포트 {{port}}의 통신 ID 는 {{max}}바이트를 넘을 수 없습니다",
+      "curve_invalid": "링크 {{link}}의 곡선을 쓸 수 없습니다: {{reason}} — 편집기에서 곡선을 고치세요",
+      "curve_detached": "링크 {{link}}의 곡선 끝이 노드 {{node}}에서 {{gap}}m 떨어져 있습니다 — 곡선은 출발 노드에서 시작해 도착 노드에서 끝나야 합니다",
+      "curve_crosses_itself": "링크 {{link}}의 곡선이 스스로 교차합니다 — 편집기에서 곡선을 고치세요",
+      "unit_not_registered": "레이아웃에 놓인 설비 가운데 등록되지 않은 것이 있습니다: {{units}} — 그 배치를 빼세요"
+    },
+    "override": {
+      "robot_unknown": "등록되지 않은 로봇입니다({{id}}) — 로봇을 먼저 등록하세요",
+      "live_only": "운영 중 켜고 끄기는 라이브 솔루션에서만 됩니다 — 초안은 레이아웃 편집기에서 바꾸세요",
+      "fleet_state_unknown": "관제 상태를 읽지 못했습니다: {{reason}}"
+    },
+    "gate": {
+      "policy_invalid": "관제가 이 정책을 거절합니다: {{reason}} — 값을 고치기 전에는 관제가 인계를 받지 않습니다",
+      "policy_unknown_keys": "어떤 관제 옵션도 아닌 키가 있습니다: {{keys}} — 관제는 정책을 받지만 이 키는 읽지 않습니다",
+      "job_templates_without_steps": "단계가 없는 작업양식 {{count}}개: {{names}} — 관제가 실행할 단계를 하나 이상 넣어야 이 작업양식으로 주문을 받을 수 있습니다",
+      "payload_weight_missing": "무게가 없는 운반물 {{count}}개: {{names}} — 로봇은 짐의 무게로 가감속을 정하고 정격 초과도 무게로 판정합니다. 「운반물」 화면에서 무게를 입력하세요",
+      "payloads_not_declared": "이 솔루션이 나르는 운반물을 선언하지 않았습니다 — 구성 탭 「운반물」에서 고르세요",
+      "payload_size_missing": "넘어짐 한계를 계산할 수 없는 운반물 {{count}}개: {{names}} — 길이 · 폭과 높이(또는 무게 중심 높이)가 없으면 로봇은 이 짐의 넘어짐 한계 없이 다른 한계로만 달립니다. 「운반물」 화면에서 입력하세요",
+      "model_stance_missing": "넘어짐 한계를 계산할 수 없는 로봇 모델 {{count}}개: {{names}} — 지지 폭 · 적재면 높이 · 차체 무게 중심 높이가 없으면 로봇은 짐을 싣고 옆으로 넘어지는 한계를 계산하지 않습니다. 「로봇」 화면의 모델에 입력하세요",
+      "no_carrying_model": "짐을 싣는 로봇이 배정되지 않았습니다",
+      "job_templates_unusable_steps": "관제가 실행할 수 없는 단계가 있는 작업양식 {{count}}개: {{names}} — 모든 단계에 관제가 아는 동작과 대상이 있어야 관제가 이 작업양식을 설치합니다",
+      "live_fleet_inherited": "지금 라이브 {{solution}}의 관제 {{fleet}}를 물려받습니다",
+      "live_fleet_default": "관제를 고르지 않아 서버 설정 주소에서 돕니다",
+      "live_fleet_missing": "메인 관제를 고르지 않았습니다 — 라이브 솔루션은 메인 관제가 있어야 합니다",
+      "live_fleet_missing_inherited": "지금 라이브 {{solution}}에 메인 관제가 없습니다 — 정지 상태에서 「관제 바꾸기」로 고른 뒤 승격하세요",
+      "live_fleet_reserved": "{{host}}는 {{background}} 배경의 라이브 관제입니다({{solution}}) — 다른 관제를 고르세요",
+      "recorded_ports_changed": "되살릴 팩의 포트 {{count}}개가 그 뒤 「설비」 화면에서 바뀌었습니다: {{ports}} — 롤백은 기록된 팩 그대로 돕니다. 설비를 실제로 옮기거나 바꿨다면 복제해 다시 그리세요",
+      "recorded_ports_unknown": "비교할 기록된 팩이 없어 포트 변경을 확인하지 않았습니다",
+      "no_doors": "경로 위에 문 규약을 쓰는 설비가 없습니다",
+      "no_door_passers": "문 매체의 PIO 모듈을 가진 로봇 모델이 배정되지 않아, 문을 지나는 로봇이 없습니다",
+      "doors_misdrawn": "문 모양이 아닌 문 {{count}}개: {{doors}} — 로봇이 실행하는 문 포트를 양쪽에 하나씩, 서로 다른 두 노드에 두고 두 노드를 링크로 이으세요. 문 배치는 두 노드 사이에 둡니다. 관제는 이렇게 그린 문만 열고 지나며, 아닌 문은 닫힌 채로 들이받습니다",
+      "door_links_unlimited": "속도 제한이 없는 문 통과 링크 {{count}}개: {{links}} — 로봇의 스캐너 필드가 문 폭 안에 드는 속도를 링크에 적으세요",
+      "door_size_missing": "치수가 없는 문 {{count}}개: {{doors}} — 문 설비 타입에 폭(열림 폭)과 깊이(문짝 궤적)를 입력하세요",
+      "doors_too_narrow": "지나는 로봇보다 좁은 문 {{count}}개: {{doors}} — 문 폭은 짐을 실은 로봇의 폭 이상이어야 합니다. 문 설비 타입의 폭(열림 폭)을 확인하세요",
+      "door_leaf_reaches": "멈춘 로봇이 문짝 궤적에 걸리는 노드 {{count}}개: {{nodes}} — 로봇은 노드에서 도착 반경만큼 앞(문 쪽)에서 멈춥니다. 적힌 거리만큼 노드를 문에서 떼고, 이웃 노드와 너무 가까워지면 그 간격도 조금씩 맞추세요",
+      "node_pairs_unsettled": "관제가 함께 잡아도 풀리지 않는 간섭 노드 쌍 {{count}}개: {{pairs}} (간격 · 두 포트가 함께 일해야 하는 설비, 또는 한쪽에 선 로봇이 끊는 길 출발 ↛ 도착) — 두 노드를 그 링크를 다니는 가장 큰 로봇의 회전 지름과 옆 여유만큼 벌리세요",
+      "node_pairs_held": "관제가 하나로 잡는 간섭 노드 쌍 {{count}}개 — 두 노드를 동시에 쓰지 못해 그만큼 처리량이 줄어듭니다: {{pairs}} (간격 · 모델)",
+      "wait_nodes_short_for_model": "기다릴 수 있는 대기 노드가 로봇보다 적은 로봇 모델 {{count}}개: {{names}} (대기 노드/로봇) — 대기 노드나 대기 영역의 「기다릴 수 있는 기종」에 그 모델을 더하세요",
+      "node_pair_held": "{{a}} – {{b}} ({{gap}} m · {{models}})",
+      "and_more": "외 {{count}}개",
+      "loaded_model": "{{model}} · 「{{payload}}」 적재",
+      "overlay_unchecked": "오버레이가 먼저 구조 검증을 통과해야 합니다",
+      "no_dimensions": "배정 로봇 모델에 폭 · 깊이 치수가 없습니다 — 「로봇」 화면의 모델에 입력하세요",
+      "no_robots": "배정된 로봇이 없습니다 — 로봇 탭에서 최소 한 대를 배정해야 라이브로 갈 수 있습니다",
+      "too_few_nodes": "배정 로봇 {{robots}}대 > 켜진 노드 {{nodes}}개 — 로봇마다 설 자리(노드)가 있어야 합니다",
+      "too_few_chargers": "충전기 {{chargers}}대 < 필요 {{need}}대 (로봇 {{robots}}대 × {{percent}}%) — 비율은 설정 `gate.charger_ratio` 로 바꿉니다",
+      "no_driving_model": "주행하는 로봇 모델이 배정되지 않았습니다",
+      "deviation_limits_missing": "이탈 문턱이 없는 로봇 모델 {{count}}개: {{names}} — 「로봇」 화면의 모델에 경로 이탈 거리와 헤딩 오차를 입력하세요",
+      "no_swap_station": "배터리 교체장치가 배치되지 않았습니다 — 충전 방식 솔루션이면 충전기 수 검사가 대신합니다",
+      "model_cycle_missing": "가동 · 충전 시간이 없는 로봇 모델 {{count}}개: {{names}} — 「로봇」 화면의 모델에 만충 가동 시간과 충전 시간을 입력하세요",
+      "station_spares_missing": "예비 배터리 수가 없는 교체장치 {{count}}개: {{names}} — 설비 타입 제원에 예비 배터리 수를 입력하세요",
+      "unnamed_swap_station": "교체장치 (개체 미지정)",
+      "too_few_spare_batteries": "예비 배터리 {{spares}}개 < 필요 {{need}}개 (로봇 {{units}}대 × 충전 시간 ÷ 가동 시간의 합) — 교체장치의 예비 배터리 수를 늘리거나 로봇 모델의 시간값을 확인하세요",
+      "policy_unread": "정책을 읽을 수 없어 검사하지 않았습니다",
+      "payloads_gone": "선언한 운반물 {{count}}개가 등록되어 있지 않습니다 — 구성 탭 「운반물」에서 선언을 고치세요",
+      "payloads_uncarried": "배정 로봇이 나를 수 없는 운반물 {{count}}개: {{payloads}} — 그 운반물을 다루는 로봇 모델을 배정하거나 선언에서 빼세요",
+      "payload_no_forklift": "「{{name}}」(팔레트 — 포크 로봇 없음)",
+      "payload_no_slot": "「{{name}}」(적재 자리가 있는 로봇 없음)",
+      "payload_handling_missing": "적재 방식이 없는 운반물 {{count}}개: {{names}} — 「운반물」 화면에서 적재 방식을 입력하세요",
+      "too_few_wait_nodes": "대기 가능 노드 {{nodes}}개 < 배정 로봇 {{robots}}대 — 노드 카드에서 「정비 · 대기 지점」을 켜거나 대기 영역을 그리세요",
+      "links_duplicated": "같은 노드쌍에 링크가 둘 이상입니다 ({{count}}건): {{links}} — 하나만 남기세요",
+      "links_zero_speed": "속도 제한이 0 인 링크 {{count}}개: {{links}} — 0 은 통행 불가입니다. 미지정이면 비워 두세요",
+      "links_crossing": "노드 없이 겹치거나 교차하는 링크 {{count}}쌍: {{pairs}} — 만나는 자리에 노드를 두거나 링크를 옮기세요",
+      "ports_unreachable": "로봇이 닿을 수 없는 포트 {{count}}개: {{ports}} — 접점 노드로 들어오는 링크(방향)를 확인하세요",
+      "port_node_off": "{{port}} @ {{node}} (노드가 꺼져 있음)",
+      "port_no_inbound": "{{port}} @ {{node}} (들어오는 링크 없음)",
+      "docks_wrong": "도크가 맞지 않는 포트 {{count}}건: {{ports}} — 접점에 「도크」 · 「회전 불가」를 달고, 진입 노드 하나에서만 드나들게 진입 · 반대 링크를 정밀 주행으로 그리고 자세를 맞추세요. 설비 포트마다 접점 기준 오프셋을 재어 넣으세요",
+      "dock_wrong": "{{ports}} @ {{contact}} ({{why}})",
+      "dock_not_marked": "「도크」 표시 없음",
+      "dock_rotation_allowed": "「회전 불가」 표시 없음",
+      "dock_not_dead_end": "막다른 곳이 아님 — 들어오는 링크 {{ins}}개 · 나가는 링크 {{outs}}개",
+      "dock_not_precise": "진입 · 반대 링크가 정밀 주행이 아님",
+      "dock_curved": "진입 · 반대 링크가 곡선 — 도크는 직선 링크로만 드나듦",
+      "dock_entry_short": "진입 링크 {{length}} m 가 접점 인식 거리 {{radius}} m 이하 — 진입 노드에서 이미 접점에 닿은 것으로 봄",
+      "dock_radii_overlap": "진입 노드 인식 거리 {{entry_radius}} m + 접점 인식 거리 {{radius}} m 가 진입 링크 {{length}} m 이상 — 접점에 선 로봇을 도크 밖으로 봄",
+      "dock_heading_differs": "도착 헤딩과 떠나는 헤딩이 {{degrees}}° 다름 — 접점에서 돌지 않으므로 같아야 함",
+      "dock_offset_missing": "접점 기준 오프셋 없음",
+      "ports_without_protocol": "통신 ID 는 있는데 규약이 없는 포트 {{count}}개: {{names}} — 설비 타입의 포트에 규약을 지정하세요",
+      "ports_unwitnessed": "신호 없는 이재 포트 {{count}}개에 짐을 확인할 근거가 없습니다: {{names}} — 포트에 재하 감지를 표시하거나 짐 센서를 가진 로봇을 배정하세요. 상위 보고만 믿고 운영한다면 이 검사를 예외로 두세요",
+      "targets_unresolved": "레이아웃에 없는 목적지를 가리키는 작업양식 단계 {{count}}개: {{steps}} — 노드 id · 포트 id · 포트 별칭 중 하나여야 합니다",
+      "targets_unresolved_ids": "레이아웃에 없는 목적지를 가리키는 작업양식 단계 {{count}}개: {{steps}} — 노드 id · 포트 id 중 하나여야 합니다(정책 옵션 order_targets = id)",
+      "job_template_step": "「{{name}}」 {{step}}단계 → {{target}}",
+      "curves_too_tight": "「{{model}}」 곡선 하한 반경 {{radius}} mm 보다 급하게 굽는 곡선 {{count}}곳: {{curves}} — 굽는 자리에 노드를 두어 링크를 나누거나 곡선을 펴세요",
+      "curve_min_radius": "{{link}} 곡선 최소 반경 {{radius}} m",
+      "walls_unreadable": "고정된 배경의 벽을 읽을 수 없습니다 — 배경 버전을 다시 발행하세요",
+      "links_through_walls": "벽을 가로지르는 링크 {{count}}개: {{links}} — 노드를 옮기거나 문이면 예외로 두세요",
+      "link_walls": "{{link}} (벽 {{walls}}곳)",
+      "links_parallel_close": "「{{model}}」 폭 {{width}} m 보다 좁게 나란한 링크 {{count}}쌍: {{pairs}} — 한쪽을 옮기거나 예외로 두세요",
+      "two_way_shapes_differ": "두 방향의 모양이 다른 양방향 링크 {{count}}쌍: {{pairs}} — 한 차선은 한 모양이어야 합니다. 한쪽을 지우고 반대 방향으로 다시 그리세요",
+      "two_way_narrow": "「{{model}}」 두 대가 교행하기엔 좁은 양방향 링크 {{count}}쌍 (필요 {{need}} m): {{pairs}} — 링크 카드 「폭」으로 실측을 적거나 예외로 두세요",
+      "two_way_width_unknown": "폭을 알 수 없는 양방향 링크 {{count}}쌍: {{pairs}} — 배경에 양쪽 벽이 없고 링크 카드 「폭」도 비어 있습니다",
+      "drive_missing": "구동방식이 없는 로봇 모델 {{count}}개: {{names}} — 조향식이면 회전 반경도 함께 입력하세요",
+      "turning_radius_missing": "회전 반경이 없는 조향식 로봇 모델 {{count}}개: {{names}} — 「로봇」 화면의 모델에 입력하세요",
+      "turns_too_tight": "「{{model}}」 회전 반경 {{radius}} m 가 돌지 못하는 꺾임 · 곡선 {{count}}곳: {{turns}} — 꺾임 앞뒤 링크를 늘리거나 곡선을 펴거나 예외로 두세요",
+      "tight_turn": "{{node}} ({{from}}→{{node}}→{{to}}) 꺾임 {{angle}}° · 필요 {{need}} m > 링크 {{budget}} m",
+      "door_narrow": "{{door}} {{opening}} m < {{model}} {{width}} m",
+      "door_leaf_node": "{{node}} +{{distance}} m ({{door}}, {{model}})",
+      "overlay_not_object": "오버레이가 객체가 아닙니다",
+      "placement_units_missing": "배치 {{ids}} 가 참조하는 설비 개체가 등록되어 있지 않습니다",
+      "protocol_bodies_missing": "규약 본문이 고정되지 않은 포트 {{count}}: {{ports}}",
+      "rf_ports_unaddressed": "통신 ID 없는 RF 포트 {{count}} — RF 규약은 로봇이 부를 주소가 있어야 합니다 (포트 {{ports}})",
+      "ports_without_node": "접점 없는 포트 {{count}} — 켜진 포트는 로봇이 서는 노드를 알아야 합니다 (포트 {{ports}})",
+      "world_ir_invalid": "월드 IR 조립 실패: {{reason}}",
+      "route_disconnected": "경로 그래프가 이어져 있지 않습니다 — 본체(노드 {{body}}개) 밖 노드 {{count}}개: {{groups}} — 링크 연결과 방향을 확인하세요.",
+      "nodes_isolated": "고립({{nodes}})",
+      "nodes_no_exit": "출구 없음({{nodes}})",
+      "nodes_no_entry": "진입 없음({{nodes}})",
+      "nodes_cut_off": "본체와 오가지 못함({{nodes}})",
+      "background_not_pinned": "고정된 배경 버전이 없습니다 — 배경을 발행하고 그 버전을 고정해야 승격할 수 있습니다",
+      "background_not_published": "고정된 배경 버전이 이 배경의 발행 버전이 아닙니다",
+      "overlay_missing": "오버레이가 없습니다 — 레이아웃을 그려야 승격할 수 있습니다",
+      "overlay_invalid": "오버레이가 구조 검증을 통과하지 못했습니다: {{reason}} — 편집기에서 고쳐 다시 저장하십시오",
+      "rollback_pack_unrecorded": "되살릴 월드팩 기록이 없습니다 — 이 솔루션은 팩 없이 라이브였습니다. 복제해 다시 승격하세요",
+      "rollback_pack_unusable": "기록된 월드팩을 되살릴 수 없습니다 — {{reason}}",
+      "no_engine": "시뮬레이션 엔진이 아직 없어 검사하지 않았습니다",
+      "pins_unresolved": "고정된 소프트웨어 · 규약 · 작업지시서 · 작업양식 · 릴리즈 중 해석되지 않는 것이 있습니다",
+      "port_removed": "{{port}} (삭제됨)"
+    }
+  },
+  "systemNames": {
+    "Probe standard door IR": "프로브 표준 도어 IR",
+    "Probe standard door RF": "프로브 표준 도어 RF",
+    "Probe standard charger": "프로브 표준 충전기",
+    "Probe standard signal-less transfer": "프로브 표준 신호 없는 이재",
+    "Probe standard bidirectional IR": "프로브 표준 양방향 IR",
+    "Probe standard bidirectional RF": "프로브 표준 양방향 RF",
+    "Probe standard transfer IR": "프로브 표준 이재 IR",
+    "Probe standard transfer RF": "프로브 표준 이재 RF",
+    "Probe standard load IR": "프로브 표준 적재 IR",
+    "Probe standard load RF": "프로브 표준 적재 RF",
+    "Generic forklift": "범용 지게차",
+    "Generic cobot": "범용 협동로봇",
+    "Generic humanoid": "범용 휴머노이드",
+    "Generic manipulator": "범용 매니퓰레이터",
+    "Generic quadruped": "범용 4족보행",
+    "Generic AGV": "범용 AGV",
+    "Generic AMR": "범용 AMR",
+    "Generic payload (tracked)": "범용 운반물 (개체 추적)",
+    "Generic payload (untracked)": "범용 운반물 (추적 안 함)",
+    "Charger": "충전기",
+    "Conveyor": "컨베이어",
+    "Door": "도어",
+    "Elevator": "엘리베이터",
+    "Shutter": "셔터",
+    "SwapStation": "배터리 교환소",
+    "Workstation": "작업대"
+  },
+  "systemStages": {
+    "Open request": "개방 요청",
+    "Open confirmed": "개방 확인",
+    "Dock and start": "도킹·개시",
+    "Robot start": "로봇 개시",
+    "Robot drop": "로봇 놓기",
+    "Robot drop done": "로봇 놓기 완료",
+    "Robot dock": "로봇 도킹",
+    "Robot receive done": "로봇 받기 완료",
+    "Robot ready to receive": "로봇 받기 준비",
+    "Robot undock": "로봇 언도킹",
+    "Robot transfer": "로봇 이재",
+    "Robot transfer done": "로봇 이재 완료",
+    "Robot end": "로봇 종료",
+    "Robot ready": "로봇 준비",
+    "Disconnect": "분리",
+    "Equipment receive done": "설비 받기 완료",
+    "Equipment ready to receive": "설비 받기 준비",
+    "Equipment send": "설비 보내기",
+    "Equipment send done": "설비 보내기 완료",
+    "Equipment end": "설비 종료",
+    "Equipment ready": "설비 준비",
+    "Transfer": "이재",
+    "Load": "적재",
+    "End": "종료",
+    "Init": "초기화",
+    "Charge done": "충전 완료",
+    "Charge request": "충전 요청",
+    "Charging": "충전 중",
+    "Pass": "통과",
+    "Close request": "폐쇄 요청",
+    "Close confirmed": "폐쇄 확인"
+  }
+}

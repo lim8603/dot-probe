@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-16_짐과 배터리에 맞춘 주행</title>
+<meta name="claude:search" content="로봇이 실은 짐과 배터리 상태에 맞춰 속도, 가속, 감속을 스스로 낮추는 규칙을 그림으로 설명합니다. 짐마다 달라지는 값을 단계 버튼으로 비교하고, 풀리지 않는 경우를 확인합니다. AMR 적재 주행 한계 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-16 · 상태: 검증 · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-16 · Status: verified · based on the code of 2026-12-25</p>
+<h1 data-l="ko">짐과 배터리에 맞춰 달린다</h1>
+<h1 data-l="en">Drive to suit the load and the battery</h1>
+<p><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF"><span data-l="ko">← 목차</span><span data-l="en">← Contents</span></a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">빈 로봇처럼 달리면 무거운 짐은 제때 멈추지 못하고, 높은 짐은 넘어지거나 액체가 출렁입니다. 감속이 약해지면 감지 영역 안에서 속도를 다 줄이지 못해 급정지하게 됩니다.</p>
+<p data-l="en">Driven like an empty robot, a heavy load cannot stop in time and a tall load may tip or a liquid slosh. With weaker braking the robot cannot finish slowing inside its safety detection area and ends in a hard stop.</p>
+<p class="legend" data-l="ko">로봇 300 kg, 정격 적재 400 kg, 빈 차 설정은 속도 1.0 m/s, 가속과 감속 0.6 m/s².</p>
+<p class="legend" data-l="en">Robot 300 kg, rated load 400 kg, empty setting 1.0 m/s with 0.6 m/s² acceleration and braking.</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. How it works</h2>
+<div class="card">
+<p data-l="ko">로봇이 스스로 정합니다. 속도, 가속, 감속마다 여러 근거 중 <b>가장 낮은 값</b>을 씁니다. 짐 때문에 값이 올라가지는 않습니다.</p>
+<p data-l="en">The robot decides for itself. For speed, acceleration and braking it takes the <b>lowest</b> of several sources. A load never raises a limit.</p>
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">막대가 길수록 세게 가속하거나 제동합니다. 「저크」는 가속이 바뀌는 빠르기이고, 낮을수록 부드럽게 출발하고 섭니다.</p>
+<p class="legend" data-l="en">A longer bar means harder acceleration or braking. "Jerk" is how fast acceleration changes; lower means gentler starts and stops.</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">안 풀리는 경우: 비상정지</h3>
+<h3 data-l="en">Not solved: an emergency stop</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">비상정지와 안전 정지는 짐을 보지 않고 가장 세게 섭니다. 사람과 설비가 먼저이기 때문입니다. 액체가 쏟아지거나 짐이 미끄러질 수 있습니다.</p>
+<p data-l="en">Emergency and safety stops ignore the load and brake as hard as they can, because people and equipment come first. A liquid may spill or a load may slide.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">그 밖에 안 풀리는 경우</h3>
+<h3 data-l="en">Other cases not solved</h3>
+<ul>
+<li data-l="ko">입력한 값만큼만 정확합니다. 높이를 적지 않으면 넘어짐은 계산하지 못하고, 액체의 출렁임과 고정하지 않은 짐은 사람이 정한 숫자에 기댑니다.</li>
+<li data-l="en">It is only as good as the data entered. Without heights, tipping cannot be worked out; sloshing and loose loads rely on numbers a person sets.</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3>
+<h3 data-l="en">Costs and risks</h3>
+<ul>
+<li data-l="ko">짐을 실으면 그만큼 느립니다. 무엇을 실었는지 모르면 가장 느린 값으로 달립니다. 시험에서 같은 주문이 짐에 따라 58초, 63초, 70초(모르는 짐) 걸렸습니다.</li>
+<li data-l="en">A loaded robot is slower. If it does not know what it carries, it drives at the slowest values. In a test the same order took 58 s, 63 s and 70 s (unknown load) depending on the load.</li>
+<li data-l="ko">짐 무게가 비어 있으면 모르는 짐으로 보고 정격 하중으로 계산합니다. 느린 쪽이지만 원인을 모르면 고장처럼 보일 수 있습니다.</li>
+<li data-l="en">A load with no recorded weight counts as the full rated load. This errs on the slow side, but can look like a fault if nobody knows why.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var t=PK.t;
+function canvas(h){return PK.stage({nodes:{},view:[0,0,640,h],scale:1,pad:0})}
+function text(x,y,str,anchor,extra){return '<text x="'+x+'" y="'+y+'" text-anchor="'+(anchor||"middle")+'"'+(extra||"")+'>'+str+'</text>'}
+/* Side view of a robot with a load: 0 none, 1 flat pallet, 2 tall drum. */
+function cart(x,y,kind){
+  var s='<rect x="'+(x-45)+'" y="'+y+'" width="90" height="28" rx="6" fill="var(--a)"/><circle cx="'+(x-28)+'" cy="'+(y+32)+'" r="8" fill="var(--fg)"/><circle cx="'+(x+28)+'" cy="'+(y+32)+'" r="8" fill="var(--fg)"/>'+text(x,y+19,"A",null,' style="fill:var(--paper);font-weight:700"');
+  if(kind===1)s+='<rect x="'+(x-52)+'" y="'+(y-20)+'" width="104" height="18" fill="var(--paper)" stroke="var(--fg)" stroke-width="2"/>';
+  if(kind===2)s+='<rect x="'+(x-22)+'" y="'+(y-74)+'" width="44" height="72" rx="6" fill="var(--paper)" stroke="var(--fg)" stroke-width="2"/><path d="M'+(x-22)+' '+(y-48)+'q11 -9 22 0t22 0" fill="none" stroke="var(--fg)"/>';
+  return s;
+}
+function problem(){
+  var S=canvas(160);
+  return S.svg(cart(100,95,0)+text(100,152,t("빈 차","Empty"))+
+    cart(320,95,1)+text(320,152,t("팔레트 300 kg","Pallet, 300 kg"))+text(320,50,t("더 길게 밀림","slides further"),null,' style="fill:var(--bad);font-weight:700"')+
+    cart(540,95,2)+text(540,152,t("액체 통 150 kg","Liquid drum, 150 kg"))+'<path d="M585 30q20 18 10 42m-8 -8l8 9l6 -11" fill="none" stroke="var(--bad)" stroke-width="3"/>',
+    t("빈 차, 팔레트, 액체 통을 실은 로봇","Robot empty, with a pallet, and with a liquid drum"));
+}
+var LOADS=[
+  [["빈 차","Empty"],.6,.6,null],
+  [["팔레트 300 kg","Pallet 300 kg"],.3,.3,null],
+  [["액체 통 150 kg","Drum 150 kg"],.3,.4,.5],
+  [["모르는 짐","Unknown load"],.26,.26,.5]
+];
+function bars(n,why){
+  var S=canvas(70+n*48);
+  var s=text(175,20,t("가속 m/s²","Accel m/s²"),"start")+text(365,20,t("감속 m/s²","Braking m/s²"),"start")+text(555,20,t("저크 m/s³","Jerk m/s³"),"start");
+  LOADS.slice(0,n).forEach(function(r,i){
+    var y=36+i*48,c=i===n-1?"a":"g";
+    s+=text(20,y+17,t(r[0][0],r[0][1]),"start",' style="font-weight:600"');
+    [1,2].forEach(function(k){
+      var x=k===1?175:365;
+      s+='<rect x="'+x+'" y="'+y+'" width="'+(r[k]*220)+'" height="24" rx="3" fill="var(--'+c+')"/>'+text(x+r[k]*220+6,y+17,r[k].toFixed(2),"start");
+    });
+    s+=text(555,y+17,r[3]==null?t("제한 없음","no limit"):r[3].toFixed(2),"start");
+  });
+  s+=text(20,62+n*48,why,"start",' class="nid"');
+  return S.svg(s,t("짐마다 다른 가속, 감속, 저크 값","Acceleration, braking and jerk for each load"));
+}
+/* Speed scale with the band the liquid shakes in. */
+function band(){
+  var S=canvas(170);
+  function x(v){return 60+v*520}
+  var s='<path d="M'+x(0)+' 90H'+x(1)+'" stroke="var(--lane)" stroke-width="3"/>';
+  [0,0.35,0.55,1].forEach(function(v){s+='<path d="M'+x(v)+' 82v16" stroke="var(--lane)" stroke-width="2"/>'+text(x(v),118,v+" m/s")});
+  s+='<rect x="'+x(.35)+'" y="68" width="'+(x(.55)-x(.35))+'" height="44" fill="url(#hatch16)" stroke="var(--bad)" stroke-width="2"/>'+
+    text(x(.45),58,t("출렁이는 구간","shaking band"),null,' style="fill:var(--bad);font-weight:700"')+
+    '<path d="M'+x(.45)+' 134C'+x(.43)+' 152 '+x(.37)+' 152 '+x(.35)+' 130m-7 8l7 -9l6 10" fill="none" stroke="var(--a)" stroke-width="2.5"/>'+
+    text(x(.47),157,t("0.45로 가라고 하면 0.35로","asked for 0.45, it drives 0.35"),"start",' style="fill:var(--a)"')+
+    text(x(.45),30,t("지날 때는 0.4 m/s² 이상으로","cross it at 0.4 m/s² or more"));
+  return S.svg('<defs><pattern id="hatch16" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="var(--bad)" stroke-width="2"/></pattern></defs>'+s,
+    t("0.35에서 0.55 m/s 사이에는 머물지 않음","The robot does not stay between 0.35 and 0.55 m/s"));
+}
+function box(x,y,w,a,b){return '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="66" rx="8" fill="var(--paper)" stroke="var(--lane)" stroke-width="2"/>'+text(x+w/2,y+27,a,null,' style="font-weight:700"')+text(x+w/2,y+50,b)}
+function arrow(x,y){return '<path d="M'+x+' '+y+'h40m-9 -7l9 7l-9 7" fill="none" stroke="var(--fg)" stroke-width="2.5"/>'}
+function change(){
+  var S=canvas(180);
+  return S.svg(box(60,10,210,t("더 낮은 값이 생김","A lower limit appears"),t("예: 짐을 실음","e.g. a load comes on"))+arrow(300,43)+box(370,10,210,t("바로 적용","Applied at once"),t("달리는 중에도","even while driving"))+
+    box(60,100,210,t("더 높은 값이 생김","A higher limit appears"),t("예: 짐이 사라진 듯 보임","e.g. the load seems gone"))+arrow(300,133)+box(370,100,210,t("선 뒤에 적용","Applied once stopped"),t("고장일 수 있어서","it may be a fault")),
+    t("낮추는 것은 바로, 올리는 것은 선 뒤에","Limits narrow at once and widen only when stopped"));
+}
+function battery(){
+  var S=canvas(170);
+  var rows=[[t("충전량 20 % 이상","Charge 20 % or more"),1,"100 %"],[t("20 % 아래","Below 20 %"),.8,"80 %"],[t("10 % 아래","Below 10 %"),.5,"50 %"]];
+  var s=text(230,20,t("속도","Speed"),"start");
+  rows.forEach(function(r,i){
+    var y=34+i*44;
+    s+=text(20,y+17,r[0],"start",' style="font-weight:600"')+'<rect x="230" y="'+y+'" width="'+(r[1]*330)+'" height="24" rx="3" fill="var(--a)"/>'+text(236+r[1]*330,y+17,r[2],"start");
+  });
+  return S.svg(s,t("충전량이 낮으면 속도를 낮춤","Speed drops when the charge is low"));
+}
+
+var steps=[
+[["빈 차는 현장에서 맞춘 값으로","Empty: the site's setting"],
+ ["로봇이 낼 수 있는 최대보다 낮게 현장이 정한 값입니다.","A value the site sets below what the robot can do at most."],
+ function(){return bars(1,t("근거: 현장 설정","Source: site setting"))}],
+[["무거우면 가속과 감속을 낮춥니다","Heavy: gentler acceleration and braking"],
+ ["모터 힘은 같은데 무게는 두 배입니다. 그래서 0.6이 0.3이 됩니다.","The motors are the same but the weight doubles, so 0.6 becomes 0.3."],
+ function(){return bars(2,t("근거: 로봇과 짐의 총중량","Source: total weight of robot and load"))}],
+[["짐의 성질도 따집니다","The nature of the load counts too"],
+ ["액체 통에는 「액체」 꼬리표를 붙여 가속과 저크의 상한을 정해 둡니다. 감속은 무게에서 나온 값이 더 낮습니다. 높은 짐은 치수로 넘어짐과 회전도 계산합니다.","The drum carries a \"liquid\" tag that caps acceleration and jerk. For braking, the value from weight is lower. For tall loads, tipping and turning are worked out from the size."],
+ function(){return bars(3,t("근거: 꼬리표(가속, 저크) · 총중량(감속)","Source: tag (accel, jerk) · total weight (braking)"))}],
+[["무엇인지 모르면 가장 조심합니다","Unknown: the most careful values"],
+ ["실었는지 모르면 실은 것으로 봅니다. 실을 수 있는 모든 짐 중 가장 낮은 값과 정격 하중 400 kg을 씁니다.","If it cannot tell whether it is loaded, it assumes it is. It takes the lowest values of any load it may carry, at the rated 400 kg."],
+ function(){return bars(4,t("근거: 모든 짐 중 최저 · 정격 하중","Source: lowest of all loads · rated load"))}],
+[["출렁이는 속도는 피합니다","Avoid speeds where the load shakes"],
+ ["어떤 속도 구간에서 짐이 떨리면, 그 구간에 머물지 않고 빠르게 지납니다. 지날 때는 꼬리표의 가속 0.3을 잠깐 넘지만 무게가 허락하는 0.4는 넘지 않습니다.","If a load shakes within a range of speeds, the robot does not cruise there and crosses it quickly. While crossing it briefly exceeds the tag's 0.3, never the 0.4 its weight allows."],
+ function(){return band()}],
+[["낮출 때는 바로, 올릴 때는 선 뒤에","Lower at once, raise only when stopped"],
+ ["감속이 약해지면 감지 영역 안에서 다 멈출 수 있게 최고 속도도 함께 낮춥니다.","When braking gets weaker, the top speed is lowered too, so the robot can still finish slowing inside its safety detection area."],
+ function(){return change()}],
+[["배터리가 낮아도 늦춥니다","A low battery slows it too"],
+ ["배터리가 뜨겁거나 찰 때도 낮춥니다. 배터리가 전류 한도를 알려 주면 가속과 감속을 그 값에 맞춥니다.","A hot or cold battery slows it as well. If the battery reports current limits, acceleration and braking follow them."],
+ function(){return battery()}]
+];
+PK.stepper("fig-step",steps);
+
+PK.onLang(function(){
+  document.getElementById("fig-problem").innerHTML=problem();
+  var S=canvas(130);
+  document.getElementById("fig-limit").innerHTML=S.svg(cart(270,75,2)+S.octagon([190,70])+text(190,104,t("비상정지","E-stop"),null,' style="fill:var(--bad);font-weight:700"')+
+    '<path d="M330 20q24 4 30 26m-12 -6l12 8l2 -14" fill="none" stroke="var(--bad)" stroke-width="3"/>'+text(380,40,t("쏟아질 수 있음","may spill"),"start",' style="fill:var(--bad);font-weight:700"'),
+    t("비상정지하면 액체 통의 짐이 쏟아질 수 있음","An emergency stop may spill the drum"));
+});
+})();
+</script>
+</body>
+</html>

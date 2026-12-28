@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 84e50e352f8bf9ac87120b8756f6a141f20b8063c9c027c335a7c6c8d792a06e # shrinks to case = Case { a_witness: Link { up: true, flips: [6100] }, a_b: Link { up: false, flips: [10100] }, b_witness: Link { up: true, flips: [] }, b_offset: 1000, claim_delays: [5100] }
+cc 1bc9f4e815b18fc9a620b8a4b432690d5913b3b63b7071a2cfef302848700af4 # shrinks to case = Case { a_witness: Link { up: true, flips: [0] }, a_b: Link { up: true, flips: [22100] }, b_witness: Link { up: true, flips: [0, 0] }, b_offset: 0, claim_delays: [0] }
+cc eb096503c48676fbf7ff9c9ba165c424410a53bb06562d2d1de9c4df9c675ea9 # shrinks to case = Case { a_witness: Link { up: false, flips: [] }, a_b: Link { up: true, flips: [] }, b_witness: Link { up: false, flips: [0] }, b_offset: 0, claim_delays: [0], b_behind: Link { up: false, flips: [100] }, b_restart: Some(14100), a_dies: Some(2100) }

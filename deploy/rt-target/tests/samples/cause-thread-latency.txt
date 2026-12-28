@@ -1,0 +1,33 @@
+  Saving trace to timerlat_trace.txt
+                                     Timer Latency                                                                                       
+  0 00:00:02   |          IRQ Timer Latency (us)        |         Thread Timer Latency (us)      |    Ret user Timer Latency (us)
+CPU COUNT      |      cur       min       avg       max |      cur       min       avg       max |      cur       min       avg       max
+  0 #20        |        0         0         0        10 |        5         5         7        16 |        7         7         9        19
+  1 #19        |        0         0         0         0 |        7         5         6        12 |        9         7         9        14
+  2 #20        |       10         0         0        10 |       19         5         7        19 |       22         7        10        22
+  3 #20        |        0         0         0         0 |        5         5         5         7 |        8         7         7         9
+  4 #20        |        0         0         0         0 |        5         5         5         8 |        8         7         8        10
+  5 #20        |        0         0         0        10 |        5         5         6        15 |        8         7         8        18
+  6 #19        |        1         1         1         1 |       10         9        10        12 |       13        13        13        16
+  7 #19        |        1         1         1         2 |       10        10        10        12 |       14        13        13        16
+  8 #20        |        0         0         0         0 |        7         5         6         7 |       10         8         9        10
+  9 #20        |        0         0         0         0 |        6         5         6         7 |        9         8         9        11
+ 10 #20        |        0         0         0         0 |        6         5         5         6 |        9         7         8         9
+ 11 #19        |        0         0         0         1 |        6         4         5         7 |        8         7         7         9
+ 12 #20        |        0         0         0         0 |        5         5         5         7 |        8         7         8        10
+ 13 #20        |        0         0         0         0 |        6         5         5         7 |        9         7         8        10
+ 14 #19        |        1         1         1         3 |       10         9        10        14 |       13        13        14        18
+ 15 #19        |        1         1         1         1 |       10         9        10        11 |       14        13        13        15
+---------------|----------------------------------------|----------------------------------------|---------------------------------------
+ALL #314    e0 |                  0         0        10 |                  4         7        19 |                  7         9        22
+timerlat hit stop tracing
+## CPU 2 hit stop tracing, analyzing it ##
+  IRQ handler delay:                                         9.66 us (43.82 %)
+  IRQ latency:                                              10.66 us
+  Timerlat IRQ duration:                                     6.19 us (28.07 %)
+  Blocking thread:                                           1.55 us (7.04 %)
+                    stress-ng-vm:6034                        1.55 us
+------------------------------------------------------------------------
+  Thread latency:                                           22.06 us (100%)
+
+Max timerlat IRQ latency from idle: 3.04 us in cpu 14

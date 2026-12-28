@@ -1,0 +1,82 @@
+# The development stack's fork robot (deploy/run-local-stack.ps1 -Conduit -Fork):
+# dev-amr.toml with its conveyor swapped for a lift that works ports as a fork. It
+# reaches the demo world's racks, whose load surfaces stand 300 and 1300 mm up:
+# a pick comes in under_mm below a surface and lifts to over_mm above it, so the
+# fork spans 80 to 1580 mm. It works through its front, the default face.
+
+[robot]
+name = "dev-fork"
+control_interval_ms = 20
+
+[self_test]
+brake = "none"
+brake_release_test = false
+main_contactor = "none"
+localization_motion = "none"
+
+# The pose is simulated and always found; the roster sets where each robot starts.
+[simulation]
+level = "localization"
+
+[algorithms.localization]
+type = "reflector"
+
+[algorithms.navigation]
+type = "stub"
+
+[algorithms.perception]
+type = "stub"
+
+[[devices]]
+id = "battery_main"
+type = "virtual_battery"
+initial_soc = 0.85
+drain_per_cycle = 0.00001
+# Drains drain_per_cycle each read at full draw, driving at full_draw_mps,
+# and idle_drain_per_cycle standing; in proportion to the speed between.
+# Assumed: about 2 A standing (computer, scanners, controllers) against
+# 20 A driving flat out on a 48 V pack.
+idle_drain_per_cycle = 0.000001
+full_draw_mps = 1.5
+
+# The equipment at a port answers the handshake as `scenario` says: "normal", or
+# "stall:N", "error:N" or "silent" from step N, or "misplaced" (run-local-stack -RobotEquipment).
+[[devices]]
+id = "pio"
+type = "virtual_pio"
+scenario = "normal"
+
+# It checks a rack that trades no signals with its own payload sensors (ADR-085):
+# from the entry node before it drives in, and at the fork's root before it lifts.
+[[devices]]
+id = "payload_scan"
+type = "virtual_payload_scan"
+
+[[devices]]
+id = "fork_seat"
+type = "virtual_fork_seat"
+
+# Level and still; the localization reads it.
+[[devices]]
+id = "imu"
+type = "virtual_imu"
+
+# A fork needs to sense the payload on it: a transfer ends on the robot's own sensor.
+[attachment]
+id = "fork-1"
+type = "virtual_lift"
+rate_m_s = 0.5
+up_limit_m = 1.5
+load_sensor = true
+
+[fork]
+lowered_mm = 80
+raised_mm = 1580
+under_mm = 30
+over_mm = 50
+tolerance_mm = 4
+wait_s = 10
+
+[docking]
+tolerance_m = 0.005
+tolerance_rad = 0.01

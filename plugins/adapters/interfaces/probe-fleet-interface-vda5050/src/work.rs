@@ -1,0 +1,218 @@
+//! What the fleet asks of a robot, as VDA 5050 actions.
+
+use probe_fleet_interface::types::{HOST_EXTRA_KEY, Interrupt, TaskSpec};
+use probe_fleet_interface::{AdapterError, EquipmentStep};
+
+use crate::messages::{Action, ActionParameter, BlockingType};
+
+/// The action that has a robot charge. It is done once charging has begun.
+pub const START_CHARGING: &str = "startCharging";
+/// The action that ends it.
+pub const STOP_CHARGING: &str = "stopCharging";
+/// The action, and the fleet's task, of taking a load on.
+pub const PICK: &str = "pick";
+/// The parameter by which a `pick` or a `drop` names the type of its load.
+pub const LOAD_TYPE: &str = "loadType";
+/// The fleet's task of charging, which lasts until the fleet calls it off.
+pub const CHARGE: &str = "charge";
+
+/// The actions a robot does on the last node of `task`'s route: none for a task
+/// that only drives. The order gives them their ids.
+///
+/// `names_load` says whether the robot is to be told the payload type of the work.
+/// What the upstream itself gives as the load type stands.
+///
+/// The standard names the common ones (`pick`, `drop`, `startCharging`), and has
+/// the robot itself talk to the station while they run. A task of another type
+/// goes out under its own name, for a robot whose factsheet lists it.
+///
+/// # Errors
+///
+/// [`AdapterError::UnsupportedCapability`] for what an order has no place for: a
+/// payload slot by its name, a door the robot would have to signal, and equipment that is
+/// to let the robot in first (ADR-094 D5).
+pub fn task_actions(
+    task: &TaskSpec,
+    names_load: impl Fn(&str) -> bool,
+) -> Result<Vec<Action>, AdapterError> {
+    if let Some(slot) = task.equipment.as_ref().and_then(|e| e.slot.as_ref()) {
+        return Err(AdapterError::UnsupportedCapability(format!(
+            "a VDA5050 order cannot name payload slot `{slot}`"
+        )));
+    }
+    if let Some(step) = task.equipment.as_ref().filter(|step| lets_in_first(step)) {
+        return Err(AdapterError::UnsupportedCapability(format!(
+            "a VDA5050 order cannot have the robot wait for equipment `{}` to let it in",
+            step.equipment_id
+        )));
+    }
+    if !task.doors.is_empty() {
+        return Err(AdapterError::UnsupportedCapability(
+            "a VDA5050 robot does not signal the doors on its route".to_owned(),
+        ));
+    }
+    if task.task_type == "navigate" {
+        return Ok(Vec::new());
+    }
+    if task.task_type == CHARGE {
+        // The standard gives it no parameter: the robot charges where it stands.
+        return Ok(vec![hard(instant(START_CHARGING, String::new()))]);
+    }
+    let mut parameters = Vec::new();
+    if let Some(step) = &task.equipment {
+        parameters.push(ActionParameter {
+            key: "stationName".to_owned(),
+            value: step.port.clone().into(),
+        });
+    }
+    parameters.extend(host_extra(task));
+    if let Some(kind) = task.payload.as_deref().filter(|kind| names_load(kind))
+        && !parameters.iter().any(|p| p.key == LOAD_TYPE)
+    {
+        parameters.push(ActionParameter {
+            key: LOAD_TYPE.to_owned(),
+            value: kind.into(),
+        });
+    }
+    Ok(vec![Action {
+        action_type: task.task_type.clone(),
+        action_id: String::new(),
+        blocking_type: BlockingType::Hard,
+        action_parameters: parameters,
+    }])
+}
+
+/// Whether the equipment is to let the robot in before it drives there: one whose protocol
+/// trades no signals gives no leave.
+fn lets_in_first(step: &EquipmentStep) -> bool {
+    let protocol = step.protocol.as_ref();
+    protocol.is_some_and(|protocol| protocol.medium != "NONE")
+}
+
+/// `action`, with nothing else done beside it.
+const fn hard(mut action: Action) -> Action {
+    action.blocking_type = BlockingType::Hard;
+    action
+}
+
+/// The upstream's own data on the task, one parameter to an entry: the names
+/// belong to the upstream and the robot's maker. Sorted, so the same task makes
+/// the same message. See ADR-036.
+fn host_extra(task: &TaskSpec) -> Vec<ActionParameter> {
+    let Some(extra) = task.parameters.get(HOST_EXTRA_KEY) else {
+        return Vec::new();
+    };
+    let Some(entries) = extra.as_object() else {
+        return vec![ActionParameter {
+            key: HOST_EXTRA_KEY.to_owned(),
+            value: extra.clone(),
+        }];
+    };
+    let mut parameters: Vec<ActionParameter> = entries
+        .iter()
+        .map(|(key, value)| ActionParameter {
+            key: key.clone(),
+            value: value.clone(),
+        })
+        .collect();
+    parameters.sort_by(|a, b| a.key.cmp(&b.key));
+    parameters
+}
+
+/// The instant action that pauses the robot or lets it go on; `None` for an
+/// interrupt that is not one.
+///
+/// The standard has no emergency stop for the fleet to ask for. A pause is the
+/// nearest it has: the robot stops driving, and its own safety functions stay
+/// what they are. A cancel is the order's to make
+/// ([`OrderBook::cancel`](crate::order::OrderBook::cancel)), a release and a
+/// speed cap go out with the order's next update.
+#[must_use]
+pub fn pause_action(interrupt: &Interrupt, action_id: String) -> Option<Action> {
+    let action_type = match interrupt {
+        Interrupt::Pause | Interrupt::EmergencyStop => "startPause",
+        Interrupt::Resume => "stopPause",
+        _ => return None,
+    };
+    Some(instant(action_type, action_id))
+}
+
+/// An instant action without parameters.
+#[must_use]
+pub fn instant(action_type: &str, action_id: String) -> Action {
+    Action {
+        action_type: action_type.to_owned(),
+        action_id,
+        blocking_type: BlockingType::None,
+        action_parameters: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe_fleet_interface::equipment::EquipmentStep;
+    use uuid::Uuid;
+
+    fn step(slot: Option<&str>) -> EquipmentStep {
+        EquipmentStep {
+            equipment_id: "EQ-1".into(),
+            port: "P-1".into(),
+            contact_node: "N-1".into(),
+            level: None,
+            contact_offset: None,
+            dock_tolerance: None,
+            direction: None,
+            protocol: None,
+            comm_id: None,
+            retries: 0,
+            slot: slot.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_task_that_only_drives_has_no_action() {
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        assert_eq!(task_actions(&task, |_| false).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn a_pick_names_its_station_and_carries_the_upstreams_data_in_order() {
+        let task = TaskSpec::new(Uuid::new_v4(), "pick")
+            .with_equipment(step(None))
+            .with_param(
+                HOST_EXTRA_KEY,
+                serde_json::json!({"recipe": "R-77", "height_mm": 350}),
+            );
+        let actions = task_actions(&task, |_| false).unwrap();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].action_type, "pick");
+        assert_eq!(actions[0].blocking_type, BlockingType::Hard);
+        let keys: Vec<&str> = actions[0]
+            .action_parameters
+            .iter()
+            .map(|p| p.key.as_str())
+            .collect();
+        assert_eq!(keys, ["stationName", "height_mm", "recipe"]);
+    }
+
+    /// An order has no place for a payload slot: a task that names one is refused,
+    /// not sent without it.
+    #[test]
+    fn a_task_that_names_a_slot_is_refused() {
+        let task = TaskSpec::new(Uuid::new_v4(), "pick").with_equipment(step(Some("A2")));
+        assert!(matches!(
+            task_actions(&task, |_| false),
+            Err(AdapterError::UnsupportedCapability(why)) if why.contains("A2")
+        ));
+    }
+
+    #[test]
+    fn an_emergency_stop_goes_out_as_a_pause_and_a_cancel_not_at_all() {
+        let of = |i: &Interrupt| pause_action(i, "a".into()).map(|a| a.action_type);
+        assert_eq!(of(&Interrupt::EmergencyStop).as_deref(), Some("startPause"));
+        assert_eq!(of(&Interrupt::Resume).as_deref(), Some("stopPause"));
+        let task_id = Uuid::new_v4();
+        assert_eq!(of(&Interrupt::CancelTask { task_id }), None);
+    }
+}

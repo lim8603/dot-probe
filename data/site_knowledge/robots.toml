@@ -1,0 +1,88 @@
+# Robot archetypes: one body and payload kind within a size class (small |
+# medium | large | forklift). `length` and `width` are required (m); they and
+# `turning_radius` feed the promotion gate's geometry, so they rest on grade A
+# facts, testimony or an assumption. Other values (`payload` in kg, speeds)
+# may rest on any record. Format: `servers/solution/src/seed/catalog.rs`.
+#
+# [[robot]]
+# id = "roll_lift"
+# code = "RL"                              # two capitals: the serial's part (RL-001)
+# name = "..."
+# label = "..."                           # English: the name a seed gives a model
+# size_class = "large"
+# statement = "..."
+# industry = ["secondary_battery"]          # empty = any
+# values.length = { value = 1.0, unit = "m", basis = { testimony = "M-07" } }
+# values.width = { value = 0.8, unit = "m", basis = { assumption = "A-001" } }
+
+[[robot]]
+id = "small_lift"
+code = "SL"
+name = "소형 잠입 리프트 AMR"
+label = "Small under-ride lift AMR"
+size_class = "small"
+statement = "카트 · 랙 · 소형 팔레트 밑으로 들어가 리프트로 들어 올려 나르는 1 m 급 AMR 이다."
+values.length = { range = { min = 0.948, max = 1.152 }, unit = "m", basis = { fact = ["F-0093", "F-0097", "F-0100", "F-0103"] } }
+values.width = { range = { min = 0.635, max = 0.83 }, unit = "m", basis = { fact = ["F-0094", "F-0098", "F-0101", "F-0104"] } }
+values.turning_radius = { range = { min = 0.48, max = 0.615 }, unit = "m", basis = { fact = ["F-0095", "F-0099", "F-0102", "F-0105"] } }
+values.payload = { range = { min = 600, max = 1500 }, unit = "kg", basis = { fact = ["F-0096"] } }
+
+[[robot]]
+id = "small_conveyor_top"
+code = "CT"
+name = "소형 컨베이어 탑 AMR"
+label = "Small conveyor-top AMR"
+size_class = "small"
+statement = "차체 위 롤러 · 벨트 컨베이어로 라인 설비와 트레이 · 매거진을 주고받는 1 m 급 AMR 이며, 설비 포트에 거의 닿게 붙어 이재한다."
+values.length = { range = { min = 0.95, max = 1.45 }, unit = "m", basis = { fact = ["F-0106"] } }
+values.width = { range = { min = 0.63, max = 0.99 }, unit = "m", basis = { fact = ["F-0107"] } }
+values.turning_radius = { range = { min = 0.4975, max = 0.76 }, unit = "m", basis = { fact = ["F-0108"] } }
+values.payload = { range = { min = 100, max = 400 }, unit = "kg", basis = { fact = ["F-0109"] } }
+
+[[robot]]
+id = "medium_lift"
+code = "ML"
+name = "중형 리프트 AMR"
+label = "Medium lift AMR"
+size_class = "medium"
+statement = "2 t 급 짐 밑으로 들어가 리프트로 들어 올려 나르는 1.5 m 급 AMR 이다."
+values.length = { value = 1.523, unit = "m", basis = { fact = ["F-0110"] } }
+values.width = { value = 1.15, unit = "m", basis = { fact = ["F-0111"] } }
+values.turning_radius = { value = 0.89, unit = "m", basis = { fact = ["F-0112"] } }
+values.payload = { value = 2000, unit = "kg", basis = { fact = ["F-0113"] } }
+
+[[robot]]
+id = "roll_lift"
+code = "RL"
+name = "롤 운반 리프트 로봇"
+label = "Roll lift robot"
+size_class = "large"
+statement = "이차전지 전극 롤을 축을 좌우로 눕혀 차체 위 받침에 싣고, 리프트를 올린 채 롤 축과 나란한 긴 면을 앞세워 설비에 들어가 리프트를 내려 걸쇠에 걸어 두고 뒤로 빠지는 리프트형 로봇이다(캔틸레버형이 아니다). 롤 길이가 차체 좌우 폭을 정해 폭이 앞뒤 길이보다 크며, 치수와 적재는 공개된 극판 롤 운반 AMR 한 기종의 값이다."
+industry = ["secondary_battery"]
+values.length = { value = 1.3, unit = "m", basis = { fact = ["F-0142"] } }
+values.width = { value = 1.68, unit = "m", basis = { fact = ["F-0141"] } }
+values.payload = { value = 1000, unit = "kg", basis = { fact = ["F-0143"] } }
+
+[[robot]]
+id = "module_pack_carrier"
+code = "MP"
+name = "모듈 · 팩 운반 대형 AMR"
+label = "Module and pack carrier AMR"
+size_class = "large"
+statement = "이차전지 모듈 · 팩 구역에서 모듈 · 팩과 그 지그를 리프트나 적재판에 싣고 나르는 2 m 급 AMR 이다."
+industry = ["secondary_battery"]
+values.length = { range = { min = 1.837, max = 2.1 }, unit = "m", basis = { fact = ["F-0114", "F-0117"] } }
+values.width = { range = { min = 1.0, max = 1.283 }, unit = "m", basis = { fact = ["F-0115", "F-0118"] } }
+values.payload = { range = { min = 1000, max = 2500 }, unit = "kg", basis = { fact = ["F-0116", "F-0119"] } }
+
+[[robot]]
+id = "pallet_forklift"
+code = "PF"
+name = "팔레트 무인 지게차"
+label = "Autonomous pallet forklift"
+size_class = "forklift"
+statement = "반입 · 출하 구역에서 팔레트를 포크로 떠서 나르는 1.5 t 급 무인 지게차이며, 보통 공정 구역과 따로 나눈 구역에서 다닌다. 길이는 포크를 포함한다."
+values.length = { range = { min = 2.543, max = 2.63 }, unit = "m", basis = { fact = ["F-0120", "F-0122"] } }
+values.width = { range = { min = 1.25, max = 1.344 }, unit = "m", basis = { fact = ["F-0121", "F-0123"] } }
+values.turning_radius = { value = 1.33, unit = "m", basis = { fact = ["F-0124"] } }
+values.payload = { value = 1500, unit = "kg", basis = { fact = ["F-0125"] } }
