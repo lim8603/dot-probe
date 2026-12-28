@@ -165,7 +165,7 @@
       "SAFETY_SPEED_MONITOR_TRIP": "The safety controller's speed monitoring cut the drive",
       "PIO_TRANSFER_FAULT": "The PIO handshake failed while the payload was moving (a step timed out, the equipment raised an error or the link dropped)",
       "LIFT_HEIGHT_NOT_REACHED": "The lift did not reach its working height",
-      "TRANSFER_LOAD_MISMATCH": "After the transfer, the fork's payload sensor disagrees with the upstream",
+      "TRANSFER_LOAD_MISMATCH": "It is not confirmed whether the payload is on the robot or at the equipment, so the robot stands in the dock — check on site where the payload is, then resume by picking that place, or drive the robot out to the entry node by hand. If the robot's load sensor is broken, only driving it out by hand works",
       "PIO_HALTED_IN_DOCK": "The handshake ended with the robot still in the dock — check the dock and the robot on site, then reset it on the robot",
       "PATH_LEG_UNDRIVABLE": "The robot cannot drive a leg of its path (it cannot hold the heading the leg asks for, or starts heading wrong where it may not turn)",
       "PRECISE_LEG_MISSED": "The robot stopped at the end of a precise leg with its heading out of tolerance",
