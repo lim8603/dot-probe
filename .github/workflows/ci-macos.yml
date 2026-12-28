@@ -1,0 +1,24 @@
+name: CI macOS
+
+# The macOS leg of the Rust matrix, apart from CI: GitHub's macOS runners are at
+# times not to be had at all, and a run that waits for one, or is dropped for want
+# of one, must not hold up or colour what Linux and Windows found.
+#
+# It runs once a night on develop, and by hand before a release or a hotfix is
+# merged into main: `gh workflow run ci-macos.yml --ref <branch>`.
+#
+# The job itself is CI's own, so the two cannot drift apart. No `concurrency` here:
+# the called workflow's group carries this workflow's name already.
+on:
+  schedule:
+    - cron: '0 18 * * *' # 03:00 in Korea
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    uses: ./.github/workflows/ci.yml
+    with:
+      only: rust-macos

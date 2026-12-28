@@ -80,7 +80,7 @@ feature/<좌석>-<주제> · release/x.y.z · hotfix/x.y.z
 | release · hotfix → main | Quality Gate 와 CI 통과 + Master 승인 → `--no-ff` · 태그 → 같은 변경을 `develop` 에도 합친다 |
 | 합친 뒤 | 작업 브랜치는 지운다. `main` · `develop` 의 강제 푸시와 삭제는 막혀 있다 |
 
-> CI 는 `main` · `develop` 푸시에만 저절로 돈다. `release/*` · `hotfix/*` 는 합치기 전에 `gh workflow run ci.yml --ref <브랜치>` 로 돌린다.
+> CI 는 `main` · `develop` 푸시에만 저절로 돈다. `release/*` · `hotfix/*` 는 합치기 전에 `gh workflow run ci.yml --ref <브랜치>` 와 `gh workflow run ci-macos.yml --ref <브랜치>` 로 돌린다.
 
 **커밋 분리 원칙**
 
