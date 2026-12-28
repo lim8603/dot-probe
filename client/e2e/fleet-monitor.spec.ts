@@ -5627,6 +5627,16 @@ test('monitor - the map is built once, so a language switch still relabels the m
   }
 });
 
+test('monitor - the minimap folds away while the whole site is in view', async ({ page, request, cleanup }) => {
+  const live = await seedLiveSolution(request, cleanup);
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  // In view as a whole, the site's view box covers the minimap, its button's corner included.
+  await page.getByRole('button', { name: '미니맵 접기' }).click({ timeout: 5_000 });
+  await expect(page.getByRole('button', { name: '미니맵 펼치기' })).toHaveAttribute('aria-expanded', 'false');
+});
+
 const BREAKER_ALARM = {
   code: 'robot_circuit_breaker_tripped',
   grade: 'Warning',
