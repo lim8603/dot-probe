@@ -1,40 +1,20 @@
 name: CI
 
-# This repository is private, so every run spends the account's included Actions
-# minutes (GitHub Free: 2,000/month, reset at the billing cycle; runs are blocked
-# outright once they are gone, since there is no payment method on file).
+# The repository is public, so GitHub-hosted runners cost nothing and every code
+# push runs this workflow. The conditions live in the CI policy section of
+# CLAUDE.md, not here; restating them in two places is how they drift.
 #
-# The matrix is not cheap. Included minutes are consumed at 1x on Linux, 2x on
-# Windows and 10x on macOS, and each job rounds up to a whole minute, so the
-# macOS leg, the *shortest* one by wall clock, is about half the spend. Even a
-# run that dies at the first gate costs ~30 minutes, because checkout, toolchain
-# and protoc happen first.
+# A push that only moves prose is skipped by `paths-ignore`: nothing under test
+# reads a Markdown file, and if a `.md` ever becomes a fixture this list has to
+# lose that pattern. `paths-ignore` applies to `push` only; pull requests keep the
+# full matrix, since cross-OS defects (paths, line endings, processes) show only
+# on the leg of the OS that has them.
 #
-# So a push that only moves prose is not worth a run. Skipping it is safe because
-# nothing under test reads a Markdown file; if a `.md` ever becomes a fixture,
-# this list has to lose that pattern.
+# `[skip ci]` in the head commit of a push silences every workflow that push
+# would have triggered, Security included, and a marker written in the body
+# counts too. It is meant for pushes whose result means nothing.
 #
-# `paths-ignore` applies to `push` only. Pull requests keep the full matrix: that
-# is where cross-OS defects (paths, line endings, processes) have to be caught,
-# and each one shows only on the leg of the OS that has it.
-#
-# ── When this runs at all ───────────────────────────────────────────────────
-#
-# The conditions live in the CI policy section of CLAUDE.md, not here; restating
-# them in two places is how they drift. Overrunning the free minutes blocks runs
-# rather than billing them, so the stake is availability: a meaningful code push
-# runs, and `[skip ci]` is what you add when there is nothing to verify.
-#
-# Before relying on the marker:
-#
-#   - `[skip ci]` is read from the **head commit of the push**, and it silences
-#     *every* workflow that push would have triggered, not just this one. That
-#     includes Security, which is acceptable because its per-push run is only a
-#     report; the blocking audit is the manual dispatch run (ADR-040).
-#   - Forgetting the marker makes CI run. That is the direction to fail in: a
-#     wasted run is recoverable, a check that quietly did not happen is not.
-#   - If minutes ever need cutting, cut the macOS leg first, not the Linux legs
-#     that look busiest.
+# The macOS leg is the longest by wall clock and queues when runners are busy.
 #
 # `workflow_dispatch` is the way to verify something without pushing to do it.
 on:

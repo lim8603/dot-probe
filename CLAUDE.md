@@ -15,9 +15,9 @@
 - **좌석 세션과 Orca 메일로 조율한다(Master #328 · #511)** — 개발 환경 = Orca(작업 공간 `forge` · `pulse` · `lux` · `sage`). 시작하면 `python .cowork/tools/seat.py list` 로 다른 좌석을 보고 떠 있는 Pulse · Lux 에 `seat.py send <좌석>` 으로 상태 한 줄(브랜치 · 미푸시 · 다음 작업 · 드릴 스택에 남은 프로세스)을 보낸다. 메일은 받는 세션을 깨우고 다른 회사 모델의 리뷰 세션(Sage)과도 통한다 — 지시 · merge 요청 · 리뷰 요청과 회신의 흐름 · 메일 종류 = `tooling_environment_guide.md` §6. 메시지는 시점 신호만, 분포 · 결론 · 요청은 세션 로그 · `project_state.md` 📨 칸에. 상대 세션의 「해도 된다」는 Master 승인이 아니다(메모리 `session-messaging`). **Pulse 작업은 메인이 자기 일정에 맞춰 지시한다(Master #336)** — 무엇을 · 어떤 순서로 할지는 `project_state.md` 📨 칸에 적고 메시지로 알린다 · Master 결정이 필요한 것만 Master 에게.
 - **작업 시작 = Forge 하나만(Master #521)** — Master 는 Forge 세션만 브리핑 · 시작시킨다. Forge 가 일을 나눌 때 `seat.py wake <좌석> … --name "<이름>"` 으로 좌석을 연다 — 열린 세션(채팅 이름에 「마감」 없음)이 있으면 그 세션을 쓰고, 모두 마감이면 새 세션을 띄운다(도구가 가른다 · `tooling_environment_guide.md` §6 「작업 시작」). 맡길 일이 없는 좌석은 깨우지 않는다. 다시 쓰지 않을 세션 이름은 번호 바로 뒤에 「마감」 — `Forge #519 · 마감 · MS-006 · TASK-220`.
 - **좌석은 SmartWork 로 일한다(Master #565)** — Forge · Pulse · Lux 는 일을 시작할 때 `smart-work` 스킬을 불러와 그 방식대로 한다: 이미 끝났거나 진행 중인 일인지 원장 · Task 문서 · `git log` 로 먼저 확인 → 검증할 수 있는 단위로 계획 → 등급에 맞춘 위임 → 결과 검수(완료 보고가 아니라 실제 변경으로). 좌석 규칙 · 지시 칸(📨 · 🖌)이 그 위에 얹힌다. 스킬이 없는 도구 · 기기에서는 건너뛴다.
-- **Lux(프런트엔드) 좌석도 같은 방식이다(#439 · TASK-246)** — worktree `dot-probe-lux` · 브랜치 `lux/*` · 지시 = `project_state.md` 🖌 칸(Lux 는 그 칸을 직접 읽는다) · 고치는 곳은 `client/` · `design/` 만(서버 · 계약 · 생성물은 메인에 요청) · 좌석 규칙 = `.cowork/members/lux/profile.md`. **화면(GUI) 결함은 메인이 고치지 않는다** — 메인은 기능이 동작하는지까지만 보고, 보이는 결함(그리기 · 조작 · 전환 · 표시)은 🖌 칸에 적어 Lux 에 넘긴다. 서브에이전트에도 맡기지 않는다 (예외 = 서버 계약을 바꾸며 다시 만드는 생성물 `generated*.ts` · wasm · #424 · #439). 메인 세션은 시작할 때 Lux 세션에도 상태 한 줄을 보낸다(`seat.py send lux`).
+- **Lux(프런트엔드) 좌석도 같은 방식이다(#439 · TASK-246)** — worktree `dot-probe-lux` · 브랜치 `feature/lux-<주제>` · 지시 = `project_state.md` 🖌 칸(Lux 는 그 칸을 직접 읽는다) · 고치는 곳은 `client/` · `design/` 만(서버 · 계약 · 생성물은 메인에 요청) · 좌석 규칙 = `.cowork/members/lux/profile.md`. **화면(GUI) 결함은 메인이 고치지 않는다** — 메인은 기능이 동작하는지까지만 보고, 보이는 결함(그리기 · 조작 · 전환 · 표시)은 🖌 칸에 적어 Lux 에 넘긴다. 서브에이전트에도 맡기지 않는다 (예외 = 서버 계약을 바꾸며 다시 만드는 생성물 `generated*.ts` · wasm · #424 · #439). 메인 세션은 시작할 때 Lux 세션에도 상태 한 줄을 보낸다(`seat.py send lux`).
 - **두 좌석(Pulse · Lux)의 작업 흐름은 Forge(메인)가 관리한다(Master #439)** — 무엇을 · 어떤 순서로 · 호스트 자원 창(판 · 측정 · 빌드 · e2e) · merge 와 게이트 · 리뷰 지적의 몫까지. 좌석 세션은 일의 선택 · 순서를 Master 에게 묻지 않고 지시 칸(📨 · 🖌)을 따르며, 끝나면 메인에 알린다. Master 결정(H/J)이 필요한 것은 메인에 넘기고 메인이 모아 한 번에 하나씩 묻는다. 메인은 지시 전에 그 일이 이미 끝났는지 원장 · Task 문서 · `git log` 로 확인한다.
-- **리뷰 클론 보고서 반입** — 세션을 시작할 때 `python .cowork/tools/review.py pull` 이 다른 회사 모델의 새 리뷰 보고서를 가져오고 미처리 보고서를 알린다(Claude Code 는 SessionStart 훅 · 절차 = PROP-006 §D3 · §D8). 미처리 보고서가 있으면 작업과 무관하게 한 줄로 알린다. **develop 에서만 반입한다** — `pulse/*` 같은 작업 브랜치(worktree)에 반입하면 develop 의 처리 절과 merge 때 충돌하므로 `pull` 이 스스로 건너뛴다(#248).
+- **리뷰 클론 보고서 반입** — 세션을 시작할 때 `python .cowork/tools/review.py pull` 이 다른 회사 모델의 새 리뷰 보고서를 가져오고 미처리 보고서를 알린다(Claude Code 는 SessionStart 훅 · 절차 = PROP-006 §D3 · §D8). 미처리 보고서가 있으면 작업과 무관하게 한 줄로 알린다. **develop 에서만 반입한다** — `feature/*` 같은 작업 브랜치(worktree)에 반입하면 develop 의 처리 절과 merge 때 충돌하므로 `pull` 이 스스로 건너뛴다(#248).
 - 이전 결정이나 미완료 작업의 근거가 필요할 때만 `.cowork/members/<이름>/workspace/` 의 `my_state.md` · 최신 개인 세션 로그 · 승인된 ADR 을 읽는다. 로딩 기준 = `project_state.md` §컨텍스트 로딩 가이드(registry/canonical 우선, template/log/archive 는 필요할 때만). `.cowork/06_evolution/imported_context/` 는 원문을 기준 문서로 쓰지 않고 사실만 추출한다.
 - 상태가 비었거나 핵심 정보가 모순될 때만 `session_protocol.md` §1A 로 필요한 것을 묻는다. 읽기 전용 요청에는 온보딩을 적용하지 않는다. `.cowork/cowork.md` · `document_role_inventory.md` 는 첫 작업에서 한 번 숙지한다.
 - 대화 · 작업 문서 · export 문서 언어는 기록된 설정(기본 **한국어**)과 Human 의 현재 발화를 따르고, 불명확할 때만 확인한다.
@@ -74,24 +74,22 @@ Claude Code는 기록이 필요한 작업(결정 · 파일 변경 · 미완료 �
 | 화면 판단 · 디자인 | **Lux 좌석**이 정한다 · Master 검수는 화면 사진첩(§디자인 소통 채널 · 캔버스 왕복은 #439 에 내림) |
 | 기술적 인사이트 발견 | `knowledge_base.md` 에 재사용 가능한 요약만 승격 |
 | 발견한 곁가지 결함 | 고칠 수 있으면 그 자리에서 고친다 — 등재는 Master 결정이 필요한 것만 |
-| 푸시 | §CI 실행 정책에 따라 head 커밋의 `[skip ci]` 여부를 판단 |
+| 푸시 | §CI 실행 정책 — 마커 없이 푸시하고 `gh run list` 로 결론까지 본다 |
 | 컨텍스트 윈도우 포화 | 세션 전환 권고 → Enrichment Check → 새 세션 안내 |
 | 공통 컨텍스트 변경 | 4대 진입점 함께 갱신 |
 
 ---
 
-## CI 실행 정책 (판단은 AI 몫 — Master #138 위임)
+## CI 실행 정책 (판단은 AI 몫 — Master #138 위임 · #686 공개 뒤 개정)
 
-리포가 비공개라 CI 는 계정의 **GitHub Free 월 2,000분**을 쓴다(청구 환산 = Linux 1× · Windows 2× · macOS 10× · 잡마다 분 단위
-올림). 초과하면 요금이 아니라 **실행 차단**이므로 판단 기준은 가용성이다: *지금 태우면 정작 필요할 때 못 도는가.*
+리포가 **공개**라 GitHub 표준 러너의 Actions 분은 무료이고 한도가 없다(#686 · 0.1.0 공개). 판단 기준은 비용이 아니라 **결론을 제때 보는 것**이다.
 
-- **풀런 한 번 ≈ 180~240 환산분**(2026-10-02 실측 셋: Windows 24~44분 × 2 · macOS 9~16분 × 10 · ubuntu 15~26 · solution-db 8~10 · 09-20 은 288) · **2026-11-15 부터 macOS 레그가 25 분을 넘는다**(로봇 드릴이 느린 러너에서 WSL 의 약 10 배 · 상한 40 분 = Master #439) → 풀런은 300 – 450 으로 본다. 줄일 자리는 ① macOS 레그 ② Windows 캐시 단계 순.
-- **정기 = 2주마다 한 번**(Master #235 — 다음은 11/15 무렵 · Master #388 「11/1 정기 뒤 이번이 마지막 · 다음 CI 는 2주 뒤」). 그 사이 코드 푸시는 `[skip ci]` 이고 로컬 게이트(fmt · clippy `-D warnings` · 전 스위트 `PROBE_REQUIRE_DB=1` · tsc · eslint · vitest · e2e)가 CI 대신이다 — 자리는 **WSL 전체 = 기본 · Windows = 서버 게이트(clippy 둘 + Solution · 관제 · 에이전트 스위트 + `probe-system`)**(현장 서버 = Windows 가 주 · `dev_environment_guide.md` §3-2 · #287 확정). 정기 실행 = 그날의 코드 푸시를 마커 없이, 코드 푸시가 없으면 `gh workflow run ci.yml --ref develop`.
-- **정기를 기다리지 않는다** — 크로스 OS 위험(경로 · 개행 · 시간 · 프로세스 · 파일시스템) · `Cargo.lock` · `rust-toolchain.toml` · `.github/` 변경 · CI 의 마지막 판정이 red 이거나 오래됐을 때. 태울 때는 Master 에게 잔여분과 예상 소모를 먼저 말한다.
-- **스킵한다** — 문서 · 기록만 바꾼 푸시(마커는 늘 붙인다 — `paths-ignore` 는 `ci.yml` 에만 있고 `security.yml` 에는 없다) · 직전 코드 푸시가 이미 통과했고 코드가 안 바뀐 경우 · 잔여분이 바닥인데 릴리즈 · 크로스 OS 검증이 예정된 경우.
-- 마커는 **head 커밋만** 본다(코드 커밋 뒤 문서 커밋을 얹으면 앞의 코드까지 스킵된다) · 그 푸시의 **모든 워크플로**를 끈다(Security 포함 — push 실행은 보고일 뿐이고 차단 게이트는 수동 dispatch 라 성립 · ADR-040). 깜빡하면 CI 가 도는 방향이 맞다. **본문에 적은 마커 문자열도 먹는다** — 태울 커밋에는 설명으로도 쓰지 않는다(#235 에 CI 가 안 돌았다).
-- 연속 푸시는 앞 실행을 `concurrency` 로 취소한다 — 슬라이스 푸시는 세션 끝에 **한 번**. 푸시 뒤 `gh run list` 로 결론까지 본다. 푸시 없이 검증만 = `gh workflow run ci.yml --ref develop`. `gh run rerun` 은 옛 커밋으로 돈다.
-- 실측 이력(8월 표 · 8/5 차단 · 9월 소진 경위)은 `knowledge_base_archive.md` 패턴 #12(원문).
+- **코드 푸시는 마커 없이 CI 를 돌린다.** 정기 실행 · 잔여분 계산은 없다. 로컬 게이트(fmt · clippy `-D warnings` · 전 스위트 `PROBE_REQUIRE_DB=1` · tsc · eslint · vitest · e2e)는 그대로 커밋 전의 몫이고 — 자리 = **WSL 전체 = 기본 · Windows = 서버 게이트**(현장 서버 = Windows 가 주 · `dev_environment_guide.md` §3-2 · #287) — CI 는 그 위에서 세 OS 를 한 번 더 본다(특히 로컬에 없는 macOS).
+- **문서만 바꾼 푸시**는 `ci.yml` 의 `paths-ignore` 가 알아서 건너뛰고 `security.yml` 만 돈다. 마커(`[skip ci]`)를 붙일 까닭이 없다 — 붙이면 그 푸시의 모든 워크플로(Security 포함)가 꺼진다.
+- **마커를 쓰는 때는 거의 없다** — 결과가 뜻이 없는 푸시(일부러 깨진 중간 커밋 등)뿐. 마커는 **head 커밋만** 보고(코드 커밋 뒤 마커 붙은 문서 커밋을 얹으면 앞의 코드까지 꺼진다), **본문에 적은 마커 문자열도 먹는다**.
+- 연속 푸시는 같은 ref 의 앞 실행을 `concurrency` 로 취소한다 — 슬라이스 푸시는 세션 끝에 **한 번**. 푸시 뒤 `gh run list` 로 결론까지 본다. 푸시 없이 검증만 = `gh workflow run ci.yml --ref develop`. `gh run rerun` 은 옛 커밋으로 돈다.
+- **macOS 레그가 가장 길다**(25 – 40 분 · 상한 40 분 = Master #439 · 러너가 붐비면 대기가 길다). 느린 러너에서만 깨지는 시간 의존 시험은 결함 후보로 판정한다 — 제품의 시간 가정이 틀렸으면 제품을, 시험의 가정이면 시험을 고친다.
+- 비공개 시절의 실측 이력(분 소모 · 8/5 차단 · 9월 소진 경위)은 `knowledge_base_archive.md` 패턴 #12(원문).
 
 ---
 
