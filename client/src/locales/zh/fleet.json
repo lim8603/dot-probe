@@ -1344,6 +1344,7 @@
     "asOf": "截至 {{time}}",
     "utilization": "运行率",
     "utilizationSub": "{{count}}/{{total}} 台作业中",
+    "utilizationOff": "{{count}}/{{total}} 台 · 停用 {{off}}",
     "offDuty": "停用 {{count}}",
     "lowestBattery": "最低电量",
     "stalled": "作业中静止",

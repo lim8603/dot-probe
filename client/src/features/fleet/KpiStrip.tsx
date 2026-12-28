@@ -309,6 +309,8 @@ interface Cell {
   unit: string;
   /** Beside the number; empty for none. */
   sub: string;
+  /** What the tooltip of `sub` says when it is not `sub` itself: the same in full. */
+  subFull?: string;
   /** The longest texts the cell is to hold, which set its width: a large site's numbers and names. */
   widest: Widest;
   color: string;
@@ -353,15 +355,24 @@ function kpiCells(
       value: kpi.utilization ? String(pct(kpi.utilization)) : dash,
       unit: kpi.utilization ? '%' : '',
       // With disabled robots, explain the denominator (ADR-068): utilization counts available robots,
-      // and "2/8" on a ten-robot site would otherwise read as an error.
+      // and "2/8" on a ten-robot site would otherwise read as an error. Said in few words, as in full it
+      // would widen the cell so far that a common window loses the completion rate.
       sub: kpi.utilization
         ? kpi.offDuty > 0
-          ? `${t('strip.utilizationSub', { ...kpi.utilization })} · ${t('strip.offDuty', {
-              count: kpi.offDuty,
-            })}`
+          ? t('strip.utilizationOff', { ...kpi.utilization, off: kpi.offDuty })
           : t('strip.utilizationSub', { ...kpi.utilization })
         : t('strip.noFleet'),
-      widest: { value: '100', subs: [t('strip.utilizationSub', { count: 300, total: 300 })] },
+      subFull:
+        kpi.utilization && kpi.offDuty > 0
+          ? `${t('strip.utilizationSub', { ...kpi.utilization })} · ${t('strip.offDuty', { count: kpi.offDuty })}`
+          : undefined,
+      widest: {
+        value: '100',
+        subs: [
+          t('strip.utilizationSub', { count: 300, total: 300 }),
+          t('strip.utilizationOff', { count: 200, total: 200, off: 100 }),
+        ],
+      },
       color: theme.palette.primary.main,
       bar: kpi.utilization ? pct(kpi.utilization) : null,
     },
@@ -570,7 +581,7 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
           <Typography sx={{ ...UNIT_SX, color: cell.color, opacity: 0.75 }}>{cell.unit}</Typography>
           {/* What does not fit ends in an ellipsis, and the full text is in the tooltip. */}
           {cell.sub && (
-            <Typography noWrap title={cell.sub} sx={{ ...SUB_SX, color: 'text.secondary', minWidth: 0 }}>
+            <Typography noWrap title={cell.subFull ?? cell.sub} sx={{ ...SUB_SX, color: 'text.secondary', minWidth: 0 }}>
               {cell.sub}
             </Typography>
           )}
