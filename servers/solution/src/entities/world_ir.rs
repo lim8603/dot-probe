@@ -189,6 +189,8 @@ const LINK_KEYS: [&str; 8] = [
 /// The overlay's top-level key for the network's node arrival radius (metres),
 /// carried to the world's navigation layer under the same name.
 pub(crate) const NODE_ARRIVAL_RADIUS: &str = "node_arrival_radius";
+/// The key of a port's own payload sensor, the same in the overlay and the World IR.
+const SENSES_PAYLOAD: &str = "senses_payload";
 const PORT_KEYS: [&str; 12] = [
     "id",
     "label",
@@ -197,7 +199,7 @@ const PORT_KEYS: [&str; 12] = [
     "direction",
     "equip_id",
     "comm_id",
-    "senses_payload",
+    SENSES_PAYLOAD,
     // The protocol reference and the offset travel on the port; they come from
     // the enriched overlay. See ADR-063, ADR-066 and ADR-094.
     "direct_comm",
@@ -506,14 +508,21 @@ fn ir_port(p: &Value) -> Map<String, Value> {
 /// `enabled`), while an enriched overlay carries today's. The IR's port keys are the
 /// overlay's own names, so the IR ports stand in as they are. Nodes, links and
 /// zones are left as stored: a retired overlay cannot be edited, so they are the
-/// pack's. See ADR-020.
+/// pack's. A port whose payload sensor the pack is silent on takes today's: the unit
+/// has the sensor whichever pack runs, and older packs did not carry it. See ADR-020.
 pub(crate) fn as_ran_overlay(today: &Value, pack_ir: &Value) -> Value {
     let mut out = today.clone();
     if let Some(obj) = out.as_object_mut() {
-        let ports = pack_ir
+        let mut ports = pack_ir
             .pointer("/semantic/ports")
             .cloned()
             .unwrap_or_else(|| json!([]));
+        for port in ports.as_array_mut().into_iter().flatten() {
+            let senses = port.get(SENSES_PAYLOAD).is_none() && senses_today(today, port);
+            if let Some(port) = port.as_object_mut().filter(|_| senses) {
+                port.insert(SENSES_PAYLOAD.into(), Value::Bool(true));
+            }
+        }
         obj.insert("ports".into(), ports);
     }
     let ran = pack_ir
@@ -534,6 +543,15 @@ pub(crate) fn as_ran_overlay(today: &Value, pack_ir: &Value) -> Value {
         };
     }
     out
+}
+
+/// Whether `port`'s unit has a payload sensor there in `today`'s enriched overlay.
+fn senses_today(today: &Value, port: &Value) -> bool {
+    let ports = today.as_object().map_or(&[][..], |obj| items(obj, "ports"));
+    ports
+        .iter()
+        .filter(|now| now.get("id") == port.get("id"))
+        .any(|now| now.get(SENSES_PAYLOAD).and_then(Value::as_bool) == Some(true))
 }
 
 /// Ports of the recorded pack whose runtime facts differ from `today`'s enriched
@@ -575,7 +593,7 @@ pub(crate) fn port_drift(pack_ir: &Value, today: &Value) -> Vec<Item> {
         let differs: Vec<&str> = PORT_KEYS
             .iter()
             .filter(|key| **key != "id" && ran.get(**key) != now.get(**key))
-            .filter(|key| **key != "senses_payload" || ran.get(**key).is_some())
+            .filter(|key| **key != SENSES_PAYLOAD || ran.get(**key).is_some())
             .copied()
             .collect();
         if !differs.is_empty() {
@@ -1053,15 +1071,19 @@ mod tests {
     }
 
     /// A pack that says nothing of a port's sensor may have been assembled before packs
-    /// carried it, so a unit that senses today reads as no change.
+    /// carried it, so a unit that senses today reads as no change and is judged as sensing.
     #[test]
     fn a_pack_without_the_sensor_does_not_read_as_drifted() {
         let mut ran = overlay();
         let ir = assemble(&background(), &ran, &[unit()], &[])
             .unwrap()
             .world_ir;
+        let judged = as_ran_overlay(&ran, &ir);
+        assert!(judged["ports"][0].get("senses_payload").is_none());
         ran["ports"][0]["senses_payload"] = json!(true);
         assert!(port_drift(&ir, &ran).is_empty());
+        let judged = as_ran_overlay(&ran, &ir);
+        assert_eq!(judged["ports"][0]["senses_payload"], true);
     }
 
     /// A rollback runs the chargers with the models the pack lists: a list its type took
