@@ -75,6 +75,24 @@ export interface HeldGrounds {
   check: boolean;
 }
 
+/**
+ * Whether the place of `row`'s payload was read or told, and still holds. A handshake does not count
+ * for a payload aboard: it says that the payload was taken on, not that it stayed, and people do take
+ * one off a robot that stands. Grounds this console has no words for do not count either.
+ */
+function isConfirmed(row: HeldMission): boolean {
+  if (row.evidence === 'handshake' && row.place.kind === 'on_robot') return false;
+  return CONFIRMING.some((known) => known === row.evidence);
+}
+
+/**
+ * Whether the payload is known to be aboard, so that a person need not say so. One only reasoned to
+ * be there is theirs to look for: the fleet keeps their answer as a person's word.
+ */
+export function knownAboard(row: HeldMission): boolean {
+  return row.judgement === 'present' && isConfirmed(row);
+}
+
 /** How long ago `atMs` was, in its largest whole unit; both on the fleet's wall clock. */
 function ago(t: FleetT, nowMs: number, atMs: number): string {
   const minutes = Math.floor((nowMs - atMs) / 60_000);
@@ -86,19 +104,15 @@ function ago(t: FleetT, nowMs: number, atMs: number): string {
 
 /**
  * How the place of `row`'s payload is known, or null where the fleet does not say: the place is not
- * known, or the row was kept before the fleet noted it. Grounds this console has no words for count
- * as unconfirmed. So does a handshake for a payload aboard: it says that the payload was taken on,
- * not that it stayed, and people do take one off a robot that stands. `wallNowMs` is the fleet's
- * wall clock; without it the time is left out.
+ * known, or the row was kept before the fleet noted it. `wallNowMs` is the fleet's wall clock; without
+ * it the time is left out.
  */
 export function heldGrounds(t: FleetT, row: HeldMission, wallNowMs: number | null | undefined): HeldGrounds | null {
-  const { evidence, known_at_ms: knownAt, place } = row;
+  const { evidence, known_at_ms: knownAt } = row;
   if (!evidence) return null;
-  const confirming = CONFIRMING.find((known) => known === evidence);
-  const by = t(`held.grounds.by.${confirming ?? UNCONFIRMED.find((known) => known === evidence) ?? 'unknown'}`);
+  const by = t(`held.grounds.by.${[...CONFIRMING, ...UNCONFIRMED].find((known) => known === evidence) ?? 'unknown'}`);
   const since = knownAt != null && wallNowMs != null ? ago(t, wallNowMs, knownAt) : null;
-  const onlyLoaded = confirming === 'handshake' && place.kind === 'on_robot';
-  return { text: [by, since].filter(Boolean).join(' · '), check: confirming === undefined || onlyLoaded };
+  return { text: [by, since].filter(Boolean).join(' · '), check: !isConfirmed(row) };
 }
 
 /** A step that hands a payload over: failed, it may have moved the payload or not. */

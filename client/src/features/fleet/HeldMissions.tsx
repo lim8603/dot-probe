@@ -30,6 +30,7 @@ import {
   heldCause,
   heldEndsAs,
   heldGrounds,
+  knownAboard,
   heldNoResume,
   heldMinutes,
   heldOutcome,
@@ -439,8 +440,9 @@ function heldSubtitle(t: FleetT, row: HeldMission, robot: string): string {
 /**
  * Resuming on the same robot. Work that stopped in a pick or a drop asks where the payload is, since
  * that decides whether the step is done or runs again, and each choice says what follows it. A payload
- * known to be aboard is chosen already. Otherwise nothing is, and the button stays off: the fleet
- * takes no answer as leave to run the step again.
+ * known to be aboard is chosen already ({@link knownAboard}). Otherwise nothing is, and the button
+ * stays off: the fleet takes no answer as leave to run the step again, and a robot that failed midway
+ * may leave the dock on the answer alone.
  *
  * Stuck between the two is offered only where the robot and the port's protocol can finish the
  * transfer from there. It is for a payload people cannot move, so the robot moves it on at once from
@@ -474,7 +476,7 @@ function ResumeHeldDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const step = stoppedStep(row);
-  const [found, setFound] = useState<PayloadFound | null>(row.judgement === 'present' ? 'on_robot' : null);
+  const [found, setFound] = useState<PayloadFound | null>(knownAboard(row) ? 'on_robot' : null);
   const [cleared, setCleared] = useState(false);
   const midway = step !== null && found === 'between';
   const places: PayloadFound[] = row.can_finish_midway

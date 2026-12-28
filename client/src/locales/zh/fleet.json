@@ -165,7 +165,7 @@
       "SAFETY_SPEED_MONITOR_TRIP": "安全控制器的速度监控切断了驱动",
       "PIO_TRANSFER_FAULT": "移载过程中 PIO 交握失败（步骤超时、设备报错或链路断开）",
       "LIFT_HEIGHT_NOT_REACHED": "升降机构未达到作业高度",
-      "TRANSFER_LOAD_MISMATCH": "移载后货叉的运载物检测与上位系统不符",
+      "TRANSFER_LOAD_MISMATCH": "无法确认运载物在机器人上还是在设备上，机器人停在停靠位内 — 请到现场确认运载物的位置，然后选择该位置恢复，或手动将机器人驶出到进入节点。如果机器人载货传感器故障，只能手动驶出",
       "PIO_HALTED_IN_DOCK": "交握中止，机器人仍停在停靠位内 — 请在现场检查停靠位和机器人，并在机器人上解除",
       "PATH_LEG_UNDRIVABLE": "机器人无法行驶路径中的一段（无法保持该段要求的航向，或在不可旋转处航向错误）",
       "PRECISE_LEG_MISSED": "精确路段终点处航向超出容差",

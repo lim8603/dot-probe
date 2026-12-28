@@ -10,6 +10,7 @@ import {
   heldGrounds,
   heldNoResume,
   heldPlace,
+  knownAboard,
   oldestHeldMinutes,
   resumeEnds,
   resumeNext,
@@ -80,6 +81,16 @@ describe('held mission words', () => {
     expect(known('destination')).toEqual({ text: '설비와 신호를 주고받아 끝낸 이재', check: false });
     // Taken on by signals, it may have been taken off by hand since the robot stands.
     expect(known('on_robot')).toEqual({ text: '설비와 신호를 주고받아 끝낸 이재', check: true });
+  });
+
+  it('knows a payload to be aboard only where something read it there or a person said so', () => {
+    const known = (evidence: string | null, judgement = 'present') =>
+      knownAboard(row({ evidence, judgement, place: { kind: 'on_robot' } }));
+    expect(['robot_sensor', 'person'].map((by) => known(by))).toEqual([true, true]);
+    expect(['progress', 'handshake', 'port_sensor', 'next_year', null].map((by) => known(by))).toEqual(
+      Array(5).fill(false),
+    );
+    expect(known('robot_sensor', 'unknown')).toBe(false);
   });
 
   it('words the time since in its largest unit, and leaves out one it cannot tell', () => {
