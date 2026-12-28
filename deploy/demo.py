@@ -125,7 +125,8 @@ def check_ports():
 
 def build():
     say("building the servers (the first time takes minutes)")
-    command = ["cargo", "build", "--release", "--features", ",".join(FEATURES)]
+    # Named, as the environment or cargo's own settings may put builds elsewhere.
+    command = ["cargo", "build", "--release", "--target-dir", ROOT / "target", "--features", ",".join(FEATURES)]
     for package, names in BINARIES.items():
         command += ["-p", package]
         for name in names:

@@ -77,6 +77,17 @@ class DataTier(unittest.TestCase):
             self.assertNotIn(word, script)
 
 
+class Build(unittest.TestCase):
+    def test_it_builds_to_where_the_programs_are_looked_for(self):
+        # A person may have set another place for all their builds.
+        with mock.patch.object(demo, "run") as run, contextlib.redirect_stdout(io.StringIO()):
+            demo.build()
+        command = [str(part) for part in run.call_args_list[0].args]
+        self.assertIn("--target-dir", command)
+        target = pathlib.Path(command[command.index("--target-dir") + 1])
+        self.assertEqual(pathlib.Path(demo.binary("fleet-serve")).parent, target / "release")
+
+
 class Programs(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
