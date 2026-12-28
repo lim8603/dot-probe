@@ -2245,6 +2245,7 @@
       "robots_assigned": "로봇 배정",
       "robots_fit_nodes": "로봇 수 ≤ 켜진 노드 수",
       "chargers_enough": "충전기 수",
+      "chargers_take_models": "모델마다 충전기 있음",
       "payload_handling_covered": "운반물 적재 방식 커버",
       "payload_weight_set": "운반물 무게 입력",
       "payload_tipping_computable": "운반물 넘어짐 계산 입력",
@@ -2306,6 +2307,9 @@
       },
       "chargers_enough": {
         "pass": "충전기가 설정 비율만큼 있습니다"
+      },
+      "chargers_take_models": {
+        "pass": "주행하는 로봇 모델마다 그 모델을 받는 충전기가 있습니다"
       },
       "payload_handling_covered": {
         "pass": "선언한 운반물마다 나를 수 있는 로봇이 배정되어 있습니다"
@@ -4241,6 +4245,8 @@
       "no_robots": "배정된 로봇이 없습니다 — 로봇 탭에서 최소 한 대를 배정해야 라이브로 갈 수 있습니다",
       "too_few_nodes": "배정 로봇 {{robots}}대 > 켜진 노드 {{nodes}}개 — 로봇마다 설 자리(노드)가 있어야 합니다",
       "too_few_chargers": "충전기 {{chargers}}대 < 필요 {{need}}대 (로봇 {{robots}}대 × {{percent}}%) — 비율은 설정 `gate.charger_ratio` 로 바꿉니다",
+      "no_charger_placed": "배치된 충전기가 없습니다",
+      "models_without_charger": "배치된 충전기가 하나도 받지 않는 로봇 모델 {{count}}개: {{names}} — 설비 타입에서 충전기 타입의 「충전 가능한 로봇 모델」에 더하세요",
       "no_driving_model": "주행하는 로봇 모델이 배정되지 않았습니다",
       "deviation_limits_missing": "이탈 문턱이 없는 로봇 모델 {{count}}개: {{names}} — 「로봇」 화면의 모델에 경로 이탈 거리와 헤딩 오차를 입력하세요",
       "no_swap_station": "배터리 교체장치가 배치되지 않았습니다 — 충전 방식 솔루션이면 충전기 수 검사가 대신합니다",
