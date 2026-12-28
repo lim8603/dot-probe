@@ -155,9 +155,7 @@ def push_context(cwd):
     if marker_body and not marker_subject:
         lines.append("WARNING: the CI skip marker appears in the head commit BODY - it still disables every workflow.")
     if (marker_subject or marker_body) and code:
-        lines.append("NOTE: CI is skipped while code changed - fine between scheduled runs, not for cross-OS risk, Cargo.lock, toolchain or .github changes.")
-    if not (marker_subject or marker_body) and not code:
-        lines.append("NOTE: docs-only push without the skip marker will burn CI minutes.")
+        lines.append("NOTE: CI is skipped while code changed - the repository is public and CI is free, so push code without the marker.")
     return "\n".join(lines)
 
 

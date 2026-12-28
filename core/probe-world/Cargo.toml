@@ -1,6 +1,6 @@
 [package]
 name = "probe-world"
-version = "0.1.0"
+version = "0.1.1"
 description = "World model IR (4-Layer), Zone, and RouteGraph for Probe"
 edition.workspace = true
 license.workspace = true
