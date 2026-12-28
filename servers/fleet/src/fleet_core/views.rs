@@ -238,7 +238,7 @@ impl FleetCore {
     pub(super) fn note_payload_left(&mut self, mission_id: MissionId, robot: Uuid) {
         if let Some(step) = self.last_handover_step(mission_id) {
             let aboard = step.task_type() == "pick";
-            let confirmed = self.handshake_confirms_drop(step);
+            let confirmed = !aboard && step.is_signalled();
             let order = self.order_of_mission(mission_id.as_uuid());
             self.remember_payload(robot, aboard, order, confirmed);
         }
@@ -331,21 +331,18 @@ impl FleetCore {
             })
     }
 
-    /// Whether `step` is a finished drop whose port had the robot run the
-    /// equipment's handshake: the equipment took the payload, which is evidence
-    /// the robot was emptied (ADR-035 L2). A drop at a floor spot, or at a port
-    /// whose protocol the world no longer has, is not.
-    fn handshake_confirms_drop(&self, step: &Task) -> bool {
-        step.task_type() == "drop"
-            && step.target().is_some_and(|place| {
-                self.world.as_ref().is_some_and(|world| {
-                    world
-                        .equipment_step(place, TransferDirection::Deliver)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|equipment| equipment.protocol.is_some())
-                })
-            })
+    /// Whether the robot trades signals with the equipment over the pick or drop `step`, as
+    /// the world has its port now. One the robot runs a protocol at without any is not
+    /// confirmed by the equipment. See ADR-085.
+    pub(super) fn trades_signals(&self, step: &Task) -> bool {
+        let direction = match step.task_type() {
+            "pick" => TransferDirection::Receive,
+            "drop" => TransferDirection::Deliver,
+            _ => return false,
+        };
+        let world = self.world.as_ref().zip(step.target());
+        let work = world.and_then(|(world, place)| world.equipment_step(place, direction).ok()?);
+        work.is_some_and(|work| work.trades_signals())
     }
 
     /// What the fleet knows to be aboard `robot` as `task` starts. See
@@ -404,7 +401,7 @@ impl FleetCore {
         }
         match self.last_handover_step(mission_id) {
             Some(step) if step.task_type() == "pick" => LoadAboard::Laden(named()),
-            Some(step) if self.handshake_confirms_drop(step) => LoadAboard::Empty,
+            Some(step) if step.is_signalled() => LoadAboard::Empty,
             Some(_) => LoadAboard::Unknown,
             None if people_loaded()
                 || crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0

@@ -151,6 +151,10 @@ pub struct Task {
     /// [`TaskDag::replace`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     instead_of: Vec<TaskId>,
+    /// Whether the equipment trades signals with the robot over this pick or drop, as it
+    /// went out last. Absent from older stored tasks, which read back as one it does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    signalled: bool,
 }
 
 const fn first_attempt() -> u32 {
@@ -173,6 +177,7 @@ impl Task {
             route_sent: RouteSent::default(),
             attempt: first_attempt(),
             instead_of: Vec::new(),
+            signalled: false,
         }
     }
 
@@ -188,6 +193,7 @@ impl Task {
             route_sent: RouteSent::default(),
             attempt: first_attempt(),
             instead_of: Vec::new(),
+            signalled: false,
             ..self.clone()
         }
     }
@@ -357,6 +363,18 @@ impl Task {
     #[must_use]
     pub fn went_out_before(&self) -> bool {
         self.attempt > 1 || !self.instead_of.is_empty()
+    }
+
+    /// Whether the equipment confirms this pick or drop: it went out to a port that trades
+    /// signals over it, whatever that port runs since.
+    #[must_use]
+    pub(crate) fn is_signalled(&self) -> bool {
+        self.signalled
+    }
+
+    /// Notes whether the equipment trades signals over the pick or drop as it goes out.
+    pub(crate) fn note_signalled(&mut self, signalled: bool) {
+        self.signalled = signalled;
     }
 
     /// Put the task back to `Pending` to go out again. A task that had gone out

@@ -113,6 +113,16 @@ pub struct EquipmentStep {
     pub slot: Option<String>,
 }
 
+impl EquipmentStep {
+    /// Whether the robot and the equipment trade signals here, so a transfer that ended well
+    /// is one both agreed on. A port without them has a protocol for its stages all the same.
+    #[must_use]
+    pub fn trades_signals(&self) -> bool {
+        let protocol = self.protocol.as_ref();
+        protocol.is_some_and(|protocol| protocol.medium != "NONE")
+    }
+}
+
 /// Where a handshake stood when it failed, measured by the payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
