@@ -802,6 +802,20 @@ impl FleetCore {
         carrier: Option<Uuid>,
         ending: Option<Ending>,
     ) -> Option<Ending> {
+        ending
+            .filter(|e| e.reason == Some(EndReason::SettledByPerson))
+            .or_else(|| {
+                Some(Ending {
+                    reason: None,
+                    at: self.left_at(mission_id, carrier),
+                    equipment: None,
+                })
+            })
+    }
+
+    /// Where `mission_id`, run by `carrier` to its end, leaves its payload: aboard when the
+    /// last handover was a pick, at the destination otherwise.
+    pub(super) fn left_at(&self, mission_id: MissionId, carrier: Option<Uuid>) -> Located {
         let place = match carrier {
             Some(robot) if self.last_handover(mission_id) == Some(true) => {
                 PayloadPlace::OnRobot { robot }
@@ -810,15 +824,7 @@ impl FleetCore {
                 target: self.end_targets(mission_id).1,
             },
         };
-        ending
-            .filter(|e| e.reason == Some(EndReason::SettledByPerson))
-            .or_else(|| {
-                Some(Ending {
-                    reason: None,
-                    at: self.handed_to(mission_id, place),
-                    equipment: None,
-                })
-            })
+        self.handed_to(mission_id, place)
     }
 
     /// `place` as the last pick or drop of `mission_id` bears it out: a pick for a payload

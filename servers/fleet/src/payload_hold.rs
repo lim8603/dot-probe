@@ -542,10 +542,7 @@ pub fn judge<S: BuildHasher>(
     let Some(current) = current_step(&ordered) else {
         let mut finished = ordered.iter().rev();
         let last = finished.find(|t| HANDOVER_STEPS.contains(&t.task_type()));
-        let picked = last.filter(|t| t.task_type() == "pick");
-        return picked.map_or(aboard, |step| {
-            Judged::aboard(robot, Grounds::of_handover(step))
-        });
+        return last.map_or(aboard, |step| handed_over(step, robot));
     };
     if HANDOVER_STEPS.contains(&current.task_type()) {
         return Judged::unknown();
@@ -556,13 +553,7 @@ pub fn judge<S: BuildHasher>(
         .filter(|t| t.state() == TaskState::Completed && HANDOVER_STEPS.contains(&t.task_type()))
         .last();
     if let Some(step) = handed {
-        let grounds = Grounds::of_handover(step);
-        return if step.task_type() == "pick" {
-            Judged::aboard(robot, grounds)
-        } else {
-            let target = step.target().map(str::to_owned);
-            Judged::off(PayloadPlace::Destination { target }, grounds)
-        };
+        return handed_over(step, robot);
     }
     if starts_laden {
         return aboard;
@@ -573,6 +564,16 @@ pub fn judge<S: BuildHasher>(
         _ => true,
     };
     if moved { aboard } else { Judged::unknown() }
+}
+
+/// Where the finished pick or drop `step` of `robot` leaves the payload.
+fn handed_over(step: &Task, robot: Uuid) -> Judged {
+    let grounds = Grounds::of_handover(step);
+    if step.task_type() == "pick" {
+        return Judged::aboard(robot, grounds);
+    }
+    let target = step.target().map(str::to_owned);
+    Judged::off(PayloadPlace::Destination { target }, grounds)
 }
 
 /// The mission's tasks in the order they run.
