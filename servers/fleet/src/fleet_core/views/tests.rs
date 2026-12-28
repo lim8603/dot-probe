@@ -219,6 +219,58 @@ fn a_handover_that_goes_out_again_starts_with_the_load_unknown() {
     assert_eq!(again.spec.load, LoadAboard::Unknown);
 }
 
+/// A pick or drop resumed on a person's word of where its payload is goes out with that
+/// load: a robot without a load sensor leaves the dock by it. The word is of that try alone.
+#[test]
+fn a_handover_resumed_on_a_word_goes_out_with_the_load_it_says() {
+    use crate::payload_hold::PayloadFound::{AtEquipment, OnRobot};
+    use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+    let report = handshake_report(TransferPhase::During, PayloadHolder::Unknown);
+    let run = |kind: &str, found| {
+        let (mut core, _host) = fail_handover(kind, Some(&report));
+        let mission = *core.held().keys().next().expect("held");
+        let robot = core.held()[&mission].robot;
+        let steps = core.missions().iter().find(|m| m.id() == mission);
+        let mut steps = steps.expect("the mission").dag().tasks().iter();
+        let step = steps.find(|t| t.task_type() == kind).expect("the step");
+        let step = step.id().as_uuid();
+        let mut loads = Vec::new();
+        for (attempt, found) in [(2, Some(found)), (3, None)] {
+            core.resume_from(mission.as_uuid(), found)
+                .expect("resumable");
+            let next = core.begin_tick(&[loader(robot, 0.0)]);
+            let again = next.dispatches.iter().find(|d| d.task_uuid == step);
+            let again = again.expect("it goes out again");
+            assert_eq!(again.spec.attempt, attempt);
+            loads.push(again.spec.load.clone());
+            core.confirm_dispatch(step, robot);
+            core.finish_tick();
+            let mut failed = loader(robot, 0.0);
+            failed.task_events = vec![RobotTaskEvent::TaskFailed {
+                door: None,
+                robot_id: robot,
+                task_id: step,
+                error: "handshake failed".into(),
+                handshake: Some(report.clone()),
+                attempt,
+            }];
+            core.begin_tick(&[failed]);
+            core.finish_tick();
+            assert!(core.held().contains_key(&mission), "{kind} failed again");
+        }
+        loads
+    };
+    assert_eq!(
+        run("pick", AtEquipment),
+        [LoadAboard::Empty, LoadAboard::Unknown]
+    );
+    let drop = run("drop", OnRobot);
+    assert!(
+        matches!(drop[..], [LoadAboard::Laden(_), LoadAboard::Unknown]),
+        "{drop:?}"
+    );
+}
+
 /// A person settles what a robot carries while it has no work under way;
 /// the caller records the act with its author, so the core marks nothing.
 /// A robot with work under way is refused.
