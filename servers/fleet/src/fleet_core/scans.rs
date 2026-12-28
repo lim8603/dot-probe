@@ -529,6 +529,19 @@ impl FleetCore {
         }
     }
 
+    /// Whether anything is known, or known not to be, of which payload `mission` took on.
+    pub(super) fn is_read(&self, mission: MissionId) -> bool {
+        self.missions.of_id(mission).and_then(reading_of).is_some()
+    }
+
+    /// Tells the upstream what is read now of the payload of `mission`.
+    pub(super) fn tell_reading(&mut self, mission: MissionId) {
+        let order = self.orders.record_of_mission(mission);
+        if let Some(order) = order.map(|record| record.order().id()) {
+            self.report_scan(order);
+        }
+    }
+
     /// Tells the upstream of an order still open how it stands, now that a reading
     /// came: held where it is held and the site has the upstream hear of holds,
     /// under way otherwise.

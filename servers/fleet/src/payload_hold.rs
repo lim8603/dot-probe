@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::mission::Mission;
 use crate::order::CancelKind;
+use crate::order_manager::NAVIGATE;
 use crate::task::{Task, TaskState};
 
 /// Why an order or its mission ended, or was held (TASK-169 design §3-b).
@@ -459,6 +460,17 @@ impl Hold {
         !self.unread && (only_stopped || self.place_given)
     }
 
+    /// [`Self::may_go_on`] with its payload to be picked again: which one that is, the pick
+    /// tells anew, and only a payload known to be another than the order's still stops it.
+    #[must_use]
+    pub(crate) fn may_go_on_once_picked_again(&self) -> bool {
+        let read = Self {
+            unread: false,
+            ..self.clone()
+        };
+        read.may_go_on()
+    }
+
     /// What the order ends as with its payload anywhere but delivered. One whose
     /// withdrawal was refused ends withdrawn, which is what the upstream asked for, and
     /// not as failed.
@@ -517,6 +529,17 @@ pub enum PayloadFound {
     AtEquipment,
     /// Stuck between the two, where people cannot move it: the robot finishes the transfer.
     Between,
+}
+
+impl PayloadFound {
+    /// Where the payload is once a pick is done, or else a drop.
+    pub(crate) const fn where_done(pick: bool) -> Self {
+        if pick {
+            Self::OnRobot
+        } else {
+            Self::AtEquipment
+        }
+    }
 }
 
 /// Why a held order could not be resumed or settled.
@@ -731,6 +754,20 @@ pub(crate) fn stopped_handover(mission: &Mission) -> Option<&Task> {
         .find(|t| t.state() != TaskState::Completed)?;
     let went_out = next.state() != TaskState::Pending || next.went_out_before();
     (went_out && HANDOVER_STEPS.contains(&next.task_type())).then_some(next)
+}
+
+/// The pick or drop a person said was done, where the drive right after it is what `mission`
+/// is to do next.
+pub(crate) fn said_done_before_a_drive(mission: &Mission) -> Option<&Task> {
+    let ordered = in_order(mission);
+    let next = ordered
+        .iter()
+        .position(|t| t.state() != TaskState::Completed)?;
+    let step = *ordered[..next].last()?;
+    (ordered[next].task_type() == NAVIGATE
+        && step.is_said_done()
+        && HANDOVER_STEPS.contains(&step.task_type()))
+    .then_some(step)
 }
 
 /// The failed handshake `mission` stopped in, if its robot reported one: the
