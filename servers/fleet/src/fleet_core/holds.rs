@@ -494,6 +494,9 @@ impl FleetCore {
                     stopped_in: self
                         .stopped_step(*mission, hold.robot)
                         .map(|step| step.task_type().to_owned()),
+                    stopped_step_done: self
+                        .stopped_step(*mission, hold.robot)
+                        .is_some_and(|step| step.state() == TaskState::Completed),
                     can_finish_midway: self.finishes_midway(*mission, hold.robot),
                 })
             })

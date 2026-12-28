@@ -2073,6 +2073,11 @@ export interface components {
              */
             stopped_in?: string | null;
             /**
+             * @description Whether the step `stopped_in` names is done already, by a person's word: the mission
+             *     counts it among its done tasks. `false` for one that failed, and where there is none.
+             */
+            stopped_step_done: boolean;
+            /**
              * @description What the robot stands for a word of: `destination` (where the payload is to go) or
              *     `payload_id` (which payload it is, given to `/payload-id`). Absent where it is held
              *     for neither.

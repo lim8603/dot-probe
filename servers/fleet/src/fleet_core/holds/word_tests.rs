@@ -147,6 +147,7 @@ fn a_payload_said_to_be_aboard_may_be_found_at_the_equipment_after_all() {
         assert!(first.is_said_done());
         stays(&mut run, how);
         assert_eq!(stopped_in(&run).as_deref(), Some("pick"), "{how:?}");
+        assert!(row(&run).stopped_step_done, "{how:?}: done by their word");
         assert!(row(&run).can_resume);
 
         assert_eq!(says(&mut run, AtEquipment), Ok(run.robot), "{how:?}");
@@ -456,6 +457,7 @@ fn a_payload_said_to_be_put_down_may_be_found_aboard_after_all() {
             let mut run = said_put_down();
             stays(&mut run, how);
             assert_eq!(stopped_in(&run).as_deref(), Some("drop"), "{how:?}");
+            assert!(row(&run).stopped_step_done, "{how:?}: done by their word");
             assert_eq!(row(&run).judgement, "unknown");
             let mission = run.mission();
             assert_eq!(run.core.resume_from(mission, found), Ok(run.robot));
