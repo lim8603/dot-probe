@@ -2510,16 +2510,18 @@ impl FleetRuntime {
     }
 
     /// Resume a held mission on the same robot and clear that robot's circuit
-    /// breaker. See [`FleetCore::resume_held`].
+    /// breaker, from where the person `found` the payload if they say. See
+    /// [`FleetCore::resume_from`].
     ///
     /// # Errors
-    /// See [`FleetCore::resume_held`].
+    /// See [`FleetCore::resume_from`].
     pub async fn resume_held(
         &mut self,
         mission: Uuid,
+        found: Option<crate::payload_hold::PayloadFound>,
     ) -> Result<HeldAct<Uuid>, crate::payload_hold::HoldError> {
         let (order, cause) = self.held_order(mission)?;
-        let robot = self.core.resume_held(mission)?;
+        let robot = self.core.resume_from(mission, found)?;
         self.reset_breaker(robot).await;
         Ok(HeldAct {
             result: robot,

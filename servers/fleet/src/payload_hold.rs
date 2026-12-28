@@ -251,6 +251,16 @@ pub enum Settlement {
     Unknown,
 }
 
+/// Where a person found the payload of work that stopped, as they have it go on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PayloadFound {
+    /// Aboard the robot.
+    OnRobot,
+    /// At the equipment of the pick or drop that stopped.
+    AtEquipment,
+}
+
 /// Why a held order could not be resumed or settled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum HoldError {
@@ -262,6 +272,9 @@ pub enum HoldError {
     /// said since where its payload goes, so it is settled, not resumed.
     #[error("the order is not wanted any more; settle it instead")]
     NotResumable,
+    /// The work left carries on a payload a person found off the robot.
+    #[error("the payload is not aboard for the work that is left; settle it instead")]
+    PayloadNotAboard,
     /// More than one drive is left (a pick or a drop), so there is no single
     /// leg to send elsewhere; settle it instead.
     #[error("the work left is not a single drive; settle it instead")]
@@ -415,6 +428,17 @@ pub(crate) fn goes_on_alone(mission: &Mission) -> bool {
         "drop" => step.state() == TaskState::Pending && !step.went_out_before(),
         _ => true,
     })
+}
+
+/// The pick or drop a held `mission` stopped in: the next one it would do, where that went
+/// out already.
+pub(crate) fn stopped_handover(mission: &Mission) -> Option<&Task> {
+    let ordered = in_order(mission);
+    let next = ordered
+        .into_iter()
+        .find(|t| t.state() != TaskState::Completed)?;
+    let went_out = next.state() != TaskState::Pending || next.went_out_before();
+    (went_out && HANDOVER_STEPS.contains(&next.task_type())).then_some(next)
 }
 
 /// The failed handshake `mission` stopped in, if its robot reported one: the

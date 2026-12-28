@@ -11,6 +11,8 @@ use super::{
     Uuid,
 };
 
+use crate::payload_hold::PayloadFound;
+
 impl FleetCore {
     /// Has held `mission` be held for `cause` instead.
     #[cfg(test)]
@@ -404,6 +406,65 @@ impl FleetCore {
     /// [`HoldError::NotResumable`] for one whose order was withdrawn or is overdue, with no
     /// word since of where its payload goes.
     pub fn resume_held(&mut self, mission: Uuid) -> Result<Uuid, HoldError> {
+        self.resume_from(mission, None)
+    }
+
+    /// [`Self::resume_held`] from where the payload is: `found` by the person, or else as the
+    /// hold knows it.
+    ///
+    /// A pick whose payload is aboard is done, and so is a drop whose payload is at the
+    /// equipment; either would otherwise be done over. With nothing left after such a drop the
+    /// order is delivered. Where nobody says and it is not known, the step runs again. See
+    /// ADR-085.
+    ///
+    /// # Errors
+    /// As [`Self::resume_held`], and [`HoldError::PayloadNotAboard`] for a payload found at
+    /// equipment by work that stopped on its way.
+    pub fn resume_from(
+        &mut self,
+        mission: Uuid,
+        found: Option<PayloadFound>,
+    ) -> Result<Uuid, HoldError> {
+        let id = MissionId::from_uuid(mission);
+        let hold = self.held.get(&id).ok_or(HoldError::NotHeld)?;
+        if !hold.may_go_on() {
+            return Err(HoldError::NotResumable);
+        }
+        let (robot, known) = (hold.robot, hold.judgement == PayloadJudgement::Present);
+        let found = found.or(known.then_some(PayloadFound::OnRobot));
+        let stopped = self
+            .missions
+            .of_id(id)
+            .and_then(crate::payload_hold::stopped_handover)
+            .map(|step| (step.id().as_uuid(), step.task_type() == "pick"));
+        let done = match (stopped, found) {
+            (Some((step, true)), Some(PayloadFound::OnRobot))
+            | (Some((step, false)), Some(PayloadFound::AtEquipment)) => Some(step),
+            (None, Some(PayloadFound::AtEquipment)) => return Err(HoldError::PayloadNotAboard),
+            _ => None,
+        };
+        if let Some(step) = done {
+            if let Some(task) = self.find_task_mut(step) {
+                task.reconcile_state(TaskState::Completed);
+                // A person saw to it, not the equipment's signals.
+                task.note_signalled(false);
+            }
+            self.note_task_completed(step, robot);
+            let live = self.missions.of_id(id);
+            let over = live.is_some_and(|m| {
+                let mut tasks = m.dag().tasks().iter();
+                tasks.all(|t| t.state() == TaskState::Completed)
+            });
+            if over {
+                self.settle_held(mission, &Settlement::Delivered)?;
+                return Ok(robot);
+            }
+        }
+        self.resume_as_it_is(mission)
+    }
+
+    /// Has a held mission go on for a person, its steps as they stand.
+    fn resume_as_it_is(&mut self, mission: Uuid) -> Result<Uuid, HoldError> {
         let robot = self.go_on(mission, true)?;
         // To its own destination, whatever was to stop it before.
         self.to_wait.remove(&MissionId::from_uuid(mission));

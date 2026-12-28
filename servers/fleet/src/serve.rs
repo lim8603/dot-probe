@@ -261,6 +261,8 @@ pub enum ServerCommand {
     ResumeHeld {
         /// Held mission id.
         mission_id: Uuid,
+        /// Where the person found the payload, if they say.
+        found: Option<crate::payload_hold::PayloadFound>,
         /// Who acts, when this fleet keeps a ledger.
         record: Option<ActRecord>,
         /// The robot carrying on and the mission's order, or why not.
@@ -1424,10 +1426,11 @@ async fn apply_hold_command(
         }
         ServerCommand::ResumeHeld {
             mission_id,
+            found,
             record,
             reply,
         } => {
-            let done = runtime.resume_held(mission_id).await;
+            let done = runtime.resume_held(mission_id, found).await;
             if let Ok(held) = &done {
                 hand_over_act(
                     outbox,
@@ -1435,7 +1438,8 @@ async fn apply_hold_command(
                     held.order,
                     crate::ledger::EVENT_PAYLOAD_RESUMED,
                     serde_json::json!({
-                        "mission_id": mission_id, "robot_id": held.result, "cause": held.cause
+                        "mission_id": mission_id, "robot_id": held.result, "cause": held.cause,
+                        "payload": found
                     }),
                 );
             }
@@ -5269,7 +5273,9 @@ fn hold_refusal(error: crate::payload_hold::HoldError) -> AxumResponse {
     use crate::payload_hold::HoldError;
     let (status, code) = match error {
         HoldError::NotHeld => (StatusCode::NOT_FOUND, codes::MISSION_NOT_HELD),
-        HoldError::NotResumable => (StatusCode::CONFLICT, codes::MISSION_NOT_RESUMABLE),
+        HoldError::NotResumable | HoldError::PayloadNotAboard => {
+            (StatusCode::CONFLICT, codes::MISSION_NOT_RESUMABLE)
+        }
         HoldError::NotRedirectable => (StatusCode::CONFLICT, codes::MISSION_NOT_REDIRECTABLE),
         HoldError::UnknownPlace => (StatusCode::BAD_REQUEST, codes::UNKNOWN_PLACE),
     };
@@ -5318,17 +5324,26 @@ async fn recorded_status(recorded: Option<oneshot::Receiver<()>>, id: Uuid) -> S
 }
 
 /// `POST /missions/{id}/resume` — the payload is still aboard: the same robot
-/// carries on from the leg that stopped, and its circuit breaker is cleared.
-/// Any access token.
+/// carries on from the leg that stopped, and its circuit breaker is cleared. The
+/// body, which may be left out, says where a person found the payload of a failed
+/// pick or drop. Any access token.
 async fn resume_held_handler(
     State(state): State<WsState>,
     axum::extract::Path(mission_id): axum::extract::Path<Uuid>,
     headers: HeaderMap,
+    body: Result<
+        Option<axum::Json<crate::wire::ResumeHeldMission>>,
+        axum::extract::rejection::JsonRejection,
+    >,
 ) -> AxumResponse {
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     let claims = match state.auth.authenticate_bearer(authorization) {
         Ok(claims) => claims,
         Err(e) => return token_refused(e),
+    };
+    let found = match body {
+        Ok(body) => body.and_then(|axum::Json(body)| body.payload),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
     let (record, recorded) = act_record(&state.intake, &claims);
     let (tx, rx) = oneshot::channel();
@@ -5336,6 +5351,7 @@ async fn resume_held_handler(
         .commands
         .send(ServerCommand::ResumeHeld {
             mission_id,
+            found,
             record,
             reply: tx,
         })

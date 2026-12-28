@@ -2579,6 +2579,11 @@ export interface components {
             long_press_ms: number | null;
         };
         /**
+         * @description Where a person found the payload of work that stopped, as they have it go on.
+         * @enum {string}
+         */
+        PayloadFound: "on_robot" | "at_equipment";
+        /**
          * @description `payload_hold`: how the fleet treats an order whose payload may still be
          *     aboard a robot that stopped. See ADR-035.
          */
@@ -2825,6 +2830,16 @@ export interface components {
         Restart: {
             /** @default on */
             quarantine: components["schemas"]["Quarantine"];
+        };
+        /**
+         * @description `POST /missions/{id}/resume` body, which may be left out: where the person found the
+         *     payload of a pick or drop that failed. With it aboard, a failed pick is done and the robot
+         *     goes on to the destination, and a failed drop is run again; with it at the equipment, the
+         *     pick is run again and the drop is done. Left out, the fleet goes by what it knows, and
+         *     runs the step again where it does not know.
+         */
+        ResumeHeldMission: {
+            payload?: null | components["schemas"]["PayloadFound"];
         };
         /**
          * @description `GET /config/retention` response (also the body a successful `PUT` echoes) —
@@ -4962,7 +4977,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["ResumeHeldMission"];
+            };
+        };
         responses: {
             /** @description Resumed. */
             200: {
@@ -4979,6 +4998,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not a place a payload can be found at */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description Missing, invalid, or non-access bearer token */
             401: {
@@ -4998,7 +5026,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Withdrawn or overdue, with no word of where its payload goes: settle it instead */
+            /** @description Withdrawn or overdue, with no word of where its payload goes, or found off the robot by work that carries it: settle it instead */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -413,7 +413,7 @@ async fn a_loaded_order_goes_on_by_a_person_once_its_robot_is_back() {
         assert!(held[0].can_resume && held[0].resumable, "{held:?}");
         assert_eq!(bench.state_of("T-1"), Some(HostOrderState::Processing));
         let mission = held[0].mission_id.parse().expect("a mission's id");
-        let went_on = bench.fleet().resume_held(mission).await;
+        let went_on = bench.fleet().resume_held(mission, None).await;
         went_on.expect("it is held");
         bench
             .until(PATIENCE, "it is done", |b| b.is_completed("T-1"))

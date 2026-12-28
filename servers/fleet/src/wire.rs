@@ -1693,6 +1693,18 @@ pub struct HeldMission {
     pub can_redirect: bool,
 }
 
+/// `POST /missions/{id}/resume` body, which may be left out: where the person found the
+/// payload of a pick or drop that failed. With it aboard, a failed pick is done and the robot
+/// goes on to the destination, and a failed drop is run again; with it at the equipment, the
+/// pick is run again and the drop is done. Left out, the fleet goes by what it knows, and
+/// runs the step again where it does not know.
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize, ToSchema)]
+pub struct ResumeHeldMission {
+    /// `on_robot` or `at_equipment`.
+    #[serde(default)]
+    pub payload: Option<crate::payload_hold::PayloadFound>,
+}
+
 /// `POST /missions/{id}/settle` body: how a person found the payload.
 #[derive(Clone, Debug, serde::Deserialize, ToSchema)]
 pub struct SettleHeldMission {

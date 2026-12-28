@@ -1213,6 +1213,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ResumeHeldMission"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Resumed.",
@@ -1226,6 +1242,16 @@
           },
           "202": {
             "description": "Carried out, but the ledger has not recorded it yet; the record follows once it does"
+          },
+          "400": {
+            "description": "Not a place a payload can be found at",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Missing, invalid, or non-access bearer token",
@@ -1248,7 +1274,7 @@
             }
           },
           "409": {
-            "description": "Withdrawn or overdue, with no word of where its payload goes: settle it instead",
+            "description": "Withdrawn or overdue, with no word of where its payload goes, or found off the robot by work that carries it: settle it instead",
             "content": {
               "application/json": {
                 "schema": {
@@ -5721,6 +5747,14 @@
         },
         "additionalProperties": false
       },
+      "PayloadFound": {
+        "type": "string",
+        "description": "Where a person found the payload of work that stopped, as they have it go on.",
+        "enum": [
+          "on_robot",
+          "at_equipment"
+        ]
+      },
       "PayloadHold": {
         "type": "object",
         "description": "`payload_hold`: how the fleet treats an order whose payload may still be\naboard a robot that stopped. See ADR-035.",
@@ -6180,6 +6214,23 @@
           }
         },
         "additionalProperties": false
+      },
+      "ResumeHeldMission": {
+        "type": "object",
+        "description": "`POST /missions/{id}/resume` body, which may be left out: where the person found the\npayload of a pick or drop that failed. With it aboard, a failed pick is done and the robot\ngoes on to the destination, and a failed drop is run again; with it at the equipment, the\npick is run again and the drop is done. Left out, the fleet goes by what it knows, and\nruns the step again where it does not know.",
+        "properties": {
+          "payload": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PayloadFound",
+                "description": "`on_robot` or `at_equipment`."
+              }
+            ]
+          }
+        }
       },
       "RetentionSettings": {
         "type": "object",

@@ -7,9 +7,9 @@ use super::super::tests::{
     declare_pallet, dispatched_to, ending_of, ends, equipment_port, fail_handover, full_fidelity,
     handed_over, handshake_report, held_transport, held_transport_in, input, loader, move_to,
     named_robot, nav_mission_to, order_alarm_on, order_naming_a_robot, order_state, pinned, report,
-    rf_loader, sent_to, silent, standing, step_state, steps_order, stop_sent, takes_new_work,
-    task_mismatch, through_the_ledger, tick, transport_order, transport_past_the_pickup,
-    with_serial, withdrawn_mid, withdrawn_mid_step,
+    rf_loader, run_dispatches, sent_to, silent, standing, step_state, steps_order, stop_sent,
+    takes_new_work, task_mismatch, through_the_ledger, tick, transport_order,
+    transport_past_the_pickup, with_serial, withdrawn_mid, withdrawn_mid_step,
 };
 use super::super::{
     AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeSet, CONTRACT_VERSION, CancelKind,
@@ -877,6 +877,57 @@ fn a_failed_pick_or_drop_waits_for_a_person_at_every_site() {
     }
 }
 
+/// A person has a failed pick or drop go on from where the payload is: one that is done is
+/// not done over, and a drop found done with nothing left delivers the order.
+#[test]
+fn a_failed_pick_or_drop_goes_on_from_where_the_payload_is() {
+    use crate::payload_hold::PayloadFound::{AtEquipment, OnRobot};
+    use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+    let run = |kind: &str, holder, found| {
+        let failed = handshake_report(TransferPhase::During, holder);
+        let (mut core, _host) = fail_handover(kind, Some(&failed));
+        let (mission, hold) = core.held().iter().next().expect("held");
+        let (mission, robot) = (mission.as_uuid(), hold.robot);
+        assert_eq!(core.resume_from(mission, found), Ok(robot));
+        assert!(core.held().is_empty());
+        let sent = run_dispatches(&mut core, &[loader(robot, 0.0)]);
+        let handovers = sent.iter().map(|d| d.spec.task_type.clone());
+        let handovers: Vec<_> = handovers.filter(|t| t != "navigate").collect();
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Completed);
+        handovers.join(" ")
+    };
+    let unknown = PayloadHolder::Unknown;
+    assert_eq!(run("pick", unknown, Some(OnRobot)), "drop");
+    assert_eq!(run("pick", unknown, Some(AtEquipment)), "pick drop");
+    assert_eq!(run("pick", unknown, None), "pick drop");
+    assert_eq!(run("drop", unknown, Some(OnRobot)), "drop");
+    assert_eq!(run("drop", unknown, Some(AtEquipment)), "");
+}
+
+/// Nobody has to say what the robot's sensor told: a pick that failed with the payload aboard
+/// goes on to the destination.
+#[test]
+fn a_failed_pick_known_to_be_aboard_is_not_done_over() {
+    use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+    let failed = handshake_report(TransferPhase::After, PayloadHolder::Robot);
+    let (mut core, _host) = fail_handover("pick", Some(&failed));
+    let (mission, hold) = core.held().iter().next().expect("held");
+    let (mission, robot) = (mission.as_uuid(), hold.robot);
+    core.resume_held(mission).expect("it goes on");
+    let sent = run_dispatches(&mut core, &[loader(robot, 0.0)]);
+    assert!(sent.iter().all(|d| d.spec.task_type != "pick"));
+}
+
+/// Work that stopped on its way carries the payload: found at equipment, it is settled.
+#[test]
+fn a_drive_does_not_go_on_with_its_payload_off_the_robot() {
+    use crate::payload_hold::PayloadFound;
+    let (mut core, _host, _carrier, mission) = held_transport();
+    let found = core.resume_from(mission, Some(PayloadFound::AtEquipment));
+    assert_eq!(found, Err(HoldError::PayloadNotAboard));
+    assert_eq!(core.held().len(), 1);
+}
+
 /// A stopping fleet leaves what it holds to the next solution, though the cause has cleared
 /// and the robot reads the payload aboard: work that went on would only be stopped again.
 /// One whose stop waits for held work lets it go on, for that is what it waits for.
@@ -1021,7 +1072,9 @@ fn a_failure_of_an_earlier_try_does_not_end_the_resumed_one() {
     let (mut core, _host) = fail_handover("pick", Some(&old));
     let (mission, robot, task) = held_pick(&core);
 
-    core.resume_held(mission.as_uuid()).expect("resumable");
+    let found = Some(crate::payload_hold::PayloadFound::AtEquipment);
+    core.resume_from(mission.as_uuid(), found)
+        .expect("resumable");
     let next = core.begin_tick(&[loader(robot, 0.0)]);
     let again = next
         .dispatches
@@ -1118,7 +1171,9 @@ fn a_replayed_failure_while_held_is_not_evidence_after_resume() {
         !core.handshake_failures.contains_key(&task),
         "a copy for a failed task is not kept"
     );
-    core.resume_held(mission.as_uuid()).expect("resumable");
+    let found = Some(crate::payload_hold::PayloadFound::AtEquipment);
+    core.resume_from(mission.as_uuid(), found)
+        .expect("resumable");
     let next = core.begin_tick(&[loader(robot, 0.0)]);
     assert!(next.dispatches.iter().any(|d| d.task_uuid == task));
     core.confirm_dispatch(task, robot);
