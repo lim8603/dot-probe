@@ -71,14 +71,14 @@ use probe_fleet_interface::handover::{
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
     BUSY, CANCELLED, DRIVE_SETTINGS_REFUSED, EMERGENCY_STOP, FAULT, INITIALIZING, LAYOUT_MISMATCH,
-    LoadAboard, NO_HANDOVER, NOT_AUTOMATIC, ROUTE_DIFFERS, SystemResetRefusal,
-    SystemResetRefusalReason, alarm_refusal, route_hash,
+    LoadAboard, NO_HANDOVER, NOT_AUTOMATIC, ROUTE_DIFFERS, ScanMoment, ScanReport, ScanRequest,
+    SystemResetRefusal, SystemResetRefusalReason, alarm_refusal, route_hash,
 };
 use probe_fleet_interface_conduit::{
     announce_to_pb, door_failure_to_pb, doors_from_pb, doors_left_open_to_pb, drive_limits_to_pb,
     equipment_from_pb, handshake_to_pb, init_from_pb, layout_from_pb, load_aboard_from_pb,
-    load_to_pb, pb, self_check_to_pb, settings_report_to_pb, sync_from_pb,
-    system_reset_refusals_to_pb,
+    load_to_pb, pb, scan_from_pb, scan_report_to_pb, self_check_to_pb, settings_report_to_pb,
+    sync_from_pb, system_reset_refusals_to_pb,
 };
 use probe_robot::admission::{self, Refusal};
 use probe_robot::alarm::PIO_STAGES;
@@ -95,6 +95,7 @@ use uuid::Uuid;
 use crate::boot::Boot;
 use crate::kept_settings::KeptSettings;
 use crate::layout_store::{Dock, LayoutStore, PathRefusal};
+use crate::payload_scan::PayloadRead;
 use crate::port_work::{
     DockingModel, Fork, IN_THE_DOCK, MIDWAY_NOT_DOCKED, NOT_A_DOCK, StaysInDock, inside,
 };
@@ -320,6 +321,10 @@ pub struct Job {
     /// The dock the handshake works the port through, as the layout draws it;
     /// `None` without a handshake.
     pub dock: Option<Dock>,
+    /// What the fleet says is aboard as the robot takes the task.
+    pub told: LoadAboard,
+    /// What a pick is to read of the payload it takes on; `None` for nothing.
+    pub scan: Option<ScanRequest>,
     /// The node the path leaves by a link out of it, when it has one.
     pub leaves: Option<String>,
     /// The fleet keeps the robot on the charger once its charge ends.
@@ -663,7 +668,8 @@ pub struct Link {
     attempt: u32,
     /// The number of the last take.
     takes: u64,
-    /// The take whose handshake with equipment is under way.
+    /// The take whose handshake with equipment is under way, or done and waiting for the
+    /// payload it took on to be read.
     handshake: Option<Run>,
     /// Set to stop the charge that handshake runs: the fleet's cancel of a charge
     /// winds it down instead of being refused.
@@ -729,8 +735,7 @@ pub struct Link {
     /// ending is lost if the link was already down as it went out.
     last_failure: Option<pb::TaskFailed>,
     /// The robot's last reading of a payload's identifier, which every state frame
-    /// carries until the robot takes its next dispatch. No robot reads one yet:
-    /// it announces no `payload.scan`, so it is asked to read nothing.
+    /// carries until the robot takes its next dispatch. See ADR-115.
     last_scan: Option<pb::ScanReport>,
 }
 
@@ -1328,10 +1333,11 @@ impl Link {
         };
         let leaves = |job: Job| {
             let moving = || self.device_moves && self.starts_at_a_dock(msg);
-            let stays = self
-                .stays
-                .or_else(|| moving().then_some(StaysInDock::DeviceMoves));
-            match stays.filter(|_| job.drives()) {
+            // A charge where the robot stands ends with the drive out of the dock, and looks
+            // at no payload before it.
+            let charges = (job.equipment.as_ref()).is_some_and(|step| step.direction.is_none());
+            let stays = self.stays.filter(|_| job.drives() || charges);
+            match stays.or_else(|| (job.drives() && moving()).then_some(StaysInDock::DeviceMoves)) {
                 Some(stays) => Err(stays.to_string()),
                 None => Ok(job),
             }
@@ -1468,6 +1474,12 @@ impl Link {
             tuning: self.identity.docking.tuning,
             deviation: self.deviation,
             dock,
+            told: load_aboard_from_pb(msg.load.as_ref()),
+            scan: msg
+                .scan
+                .as_ref()
+                .filter(|_| msg.task_type == "pick")
+                .map(scan_from_pb),
             leaves: route.first().filter(|_| route.len() > 1).cloned(),
             stays: msg.stay_docked && msg.task_type == "charge",
             undocks,
@@ -1575,6 +1587,8 @@ impl Link {
             tuning: self.identity.docking.tuning,
             deviation: self.deviation,
             dock: None,
+            told: load_aboard_from_pb(msg.load.as_ref()),
+            scan: None,
             leaves: None,
             stays: false,
             undocks: false,
@@ -2338,6 +2352,24 @@ impl Link {
     pub fn transferred(&mut self, direction: TransferDirection) {
         self.load = None;
         self.laden = direction == TransferDirection::Receive;
+    }
+
+    /// What became of reading the payload take `run` took on, for the state frames to
+    /// carry. Returns `false`, keeping nothing, when the robot is no longer on that take.
+    pub fn scanned(&mut self, run: Run, read: PayloadRead) -> bool {
+        let on_it = self.on(run);
+        if on_it {
+            self.last_scan = Some(scan_report_to_pb(&ScanReport {
+                task_id: run.task,
+                attempt: self.attempt,
+                slot: None,
+                id: read.id,
+                source: read.source,
+                tries: read.tries,
+                moment: ScanMoment::Seated,
+            }));
+        }
+        on_it
     }
 
     /// Where the robot stands, for the work offered next: a rejoin is judged again

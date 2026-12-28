@@ -4,7 +4,7 @@ use crate::device_info::DeviceInfo;
 use crate::types::{SensorHealth, SensorStatus};
 
 use super::port::IdentificationPort;
-use super::types::{EntityId, IdentificationCapability};
+use super::types::{EntityId, IdentificationCapability, ReadState};
 
 // ── StubIdentification ─────────────────────────────────────
 
@@ -18,6 +18,8 @@ pub struct StubIdentification {
     rate_hz: f64,
     health: SensorHealth,
     entity: Option<EntityId>,
+    asked: Option<IdentificationCapability>,
+    state: ReadState,
 }
 
 impl StubIdentification {
@@ -36,7 +38,21 @@ impl StubIdentification {
                 error_count: 0,
             },
             entity: None,
+            asked: None,
+            state: ReadState::Idle,
         }
+    }
+
+    /// Ends the read under way, having found `entity` or nothing.
+    pub fn finish(&mut self, entity: Option<EntityId>) {
+        self.entity = entity;
+        self.state = ReadState::Done;
+    }
+
+    /// The sources the last read was asked for, of those the stub can read.
+    #[must_use]
+    pub const fn asked(&self) -> Option<IdentificationCapability> {
+        self.asked
     }
 
     /// Injects an identified entity.
@@ -72,6 +88,16 @@ impl DeviceInfo for StubIdentification {
 impl IdentificationPort for StubIdentification {
     fn capabilities(&self) -> IdentificationCapability {
         self.capabilities
+    }
+
+    fn start_read(&mut self, sources: IdentificationCapability) {
+        self.asked = Some(sources & self.capabilities);
+        self.entity = None;
+        self.state = ReadState::Reading;
+    }
+
+    fn read_state(&self) -> ReadState {
+        self.state
     }
 
     fn latest_id(&self) -> Option<&EntityId> {
@@ -119,6 +145,12 @@ impl DeviceInfo for StubIdentificationNone {
 impl IdentificationPort for StubIdentificationNone {
     fn capabilities(&self) -> IdentificationCapability {
         IdentificationCapability::empty()
+    }
+
+    fn start_read(&mut self, _sources: IdentificationCapability) {}
+
+    fn read_state(&self) -> ReadState {
+        ReadState::Idle
     }
 
     fn latest_id(&self) -> Option<&EntityId> {

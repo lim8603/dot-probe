@@ -431,13 +431,19 @@ catalog! {
     /// After a transfer without signals, the payload sensor on the fork says
     /// otherwise than the upstream: a pick left the fork empty, or a drop left the
     /// payload on it. Where the payload is is not known, so the robot stops where
-    /// it stands for a person to find it. An emergency stop, not Critical: the
-    /// equipment may be at fault rather than the robot, and the person's reset
-    /// clears it, with no restart or start-up check. See ADR-085.
+    /// it stands for a person to find it. The same holds for a robot told to leave a
+    /// dock where its payload may hang, no sensor and nobody saying where it is: a
+    /// person sees to the payload, and says where it is or drives the robot out to the
+    /// entry node by hand. An emergency stop, not Critical: the equipment may be at
+    /// fault rather than the robot, and the person's reset clears it, with no restart
+    /// or start-up check. See ADR-085.
     TRANSFER_LOAD_MISMATCH = Emergency, Payload, Reset;
     /// A payload sensor is silent: the robot cannot tell, ahead of a transfer without
     /// signals, whether the port holds a payload.
     PAYLOAD_SENSOR_COMM_LOSS = Warning, Communication, Source;
+    /// The reader of payload identifiers is silent: the robot goes on carrying, but
+    /// reports each payload it takes on as not read. See ADR-115.
+    IDENTIFIER_READER_COMM_LOSS = Caution, Communication, Source;
     /// The IMU is silent: the robot cannot tell how it stands, and its localization
     /// goes on without it. What reads the IMU treats silence as not knowing.
     IMU_COMM_LOSS = Warning, Communication, Source;

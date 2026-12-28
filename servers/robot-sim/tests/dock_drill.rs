@@ -2,7 +2,8 @@
 //! them in the dock, a person resets each at its panel, and the fleet gives them their next
 //! work there. One whose payload came aboard drives out to go on; one whose payload stayed
 //! at the port comes out by itself and does its pick over; one whose payload stopped part
-//! way finishes the transfer from there. See ADR-085.
+//! way finishes the transfer from there. See ADR-085. Robots with a reader read what they
+//! pick up on the way out, whatever goes wrong with the reader. See ADR-115.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]` functions but
 // not the fixture helpers they call, and a panic in setup is this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -14,13 +15,14 @@ mod entrance;
 use std::fmt::Write as _;
 
 use probe_fleet_interface::equipment::{
-    ContactOffset, EquipmentStep, HandshakeFailure, TransferDirection, TransferPhase,
+    ContactOffset, EquipmentStep, HandshakeCause, HandshakeFailure, TransferDirection,
+    TransferPhase,
 };
 use probe_fleet_interface::handover::{BundleNotice, features};
-use probe_fleet_interface::types::{AdapterAck, Interrupt, TaskSpec};
+use probe_fleet_interface::types::{AdapterAck, Interrupt, LoadAboard, TaskSpec};
 use probe_fleet_interface::{
     EMERGENCY_STOP, FleetInterfacePort, HANDSHAKE, RobotModeState, RobotStateUpdated,
-    RobotTaskEvent,
+    RobotTaskEvent, ScanMoment, ScanReport, ScanRequest, ScanSource,
 };
 use probe_world::protocol::{PinnedProtocol, ProtocolBody, StageAction};
 use probe_world::{
@@ -332,6 +334,14 @@ fn a_robot_whose_work_ended_in_the_dock_goes_on_from_there_after_a_reset() {
         })
         .collect();
 
+    // Stopped by its fleet as it stands docked: first of all, as it backs out by itself
+    // once the stage it waits in times out, while the others stand until a person comes.
+    let docked = |s: &RobotStateUpdated| s.x > DEPTH_M - 0.02;
+    drill.await_state(1, "docked", docked);
+    let stopped = drill.seats[1].fleet.interrupt(&Interrupt::EmergencyStop);
+    stopped.unwrap();
+    assert_eq!(drill.failed(1, first[1]).0, EMERGENCY_STOP);
+
     // The payload came aboard: with the reset the robot drives out of the dock to go on.
     let (error, failure) = drill.failed(0, first[0]);
     assert_eq!(error, HANDSHAKE);
@@ -346,12 +356,7 @@ fn a_robot_whose_work_ended_in_the_dock_goes_on_from_there_after_a_reset() {
     drill.reset(2, "PIO_HALTED_IN_DOCK");
     drill.drives_out_laden(2);
 
-    // Stopped by its fleet as it stands docked, the payload still at the port.
-    let docked = |s: &RobotStateUpdated| s.x > DEPTH_M - 0.02;
-    drill.await_state(1, "docked", docked);
-    let stopped = drill.seats[1].fleet.interrupt(&Interrupt::EmergencyStop);
-    stopped.unwrap();
-    assert_eq!(drill.failed(1, first[1]).0, EMERGENCY_STOP);
+    // The one its fleet stopped, the payload still at the port.
     drill.reset(1, "PIO_HALTED_IN_DOCK");
     let again = pick(&drill.seats[1], 1, &[contact(1)]);
     let again = drill.give(1, &again);
@@ -432,6 +437,251 @@ fn work_that_cannot_begin_leaves_the_robot_knowing_of_the_payload_between() {
         .ended(&mut drill.simulator, finish, |_| {})
         .expect("finished from midway");
     assert_eq!(done.load, Some(true));
+}
+
+/// A fork that senses no load, stopped as it lifted at a rack that trades no signals: given
+/// its pick again it comes out of the dock only once the fleet says where the payload is.
+#[test]
+fn a_robot_that_senses_no_load_does_its_pick_over_on_the_fleets_word() {
+    // Slow enough a lift, 80 mm in 16 s, to be stopped on its way however busy the host.
+    let model = FORK
+        .replace("load_sensor = true", "load_sensor = false")
+        .replace("rate_m_s = 0.5", "rate_m_s = 0.005");
+    let mut drill = Drill::start_as(&model, &["normal"]);
+    let body = probe_world::protocol::seeded_body(SEED, "Probe standard signal-less transfer");
+    let rack = PinnedProtocol::new("p-2".into(), 1, "NONE".into(), false, body.unwrap());
+    let pick = |seat: &Seat, route: &[String], load: LoadAboard| {
+        let mut work = pick(seat, 0, route);
+        let step = work.equipment.as_mut().unwrap();
+        step.protocol = Some(rack.clone());
+        step.comm_id = None;
+        step.contact_offset = Some(ContactOffset {
+            x_mm: 0,
+            y_mm: 0,
+            z_mm: 120,
+        });
+        work.load = load;
+        work
+    };
+
+    let first = pick(&drill.seats[0], &[entry(0), contact(0)], LoadAboard::Empty);
+    let first = drill.give(0, &first);
+    drill.await_state(0, "standing docked", |s| {
+        s.x > DEPTH_M - 0.02 && s.velocity.abs() < 0.001
+    });
+    std::thread::sleep(std::time::Duration::from_millis(3_500));
+    let stopped = drill.seats[0].fleet.interrupt(&Interrupt::EmergencyStop);
+    stopped.unwrap();
+    assert_eq!(drill.failed(0, first).0, EMERGENCY_STOP);
+    drill.reset(0, "TRANSFER_LOAD_MISMATCH");
+
+    let unsaid = pick(&drill.seats[0], &[contact(0)], LoadAboard::Unknown);
+    let unsaid = drill.give(0, &unsaid);
+    let (error, failure) = drill.failed(0, unsaid);
+    assert_eq!(error, HANDSHAKE);
+    let failure = failure.unwrap();
+    assert_eq!(failure.phase, TransferPhase::During);
+    assert_eq!(failure.cause, Some(HandshakeCause::LoadMismatch));
+    let stands = drill.await_state(0, "off its task", |s| s.executing_task.is_none());
+    assert!(stands.x > DEPTH_M - 0.02, "in the dock: {}", stands.x);
+    drill.reset(0, "TRANSFER_LOAD_MISMATCH");
+
+    let said = pick(&drill.seats[0], &[contact(0)], LoadAboard::Empty);
+    let said = drill.give(0, &said);
+    let done = drill.seats[0]
+        .ended(&mut drill.simulator, said, |_| {})
+        .expect("done over");
+    assert!(done.x.abs() < 0.05, "at the entry node: {}", done.x);
+}
+
+/// A pick at `robot`'s port, its second try, that asks for the payload's bar code to be
+/// read in three reads.
+fn read_pick(seat: &Seat, robot: usize) -> TaskSpec {
+    let mut pick = pick(seat, robot, &[entry(robot), contact(robot)]);
+    pick.attempt = 2;
+    pick.scan = Some(ScanRequest {
+        sources: vec![ScanSource::Barcode],
+        tries: 3,
+    });
+    pick
+}
+
+/// Robots with a reader for each of `causes`, what stands on it as they start: a cause's
+/// name and parameters.
+fn reading(causes: &[Option<(&str, &str)>]) -> Drill {
+    reading_at(&vec!["normal"; causes.len()], causes)
+}
+
+/// [`reading`], each robot's port behaving by the scenario of `ports`.
+fn reading_at(ports: &[&str], causes: &[Option<(&str, &str)>]) -> Drill {
+    let model = MODEL.replace(
+        "[attachment]",
+        "[[devices]]\nid = \"reader\"\ntype = \"virtual_identifier_reader\"\n\n[attachment]",
+    );
+    let drill = Drill::start_as(&model, ports);
+    for (robot, cause) in causes.iter().enumerate() {
+        let announced = &drill.seats[robot].features;
+        assert!(announced.iter().any(|f| f == features::PAYLOAD_SCAN));
+        if let Some((name, params)) = cause {
+            let path = format!("/robots/{}/causes/{name}", drill.seats[robot].id);
+            let (status, body) = drill.entrance.call("PUT", &path, params).unwrap();
+            assert!((200..300).contains(&status), "{status} {body}");
+        }
+    }
+    drill
+}
+
+/// A pick ends done with what the reader made of the payload, read or not, which every
+/// frame carries until the next dispatch. One read at once is told before the robot is
+/// out of its dock.
+#[test]
+fn a_pick_is_done_with_what_was_read_of_its_payload() {
+    let causes = [
+        None,
+        Some(("scan_unreadable", r#"{"times":2}"#)),
+        Some(("scan_other_id", r#"{"id":"C-9"}"#)),
+        Some(("scan_unreadable", "{}")),
+    ];
+    let read = [
+        (Some("stocker-1/A1"), 1),
+        (Some("stocker-1/A1"), 3),
+        (Some("C-9"), 1),
+        (None, 3),
+    ];
+    let mut drill = reading(&causes);
+    let picks: Vec<Uuid> = (0..causes.len())
+        .map(|robot| {
+            let task = read_pick(&drill.seats[robot], robot);
+            drill.give(robot, &task)
+        })
+        .collect();
+    for (robot, (id, tries)) in read.into_iter().enumerate() {
+        let mut told_at = None;
+        let done = drill.seats[robot]
+            .ended(&mut drill.simulator, picks[robot], |s| {
+                told_at = told_at.or(s.last_scan.as_ref().map(|_| s.x));
+            })
+            .unwrap_or_else(|event| {
+                panic!("robot {robot}: a pick is done all the same: {event:?}")
+            });
+        assert_eq!(done.load, Some(true));
+        if robot == 0 {
+            assert!(told_at.is_some_and(|x| x > DEPTH_M / 2.0), "{told_at:?}");
+        }
+        let report = ScanReport {
+            task_id: picks[robot],
+            attempt: 2,
+            slot: None,
+            id: id.map(str::to_owned),
+            source: id.map(|_| ScanSource::Barcode),
+            tries,
+            moment: ScanMoment::Seated,
+        };
+        assert_eq!(done.last_scan, Some(report.clone()), "robot {robot}");
+        drill.await_state(robot, "that carries it on", |s| {
+            s.last_scan.as_ref() == Some(&report)
+        });
+    }
+
+    let route = [entry(0), contact(0)];
+    let drop = transfer(
+        &drill.seats[0],
+        0,
+        &route,
+        TransferDirection::Deliver,
+        false,
+    );
+    let drop = drill.give(0, &drop);
+    let dropped = drill.seats[0]
+        .ended(&mut drill.simulator, drop, |_| {})
+        .expect("the drop");
+    assert_eq!(dropped.last_scan, None, "a drop reads nothing");
+}
+
+/// The equipment is held until the robot is out of its dock: a robot whose reader does
+/// not answer drives out all the same, and its pick ends in its time.
+#[test]
+fn a_reader_that_does_not_answer_holds_neither_the_dock_nor_the_pick() {
+    let mut drill = reading(&[Some(("device_silent", r#"{"device":"reader"}"#))]);
+    let silent = |s: &RobotStateUpdated| {
+        s.alarms
+            .iter()
+            .any(|a| a.code == "IDENTIFIER_READER_COMM_LOSS")
+    };
+    drill.await_state(0, "with its reader silent", silent);
+    let mut task = read_pick(&drill.seats[0], 0);
+    // Long enough for the handshake to end well before the reading does.
+    task.scan.as_mut().unwrap().tries = 8;
+    let pick = drill.give(0, &task);
+    let (mut docked, mut out_reading) = (false, false);
+    let done = drill.seats[0]
+        .ended(&mut drill.simulator, pick, |s| {
+            docked |= s.x > DEPTH_M - 0.05;
+            out_reading |=
+                docked && s.x < 0.05 && s.executing_task == Some(pick) && s.last_scan.is_none();
+        })
+        .expect("the pick is done");
+    assert!(out_reading, "out of the dock while it reads");
+    let report = done.last_scan.expect("what became of the reading");
+    assert_eq!((report.id, report.tries), (None, 8));
+}
+
+/// A pick that ends otherwise than done as its payload is being read says so at once, with
+/// no reading: its equipment's error once the payload has arrived, and the fleet's
+/// emergency stop once the robot is out of the dock.
+#[test]
+fn a_pick_that_fails_while_it_reads_says_nothing_of_the_payload() {
+    let silent = Some(("device_silent", r#"{"device":"reader"}"#));
+    let mut drill = reading_at(&["error:7", "normal"], &[silent, silent]);
+    let picks: Vec<Uuid> = (0..2)
+        .map(|robot| {
+            let shows = |s: &RobotStateUpdated| {
+                s.alarms
+                    .iter()
+                    .any(|a| a.code == "IDENTIFIER_READER_COMM_LOSS")
+            };
+            drill.await_state(robot, "with its reader silent", shows);
+            let mut task = read_pick(&drill.seats[robot], robot);
+            // Long enough for either end to come well before the reading's.
+            task.scan.as_mut().unwrap().tries = 20;
+            drill.give(robot, &task)
+        })
+        .collect();
+
+    let (error, failure) = drill.failed(0, picks[0]);
+    assert_eq!(error, HANDSHAKE);
+    assert_eq!(failure.unwrap().phase, TransferPhase::After);
+
+    drill.await_state(1, "out of the dock and reading", |s| {
+        s.x < 0.02 && s.executing_task == Some(picks[1]) && s.load == Some(true)
+    });
+    let stopped = drill.seats[1].fleet.interrupt(&Interrupt::EmergencyStop);
+    stopped.unwrap();
+    assert_eq!(drill.failed(1, picks[1]).0, EMERGENCY_STOP);
+
+    for robot in [0, 1] {
+        let ended = drill.await_state(robot, "off its task", |s| s.executing_task.is_none());
+        assert_eq!((ended.last_scan, ended.load), (None, Some(true)), "{robot}");
+    }
+}
+
+/// A pick that asks for no reading ends without one, and a robot without a reader does
+/// not announce that it reads.
+#[test]
+fn nothing_is_read_unasked() {
+    let mut drill = reading(&[None]);
+    let route = [entry(0), contact(0)];
+    let pick = pick(&drill.seats[0], 0, &route);
+    let pick = drill.give(0, &pick);
+    let done = drill.seats[0]
+        .ended(&mut drill.simulator, pick, |_| {})
+        .expect("the pick");
+    assert_eq!(done.last_scan, None);
+    drop(drill);
+
+    let drill = Drill::start(&["normal"]);
+    let announced = &drill.seats[0].features;
+    assert!(!announced.iter().any(|f| f == features::PAYLOAD_SCAN));
 }
 
 /// A person drives a robot whose payload may hang between it and the port out of the dock:

@@ -30,8 +30,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use probe_device::{
-    Connectable, DeviceDriver, DeviceError, DeviceInfo, PayloadSensorPort, PioPeer, SensorHealth,
-    SensorStatus,
+    Connectable, DeviceDriver, DeviceError, DeviceInfo, IdentificationCapability,
+    PayloadSensorPort, PioPeer, SensorHealth, SensorStatus,
 };
 use probe_device_bms_virtual::ChargeSupply;
 use probe_device_link_virtual::LinkCause;
@@ -42,6 +42,10 @@ use probe_handshake::Scenario;
 
 use crate::factory::{PortSide, TransferPeer};
 use crate::sim_doors::DoorWorld;
+
+pub mod reader;
+
+use reader::VirtualIdentifierReader;
 
 /// What the responder answers with no port set up.
 const NO_PORT: PioResponse = PioResponse {
@@ -65,6 +69,8 @@ struct Station {
     /// What the robot's transfer device moves the payload to or from in the port's place,
     /// for one that stops part way: the port goes on reading as before.
     part_way: Option<Arc<AtomicBool>>,
+    /// What the payload a pick takes on there reads as.
+    label: Option<String>,
 }
 
 /// Sets up the ports a simulated robot works at. See the module documentation.
@@ -168,6 +174,17 @@ impl SimulatedEquipment {
         }
     }
 
+    /// A reader `id` of the robot's that can read `capabilities`, of the payload a
+    /// pick took on at the port set up last.
+    #[must_use]
+    pub fn identifier_reader(
+        &self,
+        id: impl Into<String>,
+        capabilities: IdentificationCapability,
+    ) -> VirtualIdentifierReader {
+        VirtualIdentifierReader::new(id.into(), Arc::clone(&self.station), capabilities)
+    }
+
     /// Puts the robot in front of the port of `step`, behaving as the equipment's
     /// scenario says.
     ///
@@ -215,6 +232,8 @@ impl SimulatedEquipment {
         station.facing = Some(facing);
         station.surface_mm = step.contact_offset.map(|offset| offset.z_mm);
         station.part_way = stops.then(|| Arc::new(AtomicBool::new(material)));
+        station.label = (step.direction == Some(TransferDirection::Receive))
+            .then(|| reader::label_of(&step.equipment_id, &step.port));
         Ok(())
     }
 
@@ -230,6 +249,7 @@ impl SimulatedEquipment {
         station.facing = Some(facing);
         station.surface_mm = None;
         station.part_way = None;
+        station.label = None;
         Ok(())
     }
 }

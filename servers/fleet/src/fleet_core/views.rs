@@ -366,7 +366,8 @@ impl FleetCore {
     /// pick, named by the order's payload type; empty after a drop only when the
     /// equipment's handshake confirmed it. A pick or drop that went out and did
     /// not finish may have moved the payload, so the robot's load is then not
-    /// known. A mission that finished neither yet starts as the robot was left:
+    /// known, unless the word it was resumed on says where the payload is: a robot
+    /// without a load sensor leaves the dock by nothing else. A mission that finished neither yet starts as the robot was left:
     /// laden when its first handover is a drop or the fleet remembers a load,
     /// empty only when [`confirmed_empty`](Self::confirmed_empty).
     ///
@@ -400,7 +401,7 @@ impl FleetCore {
             .filter(|t| crate::payload_hold::HANDOVER_STEPS.contains(&t.task_type()))
             .collect();
         let untouched = self.kept_for_robot.contains(&mission_id);
-        let unsettled = handovers.iter().any(|t| {
+        let mut unsettled = handovers.iter().filter(|t| {
             t.state() != TaskState::Completed
                 && (t.state() != TaskState::Pending || t.attempt() > 1 && !untouched)
         });
@@ -410,8 +411,19 @@ impl FleetCore {
                 && handovers.is_empty()
                 && tasks.iter().any(|t| t.state() == TaskState::Completed)
         };
-        if unsettled {
-            return LoadAboard::Unknown;
+        if let Some(first) = unsettled.next() {
+            let said = first.aboard_again().filter(|_| unsettled.next().is_none());
+            // The payload of a pick still at the equipment says nothing of one taken on
+            // before it.
+            let laden_before = || {
+                let last = self.last_handover_step(mission_id);
+                last.is_some_and(|step| step.task_type() == "pick")
+            };
+            return match said {
+                Some(aboard) if aboard || laden_before() => LoadAboard::Laden(named()),
+                Some(_) => LoadAboard::Empty,
+                None => LoadAboard::Unknown,
+            };
         }
         match self.last_handover_step(mission_id) {
             Some(step) if step.task_type() == "pick" => LoadAboard::Laden(named()),

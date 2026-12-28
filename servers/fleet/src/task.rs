@@ -174,6 +174,10 @@ pub struct Task {
     /// the equipment, as a person found it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     midway: bool,
+    /// Whether the payload of this pick or drop is aboard as it goes out again, by the word
+    /// it was resumed on. `None` = nobody could tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aboard_again: Option<bool>,
     /// Wall clock, Unix ms, the fleet learned that this pick or drop was done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     done_at_ms: Option<u64>,
@@ -207,6 +211,7 @@ impl Task {
             load_agreed: false,
             scan_asked: false,
             midway: false,
+            aboard_again: None,
             done_at_ms: None,
             said_done: false,
         }
@@ -229,6 +234,7 @@ impl Task {
             load_agreed: false,
             scan_asked: false,
             midway: false,
+            aboard_again: None,
             done_at_ms: None,
             said_done: false,
             ..self.clone()
@@ -481,6 +487,18 @@ impl Task {
     /// Notes whether a person has the robot finish this pick or drop from midway.
     pub(crate) fn note_midway(&mut self, midway: bool) {
         self.midway = midway;
+    }
+
+    /// Whether the payload of this pick or drop is aboard as it goes out again, where that
+    /// is known.
+    #[must_use]
+    pub(crate) const fn aboard_again(&self) -> Option<bool> {
+        self.aboard_again
+    }
+
+    /// Notes whether the payload of this pick or drop is aboard as it goes out again.
+    pub(crate) const fn note_aboard_again(&mut self, aboard: Option<bool>) {
+        self.aboard_again = aboard;
     }
 
     /// Put the task back to `Pending` to go out again. A task that had gone out

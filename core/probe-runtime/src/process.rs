@@ -1019,6 +1019,32 @@ impl RobotProcess {
         Ok(reading)
     }
 
+    /// Runs a reader of payload identifiers on its own thread and returns the end the
+    /// robot's work asks it to read by. The safety thread raises
+    /// `IDENTIFIER_READER_COMM_LOSS` when it stays silent for [`DEVICE_STALE_MS`]. See
+    /// ADR-115.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when the safety thread watches as many devices as
+    /// it can, or once `Initialize` was sent.
+    pub fn attach_identifier_reader<D>(
+        &mut self,
+        driver: D,
+        config: DeviceTaskConfig,
+    ) -> Result<crate::IdentifierReader, RuntimeError>
+    where
+        D: Connectable + probe_device::IdentificationPort + Send + 'static,
+    {
+        let (reader, mut device) = crate::identifier_reader::link(driver.capabilities());
+        self.attach_device(
+            driver,
+            config,
+            move |driver: &mut D| device.cycle(driver),
+            codes::IDENTIFIER_READER_COMM_LOSS,
+        )?;
+        Ok(reader)
+    }
+
     /// Runs the robot's IMU on its own thread, feeding the localization each reading;
     /// a silent IMU reaches it as no reading with an error health. The safety thread
     /// raises `IMU_COMM_LOSS` when it stays silent for [`DEVICE_STALE_MS`]. Returns the

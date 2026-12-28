@@ -529,6 +529,11 @@ impl FleetCore {
         self.resume_as_it_is(mission)?;
         if let Some(task) = stopped.and_then(|(step, _)| self.find_task_mut(step)) {
             task.note_midway(midway);
+            task.note_aboard_again(match found {
+                Some(PayloadFound::OnRobot) => Some(true),
+                Some(PayloadFound::AtEquipment) => Some(false),
+                Some(PayloadFound::Between) | None => None,
+            });
         }
         Ok(robot)
     }
@@ -636,6 +641,7 @@ impl FleetCore {
                     && let Some(task) = mission.dag_mut().task_mut(task)
                 {
                     task.go_again();
+                    task.note_aboard_again(None);
                 }
             }
         }
