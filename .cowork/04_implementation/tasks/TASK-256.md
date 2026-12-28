@@ -2,7 +2,6 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#478)** — 직무발명 경계 닫힘 · S0 Done `b95b295d`(신고서 추적 끊음) · S1 트리 정리 Done(`ae06fca9` · `56b50c4c` · `SECURITY.md` 신고 문단 · `client/package.json` 0.1.0 = S5) · S2 Done(#681 · 뺄 계획 없음) · 다음 = S3 공개용 README · **S4 착수 조건 = §5B 공개 전 최소선(#578 Master 결정 · 계약을 깨는 변경은 공개 전 · 큰 기능은 계약 모양만)** |
 | Milestone | MS-008 오더 · SW 축(공개 · 배포 형상) |
 | 근거 | Master #475 「`.cowork` 는 공개, A 방식으로 전환」 → 일곱 항목 결정 → 「다듬고 싶은 것은 권고대로 기록해 두자 · 직무발명 경계는 다음 세션에서 재논의」 · 선례 = dot-logger 공개 전환(2026-11-21 · 절차 원문 = RT PC dot-logger `imported_context/github_private_to_public_procedure_2026-11-21.md`) · 세션 로그 #475 |
 
@@ -39,7 +38,7 @@ CI 를 2 주에 한 번밖에 못 돌린다(비공개 리포 · 월 2,000 분 ·
     → 빠른 시작(빈 환경에서 실제로 따라 해 본 명령만) → 저장소 안내 → 지금 되는 것과 아직 아닌 것 → 알려진 한계(지금 글 유지) → 기여 · 라이선스.
   - 이미지 = 실제 콘솔 화면만. 레퍼런스 시드(`BATT-*`)로 찍고, 자리는 `docs/images/`. 계정 메일 · 내부 주소 · 고유명이 보이지 않는지 한 장씩 확인한다.
   - 몫 = 글 · 구조 그림 · 빠른 시작 검증은 Forge · 화면 촬영은 Lux(사진첩 도구 `client/album/`). 시기 = 화면이 더 바뀌지 않을 때, 공개 직전.
-  - **진행(#681)** — 글 · 구조 그림 · 저장소 안내 · 폴더 README · 빠른 시작 끝. 빠른 시작 = `python deploy/demo.py` 하나(Windows · Ubuntu 빈 클론에서 확인 · DB 는 데모 전용). 남은 것 = 그림(Lux · Master 가 본 뒤) · 배지는 S5.
+  - **진행(#681)** — 글 · 구조 그림 · 저장소 안내 · 폴더 README · 빠른 시작 끝. 빠른 시작 = `python deploy/demo.py` 하나(Windows · Ubuntu 빈 클론에서 확인 · DB 는 데모 전용). 그림 끝(#683 · `d4d451653`) = 움직이는 화면 하나와 사진 넷(`docs/images/` · 어두운 테마 · 구성은 Master 승인). 배지는 S5.
   - 설치 파일은 0.1.0 에 만들지 않는다(#680 Master 동의 · #478 의 「소스만」 그대로). 대신 빠른 시작을 빈 환경에서 따라 해 확인하고, `run-local-stack.ps1` 이 Windows 전용이므로 Linux 에도 같은 길이 필요한지 그때 본다. 만들 때 = 실제로 설치할 첫 장소가 정해질 때(Windows 부터).
 - **S5 공개 · 운영 전환** — `--visibility public` · `release/0.1.0` → `main` merge · 태그 `v0.1.0`(ADR-044 Am.1 · Gitflow) · 작업 브랜치 이름 = `feature/<좌석>-<주제>`(진입점 넷 · 좌석 프로필 문장) · 비공개 취약점 신고 · 비밀 스캔 · 푸시 차단 · Dependabot · 브랜치 보호(ADR-044) · CI 정책 개정(진입점 넷 · 메모리 · `[skip ci]` 규칙 걷음) · CLA 는 첫 외부 PR 전(ADR-045 항목 5).
 
