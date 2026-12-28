@@ -3040,13 +3040,13 @@ test('monitor header - the strip shows only metrics no other surface shows', asy
   await expect(battery).toContainText(FAULT_ROBOT.serial_number);
   // Working with speed 0, which loading and waiting a turn are too: a plain count, with no warning mark.
   const standing = strip.locator('[data-kpi="stalled"]');
-  await expect(standing).toContainText(ko.strip.stalledSub);
+  await expect(standing).toContainText(ko.strip.stalled);
   await expect(standing.locator('svg')).toHaveCount(0);
   // What a cell holds fits its height, the track included, and the names stand on one line. Measured
   // within each cell, as a narrow strip wraps the last ones out of sight.
   const names: number[] = [];
   for (const cell of await strip.locator('[data-kpi]').all()) {
-    const parts = await cell.locator('> *').all();
+    const parts = await cell.locator('[data-kpi-body] > *').all();
     const [own, name, last] = await Promise.all([cell, parts[0], parts[parts.length - 1]].map(async (l) => (await l.boundingBox())!));
     names.push(Math.round(name.y - own.y));
     expect(name.y).toBeGreaterThanOrEqual(own.y);
@@ -3127,6 +3127,88 @@ test('monitor header - a standing alarm of Danger and above takes over the strip
 
   // While an alarm holds the slot the KPIs step back: two things share one slot.
   await expect(strip.locator('[data-kpi="utilization"]')).toHaveCount(0);
+});
+
+test('monitor header - the cells keep their place and width whatever they count', async ({ page }) => {
+  // Wide enough for every cell of a large site.
+  await page.setViewportSize({ width: 1920, height: 900 });
+  const small = [{ ...READY_ROBOT, serial_number: 'R1', battery: 0.09 }];
+  const large = Array.from({ length: 300 }, (_, i) => ({
+    ...WORKING_ROBOT,
+    robot_id: `33333333-3333-3333-3333-${String(i).padStart(12, '0')}`,
+    serial_number: `AMR-${String(i).padStart(4, '0')}-A`,
+    battery: 1,
+    x: i % 30,
+    y: Math.floor(i / 30),
+  }));
+  let counts = { received: 0, completed: 0, missions: 0, tasks: 0 };
+  let held = [{ ...HELD_ROWS[0], since_ms: 4200 }];
+  const headers = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': 'authorization',
+    'access-control-allow-methods': 'GET, OPTIONS',
+  };
+  await page.route('**/timeline/throughput**', (route) =>
+    route.request().method() === 'OPTIONS'
+      ? route.fulfill({ status: 204, headers })
+      : route.fulfill({
+          headers,
+          json: {
+            window_from_ms: 0,
+            window_to_ms: 86_400_000,
+            received_orders: counts.received,
+            completed_orders: counts.completed,
+            completed_missions: counts.missions,
+            completed_tasks: counts.tasks,
+          },
+        }),
+  );
+  await page.route(fleetRoute('missions/held'), (route) =>
+    route.request().method() === 'OPTIONS' ? route.fulfill({ status: 204, headers }) : route.fulfill({ headers, json: held }),
+  );
+  let robots: unknown[] = small;
+  let say: (payload: string) => void = () => undefined;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    say = (payload) => ws.send(payload);
+    say(frame({ robots, events: [] }));
+  });
+  await page.goto('/fleet');
+
+  const strip = page.locator('[data-kpi-strip]');
+  const value = (key: string) => strip.locator(`[data-kpi="${key}"]`);
+  const places = async () =>
+    Object.fromEntries(
+      await strip.locator('[data-kpi]').evaluateAll((cells) =>
+        cells.map((cell) => {
+          const { x, y, width } = cell.getBoundingClientRect();
+          return [(cell as HTMLElement).dataset.kpi, [x, y, width].map(Math.round)] as const;
+        }),
+      ),
+    );
+  await expect(value('battery')).toContainText('R1');
+  await expect(value('held')).toContainText('1');
+  const before = await places();
+  expect(Object.keys(before)).toHaveLength(6);
+
+  // The next frame of the stream, from one robot at rest to three hundred at work.
+  robots = large;
+  say(frame({ robots, events: [] }));
+  await expect(value('utilization')).toContainText('300/300');
+  await expect(value('battery')).toContainText('AMR-0000-A');
+  expect(await places()).toEqual(before);
+
+  // The counts the fleet adds up, from none to a large site's.
+  counts = { received: 12_345, completed: 23_456, missions: 23_456, tasks: 98_765 };
+  held = Array.from({ length: 12 }, (_, i) => ({ ...HELD_ROWS[0], mission_id: `held-${i}`, since_ms: 4200 - 999 * 60_000 }));
+  await page.reload();
+  await expect(value('throughput')).toContainText('23456');
+  await expect(value('rate')).toContainText('190');
+  await expect(value('held')).toContainText('12');
+  expect(await places()).toEqual(before);
+  // Nothing of it is cut short.
+  expect(
+    await strip.locator('[data-kpi-body] *').evaluateAll((parts) => parts.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent)),
+  ).toEqual([]);
 });
 
 test('monitor header - a raised alarm event alone leaves the KPIs on the strip', async ({
