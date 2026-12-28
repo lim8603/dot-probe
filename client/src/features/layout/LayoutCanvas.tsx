@@ -2253,11 +2253,12 @@ export default function LayoutCanvas({
   const followPaused = follow?.paused ?? false;
   followPausedRef.current = followPaused;
   // The first update after a change of follow, heading or pause glides there; the 5 Hz updates after it jump.
-  const followGlideRef = useRef(false);
+  // `in` also zooms in to the follow's scale; `level` keeps the scale the person has.
+  const followGlideRef = useRef<'in' | 'level' | null>(null);
 
-  // Entering a follow: padding that puts the robot low on the screen, a scale at which node numbers
-  // read, and a wheel that zooms about the robot rather than the pointer (the next update would pull
-  // the pointer's spot away again). Leaving gives the resting padding back and turns the map upright.
+  // Entering a follow: a scale at which node numbers read, and a wheel that zooms about the robot
+  // rather than the pointer (the next update would pull the pointer's spot away again). Leaving gives
+  // the resting padding back and turns the map upright.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || followingRef.current === followOn) return;
@@ -2276,16 +2277,25 @@ export default function LayoutCanvas({
       else upright();
       return;
     }
-    const below = bottomClearance + followBottomClearance;
-    const height = map.getSize()?.[1] ?? 0;
-    view.padding = [Math.round(FOLLOW_TOP_SHARE * Math.max(0, height - below)), 0, below, 0];
     wheel?.setMouseAnchor(false);
-    followGlideRef.current = true;
-  }, [followOn, bottomClearance, followBottomClearance, extent]);
+    followGlideRef.current = 'in';
+  }, [followOn, bottomClearance, extent]);
 
   useEffect(() => {
-    followGlideRef.current = true;
+    followGlideRef.current = 'in';
   }, [followHeadingUp, followPaused]);
+
+  // Padding that puts the followed robot low on the screen, above the caller's chrome. The chrome is
+  // measured once it has drawn and grows when its cards wrap or an alarm is told, and a robot that
+  // stands sends nothing that would bring the view to it: the update below runs on the height too.
+  const followBelow = bottomClearance + followBottomClearance;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !followOn) return;
+    const height = map.getSize()?.[1] ?? 0;
+    map.getView().padding = [Math.round(FOLLOW_TOP_SHARE * Math.max(0, height - followBelow)), 0, followBelow, 0];
+    followGlideRef.current ??= 'level';
+  }, [followOn, followBelow, extent]);
 
   // The latest robot pose and heading choice, and whether an update already waits for the view to
   // come to rest.
@@ -2336,13 +2346,14 @@ export default function LayoutCanvas({
       }
       const center = x !== null && y !== null ? [x, y] : view.getCenter();
       if (followGlideRef.current) {
-        followGlideRef.current = false;
+        const zoomsIn = followGlideRef.current === 'in';
+        followGlideRef.current = null;
         const resolution = view.getResolution();
         view.animate({
           center,
           rotation,
           resolution:
-            resolution !== undefined && resolution > FOLLOW_RESOLUTION ? FOLLOW_RESOLUTION : resolution,
+            zoomsIn && resolution !== undefined && resolution > FOLLOW_RESOLUTION ? FOLLOW_RESOLUTION : resolution,
           duration: 300,
         });
         return;
@@ -2353,7 +2364,7 @@ export default function LayoutCanvas({
     let settleTimer: number | undefined;
     apply();
     return () => window.clearTimeout(settleTimer);
-  }, [followOn, followX, followY, followTheta, followHeadingUp, followPaused]);
+  }, [followOn, followX, followY, followTheta, followHeadingUp, followPaused, followBelow]);
 
   // Layer visibility mirrors the panel toggles.
   useEffect(() => {

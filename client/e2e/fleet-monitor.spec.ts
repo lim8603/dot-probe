@@ -5447,6 +5447,45 @@ test('monitor - following a robot keeps it in place, turns the map with its head
   await expect(page.locator('[data-popup-follow]')).toBeDisabled();
 });
 
+test('monitor - a followed robot stands above the cards along the bottom, however many rows they wrap onto', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const live = await seedLiveSolution(request, cleanup);
+  // One frame alone: a robot that stands sends no change that would bring the map to it.
+  await mockFleetSocket(page, frame({ robots: [{ ...READY_ROBOT, ...INSIDE_SITE, theta: 0 }] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+  await page.locator('[data-popup-follow]').click();
+
+  const cards = page.locator('[data-navigation-bottom]');
+  /** Px between the robot's position and the top of the cards. */
+  const clearance = async () => {
+    const robot = await pagePoint(page, INSIDE_SITE.x, INSIDE_SITE.y);
+    return (await cards.boundingBox())!.y - robot.y;
+  };
+  // Half the marker and its name under it.
+  const marker = 40;
+  await expect.poll(async () => (await cards.boundingBox())!.height).toBeGreaterThan(200);
+  await expect.poll(clearance).toBeGreaterThan(marker);
+
+  // A wider window puts the cards back onto one row, and a scale the person chose stays theirs.
+  await page.locator('[data-navigation]').getByRole('button', { name: ko.map.zoomOut }).click();
+  await pagePoint(page, 0, 0);
+  const { resolution } = await mapView(page);
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await expect.poll(async () => (await cards.boundingBox())!.height).toBeLessThan(200);
+  await expect.poll(clearance).toBeGreaterThan(marker);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect.poll(async () => (await cards.boundingBox())!.height).toBeGreaterThan(200);
+  await expect.poll(clearance).toBeGreaterThan(marker);
+  expect((await mapView(page)).resolution).toBeCloseTo(resolution, 6);
+});
+
 test('monitor - following a robot names its operating mode, automatic included', async ({
   page,
   request,

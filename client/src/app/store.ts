@@ -21,7 +21,7 @@ import authReducer, {
   login,
   refreshSession,
 } from '../features/auth/authSlice';
-import i18n, { LANGUAGE_STORAGE_KEY, signedOutLanguage } from '../i18n';
+import i18n, { LANGUAGE_STORAGE_KEY, languageTurned, signedOutLanguage } from '../i18n';
 
 /**
  * Redux store.
@@ -164,7 +164,10 @@ listenerMiddleware.startListening({
     localStorage.setItem(LANGUAGE_STORAGE_KEY, action.payload);
   },
 });
-/** Settles once the console's language is on: the first render waits for it rather than flash Korean. */
-export const firstLanguageShown: Promise<unknown> = i18n.changeLanguage(
+/**
+ * Settles once the console's language is on, or has kept the first render waiting long enough: that
+ * waits for it rather than flash Korean.
+ */
+export const firstLanguageShown: Promise<void> = languageTurned(
   store.getState().auth.user?.language ?? signedOutLanguage(),
 );
