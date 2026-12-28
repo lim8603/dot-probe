@@ -4,7 +4,7 @@ use probe_fleet_interface::handover::BundleNotice;
 use probe_fleet_interface::handover::{AnnouncedLimits, CONTRACT_VERSION};
 use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER, NOT_AUTOMATIC,
-    PATH_DROPPED, PATH_FAILED, PATH_REFUSED,
+    PATH_DROPPED, PATH_FAILED, PATH_REFUSED, ScanRequest, ScanSource,
 };
 use probe_fleet_interface_conduit::{doors_to_pb, equipment_from_pb, equipment_to_pb, pb};
 use probe_robot::WorkStage;
@@ -25,6 +25,7 @@ use super::{
     RobotOrder, Run, Stance, StopCause, bundle_ref, interrupt_ack,
 };
 use crate::boot::Boot;
+use crate::payload_scan::PayloadRead;
 
 /// A robot moved by hand on its task.
 mod hand_moved;
@@ -1176,6 +1177,63 @@ fn a_failed_task_rides_every_state_frame_until_the_next_dispatch_is_taken() {
         None,
         "the next dispatch settles it"
     );
+}
+
+/// What was read of a payload rides every frame until the next dispatch, past a restart
+/// too, and only the take the robot is on has a reading.
+#[test]
+fn a_reading_rides_every_state_frame_until_the_next_dispatch_is_taken() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    let read = PayloadRead {
+        id: Some("C-1".to_owned()),
+        source: Some(ScanSource::Rfid),
+        tries: 2,
+    };
+    assert_eq!(state(&link).last_scan, None);
+    assert!(link.scanned(one, read.clone()));
+    let report = pb::ScanReport {
+        task_id: task(1),
+        attempt: 2,
+        slot: String::new(),
+        id: "C-1".to_owned(),
+        source: pb::ScanSource::Rfid.into(),
+        tries: 2,
+        moment: pb::ScanMoment::Seated.into(),
+    };
+    assert_eq!(state(&link).last_scan.as_ref(), Some(&report));
+    assert!(link.completed(one));
+    assert_eq!(state(&link).last_scan.as_ref(), Some(&report));
+    assert!(!link.scanned(one, PayloadRead::default()), "off the task");
+    assert_eq!(state(&link).last_scan.as_ref(), Some(&report));
+
+    let mut restarted = ready(&on);
+    restarted.restore(&link.kept());
+    assert_eq!(state(&restarted).last_scan.as_ref(), Some(&report));
+    take(&mut restarted, &navigate(&task(2), MISSION, &["A"], &on.0));
+    assert_eq!(state(&restarted).last_scan, None);
+    assert_eq!(restarted.kept().last_scan, None);
+}
+
+/// A pick is asked to read; what else a dispatch asks to read is left out.
+#[test]
+fn only_a_pick_reads_what_the_dispatch_asks() {
+    let on = docked("f1");
+    let asked = ScanRequest {
+        sources: vec![ScanSource::Qr],
+        tries: 3,
+    };
+    let scan_of = |mut msg: pb::DispatchRequest| {
+        msg.scan = Some(probe_fleet_interface_conduit::scan_to_pb(&asked));
+        match ready(&on).take_dispatch(&msg, &idle_automatic(), &ActiveAlarms::NONE) {
+            Dispatch::Take(job) => job.scan,
+            other => panic!("the work was not taken: {other:?}"),
+        }
+    };
+    let picks = scan_of(pick(&task(1), Some(rf_protocol()), &on.0));
+    assert_eq!(picks, Some(asked.clone()));
+    assert_eq!(scan_of(navigate(&task(2), MISSION, &["B"], &on.0)), None);
 }
 
 #[test]

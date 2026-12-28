@@ -1301,6 +1301,12 @@ impl PortWork {
         self.docked
     }
 
+    /// The payload has landed: on the robot at a pick, off it at a drop.
+    #[must_use]
+    pub fn landed(&self) -> bool {
+        self.executor.landed()
+    }
+
     /// The drive in progress could not be handed to the runtime.
     pub fn drive_refused(&mut self) {
         if let Some(drive) = &mut self.drive {
@@ -2668,6 +2674,9 @@ pub struct Robot<'a> {
     /// run, or a load sensor sees the payload leave where it stood. Driving into
     /// the dock moves no payload; dropped untold, the handshake ended first.
     pub payload_moves: Option<tokio::sync::oneshot::Sender<()>>,
+    /// Told once, as the payload has landed, the robot still in the dock. Dropped
+    /// untold, the handshake ended before it did.
+    pub payload_landed: Option<tokio::sync::oneshot::Sender<()>>,
     /// Whether the robot's link still holds the task the handshake is for; `None`
     /// for a handshake no link runs, which always does.
     pub on_task: Option<&'a (dyn Fn() -> bool + Send + Sync)>,
@@ -2717,6 +2726,7 @@ impl<'a> Robot<'a> {
             after_charge: None,
             docked: None,
             payload_moves: None,
+            payload_landed: None,
             on_task: None,
         }
     }
@@ -3053,14 +3063,20 @@ fn show_check(shown: Option<&watch::Sender<Option<SelfCheck>>>, work: &PortWork,
     }
 }
 
-/// Tells `moves`, once, that the payload may move, as `commands` first tell the
-/// transfer device to run or see the payload moving. See [`Robot::payload_moves`].
-fn tell_payload_moves(moves: &mut Option<tokio::sync::oneshot::Sender<()>>, commands: &Commands) {
+/// Tells, once each, that the payload may move, as `commands` first tell the transfer
+/// device to run or see the payload moving, and that it has landed. See
+/// [`Robot::payload_moves`] and [`Robot::payload_landed`].
+fn tell_payload(robot: &mut Robot<'_>, commands: &Commands, work: &PortWork) {
     let starts = matches!(commands.transfer, Some(AttachmentCommand::Action(_)));
     if (starts || commands.transferring)
-        && let Some(moves) = moves.take()
+        && let Some(moves) = robot.payload_moves.take()
     {
         let _ = moves.send(());
+    }
+    if work.landed()
+        && let Some(landed) = robot.payload_landed.take()
+    {
+        let _ = landed.send(());
     }
 }
 
@@ -3164,7 +3180,7 @@ pub async fn run(
         }
         report_alarms(&robot.control, &commands, work.run_kind());
         ask_steering(&robot.control, &commands, &mut work).await;
-        tell_payload_moves(&mut robot.payload_moves, &commands);
+        tell_payload(&mut robot, &commands, &work);
         send_ahead_of_path(&robot, &commands, &mut held).await;
         // Before the drive in starts: the marker must be on disk before the robot is.
         if work.on_dock() != on_dock {

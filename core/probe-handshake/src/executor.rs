@@ -860,6 +860,12 @@ impl Executor {
         self.state == State::Halted
     }
 
+    /// Whether the payload has landed: on the robot at a pick, off it at a drop.
+    #[must_use]
+    pub fn landed(&self) -> bool {
+        self.carry == Carry::Arrived
+    }
+
     /// Runs one cycle and pushes what happened to `events`.
     pub fn step(&mut self, inputs: &Inputs, events: &mut Vec<Event>) -> Outputs {
         if inputs.pio_current {
@@ -1157,7 +1163,7 @@ impl Executor {
     /// and trusts the upstream; with signals it is no robot to hand a payload to. After a
     /// person moved it the device has nothing to report: where it stands is asked instead,
     /// each time anew, as they may take the robot over again.
-    fn landed(&self, inputs: &Inputs) -> bool {
+    fn lands(&self, inputs: &Inputs) -> bool {
         if self.by_hand == ByHand::Moved {
             return self.moved_all_the_way(inputs);
         }
@@ -1179,7 +1185,7 @@ impl Executor {
         self.plan.direction.is_some()
             && self.carry != Carry::Arrived
             && first.is_some_and(|first| index >= first)
-            && (self.by_hand == ByHand::Moved || !self.landed(inputs))
+            && (self.by_hand == ByHand::Moved || !self.lands(inputs))
     }
 
     /// Leaves the payload to the people who took the robot over: its device is told to
@@ -1706,7 +1712,7 @@ impl Executor {
     fn gate_open(&mut self, next: Step, inputs: &Inputs, seen: Seen) -> bool {
         match next.action {
             Some(StepAction::TransferDone) => {
-                let landed = self.landed(inputs);
+                let landed = self.lands(inputs);
                 if landed {
                     self.carry = Carry::Arrived;
                 }

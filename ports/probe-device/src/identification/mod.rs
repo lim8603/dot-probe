@@ -13,7 +13,7 @@ pub mod types;
 
 pub use port::IdentificationPort;
 pub use stub::{StubIdentification, StubIdentificationNone};
-pub use types::{EntityId, IdSource, IdentificationCapability};
+pub use types::{EntityId, IdSource, IdentificationCapability, ReadState};
 
 #[cfg(test)]
 mod tests {
@@ -132,6 +132,32 @@ mod tests {
 
         stub.clear();
         assert!(stub.latest_id().is_none());
+    }
+
+    #[test]
+    fn stub_read_ends_as_the_test_says() {
+        let mut stub = StubIdentification::new("reader-1", IdentificationCapability::RFID);
+        assert_eq!(stub.read_state(), ReadState::Idle);
+
+        stub.start_read(IdentificationCapability::all());
+        assert_eq!(stub.read_state(), ReadState::Reading);
+        assert_eq!(stub.asked(), Some(IdentificationCapability::RFID));
+        let tag = EntityId {
+            value: "TAG-001".into(),
+            source: IdSource::Rfid,
+            timestamp_ms: 500,
+        };
+        stub.finish(Some(tag.clone()));
+        assert_eq!(stub.read_state(), ReadState::Done);
+        assert_eq!(stub.latest_id(), Some(&tag));
+
+        stub.start_read(IdentificationCapability::RFID);
+        assert_eq!(stub.latest_id(), None, "what was read before is gone");
+        stub.finish(None);
+        assert_eq!(
+            (stub.read_state(), stub.latest_id()),
+            (ReadState::Done, None)
+        );
     }
 
     #[test]

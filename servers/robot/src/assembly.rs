@@ -16,6 +16,7 @@ use probe_fleet_interface::types::{Capabilities, capability};
 use probe_fleet_interface_conduit::settings_from_pb;
 use probe_robot::HandOnWheels;
 use probe_robot::runtime::RobotRuntimeConfig;
+use probe_runtime::IdentifierReader;
 use probe_runtime::attachment_runtime::AttachmentRuntimeConfig;
 use probe_runtime::config::ModelConfig;
 use probe_runtime::control_thread::InitialPose;
@@ -315,13 +316,14 @@ pub async fn assemble(
         },
         first_pose,
     );
+    let sensed = (fitted.sensing, fitted.reader);
     let fleet = spec.brokers.map(|brokers| {
         FleetStart::new(
             config,
             (spec.robot_id, brokers),
             spec.boot,
             &alarm_table,
-            (fitted.pio, (set_up, set_up_door), charge, fitted.sensing),
+            (fitted.pio, (set_up, set_up_door), charge, sensed),
             (docking, hardware, model, kept_settings.as_deref()),
             (
                 kept.dock_marker,
@@ -727,11 +729,11 @@ impl FleetStart {
         (robot_id, brokers): (uuid::Uuid, Brokers),
         boot: Boot,
         alarm_table: &probe_robot::AlarmTable,
-        (pio, (set_up, set_up_door), charge, sensing): (
+        (pio, (set_up, set_up_door), charge, (sensing, reader)): (
             Option<FittedPio>,
             SetUps,
             Option<ChargeContactor>,
-            TransferSensing,
+            (TransferSensing, Option<IdentifierReader>),
         ),
         (docking, hardware, model, kept_settings): (
             DockingModel,
@@ -789,6 +791,7 @@ impl FleetStart {
                     set_up_door,
                     charge,
                     sensing,
+                    reader: reader.map(tokio::sync::Mutex::new),
                     after_charge: tokio::sync::watch::Sender::new(None),
                     in_dock: std::sync::Mutex::default(),
                     ended: std::sync::atomic::AtomicU64::new(0),

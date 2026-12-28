@@ -55,7 +55,7 @@ use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
 use probe_runtime::pio_binding::{PioCommand, PioHandle};
 use probe_runtime::safety_thread::WorkFault;
-use probe_runtime::{ChargeContactor, ControlSender};
+use probe_runtime::{ChargeContactor, ControlSender, IdentifierReader};
 use probe_world::BundleRef;
 use prost::Message as _;
 use rumqttc::{AsyncClient, Event, Outgoing, Packet, QoS};
@@ -73,6 +73,7 @@ use crate::door_work::{self, DoorRobot, Passed, Stands, in_the_way};
 use crate::factory::{DoorSetUp, PortSetUp};
 use crate::kept_frontier::Unsettled;
 use crate::layout_store::Dock;
+use crate::payload_scan;
 use crate::port_work::{self, AboutToLeave, ChargeStop, LeftInDock, Robot, StaysInDock};
 
 /// Slower than this the robot does not move: its wheels read it at rest.
@@ -317,6 +318,8 @@ pub struct PortTools {
     pub charge: Option<ChargeContactor>,
     /// Its payload sensors, for a transfer without signals.
     pub sensing: port_work::TransferSensing,
+    /// Its reader of payload identifiers, held by one reading at a time.
+    pub reader: Option<tokio::sync::Mutex<IdentifierReader>>,
     /// The check after the latest charge; `None` before the first.
     pub after_charge: watch::Sender<Option<SelfCheck>>,
     /// The dock the robot's last pick or drop ended in, failed, and what that work knew of
@@ -334,6 +337,9 @@ impl std::fmt::Debug for PortTools {
             .finish_non_exhaustive()
     }
 }
+
+/// Tells once that something of a handshake has come; dropped untold, it never did.
+type Tell = tokio::sync::oneshot::Sender<()>;
 
 /// How a task the robot carried out ended, when not done: the error and, when
 /// its handshake failed, how.
@@ -715,8 +721,9 @@ impl Seat {
 
     /// What the robot's software answers for, as it announces it: the model's settings
     /// where it runs by a model file, the counters commands while it keeps a report
-    /// chain to answer them from, and finishing a transfer from midway where it has a
-    /// device to move payloads with.
+    /// chain to answer them from, finishing a transfer from midway where it has a
+    /// device to move payloads with, and reading what it picks up where it has a reader
+    /// too.
     fn software_features(&self) -> Vec<String> {
         use probe_fleet_interface::handover::features;
         let mut answers = Vec::new();
@@ -736,8 +743,16 @@ impl Seat {
                 features::COUNTERS_RESTORE_TARGET,
             ]);
         }
-        if self.feed.port.is_some() && self.feed.transfer.is_some() {
+        if let Some(port) = self
+            .feed
+            .port
+            .as_ref()
+            .filter(|_| self.feed.transfer.is_some())
+        {
             answers.push(features::TRANSFER_MIDWAY);
+            if port.reader.is_some() {
+                answers.push(features::PAYLOAD_SCAN);
+            }
         }
         answers.into_iter().map(str::to_owned).collect()
     }
@@ -1570,7 +1585,7 @@ impl Seat {
             .wait_to_go_on(job.run, Some(job.last_node), place)
             .await?
         {
-            let ended = self.work_at_port(job.run, step, dock, job.stays).await;
+            let ended = self.work_at_port(job, step, dock).await;
             if !ended.as_ref().is_err_and(|e| e.turned_back) {
                 return ended;
             }
@@ -1826,15 +1841,22 @@ impl Seat {
         });
     }
 
-    /// Runs the handshake `step` asks for at the end of take `run`'s path.
-    /// Returns `Ok` without one when the robot left the take first.
+    /// Runs the handshake `step` asks for at the end of `job`'s path, and reads the
+    /// payload a pick takes on, where the job asks for it. Returns `Ok` without either
+    /// when the robot left the take first.
+    ///
+    /// The reading starts as the payload lands and goes on beside the handshake: the
+    /// drive out of the dock and the signals to the equipment never wait for it, as the
+    /// equipment is held until the robot is out. A pick done waits for the reading to
+    /// end, so the fleet knows what is aboard before it sends the robot on; one that
+    /// failed does not. See ADR-115.
     async fn work_at_port(
         &self,
-        run: Run,
+        job: &Job,
         step: &EquipmentStep,
         dock: &Dock,
-        stays: bool,
     ) -> Result<(), Ending> {
+        let run = job.run;
         let Some(port) = &self.feed.port else {
             return Err(Ending::of(
                 "equipment work needs the robot's transfer device or PIO module",
@@ -1865,28 +1887,82 @@ impl Seat {
                 self.drive_by().await;
             }
         };
+        let (landed, seated) = tokio::sync::oneshot::channel();
+        let mut reading = Box::pin(self.read_payload(port.reader.as_ref(), job, seated));
+        let mut read = false;
         let on_task = || lock(&self.link).on(run);
         let handshake = self
             .handshake(
                 port,
                 pio.as_mut(),
                 (step, dock),
-                (charge_stop, docked, tell),
-                (stays, &on_task),
+                (charge_stop, docked, tell, landed),
+                (job.stays, &on_task),
             )
             .instrument(tracing::info_span!("port", robot = %self.robot(), task = %run.task));
-        let (ended, ()) = tokio::join!(handshake, once_moved);
-        {
-            let mut link = self.link();
-            if let (Ok(()), Some(direction)) = (&ended, step.direction) {
-                link.transferred(direction);
+        let ended = {
+            let mut worked = Box::pin(async { tokio::join!(handshake, once_moved).0 });
+            loop {
+                tokio::select! {
+                    ended = &mut worked => break ended,
+                    () = &mut reading, if !read => read = true,
+                }
             }
-            link.end_handshake(run);
+        };
+        drop(pio);
+        if let (Ok(()), Some(direction)) = (&ended, step.direction) {
+            self.link().transferred(direction);
         }
         if let Some(book) = &self.feed.counters {
             count_transfer(book, step, &ended);
         }
+        if ended.is_ok() && !read {
+            reading.await;
+        }
+        self.link().end_handshake(run);
         ended
+    }
+
+    /// Reads the payload `job` takes on with `reader`, once `seated` tells that it is on
+    /// the robot, and reports what became of it. Reads nothing when the job does not ask
+    /// for it or the payload never comes.
+    async fn read_payload(
+        &self,
+        reader: Option<&tokio::sync::Mutex<IdentifierReader>>,
+        job: &Job,
+        seated: tokio::sync::oneshot::Receiver<()>,
+    ) {
+        let Some(asked) = &job.scan else {
+            return;
+        };
+        if seated.await.is_err() {
+            return;
+        }
+        let mut reader = match reader {
+            Some(reader) => Some(reader.lock().await),
+            None => None,
+        };
+        let on_task = || self.link().on(job.run);
+        let Some(read) = payload_scan::read(reader.as_deref_mut(), asked, on_task).await else {
+            return;
+        };
+        if let Some(id) = &read.id {
+            tracing::info!(
+                "fleet link: task {} took on payload `{id}`, read on try {}",
+                job.task_id,
+                read.tries
+            );
+        } else {
+            tracing::warn!(
+                "fleet link: the payload task {} took on was not read in {} tries",
+                job.task_id,
+                read.tries
+            );
+        }
+        let kept = self.link().scanned(job.run, read);
+        if kept {
+            self.report();
+        }
     }
 
     /// The checks the robot runs after the charge `step` asks for: the model's, when
@@ -1919,10 +1995,11 @@ impl Seat {
         port: &PortTools,
         pio: Option<&mut PioHandle>,
         (step, dock): (&EquipmentStep, &Dock),
-        (charge_stop, docked, payload_moves): (
+        (charge_stop, docked, payload_moves, payload_landed): (
             Option<Arc<std::sync::atomic::AtomicBool>>,
             Option<Arc<std::sync::atomic::AtomicBool>>,
-            tokio::sync::oneshot::Sender<()>,
+            Tell,
+            Tell,
         ),
         (stays, on_task): (bool, &(dyn Fn() -> bool + Send + Sync)),
     ) -> Result<(), Ending> {
@@ -1957,6 +2034,7 @@ impl Seat {
             after_charge: Some(&port.after_charge),
             docked,
             payload_moves: Some(payload_moves),
+            payload_landed: Some(payload_landed),
             on_task: Some(on_task),
         };
         let ended = port_work::run(robot, step, dock, &docking).await;

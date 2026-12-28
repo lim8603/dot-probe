@@ -20,6 +20,7 @@ pub mod kept_settings;
 pub mod layout_store;
 pub mod lifetime;
 pub mod log_queue;
+pub mod payload_scan;
 #[cfg(feature = "virtual")]
 pub mod port_demo;
 pub mod port_work;

@@ -59,8 +59,8 @@ pub use vision::{
 };
 
 pub use identification::{
-    EntityId, IdSource, IdentificationCapability, IdentificationPort, StubIdentification,
-    StubIdentificationNone,
+    EntityId, IdSource, IdentificationCapability, IdentificationPort, ReadState,
+    StubIdentification, StubIdentificationNone,
 };
 pub use indicator::{IndicatorCapability, IndicatorMode, IndicatorPort, StubIndicator};
 pub use joystick::{

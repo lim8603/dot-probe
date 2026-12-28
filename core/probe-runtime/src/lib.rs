@@ -39,6 +39,7 @@ pub mod error;
 pub mod exchange;
 pub mod fieldbus;
 pub mod host_clock;
+pub mod identifier_reader;
 pub mod imu_feed;
 pub mod joystick_thread;
 pub mod judged_by;
@@ -76,6 +77,7 @@ pub use control_thread::{ControlCommand, SystemResetConfig};
 pub use device_manager::DeviceManager;
 pub use device_task::DeviceState;
 pub use error::RuntimeError;
+pub use identifier_reader::{IdentifierReader, ReadOutcome};
 pub use joystick_thread::{
     JoystickCommand, JoystickReader, JoystickThreadConfig, JoystickThreadHandle, JoystickWriter,
     SharedJoystickState, joystick_channel,
