@@ -973,6 +973,60 @@ fn an_order_that_ends_laden_leaves_the_payload_aboard_as_a_person_says_its_pick_
     );
 }
 
+/// A drop a person says is done has the payload at its place at once: a withdrawal that comes
+/// before the mission has ended ends the order there, with nothing held again.
+#[test]
+fn a_drop_a_person_says_is_done_is_off_the_robot_before_its_mission_has_ended() {
+    use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+    use probe_host_interface::{HostOrderState, HostPayloadLocation};
+    let failed = handshake_report(TransferPhase::During, PayloadHolder::Unknown);
+    let (mut core, host) = fail_handover("drop", Some(&failed));
+    holds_when_withdrawn(&mut core);
+    let (mission, hold) = core.held().iter().next().expect("held");
+    let (mission, robot) = (mission.as_uuid(), hold.robot);
+    let found = Some(crate::payload_hold::PayloadFound::AtEquipment);
+    assert_eq!(core.resume_from(mission, found), Ok(robot));
+    host.cancel("MES-H");
+    for _ in 0..2 {
+        core.begin_tick(&[loader(robot, 0.0)]);
+        core.finish_tick();
+    }
+    assert!(core.held().is_empty(), "{:?}", core.held());
+    assert!(!core.remembers_payload(robot));
+    let (state, _, there) = ending_of(&host);
+    assert_eq!(state, HostOrderState::Cancelled);
+    let target = Some("P-DST".to_owned());
+    assert_eq!(there, Some(HostPayloadLocation::Destination { target }));
+}
+
+/// An order not wanted any more that ends with its payload aboard says so as it ends, on the
+/// word of the person who found it there.
+#[test]
+fn an_overdue_order_that_ends_laden_says_that_its_payload_is_aboard() {
+    use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+    use probe_host_interface::{HostPayloadEvidence, HostPayloadLocation, HostStepKind};
+    let failed = handshake_report(TransferPhase::During, PayloadHolder::Unknown);
+    let steps = vec![(HostStepKind::Pick, "P-SRC")];
+    let (mut core, host) = super::super::tests::fail_handover_of(steps, "pick", Some(&failed));
+    let (mission, hold) = core.held.iter_mut().next().expect("held");
+    hold.outcome = HeldOutcome::DeadlineExceeded;
+    hold.place_given = true;
+    let (mission, robot) = (mission.as_uuid(), hold.robot);
+    let found = Some(crate::payload_hold::PayloadFound::OnRobot);
+    assert_eq!(core.resume_from(mission, found), Ok(robot));
+    run_dispatches(&mut core, &[loader(robot, 0.0)]);
+    assert!(core.remembers_payload(robot));
+    let (_, reason, there) = ending_of(&host);
+    assert_eq!(reason, Some(HostEndReason::DeadlineExceeded));
+    assert_eq!(
+        there,
+        Some(HostPayloadLocation::OnRobot { robot_id: robot })
+    );
+    let grounds = host.status_of("MES-H").unwrap().payload_grounds;
+    let evidence = grounds.and_then(|grounds| grounds.evidence);
+    assert_eq!(evidence, Some(HostPayloadEvidence::Person));
+}
+
 /// A held payload its robot's sensor reads gone is not known to be aboard any more: a person
 /// who says nothing of it has the pick run again, and one who puts it back is believed.
 #[test]
