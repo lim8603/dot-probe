@@ -935,7 +935,8 @@ export function batteryTone(percent: number | null): 'success' | 'warning' | 'er
 export type Severity = 'critical' | 'warning' | 'info';
 
 export function severityOf(event: FleetEvent): Severity {
-  return severityOfGrade(event.severity);
+  // An end carries the grade of what ended, which its words need, and is no danger itself.
+  return ENDS.has(event.kind) ? 'info' : severityOfGrade(event.severity);
 }
 
 /** The same three-level fold for a raw grade, as a standing alarm or a per-grade count carries it. */
