@@ -37,6 +37,35 @@ class DataTier(unittest.TestCase):
             self.assertEqual(address, "127.0.0.1")
             self.assertIn(int(host), demo.PORTS)
 
+    def test_every_database_asks_for_the_password_of_its_start(self):
+        text = (DEPLOY / "docker-compose.demo.yml").read_text(encoding="utf-8")
+        self.assertEqual(text.count("POSTGRES_PASSWORD: ${DEMO_PASSWORD-}"), 2)
+        self.assertIn('"--requirepass", "${DEMO_PASSWORD-}"', text)
+        with mock.patch.object(demo, "run") as run, contextlib.redirect_stdout(io.StringIO()):
+            made = {demo.start_data_tier() for _ in range(2)}
+        self.assertEqual(len(made), 2)
+        self.assertIn(run.call_args.kwargs["env"]["DEMO_PASSWORD"], made)
+
+    def test_no_answer_from_docker_is_not_that_nothing_runs(self):
+        failed = subprocess.CompletedProcess([], 1, "", "cannot connect")
+        with mock.patch.object(demo.shutil, "which", return_value="docker"), \
+                mock.patch.object(demo.subprocess, "run", return_value=failed), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            demo.stop_data_tier()
+
+    def test_a_start_that_fails_takes_down_what_it_started(self):
+        for left in (None, SystemExit("still running")):
+            with mock.patch.multiple(demo, check_tools=mock.DEFAULT, check_ports=mock.DEFAULT,
+                                     start_data_tier=mock.DEFAULT, start=mock.DEFAULT, stop=mock.DEFAULT) as part, \
+                    mock.patch.object(sys, "argv", ["demo.py", "--no-build"]), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as ended:
+                part["start"].side_effect = SystemExit("the seed failed")
+                part["stop"].side_effect = [False, left]
+                demo.main()
+            self.assertEqual(part["stop"].call_count, 2)
+            self.assertEqual(str(ended.exception), "the seed failed")
+
     def test_nothing_of_the_development_stack_is_named(self):
         text = (DEPLOY / "docker-compose.demo.yml").read_text(encoding="utf-8")
         self.assertNotIn("container_name", text)
@@ -81,6 +110,14 @@ class Programs(unittest.TestCase):
     def test_a_later_one_with_the_same_id_is_left_alone(self):
         for began in ("another time", None):
             self.keep(began)
+            self.assertTrue(self.stop())
+            self.assertIsNone(self.process.poll())
+            self.assertFalse(self.pids.exists())
+
+    def test_a_record_that_tells_nothing_holds_up_neither_stop_nor_start(self):
+        old = json.dumps([{"name": "x", "pid": self.process.pid, "program": sys.executable}])
+        for record in (old, old[:20], ""):
+            self.pids.write_text(record, encoding="utf-8")
             self.assertTrue(self.stop())
             self.assertIsNone(self.process.poll())
             self.assertFalse(self.pids.exists())

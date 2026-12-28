@@ -8,11 +8,12 @@ into the Solution server, promotes it as a person would from the console, and st
 fleet, the site's virtual robots and the order simulator on it.
 
 Every start is a new run. The databases are containers of the demo's own
-(`docker-compose.demo.yml`), named after this checkout, and they and `storages/demo` go with
-each stop. The development stack's containers are not touched, but its servers use the same
-ports, so only one of the two runs at a time.
+(`docker-compose.demo.yml`), named after this checkout, and go with each stop; the logs in
+`storages/demo` stay until the next start. The development stack's containers are not touched,
+but its servers use the same ports, so only one of the two runs at a time.
 
-Everything listens on this machine only, without TLS and with development passwords.
+Everything listens on this machine only, without TLS; the databases take a password made up at
+each start.
 
 Needs Rust (rustup), protoc, Node.js 24 or later, Docker and Python 3.11 or later.
 """
@@ -137,17 +138,21 @@ def build():
 
 # --- data tier ---------------------------------------------------------------------------
 
-def start_data_tier():
+def start_data_tier() -> str:
+    """Starts the databases, emptied by the stop before; their password."""
     say("starting the databases")
-    run(*COMPOSE, "up", "--detach", "--wait", "--wait-timeout", 180)
+    password = secrets.token_hex(16)
+    run(*COMPOSE, "up", "--detach", "--wait", "--wait-timeout", 180,
+        env=os.environ | {"DEMO_PASSWORD": password})
+    return password
 
 
 def stop_data_tier() -> bool:
     """Removes the demo's containers with their data; whether there were any."""
     if not shutil.which("docker"):
         return False
-    listed = subprocess.run([*COMPOSE, "ps", "--all", "--quiet"], capture_output=True, text=True)
-    if not listed.stdout.strip():
+    # A question that fails ends the script: no answer is not that nothing is there.
+    if not output(*COMPOSE, "ps", "--all", "--quiet"):
         return False
     run(*COMPOSE, "down", "--volumes", capture_output=True, text=True, encoding="utf-8")
     say("removed the databases")
@@ -173,14 +178,13 @@ class Programs:
                                        env=os.environ | {k: str(v) for k, v in env.items()}, **apart)
         self.started.append((name, process, log))
         self.kept.append({"name": name, "pid": process.pid, "began": began(process.pid)})
-        PIDS.write_text(json.dumps(self.kept), encoding="utf-8")
+        keep(self.kept)
 
     def check(self):
         for name, process, log in self.started:
             if process.poll() is not None:
                 tail = "\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-15:])
                 print(tail, file=sys.stderr)
-                stop()
                 sys.exit(f"[demo] {name} ended (exit code {process.returncode}); its log is {log}")
 
     def wait_for(self, what: str, ready, seconds: int):
@@ -188,7 +192,6 @@ class Programs:
         while not ready():
             self.check()
             if time.monotonic() > deadline:
-                stop()
                 sys.exit(f"[demo] {what} not ready after {seconds} s; the logs are in {RUN}")
             time.sleep(0.5)
 
@@ -222,8 +225,9 @@ def began(pid: int) -> str | None:
         except OSError:
             return None
         return None if fields[0] in "ZX" else f"{boot} {fields[19]}"
+    # Written in the reader's language and time zone, either of which may change meanwhile.
     listed = subprocess.run(["ps", "-o", "stat=,lstart=", "-p", str(pid)], capture_output=True,
-                            text=True, env=os.environ | {"LC_ALL": "C"}).stdout.split()
+                            text=True, env=os.environ | {"LC_ALL": "C", "TZ": "UTC"}).stdout.split()
     return None if not listed or listed[0].startswith("Z") else " ".join(listed[1:])
 
 
@@ -259,15 +263,28 @@ def end(pid: int):
         os.killpg(pid, signal.SIGTERM)
 
 
+def keep(records: list[dict]):
+    """Writes down which programs run, whole or not at all."""
+    beside = PIDS.with_suffix(".new")
+    beside.write_text(json.dumps(records), encoding="utf-8")
+    beside.replace(PIDS)
+
+
 def stop_programs() -> bool:
     """Stops the programs on record that still run; whether there was a record. One that does not
     stop stays on it, and ends this script."""
     if not PIDS.exists():
         return False
+    try:
+        records = json.loads(PIDS.read_text(encoding="utf-8"))
+    except ValueError:
+        records = []
+        say(f"{PIDS} cannot be read: a program that still holds a port has to be ended by hand")
     left = []
-    for one in reversed(json.loads(PIDS.read_text(encoding="utf-8"))):
+    for one in reversed(records):
         def runs(one=one) -> bool:
-            return one["began"] is not None and began(one["pid"]) == one["began"]
+            # One recorded without its start cannot be told from a later one with its id.
+            return one.get("began") is not None and began(one["pid"]) == one["began"]
         if not runs():
             continue
         end(one["pid"])
@@ -280,7 +297,7 @@ def stop_programs() -> bool:
         else:
             say(f"stopped {one['name']}")
     if left:
-        PIDS.write_text(json.dumps(left), encoding="utf-8")
+        keep(left)
         sys.exit("[demo] still running: " + ", ".join(f"{o['name']} (pid {o['pid']})" for o in left)
                  + "; end them, then run --stop again")
     PIDS.unlink()
@@ -307,7 +324,7 @@ def write_roster(site: Path) -> Path:
     return roster
 
 
-def start(site_name: str):
+def start(site_name: str, password: str):
     if RUN.exists():
         shutil.rmtree(RUN)
     site = RUN / site_name
@@ -322,7 +339,7 @@ def start(site_name: str):
 
     say("starting the Solution server")
     programs.start("solution", [binary("solution-serve")], token | {
-        "DATABASE_URL": "postgresql://probe:probe@127.0.0.1:25432/probe_demo_solution",
+        "DATABASE_URL": f"postgresql://probe:{password}@127.0.0.1:25432/probe_demo_solution",
         "BIND_ADDR": "127.0.0.1:8080",
         "SOLUTION_AGENT_GRPC_ADDR": "127.0.0.1:27420",
         "SOLUTION_FLEET_GRPC_ADDR": "127.0.0.1:27421",
@@ -339,8 +356,8 @@ def start(site_name: str):
 
     say("starting the fleet server")
     programs.start("fleet", [binary("fleet-serve")], token | {
-        "FLEET_LEDGER_DATABASE_URL": "postgresql://probe:probe@127.0.0.1:25433/probe_demo_fleet",
-        "REDIS_URL": "redis://127.0.0.1:26379",
+        "FLEET_LEDGER_DATABASE_URL": f"postgresql://probe:{password}@127.0.0.1:25433/probe_demo_fleet",
+        "REDIS_URL": f"redis://:{password}@127.0.0.1:26379",
         "REWIND_DIR": RUN / "rewind",
         "FLEET_GRPC_ADDR": "127.0.0.1:21061",
         "FLEET_HTTP_ADDR": "127.0.0.1:8081",
@@ -397,8 +414,15 @@ def main():
     check_ports()
     if not args.no_build:
         build()
-    start_data_tier()
-    start(args.site)
+    try:
+        start(args.site, start_data_tier())
+    except BaseException as why:
+        say("the start did not come through: taking down what it had started")
+        try:
+            stop()
+        except SystemExit as also:
+            print(also, file=sys.stderr)
+        raise why
     say(f"ready after {round(time.monotonic() - started)} s")
     print(f"\n  {CONSOLE}    sign in as admin / admin\n\n"
           f"  logs   {RUN}\n  stop   python deploy/demo.py --stop\n")
