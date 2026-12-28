@@ -1087,6 +1087,19 @@ impl PortWork {
         }
     }
 
+    /// Lets the drive in force go, the robot at `pose`; returns whether its path may run
+    /// still. A robot kept from coming out of the dock first, before it set off, stands
+    /// docked as before.
+    fn let_drive_go(&mut self, pose: Pose) -> bool {
+        self.drive.take().is_some_and(|drive| {
+            self.docked |= self.way.comes_out
+                && self.stayed
+                && drive.to == DriveTo::EntryNode
+                && self.stands_docked(pose);
+            drive.may_run
+        })
+    }
+
     /// Runs one cycle. See the module documentation.
     pub fn cycle(&mut self, sensed: &Sensed<'_>) -> Commands {
         let now = sensed.now_ms;
@@ -1163,9 +1176,7 @@ impl PortWork {
             }
             Some(_) => {}
             None => {
-                if let Some(drive) = self.drive.take() {
-                    commands.cancel_navigation |= drive.may_run;
-                }
+                commands.cancel_navigation |= self.let_drive_go(sensed.pose);
             }
         }
         if let Some(order) = out.transfer

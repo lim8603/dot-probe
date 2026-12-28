@@ -1362,7 +1362,8 @@ impl Executor {
     /// Comes out of the dock the run began in. See [`Executor::come_out_first`].
     ///
     /// People taking the robot over have its transfer device, which is told to stop, and
-    /// may move the payload: once it is back on automatic it looks again.
+    /// may move the payload: once it is back on automatic it looks again, the drive out
+    /// ordered anew, unless it has left the place it docked at.
     fn come_out(
         &mut self,
         inputs: &Inputs,
@@ -1374,6 +1375,11 @@ impl Executor {
         let now = inputs.now_ms;
         let mut failed = None;
         let next = match stage {
+            // One that still stands docked has not set off: its drive is let go.
+            ComingOut::Drive if inputs.docked && !self.may_drive(inputs) => {
+                self.drive = None;
+                ComingOut::Look
+            }
             _ if stage != ComingOut::Drive && !self.may_drive(inputs) => {
                 if stage == ComingOut::Home && inputs.mode == Mode::People {
                     self.order_transfer(TransferCommand::Stop);
