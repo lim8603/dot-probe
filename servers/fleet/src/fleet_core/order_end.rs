@@ -613,6 +613,7 @@ impl FleetCore {
             robot.unwrap_or_else(Uuid::nil),
             &self.failed_unstarted,
             &self.handshake_failures,
+            robot.and_then(|robot| self.loads_read.get(&robot).copied()),
         );
         match judged.at.place {
             PayloadPlace::OnRobot { .. } if robot.is_none() => Located::unknown(),

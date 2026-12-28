@@ -621,7 +621,7 @@ pub enum HostPayloadLocation {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum HostPayloadEvidence {
-    /// The robot's payload sensor, or its own finding at equipment that trades no signals.
+    /// The load sensor that reads the payload on the robot.
     RobotSensor,
     /// The equipment's material signal.
     EquipmentSensor,

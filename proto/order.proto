@@ -205,8 +205,8 @@ enum PayloadPlace {
 // What says where a payload is. UNSPECIFIED = not said.
 enum PayloadEvidence {
   PAYLOAD_EVIDENCE_UNSPECIFIED = 0;
-  // The robot's payload sensor, or its own finding at equipment that trades no
-  // signals.
+  // The load sensor that reads the payload on the robot. A sensor with which a robot
+  // looks at the port from outside it says nothing of this.
   PAYLOAD_EVIDENCE_ROBOT_SENSOR = 1;
   // The equipment's material signal.
   PAYLOAD_EVIDENCE_EQUIPMENT_SENSOR = 2;
