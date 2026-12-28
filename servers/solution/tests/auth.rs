@@ -1113,7 +1113,7 @@ async fn signing_up_is_refused_for_a_useless_name_and_past_the_accounts_that_may
         "INSERT INTO users (username, password_hash, role, state)
          SELECT 'waits-' || n, 'x', 'Operator', 'Inactive' FROM generate_series(1, $1) n",
     )
-    .bind(probe_solution_server::entities::signups::MAX_PENDING - 1)
+    .bind(probe_solution_server::entities::signups::MAX_PENDING - 2)
     .execute(&fx.pool)
     .await
     .unwrap();
@@ -1121,6 +1121,10 @@ async fn signing_up_is_refused_for_a_useless_name_and_past_the_accounts_that_may
         StatusCode::TOO_MANY_REQUESTS,
         "auth.signups_full".to_owned(),
     );
+    // One who hangs up while the password is hashed has asked all the same.
+    let waits = std::time::Duration::from_millis(50);
+    let hung_up = tokio::time::timeout(waits, ask("hangs-up", "longenough")).await;
+    assert!(hung_up.is_err(), "answered already: {hung_up:?}");
     // Of those who ask for the last place at once, one gets it.
     let (a, b, c) = tokio::join!(
         ask("first", "longenough"),

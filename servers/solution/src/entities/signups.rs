@@ -17,6 +17,7 @@ use axum::response::Response;
 use axum::routing::put;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -94,6 +95,27 @@ pub(crate) async fn sign_up(
             "contact is longer than {CONTACT_MAX_CHARS} characters"
         )));
     }
+    // On a task of its own: one who hangs up would end the wait here, and let the next one in
+    // while the hash still runs or the commit is still on its way.
+    tokio::spawn(take_in(
+        state.pool,
+        body.username,
+        body.password,
+        contact,
+        ip,
+    ))
+    .await
+    .map_err(|e| ApiError::Internal(format!("signing up failed: {e}")))?
+}
+
+/// Makes the account that was asked for, unless as many as may wait already do.
+async fn take_in(
+    pool: PgPool,
+    username: String,
+    password: String,
+    contact: Option<String>,
+    ip: ClientIp,
+) -> ApiResult<(StatusCode, Json<SignedUp>)> {
     let _turn = ONE_AT_A_TIME.lock().await;
     // Both before the hash, which costs a few hundred milliseconds of CPU. The unique
     // index still decides between this and an administrator who makes the same name.
@@ -102,8 +124,8 @@ pub(crate) async fn sign_up(
                 EXISTS (SELECT 1 FROM users WHERE username = $2)",
     )
     .bind(STATE_INACTIVE)
-    .bind(&body.username)
-    .fetch_one(&state.pool)
+    .bind(&username)
+    .fetch_one(&pool)
     .await?;
     if pending >= MAX_PENDING {
         return Err(ApiError::coded(
@@ -124,13 +146,13 @@ pub(crate) async fn sign_up(
             "username is taken",
         ));
     }
-    let password_hash = hash_password(&body.password).await?;
-    let mut tx = state.pool.begin().await?;
+    let password_hash = hash_password(&password).await?;
+    let mut tx = pool.begin().await?;
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO users (username, password_hash, role, state, contact)
          VALUES ($1, $2, $3, $4, $5) RETURNING id",
     )
-    .bind(&body.username)
+    .bind(&username)
     .bind(&password_hash)
     .bind(LOWEST_ROLE)
     .bind(STATE_INACTIVE)
@@ -144,17 +166,12 @@ pub(crate) async fn sign_up(
         "user.signup",
         "user",
         id,
-        serde_json::json!({ "username": body.username }),
+        serde_json::json!({ "username": username }),
         ip.0.as_deref(),
     )
     .await?;
     tx.commit().await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(SignedUp {
-            username: body.username,
-        }),
-    ))
+    Ok((StatusCode::CREATED, Json(SignedUp { username })))
 }
 
 /// `PUT /api/v1/users/{id}/activation`: gives an account that signed up its role and
