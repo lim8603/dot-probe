@@ -56,6 +56,12 @@ type = "virtual_payload_scan"
 id = "fork_seat"
 type = "virtual_fork_seat"
 
+# Reads the payload a pick takes on, for a type the fleet has read (ADR-115). It reads a
+# payload as the port it came from, "<equipment id>/<port>": name that in the order.
+[[devices]]
+id = "reader"
+type = "virtual_identifier_reader"
+
 # Level and still; the localization reads it.
 [[devices]]
 id = "imu"

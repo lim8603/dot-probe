@@ -144,3 +144,13 @@ up_limit_m = 1.0
 # [[devices]]
 # id = "fork_seat"
 # type = "virtual_fork_seat"
+
+# A reader of payload identifiers, one at most (ADR-115): with it and a transfer device
+# the robot tells the fleet that it reads payloads, and reads the one a pick takes on when
+# asked to. `sources` lists what it reads: "barcode", "qr", "rfid", "nfc"; every one when
+# absent. No simulated payload has a label, so it reads the port the payload came from, as
+# "<equipment id>/<port>": an order naming that as its payload matches.
+# [[devices]]
+# id = "reader"
+# type = "virtual_identifier_reader"
+# sources = ["barcode"]
