@@ -815,6 +815,17 @@
     "outdatedHint": "Fixed below the latest v{{latest}} — change it from the solution detail"
   },
   "protocols": {
+    "midway": {
+      "label": "When a transfer stops midway",
+      "no": {
+        "name": "People clear it up",
+        "then": "A person moves the payload to the robot or the equipment, then resumes."
+      },
+      "yes": {
+        "name": "Finish it from there",
+        "then": "Once a person clears the cause and resumes, the docked robot starts again from the first stage and moves the payload on from where it stopped. Choose this only if the equipment accepts such a restart."
+      }
+    },
     "takenOver": {
       "label": "When a person switches to manual during a transfer",
       "error": {

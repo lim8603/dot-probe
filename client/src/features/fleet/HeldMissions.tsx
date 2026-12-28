@@ -51,8 +51,6 @@ import { useSolutionOverrides } from './useSolutionOverrides';
  * settling them, so mixed in with held rows their empty robot and payload would read as missing.
  */
 
-const PAYLOAD_FOUND: PayloadFound[] = ['on_robot', 'at_equipment'];
-
 const SETTLE_OUTCOMES: SettleOutcome[] = ['delivered', 'returned_to_origin', 'elsewhere', 'unknown'];
 
 /** Ports offered as the typed "elsewhere" narrows them. */
@@ -399,6 +397,11 @@ function heldSubtitle(t: FleetT, row: HeldMission, robot: string): string {
  * that decides whether the step is done or runs again, and each choice says what follows it. A payload
  * known to be aboard is chosen already. Otherwise nothing is, and the button stays off: the fleet
  * takes no answer as leave to run the step again.
+ *
+ * Stuck between the two is offered only where the robot and the port's protocol can finish the
+ * transfer from there. It is for a payload people cannot move, so the robot moves it on at once from
+ * where it failed: the person first ticks that what stopped it is cleared. The tick gates this button
+ * only and is not sent.
  */
 function ResumeHeldDialog({
   row,
@@ -426,7 +429,13 @@ function ResumeHeldDialog({
   const [error, setError] = useState<string | null>(null);
   const step = stoppedStep(row);
   const [found, setFound] = useState<PayloadFound | null>(row.judgement === 'present' ? 'on_robot' : null);
-  const unanswered = step !== null && found === null;
+  const [cleared, setCleared] = useState(false);
+  const midway = step !== null && found === 'between';
+  const places: PayloadFound[] = row.can_finish_midway
+    ? ['on_robot', 'at_equipment', 'between']
+    : ['on_robot', 'at_equipment'];
+  const why =
+    step !== null && found === null ? t('held.pickWhere') : midway && !cleared ? t('held.clearedFirst') : null;
   // Withdrawn or overdue, it resumes only to a place the upstream has named since, and ends as that says.
   const ends = row.outcome !== 'mission_failed';
   // An order the resume itself completes has no arrival left to report.
@@ -439,7 +448,7 @@ function ResumeHeldDialog({
       subtitle={heldSubtitle(t, row, robot ?? t('held.noRobot'))}
       onSubmit={(e) => {
         e.preventDefault();
-        if (unanswered) return;
+        if (why) return;
         setBusy(true);
         setError(null);
         onResume(row.mission_id, step && found)
@@ -453,8 +462,8 @@ function ResumeHeldDialog({
       // ahead only as a deliberate override.
       submitColor={row.resumable ? 'primary' : 'warning'}
       submitLabel={row.resumable ? t('held.resume') : t('held.resumeAnyway')}
-      submitDisabled={unanswered}
-      submitWhy={unanswered ? t('held.pickWhere') : undefined}
+      submitDisabled={why !== null}
+      submitWhy={why ?? undefined}
       banner={error ? <Alert severity="error" sx={{ mb: 2 }}>{t('held.failed', { reason: error })}</Alert> : undefined}
     >
       {step ? (
@@ -462,9 +471,9 @@ function ResumeHeldDialog({
           mark="data-resume-option"
           value={found}
           onChange={setFound}
-          options={PAYLOAD_FOUND.map((value) => ({
+          options={places.map((value) => ({
             value,
-            label: t(value === 'on_robot' ? 'held.found.on_robot' : `held.found.at_${step}`),
+            label: t(value === 'at_equipment' ? `held.found.at_${step}` : `held.found.${value}`),
             note: resumeNext(t, step, value, stepsLeft, destination),
           }))}
         />
@@ -488,6 +497,14 @@ function ResumeHeldDialog({
         <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-held-cause-active>
           {t('held.causeStillActive', { cause: heldBecause(t, row) })}
         </Alert>
+      )}
+      {midway && (
+        <FormControlLabel
+          data-resume-cleared
+          control={<Checkbox size="small" checked={cleared} onChange={(e) => setCleared(e.target.checked)} />}
+          label={<Typography sx={{ fontSize: fs.body }}>{t('held.clearedConfirm')}</Typography>}
+          sx={{ m: 0 }}
+        />
       )}
     </FormDialogFrame>
   );

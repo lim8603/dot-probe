@@ -720,15 +720,19 @@
     "found": {
       "on_robot": "在机器人上",
       "at_pick": "在取货的设备上",
-      "at_drop": "在放货的设备上"
+      "at_drop": "在放货的设备上",
+      "between": "卡在机器人与设备之间"
     },
     "next": {
       "pick": "重新取货",
       "drop": "重新放货",
       "destination": "前往目的地 {{destination}}",
       "step": "继续下一步",
+      "between": "从该处继续完成移载",
       "completes": "订单完成"
     },
+    "clearedConfirm": "已排除停止原因",
+    "clearedFirst": "请先排除停止原因再勾选",
     "resumeLine": "{{robot}} 从停止的区段继续。",
     "resumeLineWaiting": "{{robot}} 继续前往订单的目的地。",
     "resumeLineTo": "{{robot}} 继续前往订单的目的地 {{destination}}。",
@@ -1710,7 +1714,7 @@
       "no_estop_released": "没有等待恢复的机器人 — 请确认是否已恢复",
       "estop_unread": "管控尚未读取已保存的急停 — 请稍后再按",
       "mission_not_held": "该任务不在异常等待中 — 已经处理完毕。请重新查看列表",
-      "mission_not_resumable": "该订单已不再需要，无法恢复 — 请指明搬运物位置进行处理",
+      "mission_not_resumable": "当前状态下无法恢复 — 请指明搬运物位置进行处理",
       "mission_not_redirectable": "剩余工作不是单一行程，无法改送 — 请改为处理",
       "unknown_place": "当前世界中该位置不可停留 — 请选择其他目的地；仅通行的节点和充电位不可选",
       "unknown_robot": "此管控中没有该机器人 — 请确认管控正在服务的解决方案",

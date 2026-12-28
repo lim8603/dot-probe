@@ -85,6 +85,13 @@ describe('held mission words', () => {
     expect(resumeNext(t, 'drop', 'at_equipment', 1, 'P-9')).toBe('주문 완료');
   });
 
+  it('says that a payload stuck between the two is moved on from there, which ends no order by itself', () => {
+    for (const step of ['pick', 'drop'] as const) {
+      expect(resumeNext(t, step, 'between', 1, 'P-9')).toBe('그 자리에서 이재를 이어서 끝냄');
+      expect(resumeCompletes(step, 'between', 1)).toBe(false);
+    }
+  });
+
   it('does not promise the destination or an end where the order has more to do first', () => {
     // Another pick before the drive, or an order with no destination of its own.
     expect(resumeNext(t, 'pick', 'on_robot', 4, 'P-9')).toBe('다음 단계로 이어 감');

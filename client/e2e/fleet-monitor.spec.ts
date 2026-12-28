@@ -4423,6 +4423,7 @@ const HELD_ROWS = [
     resumable: false,
     can_resume: true,
     can_redirect: true,
+    can_finish_midway: false,
   },
   {
     mission_id: 'aaaaaaaa-0000-0000-0000-000000000002',
@@ -4437,6 +4438,7 @@ const HELD_ROWS = [
     resumable: true,
     can_resume: false,
     can_redirect: true,
+    can_finish_midway: false,
   },
   {
     mission_id: 'aaaaaaaa-0000-0000-0000-000000000003',
@@ -4451,6 +4453,7 @@ const HELD_ROWS = [
     resumable: false,
     can_resume: true,
     can_redirect: false,
+    can_finish_midway: false,
   },
 ];
 
@@ -4668,6 +4671,35 @@ test('held missions - a failed pick asks where its payload is before it resumes,
   await submit.click();
   await expect(dialog).toBeHidden();
   expect(acts).toEqual([{ path: `/missions/${row.mission_id}/resume`, body: { payload: 'on_robot' } }]);
+});
+
+test('held missions - a payload stuck between the robot and the equipment is moved on once its cause is said to be cleared', async ({
+  page,
+}) => {
+  const row = { ...HELD_ROWS[0], cause: 'task_failed', judgement: 'unknown', resumable: true, stopped_in: 'pick', can_finish_midway: true };
+  const acts = await mockHeld(page, [row]);
+  await mockFleetSocket(page, heldOrderFrame(row, 3));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+  await page.locator(`[data-held="${row.mission_id}"] [data-held-resume]`).click();
+
+  const dialog = page.getByRole('dialog');
+  const submit = dialog.getByRole('button', { name: ko.held.resume });
+  const cleared = dialog.locator('[data-resume-cleared]');
+  await expect(dialog.getByRole('radio')).toHaveCount(3);
+  await expect(cleared).toHaveCount(0);
+  const between = dialog.locator('[data-resume-option="between"]');
+  await expect(between).toContainText(ko.held.next.between);
+  await between.click();
+
+  // The robot moves the payload from where it failed, so the person says first that the cause is gone.
+  await expect(submit).toBeDisabled();
+  await submit.locator('..').hover();
+  await expect(page.getByRole('tooltip')).toHaveText(ko.held.clearedFirst);
+  await cleared.getByRole('checkbox').check();
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  expect(acts).toEqual([{ path: `/missions/${row.mission_id}/resume`, body: { payload: 'between' } }]);
 });
 
 test('held missions - a failed drop known to be aboard is chosen already, and one at the equipment completes the order', async ({

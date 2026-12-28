@@ -720,15 +720,19 @@
     "found": {
       "on_robot": "로봇에 있음",
       "at_pick": "받으려던 설비에 있음",
-      "at_drop": "놓으려던 설비에 있음"
+      "at_drop": "놓으려던 설비에 있음",
+      "between": "로봇과 설비 사이에 걸려 있음"
     },
     "next": {
       "pick": "받기를 다시 함",
       "drop": "놓기를 다시 함",
       "destination": "목적지 {{destination}} (으)로 감",
       "step": "다음 단계로 이어 감",
+      "between": "그 자리에서 이재를 이어서 끝냄",
       "completes": "주문 완료"
     },
+    "clearedConfirm": "멈춘 원인을 풀었다",
+    "clearedFirst": "멈춘 원인을 푼 뒤 체크하세요",
     "resumeLine": "{{robot}} 이 멈춘 구간부터 이어 갑니다.",
     "resumeLineWaiting": "{{robot}} 이 주문의 목적지로 이어 갑니다.",
     "resumeLineTo": "{{robot}} 이 주문의 목적지 {{destination}} (으)로 이어 갑니다.",
@@ -1710,7 +1714,7 @@
       "no_estop_released": "재개를 기다리는 로봇이 없습니다 — 이미 재개했는지 확인하세요",
       "estop_unread": "관제가 저장된 비상정지를 아직 읽지 못했습니다 — 잠시 뒤 다시 누르세요",
       "mission_not_held": "예외 대기 중인 임무가 아닙니다 — 이미 처리됐습니다. 목록을 다시 확인하세요",
-      "mission_not_resumable": "더 이상 필요 없는 주문이라 재개할 수 없습니다 — 운반물 위치를 알려 정리하세요",
+      "mission_not_resumable": "지금 상태로는 재개할 수 없습니다 — 운반물 위치를 알려 정리하세요",
       "mission_not_redirectable": "남은 주행이 하나가 아니어서 다른 곳으로 보낼 수 없습니다 — 정리하세요",
       "unknown_place": "지금 월드에서 설 수 있는 자리가 아닙니다 — 다른 목적지를 고르세요. 지나가기만 하는 노드와 충전용 자리는 고를 수 없습니다",
       "unknown_robot": "이 관제에 없는 로봇입니다 — 관제가 맡은 솔루션을 확인하세요",

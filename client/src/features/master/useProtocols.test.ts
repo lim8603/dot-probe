@@ -5,6 +5,7 @@ import {
   EMPTY_PROTOCOL_BODY,
   bodyToSave,
   canWaitForPerson,
+  movesPayload,
   cloneBody,
   cycleBranchCell,
   cycleEquipmentCell,
@@ -101,6 +102,25 @@ describe('taken over by a person', () => {
     expect(bodyToSave('RF', shared)).toBe(shared);
     expect(bodyToSave('NONE', shared)).not.toHaveProperty('taken_over');
     expect(bodyToSave('NONE', shared).stages).toEqual(shared.stages);
+  });
+});
+
+describe('a transfer finished from midway', () => {
+  const stage = { name: 's', output: [], expect: [], timeout_s: 10 };
+  const transfers = { ...EMPTY_PROTOCOL_BODY, stages: [{ ...stage, action: 'transfer' as const }], finish_midway: true };
+
+  it('is kept where a payload moves, signals or none, and left out where the server would refuse it', () => {
+    expect(bodyToSave('RF', transfers)).toBe(transfers);
+    expect(bodyToSave('NONE', transfers)).toBe(transfers);
+    const passes = { ...transfers, stages: [{ ...stage, action: 'pass' as const }] };
+    expect(movesPayload(passes)).toBe(false);
+    expect(bodyToSave('RF', passes)).not.toHaveProperty('finish_midway');
+  });
+
+  it('stays when only the wait for a person has to go', () => {
+    const saved = bodyToSave('NONE', { ...transfers, taken_over: 'wait' as const });
+    expect(saved).not.toHaveProperty('taken_over');
+    expect(saved.finish_midway).toBe(true);
   });
 });
 

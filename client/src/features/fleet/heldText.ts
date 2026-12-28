@@ -68,7 +68,7 @@ export function stoppedStep(row: HeldMission): HandoverStep | null {
   return row.stopped_in === 'pick' || row.stopped_in === 'drop' ? row.stopped_in : null;
 }
 
-/** Whether a payload `found` there means the step is done, rather than to be run again. */
+/** Whether a payload `found` there means the step is done, rather than to be run again or finished. */
 function stepIsDone(step: HandoverStep, found: PayloadFound): boolean {
   return found === (step === 'pick' ? 'on_robot' : 'at_equipment');
 }
@@ -95,6 +95,7 @@ export function resumeNext(
   stepsLeft: number | null,
   destination: string | null,
 ): string {
+  if (found === 'between') return t('held.next.between');
   if (!stepIsDone(step, found)) return t(`held.next.${step}`);
   if (resumeCompletes(step, found, stepsLeft)) return t('held.next.completes');
   return step === 'pick' && destination && (stepsLeft ?? ONE_DELIVERY) <= ONE_DELIVERY
