@@ -1399,6 +1399,7 @@ fn payload_grounds(raw: &ProtoPayloadLocation) -> Option<PayloadGrounds> {
         Ok(ProtoPayloadEvidence::Handshake) => Some(PayloadEvidence::Handshake),
         Ok(ProtoPayloadEvidence::Person) => Some(PayloadEvidence::Person),
         Ok(ProtoPayloadEvidence::Progress) => Some(PayloadEvidence::Progress),
+        Ok(ProtoPayloadEvidence::PortSensor) => Some(PayloadEvidence::PortSensor),
         Ok(ProtoPayloadEvidence::Unspecified) | Err(_) => None,
     };
     let node_id = (!raw.node_id.is_empty()).then(|| raw.node_id.clone());
@@ -1876,6 +1877,7 @@ mod tests {
             (3, PayloadEvidence::Handshake),
             (4, PayloadEvidence::Person),
             (5, PayloadEvidence::Progress),
+            (6, PayloadEvidence::PortSensor),
         ] {
             let said = ProtoPayloadLocation {
                 node_id: "B".to_owned(),

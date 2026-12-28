@@ -3104,6 +3104,7 @@ fn proto_payload_location(
         Some(E::Handshake) => PE::Handshake,
         Some(E::Person) => PE::Person,
         Some(E::Progress) => PE::Progress,
+        Some(E::PortSensor) => PE::PortSensor,
         _ => PE::Unspecified,
     };
     let (kind, target, robot_id, place) = match location {
@@ -8377,6 +8378,7 @@ mod order_stream_tests {
             (E::Handshake, Wire::Handshake),
             (E::Person, Wire::Person),
             (E::Progress, Wire::Progress),
+            (E::PortSensor, Wire::PortSensor),
         ] {
             let told = wire(
                 aboard

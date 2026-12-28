@@ -338,6 +338,13 @@ impl FleetCore {
         self.work_at_port(step).is_some_and(|w| w.trades_signals())
     }
 
+    /// Whether the port of the pick or drop `step` has a payload sensor of its own, as the
+    /// world has the port now.
+    pub(super) fn port_senses(&self, step: &Task) -> bool {
+        let place = self.world.as_ref().zip(step.target());
+        place.is_some_and(|(world, place)| world.senses_payload(place))
+    }
+
     /// The work of the pick or drop `step` at its port, as the world has the port now.
     pub(super) fn work_at_port(
         &self,

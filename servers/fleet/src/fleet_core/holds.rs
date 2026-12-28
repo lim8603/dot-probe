@@ -469,13 +469,18 @@ impl FleetCore {
         if let Some(step) = done {
             if let Some(task) = self.find_task_mut(step) {
                 task.reconcile_state(TaskState::Completed);
-                // A person saw to it, not the equipment's signals.
+                // A person saw to it, not the equipment's signals or sensors.
                 task.note_signalled(false);
+                task.note_port_senses(false);
                 if said {
                     task.note_said_done();
                 }
             }
             self.note_task_completed(step, robot);
+            // No report of the robot's ended it for its sensor to bear out.
+            if let Some(task) = self.find_task_mut(step) {
+                task.note_load_agreed(false);
+            }
         }
         // With nothing left, the next tick ends the mission as one its robot brought to its
         // end: the payload where the last step leaves it, a withdrawn order withdrawn.
@@ -886,21 +891,9 @@ impl FleetCore {
         task: Uuid,
         failure: Option<&HandshakeFailure>,
     ) -> bool {
-        let Some((mission_id, Judged { judgement, at })) =
-            self.held_handover_step(robot, task).map(|(mission, step)| {
-                let judged = match failure {
-                    Some(report) => crate::payload_hold::judge_handshake(step, report, robot),
-                    None if step.task_type() == "pick" => {
-                        Judged::aboard(robot, Grounds::of_handover(step))
-                    }
-                    None => {
-                        let target = step.target().map(str::to_owned);
-                        let place = PayloadPlace::Destination { target };
-                        Judged::off(place, Grounds::of_handover(step))
-                    }
-                };
-                (mission, judged)
-            })
+        let held = self.held_handover_step(robot, task);
+        let Some((mission_id, pick)) =
+            held.map(|(mission, step)| (mission, step.task_type() == "pick"))
         else {
             return false;
         };
@@ -916,6 +909,18 @@ impl FleetCore {
                 self.note_task_completed(task, robot);
             }
         }
+        let Some(step) = self.find_task(task) else {
+            return false;
+        };
+        let Judged { judgement, at } = match failure {
+            Some(report) => crate::payload_hold::judge_handshake(step, report, robot),
+            None if pick => Judged::aboard(robot, Grounds::of_handover(step)),
+            None => {
+                let target = step.target().map(str::to_owned);
+                let place = PayloadPlace::Destination { target };
+                Judged::off(place, Grounds::of_handover(step))
+            }
+        };
         let at = at.since(self.wall_ms());
         tracing::info!(%robot, %task, %mission_id, place = ?at.place, "a held mission's robot ended the step it was told to stop");
         if judgement == PayloadJudgement::Absent {
@@ -934,7 +939,8 @@ impl FleetCore {
 
     /// Moves `mission_id`'s hold to a payload now known as `payload` says, and tells the
     /// upstream when that changes where it is. The same place known anew by something better
-    /// than the progress of the work is kept without a word upstream.
+    /// than the progress of the work is kept without a word upstream. A port's sensor, which
+    /// the fleet does not read, is better than the progress alone.
     fn relocate_hold(&mut self, mission_id: MissionId, payload: Judged) {
         let Judged { judgement, at } = payload;
         let Some(hold) = self.held.get_mut(&mission_id) else {
@@ -943,9 +949,10 @@ impl FleetCore {
         if hold.place == at.place {
             if let Some(grounds) = at.grounds
                 && grounds.evidence != PayloadEvidence::Progress
-                && hold
-                    .grounds
-                    .is_none_or(|had| had.evidence != grounds.evidence)
+                && hold.grounds.is_none_or(|had| match grounds.evidence {
+                    PayloadEvidence::PortSensor => had.evidence == PayloadEvidence::Progress,
+                    said => had.evidence != said,
+                })
             {
                 hold.grounds = Some(grounds);
             }

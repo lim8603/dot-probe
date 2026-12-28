@@ -2003,7 +2003,8 @@ export interface components {
             cause: string;
             /**
              * @description What says so: `robot_sensor` · `equipment_sensor` · `handshake` · `person` ·
-             *     `progress`. Absent where the place is not known.
+             *     `progress` · `port_sensor` (the port has a payload sensor of its own, which the fleet
+             *     does not read). Absent where the place is not known.
              */
             evidence?: string | null;
             /** @description The upstream's id. */

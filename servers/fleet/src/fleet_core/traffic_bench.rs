@@ -3424,6 +3424,7 @@ fn a_robot_at_work_at_a_port_is_waited_behind_not_sent_round() {
         comm_id: None,
         workspace: None,
         contact_offset: None,
+        senses_payload: false,
     };
     core.set_world_with_ports(scene.graph.clone(), Vec::new(), &[port]);
     let (round, worker) = (Uuid::new_v4(), Uuid::new_v4());
@@ -3820,6 +3821,7 @@ fn a_ring_of_robots_on_their_way_to_ports_is_sent_round() {
             comm_id: None,
             workspace: None,
             contact_offset: None,
+            senses_payload: false,
         })
         .collect();
     core.set_world_with_ports(scene.graph.clone(), Vec::new(), &ports);

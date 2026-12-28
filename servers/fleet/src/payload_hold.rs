@@ -136,6 +136,9 @@ pub enum PayloadEvidence {
     Person,
     /// Inferred from how far the work got.
     Progress,
+    /// The port has a payload sensor of its own, which the fleet does not read: the
+    /// upstream knows what it says.
+    PortSensor,
 }
 
 impl From<PayloadEvidence> for probe_host_interface::HostPayloadEvidence {
@@ -146,6 +149,7 @@ impl From<PayloadEvidence> for probe_host_interface::HostPayloadEvidence {
             PayloadEvidence::Handshake => Self::Handshake,
             PayloadEvidence::Person => Self::Person,
             PayloadEvidence::Progress => Self::Progress,
+            PayloadEvidence::PortSensor => Self::PortSensor,
         }
     }
 }
@@ -171,14 +175,19 @@ impl Grounds {
         }
     }
 
-    /// What the finished pick or drop `step` says, since it ended. A step a person found done
-    /// rests on their word, one the equipment traded signals over on the handshake, and any
-    /// other on the robot's progress through the work alone.
+    /// What the finished pick or drop `step` says, since it ended. The first of these that
+    /// holds: a person found it done; the equipment traded signals over it; the robot's load
+    /// sensor bore it out; the port has a payload sensor of its own; the robot's progress
+    /// through the work.
     pub(crate) fn of_handover(step: &Task) -> Self {
         let evidence = if step.is_said_done() {
             PayloadEvidence::Person
         } else if step.is_signalled() {
             PayloadEvidence::Handshake
+        } else if step.load_agreed() {
+            PayloadEvidence::RobotSensor
+        } else if step.port_senses() {
+            PayloadEvidence::PortSensor
         } else {
             PayloadEvidence::Progress
         };
@@ -533,10 +542,7 @@ pub fn judge<S: BuildHasher>(
     let Some(current) = current_step(&ordered) else {
         let mut finished = ordered.iter().rev();
         let last = finished.find(|t| HANDOVER_STEPS.contains(&t.task_type()));
-        let picked = last.filter(|t| t.task_type() == "pick");
-        return picked.map_or(aboard, |step| {
-            Judged::aboard(robot, Grounds::of_handover(step))
-        });
+        return last.map_or(aboard, |step| handed_over(step, robot));
     };
     if HANDOVER_STEPS.contains(&current.task_type()) {
         return Judged::unknown();
@@ -547,13 +553,7 @@ pub fn judge<S: BuildHasher>(
         .filter(|t| t.state() == TaskState::Completed && HANDOVER_STEPS.contains(&t.task_type()))
         .last();
     if let Some(step) = handed {
-        let grounds = Grounds::of_handover(step);
-        return if step.task_type() == "pick" {
-            Judged::aboard(robot, grounds)
-        } else {
-            let target = step.target().map(str::to_owned);
-            Judged::off(PayloadPlace::Destination { target }, grounds)
-        };
+        return handed_over(step, robot);
     }
     if starts_laden {
         return aboard;
@@ -564,6 +564,16 @@ pub fn judge<S: BuildHasher>(
         _ => true,
     };
     if moved { aboard } else { Judged::unknown() }
+}
+
+/// Where the finished pick or drop `step` of `robot` leaves the payload.
+fn handed_over(step: &Task, robot: Uuid) -> Judged {
+    let grounds = Grounds::of_handover(step);
+    if step.task_type() == "pick" {
+        return Judged::aboard(robot, grounds);
+    }
+    let target = step.target().map(str::to_owned);
+    Judged::off(PayloadPlace::Destination { target }, grounds)
 }
 
 /// The mission's tasks in the order they run.

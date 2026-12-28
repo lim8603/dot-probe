@@ -699,7 +699,25 @@
       "origin": "출발 포트",
       "on_robot": "로봇 위",
       "destination": "도착 포트",
+      "near": "{{node}} 부근",
       "unknown": "모름"
+    },
+    "grounds": {
+      "label": "근거",
+      "now": "방금",
+      "minutes": "{{n}}분 전",
+      "hours": "{{n}}시간 전",
+      "days": "{{n}}일 전",
+      "check": "직접 확인하세요",
+      "by": {
+        "robot_sensor": "로봇 센서",
+        "equipment_sensor": "설비 신호",
+        "handshake": "설비와 신호를 주고받아 끝낸 이재",
+        "person": "사람이 확인",
+        "progress": "작업 진행으로 추정",
+        "port_sensor": "포트에 센서가 있으나 관제가 값을 읽지 않음",
+        "unknown": "근거를 모름"
+      }
     },
     "outcomes": {
       "completed": "완료",
@@ -730,7 +748,8 @@
       "destination": "목적지 {{destination}} (으)로 감",
       "step": "다음 단계로 이어 감",
       "between": "그 자리에서 이재를 이어서 끝냄",
-      "completes": "주문 완료"
+      "completes": "주문 완료",
+      "ends": "주문 종료 · {{outcome}}"
     },
     "clearedConfirm": "멈춘 원인을 풀었다",
     "clearedFirst": "멈춘 원인을 푼 뒤 체크하세요",

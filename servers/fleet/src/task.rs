@@ -125,6 +125,10 @@ impl RouteSent {
     clippy::struct_field_names,
     reason = "`task_type` is the canonical field name shared with `TaskSpec` and domain_model"
 )]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is a fact of its own, kept by its name in the ledger"
+)]
 pub struct Task {
     id: TaskId,
     task_type: String,
@@ -155,6 +159,14 @@ pub struct Task {
     /// went out last. Absent from older stored tasks, which read back as one it does not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     signalled: bool,
+    /// Whether the port of this pick or drop had a payload sensor of its own as it went
+    /// out last.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    port_senses: bool,
+    /// Whether the robot's load sensor bore this pick or drop out as it was taken for done:
+    /// aboard after a pick, empty after a drop.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    load_agreed: bool,
     /// Whether this pick or drop goes out to finish a payload stuck between the robot and
     /// the equipment, as a person found it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -188,6 +200,8 @@ impl Task {
             attempt: first_attempt(),
             instead_of: Vec::new(),
             signalled: false,
+            port_senses: false,
+            load_agreed: false,
             midway: false,
             done_at_ms: None,
             said_done: false,
@@ -207,6 +221,8 @@ impl Task {
             attempt: first_attempt(),
             instead_of: Vec::new(),
             signalled: false,
+            port_senses: false,
+            load_agreed: false,
             midway: false,
             done_at_ms: None,
             said_done: false,
@@ -393,6 +409,28 @@ impl Task {
     /// Notes whether the equipment trades signals over the pick or drop as it goes out.
     pub(crate) fn note_signalled(&mut self, signalled: bool) {
         self.signalled = signalled;
+    }
+
+    /// Whether the port of this pick or drop had a payload sensor of its own as it went out.
+    #[must_use]
+    pub(crate) fn port_senses(&self) -> bool {
+        self.port_senses
+    }
+
+    /// Notes whether the port has a payload sensor as the pick or drop goes out.
+    pub(crate) fn note_port_senses(&mut self, senses: bool) {
+        self.port_senses = senses;
+    }
+
+    /// Whether the robot's load sensor bore this pick or drop out as it was taken for done.
+    #[must_use]
+    pub(crate) fn load_agreed(&self) -> bool {
+        self.load_agreed
+    }
+
+    /// Notes whether the robot's load sensor bears this pick or drop out.
+    pub(crate) fn note_load_agreed(&mut self, agreed: bool) {
+        self.load_agreed = agreed;
     }
 
     /// When the fleet learned that this pick or drop was done (wall clock, Unix ms).
