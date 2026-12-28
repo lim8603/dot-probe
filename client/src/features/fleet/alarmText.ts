@@ -429,9 +429,10 @@ export function eventDetail(
   if (event.kind === 'EstopEngaged' && event.params?.cause) return stopCause(t, event.params.cause);
   if (event.kind === 'EstopReleased' && event.params?.scope === 'fleet') return t('estopStatus.wholeFleet');
   if (!event.code) return event.detail ?? null;
-  return event.kind?.startsWith('Mission')
-    ? missionName(t, event.code, event.params, event.detail)
-    : alarmSentence(t, event.code, event.params, event.detail, robotName, event.severity);
+  if (event.kind?.startsWith('Mission')) return missionName(t, event.code, event.params, event.detail);
+  const sentence = alarmSentence(t, event.code, event.params, event.detail, robotName, event.severity);
+  // The sentence is worded for an alarm that stands; one that cleared says that it was so.
+  return event.kind === 'AlarmCleared' && sentence ? t('alarm.cleared', { sentence }) : sentence;
 }
 
 /**

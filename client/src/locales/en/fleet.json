@@ -91,6 +91,7 @@
     "order": "Order"
   },
   "alarm": {
+    "cleared": "Was: {{sentence}}",
     "grade": {
       "Caution": "Caution",
       "Warning": "Warning",
