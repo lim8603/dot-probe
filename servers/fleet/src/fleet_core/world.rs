@@ -1138,10 +1138,9 @@ impl WorldContext {
     /// robot whose model is not known is not in any list.
     #[must_use]
     pub fn charger_takes(&self, charger: &str, model: Option<&str>) -> bool {
-        self.design
-            .charge_models
-            .get(charger)
-            .is_none_or(|listed| model.is_some_and(|model| listed.iter().any(|m| m == model)))
+        self.design.charge_models.get(charger).is_none_or(|listed| {
+            model.is_some_and(|model| listed.iter().any(|m| m.eq_ignore_ascii_case(model)))
+        })
     }
 
     /// What a robot needs to charge at `charger`, an equipment placement: the
