@@ -46,12 +46,15 @@ use probe_fleet_interface_conduit::{
 };
 
 use crate::counters::{ChainWrite, RestoreCopy, WriteAnswer};
+use probe_device::PioPeer;
 use probe_robot::ActiveAlarms;
 use probe_robot::runtime::RuntimeEvent;
 use probe_robot::self_check::SelfCheck;
 use probe_runtime::attachment_runtime::AttachmentEnds;
+use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
 use probe_runtime::pio_binding::{PioCommand, PioHandle};
+use probe_runtime::safety_thread::WorkFault;
 use probe_runtime::{ChargeContactor, ControlSender};
 use probe_world::BundleRef;
 use prost::Message as _;
@@ -70,7 +73,7 @@ use crate::door_work::{self, DoorRobot, Passed, Stands, in_the_way};
 use crate::factory::{DoorSetUp, PortSetUp};
 use crate::kept_frontier::Unsettled;
 use crate::layout_store::Dock;
-use crate::port_work::{self, ChargeStop, Robot};
+use crate::port_work::{self, AboutToLeave, ChargeStop, LeftInDock, Robot, StaysInDock};
 
 /// Slower than this the robot does not move: its wheels read it at rest.
 const MOVING_MPS: f64 = 0.01;
@@ -183,7 +186,7 @@ pub struct RobotFeed {
     pub senses_load: bool,
     /// How the robot works at equipment; `None` on a robot with neither a PIO module
     /// nor a transfer device.
-    pub port: Option<PortTools>,
+    pub port: Option<Arc<PortTools>>,
     /// The dock marker, which a path the fleet sent driven to its end removes;
     /// `None` when the robot has no data directory.
     pub dock_marker: Option<DockMarker>,
@@ -316,6 +319,11 @@ pub struct PortTools {
     pub sensing: port_work::TransferSensing,
     /// The check after the latest charge; `None` before the first.
     pub after_charge: watch::Sender<Option<SelfCheck>>,
+    /// The contact node of the dock the robot's last pick or drop ended in, failed, and
+    /// what that work knew of the port; `None` once other work begins or it leaves.
+    pub in_dock: Mutex<Option<(String, LeftInDock)>>,
+    /// How many handshakes at a port have ended.
+    pub ended: std::sync::atomic::AtomicU64,
 }
 
 impl std::fmt::Debug for PortTools {
@@ -1163,11 +1171,23 @@ impl Seat {
         };
         let duty = *self.feed.duty.borrow();
         let answer = {
+            let stays = self.stays_in_dock(&msg);
             let mut link = self.link();
             let alarms = self.answered_alarms();
             link.sense_load(self.feed.load().reported());
             link.sense_pose(self.feed.motion.borrow().pose);
+            link.sense_dock(stays);
             let answer = link.take_dispatch(&msg, &duty, &alarms);
+            // The robot stands there with work it was given: it says why.
+            if let (Some(stays), Dispatch::Refuse(reason)) = (stays, &answer)
+                && *reason == stays.to_string()
+            {
+                self.feed.control.report_work_fault(match stays {
+                    StaysInDock::DeviceMoves => WorkFault::HaltedInDock,
+                    StaysInDock::LiftBetween => WorkFault::LiftShort,
+                    StaysInDock::PayloadBetween => WorkFault::LoadMismatch,
+                });
+            }
             // Before the fleet hears the task taken: from then the robot is on it,
             // though its path has yet to start and its runtime still reads idle.
             self.tell_work(&link);
@@ -1191,6 +1211,9 @@ impl Seat {
         )
         .await;
         if let Dispatch::Take(job) = answer {
+            if job.undocks {
+                self.leave_dock();
+            }
             // Drills read the mission off this line to tell which order a task is of.
             tracing::info!(
                 "fleet link: took task {} ({}) of mission {}",
@@ -1225,6 +1248,49 @@ impl Seat {
             // for the path's end it is to read.
             let unsettled = self.unsettled();
             tokio::spawn(Arc::clone(self).run(*job, started, events, unsettled));
+        }
+    }
+
+    /// Why the robot may not drive out of the dock at the start of `msg`'s route, as it
+    /// stands there; `None` when it may, or stands in none. A robot started there since its
+    /// work ended knows only its transfer device.
+    fn stays_in_dock(&self, msg: &pb::DispatchRequest) -> Option<StaysInDock> {
+        let port = self.feed.port.as_ref()?;
+        let ends = self.feed.transfer.as_ref();
+        let device = ends.map(AttachmentEnds::mode);
+        let left = lock(&port.in_dock);
+        let Some((_, left)) = left
+            .as_ref()
+            .filter(|(contact, _)| msg.route.first() == Some(contact))
+        else {
+            return (device == Some(RuntimeMode::Active)).then_some(StaysInDock::DeviceMoves);
+        };
+        left.stays(&AboutToLeave {
+            device,
+            lift_mm: ends.and_then(|ends| ends.snapshot().lift_height_mm),
+            own_load: self.feed.load().reported(),
+            // Held by a handshake still under way, the module tells nothing here.
+            pio: port
+                .pio
+                .try_lock()
+                .ok()
+                .and_then(|mut pio| pio.as_mut().map(PioHandle::heard))
+                .unwrap_or_default(),
+            told: load_aboard_from_pb(msg.load.as_ref()),
+        })
+    }
+
+    /// The robot sets off out of the dock its last work ended in: nothing of the port is
+    /// listened to any more.
+    fn leave_dock(&self) {
+        let Some(port) = &self.feed.port else {
+            return;
+        };
+        if lock(&port.in_dock).take().is_some()
+            && let Ok(mut pio) = port.pio.try_lock()
+            && let Some(pio) = pio.as_mut()
+        {
+            pio.command(PioCommand::default());
         }
     }
 
@@ -1593,7 +1659,7 @@ impl Seat {
                 }
                 Ok(Err(failure)) => {
                     if failure.place == DoorPlace::Inside {
-                        self.lower_after_reset();
+                        self.lower_after_reset(None);
                     }
                     return Err(Ending {
                         error: HANDSHAKE.to_owned(),
@@ -1720,23 +1786,34 @@ impl Seat {
         .await
     }
 
-    /// Drops the PIO lines a door pass left up inside the door once a person has
-    /// reset the robot: the pass's halt stops the robot first, and the reset lets
-    /// it go. A handshake that holds the module meanwhile is let finish first.
-    fn lower_after_reset(self: &Arc<Self>) {
-        let seat = Arc::clone(self);
+    /// Drops the PIO lines a door pass left up inside the door, or work at a port that
+    /// ended with the robot in the dock, once a person has reset the robot: the halt stops
+    /// the robot first, and the reset lets it go. A handshake that holds the module
+    /// meanwhile is let finish first.
+    ///
+    /// In a dock the module goes on listening to `peer`: the equipment tells whether it
+    /// still sees the payload before the robot drives out.
+    fn lower_after_reset(&self, peer: Option<PioPeer>) {
+        let Some(port) = self.feed.port.clone() else {
+            return;
+        };
+        let mut duty = self.feed.duty.clone();
+        let ended = port.ended.load(std::sync::atomic::Ordering::Acquire);
         tokio::spawn(async move {
-            let mut duty = seat.feed.duty.clone();
             let stopped = |d: &DutySample| d.fault == probe_robot::RobotFaultState::EmergencyStop;
             if duty.wait_for(stopped).await.is_err()
                 || duty.wait_for(|d| !stopped(d)).await.is_err()
             {
                 return;
             }
-            if let Some(port) = &seat.feed.port
-                && let Some(pio) = port.pio.lock().await.as_mut()
-            {
-                pio.command(PioCommand::default());
+            let mut pio = port.pio.lock().await;
+            // Work begun since has the lines, down or up, as it means them.
+            if port.ended.load(std::sync::atomic::Ordering::Acquire) != ended {
+                return;
+            }
+            if let Some(pio) = pio.as_mut() {
+                pio.command(PioCommand { peer, lines: 0 });
+                pio.set_transferring(false);
             }
         });
     }
@@ -1781,6 +1858,7 @@ impl Seat {
             }
         };
         let on_task = || lock(&self.link).on(run);
+        lock(&port.in_dock).take();
         let handshake = self
             .handshake(
                 port,
@@ -1874,9 +1952,18 @@ impl Seat {
             payload_moves: Some(payload_moves),
             on_task: Some(on_task),
         };
-        match port_work::run(robot, step, dock, &docking).await {
+        let ended = port_work::run(robot, step, dock, &docking).await;
+        port.ended.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        match ended {
             // A charge stopped early, by the fleet or by people, ends as cancelled.
             Ok(Some(ended)) => {
+                if let Some(left) = ended.in_dock
+                    && ended.result.is_err()
+                    && step.direction.is_some()
+                {
+                    self.lower_after_reset(left.peer());
+                    *lock(&port.in_dock) = Some((step.contact_node.clone(), left));
+                }
                 if ended.moved_off {
                     tracing::warn!("charge: the robot was pulled off the charger while charging");
                 }

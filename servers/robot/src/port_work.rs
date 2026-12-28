@@ -54,8 +54,13 @@
 //!   charge instead. A robot standing docked at the charger it is sent to charge
 //!   at, as after a restart there, charges where it stands: the handshake runs from
 //!   its first step, which waits for the charger's output off and the contactor
-//!   open, and only the drive in is skipped. Inside any other dock the robot
-//!   refuses the work ([`IN_THE_DOCK`]).
+//!   open, and only the drive in is skipped.
+//! - **A pick or drop given to a robot docked there already**, as a person has one that
+//!   failed done over, comes out to the entry node first and starts from its first step
+//!   ([`Executor::come_out_first`]): the fork's lift goes back to the height it comes in
+//!   at, or the conveyor stands still, before the robot drives. One standing anywhere
+//!   else inside the dock is refused ([`IN_THE_DOCK`]). What a robot left in a dock waits
+//!   for before a drive out of it is [`LeftInDock`]'s to say.
 //! - **Equipment that trades no signals** leaves the robot's own payload sensors,
 //!   where it has them, to check what the upstream says, each at its layer
 //!   ([`TransferSensing`]): from the entry node before the drive in, and once the
@@ -87,9 +92,10 @@ use probe_fleet_interface::equipment::dock_refusal::{CANNOT_DRIVE_ENTRY, TRANSFE
 use probe_fleet_interface::equipment::{
     DockTolerance, EquipmentStep, HandshakeFailure, TransferDirection,
 };
+use probe_fleet_interface::types::LoadAboard;
 use probe_fleet_interface::{AnnouncedDrive, Kinematics};
 use probe_handshake::{
-    ActionFailure, DriveTo, Event, Executor, Inputs, Mode, Progress, Report, StepAction,
+    ActionFailure, DriveTo, Event, Executor, Inputs, Mode, Plan, Progress, Report, StepAction,
     TransferCommand, dispatch,
 };
 use probe_math::angle::delta_theta;
@@ -134,6 +140,9 @@ pub const TRANSFER_START_MS: u64 = 500;
 /// fails what waits on it, in ms: its task takes commands up every cycle, a few tens
 /// of ms.
 pub const DEVICE_ANSWER_MS: u64 = 1_000;
+/// How long a conveyor told to stop may go on running before the robot gives up driving
+/// out of the dock with it, in ms.
+pub const DEVICE_STOP_MS: u64 = 5_000;
 /// How long a robot held at a charger may stand outside the docking tolerance
 /// before it counts as pulled off the charger, in ms: longer than the pose
 /// estimate jumps.
@@ -515,6 +524,8 @@ struct Transfer {
 )]
 pub struct PortWork {
     executor: Executor,
+    /// The plan the executor runs.
+    plan: Plan,
     protocol: PinnedProtocol,
     receive: bool,
     way: Way,
@@ -648,9 +659,12 @@ impl PortWork {
             return Ok(None);
         };
         let signalled = plan.signalled();
-        let executor =
-            Executor::new(plan, now_ms).map_err(|e| format!("equipment.protocol: {e}"))?;
+        let mut executor =
+            Executor::new(plan.clone(), now_ms).map_err(|e| format!("equipment.protocol: {e}"))?;
         let way = Way::through(dock, at, model, step.direction.is_none())?;
+        if way.comes_out {
+            executor.come_out_first();
+        }
         let fork = match (model.fork, step.direction) {
             (Some(fork), Some(direction)) => {
                 let surface = step.contact_offset.ok_or(NO_OFFSET)?.z_mm;
@@ -669,17 +683,18 @@ impl PortWork {
             }
             _ => None,
         };
-        let in_place = way.in_place;
+        let in_dock = way.in_place || way.comes_out;
         Ok(Some(Self {
             executor,
+            plan,
             protocol,
             receive: step.direction == Some(TransferDirection::Receive),
             way,
             tolerance: step.dock_tolerance.or(model.tolerance),
             drive: None,
             transfer: None,
-            docked: in_place,
-            on_dock: in_place,
+            docked: in_dock,
+            on_dock: in_dock,
             handled: false,
             reads: (0, now_ms),
             events: Vec::new(),
@@ -1130,6 +1145,7 @@ impl PortWork {
                     commands.load_mismatch = true;
                 }
                 Event::TransferFault(_) => commands.transfer_fault = true,
+                Event::PayloadAstray => commands.load_mismatch = true,
                 Event::TimedOut(stage) => {
                     self.timed_out = true;
                     commands.stage_timeout = Some(*stage);
@@ -1145,10 +1161,14 @@ impl PortWork {
                     // that found no payload for the robot back at the entry node: done
                     // once the handshake ends there, never while the robot stands in it.
                     commands.settle_timeouts = (self.timed_out || absent) && !self.on_dock;
-                    // Nor does a robot whose drive out failed stand there unsaid.
+                    // Nor does a robot whose drive out failed stand there unsaid, or one
+                    // whose device did not get back for it; a lift has its own alarm.
                     let stuck = self.drive.is_some_and(|drive| {
                         drive.to == DriveTo::EntryNode
                             && matches!(drive.progress, Progress::Failed(_))
+                    }) || self.transfer.is_some_and(|transfer| {
+                        transfer.command == TransferCommand::Home
+                            && transfer.progress == Progress::Failed(ActionFailure::Blocked)
                     });
                     commands.halted_in_dock = self.on_dock && (self.timed_out || stuck);
                 }
@@ -1240,9 +1260,15 @@ impl PortWork {
         }
     }
 
-    /// The lift height for the drive in could not be handed to the lift: the drive
-    /// in fails as the robot's own action.
+    /// The lift height for the drive in, or to drive out with, could not be handed to the
+    /// lift: what waits on it fails as the robot's own action.
     pub fn lift_refused(&mut self) {
+        if let Some(transfer) = &mut self.transfer
+            && transfer.command == TransferCommand::Home
+            && transfer.progress == Progress::Running
+        {
+            transfer.progress = Progress::Failed(ActionFailure::Blocked);
+        }
         if let Some(drive) = &mut self.drive
             && drive.to == DriveTo::Dock
             && drive.progress == Progress::Running
@@ -1401,14 +1427,21 @@ impl PortWork {
         commands: &mut Commands,
     ) {
         let run = command == TransferCommand::Run;
+        let home = command == TransferCommand::Home;
+        // Not yet let go of the stop a person has just reset, the device takes nothing up.
+        if home && !sensed.left && sensed.transfer_device == Some(RuntimeMode::EStop) {
+            return;
+        }
         // Only a pick has a payload to find at the fork's root.
-        let verdict = if run && self.receive {
+        let verdict = if (run || home) && self.receive {
             self.judge(order, sensed.before_lift, sensed.now_ms)
         } else {
             Verdict::Go
         };
         let progress = match verdict {
-            Verdict::Go if run => Progress::Running,
+            // A task the robot left is no longer its own to move the device for.
+            Verdict::Go if home && sensed.left => Progress::Failed(ActionFailure::Blocked),
+            Verdict::Go if run || home => Progress::Running,
             Verdict::Go => Progress::Done,
             Verdict::Wait => return,
             Verdict::Fail(failure) => Progress::Failed(failure),
@@ -1422,7 +1455,11 @@ impl PortWork {
             asked: None,
             progress,
         });
-        if verdict != Verdict::Go {
+        if verdict != Verdict::Go || (home && sensed.left) {
+            return;
+        }
+        if home && let Some(fork) = &self.fork {
+            self.lift = Some(fork.come_in_mm);
             return;
         }
         commands.transfer = Some(if !run {
@@ -1436,6 +1473,64 @@ impl PortWork {
         } else {
             AttachmentCommand::Action(AttachmentAction::ConveyorReverse)
         });
+    }
+
+    /// Watches the transfer device back to where the robot drives into the dock with it:
+    /// the fork's lift at the height it comes in at, the conveyor standing still. A lift
+    /// that stops elsewhere fails with its own cause and alarm.
+    fn watch_home(&mut self, sensed: &Sensed<'_>) {
+        let (answers, silent) = (self.device_answers(sensed), self.device_silent(sensed));
+        let Some(transfer) = self.transfer.as_mut().filter(|transfer| {
+            transfer.command == TransferCommand::Home && transfer.progress == Progress::Running
+        }) else {
+            return;
+        };
+        let waited = sensed.now_ms.saturating_sub(transfer.since);
+        if !answers {
+            if silent {
+                tracing::warn!("transfer: the device has not taken up its way back");
+                transfer.progress = Progress::Failed(ActionFailure::Blocked);
+            }
+            return;
+        }
+        transfer.progress = match (sensed.transfer_device, &mut self.fork) {
+            (Some(RuntimeMode::Active), None) if waited >= DEVICE_STOP_MS => {
+                tracing::warn!("transfer: the device still runs {waited} ms after it was stopped");
+                Progress::Failed(ActionFailure::Blocked)
+            }
+            (Some(RuntimeMode::Active), _) => Progress::Running,
+            (Some(RuntimeMode::Idle | RuntimeMode::Holding), None) => Progress::Done,
+            (Some(RuntimeMode::Idle | RuntimeMode::Holding), Some(fork)) => {
+                if fork.at(sensed.lift_mm, fork.come_in_mm) {
+                    Progress::Done
+                } else if waited < TRANSFER_START_MS {
+                    Progress::Running
+                } else {
+                    tracing::warn!(
+                        "fork: the lift stopped at {:?} mm, not {} mm, on its way back",
+                        sensed.lift_mm,
+                        fork.come_in_mm
+                    );
+                    fork.short = Some(Shortfall::Transfer);
+                    Progress::Failed(ActionFailure::LiftHeight)
+                }
+            }
+            (Some(RuntimeMode::Error | RuntimeMode::EStop) | None, _) => {
+                Progress::Failed(ActionFailure::Blocked)
+            }
+        };
+    }
+
+    /// What the robot stands in the dock with, its work there ended on it; `None` once it
+    /// is out.
+    #[must_use]
+    pub fn left_in_dock(&self) -> Option<LeftInDock> {
+        self.on_dock.then(|| LeftInDock {
+            plan: self.plan.clone(),
+            lift: self
+                .fork
+                .map(|fork| (fork.come_in_mm, fork.work_mm, fork.fork.tolerance_mm)),
+        })
     }
 
     /// What payload sensor layer `layer` says of order `order` at `now`, at
@@ -1816,6 +1911,7 @@ impl PortWork {
     /// and the transfer fails as the robot's own action rather than pass for done. A
     /// device that does not take the run up at all fails it so too. See ADR-108.
     fn watch_transfer(&mut self, sensed: &Sensed<'_>) {
+        self.watch_home(sensed);
         let silent = self.device_silent(sensed);
         let evidence = self.fork.is_some() || sensed.own_load.is_some();
         let Some(transfer) = &mut self.transfer else {
@@ -1885,6 +1981,91 @@ impl PortWork {
             }
             _ => Progress::Failed(ActionFailure::Blocked),
         };
+    }
+}
+
+/// A robot whose pick, drop or charge ended with it in the dock, and what that work knew
+/// of the port: what the robot may drive out by.
+#[derive(Debug, Clone)]
+pub struct LeftInDock {
+    plan: Plan,
+    /// The lift heights the fork came in at and worked to, and how close counts, in mm.
+    lift: Option<(i32, i32, i32)>,
+}
+
+/// Why a robot may not drive out of the dock it stands in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum StaysInDock {
+    /// Its transfer device moves, or cannot be told to stand still.
+    #[error("equipment: the transfer device is not at rest, so the robot stays in the dock")]
+    DeviceMoves,
+    /// The fork stands between the heights it comes in at and works to, where it may touch
+    /// the payload or the port.
+    #[error(
+        "equipment: the fork stands between its heights at the port, so the robot stays in the dock"
+    )]
+    LiftBetween,
+    /// Its load sensor, the equipment's and the fleet's word do not agree on where the
+    /// payload is: it may hang between the robot and the equipment.
+    #[error(
+        "equipment: the payload may hang between the robot and the port, so the robot stays in the dock"
+    )]
+    PayloadBetween,
+}
+
+/// What a robot about to drive out of a dock reads of itself and the port.
+#[derive(Debug, Clone)]
+pub struct AboutToLeave {
+    /// The transfer device's mode, or `None` when the robot has none.
+    pub device: Option<RuntimeMode>,
+    /// The lift's height above its down end-stop, in mm.
+    pub lift_mm: Option<i32>,
+    /// The robot's own load sensor.
+    pub own_load: Option<bool>,
+    /// What the PIO module last heard.
+    pub pio: PioHeard,
+    /// What the fleet says is aboard for the drive.
+    pub told: LoadAboard,
+}
+
+impl LeftInDock {
+    /// The PIO peer to go on listening to with every line down.
+    #[must_use]
+    pub fn peer(&self) -> Option<probe_device::PioPeer> {
+        self.plan.peer
+    }
+
+    /// Why the robot may not drive out of the dock as `seen`; `None` when it may. A
+    /// payload neither sensor sees holds it only where the fleet says one is aboard: people
+    /// may have carried it off.
+    #[must_use]
+    pub fn stays(&self, seen: &AboutToLeave) -> Option<StaysInDock> {
+        self.plan.direction?;
+        // One yet to let go of a stop just reset stands still.
+        if matches!(seen.device, Some(RuntimeMode::Active | RuntimeMode::Error)) {
+            return Some(StaysInDock::DeviceMoves);
+        }
+        if let (Some((come_in, work, close)), Some(mm)) = (self.lift, seen.lift_mm)
+            && mm > come_in.min(work) + close
+            && mm < come_in.max(work) - close
+        {
+            return Some(StaysInDock::LiftBetween);
+        }
+        let own = seen.own_load?;
+        let material = self.plan.roles.material;
+        let at_port = seen
+            .pio
+            .sample
+            .filter(|sample| {
+                !seen.pio.stale && material != 0 && sample.link == probe_device::PioLink::Connected
+            })
+            .is_some_and(|sample| self.plan.from_lines(sample.inputs) & material != 0);
+        let told_otherwise = match &seen.told {
+            LoadAboard::Empty => own,
+            LoadAboard::Unknown => false,
+            LoadAboard::Laden(_) => !own,
+        };
+        ((own && at_port) || told_otherwise).then_some(StaysInDock::PayloadBetween)
     }
 }
 
@@ -1994,10 +2175,11 @@ pub const NOT_A_DOCK: &str =
 /// in under it, or too high to lift a payload over it.
 pub const OUT_OF_REACH: &str =
     "equipment: the port's load surface lies outside where this robot's fork can work it";
-/// Why a robot refuses work at a dock it stands inside, as after a halt there: the
-/// handshake starts at the entry node, and a robot inside does not turn to get
-/// there. A drive out by the link back out comes first. A charge at the charger
-/// the robot stands docked at is not refused: it starts where the robot stands.
+/// Why a robot refuses work at a dock it stands inside without standing docked there, as
+/// after a halt on the way in: the handshake starts at the entry node, and a robot inside
+/// does not turn to get there. A drive out by the link back out comes first. One that
+/// stands docked is not refused: a charge starts where it stands, and a pick or drop comes
+/// out by itself first.
 pub const IN_THE_DOCK: &str = "equipment: the robot stands inside the dock, past its entry node; it must drive out by the link back out before work there starts";
 /// Why a robot refuses to charge at a charger whose entry link, driven as drawn,
 /// turns none of its charge contacts into the dock. The fleet does not judge it:
@@ -2135,27 +2317,27 @@ struct Way {
     /// there or a charge people stopped: the drive in is done where it stands,
     /// until the robot first drives out.
     in_place: bool,
+    /// The robot stands docked at the port it picks from or drops at, and comes out first.
+    comes_out: bool,
 }
 
 impl Way {
     /// The way through `dock`, from a robot standing at `at`: the way in and out
     /// as [`ruled`], each ending with the heading the robot holds in the dock.
-    /// A robot standing [`inside`] it is refused with [`IN_THE_DOCK`], unless it
-    /// comes to `charge` there and stands docked already ([`at_contact`]). A dock
-    /// the robot comes to charge at is judged by its charge contacts.
+    /// A robot standing [`inside`] it is refused with [`IN_THE_DOCK`], unless it stands
+    /// docked already ([`at_contact`]): it then charges where it stands, and to pick or
+    /// drop comes out first, from no farther off the way out than a robot people left on
+    /// it may. A dock the robot comes to `charge` at is judged by its charge contacts.
     fn through(dock: &Dock, at: Pose, model: &DockingModel, charge: bool) -> Result<Self, String> {
         let heading = model.judge(dock, charge).map_err(str::to_owned)?;
         let inside = inside(dock, at);
-        let in_place = charge && inside && at_contact(dock, at, heading, model);
-        if inside && !in_place {
-            return Err(IN_THE_DOCK.to_owned());
-        }
+        let docked = inside && at_contact(dock, at, heading, model);
         let (x, y) = dock.entry;
         let held = |waypoint: &Waypoint| Waypoint {
             theta: Some(heading),
             ..ruled(waypoint)
         };
-        Ok(Self {
+        let way = Self {
             dock: Pose {
                 x: dock.into.x,
                 y: dock.into.y,
@@ -2166,34 +2348,44 @@ impl Way {
                 y,
                 theta: heading,
             },
-            approach: approach(dock, at, model),
+            // One that comes out first ends on the entry node.
+            approach: approach(dock, at, model).filter(|_| !inside),
             into: held(&dock.into),
             out: held(&dock.out),
             near_m: dock.into.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M),
             near_entry_m: dock.out.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M),
             depart_rad: model.tuning.depart_rad,
-            in_place,
-        })
+            in_place: charge && docked,
+            comes_out: false,
+        };
+        let comes_out = !charge && docked && way.on_line_out(at);
+        if inside && !way.in_place && !comes_out {
+            return Err(IN_THE_DOCK.to_owned());
+        }
+        Ok(Self { comes_out, ..way })
     }
 
     /// Whether a robot people left at `at` stands on the way out of the dock, on its line
     /// between the two nodes and headed as it is driven; `None` where the way out ends,
     /// within the entry node's arrival distance.
     fn stands_on_way_out(&self, at: Pose) -> Option<bool> {
+        let from = self.undock;
+        let out = (at.x - from.x).hypot(at.y - from.y) <= self.near_entry_m;
+        (!out).then(|| self.on_line_out(at))
+    }
+
+    /// Whether `at` lies on the line of the way out, headed as it is driven, however near
+    /// the entry node.
+    fn on_line_out(&self, at: Pose) -> bool {
         let (from, to) = (self.undock, self.dock);
-        if (at.x - from.x).hypot(at.y - from.y) <= self.near_entry_m {
-            return None;
-        }
         let (dx, dy) = (to.x - from.x, to.y - from.y);
         let length = dx.hypot(dy).max(f64::EPSILON);
         let (ox, oy) = (at.x - from.x, at.y - from.y);
         let ahead = (ox * dx + oy * dy) / length;
         let aside = (ox * dy - oy * dx).abs() / length;
-        Some(
-            (0.0..=length + NODE_PRECISE_M).contains(&ahead)
-                && aside <= NODE_PRECISE_M
-                && delta_theta(at.theta, from.theta).abs() <= self.depart_rad,
-        )
+        (0.0..=length + NODE_PRECISE_M).contains(&ahead)
+            && aside <= NODE_PRECISE_M
+            && delta_theta(at.theta, from.theta).abs() <= self.depart_rad
     }
 }
 
@@ -2231,7 +2423,7 @@ pub(crate) fn ruled(waypoint: &Waypoint) -> Waypoint {
 /// reach it must not let a robot standing docked start work as if it stood outside.
 /// A dock whose two radii overlap leaves the entry node itself, the promotion gate
 /// refusing such a dock.
-fn inside(dock: &Dock, at: Pose) -> bool {
+pub(crate) fn inside(dock: &Dock, at: Pose) -> bool {
     let (x, y) = dock.entry;
     let length = (dock.into.x - x).hypot(dock.into.y - y);
     let contact = dock.into.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M);
@@ -2363,6 +2555,8 @@ pub struct Ended {
     /// A person moved the robot from in front of the dock before it drove in: the
     /// handshake ended there, failed, with nothing done.
     pub turned_back: bool,
+    /// The robot stands in the dock its work ended in.
+    pub in_dock: Option<LeftInDock>,
 }
 
 impl<'a> Robot<'a> {
@@ -2899,6 +3093,7 @@ pub async fn run(
                 stopped: work.stopped(),
                 moved_off: work.moved_off(),
                 turned_back: work.turned_back(),
+                in_dock: work.left_in_dock(),
             }));
         }
     }
