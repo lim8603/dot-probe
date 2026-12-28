@@ -35,9 +35,9 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
   await expect(genericRowByName(page, '충전기').getByText('범용')).toBeVisible();
   // A generic type's card locks editing and shows the reason; its row has no edit icon.
   await expect(genericRowByName(page, '충전기').getByRole('button', { name: '편집' })).toHaveCount(0);
-  await genericRowByName(page, '충전기').click();
+  await genericRowByName(page, '컨베이어').click();
   await expect(page.getByTestId('detail-edit-locked')).toHaveAttribute('aria-label', '범용(시스템 제공) 타입은 고칠 수 없습니다');
-  await genericRowByName(page, '충전기').click();
+  await genericRowByName(page, '컨베이어').click();
 
   // Adding a type takes the required three (name, kind, manufacturer); specs, dimensions and ports are edited on the card.
   await page.getByRole('button', { name: '추가' }).first().click();
@@ -309,6 +309,165 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
   await expect(page.getByText('삭제 확인')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
   await expect(rowByName(page, typeName)).toHaveCount(0);
+});
+
+/**
+ * The robot models a charger type charges (`spec.charge_models`): the fleet sends a robot to no
+ * charger whose list leaves its model out. A list of none charges nobody, and no list at all charges
+ * everybody, so the two must not read alike or turn into each other on a save.
+ */
+test('charger type - the robot models it charges are picked by name, and the robot model leads back to it', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const [typeName, oldType, unitName] = ['e2e-charge-models-type', 'e2e-charge-models-old', 'e2e-charge-models-unit'];
+  const bareType = 'e2e-charge-models-bare';
+  const [amr, arm] = ['e2e-charge-amr', 'e2e-charge-arm'];
+  cleanup.track('equipments', unitName);
+  cleanup.track('equipment-types', typeName);
+  cleanup.track('equipment-types', oldType);
+  cleanup.track('equipment-types', bareType);
+  cleanup.track('robot-models', amr);
+  cleanup.track('robot-models', arm);
+  await cleanup.reclaim();
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const post = async (path: string, data: unknown) => {
+    const res = await request.post(`/api/v1${path}`, { ...auth, data });
+    expect(res.status(), await res.text()).toBe(201);
+    return ((await res.json()) as { id: string }).id;
+  };
+  const found = async (path: string, name: string) =>
+    ((await (await request.get(`/api/v1${path}?filter[name]=${encodeURIComponent(name)}`, auth)).json()) as {
+      items: { id: string; spec: Record<string, unknown> }[];
+    }).items[0];
+  const manufacturer_id = (await found('/organizations', SEED.organization)).id;
+  const amrId = await post('/robot-models', { name: amr, robot_kind: 'amr', manufacturer_id });
+  await post('/robot-models', { name: arm, robot_kind: 'cobot', manufacturer_id });
+  await post('/equipment-types', { name: oldType, kind: 'Charger', manufacturer_id, spec: { rated_power_kw: 3 } });
+  const bareId = await post('/equipment-types', { name: bareType, kind: 'Charger', spec: { charge_models: [] } });
+
+  await page.goto('/master/equipments');
+  await page.getByRole('button', { name: '추가' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('타입 이름').fill(typeName);
+  await dialog.getByRole('combobox', { name: /종류/ }).click();
+  await page.getByRole('option', { name: '충전기', exact: true }).click();
+  await dialog.getByLabel('제조사').click();
+  await page.getByRole('option', { name: SEED.organization }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
+  await expect(dialog).toBeHidden();
+
+  // A new charger has a list from the start, and says that nobody is on it.
+  const field = page.getByRole('combobox', { name: '충전 가능한 로봇 모델' });
+  await expect(field).toBeVisible();
+  await expect(page.locator('[data-charge-models="none"]')).toHaveText('아직 충전할 수 있는 로봇이 없음');
+  expect((await found('/equipment-types', typeName)).spec).toEqual({ charge_models: [] });
+
+  // An arm does not drive to a charger, so it is not offered.
+  await field.fill('e2e-charge-');
+  await expect(page.getByRole('option', { name: amr })).toBeVisible();
+  await expect(page.getByRole('option', { name: arm })).toHaveCount(0);
+  await page.getByRole('option', { name: amr }).click();
+  await page.getByTestId('type-spec-editor').getByLabel('정격 출력').fill('7');
+  // Nothing of this type is installed, so there is no solution to promote.
+  await expect(page.getByTestId('edit-toggle-note')).toHaveCount(0);
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
+  await expect(page.locator('[data-charge-models="listed"]')).toHaveText(amr);
+  const saved = await found('/equipment-types', typeName);
+  expect(saved.spec).toMatchObject({ rated_power_kw: 7, charge_models: [amrId] });
+
+  // The robot model says which chargers take it, and leads to the type that says so.
+  await post('/equipments', { name: unitName, type_id: saved.id });
+  await page.goto('/master/robots');
+  await page.getByPlaceholder('모델명으로 검색…').fill(amr);
+  await rowByName(page, amr).click();
+  const chargers = page.locator('[data-model-chargers="listed"]');
+  await expect(chargers.getByRole('link', { name: `${oldType} (0대)` })).toBeVisible();
+  await chargers.getByRole('link', { name: `${typeName} (1대)` }).click();
+  await expect(page.getByRole('heading', { name: typeName })).toBeVisible();
+
+  // Taken off again, the list stays as one of none, and the save bar says when the fleet hears of it.
+  await page.getByTestId('detail-edit').click();
+  await field.press('Backspace');
+  await expect(page.locator('[data-charge-models="none"]')).toBeVisible();
+  await expect(page.getByTestId('edit-toggle-note')).toHaveText('로봇 모델 목록은 솔루션을 다시 승격해야 관제에 적용됩니다');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
+  await expect(page.locator('[data-charge-models="none"]')).toBeVisible();
+  expect((await found('/equipment-types', typeName)).spec.charge_models).toEqual([]);
+
+  // A type without a list reads as every model, and stays without one when something else is saved.
+  await page.getByPlaceholder('타입 이름으로 검색…').fill(oldType);
+  await rowByName(page, oldType).click();
+  await expect(page.locator('[data-charge-models="all"]')).toHaveText('모든 모델');
+  await page.getByTestId('detail-edit').click();
+  await page.getByTestId('type-spec-editor').getByLabel('정격 출력').fill('4');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
+  const old = await found('/equipment-types', oldType);
+  expect(old.spec.rated_power_kw).toBe(4);
+  expect(old.spec).not.toHaveProperty('charge_models');
+
+  // Registered without a maker or a rated power, it takes a model all the same, and nothing else is filled in for it.
+  await page.goto(`/master/equipments?type=${bareId}`);
+  await page.getByTestId('detail-edit').click();
+  await field.fill(amr);
+  await page.getByRole('option', { name: amr }).click();
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
+  expect((await found('/equipment-types', bareType)).spec).toEqual({ charge_models: [amrId] });
+  // With another field changed as well, the card asks for what it needs as before.
+  await page.getByTestId('detail-edit').click();
+  await page.getByLabel('폭 W (mm)').fill('500');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('type-spec-editor').getByText('필수 항목입니다')).toBeVisible();
+});
+
+/** Sites register chargers under the generic type, so its list has to be open though the type is not. */
+test('generic charger type - only the robot models it charges are edited, and the rest is saved as it was', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const amr = 'e2e-charge-generic-amr';
+  cleanup.track('robot-models', amr);
+  await cleanup.reclaim();
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const model = await request.post('/api/v1/robot-models', { ...auth, data: { name: amr, robot_kind: 'amr' } });
+  expect(model.status(), await model.text()).toBe(201);
+  const amrId = ((await model.json()) as { id: string }).id;
+  type Stored = { id: string; name: string; kind: string; spec: Record<string, unknown> } & Record<string, unknown>;
+  const listed = (await (await request.get('/api/v1/equipment-types?filter[is_system]=true&filter[kind]=Charger', auth)).json()) as {
+    items: Stored[];
+  };
+  const before = listed.items[0];
+  const read = async () => (await (await request.get(`/api/v1/equipment-types/${before.id}`, auth)).json()) as Stored;
+  try {
+    await page.goto('/master/equipments');
+    await genericRowByName(page, '충전기').click();
+    await page.getByTestId('detail-edit').click();
+    await expect(page.getByTestId('type-spec-editor')).toHaveCount(0);
+    await expect(page.getByLabel('폭 W (mm)')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '충전기', exact: true })).toBeVisible();
+    await page.getByRole('combobox', { name: '충전 가능한 로봇 모델' }).fill(amr);
+    await page.getByRole('option', { name: amr }).click();
+    await page.getByTestId('edit-toggle-save').click();
+    await expect(page.getByTestId('detail-editing')).toBeHidden();
+    const after = await read();
+    expect(after.spec.charge_models).toContain(amrId);
+    const rest = ({ spec, updated_at, ...row }: Stored) => [row, { ...spec, charge_models: null }, typeof updated_at];
+    expect(rest(after)).toEqual(rest(before));
+  } finally {
+    // The seeded row is every other spec's too.
+    const { name, kind, manufacturer_id, spec, ports, width_mm, depth_mm, height_mm } = before;
+    const res = await request.put(`/api/v1/equipment-types/${before.id}`, {
+      ...auth,
+      data: { name, kind, manufacturer_id, spec, ports, width_mm, depth_mm, height_mm },
+    });
+    expect(res.status(), await res.text()).toBe(200);
+  }
 });
 
 /**

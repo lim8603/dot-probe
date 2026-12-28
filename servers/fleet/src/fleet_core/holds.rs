@@ -429,9 +429,10 @@ impl FleetCore {
     /// hold knows it.
     ///
     /// A pick whose payload is aboard is done, and so is a drop whose payload is at the
-    /// equipment; either would otherwise be done over. With nothing left after such a drop the
-    /// order is delivered. Stuck between the two, the robot finishes the transfer from there.
-    /// Where nobody says and it is not known, the step runs again. See ADR-085.
+    /// equipment; either would otherwise be done over. With nothing left after it the mission
+    /// ends as its robot would have ended it. Stuck between the two, the robot finishes the
+    /// transfer from there. Where nobody says and it is not known, the step runs again. See
+    /// ADR-085.
     ///
     /// # Errors
     /// As [`Self::resume_held`], [`HoldError::PayloadNotAboard`] for a payload found at
@@ -475,21 +476,9 @@ impl FleetCore {
                 }
             }
             self.note_task_completed(step, robot);
-            let live = self.missions.of_id(id);
-            let over = live.is_some_and(|m| {
-                let mut tasks = m.dag().tasks().iter();
-                tasks.all(|t| t.state() == TaskState::Completed)
-            });
-            if over {
-                let by = if said {
-                    PayloadEvidence::Person
-                } else {
-                    PayloadEvidence::Progress
-                };
-                self.settle_by(mission, &Settlement::Delivered, by)?;
-                return Ok(robot);
-            }
         }
+        // With nothing left, the next tick ends the mission as one its robot brought to its
+        // end: the payload where the last step leaves it, a withdrawn order withdrawn.
         self.resume_as_it_is(mission)?;
         if let Some(task) = stopped.and_then(|(step, _)| self.find_task_mut(step)) {
             task.note_midway(midway);
@@ -975,34 +964,43 @@ impl FleetCore {
         }
     }
 
-    /// Learns from a held robot's own load sensor that its payload is aboard
-    /// where the hold did not know it: a pick or drop withdrawn before its
+    /// Learns from a held robot's own load sensor that its payload is not where
+    /// the hold has it. It reads one aboard where the hold did not know: a pick or
+    /// drop withdrawn before its
     /// handshake began, or a drop withdrawn on its way, leaves the payload on
     /// the robot, which the mission's progress cannot tell from inside the step.
     ///
     /// Only a robot on no task is read: one still on its step may be mid
     /// transfer, and its ending says more (see
-    /// [`take_late_ending`](Self::take_late_ending)). Only "aboard" is taken: an
-    /// empty reading does not close the hold, since a wrong one would end the
-    /// order with its payload unaccounted for; a person settles that.
+    /// [`take_late_ending`](Self::take_late_ending)). One that reads empty where the
+    /// hold has the payload aboard leaves nobody knowing where it is, until the
+    /// sensor reads it again: people may have taken it off, or the sensor may be
+    /// wrong. It does not close the hold, which would end the order with its
+    /// payload unaccounted for; a person settles that.
     pub(super) fn learn_load_of_holds(&mut self, inputs: &[RobotInput]) {
-        let aboard: Vec<(MissionId, Uuid)> = self
+        let read: Vec<(MissionId, Uuid, bool)> = self
             .held
             .iter()
-            .filter(|(_, hold)| hold.judgement == PayloadJudgement::Unknown)
             .filter_map(|(mission, hold)| {
-                inputs
-                    .iter()
-                    .find(|i| {
-                        i.robot_id == hold.robot
-                            && !i.silent
-                            && i.reported_task.is_none()
-                            && i.reported_load == Some(true)
-                    })
-                    .map(|i| (*mission, i.robot_id))
+                let known = match hold.judgement {
+                    PayloadJudgement::Unknown => false,
+                    PayloadJudgement::Present => true,
+                    PayloadJudgement::Absent => return None,
+                };
+                let of_it = |i: &&RobotInput| i.robot_id == hold.robot && !i.silent;
+                let robot = inputs.iter().find(of_it)?;
+                let load = robot
+                    .reported_load
+                    .filter(|_| robot.reported_task.is_none())?;
+                (load != known).then_some((*mission, hold.robot, load))
             })
             .collect();
-        for (mission, robot) in aboard {
+        for (mission, robot, aboard) in read {
+            if !aboard {
+                tracing::warn!(%mission, %robot, "a held robot reports its payload gone");
+                self.relocate_hold(mission, Judged::unknown());
+                continue;
+            }
             tracing::info!(%mission, %robot, "a held robot reports its payload aboard");
             let by_sensor = Grounds::now(PayloadEvidence::RobotSensor);
             let mut payload = Judged::aboard(robot, by_sensor);

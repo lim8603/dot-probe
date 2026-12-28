@@ -106,6 +106,13 @@ impl Default for SafetyThreadConfig {
     }
 }
 
+/// No payload is moving in a handshake. See [`SafetyInputs::set_transferring`].
+const TRANSFER_STILL: u64 = 0;
+/// One is moving, with nothing reported failed.
+const TRANSFER_MOVING: u64 = u64::MAX;
+/// Its handshake failed, its report not yet numbered.
+const TRANSFER_FAILING: u64 = u64::MAX - 1;
+
 /// What the safety thread reads each cycle, shared with every thread that
 /// needs to look at it or raise an E-Stop.
 ///
@@ -229,12 +236,13 @@ pub struct SafetyInputs {
     /// The PIO module's link as its last read heard it, encoded by [`encode_link`]:
     /// written by its device thread, read by the safety loop.
     pio_link: std::sync::atomic::AtomicU8,
-    /// A payload is moving in a handshake: written by the handshake's owner, read by the
-    /// safety loop, which then stops the robot if the PIO link drops.
-    transferring: std::sync::atomic::AtomicBool,
-    /// The number of the handshake's last report, among the work's, that it failed while
-    /// its payload moved; `0` for none, and once the payload is marked no longer moving.
-    transfer_fault: std::sync::atomic::AtomicU64,
+    /// Whether a payload is moving in a handshake, written by the handshake's owner and
+    /// read by the safety loop, which then stops the robot if the PIO link drops:
+    /// [`TRANSFER_STILL`], [`TRANSFER_MOVING`], or the number of the handshake's report,
+    /// among the work's, that it failed meanwhile ([`TRANSFER_FAILING`] until it has one).
+    /// A report that a reset covers counts as still. One word, so no reset takes down a
+    /// transfer or a report it does not cover.
+    transfer: std::sync::atomic::AtomicU64,
     /// The equipment pauses the step of the handshake under way: written by the
     /// handshake, read by the safety loop.
     equipment_paused: std::sync::atomic::AtomicBool,
@@ -815,8 +823,7 @@ impl SafetyInputs {
                 )),
                 pio_fitted: std::sync::atomic::AtomicBool::new(false),
                 pio_link: std::sync::atomic::AtomicU8::new(encode_link(None)),
-                transferring: std::sync::atomic::AtomicBool::new(false),
-                transfer_fault: std::sync::atomic::AtomicU64::new(0),
+                transfer: std::sync::atomic::AtomicU64::new(TRANSFER_STILL),
                 equipment_paused: std::sync::atomic::AtomicBool::new(false),
                 charger_live: std::sync::atomic::AtomicBool::new(false),
                 door_not_open: std::sync::atomic::AtomicBool::new(false),
@@ -1402,18 +1409,36 @@ impl SafetyInputs {
     /// Says whether a payload is moving in a handshake. A payload no longer moving also
     /// ends a reported transfer fault.
     pub fn set_transferring(&self, transferring: bool) {
+        use std::sync::atomic::Ordering;
         if !transferring {
-            self.transfer_fault
-                .store(0, std::sync::atomic::Ordering::Release);
+            self.transfer.store(TRANSFER_STILL, Ordering::Release);
+            return;
         }
-        self.transferring
-            .store(transferring, std::sync::atomic::Ordering::Release);
+        let begins = |word| (!self.moves(word)).then_some(TRANSFER_MOVING);
+        let _ = self
+            .transfer
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, begins);
+    }
+
+    /// Whether `word`, read from [`transfer`](Self::transfer), says a payload is moving: a
+    /// failure that a reset covers no longer does.
+    fn moves(&self, word: u64) -> bool {
+        match word {
+            TRANSFER_STILL => false,
+            TRANSFER_MOVING | TRANSFER_FAILING => true,
+            report => {
+                report
+                    > self
+                        .work_cleared_through
+                        .load(std::sync::atomic::Ordering::Acquire)
+            }
+        }
     }
 
     /// Whether a payload is moving in a handshake.
     #[must_use]
     pub fn is_transferring(&self) -> bool {
-        self.transferring.load(std::sync::atomic::Ordering::Acquire)
+        self.moves(self.transfer.load(std::sync::atomic::Ordering::Acquire))
     }
 
     /// Reports a handshake that failed while its payload moved. The robot stops as in an
@@ -1421,12 +1446,20 @@ impl SafetyInputs {
     /// payload: from then it no longer counts as moving. A reset sent before the report
     /// and carried out after it leaves the fault standing. Wait-free.
     pub fn report_transfer_fault(&self) {
+        use std::sync::atomic::Ordering;
+        // Standing before it is numbered: a reset that covers its number was sent with the
+        // fault to be seen.
+        self.transfer.store(TRANSFER_FAILING, Ordering::Release);
         let report = self
             .work_reports
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            .fetch_add(1, Ordering::AcqRel)
             .saturating_add(1);
-        self.transfer_fault
-            .store(report, std::sync::atomic::Ordering::Release);
+        let _ = self.transfer.compare_exchange(
+            TRANSFER_FAILING,
+            report,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
     }
 
     /// Says whether the equipment pauses the step of the handshake under way: while it
@@ -1750,17 +1783,13 @@ impl SafetyInputs {
     /// Raises the transfer fault while a payload moves and the PIO link is down, its
     /// module silent, or the handshake has reported a failure.
     fn raise_transfer_fault(&self, raw: &mut ActiveAlarms) {
-        if !self.is_transferring() {
+        let transfer = self.transfer.load(std::sync::atomic::Ordering::Acquire);
+        if !self.moves(transfer) {
             return;
         }
         let link_down = self.pio_link() != Some(PioLink::Connected)
             || raw.contains(codes::PIO_DEVICE_COMM_LOSS);
-        if link_down
-            || self
-                .transfer_fault
-                .load(std::sync::atomic::Ordering::Acquire)
-                != 0
-        {
+        if link_down || transfer != TRANSFER_MOVING {
             raw.raise(codes::PIO_TRANSFER_FAULT);
         }
     }
@@ -1954,12 +1983,6 @@ impl SafetyInputs {
     /// The flags go down before the counts go up, so a reader that loads the
     /// counts first and sees this clear also sees them down.
     pub fn clear_estop_through(&self, through: ResetFrontier) {
-        let failed = self
-            .transfer_fault
-            .load(std::sync::atomic::Ordering::Acquire);
-        if (1..=through.work).contains(&failed) {
-            self.set_transferring(false);
-        }
         self.work_cleared_through
             .fetch_max(through.work, std::sync::atomic::Ordering::AcqRel);
         self.estop_cleared_through
@@ -4703,6 +4726,54 @@ mod tests {
         inputs.set_transferring(true);
         inputs.clear_estop();
         assert!(inputs.is_transferring(), "a transfer under way goes on");
+    }
+
+    /// A reset carried out as the work reports leaves the fault standing exactly when it
+    /// does not cover the report, and never takes down one reported after it was sent. The
+    /// two threads meet anew each round, as no single order of them shows a torn update.
+    #[test]
+    fn a_reset_racing_a_transfer_fault_covers_all_of_it_or_none() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const ROUNDS: usize = 200_000;
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        inputs.store_pio_link(Some(PioLink::Connected));
+        let raised = || inputs.standing_now().contains(codes::PIO_TRANSFER_FAULT);
+        let (given, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let await_round = |turn: &AtomicUsize, round: usize| {
+            while turn.load(Ordering::Acquire) < round {
+                std::hint::spin_loop();
+            }
+        };
+        let mut torn = 0;
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                for round in 1..=ROUNDS {
+                    await_round(&given, round);
+                    inputs.set_transferring(true);
+                    inputs.report_transfer_fault();
+                    done.store(round, Ordering::Release);
+                }
+            });
+            // Counted, not asserted here: a panic would leave the other thread waiting.
+            for round in 1..=ROUNDS {
+                inputs.set_transferring(true);
+                inputs.report_transfer_fault();
+                let sent = inputs.frontier();
+                given.store(round, Ordering::Release);
+                if round % 2 == 0 {
+                    inputs.clear_estop_through(sent);
+                } else {
+                    inputs.clear_estop();
+                }
+                await_round(&done, round);
+                let covered = inputs.work_cleared_through.load(Ordering::Acquire);
+                let stands = covered < inputs.frontier().work;
+                torn += usize::from(raised() != stands || inputs.is_transferring() != stands);
+                inputs.set_transferring(false);
+                inputs.clear_estop();
+            }
+        });
+        assert_eq!(torn, 0, "of {ROUNDS} rounds");
     }
 
     /// What the robot's work reports stands in the alarms a state frame and the

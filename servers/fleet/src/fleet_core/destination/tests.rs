@@ -551,6 +551,32 @@ fn a_withdrawn_order_stopped_again_is_held_as_withdrawn() {
     assert_eq!(end.end_reason, Some(HostEndReason::UpstreamCancel));
 }
 
+/// Its last drop failed there and a person says the payload is at the equipment: it ends
+/// withdrawn all the same, not delivered.
+#[test]
+fn a_withdrawn_order_a_person_says_is_dropped_ends_withdrawn() {
+    use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+    let mut run = run_of(LadenCancel::AcceptHold, &PICK_AND_DROP);
+    run.until(NAVIGATE, 2);
+    run.withdraw("m-1");
+    ask(&mut run, "P-ALT", "r-1").expect("taken");
+    run.tick();
+    run.until("drop", 1);
+    let (drop, _) = run.on.take().expect("at it");
+    let failed =
+        super::super::tests::handshake_report(TransferPhase::During, PayloadHolder::Unknown);
+    run.fails(drop, "handshake failed", Some(failed));
+    run.tick();
+    let mission = run.mission();
+    let found = Some(crate::payload_hold::PayloadFound::AtEquipment);
+    assert_eq!(run.core.resume_from(mission, found), Ok(run.robot));
+    run.tick();
+    let end = run.host.status_of(ORDER).expect("a report");
+    assert_eq!(end.state, HostOrderState::Cancelled);
+    assert_eq!(end.end_reason, Some(HostEndReason::UpstreamCancel));
+    assert!(!run.core.remembers_payload(run.robot));
+}
+
 /// A person cancels the work under way to where the upstream sent it: it is held again as it
 /// was, not dropped with its payload aboard.
 #[test]

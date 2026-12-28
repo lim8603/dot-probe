@@ -4,7 +4,7 @@
 use super::*;
 
 /// A robot that stands docked at `spec`, `loaded` or not.
-fn docked_at(spec: &PortSpec, loaded: bool) -> SimRobot {
+pub(super) fn docked_at(spec: &PortSpec, loaded: bool) -> SimRobot {
     let mut robot = SimRobot::new(spec, loaded);
     robot.pose = Pose {
         x: DOCK.0,
@@ -15,7 +15,7 @@ fn docked_at(spec: &PortSpec, loaded: bool) -> SimRobot {
 }
 
 /// Where each path the robot was told to drive ends along the dock's line.
-fn ends(robot: &SimRobot) -> Vec<f64> {
+pub(super) fn ends(robot: &SimRobot) -> Vec<f64> {
     let end = |path: &Vec<Waypoint>| path.last().unwrap().x;
     robot.paths.iter().map(end).collect()
 }
@@ -151,6 +151,7 @@ fn work_given_again_at_a_rack_goes_by_the_robots_own_sensors() {
 /// What a robot left in the dock may drive out by: a device at rest, and its load sensor,
 /// the port's and the fleet's word agreeing on where the payload is.
 #[test]
+#[allow(clippy::too_many_lines, reason = "one table of what the robot reads")]
 fn a_robot_left_in_the_dock_drives_out_only_with_the_payload_clear_of_the_port() {
     use crate::port_work::{AboutToLeave, StaysInDock};
     use probe_device::{PioLink, PioSample};
@@ -178,6 +179,20 @@ fn a_robot_left_in_the_dock_drives_out_only_with_the_payload_clear_of_the_port()
         told,
     };
     let laden = || LoadAboard::Laden(Vec::new());
+    // Heard before the lines went down with the reset a moment ago.
+    let just_reset = |own: bool, at_port: bool| {
+        let mut now = seen(Some(own), Some(at_port), LoadAboard::Unknown);
+        now.pio.stale = true;
+        now
+    };
+    let cut_off = |told: LoadAboard| {
+        let mut now = seen(Some(true), Some(true), told);
+        now.pio.sample = now.pio.sample.map(|sample| PioSample {
+            link: PioLink::Disconnected,
+            ..sample
+        });
+        now
+    };
     let between = Some(StaysInDock::PayloadBetween);
 
     for (now, stays, what) in [
@@ -194,15 +209,37 @@ fn a_robot_left_in_the_dock_drives_out_only_with_the_payload_clear_of_the_port()
         ),
         (
             seen(Some(true), None, LoadAboard::Unknown),
-            None,
+            between,
             "the port unheard",
         ),
-        (seen(None, Some(true), laden()), None, "no load sensor"),
+        (
+            seen(Some(true), None, laden()),
+            between,
+            "said aboard, the port unheard",
+        ),
+        (cut_off(laden()), between, "said aboard, its link down"),
+        (
+            seen(Some(false), None, LoadAboard::Empty),
+            between,
+            "said gone, the port unheard",
+        ),
+        (
+            seen(None, Some(true), laden()),
+            between,
+            "said aboard, seen at the port",
+        ),
+        (
+            seen(None, Some(false), laden()),
+            between,
+            "its own sensor unread",
+        ),
         (
             seen(Some(true), Some(true), laden()),
             between,
             "seen by both",
         ),
+        (just_reset(true, true), between, "seen by both, just reset"),
+        (just_reset(true, false), None, "aboard, just reset"),
         (
             seen(Some(false), Some(false), laden()),
             between,
@@ -222,5 +259,167 @@ fn a_robot_left_in_the_dock_drives_out_only_with_the_payload_clear_of_the_port()
             ..seen(Some(true), Some(false), laden())
         };
         assert_eq!(left.stays(&now), Some(StaysInDock::DeviceMoves));
+    }
+    // Yet to let go of the stop a person has just reset, it was stopped with it and starts
+    // nothing by itself.
+    let now = AboutToLeave {
+        device: Some(RuntimeMode::EStop),
+        ..seen(Some(true), Some(false), laden())
+    };
+    assert_eq!(left.stays(&now), None);
+}
+
+/// Work that failed before its payload moved, or once it had arrived, left it at one end: a
+/// sensor that cannot be read holds the robot no longer. A robot without a load sensor goes
+/// by the fleet's word at a rack.
+#[test]
+fn what_is_not_known_holds_the_robot_only_where_the_payload_may_hang() {
+    use crate::port_work::{AboutToLeave, LeftInDock, StaysInDock};
+    use probe_fleet_interface::types::LoadAboard;
+
+    let unheard = |own_load: Option<bool>, told: LoadAboard| AboutToLeave {
+        device: Some(RuntimeMode::Idle),
+        lift_mm: None,
+        own_load,
+        pio: PioHeard::default(),
+        told,
+    };
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    // Where the payload was as each failed, and whether it may hang there.
+    for (scenario, left_there, hangs) in [
+        (Scenario::ErrorAt(6), true, true),
+        (Scenario::ErrorAt(7), true, false),
+    ] {
+        let mut robot = SimRobot::new(&spec, false);
+        robot.world.set_scenario("A1", scenario);
+        let mut work = robot.begin(&step(&spec, TransferDirection::Receive, 0), 0);
+        let (mut now, mut faulted) = (0, false);
+        while robot.cycle(&mut work, now, &mut faulted).is_none() {
+            assert!(now < GIVE_UP_MS);
+            now += CYCLE_MS;
+        }
+        let left = work.left_in_dock();
+        assert_eq!(left.is_some(), left_there);
+        let stays = |seen: &AboutToLeave| left.as_ref().and_then(|left| left.stays(seen));
+        for own in [Some(true), None] {
+            let seen = unheard(own, LoadAboard::Unknown);
+            let expected = hangs.then_some(StaysInDock::PayloadBetween);
+            assert_eq!(
+                stays(&seen),
+                expected,
+                "{scenario:?}, its own reading {own:?}"
+            );
+        }
+    }
+
+    let rack = PortSpec {
+        protocol: PinnedProtocol::new(
+            "p-2".into(),
+            1,
+            "NONE".into(),
+            false,
+            probe_world::protocol::seeded_body(
+                probe_world::seeded::SOLUTION_MIGRATIONS,
+                "Probe standard signal-less transfer",
+            )
+            .unwrap(),
+        ),
+        comm_id: None,
+        ..spec
+    };
+    let left: LeftInDock = docked_at(&rack, false)
+        .begin(&step(&rack, TransferDirection::Receive, 0), 0)
+        .left_in_dock()
+        .unwrap();
+    let laden = LoadAboard::Laden(Vec::new());
+    assert_eq!(left.stays(&unheard(None, laden)), None);
+    assert_eq!(left.stays(&unheard(None, LoadAboard::Empty)), None);
+    assert_eq!(
+        left.stays(&unheard(None, LoadAboard::Unknown)),
+        Some(StaysInDock::PayloadBetween)
+    );
+}
+
+/// The robot counts as left in the dock until it is back at the entry node, however it got
+/// there: a person who drove it out by hand has it drive on.
+#[test]
+fn a_robot_driven_out_by_hand_is_no_longer_left_in_the_dock() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let left = docked_at(&spec, false)
+        .begin(&step(&spec, TransferDirection::Receive, 0), 0)
+        .left_in_dock()
+        .unwrap();
+    let at = |x: f64, y: f64| left.holds(Pose { x, y, theta: 0.3 });
+    assert!(at(DOCK.0, 0.0) && at(DOCK.0 / 2.0, 0.0) && at(DOCK.0 + 0.1, 0.1));
+    assert!(!at(CONTACT.x, 0.0) && !at(-1.0, 0.0) && !at(DOCK.0, 3.0));
+}
+
+/// An emergency stop that takes a docked robot off its pick or drop ends the work under that
+/// stop: left to its step's time, its lines would ask the equipment for the payload after
+/// the reset, as the robot is given a drive out.
+#[test]
+fn an_emergency_stop_ends_the_work_of_a_docked_robot_before_the_reset() {
+    let [transfer, load, _] = seeded_bodies();
+    for (body, direction) in [
+        (transfer, TransferDirection::Receive),
+        (load, TransferDirection::Deliver),
+    ] {
+        let receive = direction == TransferDirection::Receive;
+        let spec = port(body, receive);
+        let mut robot = SimRobot::new(&spec, !receive);
+        robot.world.set_scenario("A1", Scenario::StallAt(4));
+        let mut work = robot.begin(&step(&spec, direction, 3), 0);
+        let (mut now, mut faulted) = (0, false);
+        while !work.docked() {
+            assert!(robot.cycle(&mut work, now, &mut faulted).is_none());
+            now += CYCLE_MS;
+        }
+        robot.left = true;
+        robot.duty.fault = RobotFaultState::EmergencyStop;
+        let stopped = now;
+        let result = loop {
+            assert!(now < stopped + 2_000, "{direction:?}: it goes on");
+            if let Some(result) = robot.cycle(&mut work, now, &mut faulted) {
+                break result;
+            }
+            now += CYCLE_MS;
+        };
+
+        assert_eq!(result.unwrap_err().phase, TransferPhase::Before);
+        assert!(!faulted, "{direction:?}: nothing moved");
+        assert!(
+            robot.halted_in_dock,
+            "{direction:?}: it says it stands there"
+        );
+        assert_eq!(ends(&robot), [DOCK.0], "{direction:?}: only in");
+    }
+}
+
+/// Equipment that raises its error once the payload has arrived leaves the robot in the dock
+/// with its lines up: it stops for a person and says so.
+#[test]
+fn an_error_after_the_transfer_halts_the_robot_in_the_dock_for_a_person() {
+    let [transfer, load, _] = seeded_bodies();
+    for (body, direction) in [
+        (transfer, TransferDirection::Receive),
+        (load, TransferDirection::Deliver),
+    ] {
+        let receive = direction == TransferDirection::Receive;
+        let spec = port(body, receive);
+        let mut robot = SimRobot::new(&spec, !receive);
+        robot.world.set_scenario("A1", Scenario::ErrorAt(7));
+
+        let (result, faulted) = robot.run(&step(&spec, direction, 0));
+
+        let failure = result.unwrap_err();
+        assert_eq!(
+            (failure.phase, failure.cause),
+            (TransferPhase::After, Some(HandshakeCause::Interlock)),
+            "{direction:?}"
+        );
+        assert!(!faulted && robot.stage_timeouts.is_empty());
+        assert!(robot.halted_in_dock, "{direction:?}");
     }
 }

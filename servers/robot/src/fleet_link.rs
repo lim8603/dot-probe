@@ -95,7 +95,9 @@ use uuid::Uuid;
 use crate::boot::Boot;
 use crate::kept_settings::KeptSettings;
 use crate::layout_store::{Dock, LayoutStore, PathRefusal};
-use crate::port_work::{DockingModel, Fork, IN_THE_DOCK, NOT_A_DOCK, StaysInDock, inside};
+use crate::port_work::{
+    DockingModel, Fork, IN_THE_DOCK, MIDWAY_NOT_DOCKED, NOT_A_DOCK, StaysInDock, inside,
+};
 
 /// Why the robot refuses to cancel a task in a handshake with equipment.
 pub const IN_HANDSHAKE: &str = "in a handshake with equipment, which ends on its own";
@@ -346,6 +348,15 @@ pub struct Job {
     /// stood off the network onto the route's node, and the robot gives the start
     /// warning before it, however briefly it stood. See ADR-107.
     pub rejoin: bool,
+}
+
+impl Job {
+    /// Whether the robot sets off on it: work at the dock it stands in, or at the node it
+    /// has reached, has nothing to drive.
+    #[must_use]
+    pub fn drives(&self) -> bool {
+        !self.path.is_empty() || !self.doors.is_empty()
+    }
 }
 
 /// A door on a task's route and the route on from it. See ADR-102.
@@ -680,6 +691,9 @@ pub struct Link {
     /// Why the robot may not drive out of the dock it stands in, as work was last offered.
     /// See [`sense_dock`](Self::sense_dock).
     stays: Option<StaysInDock>,
+    /// The transfer device moved as work was last offered. See
+    /// [`sense_device`](Self::sense_device).
+    device_moves: bool,
     /// How far along the route of the last take the robot has got.
     progress: Option<RouteProgress>,
     /// The route of the last dispatch taken; the robot holds it only while it is
@@ -751,6 +765,7 @@ impl Link {
             judged: None,
             pose: None,
             stays: None,
+            device_moves: false,
             progress: None,
             route: None,
             door: None,
@@ -1311,9 +1326,15 @@ impl Link {
             admission::admit_work(duty.run, duty.mode, duty.fault, alarms, &self.table)
                 .map_err(refusal_reason)
         };
-        let leaves = |job: Job| match self.stays.filter(|_| job.undocks) {
-            Some(stays) => Err(stays.to_string()),
-            None => Ok(job),
+        let leaves = |job: Job| {
+            let moving = || self.device_moves && self.starts_at_a_dock(msg);
+            let stays = self
+                .stays
+                .or_else(|| moving().then_some(StaysInDock::DeviceMoves));
+            match stays.filter(|_| job.drives()) {
+                Some(stays) => Err(stays.to_string()),
+                None => Ok(job),
+            }
         };
         match self
             .job(msg)
@@ -1361,6 +1382,20 @@ impl Link {
         }
     }
 
+    /// Whether the robot takes up `msg` in a dock as far as its route tells: it starts on a
+    /// contact node, or rejoins the lane onto one.
+    fn starts_at_a_dock(&self, msg: &pb::DispatchRequest) -> bool {
+        let layout = msg.layout.as_ref().map(|l| BundleRef {
+            kind: BUNDLE_KIND_LAYOUT.to_owned(),
+            map: l.map.clone(),
+            hash: l.hash.clone(),
+        });
+        let dock = |node| self.layouts.dock(layout.as_ref(), node);
+        msg.route
+            .first()
+            .is_some_and(|node| matches!(dock(node), Ok(Some(_))))
+    }
+
     fn job(&self, msg: &pb::DispatchRequest) -> Result<Job, String> {
         let task_id =
             Uuid::parse_str(&msg.task_id).map_err(|e| format!("task_id `{}`: {e}", msg.task_id))?;
@@ -1396,7 +1431,18 @@ impl Link {
         let (path, route_of, undocks, joins) = if at_door {
             (Vec::new(), Vec::new(), false, false)
         } else {
-            self.first_piece(layout.as_ref(), head, msg.starts_on_link)?
+            self.first_piece(layout.as_ref(), head, msg.starts_on_link)
+                .map_err(|why| {
+                    // Its route stops at the entry node, so one that stands past it has no
+                    // link left to start on.
+                    let dock = |step| self.dock(layout.as_ref(), step).ok();
+                    let entered = |dock| self.pose.is_some_and(|at| inside(&dock, at));
+                    if equipment.as_ref().and_then(dock).is_some_and(entered) {
+                        IN_THE_DOCK.to_owned()
+                    } else {
+                        why
+                    }
+                })?
         };
         let legs = self.door_legs(layout.as_ref(), route, doors, at_door && msg.starts_on_link)?;
         let dock = equipment
@@ -1407,6 +1453,11 @@ impl Link {
         let starts_inside = |dock: &Dock| self.pose.is_some_and(|at| inside(dock, at));
         if !path.is_empty() && !undocks && dock.as_ref().is_some_and(starts_inside) {
             return Err(IN_THE_DOCK.to_owned());
+        }
+        if let (Some(step), Some(dock)) = (equipment.as_ref().filter(|s| s.midway), &dock) {
+            let stands = self.pose.filter(|_| path.is_empty() && legs.is_empty());
+            let at = stands.ok_or(MIDWAY_NOT_DOCKED)?;
+            self.identity.docking.judge_midway(step, dock, at)?;
         }
         Ok(Job {
             task_id,
@@ -1460,8 +1511,9 @@ impl Link {
                          names `{slot}`"
                     ));
                 }
-                // A pick onto a payload the robot carries would push two together.
-                match (kind, self.load) {
+                // A pick onto a payload the robot carries would push two together. One
+                // part way may read either way.
+                match (kind, self.load.filter(|_| !step.midway)) {
                     ("pick", Some(true)) => {
                         return Err("load: the robot already carries a payload".to_owned());
                     }
@@ -2294,10 +2346,16 @@ impl Link {
         self.pose = Some(pose);
     }
 
-    /// Why the robot may not drive out of the dock it stands in, `None` when it may: a
-    /// drive the fleet offers that starts out of it is refused so.
+    /// Why the robot may not drive out of the dock it stands in, `None` when it may or
+    /// stands in none its last work ended in: any drive the fleet offers is refused so.
     pub fn sense_dock(&mut self, stays: Option<StaysInDock>) {
         self.stays = stays;
+    }
+
+    /// Whether the transfer device moves: a robot that knows of no work that ended in the
+    /// dock, as one started there, drives out of it only with the device at rest.
+    pub fn sense_device(&mut self, moves: bool) {
+        self.device_moves = moves;
     }
 
     /// What the fleet's cancel sets to stop the charge the handshake under way runs.

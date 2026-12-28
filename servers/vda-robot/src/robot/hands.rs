@@ -51,6 +51,18 @@ impl Robot {
         }
     }
 
+    /// Has people put a payload on the robot, which its state says from now on. Nothing on one
+    /// that carries one already.
+    pub fn put_on_load(&mut self) {
+        if self.loads.is_empty() {
+            self.loads.push(crate::message::Load {
+                load_id: None,
+                load_type: None,
+                load_position: crate::catalogue::LOAD_POSITION.to_owned(),
+            });
+        }
+    }
+
     /// Whether the person still drives the robot, or is about to.
     #[must_use]
     pub const fn is_being_driven(&self) -> bool {

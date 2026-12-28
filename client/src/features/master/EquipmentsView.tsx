@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import {
   Alert,
@@ -26,6 +27,7 @@ import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDelete
 import SchemaFields from '../../components/CrudForm/SchemaFields';
 import EditToggleBar from '../../components/master/EditToggleBar';
 import CellArrayField from '../../components/master/CellArrayField';
+import PickManyField, { type PickOption } from '../../components/master/PickManyField';
 import {
   type CellArray,
   EMPTY_CELL_ARRAY,
@@ -44,6 +46,9 @@ import {
 import EquipmentInstancePanel from './EquipmentInstancePanel';
 import EquipmentUnitCard from './EquipmentUnitCard';
 import { formatPortSummary } from './equipmentPorts';
+import { chargeModelsOf, isChargerKind, sameChargeModels, withChargeModels } from './chargeModels';
+import { isFixedKind, robotKindOf } from './robotKind';
+import { useRobotModels } from './useDriveRows';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
@@ -93,6 +98,8 @@ interface FormValues {
   height_mm: string;
   /** Port cell array; placing an instance creates its ports from this array (ADR-066). */
   ports: CellArray;
+  /** The robot models a charger type charges, as {@link chargeModelsOf} reads them; null for another kind. */
+  charge_models: string[] | null;
   /** Spec values in schema mode (number and enum as strings, switch as boolean). */
   specs: SpecValues;
   /** JSON text in fallback (no schema) mode. */
@@ -107,6 +114,7 @@ const EMPTY_FORM: FormValues = {
   depth_mm: '',
   height_mm: '',
   ports: EMPTY_CELL_ARRAY,
+  charge_models: null,
   specs: {},
   specJson: '{}',
 };
@@ -144,6 +152,31 @@ function asObject(value: unknown): Record<string, unknown> {
 }
 
 /**
+ * What a charger type charges, as a value. A list that takes no robot is a gap somebody has to fill,
+ * so it says so in the colour of a warning.
+ */
+function ChargeModelsValue({ models, options }: { models: string[] | null; options: readonly PickOption[] }) {
+  const { t } = useTranslation('solution');
+  if (models?.length === 0) {
+    return (
+      <Box component="span" data-charge-models="none" sx={{ color: 'probe.warningText' }}>
+        {t('equipments.chargeModels.none')}
+      </Box>
+    );
+  }
+  const names = models?.map((id) => options.find((o) => o.id === id)?.name);
+  return (
+    <span data-charge-models={models === null ? 'all' : 'listed'}>
+      {!models || !names
+        ? t('equipments.chargeModels.all')
+        : names.every((name) => name !== undefined)
+          ? names.join(' · ')
+          : t('equipments.chargeModels.count', { count: models.length })}
+    </span>
+  );
+}
+
+/**
  * Equipment master data view: pattern B, reference plus instance tiers (ADR-062).
  *
  * The left list holds types (the reference tier: kind, manufacturer, shared spec). Picking a row
@@ -165,7 +198,10 @@ function asObject(value: unknown): Record<string, unknown> {
  * Editing happens in the card: "Edit" unlocks name, manufacturer, kind, dimensions, spec and port
  * array, and the save bar closes it. The number of ports and the cell structure change only on the
  * type, and registered instances follow (ADR-066). Generic (system) types have "Edit" locked with a
- * reason shown.
+ * reason shown, but for the generic charger: which robot models it charges is the site's to say, so
+ * its card opens for that list alone.
+ *
+ * `?type=<id>` opens that type's card, wherever its row is in the list.
  *
  * Three columns: type list, type header with the instance list, and the equipment properties card
  * of the picked instance (`EquipmentUnitCard`, 440 px, `MasterDetailLayout.aside`). When the window
@@ -185,6 +221,24 @@ export default function EquipmentsView() {
   // Once it shows up in the list, the list row (newer) wins.
   const [created, setCreated] = useState<EquipmentType | null>(null);
   const selected = listSelected ?? (created && selectedId === created.id ? created : null);
+  const [searchParams] = useSearchParams();
+  const linkedId = searchParams.get('type');
+  useEffect(() => {
+    if (!linkedId) return;
+    let cancelled = false;
+    apiClient
+      .get<EquipmentType>(`/equipment-types/${encodeURIComponent(linkedId)}`)
+      .then((row) => {
+        if (cancelled) return;
+        setCreated(row);
+        select(row.id);
+      })
+      // A type deleted since leaves the list as it is, with nothing picked.
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [linkedId, select]);
   const [rootRef, rootWidth] = useElementWidth();
   const asideAsDrawer = rootWidth > 0 && rootWidth - LIST_AND_ASIDE < MIDDLE_MIN;
   // Right column: the picked instance. Picking another type hides the card.
@@ -246,6 +300,7 @@ export default function EquipmentsView() {
           depth_mm: positiveInt,
           height_mm: positiveInt,
           ports: z.custom<CellArray>(),
+          charge_models: z.array(z.string()).nullable(),
           specs: z.record(z.string(), z.union([z.string(), z.boolean()])),
           specJson: z.string(),
         })
@@ -326,8 +381,9 @@ export default function EquipmentsView() {
         depth_mm: str(data?.depth_mm),
         height_mm: str(data?.height_mm),
         ports: parseCellArray(data?.ports),
+        charge_models: chargeModelsOf(kind, spec),
         specs: fields ? seedSpecValues(fields, spec) : {},
-        specJson: JSON.stringify(spec, null, 2),
+        specJson: JSON.stringify(withChargeModels(kind, spec, null), null, 2),
       });
     },
     [form, kindFields, kindOptions],
@@ -342,7 +398,10 @@ export default function EquipmentsView() {
   const [editingFor, setEditingFor] = useState<string | null>(null);
   const [inlineSaving, setInlineSaving] = useState(false);
   const editing = !!selected && editingFor === selected.id;
-  const canEditSelected = !!selected && canWrite && ready && !selected.is_system;
+  /** A generic charger opens for its charge list alone. */
+  const modelsOnly = !!selected && selected.is_system && isChargerKind(selected.kind);
+  const editingAll = editing && !modelsOnly;
+  const canEditSelected = !!selected && canWrite && ready && (!selected.is_system || modelsOnly);
   const startEdit = () => {
     if (!selected || !canEditSelected) return;
     resetForm(selected);
@@ -380,7 +439,13 @@ export default function EquipmentsView() {
   // Select the new row and open its card in edit mode for dimensions, ports and spec. `useCrudResource` shows the failure toast.
   const onCreate = createForm.handleSubmit(async (values) => {
     try {
-      const row = await crud.create({ name: values.name.trim(), kind: values.kind, manufacturer_id: values.manufacturer_id });
+      const row = await crud.create({
+        name: values.name.trim(),
+        kind: values.kind,
+        manufacturer_id: values.manufacturer_id,
+        // A charger starts with a list of none: left out, it would charge every model unasked.
+        spec: withChargeModels(values.kind, {}, []),
+      });
       edit.closeDialog();
       setCreated(row);
       select(row.id);
@@ -398,6 +463,14 @@ export default function EquipmentsView() {
 
   const currentKind = useWatch({ control: form.control, name: 'kind' });
   const activeFields = kindFields[currentKind];
+  const draftModels = useWatch({ control: form.control, name: 'charge_models' });
+  const { dirtyFields } = form.formState;
+  const models = useRobotModels();
+  // An arm does not drive to a charger, so it is not offered; one already listed keeps its name.
+  const modelOptions = useMemo(() => {
+    const named = models.map((m) => ({ id: m.id, name: systemName(t, m.name, m.is_system), fixed: isFixedKind(robotKindOf(m.robot_kind)) }));
+    return { all: named, driving: named.filter((m) => !m.fixed || draftModels?.includes(m.id)) };
+  }, [models, draftModels, t]);
   // Keep the edited row's kind visible and selectable even when the server list lacks it (legacy or API-created).
   const kindSelectOptions = useMemo(
     () =>
@@ -456,7 +529,7 @@ export default function EquipmentsView() {
    */
   const selectedSpecs = useMemo(() => {
     if (!selected) return [];
-    const spec = asObject(selected.spec);
+    const spec = withChargeModels(selected.kind, asObject(selected.spec), null);
     const fields = kindFields[selected.kind];
     const render = (value: unknown) =>
       typeof value === 'boolean'
@@ -473,6 +546,11 @@ export default function EquipmentsView() {
 
   const bodyOf = (values: FormValues): EveryField<UpsertEquipmentType> => {
     const fields = kindFields[values.kind];
+    const spec = fields
+      ? specsToProperties(fields, values.specs, baseFor(values.kind))
+      : values.specJson.trim()
+        ? (JSON.parse(values.specJson) as Record<string, unknown>)
+        : {};
     return {
       name: values.name,
       kind: values.kind,
@@ -481,14 +559,21 @@ export default function EquipmentsView() {
       depth_mm: optionalInt(values.depth_mm),
       height_mm: optionalInt(values.height_mm),
       ports: serializeCellArray(values.ports) as unknown as UpsertEquipmentType['ports'],
-      spec: fields
-        ? specsToProperties(fields, values.specs, baseFor(values.kind))
-        : values.specJson.trim()
-          ? (JSON.parse(values.specJson) as Record<string, unknown>)
-          : {},
+      spec: withChargeModels(values.kind, spec, values.charge_models),
     };
   };
-  const saveInline = form.handleSubmit(async (values) => {
+  /** A charger as it is stored, but for the models it charges. */
+  const bodyWithModels = (row: EquipmentType, listed: string[] | null): EveryField<UpsertEquipmentType> => ({
+    name: row.name,
+    kind: row.kind,
+    manufacturer_id: row.manufacturer_id ?? null,
+    width_mm: row.width_mm ?? null,
+    depth_mm: row.depth_mm ?? null,
+    height_mm: row.height_mm ?? null,
+    ports: row.ports,
+    spec: withChargeModels(row.kind, asObject(row.spec), listed),
+  });
+  const persist = async (body: EveryField<UpsertEquipmentType>) => {
     if (!selected) return;
     setInlineSaving(true);
     try {
@@ -500,7 +585,7 @@ export default function EquipmentsView() {
         crud.refresh();
         return;
       }
-      const row = await crud.update(selected.id, bodyOf(values), etag);
+      const row = await crud.update(selected.id, body, etag);
       setEditingFor(null);
       if (created?.id === row.id) setCreated(row);
     } catch (error) {
@@ -512,14 +597,29 @@ export default function EquipmentsView() {
     } finally {
       setInlineSaving(false);
     }
-  });
+  };
+  /**
+   * With nothing but the models changed, the rest goes back as it is stored and is not judged: a
+   * charger registered without its maker or its rated power must still take a new model, or the
+   * solution that brings the model cannot be promoted.
+   */
+  const saveInline = async () => {
+    if (!selected) return;
+    const listed = form.getValues('charge_models');
+    const changed = !sameChargeModels(listed, chargeModelsOf(selected.kind, asObject(selected.spec)));
+    const alone = Object.keys(dirtyFields).every((name) => name === 'charge_models');
+    if (modelsOnly || (changed && alone)) await persist(bodyWithModels(selected, listed));
+    else await form.handleSubmit((values) => persist(bodyOf(values)))();
+  };
 
   /** Switching kinds reseeds both representations (schema fields and JSON fallback) so the previous kind's spec does not linger. */
   const reseedForKind = (kind: string) => {
     const base = baseFor(kind);
     const fields = kindFields[kind];
     form.setValue('specs', fields ? seedSpecValues(fields, base) : {});
-    form.setValue('specJson', JSON.stringify(base, null, 2));
+    form.setValue('specJson', JSON.stringify(withChargeModels(kind, base, null), null, 2));
+    // Turned into a charger, it starts with a list of none, as a new one does.
+    form.setValue('charge_models', kind === original.kind ? chargeModelsOf(kind, base) : isChargerKind(kind) ? [] : null);
   };
   /** Spec editor for card editing: schema fields, or JSON when the kind has no schema. */
   const specEditor = activeFields ? (
@@ -553,6 +653,37 @@ export default function EquipmentsView() {
       />
     </>
   );
+
+  /** The robot models a charger charges. The field says what an empty one means, which is not the same without a list. */
+  const chargeModelsEditor = (
+    <Controller
+      name="charge_models"
+      control={form.control}
+      render={({ field }) => (
+        <PickManyField
+          label={t('equipments.chargeModels.label')}
+          value={field.value ?? []}
+          options={modelOptions.driving}
+          placeholder={t(field.value === null ? 'equipments.chargeModels.all' : 'equipments.chargeModels.pick')}
+          helperText={
+            field.value === null ? (
+              t('equipments.chargeModels.allHelp')
+            ) : field.value.length === 0 ? (
+              <Box component="span" data-charge-models="none" sx={{ color: 'probe.warningText' }}>
+                {t('equipments.chargeModels.none')}
+              </Box>
+            ) : undefined
+          }
+          onChange={field.onChange}
+        />
+      )}
+    />
+  );
+  /** Said where it is saved: the fleet goes by the list it was handed at the last promotion. */
+  const modelsNote =
+    editing && selected.instance_count > 0 && !sameChargeModels(draftModels, chargeModelsOf(selected.kind, asObject(selected.spec)))
+      ? t('equipments.chargeModels.promote')
+      : undefined;
 
   /** Dimensions W, D, H: one field per axis plus a unit cell. The grid cells are too narrow while editing, so it is a full-width row. */
   const dimsEditor = (
@@ -664,7 +795,7 @@ export default function EquipmentsView() {
             <MasterDetailShell
               title={systemName(t, selected.name, selected.is_system)}
               headerEditor={
-                editing ? (
+                editingAll ? (
                   <Controller
                     name="name"
                     control={form.control}
@@ -682,10 +813,11 @@ export default function EquipmentsView() {
                 ) : undefined
               }
               editing={editing}
-              editLocked={canWrite && selected.is_system ? t('equipments.detail.systemLocked') : undefined}
+              editLocked={canWrite && selected.is_system && !modelsOnly ? t('equipments.detail.systemLocked') : undefined}
               footer={
                 editing ? (
                   <EditToggleBar
+                    note={modelsNote}
                     onCancel={cancelEdit}
                     onSave={() => void saveInline()}
                     saving={inlineSaving}
@@ -704,7 +836,7 @@ export default function EquipmentsView() {
                 {
                   label: t('organizations.field.manufacturerLabel'),
                   value: orgLabel(selected.manufacturer_id),
-                  editor: editing ? (
+                  editor: editingAll ? (
                     <Controller
                       name="manufacturer_id"
                       control={form.control}
@@ -724,7 +856,7 @@ export default function EquipmentsView() {
                 {
                   label: t('equipments.columns.kind'),
                   value: kindLabel(selected.kind),
-                  editor: editing ? (
+                  editor: editingAll ? (
                     <Controller
                       name="kind"
                       control={form.control}
@@ -751,12 +883,24 @@ export default function EquipmentsView() {
                 },
                 { label: t('equipments.detail.ports'), value: formatPortSummary(selected.ports, t) },
                 // Dimensions and spec read as grid cells; while editing, the full-width row and spec section below hold them.
-                ...(editing ? [] : [{ label: t('equipments.detail.dims'), value: fmtDim(selected) }, ...selectedSpecs]),
+                ...(editingAll ? [] : [{ label: t('equipments.detail.dims'), value: fmtDim(selected) }, ...selectedSpecs]),
+                ...(isChargerKind(editingAll ? currentKind : selected.kind)
+                  ? [
+                      {
+                        label: t('equipments.chargeModels.label'),
+                        wide: true,
+                        value: (
+                          <ChargeModelsValue models={chargeModelsOf(selected.kind, asObject(selected.spec))} options={modelOptions.all} />
+                        ),
+                        editor: editing ? chargeModelsEditor : undefined,
+                      },
+                    ]
+                  : []),
                 { label: t('equipments.columns.createdAt'), value: formatDate(selected.created_at) },
                 { label: t('equipments.detail.updatedAt'), value: formatDate(selected.updated_at) },
               ]}
               extra={
-                editing ? (
+                editingAll ? (
                   <Stack spacing={1.5}>
                     {dimsEditor}
                     <Box>

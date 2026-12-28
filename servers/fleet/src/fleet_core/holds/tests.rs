@@ -949,6 +949,58 @@ fn a_transfer_is_finished_from_midway_where_both_sides_can() {
     assert_eq!(resumed(true, true, AtEquipment), Ok(false));
 }
 
+/// An order that ends with its payload aboard still does where a person says the pick is done:
+/// the robot carries it on, and the upstream is told so.
+#[test]
+fn an_order_that_ends_laden_leaves_the_payload_aboard_as_a_person_says_its_pick_is_done() {
+    use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+    use probe_host_interface::{HostPayloadLocation, HostStepKind};
+    let failed = handshake_report(TransferPhase::During, PayloadHolder::Unknown);
+    let steps = vec![(HostStepKind::Pick, "P-SRC")];
+    let (mut core, host) = super::super::tests::fail_handover_of(steps, "pick", Some(&failed));
+    let (mission, hold) = core.held().iter().next().expect("held");
+    let (mission, robot) = (mission.as_uuid(), hold.robot);
+    let found = Some(crate::payload_hold::PayloadFound::OnRobot);
+    assert_eq!(core.resume_from(mission, found), Ok(robot));
+    let sent = run_dispatches(&mut core, &[loader(robot, 0.0)]);
+    assert!(sent.is_empty(), "{sent:?}");
+    assert_eq!(order_state(&core, "MES-H"), OrderState::Completed);
+    assert!(core.remembers_payload(robot));
+    let (_, _, there) = ending_of(&host);
+    assert_eq!(
+        there,
+        Some(HostPayloadLocation::OnRobot { robot_id: robot })
+    );
+}
+
+/// A held payload its robot's sensor reads gone is not known to be aboard any more: a person
+/// who says nothing of it has the pick run again, and one who puts it back is believed.
+#[test]
+fn a_held_payload_the_sensor_reads_gone_is_not_known_to_be_aboard() {
+    use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+    let failed = handshake_report(TransferPhase::After, PayloadHolder::Robot);
+    let (mut core, _host) = fail_handover("pick", Some(&failed));
+    let (mission, hold) = core.held().iter().next().expect("held");
+    let (mission, robot) = (mission.as_uuid(), hold.robot);
+    let reading = |load| {
+        let mut back = loader(robot, 0.0);
+        back.reported_load = load;
+        back
+    };
+    let judged = |core: &FleetCore| core.held().values().next().expect("held").judgement;
+    core.begin_tick(&[reading(None)]);
+    assert_eq!(judged(&core), PayloadJudgement::Present);
+    core.begin_tick(&[reading(Some(false))]);
+    assert_eq!(judged(&core), PayloadJudgement::Unknown);
+    assert_eq!(core.held_missions()[0].place.kind, "unknown");
+    core.begin_tick(&[reading(Some(true))]);
+    assert_eq!(judged(&core), PayloadJudgement::Present);
+    core.begin_tick(&[reading(Some(false))]);
+    core.resume_held(mission).expect("it goes on");
+    let sent = run_dispatches(&mut core, &[loader(robot, 0.0)]);
+    assert!(sent.iter().any(|d| d.spec.task_type == "pick"), "{sent:?}");
+}
+
 /// Nobody has to say what the robot's sensor told: a pick that failed with the payload aboard
 /// goes on to the destination.
 #[test]

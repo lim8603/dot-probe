@@ -4218,7 +4218,9 @@ fn a_drive_out_of_a_dock_is_refused_while_the_robot_may_not_leave_it() {
     link.sense_dock(None);
     let out = take(&mut link, &navigate(&task(1), "m1", &["B", "A"], &on.0));
     assert!(link.completed(out));
-    link.sense_dock(Some(StaysInDock::DeviceMoves));
+    link.sense_device(true);
+    let refused = refusal(&mut link, &navigate(&task(2), "m1", &["B", "A"], &on.0));
+    assert_eq!(refused, StaysInDock::DeviceMoves.to_string());
     take(&mut link, &navigate(&task(2), "m1", &["A", "B"], &on.0));
 }
 
@@ -4246,4 +4248,114 @@ fn work_at_the_dock_the_robot_stands_in_is_taken_only_from_its_contact_node() {
         panic!("the pick given again is taken");
     };
     assert!(job.path.is_empty() && job.dock.is_some());
+}
+
+/// A pick or drop to finish from midway is taken by a robot that stands docked at the port,
+/// its load sensor reading either way, and refused with a route to drive, off the dock, not
+/// knowing its place, or where the port's protocol takes none up.
+#[test]
+fn a_transfer_is_finished_from_midway_only_docked_and_where_the_protocol_takes_it_up() {
+    use crate::port_work::{MIDWAY_NOT_DOCKED, MIDWAY_NOT_TAKEN_UP};
+    let on = docked("f1");
+    let work = |direction: TransferDirection, route: &[&str], taken_up: bool| {
+        let mut protocol = match direction {
+            TransferDirection::Receive => transfer_protocol(),
+            TransferDirection::Deliver => {
+                probe_world::protocol::seeded_body(SEED, "Probe standard load IR").unwrap()
+            }
+        };
+        protocol.finish_midway = taken_up;
+        let protocol = PinnedProtocol::new("p-1".into(), 2, "RF".into(), false, protocol);
+        let mut request = port_task(&task(1), direction, Some(protocol), &on.0);
+        let mut step = equipment_from_pb(request.equipment.as_ref().unwrap()).unwrap();
+        step.midway = true;
+        request.equipment = Some(equipment_to_pb(&step));
+        request.route = route.iter().map(|&node| node.to_owned()).collect();
+        request
+    };
+    for direction in [TransferDirection::Receive, TransferDirection::Deliver] {
+        let mut link = ready(&on);
+        let place = |link: &Link, node: &str| {
+            let (x, y) = link
+                .layouts
+                .node(Some(&bundle_ref(&on.0)), node)
+                .expect("a node of the layout");
+            Pose::new(x, y, 0.0)
+        };
+        let refused = |link: &mut Link, request: &pb::DispatchRequest| match link.offer(request) {
+            Dispatch::Refuse(reason) => reason,
+            other => panic!("{direction:?}: refused, got {other:?}"),
+        };
+        let here = work(direction, &["B"], true);
+
+        assert_eq!(
+            refused(&mut link, &here),
+            MIDWAY_NOT_DOCKED,
+            "no place known"
+        );
+        let entry = place(&link, "A");
+        link.sense_pose(entry);
+        assert_eq!(refused(&mut link, &here), MIDWAY_NOT_DOCKED, "at the entry");
+        let way_in = work(direction, &["A", "B"], true);
+        assert_eq!(refused(&mut link, &way_in), MIDWAY_NOT_DOCKED);
+
+        let contact = place(&link, "B");
+        link.sense_pose(contact);
+        let round = work(direction, &["B", "A", "B"], true);
+        assert_eq!(refused(&mut link, &round), MIDWAY_NOT_DOCKED);
+        let deaf = work(direction, &["B"], false);
+        assert_eq!(refused(&mut link, &deaf), MIDWAY_NOT_TAKEN_UP);
+        for (n, aboard) in (2..).zip([Some(false), Some(true), None]) {
+            link.load = aboard;
+            let next = pb::DispatchRequest {
+                task_id: task(n),
+                ..here.clone()
+            };
+            let taken = take(&mut link, &next);
+            assert!(
+                link.completed(taken),
+                "{direction:?}, the sensor reading {aboard:?}"
+            );
+        }
+    }
+}
+
+/// While the robot may not leave the dock it stands in, every drive is refused: a rejoin, a
+/// route that starts through a door and one from another node as much as a drive out.
+#[test]
+fn no_drive_takes_the_robot_out_of_a_dock_it_may_not_leave() {
+    use crate::port_work::StaysInDock;
+    let on = docked("f1");
+    let mut link = curving_at(&on, Pose::new(1.4, 0.0, 0.0));
+    let on_the_link = pb::DispatchRequest {
+        starts_on_link: true,
+        ..navigate(&task(1), "m1", &["A", "B"], &on.0)
+    };
+    let through = through_doors(&["B", "A"], &[door("door-1", "B", "A", "RF")], &on.0);
+    for (drive, what) in [
+        (rejoin_onto_b(1, &on.0), "a rejoin"),
+        (through, "through a door"),
+        (on_the_link, "on the link"),
+    ] {
+        link.sense_dock(Some(StaysInDock::PayloadBetween));
+        let refused = refusal(&mut link, &drive);
+        assert_eq!(refused, StaysInDock::PayloadBetween.to_string(), "{what}");
+        link.sense_dock(None);
+        let taken = take(&mut link, &drive);
+        assert!(link.completed(taken), "{what}");
+    }
+}
+
+/// Work at a port offered to a robot that stands on the link into its dock is refused for
+/// where the robot stands, not for the shape of its route.
+#[test]
+fn work_offered_part_way_into_the_dock_is_refused_as_in_the_dock() {
+    let on = docked("f1");
+    let mut link = ready(&on);
+    link.sense_pose(Pose::new(1.0, 0.0, 0.0));
+    let work = pb::DispatchRequest {
+        starts_on_link: true,
+        ..pick(&task(1), Some(rf_protocol()), &on.0)
+    };
+    assert_eq!(refusal(&mut link, &work), crate::port_work::IN_THE_DOCK);
 }

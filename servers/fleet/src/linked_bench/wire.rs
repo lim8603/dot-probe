@@ -65,6 +65,9 @@ pub(super) trait BenchRobot: Send + Sync {
     /// Where the robot really is (m), whatever was heard of it.
     fn standing(&self) -> (f64, f64);
 
+    /// People put a payload on it. Nothing on one that has no word for what it carries.
+    fn is_loaded_by_people(&self) {}
+
     /// Whether the robot says that it carries nothing. Not of one that has no word for it.
     fn reads_empty(&self) -> bool {
         false

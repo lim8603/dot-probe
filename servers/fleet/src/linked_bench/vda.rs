@@ -437,6 +437,12 @@ impl BenchRobot for VdaRobot {
     }
 
     /// It stands at once.
+    fn is_loaded_by_people(&self) {
+        let mut body = self.body();
+        body.note("is loaded by people");
+        body.robot.put_on_load();
+    }
+
     fn is_driven_by_hand(&self, by_hand: bool) {
         let mut body = self.body();
         if !by_hand {

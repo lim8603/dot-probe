@@ -2223,6 +2223,7 @@ fn an_equipment_scenario_reads_from_its_spec() {
     assert_eq!("stall:3".parse(), Ok(Scenario::StallAt(3)));
     assert_eq!("error:4".parse(), Ok(Scenario::ErrorAt(4)));
     assert_eq!("misplaced".parse(), Ok(Scenario::Misplaced));
+    assert_eq!("midway".parse(), Ok(Scenario::Midway));
     for bad in [
         "error",
         "error:x",
@@ -2269,5 +2270,6 @@ fn simulated_equipment_catches_up_with_a_robot_that_passed_a_step_unseen() {
 mod begun_in_the_dock;
 mod charge;
 mod door;
+mod midway;
 mod signal_less;
 mod taken_over;

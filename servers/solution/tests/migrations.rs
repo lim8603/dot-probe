@@ -91,7 +91,8 @@ async fn a_model_filled_before_the_unread_columns_go_keeps_the_rest() {
 const CHARGE_MODELS: &str = "charger charge models";
 
 /// A charger type that some solution stands a charger of takes the models
-/// assigned to those solutions; one no solution uses, one already listed and
+/// assigned to those solutions, however their ids are written; one no solution
+/// uses, one that a solution with no roster uses too, one already listed and
 /// another kind say nothing new.
 #[tokio::test]
 #[allow(clippy::too_many_lines, reason = "one site built, then read back")]
@@ -129,27 +130,33 @@ async fn charger_types_in_use_take_the_models_of_their_solutions() {
             ('00000000-0000-0000-0000-000000000b02', 'unused', 'Charger', '{}'),
             ('00000000-0000-0000-0000-000000000b03', 'listed', 'Charger', '{"charge_models": []}'),
             ('00000000-0000-0000-0000-000000000b04', 'belt', 'Conveyor', '{}'),
-            ('00000000-0000-0000-0000-000000000b05', 'retired', 'Charger', '{}');
+            ('00000000-0000-0000-0000-000000000b05', 'retired', 'Charger', '{}'),
+            ('00000000-0000-0000-0000-000000000b06', 'shared', 'Charger', '{}');
         INSERT INTO equipments (id, name, type_id)
             SELECT ('00000000-0000-0000-0000-000000000c0' || n)::uuid, 'u' || n,
                    ('00000000-0000-0000-0000-000000000b0' || n)::uuid
-              FROM generate_series(1, 5) AS n WHERE n <> 2;
+              FROM generate_series(1, 6) AS n WHERE n <> 2;
         INSERT INTO solutions (id, name, map_id, robot_assignments, lifecycle) VALUES
             ('00000000-0000-0000-0000-000000000d01', 'one', '00000000-0000-0000-0000-0000000000f0',
              '[{"model_id": "00000000-0000-0000-0000-000000000a01", "instances": []}]', 'draft'),
             ('00000000-0000-0000-0000-000000000d02', 'two', '00000000-0000-0000-0000-0000000000f0',
-             '[{"model_id": "00000000-0000-0000-0000-000000000a02", "instances": []},
+             '[{"model_id": "00000000-0000-0000-0000-000000000A02", "instances": []},
                {"model_id": "00000000-0000-0000-0000-000000000a01", "instances": []}]', 'live'),
             ('00000000-0000-0000-0000-000000000d03', 'old', '00000000-0000-0000-0000-0000000000f0',
-             '[{"model_id": "00000000-0000-0000-0000-000000000a03", "instances": []}]', 'retired');
+             '[{"model_id": "00000000-0000-0000-0000-000000000a03", "instances": []}]', 'retired'),
+            ('00000000-0000-0000-0000-000000000d04', 'no roster', '00000000-0000-0000-0000-0000000000f0',
+             '[]', 'draft');
         INSERT INTO overlays (solution_id, data) VALUES
             ('00000000-0000-0000-0000-000000000d01',
              '{"equipments": [{"id": "1", "equipment_id": "00000000-0000-0000-0000-000000000c01"},
                               {"id": "3", "equipment_id": "00000000-0000-0000-0000-000000000c03"},
                               {"id": "4", "equipment_id": "00000000-0000-0000-0000-000000000c04"},
+                              {"id": "6", "equipment_id": "00000000-0000-0000-0000-000000000c06"},
                               {"id": "x", "equipment_type": "Charger"}]}'),
             ('00000000-0000-0000-0000-000000000d02',
-             '{"equipments": [{"id": "1", "equipment_id": "00000000-0000-0000-0000-000000000c01"}]}'),
+             '{"equipments": [{"id": "1", "equipment_id": "00000000-0000-0000-0000-000000000C01"}]}'),
+            ('00000000-0000-0000-0000-000000000d04',
+             '{"equipments": [{"id": "6", "equipment_id": "00000000-0000-0000-0000-000000000c06"}]}'),
             ('00000000-0000-0000-0000-000000000d03',
              '{"equipments": [{"id": "5", "equipment_id": "00000000-0000-0000-0000-000000000c05"}]}');
         "#,
@@ -162,7 +169,7 @@ async fn charger_types_in_use_take_the_models_of_their_solutions() {
 
     let specs: Vec<(String, serde_json::Value)> = sqlx::query_as(
         "SELECT name, spec FROM equipment_types
-          WHERE name IN ('used', 'unused', 'listed', 'belt', 'retired') ORDER BY name",
+          WHERE name IN ('used', 'unused', 'listed', 'belt', 'retired', 'shared') ORDER BY name",
     )
     .fetch_all(pool)
     .await
@@ -171,6 +178,7 @@ async fn charger_types_in_use_take_the_models_of_their_solutions() {
         ("belt", serde_json::json!({})),
         ("listed", serde_json::json!({ "charge_models": [] })),
         ("retired", serde_json::json!({})),
+        ("shared", serde_json::json!({})),
         ("unused", serde_json::json!({})),
         (
             "used",

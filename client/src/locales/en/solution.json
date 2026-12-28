@@ -206,6 +206,15 @@
     "system": {
       "badge": "Generic"
     },
+    "chargeModels": {
+      "label": "Robot models it can charge",
+      "all": "Every model",
+      "none": "No robot can charge here yet",
+      "pick": "Pick models",
+      "allHelp": "It has no list, so it takes every model. Pick some and it takes only those",
+      "count": "{{count}} models",
+      "promote": "The fleet gets the robot models once the solution is promoted again"
+    },
     "instances": {
       "title": "Units",
       "columns": {
@@ -548,6 +557,11 @@
       "dims": "Size W × D × H",
       "maxPayload": "Max payload",
       "acceptedPayloads": "Accepted payloads",
+      "chargers": "Chargers it can use",
+      "chargerUnits": "{{name}} ({{units}})",
+      "chargersNone": "No charger takes this model.",
+      "chargersAdd": "Add it to an equipment type",
+      "chargersUnread": "The charger types could not be read",
       "carriesNone": "Carries none",
       "battery": "Battery",
       "comm": "Comms",
@@ -3652,7 +3666,11 @@
           },
           "s6": {
             "title": "Adding and editing",
-            "body": "Add takes only name, kind and manufacturer — the card then opens in edit mode for dimensions, port array and specs. Type specs are shared by every unit of the type; values in the equipment properties card belong to that one unit — leave one empty to follow the type. A unit owns its ports, so editing the type never touches registered units. Generic types cannot be edited."
+            "body": "Add takes only name, kind and manufacturer — the card then opens in edit mode for dimensions, port array and specs. Type specs are shared by every unit of the type; values in the equipment properties card belong to that one unit — leave one empty to follow the type. A unit owns its ports, so editing the type never touches registered units. Generic types cannot be edited, but for the robot models of the generic charger."
+          },
+          "s7": {
+            "title": "Chargers and robot models",
+            "body": "A robot goes only to a charger whose type lists its model under “Robot models it can charge”. An empty list takes no robot; an older type without a list takes every model. An edited list reaches the fleet once the solution is promoted again. The chargers each model can use are shown on its card in Robots."
           }
         }
       },

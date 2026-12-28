@@ -4,6 +4,11 @@
 //! a pick and off it for a drop, unless the scenario misplaces it
 //! ([`Scenario::Misplaced`]).
 //!
+//! Under [`Scenario::Midway`] a payload stops part way: the robot's device takes it as far
+//! as it goes and its load sensor reads the end, while the port reads what it did before.
+//! The equipment takes it the rest of the way once the robot is told to finish the
+//! transfer from there ([`EquipmentStep::midway`]).
+//!
 //! The port lasts as long as the task. A layout carries no equipment, and a
 //! world whose ports outlast tasks and robots, so a payload one robot leaves is
 //! there for the next, belongs to the simulator. See ADR-085.
@@ -57,6 +62,9 @@ struct Station {
     /// Its load surface above the floor at its contact node, in mm, when the step
     /// gave it.
     surface_mm: Option<i32>,
+    /// What the robot's transfer device moves the payload to or from in the port's place,
+    /// for one that stops part way: the port goes on reading as before.
+    part_way: Option<Arc<AtomicBool>>,
 }
 
 /// Sets up the ports a simulated robot works at. See the module documentation.
@@ -129,6 +137,7 @@ impl SimulatedEquipment {
         Box::new(move || {
             let station = lock(&station);
             let material = station.facing.as_ref().and_then(Facing::material)?;
+            let material = station.part_way.clone().unwrap_or(material);
             Some(PortSide {
                 material,
                 surface_mm: station.surface_mm,
@@ -169,16 +178,18 @@ impl SimulatedEquipment {
             .ok_or("the step runs no handshake: it carries no protocol")?;
         // A charger holds no payload, misplaced or not.
         let misplaced = scenario == Scenario::Misplaced && step.direction.is_some();
+        let material = (step.direction == Some(TransferDirection::Receive)) != misplaced;
+        let stops = scenario == Scenario::Midway && !step.midway;
         let world = Arc::new(
             EquipmentWorld::new([PortSpec {
                 id: step.port.clone(),
                 protocol,
                 comm_id: step.comm_id.clone(),
-                material: (step.direction == Some(TransferDirection::Receive)) != misplaced,
+                material,
             }])
             .map_err(|e| e.to_string())?,
         );
-        world.set_scenario(&step.port, scenario);
+        world.set_scenario(&step.port, if stops { Scenario::Normal } else { scenario });
         world.set_response_ms(&step.port, self.response_ms);
         let pio = world.robot();
         let facing = pio.facing();
@@ -193,6 +204,7 @@ impl SimulatedEquipment {
         station.fresh = true;
         station.facing = Some(facing);
         station.surface_mm = step.contact_offset.map(|offset| offset.z_mm);
+        station.part_way = stops.then(|| Arc::new(AtomicBool::new(material)));
         Ok(())
     }
 
@@ -207,6 +219,7 @@ impl SimulatedEquipment {
         station.fresh = true;
         station.facing = Some(facing);
         station.surface_mm = None;
+        station.part_way = None;
         Ok(())
     }
 }
@@ -690,6 +703,43 @@ mod tests {
     /// The standard transfer without signals as the Solution seeds it.
     fn signal_less_body() -> ProtocolBody {
         seeded("Probe standard signal-less transfer")
+    }
+
+    /// Under the midway scenario the robot's device moves a payload that the port goes on
+    /// reading where it was; put in front of the port to finish it, it faces the port's own.
+    #[test]
+    fn a_payload_that_stops_part_way_leaves_the_port_reading_as_before() {
+        for direction in [TransferDirection::Receive, TransferDirection::Deliver] {
+            let before = direction == TransferDirection::Receive;
+            let equipment = SimulatedEquipment::new(Scenario::Midway);
+            let mut sensor = equipment.payload_sensor("scan");
+            sensor.connect(Duration::ZERO).unwrap();
+            let peer = equipment.transfer_peer();
+            let work = step("A1", transfer_body(), Some(direction));
+            equipment.set_up(&work).unwrap();
+            let faced = peer().unwrap().material;
+            assert_eq!(faced.swap(!before, Ordering::AcqRel), before);
+            sensor.read().unwrap();
+            assert_eq!(sensor.payload(), Some(before), "{direction:?}: part way");
+            assert_eq!(
+                peer().unwrap().material.load(Ordering::Acquire),
+                !before,
+                "the device moved it once"
+            );
+
+            let finish = EquipmentStep {
+                midway: true,
+                ..work
+            };
+            equipment.set_up(&finish).unwrap();
+            peer().unwrap().material.store(!before, Ordering::Release);
+            sensor.read().unwrap();
+            assert_eq!(
+                sensor.payload(),
+                Some(!before),
+                "{direction:?}: the port's own"
+            );
+        }
     }
 
     #[test]
