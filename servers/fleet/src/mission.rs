@@ -2,8 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use probe_fleet_interface::ScanReport;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::error::FleetDomainError;
 use crate::ids::MissionId;
@@ -107,6 +109,22 @@ pub struct Mission {
     spec: MissionSpec,
     dag: TaskDag,
     state: MissionState,
+    /// What robots read of the payloads its picks took on, the latest try of each
+    /// task, in the order they were taken. See ADR-115.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    scans: Vec<TaskScan>,
+}
+
+/// One reading of a payload's identifier, as the fleet keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskScan {
+    /// What the robot reported.
+    #[serde(flatten)]
+    pub report: ScanReport,
+    /// The robot that reported it.
+    pub robot_id: Uuid,
+    /// Wall clock, Unix ms, the fleet took it.
+    pub at_ms: u64,
 }
 
 impl Mission {
@@ -118,7 +136,29 @@ impl Mission {
             spec,
             dag,
             state: MissionState::Created,
+            scans: Vec::new(),
         }
+    }
+
+    /// What was read of the payloads its picks took on.
+    #[must_use]
+    pub fn scans(&self) -> &[TaskScan] {
+        &self.scans
+    }
+
+    /// Whether a reading for `report`'s try of its task, or a later one, is kept.
+    #[must_use]
+    pub fn has_scan(&self, report: &ScanReport) -> bool {
+        self.scans.iter().any(|kept| {
+            kept.report.task_id == report.task_id && kept.report.attempt >= report.attempt
+        })
+    }
+
+    /// Keeps `scan` in place of what was read on an earlier try of its task.
+    pub(crate) fn keep_scan(&mut self, scan: TaskScan) {
+        self.scans
+            .retain(|kept| kept.report.task_id != scan.report.task_id);
+        self.scans.push(scan);
     }
 
     /// Override the generated id (e.g. when rehydrating from storage).

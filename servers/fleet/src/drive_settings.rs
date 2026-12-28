@@ -99,6 +99,11 @@ pub struct CatalogPayload {
     /// What becomes of the upstream's withdrawal while it is aboard, in the word the
     /// solution sent; `None` = by the site's policy.
     pub on_cancel: Option<String>,
+    /// Whether each payload of the type is told from the others by an identifier.
+    pub instance_tracking: bool,
+    /// How that identifier is read, in the word the solution sent; `None` = not
+    /// recorded.
+    pub label_rule: Option<String>,
     pub pinned: Declared,
     pub tags: Vec<Tag>,
 }

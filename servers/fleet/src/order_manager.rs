@@ -549,6 +549,11 @@ impl OrderManager {
     ///
     /// # Errors
     /// [`FleetDomainError::OrderNotFound`] if no such order is held.
+    /// The record of `order_id`, while the order is carried.
+    pub(crate) fn record(&self, order_id: OrderId) -> Option<&OrderRecord> {
+        self.records.iter().find(|r| r.order.id() == order_id)
+    }
+
     pub(crate) fn set_priority(
         &mut self,
         order_id: OrderId,

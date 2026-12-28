@@ -254,6 +254,30 @@ pub struct HostOrder {
     /// [`pinned_robot`](Self::pinned_robot).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub robot: Option<String>,
+    /// The identifier of the one payload the order moves, as its label or tag
+    /// reads; `None` when the upstream names none. Held to [`check_payload_id`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_id: Option<String>,
+}
+
+/// The most characters a payload identifier may have: what the Solution keeps of a
+/// payload instance's serial number.
+pub const MAX_PAYLOAD_ID_CHARS: usize = 100;
+
+/// Refuses a payload identifier the fleet does not carry: one over
+/// [`MAX_PAYLOAD_ID_CHARS`] characters or holding a control character. An empty one
+/// names no payload and is the caller's to leave out.
+///
+/// # Errors
+/// Why it is refused.
+pub fn check_payload_id(id: &str) -> Result<(), &'static str> {
+    if id.chars().count() > MAX_PAYLOAD_ID_CHARS {
+        return Err("payload_id is longer than 100 characters");
+    }
+    if id.chars().any(char::is_control) {
+        return Err("payload_id holds a control character");
+    }
+    Ok(())
 }
 
 impl HostOrder {
@@ -268,6 +292,7 @@ impl HostOrder {
             steps: Vec::new(),
             order_id: None,
             robot: None,
+            payload_id: None,
         }
     }
 
@@ -338,6 +363,13 @@ impl HostOrder {
     #[must_use]
     pub fn with_steps(mut self, steps: Vec<HostOrderStep>) -> Self {
         self.steps = steps;
+        self
+    }
+
+    /// Name the payload the order moves; `None` or an empty one names none.
+    #[must_use]
+    pub fn with_payload_id(mut self, payload_id: Option<String>) -> Self {
+        self.payload_id = payload_id.filter(|id| !id.is_empty());
         self
     }
 
@@ -551,6 +583,9 @@ pub enum HostEndReason {
     /// The fleet could not read its record after a restart (another fleet
     /// version wrote it), so nobody drove it, and a person settled it by hand.
     UnreadableRecord,
+    /// The payload the robot took on is not the one the order names. No order
+    /// ends so yet. See ADR-115.
+    PayloadMismatch,
 }
 
 /// Where a finished order's payload is (TASK-169 design §3-b).
@@ -675,6 +710,39 @@ impl HostEquipmentFailure {
     }
 }
 
+/// What a robot's reading says of an order's payload beside the one the order
+/// names. See ADR-115.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum HostIdentityState {
+    /// No robot has reported reading the payload's identifier.
+    NotScanned,
+    /// The identifier read is the one the order names.
+    Match,
+    /// The identifier read is another one.
+    Mismatch,
+    /// The robot tried and could not read it.
+    Unreadable,
+    /// A person said which payload it is.
+    PersonConfirmed,
+}
+
+/// Which payload an order was to move and which one a robot read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostPayloadIdentity {
+    /// The identifier the order names; `None` when it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<String>,
+    /// The identifier a robot read; `None` when none was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scanned: Option<String>,
+    /// How the two compare; `None` when there is nothing to compare the reading
+    /// with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<HostIdentityState>,
+}
+
 /// One status update the Fleet reports back upstream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -717,6 +785,10 @@ pub struct OrderStatusReport {
     /// The refusal this report answers a request to withdraw the order with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel_refusal: Option<HostCancelRefusal>,
+    /// Which payload the order names and which one was read; `None` for an order
+    /// that names none and of which none was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_identity: Option<HostPayloadIdentity>,
 }
 
 impl OrderStatusReport {
@@ -742,6 +814,7 @@ impl OrderStatusReport {
             payload_grounds: None,
             equipment_failure: None,
             cancel_refusal: None,
+            payload_identity: None,
         }
     }
 

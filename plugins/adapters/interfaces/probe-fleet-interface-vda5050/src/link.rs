@@ -24,8 +24,8 @@ use probe_fleet_interface::state::{AlarmGrade, AlarmRecovery, HeldRoute, HeldRou
 use probe_fleet_interface::{
     AdapterAck, AdapterError, BUSY, BundleNotice, DispatchReceipt, EMERGENCY_STOP, InitRobot,
     Interrupt, LayoutRef, LayoutSlot, PoseAnswer, PoseGiven, PoseReceipt, PoseRefusal, PoseRefused,
-    ReportedAlarm, RobotAnnounce, RobotStateUpdated, RobotTaskEvent, SyncRobot, SyncScope,
-    TaskSpec, route_hash,
+    ReportedAlarm, RobotAnnounce, RobotStateUpdated, RobotTaskEvent, ScanMoment, ScanReport,
+    SyncRobot, SyncScope, TaskSpec, route_hash,
 };
 use uuid::Uuid;
 
@@ -238,6 +238,35 @@ struct Job {
     by_hand: bool,
 }
 
+/// A pick the robot carried out: what a load it names once aboard is read as.
+struct Picked {
+    order_id: String,
+    task: Uuid,
+    attempt: u32,
+}
+
+impl Picked {
+    /// What `state` says was read of this pick's payload: the id of the one load
+    /// aboard. The standard does not say which load an action took on, so with
+    /// more than one, or once the robot is on another order, nothing is read. An
+    /// empty id is a load not identified yet.
+    fn reading(&self, state: &State) -> Option<ScanReport> {
+        let [load] = state.loads.as_deref()? else {
+            return None;
+        };
+        let id = load.load_id.as_ref().filter(|id| !id.is_empty())?;
+        (state.order_id == self.order_id).then(|| ScanReport {
+            task_id: self.task,
+            attempt: self.attempt,
+            slot: None,
+            id: Some(id.clone()),
+            source: None,
+            tries: 0,
+            moment: ScanMoment::Seated,
+        })
+    }
+}
+
 /// A pause or its end, until the robot lists it.
 struct Asked {
     action: Action,
@@ -316,6 +345,8 @@ pub struct RobotLink {
 
     job: Option<Job>,
     finished: VecDeque<Uuid>,
+    /// The last pick carried out, until the next dispatch.
+    picked: Option<Picked>,
     pause: Option<Asked>,
     stop: Stop,
     /// Since when a stop the robot has not taken is asked for.
@@ -426,6 +457,7 @@ impl RobotLink {
             ready: None,
             job: None,
             finished: VecDeque::new(),
+            picked: None,
             pause: None,
             stop: Stop::None,
             stop_since: None,
@@ -700,6 +732,7 @@ impl RobotLink {
         if self.job.is_none() && self.given_up.as_ref() != Some(&state.order_id) {
             if let Some(task) = finished_in(state) {
                 self.note_finished(task);
+                self.note_picked_unheard(state, task);
             } else if let Some((task_id, attempt, how)) = cut_short_in(state)
                 && !self.finished.contains(&task_id)
             {
@@ -1260,6 +1293,13 @@ impl RobotLink {
         };
         let (robot_id, task_id, attempt) = (self.robot_id, job.task, job.attempt);
         self.given_up = ended.is_some().then(|| job.order.id().to_owned());
+        if ended.is_none() && job.order.does(PICK) {
+            self.picked = Some(Picked {
+                order_id: job.order.id().to_owned(),
+                task: task_id,
+                attempt,
+            });
+        }
         self.job = None;
         match ended {
             None => self.note_finished(task_id),
@@ -1271,6 +1311,23 @@ impl RobotLink {
                 door: None,
                 attempt,
             })),
+        }
+    }
+
+    /// Notes a pick done while no fleet run watched it, where the robot says which
+    /// of its actions it was.
+    fn note_picked_unheard(&mut self, state: &State, task: Uuid) {
+        let ours = format!("{}.", state.order_id);
+        let picks = state
+            .action_states
+            .iter()
+            .any(|a| a.action_id.starts_with(&ours) && a.action_type.as_deref() == Some(PICK));
+        if let Some((_, attempt)) = crate::order::task_of(&state.order_id).filter(|_| picks) {
+            self.picked = Some(Picked {
+                order_id: state.order_id.clone(),
+                task,
+                attempt,
+            });
         }
     }
 
@@ -1405,6 +1462,8 @@ impl RobotLink {
             .map_err(|e| refused(&e.to_string()))?;
         order.limit_nodes(facts.most_nodes);
         let (answer, answers) = mpsc::channel();
+        // A reading is carried until the next dispatch.
+        self.picked = None;
         self.job = Some(Job {
             task: task.task_id,
             attempt: task.attempt,
@@ -2097,6 +2156,10 @@ impl RobotLink {
             robot.executing_task = Some(job.task);
         }
         robot.completed_tasks = self.finished.iter().copied().collect();
+        robot.last_scan = self
+            .picked
+            .as_ref()
+            .and_then(|picked| picked.reading(state));
         robot.held_route = job
             .and_then(|job| job.held.as_ref())
             .map(|(held, _)| HeldRouteReport {

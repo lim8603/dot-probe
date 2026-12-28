@@ -215,7 +215,13 @@ impl FleetCore {
     }
 
     /// Tell the upstream an order is held, where the site asks for it.
-    fn report_held(&mut self, external_id: &str, order_id: OrderId, cause: EndReason, at: Located) {
+    pub(super) fn report_held(
+        &mut self,
+        external_id: &str,
+        order_id: OrderId,
+        cause: EndReason,
+        at: Located,
+    ) {
         if self.site.exception_report == ExceptionReport::Notify {
             self.report_ended(
                 external_id,

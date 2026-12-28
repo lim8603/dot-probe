@@ -127,6 +127,7 @@ impl Site {
                     weight_kg: payload["body"]["weight_kg"].as_f64(),
                     max_exposure_secs: None,
                     on_cancel: None,
+                    scan_by: None,
                 };
                 (text(&payload["name"]), says)
             })

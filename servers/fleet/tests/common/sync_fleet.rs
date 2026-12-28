@@ -190,6 +190,7 @@ fn robot_input(session: &RobotSession, task_events: Vec<RobotTaskEvent>) -> Robo
         frame_alarms: snapshot.frame_alarms().to_vec(),
         reported_fault: snapshot.fault,
         reported_load: snapshot.load,
+        last_scan: snapshot.last_scan.clone(),
         doors_left_open: snapshot.doors_left_open.clone(),
         system_reset_refusals: snapshot.system_reset_refusals.clone(),
         ending_for_system_reset: snapshot.ending_for_system_reset,

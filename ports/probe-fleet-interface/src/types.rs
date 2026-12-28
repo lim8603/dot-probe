@@ -529,6 +529,11 @@ pub struct TaskSpec {
     /// aboard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload: Option<String>,
+    /// What a pick is to read of the payload it takes on. `None` for other work,
+    /// for a payload type that is not read and for a robot that does not announce
+    /// [`PAYLOAD_SCAN`](crate::handover::features::PAYLOAD_SCAN). See ADR-115.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan: Option<crate::scan::ScanRequest>,
 }
 
 /// What a robot carries as a task starts, as far as the fleet knows. See
@@ -615,6 +620,7 @@ impl TaskSpec {
             rejoin: false,
             load: LoadAboard::Unknown,
             payload: None,
+            scan: None,
         }
     }
 

@@ -125,6 +125,7 @@ impl FleetCore {
         for dispatch in dispatches.iter_mut() {
             dispatch.spec.load = self.load_at_start(dispatch.robot_id, dispatch.task_uuid);
             dispatch.spec.payload = self.payload_handled_by(&dispatch.spec);
+            dispatch.spec.scan = self.scan_asked(inputs, dispatch.robot_id, &dispatch.spec);
         }
         part.end(Phase::AfterRest);
         interrupts

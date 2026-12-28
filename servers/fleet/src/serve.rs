@@ -1265,6 +1265,7 @@ fn order_live(
             .transport_parts()
             .map(|(_, _, p)| p.to_owned())
             .unwrap_or_default(),
+        payload_id: spec.payload_id.clone(),
         priority: spec.priority.into(),
         priority_by: record.priority_by(),
         mission_ids: record
@@ -2264,6 +2265,7 @@ fn proto_status(published: &crate::host_queue::Published) -> ProtoOrderStatus {
             .as_ref()
             .map(proto_equipment_failure),
         cancel_refusal: report.cancel_refusal.as_ref().map(proto_cancel_refusal),
+        payload_identity: report.payload_identity.as_ref().map(proto_payload_identity),
     }
 }
 
@@ -2464,9 +2466,12 @@ impl OrderService for OrderGrpc {
         // Usually empty: the fleet decides who goes. A pin is for work only one robot
         // can do, such as unloading the payload it carries (ADR-035 Amendment 2).
         let robot = Some(req.robot).filter(|serial| !serial.is_empty());
+        probe_host_interface::check_payload_id(&req.payload_id)
+            .map_err(Status::invalid_argument)?;
         let mut order = probe_host_interface::HostOrder::from_intent(external_id.clone(), intent)
             .with_priority(order_priority(req.priority)?)
-            .pinned_to(robot);
+            .pinned_to(robot)
+            .with_payload_id(Some(req.payload_id));
         order.extra_json = order_extra_json(&req.extra_json)?;
         order.steps = order_steps(req.steps)?;
 
@@ -3057,9 +3062,31 @@ fn proto_end_reason(reason: Option<probe_host_interface::HostEndReason>) -> i32 
         Some(R::SettledByPerson) => ProtoEndReason::SettledByPerson,
         Some(R::RestartSuspect) => ProtoEndReason::RestartSuspect,
         Some(R::UnreadableRecord) => ProtoEndReason::UnreadableRecord,
+        Some(R::PayloadMismatch) => ProtoEndReason::PayloadMismatch,
         _ => ProtoEndReason::Unspecified,
     };
     r as i32
+}
+
+/// Map which payload an order names and which was read onto the proto message.
+fn proto_payload_identity(
+    identity: &probe_host_interface::HostPayloadIdentity,
+) -> probe_proto::order::PayloadIdentity {
+    use probe_host_interface::HostIdentityState as S;
+    use probe_proto::order::PayloadIdentityState as P;
+    let state = match identity.state {
+        Some(S::NotScanned) => P::PayloadIdentityNotScanned,
+        Some(S::Match) => P::PayloadIdentityMatch,
+        Some(S::Mismatch) => P::PayloadIdentityMismatch,
+        Some(S::Unreadable) => P::PayloadIdentityUnreadable,
+        Some(S::PersonConfirmed) => P::PayloadIdentityPersonConfirmed,
+        _ => P::PayloadIdentityUnspecified,
+    };
+    probe_proto::order::PayloadIdentity {
+        expected: identity.expected.clone().unwrap_or_default(),
+        scanned: identity.scanned.clone().unwrap_or_default(),
+        state: state as i32,
+    }
 }
 
 /// Map where a payload is onto the proto message.
@@ -3798,6 +3825,8 @@ fn catalog_from_wire(
                 cog_height_mm: payload.cog_height_mm.map(f64::from),
                 max_exposure_secs: payload.max_exposure_secs.map(u64::from),
                 on_cancel: (!payload.on_cancel.is_empty()).then_some(payload.on_cancel),
+                instance_tracking: payload.instance_tracking,
+                label_rule: (!payload.label_rule.is_empty()).then_some(payload.label_rule),
                 pinned: declared_from_wire(payload.pinned.as_ref()),
                 tags: payload
                     .tags
@@ -6212,6 +6241,7 @@ fn build_console_order(
         .clone()
         .filter(|serial| !serial.is_empty())
         .filter(|_| !matches!(body.kind, ConsoleOrderKind::SoftwareUpdate));
+    probe_host_interface::check_payload_id(&body.payload_id)?;
     let intent = match body.kind {
         ConsoleOrderKind::Transport => {
             if body.origin.is_empty() {
@@ -6262,7 +6292,8 @@ fn build_console_order(
     };
     Ok(
         probe_host_interface::HostOrder::from_intent(Uuid::new_v4().to_string(), intent)
-            .pinned_to(pin),
+            .pinned_to(pin)
+            .with_payload_id(Some(body.payload_id)),
     )
 }
 
@@ -8562,6 +8593,7 @@ mod order_stream_tests {
                 template_id: "JT-01".to_owned(),
                 template_bindings: std::collections::HashMap::new(),
                 robot: String::new(),
+                payload_id: String::new(),
             })
         };
 
@@ -8573,6 +8605,112 @@ mod order_stream_tests {
         phase.send_modify(|s| s.phase = crate::wire::BootPhase::Reclaiming);
         service.submit_order(order()).await.expect("taken");
         assert_eq!(host.clone().poll_orders().expect("poll").len(), 1);
+    }
+
+    /// The order's payload id comes through the gRPC intake and the console's body as
+    /// sent, an empty one naming none; one too long or holding a control character is
+    /// refused before anything is taken.
+    #[tokio::test]
+    async fn an_orders_payload_id_is_taken_or_refused_at_both_doors() {
+        let (host, service) = service();
+        let order = |payload_id: &str| {
+            Request::new(SubmitOrderRequest {
+                envelope: None,
+                order_source: "ORDER_SIM".to_owned(),
+                kind: ProtoOrderKind::Transport as i32,
+                source_zone_id: "A".to_owned(),
+                dest_zone_id: "B".to_owned(),
+                payload_type: "tote".to_owned(),
+                priority: None,
+                extra_json: String::new(),
+                steps: Vec::new(),
+                template_id: String::new(),
+                template_bindings: std::collections::HashMap::new(),
+                robot: String::new(),
+                payload_id: payload_id.to_owned(),
+            })
+        };
+        let console = |payload_id: &str| {
+            let body: SubmitOrderBody = serde_json::from_value(serde_json::json!({
+                "kind": "transport", "origin": "A", "destination": "B",
+                "payload_type": "tote", "payload_id": payload_id,
+            }))
+            .expect("a body");
+            build_console_order(body).map(|order| order.payload_id)
+        };
+        let longest = "x".repeat(100);
+        for (sent, kept) in [
+            ("C-1", Some("C-1")),
+            ("", None),
+            (&*longest, Some(&*longest)),
+        ] {
+            service.submit_order(order(sent)).await.expect("taken");
+            let orders = host.clone().poll_orders().expect("poll");
+            assert_eq!(orders[0].payload_id.as_deref(), kept, "gRPC {sent:?}");
+            assert_eq!(console(sent).map(|id| id.as_deref() == kept), Ok(true));
+        }
+        for sent in ["x".repeat(101), "C\n1".to_owned()] {
+            let refused = service
+                .submit_order(order(&sent))
+                .await
+                .expect_err("refused");
+            assert_eq!(refused.code(), tonic::Code::InvalidArgument, "{sent:?}");
+            assert!(host.clone().poll_orders().expect("poll").is_empty());
+            assert!(console(&sent).is_err(), "console {sent:?}");
+        }
+    }
+
+    /// A status says which payload was named and which was read, and nothing at all
+    /// for an order that has neither.
+    #[test]
+    fn a_status_carries_the_payloads_identity_and_why_it_ended() {
+        use probe_host_interface::{HostEndReason, HostIdentityState, HostPayloadIdentity};
+        use probe_proto::order::{EndReason as Why, PayloadIdentityState as State};
+        let wire = |edit: &dyn Fn(&mut OrderStatusReport)| {
+            let mut report = report("MES-1", HostOrderState::Failed);
+            edit(&mut report);
+            proto_status(&crate::host_queue::Published { report, seq: None })
+        };
+        assert_eq!(wire(&|_| {}).payload_identity, None);
+        for (state, said) in [
+            (None, State::PayloadIdentityUnspecified),
+            (
+                Some(HostIdentityState::NotScanned),
+                State::PayloadIdentityNotScanned,
+            ),
+            (Some(HostIdentityState::Match), State::PayloadIdentityMatch),
+            (
+                Some(HostIdentityState::Mismatch),
+                State::PayloadIdentityMismatch,
+            ),
+            (
+                Some(HostIdentityState::Unreadable),
+                State::PayloadIdentityUnreadable,
+            ),
+            (
+                Some(HostIdentityState::PersonConfirmed),
+                State::PayloadIdentityPersonConfirmed,
+            ),
+        ] {
+            let status = wire(&|report| {
+                report.payload_identity = Some(HostPayloadIdentity {
+                    expected: Some("C-1".to_owned()),
+                    scanned: None,
+                    state,
+                });
+            });
+            let identity = status.payload_identity.expect("said");
+            assert_eq!(
+                (
+                    identity.expected.as_str(),
+                    identity.scanned.as_str(),
+                    identity.state
+                ),
+                ("C-1", "", said as i32)
+            );
+        }
+        let ended = wire(&|report| report.end_reason = Some(HostEndReason::PayloadMismatch));
+        assert_eq!(ended.end_reason, Why::PayloadMismatch as i32);
     }
 
     /// The gRPC wire for a `JobTemplate` order: kind + `template_id` + bindings
@@ -8597,6 +8735,7 @@ mod order_stream_tests {
                 template_id: "JT-01".to_owned(),
                 template_bindings,
                 robot: String::new(),
+                payload_id: String::new(),
             }))
             .await
             .expect("a job template order is accepted");
@@ -8698,6 +8837,7 @@ mod order_stream_tests {
                 template_id: String::new(),
                 template_bindings: std::collections::HashMap::new(),
                 robot: String::new(),
+                payload_id: String::new(),
             }))
             .await;
         assert_eq!(
@@ -8726,6 +8866,7 @@ mod order_stream_tests {
                 template_id: String::new(),
                 template_bindings: std::collections::HashMap::new(),
                 robot: String::new(),
+                payload_id: String::new(),
             }))
             .await;
         assert_eq!(
@@ -8958,6 +9099,29 @@ mod tests {
         ] {
             let catalog = catalog_from_wire(says(word)).expect("read");
             assert_eq!(catalog["tote"].on_cancel.as_deref(), read);
+        }
+    }
+
+    /// Whether a type is tracked and how its identifier is read come off the wire as
+    /// sent.
+    #[test]
+    fn a_declared_type_carries_how_it_is_told_apart() {
+        for (tracking, rule, read) in [
+            (false, "", None),
+            (true, "barcode", Some("barcode")),
+            (false, "qr", Some("qr")),
+        ] {
+            let catalog = catalog_from_wire(probe_proto::fleet::PayloadCatalog {
+                payloads: vec![probe_proto::fleet::PayloadConfig {
+                    name: "tote".to_owned(),
+                    instance_tracking: tracking,
+                    label_rule: rule.to_owned(),
+                    ..probe_proto::fleet::PayloadConfig::default()
+                }],
+            })
+            .expect("read");
+            assert_eq!(catalog["tote"].instance_tracking, tracking);
+            assert_eq!(catalog["tote"].label_rule.as_deref(), read);
         }
     }
 

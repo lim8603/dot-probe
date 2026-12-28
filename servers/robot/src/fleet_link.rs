@@ -714,6 +714,10 @@ pub struct Link {
     /// frame carries until the robot takes its next dispatch: the event of that
     /// ending is lost if the link was already down as it went out.
     last_failure: Option<pb::TaskFailed>,
+    /// The robot's last reading of a payload's identifier, which every state frame
+    /// carries until the robot takes its next dispatch. No robot reads one yet:
+    /// it announces no `payload.scan`, so it is asked to read nothing.
+    last_scan: Option<pb::ScanReport>,
 }
 
 impl Link {
@@ -759,6 +763,7 @@ impl Link {
             cap_fault: CapFaultHandle::default(),
             door_spans: Vec::new(),
             last_failure: None,
+            last_scan: None,
         }
     }
 
@@ -935,6 +940,7 @@ impl Link {
             executing_mission: self.frontier.mission.clone(),
             completed_tasks: self.frontier.completed.clone(),
             last_failure: self.last_failure.clone(),
+            last_scan: self.last_scan.clone(),
             ..pb::RobotState::default()
         }
     }
@@ -949,6 +955,7 @@ impl Link {
             completed: kept.completed_tasks.clone(),
         };
         self.last_failure.clone_from(&kept.last_failure);
+        self.last_scan.clone_from(&kept.last_scan);
     }
 
     /// The handle a simulation puts a [`CapFault`] on this robot through.
@@ -1057,6 +1064,7 @@ impl Link {
             z: None,
             // At a dock or a door the robot's own work decides, not a new route. And no
             // route starts where the robot does not know it is, or while a person has it.
+            last_scan: self.last_scan.clone(),
             awaits_route: Some(
                 !self.frontier.task.is_empty()
                     && seen.duty.localized
@@ -1324,6 +1332,7 @@ impl Link {
                 // The fleet gives work only to a robot it read as off its last
                 // task, from a frame that carried why it ended.
                 self.last_failure = None;
+                self.last_scan = None;
                 self.released = job.released.map(|until| Released { until, revision: 0 });
                 self.speed_cap = None;
                 self.door_spans = job

@@ -101,6 +101,8 @@ pub use route::{
     held_route_to_pb, release_from_pb, release_to_pb, route_report_event, route_report_from_pb,
     route_report_to_pb,
 };
+mod scan;
+pub use scan::{scan_from_pb, scan_report_to_pb, scan_to_pb};
 mod self_check;
 /// How the MQTT stand-in robot's simulated equipment behaves at a port.
 pub use probe_handshake::Scenario as EquipmentScenario;
@@ -166,6 +168,7 @@ pub fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
         released_until: task.released_until,
         released_beyond_mm: task.released_beyond_mm,
         load: load_aboard_to_pb(&task.load),
+        scan: task.scan.as_ref().map(scan_to_pb),
     }
 }
 
@@ -334,6 +337,7 @@ pub fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
         .map(|s| SlotLoad::new(s.slot.clone(), equipment::load_from_pb(s.load)))
         .collect();
     state.doors_left_open = equipment::doors_left_open_from_pb(&msg.doors_left_open);
+    state.last_scan = msg.last_scan.as_ref().and_then(scan::scan_report_from_pb);
     state.system_reset_refusals =
         system_reset::system_reset_refusals_from_pb(&msg.system_reset_refusals);
     state.ending_for_system_reset = msg.ending_for_system_reset;

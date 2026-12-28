@@ -465,6 +465,12 @@ pub fn charges_for_order(state: &State) -> bool {
 }
 
 impl OrderBook {
+    /// Whether an action of `action_type` is done on the order's last node.
+    #[must_use]
+    pub fn does(&self, action_type: &str) -> bool {
+        self.actions.iter().any(|a| a.action_type == action_type)
+    }
+
     /// The order for `task`, released up to the route node at `released`; `actions`
     /// are done on the last node. Each is given the id the robot reports it by.
     ///

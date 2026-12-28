@@ -33,6 +33,8 @@ struct PayloadRow {
     cog_height_mm: Option<i32>,
     drive_limits: Value,
     on_cancel: Option<String>,
+    instance_tracking: bool,
+    label_rule: Option<String>,
 }
 
 /// Every payload type solution `solution_id` declares (`solutions.payload_ids`),
@@ -44,7 +46,8 @@ struct PayloadRow {
 pub async fn payload_catalog(pool: &PgPool, solution_id: Uuid) -> Result<PayloadCatalog, String> {
     let rows: Vec<PayloadRow> = sqlx::query_as(
         "SELECT p.id, p.name, p.weight_kg, p.volume_m3, p.length_mm, p.width_mm, p.height_mm,
-                p.handling, p.max_exposure_secs, p.cog_height_mm, p.drive_limits, p.on_cancel
+                p.handling, p.max_exposure_secs, p.cog_height_mm, p.drive_limits, p.on_cancel,
+                p.instance_tracking, p.label_rule
            FROM payloads p
            JOIN solutions s ON s.payload_ids @> jsonb_build_array(p.id::text)
           WHERE s.id = $1
@@ -94,6 +97,8 @@ pub async fn payload_catalog(pool: &PgPool, solution_id: Uuid) -> Result<Payload
             max_exposure_secs: row.max_exposure_secs.and_then(|s| u32::try_from(s).ok()),
             cog_height_mm: millimetres(row.cog_height_mm),
             on_cancel: row.on_cancel.unwrap_or_default(),
+            instance_tracking: row.instance_tracking,
+            label_rule: row.label_rule.unwrap_or_default(),
             name: row.name,
         });
     }

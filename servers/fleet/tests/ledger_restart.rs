@@ -25,7 +25,8 @@ use probe_fleet_server::ledger::{Intake, Ledger};
 use probe_fleet_server::serve::{OrderGrpc, spawn_fleet_loop};
 use probe_fleet_server::{FleetRuntime, RobotSession, ledger_outbox, ledger_restore};
 use probe_host_interface::{
-    HostCancelKind, HostOrder, HostOrderState, HostSystem, HostWithdrawal, OrderStatusReport,
+    HostCancelKind, HostIdentityState, HostOrder, HostOrderState, HostSystem, HostWithdrawal,
+    OrderStatusReport,
 };
 use probe_proto::order::order_service_server::OrderService;
 use probe_proto::order::{GetOrderStatusRequest, OrderState};
@@ -185,9 +186,11 @@ async fn fleet_a_goes_away(pool: &PgPool, ledger: &Ledger) -> LeftBehind {
     let grpc_a = OrderGrpc::new(host_a.clone(), Intake::Ledger(ledger.clone()));
 
     let under_way = external_id(PREFIX);
+    let mut named = transport(&under_way, "B");
+    "C-UNDER".clone_into(&mut named.payload_id);
     assert!(
         grpc_a
-            .submit_order(Request::new(transport(&under_way, "B")))
+            .submit_order(Request::new(named))
             .await
             .unwrap()
             .into_inner()
@@ -235,7 +238,9 @@ async fn fleet_a_goes_away(pool: &PgPool, ledger: &Ledger) -> LeftBehind {
     let received_id = Uuid::new_v4();
     ledger
         .record_order(
-            &HostOrder::new(&received, "A", "M", "tote").with_order_id(received_id),
+            &HostOrder::new(&received, "A", "M", "tote")
+                .with_payload_id(Some("C-RECEIVED".to_owned()))
+                .with_order_id(received_id),
             "simulator",
             "order_simulator",
             None,
@@ -306,6 +311,13 @@ async fn run_restored(
     )
     .await;
     assert_eq!(host_b.status_of(received).unwrap().order_id, received_id);
+    // The id each order named is still with it, read back from the ledger.
+    for (external_id, payload_id) in [(received, "C-RECEIVED"), (under_way, "C-UNDER")] {
+        let identity = host_b.status_of(external_id).unwrap().payload_identity;
+        let identity = identity.expect("the named payload");
+        assert_eq!(identity.expected.as_deref(), Some(payload_id));
+        assert_eq!(identity.state, Some(HostIdentityState::NotScanned));
+    }
     for (order_id, state) in [(received_id, "completed"), (under_way_id, "failed")] {
         wait_for_row(
             pool,

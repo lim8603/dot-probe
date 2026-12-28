@@ -1684,6 +1684,9 @@ pub struct RobotInput {
     /// The robot's load sensor as its latest report gives it: `Some(true)` a
     /// payload on board, `Some(false)` none, `None` not reported.
     pub reported_load: Option<bool>,
+    /// The robot's last reading of a payload's identifier, as its latest report to
+    /// carry one gives it: the same reading comes on every tick. See ADR-115.
+    pub last_scan: Option<probe_fleet_interface::ScanReport>,
     /// The doors the robot reported it drove through and could not get closed,
     /// in recent frames: the same report may come on more than one tick. See
     /// ADR-102.
@@ -2645,6 +2648,10 @@ pub struct FleetCore {
     /// The failed equipment handshakes robots reported with their failed tasks,
     /// by task id, until the task's mission is resolved.
     handshake_failures: HashMap<Uuid, HandshakeFailure>,
+    /// The reading each robot last reported, as task and try: one of a task the
+    /// fleet does not hold is logged the first time only, and not at all where it
+    /// was taken before the task's mission left.
+    scans_heard: HashMap<Uuid, (Uuid, u32)>,
     /// The doors each task out now drives through, by task id, from its
     /// dispatch until it ends. See ADR-102.
     task_doors: HashMap<Uuid, Vec<String>>,
@@ -3099,6 +3106,7 @@ mod progress;
 mod refused_cancels;
 mod rejoin;
 mod restart_state;
+mod scans;
 pub use restart_state::SENT_RECORDS;
 mod route_word;
 mod speed_cap;

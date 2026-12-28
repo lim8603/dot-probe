@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 
 use probe_fleet_interface::handover::ReclaimVerdict;
-use probe_fleet_interface::{CHARGE_ENDED, EquipmentStep, HandoverReport, ROUTE_UNKNOWN};
+use probe_fleet_interface::{
+    CHARGE_ENDED, EquipmentStep, HandoverReport, ROUTE_UNKNOWN, ScanMoment,
+};
 use probe_world::LayoutBundle;
 use serde_json::{Value, json};
 
@@ -4768,5 +4770,65 @@ fn a_robot_whose_reports_come_as_the_fleet_gives_it_up_is_given_no_work() {
         if !works {
             assert_eq!(reason(answer), REPORTS_RARELY);
         }
+    }
+}
+
+/// Sends `kind` of work at B and has the robot finish it, saying it carries `loads`.
+fn worked(kind: &str, loads: Value) -> (Bench, TaskSpec) {
+    let mut bench = Bench::ready();
+    let mut work = task(&["A", "B"], 1);
+    work.task_type = kind.to_owned();
+    work.equipment = Some(contact("B"));
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    bench.state["loads"] = loads;
+    for state in bench.state["actionStates"].as_array_mut().unwrap() {
+        state["actionStatus"] = json!("FINISHED");
+    }
+    bench.state["nodeStates"] = json!([]);
+    bench.state["edgeStates"] = json!([]);
+    bench.state["lastNodeId"] = json!("B");
+    bench.state["lastNodeSequenceId"] = json!(2);
+    bench.state["mobileRobotPosition"]["x"] = json!(10.0);
+    bench.say();
+    (bench, work)
+}
+
+/// The `loadId` of the one load aboard once a pick is done is what the robot read
+/// of it, carried until the next dispatch.
+#[test]
+fn the_load_id_of_a_finished_pick_is_reported_as_its_reading() {
+    let (mut bench, pick) = worked("pick", json!([{"loadId": "C-7"}]));
+    let scan = bench.report().last_scan.expect("a reading");
+    assert_eq!(
+        (scan.task_id, scan.attempt, scan.id.as_deref()),
+        (pick.task_id, 1, Some("C-7"))
+    );
+    assert_eq!(scan.moment, ScanMoment::Seated);
+    assert_eq!(scan.source, None);
+    bench.say();
+    assert!(bench.report().last_scan.is_some(), "still carried");
+
+    let mut next = task(&["B", "C"], 1);
+    next.task_id = Uuid::from_u128(8);
+    let mut receipt = bench.dispatch(&next);
+    assert_eq!(accepted(&mut receipt), None, "taken on, not yet answered");
+    bench.say();
+    assert_eq!(bench.report().last_scan, None);
+}
+
+/// A load without an id, two loads to choose between and a load on another kind of
+/// work name no pick's reading.
+#[test]
+fn a_load_that_names_no_picks_payload_is_no_reading() {
+    for (kind, loads) in [
+        ("pick", json!([{"loadType": "pallet"}])),
+        ("pick", json!([{"loadId": ""}])),
+        ("pick", json!([{"loadId": "C-1"}, {"loadId": "C-2"}])),
+        ("drop", json!([{"loadId": "C-1"}])),
+    ] {
+        let (mut bench, _) = worked(kind, loads.clone());
+        assert_eq!(bench.report().last_scan, None, "{kind} {loads}");
     }
 }

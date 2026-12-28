@@ -182,6 +182,11 @@ enum EndReason {
   // The fleet could not read its record after a restart (another fleet version
   // wrote it), so nobody drove it, and a person settled it by hand.
   END_REASON_UNREADABLE_RECORD = 12;
+  // The payload the robot took on is not the one the order names
+  // (`SubmitOrderRequest.payload_id`). A reader that does not know this value takes
+  // it as UNSPECIFIED and knows the order as failed only. The fleet does not end an
+  // order so yet.
+  END_REASON_PAYLOAD_MISMATCH = 13;
 }
 
 enum PayloadPlace {
@@ -213,7 +218,33 @@ enum PayloadEvidence {
   PAYLOAD_EVIDENCE_PROGRESS = 5;
 }
 
+// What is known of which payload a robot took on, beside what the order names.
+// UNSPECIFIED = not said: the order names no payload to compare with.
+enum PayloadIdentityState {
+  PAYLOAD_IDENTITY_UNSPECIFIED = 0;
+  // No robot has reported reading the payload's identifier.
+  PAYLOAD_IDENTITY_NOT_SCANNED = 1;
+  // The identifier read is the one the order names.
+  PAYLOAD_IDENTITY_MATCH = 2;
+  // The identifier read is another one.
+  PAYLOAD_IDENTITY_MISMATCH = 3;
+  // The robot tried and could not read it.
+  PAYLOAD_IDENTITY_UNREADABLE = 4;
+  // A person said which payload it is.
+  PAYLOAD_IDENTITY_PERSON_CONFIRMED = 5;
+}
+
 // ── Messages ────────────────────────────────────────────────────────
+
+// Which payload an order was to move, and which one the robot read. It changes
+// nothing of how the order goes on: the fleet compares and reports.
+message PayloadIdentity {
+  // The order's `payload_id`; empty when it names none.
+  string expected = 1;
+  // The identifier the robot read; empty when it read none.
+  string scanned = 2;
+  PayloadIdentityState state = 3;
+}
 
 // Where a finished order's payload is.
 message PayloadLocation {
@@ -330,6 +361,13 @@ message SubmitOrderRequest {
   // that holds its payload (`REJECTION_DROP_WITHOUT_ROBOT`). A serial no connected
   // robot carries is `REJECTION_UNKNOWN_ROBOT`, never another robot.
   string robot = 14;
+
+  // The identifier of the one payload the order moves, as its label or tag reads.
+  // Empty = none. An order moves one payload, so it is said once for the order,
+  // whatever steps it takes it through. At most 100 characters and none of them a
+  // control character, else INVALID_ARGUMENT. Where the payload type is not
+  // tracked by instance, or no robot reads it, it is carried and reported as given.
+  string payload_id = 15;
 }
 
 // What happens at one node. VDA5050 action names — task_type reaches the
@@ -411,6 +449,9 @@ message OrderStatus {
   // an order's current status (GetOrderStatus, and the statuses a stream without a
   // cursor opens with).
   CancelRefusal cancel_refusal = 13;
+  // Set where the order names a payload, or a robot reported reading one. A report
+  // follows a robot's reading, with the state the order is in.
+  PayloadIdentity payload_identity = 14;
 }
 
 // A withdrawal the fleet refused, for its payload is or may be aboard a robot. The

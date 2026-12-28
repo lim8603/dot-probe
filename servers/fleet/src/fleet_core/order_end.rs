@@ -13,6 +13,7 @@ use super::{
 };
 use super::{Grounds, Located, PayloadEvidence};
 use probe_host_interface::{HostPayloadGrounds, HostPayloadLocation};
+use std::borrow::Cow;
 
 /// An order's bindings as its ledger row keeps them: the robot of each mission
 /// and task for the robots that cannot recover a binding on their own, the
@@ -657,12 +658,17 @@ impl FleetCore {
         )
     }
 
-    /// Hand one status report to the upstream; a dead link is logged, not fatal.
+    /// Hand one status report to the upstream, saying which payload its order names
+    /// and which was read; a dead link is logged, not fatal.
     pub(super) fn send_report(&mut self, report: &OrderStatusReport) {
+        let mut report = Cow::Borrowed(report);
+        if let Some(identity) = self.payload_identity(report.order_id) {
+            report.to_mut().payload_identity = Some(identity);
+        }
         let Some(host) = self.host.as_mut() else {
             return;
         };
-        if let Err(e) = host.report_status(report) {
+        if let Err(e) = host.report_status(&report) {
             tracing::warn!("status report for {} failed: {e}", report.external_id);
         }
     }
