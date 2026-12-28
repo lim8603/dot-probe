@@ -85,11 +85,11 @@ Copilot는 기록이 필요한 작업(결정 · 파일 변경 · 미완료 사�
 
 리포가 **공개**라 GitHub 표준 러너의 Actions 분은 무료이고 한도가 없다(#686 · 0.1.0 공개). 판단 기준은 비용이 아니라 **결론을 제때 보는 것**이다.
 
-- **코드 푸시는 마커 없이 CI 를 돌린다.** 정기 실행 · 잔여분 계산은 없다. 로컬 게이트(fmt · clippy `-D warnings` · 전 스위트 `PROBE_REQUIRE_DB=1` · tsc · eslint · vitest · e2e)는 그대로 커밋 전의 몫이고 — 자리 = **WSL 전체 = 기본 · Windows = 서버 게이트**(현장 서버 = Windows 가 주 · `dev_environment_guide.md` §3-2 · #287) — CI 는 그 위에서 세 OS 를 한 번 더 본다(특히 로컬에 없는 macOS).
+- **코드 푸시는 마커 없이 CI 를 돌린다**(Linux · Windows). 잔여분 계산은 없다. 로컬 게이트(fmt · clippy `-D warnings` · 전 스위트 `PROBE_REQUIRE_DB=1` · tsc · eslint · vitest · e2e)는 그대로 커밋 전의 몫이고 — 자리 = **WSL 전체 = 기본 · Windows = 서버 게이트**(현장 서버 = Windows 가 주 · `dev_environment_guide.md` §3-2 · #287) — CI 는 그 위에서 한 번 더 본다.
 - **문서만 바꾼 푸시**는 `ci.yml` 의 `paths-ignore` 가 알아서 건너뛰고 `security.yml` 만 돈다. 마커(`[skip ci]`)를 붙일 까닭이 없다 — 붙이면 그 푸시의 모든 워크플로(Security 포함)가 꺼진다.
 - **마커를 쓰는 때는 거의 없다** — 결과가 뜻이 없는 푸시(일부러 깨진 중간 커밋 등)뿐. 마커는 **head 커밋만** 보고(코드 커밋 뒤 마커 붙은 문서 커밋을 얹으면 앞의 코드까지 꺼진다), **본문에 적은 마커 문자열도 먹는다**.
 - 연속 푸시는 같은 ref 의 앞 실행을 `concurrency` 로 취소한다 — 슬라이스 푸시는 세션 끝에 **한 번**. 푸시 뒤 `gh run list` 로 결론까지 본다. 푸시 없이 검증만 = `gh workflow run ci.yml --ref develop`. `gh run rerun` 은 옛 커밋으로 돈다.
-- **macOS 레그가 가장 길다**(25 – 40 분 · 캐시가 없으면 더 걸린다 · 상한 90 분 · 러너가 붐비면 대기가 길다). 느린 러너에서만 깨지는 시간 의존 시험은 결함 후보로 판정한다 — 제품의 시간 가정이 틀렸으면 제품을, 시험의 가정이면 시험을 고친다.
+- **macOS 는 따로 돈다**(`ci-macos.yml` · Master #687) — 매일 03:00 KST 에 develop 한 번 · `release/*` · `hotfix/*` 를 `main` 에 합치기 전에는 손으로 한 번(`gh workflow run ci-macos.yml --ref <브랜치>`). 개발 · merge 는 macOS 를 기다리지 않는다. 러너를 배정받지 못한 취소는 결함이 아니다 — 다음 밤에 다시 본다. 시험이 실패했으면 결함이다: 느린 러너에서만 깨지는 시간 의존 시험은 결함 후보로 판정한다 — 제품의 시간 가정이 틀렸으면 제품을, 시험의 가정이면 시험을 고친다.
 - 비공개 시절의 실측 이력(분 소모 · 8/5 차단 · 9월 소진 경위)은 `knowledge_base_archive.md` 패턴 #12(원문).
 
 ---
