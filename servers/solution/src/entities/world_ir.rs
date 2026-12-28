@@ -27,6 +27,7 @@ use probe_world::{PinnedProtocol, WorldModel, WorldPack, WorldPackManifest};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use super::equipment_types::CHARGE_MODELS;
 use super::gate_catalog::detail_codes as code;
 use crate::message_codes::{Item, Message, listed};
 
@@ -496,7 +497,8 @@ fn ir_port(p: &Value) -> Map<String, Value> {
 }
 
 /// The overlay a rollback's gate judges: `today`'s enriched overlay with its ports
-/// replaced by the ports of the recorded pack's World IR.
+/// replaced by the ports of the recorded pack's World IR, and each charger taking the
+/// robot models the pack lists for it.
 ///
 /// A rollback runs the recorded pack, and its ports carry the unit facts as they
 /// were at promotion (label, level, communication ID, protocol, effective
@@ -512,6 +514,23 @@ pub(crate) fn as_ran_overlay(today: &Value, pack_ir: &Value) -> Value {
             .cloned()
             .unwrap_or_else(|| json!([]));
         obj.insert("ports".into(), ports);
+    }
+    let ran = pack_ir
+        .pointer("/semantic/equipments")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let placed = out.get_mut("equipments").and_then(Value::as_array_mut);
+    for equipment in placed.into_iter().flatten() {
+        let Some(before) = ran.iter().find(|e| e.get("id") == equipment.get("id")) else {
+            continue;
+        };
+        let Some(obj) = equipment.as_object_mut() else {
+            continue;
+        };
+        match before.get(CHARGE_MODELS) {
+            Some(models) => obj.insert(CHARGE_MODELS.into(), models.clone()),
+            None => obj.remove(CHARGE_MODELS),
+        };
     }
     out
 }
@@ -994,5 +1013,28 @@ mod tests {
         assert_eq!(judged["ports"][0]["label"], "inbound");
         assert_eq!(judged["ports"].as_array().unwrap().len(), 2);
         assert_eq!(judged["nodes"], today["nodes"]);
+    }
+
+    /// A rollback runs the chargers with the models the pack lists: a list its type took
+    /// since is not judged, nor is one it lost.
+    #[test]
+    fn a_rollback_is_judged_by_the_models_the_packs_chargers_take() {
+        for (ran_list, today_list) in [
+            (None, Some(json!(["m-2"]))),
+            (Some(json!(["m-1"])), Some(json!(["m-2"]))),
+            (Some(json!([])), None),
+        ] {
+            let placed = |list: &Option<Value>| {
+                let mut placed = json!({ "id": "C1", "equipment_type": "Charger",
+                    "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 } });
+                if let Some(list) = list {
+                    placed["charge_models"] = list.clone();
+                }
+                json!([placed])
+            };
+            let ir = json!({ "semantic": { "ports": [], "equipments": placed(&ran_list) } });
+            let judged = as_ran_overlay(&json!({ "equipments": placed(&today_list) }), &ir);
+            assert_eq!(judged["equipments"], placed(&ran_list));
+        }
     }
 }

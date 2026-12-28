@@ -331,7 +331,9 @@ fn chargers_take_models(
         })
         .filter(|m| {
             !chargers.iter().any(|listed| {
-                listed.is_none_or(|ids| ids.iter().any(|id| id.as_str() == Some(m.id.as_str())))
+                let named =
+                    |id: &Value| id.as_str().is_some_and(|id| id.eq_ignore_ascii_case(&m.id));
+                listed.is_none_or(|ids| ids.iter().any(named))
             })
         })
         .map(|m| m.name.as_str())

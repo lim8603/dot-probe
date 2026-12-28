@@ -100,3 +100,22 @@ async fn a_deleted_robot_model_leaves_every_charger_list() {
         );
     }
 }
+
+/// A charger typed in another case is a charger by its name, so a list filtered by the kind
+/// has it.
+#[tokio::test]
+async fn a_known_kind_is_kept_as_it_is_named() {
+    let Some(app) = router().await else {
+        return;
+    };
+    for (written, kept) in [
+        ("charger", "Charger"),
+        (" CHARGER ", "Charger"),
+        ("Dock-X", "Dock-X"),
+    ] {
+        let body = json!({ "name": common::name("kind"), "kind": written });
+        let (status, row) = send(&app, "POST", "/api/v1/equipment-types", Some(body)).await;
+        assert_eq!(status, StatusCode::CREATED, "{row}");
+        assert_eq!(row["kind"], kept);
+    }
+}
