@@ -241,6 +241,11 @@ pub struct RobotSnapshot {
     /// every fold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<bool>,
+    /// The last reading of a payload's identifier any report carried. Kept past the
+    /// report that drops it: one that comes between two ticks still reaches the
+    /// next one, and the fleet takes each once. See ADR-115.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_scan: Option<probe_fleet_interface::ScanReport>,
     /// What the robot checks of itself as its latest report gives it, replaced
     /// on every fold. Shown, never judged: nothing here reads it to keep work
     /// away. See ADR-090.
@@ -339,6 +344,7 @@ impl RobotSnapshot {
             ending_for_system_reset: false,
             awaits_route: false,
             load: None,
+            last_scan: None,
             self_check: None,
             drive_limits: None,
             field_stand_reach_m: None,

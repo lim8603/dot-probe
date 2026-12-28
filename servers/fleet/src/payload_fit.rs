@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use probe_fleet_interface::ScanSource;
 use probe_fleet_interface::policy::LadenCancel;
 use uuid::Uuid;
 
@@ -33,6 +34,9 @@ pub struct DeclaredPayload {
     /// What becomes of the upstream's withdrawal while it is aboard; `None` = by the
     /// site's policy.
     pub on_cancel: Option<LadenCancel>,
+    /// What its identifier is read from; `None` = it is not read: the type is not
+    /// tracked by instance, or names no way to read it. See ADR-115.
+    pub scan_by: Option<ScanSource>,
 }
 
 /// The payload facts the fleet judges by: what the serving solutions declare
@@ -71,6 +75,13 @@ impl PayloadFacts {
     #[must_use]
     pub fn on_cancel(&self, payload: &str) -> Option<LadenCancel> {
         self.declared.as_ref()?.get(payload)?.on_cancel
+    }
+
+    /// What the identifier of a `payload` is read from; `None` for one that is not
+    /// read and for one not declared.
+    #[must_use]
+    pub fn scan_by(&self, payload: &str) -> Option<ScanSource> {
+        self.declared.as_ref()?.get(payload)?.scan_by
     }
 
     /// Whether `robot` can carry `payload`: a slot takes it and the robot bears

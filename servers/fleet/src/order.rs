@@ -431,6 +431,11 @@ pub struct OrderSpec {
     /// the steps from the intent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<OrderStep>,
+    /// The identifier of the one payload the order moves, when the upstream names
+    /// it. On the order rather than a step: an order moves one payload, whatever
+    /// steps it takes it through. See ADR-115.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_id: Option<String>,
 }
 
 impl OrderSpec {
@@ -442,6 +447,7 @@ impl OrderSpec {
             priority: OrderPriority::Normal,
             extra_json: None,
             steps: Vec::new(),
+            payload_id: None,
         }
     }
 
@@ -479,6 +485,13 @@ impl OrderSpec {
     #[must_use]
     pub fn with_extra_json(mut self, extra: Option<Value>) -> Self {
         self.extra_json = extra;
+        self
+    }
+
+    /// Name the payload the order moves.
+    #[must_use]
+    pub fn with_payload_id(mut self, payload_id: Option<String>) -> Self {
+        self.payload_id = payload_id;
         self
     }
 

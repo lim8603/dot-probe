@@ -16,6 +16,7 @@ pub mod pair_settings;
 pub mod policy;
 pub mod pose;
 pub mod robot_settings;
+pub mod scan;
 pub mod self_check;
 pub mod state;
 pub mod stop;
@@ -48,6 +49,7 @@ pub use pose::{PoseAnswer, PoseGiven, PoseOff, PoseReceipt, PoseRefusal, PoseRef
 pub use robot_settings::{
     ModelSettings, RobotSettingsReport, SettingRefused, SettingWait, SettingWaiting,
 };
+pub use scan::{ScanMoment, ScanReport, ScanRequest, ScanSource};
 pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCheck};
 pub use state::{
     AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, HeldRoute, HeldRouteReport,

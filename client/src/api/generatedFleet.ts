@@ -2532,6 +2532,8 @@ export interface components {
             order_id: string;
             /** @description Pickup location id. */
             origin: string;
+            /** @description The identifier of the payload the order moves, when it names one. */
+            payload_id?: string | null;
             /** @description Payload type identifier. */
             payload_type: string;
             /**
@@ -3563,6 +3565,12 @@ export interface components {
             kind: components["schemas"]["ConsoleOrderKind"];
             /** @description Transport: where the payload is picked up. Required for transport. */
             origin?: string;
+            /**
+             * @description The identifier of the one payload the order moves, as its label or tag
+             *     reads. Empty = none. At most 100 characters and none of them a control
+             *     character.
+             */
+            payload_id?: string;
             /** @description Transport: what is carried. Required for transport. */
             payload_type?: string;
             /** @description Software-update: the release to install. Required for that kind. */

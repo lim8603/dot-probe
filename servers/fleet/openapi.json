@@ -5677,6 +5677,13 @@
             "type": "string",
             "description": "Pickup location id."
           },
+          "payload_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The identifier of the payload the order moves, when it names one."
+          },
           "payload_type": {
             "type": "string",
             "description": "Payload type identifier."
@@ -7382,6 +7389,10 @@
           "origin": {
             "type": "string",
             "description": "Transport: where the payload is picked up. Required for transport."
+          },
+          "payload_id": {
+            "type": "string",
+            "description": "The identifier of the one payload the order moves, as its label or tag\nreads. Empty = none. At most 100 characters and none of them a control\ncharacter."
           },
           "payload_type": {
             "type": "string",

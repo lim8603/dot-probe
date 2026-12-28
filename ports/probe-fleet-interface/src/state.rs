@@ -444,6 +444,12 @@ pub struct RobotStateUpdated {
     /// ADR-114.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slot_loads: Vec<SlotLoad>,
+    /// The robot's last reading of a payload's identifier, carried from the moment
+    /// it is made until the robot takes its next dispatch, so the same reading
+    /// comes again and again. `None` when nothing has been read since, or on a
+    /// robot that reads none. See ADR-115.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_scan: Option<crate::scan::ScanReport>,
     /// What the robot checks of itself and how far it has got: shown, never
     /// judged. `None` on a robot that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -536,6 +542,7 @@ impl RobotStateUpdated {
             ending_for_system_reset: false,
             load: None,
             slot_loads: Vec::new(),
+            last_scan: None,
             self_check: None,
             drive_limits: None,
             field_stand_reach_m: None,

@@ -374,6 +374,8 @@ impl Task {
             load: probe_fleet_interface::LoadAboard::Unknown,
             // Nor is the payload type: the order names it.
             payload: None,
+            // What a pick reads is for the dispatch path to say.
+            scan: None,
         }
     }
 

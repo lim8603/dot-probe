@@ -46,9 +46,9 @@ use probe_order_sim_server::http::{
 };
 use probe_order_sim_server::{
     CancelInjector, CancelKind, ConfigSource, DueOrder, EndReason, FirstFiring, Journal,
-    OrderProgress, Outcome, PayloadEvidence, PayloadGrounds, PayloadLocation, Publication,
-    RejectionReason, Schedule, ScheduleSet, ScheduleStep, SimSnapshot, StatusUpdate, SyncDecision,
-    sync_decision,
+    OrderProgress, Outcome, PayloadEvidence, PayloadGrounds, PayloadIdentity, PayloadIdentityState,
+    PayloadLocation, Publication, RejectionReason, Schedule, ScheduleSet, ScheduleStep,
+    SimSnapshot, StatusUpdate, SyncDecision, sync_decision,
 };
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_client::OrderServiceClient;
@@ -58,6 +58,7 @@ use probe_proto::order::{
     DestinationRefusal as ProtoDestinationRefusal, EndReason as ProtoEndReason,
     GetOrderStatusRequest, OrderPriority, OrderState, OrderStatus as ProtoOrderStatus,
     OrderStep as ProtoOrderStep, PayloadEvidence as ProtoPayloadEvidence,
+    PayloadIdentity as ProtoPayloadIdentity, PayloadIdentityState as ProtoIdentityState,
     PayloadLocation as ProtoPayloadLocation, PayloadPlace as ProtoPayloadPlace,
     RejectionReason as ProtoRejectionReason, StepKind as ProtoStepKind, StreamOrderStatusRequest,
     SubmitOrderRequest,
@@ -273,6 +274,7 @@ fn schedules_from(snapshot: &SimulationSnapshot) -> Result<Vec<Schedule>, String
                 limit: r.limit,
                 paused: r.paused,
                 extra_json,
+                payload_id: None,
                 steps: r
                     .steps
                     .iter()
@@ -629,6 +631,7 @@ fn submit_request(external_id: &str, due: &DueOrder) -> SubmitOrderRequest {
         template_bindings: std::collections::HashMap::new(),
         // A reservation pins no robot: the fleet decides who goes.
         robot: String::new(),
+        payload_id: due.payload_id.clone().unwrap_or_default(),
     }
 }
 
@@ -1341,7 +1344,29 @@ fn status_update(body: &ProtoOrderStatus) -> Option<StatusUpdate> {
         payload_location: body.payload_location.as_ref().and_then(payload_location),
         payload_grounds: body.payload_location.as_ref().and_then(payload_grounds),
         cancel_refusal: body.cancel_refusal.as_ref().map(cancel_refusal),
+        payload_identity: body.payload_identity.as_ref().map(payload_identity),
     })
+}
+
+/// What the fleet says of the payload's identity. A state newer than this build
+/// is not said.
+fn payload_identity(raw: &ProtoPayloadIdentity) -> PayloadIdentity {
+    let state = match ProtoIdentityState::try_from(raw.state) {
+        Ok(ProtoIdentityState::PayloadIdentityNotScanned) => Some(PayloadIdentityState::NotScanned),
+        Ok(ProtoIdentityState::PayloadIdentityMatch) => Some(PayloadIdentityState::Match),
+        Ok(ProtoIdentityState::PayloadIdentityMismatch) => Some(PayloadIdentityState::Mismatch),
+        Ok(ProtoIdentityState::PayloadIdentityUnreadable) => Some(PayloadIdentityState::Unreadable),
+        Ok(ProtoIdentityState::PayloadIdentityPersonConfirmed) => {
+            Some(PayloadIdentityState::PersonConfirmed)
+        }
+        Ok(ProtoIdentityState::PayloadIdentityUnspecified) | Err(_) => None,
+    };
+    let said = |text: &str| Some(text.to_owned()).filter(|text| !text.is_empty());
+    PayloadIdentity {
+        expected: said(&raw.expected),
+        scanned: said(&raw.scanned),
+        state,
+    }
 }
 
 /// Map why the order ended onto ours. `UNSPECIFIED` and a value newer than
@@ -1360,6 +1385,7 @@ fn end_reason(raw: i32) -> Option<EndReason> {
         ProtoEndReason::SettledByPerson => EndReason::SettledByPerson,
         ProtoEndReason::RestartSuspect => EndReason::RestartSuspect,
         ProtoEndReason::UnreadableRecord => EndReason::UnreadableRecord,
+        ProtoEndReason::PayloadMismatch => EndReason::PayloadMismatch,
         ProtoEndReason::Unspecified => return None,
     })
 }
@@ -1795,6 +1821,38 @@ mod tests {
         assert_eq!(row["payload_location"]["target"], "P-RETURNS");
     }
 
+    /// A reservation's payload id goes with every order it sends, and what the fleet
+    /// says of the payload's identity is kept on the publication, past reports that
+    /// say nothing of it.
+    #[test]
+    fn a_payload_id_is_sent_and_what_was_read_is_kept() {
+        let mut station = Schedule::new("s", "A", "B", "tote", 5);
+        station.payload_id = Some("C-1".to_owned());
+        let mut set = ScheduleSet::new(vec![station], 1).expect("a schedule");
+        let due = set.due(5_000).remove(0);
+        assert_eq!(submit_request("OSIM-1", &due).payload_id, "C-1");
+
+        let mut journal = open_orders(&["o1"]);
+        let frame = |identity| ProtoOrderStatus {
+            state: OrderState::OrderProcessing as i32,
+            payload_identity: identity,
+            ..Default::default()
+        };
+        let read = probe_proto::order::PayloadIdentity {
+            expected: "C-1".to_owned(),
+            scanned: "C-2".to_owned(),
+            state: probe_proto::order::PayloadIdentityState::PayloadIdentityMismatch as i32,
+        };
+        for body in [frame(Some(read)), frame(None)] {
+            journal.report("o1", status_update(&body).expect("a known state"));
+        }
+        let row = serde_json::to_value(&journal.recent()[0].outcome).unwrap();
+        assert_eq!(
+            row["payload_identity"],
+            serde_json::json!({ "expected": "C-1", "scanned": "C-2", "state": "mismatch" })
+        );
+    }
+
     /// What the fleet says of the payload's place rides along with the place; a fleet that
     /// says nothing of it leaves nothing.
     #[test]
@@ -1920,6 +1978,7 @@ mod tests {
                 limit: None,
                 paused: false,
                 extra_json: None,
+                payload_id: None,
                 steps: Vec::new(),
             }],
             42,

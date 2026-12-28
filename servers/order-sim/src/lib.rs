@@ -72,6 +72,10 @@ pub struct Schedule {
     /// Job sequence this station dictates (ADR-037). Empty = the fleet plans Move(source) -> Move(dest).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<ScheduleStep>,
+    /// The identifier of the payload this station sends, the same with every order
+    /// of the rule; `None` names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_id: Option<String>,
 }
 
 /// The priority of a rule that names none, one of the order contract's levels.
@@ -118,6 +122,7 @@ impl Schedule {
             paused: false,
             extra_json: None,
             steps: Vec::new(),
+            payload_id: None,
         }
     }
 }
@@ -141,6 +146,8 @@ pub struct DueOrder {
     pub extra_json: Option<serde_json::Value>,
     /// The reservation's dictated sequence, copied per publication.
     pub steps: Vec<ScheduleStep>,
+    /// The identifier of the payload the reservation names.
+    pub payload_id: Option<String>,
 }
 
 /// Runtime state of one schedule.
@@ -429,6 +436,7 @@ impl ScheduleSet {
                 priority: schedule.priority,
                 extra_json: schedule.extra_json.clone(),
                 steps: schedule.steps.clone(),
+                payload_id: schedule.payload_id.clone(),
             });
         }
         out
@@ -518,6 +526,9 @@ pub enum Outcome {
         /// Why the fleet last refused to withdraw it. The order goes on.
         #[serde(skip_serializing_if = "Option::is_none")]
         cancel_refusal: Option<CancelRefusalReason>,
+        /// Which payload the order names and which one a robot read, as last said.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        payload_identity: Option<PayloadIdentity>,
         /// Where its payload goes instead of its destination, once the fleet has taken a
         /// change of it.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -540,6 +551,7 @@ impl Outcome {
             payload_location: None,
             payload_grounds: None,
             cancel_refusal: None,
+            payload_identity: None,
             diverted_to: None,
         }
     }
@@ -574,6 +586,8 @@ pub enum EndReason {
     RestartSuspect,
     /// The fleet could not read its record, and a person settled it by hand.
     UnreadableRecord,
+    /// The payload the robot took on is not the one we named.
+    PayloadMismatch,
 }
 
 /// Where a finished order's payload is, as the fleet reports it.
@@ -636,6 +650,32 @@ pub enum PayloadEvidence {
     PortSensor,
 }
 
+/// Which payload an order was to move and which one a robot read, as the fleet
+/// reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PayloadIdentity {
+    /// The identifier we named, when we named one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected: Option<String>,
+    /// The identifier read, when one was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scanned: Option<String>,
+    /// How the two compare, when the fleet says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<PayloadIdentityState>,
+}
+
+/// How what a robot read compares with what we named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PayloadIdentityState {
+    NotScanned,
+    Match,
+    Mismatch,
+    Unreadable,
+    PersonConfirmed,
+}
+
 /// How far an order had got when we withdrew it — the fleet's verdict
 /// (ADR-034). We cannot compute it: we do not know what happened between our
 /// send and their tick.
@@ -674,6 +714,8 @@ pub struct StatusUpdate {
     pub payload_grounds: Option<PayloadGrounds>,
     /// The last withdrawal of it the fleet refused, whatever state it is in since.
     pub cancel_refusal: Option<CancelRefusal>,
+    /// Which payload the order names and which one was read.
+    pub payload_identity: Option<PayloadIdentity>,
 }
 
 impl StatusUpdate {
@@ -689,6 +731,7 @@ impl StatusUpdate {
             payload_location: None,
             payload_grounds: None,
             cancel_refusal: None,
+            payload_identity: None,
         }
     }
 
@@ -1021,6 +1064,7 @@ impl Journal {
             payload_location,
             payload_grounds,
             cancel_refusal,
+            payload_identity,
         } = update;
         let Some(index) = self.pending.iter().position(|o| o.order_id == order_id) else {
             return false;
@@ -1040,6 +1084,7 @@ impl Journal {
             payload_location: current_place,
             payload_grounds: current_grounds,
             cancel_refusal: current_refusal,
+            payload_identity: current_identity,
             ..
         } = &mut entry.outcome
         {
@@ -1051,6 +1096,10 @@ impl Journal {
             *current_end = end_reason;
             *current_place = payload_location;
             *current_grounds = payload_grounds;
+            // A report without one says nothing new of the payload's identity.
+            if payload_identity.is_some() {
+                *current_identity = payload_identity;
+            }
             // An empty list does not overwrite what we were told before: a
             // refusal report carries none, and a terminal report arriving after
             // the legs were named must not erase them.
@@ -1776,6 +1825,7 @@ mod tests {
             payload_location: None,
             payload_grounds: None,
             cancel_refusal: None,
+            payload_identity: None,
         }
     }
 
@@ -1982,6 +2032,7 @@ mod tests {
                 payload_location: None,
                 payload_grounds: None,
                 cancel_refusal: None,
+                payload_identity: None,
             },
         );
         let t = j.tally();

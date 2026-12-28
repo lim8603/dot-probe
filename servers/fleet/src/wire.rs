@@ -1194,6 +1194,9 @@ pub struct OrderLive {
     pub destination_changed_from: Option<String>,
     /// Payload type identifier.
     pub payload_type: String,
+    /// The identifier of the payload the order moves, when it names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payload_id: Option<String>,
     /// How urgent it is: `0` low, `1` normal, `2` high, `3` urgent.
     pub priority: u32,
     /// Who set the priority it has: the order itself, the upstream or a person
@@ -1792,6 +1795,11 @@ pub struct SubmitOrderBody {
     /// Transport: what is carried. Required for transport.
     #[serde(default)]
     pub payload_type: String,
+    /// The identifier of the one payload the order moves, as its label or tag
+    /// reads. Empty = none. At most 100 characters and none of them a control
+    /// character.
+    #[serde(default)]
+    pub payload_id: String,
     /// Every kind but a software update: an optional robot to pin the order to
     /// (usually the fleet chooses). A job template whose first pick or drop is a
     /// drop needs one.

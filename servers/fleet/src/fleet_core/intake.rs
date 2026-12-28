@@ -139,7 +139,8 @@ impl FleetCore {
     pub(super) fn order_from_host(source: OrderSource, host_order: &HostOrder) -> Order {
         let spec = OrderSpec::from_intent(host_order.intent.clone())
             .with_priority(host_order.priority)
-            .with_extra_json(host_order.extra_json.clone());
+            .with_extra_json(host_order.extra_json.clone())
+            .with_payload_id(host_order.payload_id.clone());
         Self::new_order(source, spec, host_order.order_id)
     }
 
@@ -336,12 +337,14 @@ impl FleetCore {
             extra_json,
             steps,
             order_id: minted,
+            payload_id,
             ..
         } = host_order;
         // The intent crosses over whole, so a new order kind needs no change here.
         let spec = OrderSpec::from_intent(intent)
             .with_priority(priority)
             .with_extra_json(extra_json)
+            .with_payload_id(payload_id)
             .with_steps(steps.into_iter().map(Self::host_step).collect());
         let order = Self::new_order(source, spec, minted);
         let order_id = order.id();

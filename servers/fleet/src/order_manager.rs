@@ -544,6 +544,11 @@ impl OrderManager {
         }
     }
 
+    /// The record of `order_id`, while the order is carried.
+    pub(crate) fn record(&self, order_id: OrderId) -> Option<&OrderRecord> {
+        self.records.iter().find(|r| r.order.id() == order_id)
+    }
+
     /// Set how urgent `order_id` is from `now` on, and who set it. Its wait at
     /// the new level starts at `now`.
     ///

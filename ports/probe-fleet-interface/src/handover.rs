@@ -282,6 +282,10 @@ pub mod features {
     /// from there ([`EquipmentStep::midway`](crate::equipment::EquipmentStep::midway)). One
     /// that does not name it is never asked: it would start the transfer over.
     pub const TRANSFER_MIDWAY: &str = "transfer.midway";
+    /// It reads the identifier of a payload a pick takes on, as the dispatch's
+    /// [`scan`](crate::TaskSpec::scan) asks, and reports it in its state. One that
+    /// does not name it is asked to read nothing.
+    pub const PAYLOAD_SCAN: &str = "payload.scan";
 }
 
 impl RobotAnnounce {

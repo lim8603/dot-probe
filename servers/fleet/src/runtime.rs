@@ -40,6 +40,7 @@ use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
 
 use probe_event::EventLog;
+use probe_fleet_interface::ScanSource;
 use probe_fleet_interface::capability::{self, Channel};
 use probe_fleet_interface::{
     AdapterAck, Capabilities, InitRobot, Interrupt, LinkMedium, RobotFaultState, RobotModeState,
@@ -2163,6 +2164,11 @@ impl FleetRuntime {
                             weight_kg: p.weight_kg,
                             max_exposure_secs: p.max_exposure_secs,
                             on_cancel: p.on_cancel.as_deref().and_then(LadenCancel::from_word),
+                            scan_by: p
+                                .label_rule
+                                .as_deref()
+                                .filter(|_| p.instance_tracking)
+                                .and_then(ScanSource::from_word),
                         },
                     )
                 })
@@ -4546,6 +4552,7 @@ impl FleetRuntime {
                     frame_alarms: report.snapshot.frame_alarms().to_vec(),
                     reported_fault: report.snapshot.fault,
                     reported_load: report.snapshot.load,
+                    last_scan: report.snapshot.last_scan.clone(),
                     doors_left_open: report.snapshot.doors_left_open.clone(),
                     system_reset_refusals: report.snapshot.system_reset_refusals.clone(),
                     ending_for_system_reset: report.snapshot.ending_for_system_reset,
@@ -5777,6 +5784,7 @@ mod tests {
             frame_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
             reported_load: None,
+            last_scan: None,
             doors_left_open: Vec::new(),
             system_reset_refusals: Vec::new(),
             heard: true,
@@ -5895,6 +5903,7 @@ mod tests {
             frame_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
             reported_load: None,
+            last_scan: None,
             doors_left_open: Vec::new(),
             system_reset_refusals: Vec::new(),
             heard: true,
@@ -6047,6 +6056,38 @@ mod tests {
             rt.core.payload_facts().max_exposure_secs("wafer"),
             Some(300)
         );
+    }
+
+    /// A robot is asked to read a type's identifier only where the type is tracked by
+    /// instance and names a way to read it this fleet knows.
+    #[tokio::test]
+    async fn a_payload_type_is_read_only_when_tracked_with_a_way_to_read_it() {
+        use crate::drive_settings::{Catalog, CatalogPayload};
+        use probe_fleet_interface::ScanSource;
+        let mut rt = runtime();
+        rt.begin_service("sol-1").expect("sol-1 starts");
+        for (tracking, rule, read) in [
+            (true, Some("barcode"), Some(ScanSource::Barcode)),
+            (true, Some("rfid"), Some(ScanSource::Rfid)),
+            (false, Some("barcode"), None),
+            (true, Some("none"), None),
+            (true, None, None),
+            (true, Some("hologram"), None),
+        ] {
+            rt.set_payload_catalog(
+                "sol-1",
+                Catalog::from([(
+                    "wafer".to_owned(),
+                    CatalogPayload {
+                        instance_tracking: tracking,
+                        label_rule: rule.map(str::to_owned),
+                        ..CatalogPayload::default()
+                    },
+                )]),
+            );
+            let declared = rt.core.payload_facts().declared.as_ref().expect("declared");
+            assert_eq!(declared["wafer"].scan_by, read, "{tracking} {rule:?}");
+        }
     }
 
     /// A payload type whose `on_cancel` is a word the fleet does not know is left to

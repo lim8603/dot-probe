@@ -111,6 +111,45 @@ message DispatchRequest {
   // robot whose AnnouncedDrive says stops_on_links; a robot that does not stop
   // between nodes refuses one (ADR-113).
   uint32 released_beyond_mm = 18;
+  // Read the identifier of the payload this pick takes on, once it sits on the
+  // robot (ADR-115). The robot reports what it reads in RobotState.last_scan; it is
+  // not told which identifier the fleet expects. The pick ends once the reading
+  // does, read or given up; leaving the dock and the signals with the equipment do
+  // not wait for it. Sent only on a pick, and only to a robot whose software
+  // features name `payload.scan`. Absent = read nothing.
+  ScanRequest scan = 19;
+}
+
+// How a payload's identifier is to be read.
+message ScanRequest {
+  repeated ScanSource sources = 1;  // the kinds of label or tag to read
+  uint32 tries = 2;                 // how many readings to make before giving up, at most 255
+}
+
+enum ScanSource {
+  SCAN_SOURCE_UNSPECIFIED = 0;
+  SCAN_SOURCE_QR = 1;
+  SCAN_SOURCE_BARCODE = 2;
+  SCAN_SOURCE_RFID = 3;
+  SCAN_SOURCE_NFC = 4;
+}
+
+// When a payload was read, relative to taking it on.
+enum ScanMoment {
+  SCAN_MOMENT_UNSPECIFIED = 0;  // read as SEATED
+  SCAN_MOMENT_BEFORE_LOADING = 1;
+  SCAN_MOMENT_SEATED = 2;       // the payload sits on the robot
+}
+
+// What a robot read of a payload's label or tag, for one try of one task.
+message ScanReport {
+  string task_id = 1;     // uuid — the pick the reading belongs to
+  uint32 attempt = 2;     // that pick's try, as DispatchRequest.attempt gave it
+  string slot = 3;        // the slot of the payload deck; empty = the one slot, or not known
+  string id = 4;          // the identifier read; empty = it could not be read
+  ScanSource source = 5;  // what it was read from; UNSPECIFIED = not said
+  uint32 tries = 6;       // how many readings were made; 0 = not said
+  ScanMoment moment = 7;
 }
 
 // A door on a task's route, resolved for the robot (ADR-102). The robot runs the
@@ -441,6 +480,12 @@ message RobotState {
   // nothing is wrong with the robot. Absent on a robot that does not say. See
   // ADR-018.
   optional bool awaits_route = 41;
+  // The robot's last reading of a payload's identifier, carried in every frame from
+  // the moment it is made until the robot takes its next dispatch, so it is not
+  // lost with the link. The fleet takes it once per task and attempt. Absent when
+  // nothing has been read since the last dispatch, or on a robot that reads none
+  // (ADR-115).
+  ScanReport last_scan = 42;
 }
 
 // One slot's own load sensor.

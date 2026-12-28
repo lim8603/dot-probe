@@ -84,6 +84,7 @@ pub fn robot_state(state: &State, robot_id: Uuid, progress: Progress) -> RobotSt
         system_reset_refusals: Vec::new(),
         ending_for_system_reset: false,
         load: state.loads.as_ref().map(|loads| !loads.is_empty()),
+        last_scan: None,
         slot_loads: Vec::new(),
         self_check: None,
         drive_limits: None,
