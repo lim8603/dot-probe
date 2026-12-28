@@ -582,6 +582,9 @@ pub struct PortWork {
     failed_in: Option<Phase>,
     /// The robot has a load sensor of its own. See [`DockingModel::senses_load`].
     senses_load: bool,
+    /// The drive out was let go before the robot set off, and is yet to be ordered anew: its
+    /// fields stay those of the drive, as whoever has the robot may drive it out.
+    kept_from_leaving: bool,
     /// The robot, to come out of the dock first, was kept in it for its payload.
     kept_in: bool,
     /// What the robot's last work left hanging in the dock this work begins in, and what the
@@ -751,6 +754,7 @@ impl PortWork {
             failed_in: None,
             senses_load: model.senses_load,
             kept_in: false,
+            kept_from_leaving: false,
             hangs: None,
             drawn: dock.clone(),
             began: (at.x, at.y),
@@ -1088,14 +1092,15 @@ impl PortWork {
     }
 
     /// Lets the drive in force go, the robot at `pose`; returns whether its path may run
-    /// still. A robot kept from coming out of the dock first, before it set off, stands
-    /// docked as before.
+    /// still. A robot kept from driving out of the dock before it set off stands docked as
+    /// before.
     fn let_drive_go(&mut self, pose: Pose) -> bool {
         self.drive.take().is_some_and(|drive| {
-            self.docked |= self.way.comes_out
-                && self.stayed
+            self.kept_from_leaving = self.on_dock
+                && self.charge.is_none()
                 && drive.to == DriveTo::EntryNode
                 && self.stands_docked(pose);
+            self.docked |= self.kept_from_leaving;
             drive.may_run
         })
     }
@@ -1743,6 +1748,7 @@ impl PortWork {
     fn start_drive(&mut self, order: u32, to: DriveTo, now: u64) -> (Uuid, Vec<Waypoint>) {
         let path = Uuid::new_v4();
         self.handled = false;
+        self.kept_from_leaving = false;
         if to == DriveTo::EntryNode {
             self.docked = false;
             self.way.in_place = false;
@@ -1798,6 +1804,7 @@ impl PortWork {
             Some(drive) if drive.to == DriveTo::Dock && drive.progress == Progress::Running => {
                 Some(WorkStage::Docking)
             }
+            None if self.kept_from_leaving => Some(WorkStage::Undocking),
             _ => self.docked.then_some(WorkStage::Transfer),
         }
     }

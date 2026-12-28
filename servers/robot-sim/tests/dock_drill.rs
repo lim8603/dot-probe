@@ -21,8 +21,8 @@ use probe_fleet_interface::equipment::{
 use probe_fleet_interface::handover::{BundleNotice, features};
 use probe_fleet_interface::types::{AdapterAck, Interrupt, LoadAboard, TaskSpec};
 use probe_fleet_interface::{
-    EMERGENCY_STOP, FleetInterfacePort, HANDSHAKE, RobotModeState, RobotStateUpdated,
-    RobotTaskEvent, ScanMoment, ScanReport, ScanRequest, ScanSource,
+    EMERGENCY_STOP, FleetInterfacePort, HANDSHAKE, RobotModeState, RobotRunState,
+    RobotStateUpdated, RobotTaskEvent, ScanMoment, ScanReport, ScanRequest, ScanSource,
 };
 use probe_world::protocol::{PinnedProtocol, ProtocolBody, StageAction};
 use probe_world::{
@@ -506,8 +506,9 @@ fn read_pick(seat: &Seat, robot: usize) -> TaskSpec {
     pick
 }
 
-/// Robots with a reader for each of `causes`, what stands on it as they start: a cause's
-/// name and parameters.
+/// Robots with a reader for each of `causes`, what stands on it once they have started: a
+/// cause's name and parameters. A device that has yet to answer for the first time is
+/// waited for, not silent.
 fn reading(causes: &[Option<(&str, &str)>]) -> Drill {
     reading_at(&vec!["normal"; causes.len()], causes)
 }
@@ -518,8 +519,9 @@ fn reading_at(ports: &[&str], causes: &[Option<(&str, &str)>]) -> Drill {
         "[attachment]",
         "[[devices]]\nid = \"reader\"\ntype = \"virtual_identifier_reader\"\n\n[attachment]",
     );
-    let drill = Drill::start_as(&model, ports);
+    let mut drill = Drill::start_as(&model, ports);
     for (robot, cause) in causes.iter().enumerate() {
+        drill.await_state(robot, "started up", |s| s.run_state == RobotRunState::Idle);
         let announced = &drill.seats[robot].features;
         assert!(announced.iter().any(|f| f == features::PAYLOAD_SCAN));
         if let Some((name, params)) = cause {
