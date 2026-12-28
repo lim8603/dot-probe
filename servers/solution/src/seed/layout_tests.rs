@@ -310,6 +310,33 @@ fn the_bundle_puts_in_what_the_overlay_places() {
     }
 }
 
+/// A seed's chargers list every model of the seed, by the stand-in the loader
+/// swaps for the model's id: a list naming fewer would leave robots uncharged.
+#[test]
+fn every_charger_type_lists_every_model_of_the_seed() {
+    let (spec, site, pack) = battery_50();
+    let seed = bundle("battery-50", &spec, &pack, &site, ("o.json", "b.dxf")).unwrap();
+    let every: Vec<&str> = seed
+        .robot_models
+        .iter()
+        .map(|m| m.stand_in.as_str())
+        .collect();
+    let chargers: Vec<_> = seed
+        .equipment_types
+        .iter()
+        .filter(|t| t.body["kind"] == "Charger")
+        .collect();
+    assert!(!chargers.is_empty());
+    for t in chargers {
+        assert_eq!(
+            t.body["spec"]["charge_models"],
+            serde_json::json!(every),
+            "{}",
+            t.name
+        );
+    }
+}
+
 /// Seeds share the site's robots, models and payloads: a robot's serial is its
 /// model's code and its number in the model, the same in every seed, so a
 /// larger seed runs a smaller one's robots and more; no name carries the seed.

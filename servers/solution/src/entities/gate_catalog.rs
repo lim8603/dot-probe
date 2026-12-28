@@ -64,6 +64,7 @@ const fn spec_of(key: &'static str, group: GateGroup, severity: GateSeverity) ->
 pub const ROBOTS_ASSIGNED: &str = "robots_assigned";
 pub const ROBOTS_FIT_NODES: &str = "robots_fit_nodes";
 pub const CHARGERS_ENOUGH: &str = "chargers_enough";
+pub const CHARGERS_TAKE_MODELS: &str = "chargers_take_models";
 pub const PAYLOAD_HANDLING_COVERED: &str = "payload_handling_covered";
 pub const PAYLOAD_WEIGHT_SET: &str = "payload_weight_set";
 pub const PAYLOAD_TIPPING_COMPUTABLE: &str = "payload_tipping_computable";
@@ -123,6 +124,11 @@ pub const CATALOG: &[CheckSpec] = &[
         CHARGERS_ENOUGH,
         GateGroup::Composition,
         GateSeverity::Advisory,
+    ),
+    spec_of(
+        CHARGERS_TAKE_MODELS,
+        GateGroup::Composition,
+        GateSeverity::Blocking,
     ),
     spec_of(
         PAYLOAD_HANDLING_COVERED,
@@ -425,7 +431,14 @@ pub mod detail_codes {
     /// `percent`.
     pub const TOO_FEW_CHARGERS: &str = "gate.too_few_chargers";
 
-    /// A skipped `deviation_limits_set`: no assigned model drives.
+    /// A skipped `chargers_take_models`: no charger is placed.
+    pub const NO_CHARGER_PLACED: &str = "gate.no_charger_placed";
+
+    /// A failed `chargers_take_models`: assigned models no placed charger's type
+    /// lists. Params: `count`, `names`.
+    pub const MODELS_WITHOUT_CHARGER: &str = "gate.models_without_charger";
+
+    /// A skipped check of the driving models: no assigned model drives.
     pub const NO_DRIVING_MODEL: &str = "gate.no_driving_model";
 
     /// A failed `deviation_limits_set`. Params: `count`, `names`.
@@ -710,6 +723,8 @@ pub mod detail_codes {
         NO_ROBOTS,
         TOO_FEW_NODES,
         TOO_FEW_CHARGERS,
+        NO_CHARGER_PLACED,
+        MODELS_WITHOUT_CHARGER,
         NO_DRIVING_MODEL,
         DEVIATION_LIMITS_MISSING,
         NO_SWAP_STATION,

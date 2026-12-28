@@ -763,16 +763,30 @@ async fn delete(
             ),
         ));
     }
+    let mut tx = state.pool.begin().await?;
     let result = sqlx::query(
         "DELETE FROM robot_models
          WHERE id = $1 AND ($2::timestamptz IS NULL OR updated_at = $2)",
     )
     .bind(id)
     .bind(expected)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
     if result.rows_affected() == 0 {
+        tx.rollback().await?;
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
+    // No constraint reaches into a type's spec: the model leaves every charger's
+    // list here, after the delete so a list saved meanwhile is seen.
+    sqlx::query(
+        "UPDATE equipment_types
+         SET spec = jsonb_set(spec, ARRAY[$1], (spec -> $1) - $2), updated_at = now()
+         WHERE jsonb_typeof(spec -> $1) = 'array' AND (spec -> $1) ? $2",
+    )
+    .bind(super::equipment_types::CHARGE_MODELS)
+    .bind(id.to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

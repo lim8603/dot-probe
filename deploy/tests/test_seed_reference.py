@@ -145,5 +145,30 @@ class SharedModels(unittest.TestCase):
         self.assertEqual(put[2]["payload_slots"]["cells"][0]["payload_ids"], ["other", "p1"])
 
 
+class ChargerTypes(unittest.TestCase):
+    def test_the_lists_name_the_models_by_the_ids_solution_gave_them(self):
+        seed = {"robot_models": [{"name": "lift", "stand_in": "s1", "id": "m1"}],
+                "equipment_types": [{"name": "chg", "body": {"spec": {"charge_models": ["s1", "gone"]}}},
+                                    {"name": "ctr", "body": {}}]}
+        tool.swap_model_stand_ins({}, seed)
+        self.assertEqual(seed["equipment_types"][0]["body"], {"spec": {"charge_models": ["m1"]}})
+        self.assertEqual(seed["equipment_types"][1]["body"], {})
+
+    def test_a_type_already_there_takes_this_seeds_models_beside_its_own(self):
+        for held, after in (({"rated_power_kw": 7, "charge_models": ["m0"]}, ["m0", "m1"]),
+                            ({"rated_power_kw": 7}, ["m1"])):
+            row = {"id": "t1", "name": "chg", "kind": "Charger", "spec": held}
+            api = FakeApi({"/equipment-types": [row]})
+            quiet(tool.take_models, api, dict(row), {"spec": {"charge_models": ["m1"]}})
+            self.assertEqual(api.writes[0][2]["spec"], {"rated_power_kw": 7, "charge_models": after})
+
+    def test_a_type_that_takes_them_and_a_type_of_no_list_are_left_alone(self):
+        row = {"id": "t1", "name": "chg", "spec": {"charge_models": ["m1", "m0"]}}
+        api = FakeApi({"/equipment-types": [row]})
+        quiet(tool.take_models, api, row, {"spec": {"charge_models": ["m1"]}})
+        quiet(tool.take_models, api, row, {"kind": "Workstation"})
+        self.assertEqual(api.writes, [])
+
+
 if __name__ == "__main__":
     unittest.main()

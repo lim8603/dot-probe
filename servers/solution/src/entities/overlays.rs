@@ -1085,6 +1085,8 @@ fn strip_derived(data: &mut Value) {
                     obj.remove(key);
                 }
             }
+            // Only an equipment type says which models a charger takes.
+            obj.remove(super::equipment_types::CHARGE_MODELS);
             obj.remove("direct_comm");
         }
     }
@@ -1307,11 +1309,13 @@ struct EquipmentFacts {
     type_is_system: bool,
     properties: Value,
     ports: Value,
+    charge_models: Option<Value>,
 }
 
 /// After reading: fills each unit-referencing placement with the unit's and its
 /// type's facts. `properties` are the unit's own attributes; shared
-/// specifications live on the type and are not carried. A placement whose unit
+/// specifications live on the type and are not carried, but for the robot models
+/// a charger takes, which the fleet judges by. A placement whose unit
 /// was deleted stays but is not filled (deleting a placed unit is refused with
 /// 409, so the normal path never produces one). Unit port references get their
 /// label, level, communication ID, direction, contact offset, protocol and
@@ -1329,7 +1333,10 @@ pub(crate) async fn enrich(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<(
         return Ok(());
     }
     let facts = sqlx::query_as::<_, EquipmentFacts>(
-        "SELECT id, name, type_name, equipment_type, manufacturer_id, type_is_system, properties, ports
+        "SELECT id, name, type_name, equipment_type, manufacturer_id, type_is_system, properties, ports,
+                (SELECT t.spec -> 'charge_models'
+                   FROM equipments u JOIN equipment_types t ON t.id = u.type_id
+                  WHERE u.id = equipment_rows.id AND lower(t.kind) = 'charger') AS charge_models
          FROM equipment_rows WHERE id = ANY($1)",
     )
     .bind(&refs)
@@ -1370,6 +1377,12 @@ pub(crate) async fn enrich(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<(
         obj.insert("type_name".into(), Value::String(f.type_name.clone()));
         obj.insert("manufacturer_id".into(), json!(f.manufacturer_id));
         obj.insert("type_is_system".into(), Value::Bool(f.type_is_system));
+        match &f.charge_models {
+            Some(models) => {
+                obj.insert(super::equipment_types::CHARGE_MODELS.into(), models.clone())
+            }
+            None => obj.remove(super::equipment_types::CHARGE_MODELS),
+        };
     }
     Ok(())
 }

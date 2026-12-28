@@ -203,7 +203,7 @@ const PORT_KEYS: [&str; 11] = [
     "workspace",
     "enabled",
 ];
-const EQUIPMENT_KEYS: [&str; 4] = ["id", "pose", "properties", "enabled"];
+const EQUIPMENT_KEYS: [&str; 5] = ["id", "pose", "properties", "charge_models", "enabled"];
 
 fn items<'a>(obj: &'a Map<String, Value>, key: &str) -> &'a [Value] {
     obj.get(key)

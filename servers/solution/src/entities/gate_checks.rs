@@ -131,6 +131,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
             for key in [
                 cat::ROBOTS_FIT_NODES,
                 cat::CHARGERS_ENOUGH,
+                cat::CHARGERS_TAKE_MODELS,
                 cat::BATTERY_SWAP_ENOUGH,
                 cat::LINKS_UNIQUE,
                 cat::LINK_SPEED_POSITIVE,
@@ -153,6 +154,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
                 inputs.charger_count,
                 inputs.charger_ratio,
             ));
+            out.push(chargers_take_models(obj, inputs.models));
             out.push(battery_swap_enough(inputs.models, inputs.swap_stations));
             out.push(links_unique(&layout));
             out.push(link_speed_positive(&layout));
@@ -289,6 +291,66 @@ fn chargers_enough(robots: usize, chargers: usize, ratio: f64) -> CheckResult {
     } else {
         CheckResult::passed(cat::CHARGERS_ENOUGH)
     }
+}
+
+/// Every assigned model that drives must have a charger that takes it: an
+/// enabled charger placement whose type lists the model, or lists none. The
+/// fleet sends a robot to no other. A solution with no charger placed is not
+/// asked, as it may swap batteries.
+fn chargers_take_models(
+    obj: &serde_json::Map<String, Value>,
+    models: &[AssignedModel],
+) -> CheckResult {
+    let chargers: Vec<Option<&Vec<Value>>> = items(obj, "equipments")
+        .iter()
+        .filter(|e| is_enabled(e))
+        .filter(|e| {
+            e.get("equipment_type")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("charger"))
+        })
+        .map(|e| {
+            e.get(super::equipment_types::CHARGE_MODELS)
+                .and_then(Value::as_array)
+        })
+        .collect();
+    if chargers.is_empty() {
+        return CheckResult::skipped_with_code(
+            cat::CHARGERS_TAKE_MODELS,
+            code::NO_CHARGER_PLACED,
+            json!({}),
+            "no charger is placed",
+        );
+    }
+    let without: Vec<&str> = models
+        .iter()
+        .filter(|m| {
+            m.units > 0
+                && super::robot_models::family_of(&m.kind)
+                    != super::robot_models::RobotFamily::Fixed
+        })
+        .filter(|m| {
+            !chargers.iter().any(|listed| {
+                listed.is_none_or(|ids| ids.iter().any(|id| id.as_str() == Some(m.id.as_str())))
+            })
+        })
+        .map(|m| m.name.as_str())
+        .collect();
+    if without.is_empty() {
+        return CheckResult::passed(cat::CHARGERS_TAKE_MODELS);
+    }
+    let names = listed(&without);
+    CheckResult::failed_with_code(
+        cat::CHARGERS_TAKE_MODELS,
+        code::MODELS_WITHOUT_CHARGER,
+        json!({ "count": without.len(), "names": names.value }),
+        format!(
+            "{} robot model(s) no placed charger takes: {} — add them to the robot models a \
+             charger type charges, in the equipment type master data",
+            without.len(),
+            names.text
+        ),
+    )
 }
 
 /// Every assigned model that drives must say how far its robots may stray from
@@ -2321,7 +2383,8 @@ mod tests {
 
     #[test]
     fn a_clean_layout_with_a_robot_passes_every_field_check() {
-        let overlay = square();
+        let mut overlay = square();
+        overlay["equipments"] = json!([{ "equipment_type": "Charger" }]);
         let checks = run(&roster(1), Some(&overlay));
         for c in &checks {
             assert_eq!(c.status, CheckStatus::Passed, "{} — {:?}", c.key, c.detail);
@@ -2359,6 +2422,37 @@ mod tests {
         off["nodes"][3]["enabled"] = json!(false);
         let checks = run(&roster(4), Some(&off));
         assert_eq!(status(&checks, cat::ROBOTS_FIT_NODES), CheckStatus::Failed);
+    }
+
+    /// A model needs one charger that takes it: a list that names it, or no list.
+    /// A switched-off charger takes nothing, and no charger at all is not asked.
+    #[test]
+    fn each_assigned_model_needs_a_charger_that_takes_it() {
+        let verdict = |equipments: Value| {
+            let mut overlay = square();
+            overlay["equipments"] = equipments;
+            chargers_take_models(overlay.as_object().unwrap(), &[model("amr", 1)])
+        };
+        let charger = |list: Value| json!({ "equipment_type": "Charger", "charge_models": list });
+        let failed = verdict(json!([charger(json!(["other"])), charger(json!([]))]));
+        assert_eq!(failed.status, CheckStatus::Failed, "{failed:?}");
+        assert_eq!(
+            failed.detail_code.as_deref(),
+            Some(code::MODELS_WITHOUT_CHARGER)
+        );
+        for passing in [
+            json!([charger(json!(["other"])), charger(json!(["amr"]))]),
+            json!([charger(json!([])), { "equipment_type": "charger" }]),
+        ] {
+            assert_eq!(verdict(passing).status, CheckStatus::Passed);
+        }
+        let mut off = charger(json!(["amr"]));
+        off["enabled"] = json!(false);
+        let failed = verdict(json!([charger(json!([])), off]));
+        assert_eq!(failed.status, CheckStatus::Failed, "{failed:?}");
+        for none in [json!([]), json!([{ "equipment_type": "Conveyor" }])] {
+            assert_eq!(verdict(none).status, CheckStatus::Skipped);
+        }
     }
 
     #[test]

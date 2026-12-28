@@ -2243,3 +2243,117 @@ async fn a_draft_changed_after_the_verdict_is_not_switched_live() {
     sql_cleanup(&fx.pool, &[id]).await;
     teardown_seed(&fx.pool, &sol.hash).await;
 }
+
+/// Promotion is refused while an assigned model has no charger whose type lists
+/// it, and the list the solution goes live with travels in its world pack.
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one site built, refused, then let go live"
+)]
+async fn promote_refuses_a_model_no_charger_takes_and_packs_the_list() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let hash = seed_world_pack(&fx.pool).await;
+    let roster = common::seed_roster(&fx.pool).await;
+    let model_id = roster[0]["model_id"].clone();
+    let (status, kind) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/equipment-types",
+        Some(
+            json!({ "name": common::name("charger-type"), "kind": "Charger",
+                     "spec": { "charge_models": [] } }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{kind}");
+    let (status, unit) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/equipments",
+        Some(json!({ "name": common::name("charger-unit"), "type_id": kind["id"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{unit}");
+    let mut overlay = common::promotable_overlay();
+    // The list on the placement is not the type's: it is not kept.
+    overlay["equipments"] = json!([
+        { "id": "E1", "equipment_id": unit["id"], "charge_models": [model_id],
+          "pose": { "x": 0.5, "y": 0.5, "theta": 0.0 } }
+    ]);
+    let id = create_solution_on(&fx, &hash, &common::name("charge-gate")).await;
+    let (status, sol) = send(&fx.app, "GET", &format!("/api/v1/solutions/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}"),
+        Some(json!({ "name": sol["name"], "robot_assignments": roster })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}/overlay"),
+        Some(json!({ "data": overlay })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, read) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/solutions/{id}/overlay"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        read["data"]["equipments"][0]["charge_models"],
+        json!([]),
+        "{read}"
+    );
+
+    common::ensure_live_fleet(&fx.pool, &id).await;
+    let promote = format!("/api/v1/solutions/{id}/promote");
+    let (_, outcome) = send(&fx.app, "POST", &promote, Some(json!({}))).await;
+    assert_eq!(outcome["promoted"], false, "{outcome}");
+    let verdict = check(&outcome["gate"], "chargers_take_models");
+    assert_eq!(verdict["status"], "failed", "{verdict}");
+    assert_eq!(verdict["severity"], "blocking", "{verdict}");
+    assert_eq!(
+        verdict["detail_code"], "gate.models_without_charger",
+        "{verdict}"
+    );
+
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/equipment-types/{}", kind["id"].as_str().unwrap()),
+        Some(json!({ "name": kind["name"], "kind": "Charger",
+                     "spec": { "charge_models": [model_id] } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, outcome) = send(&fx.app, "POST", &promote, Some(json!({}))).await;
+    assert_eq!(outcome["promoted"], true, "{outcome}");
+    assert_eq!(
+        check(&outcome["gate"], "chargers_take_models")["status"],
+        "passed"
+    );
+    let packed: serde_json::Value = sqlx::query_scalar(
+        "SELECT p.world_ir -> 'semantic' -> 'equipments' -> 0 -> 'charge_models'
+           FROM solutions s JOIN world_packs p ON p.world_pack_hash = s.world_pack_hash
+          WHERE s.id = $1",
+    )
+    .bind(Uuid::parse_str(&id).unwrap())
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(packed, json!([model_id]));
+
+    sql_cleanup(&fx.pool, &[&id]).await;
+    teardown_seed(&fx.pool, &hash).await;
+}

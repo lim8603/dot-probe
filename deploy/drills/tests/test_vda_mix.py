@@ -115,6 +115,14 @@ class Bundle(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, wrong):
                 tool.open_chargers(bundle, [wrong])
 
+    def test_a_charger_that_takes_a_model_takes_its_vda_robots_too(self):
+        bundle, overlay = seed()
+        chargers = {"name": "chg", "body": {"kind": "Charger", "spec": {"charge_models": [LIFT]}}}
+        bundle["equipment_types"] = [chargers, {"name": "ctr", "body": {"kind": "Station"}}]
+        tool.mixed(bundle, overlay, 9, seed=1)
+        twin = next(m["stand_in"] for m in bundle["robot_models"] if m["name"] == "lift_vda5050")
+        self.assertEqual(chargers["body"]["spec"]["charge_models"], [LIFT, twin])
+
     def test_a_model_left_without_robots_is_dropped(self):
         bundle, overlay = seed()
         tool.mixed(bundle, overlay, 9, seed=1)

@@ -377,6 +377,9 @@ struct WorldDesign {
     /// Equipment `enabled`, by placement id — a disabled placement takes all of
     /// its ports with it.
     equipment_enabled: HashMap<String, bool>,
+    /// The robot models each charger's type lists, by placement id; a placement
+    /// that lists none has no entry.
+    charge_models: HashMap<String, Vec<String>>,
     /// The protocol versions the solution pinned, by protocol id: the bodies a
     /// robot runs at the ports that name them. See ADR-085.
     protocols: HashMap<String, PinnedProtocol>,
