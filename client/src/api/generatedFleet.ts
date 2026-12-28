@@ -2017,7 +2017,9 @@ export interface components {
             /**
              * @description Whether it can be resumed at all: a mission of a withdrawn or overdue
              *     order is settled, not resumed, unless the upstream has said since where
-             *     its payload goes. Resumed, it goes there, and the order ends as `outcome`.
+             *     its payload goes. Resumed, it goes there, and the order ends as `outcome`. One that
+             *     waits for `payload_id` can be where `stopped_in` is a pick a person said was done: with
+             *     `payload` elsewhere than `on_robot`.
              */
             can_resume: boolean;
             /**
@@ -2065,9 +2067,16 @@ export interface components {
             since_ms: number;
             /**
              * @description The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.
-             *     Absent where it stopped on a drive, or before that step went out.
+             *     Absent where it stopped on a drive, or before that step went out. Also the step a person
+             *     said was done, while its robot does not come out of the dock on the drive after it:
+             *     `/resume` may be told otherwise.
              */
             stopped_in?: string | null;
+            /**
+             * @description Whether the step `stopped_in` names is done already, by a person's word: the mission
+             *     counts it among its done tasks. `false` for one that failed, and where there is none.
+             */
+            stopped_step_done: boolean;
             /**
              * @description What the robot stands for a word of: `destination` (where the payload is to go) or
              *     `payload_id` (which payload it is, given to `/payload-id`). Absent where it is held
@@ -2919,7 +2928,9 @@ export interface components {
          *     goes on to the destination, and a failed drop is run again; with it at the equipment, the
          *     pick is run again and the drop is done; with it stuck between the two, the robot finishes
          *     the transfer from there, where `can_finish_midway` says so. Left out, the fleet goes by
-         *     what it knows, and runs the step again where it does not know.
+         *     what it knows, and runs the step again where it does not know. A step a person said was done
+         *     is done over where the payload is found elsewhere than they said, for as long as
+         *     `stopped_in` names it.
          */
         ResumeHeldMission: {
             payload?: null | components["schemas"]["PayloadFound"];

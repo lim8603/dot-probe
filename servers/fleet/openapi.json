@@ -4829,6 +4829,7 @@
           "resumable",
           "can_resume",
           "can_redirect",
+          "stopped_step_done",
           "can_finish_midway"
         ],
         "properties": {
@@ -4842,7 +4843,7 @@
           },
           "can_resume": {
             "type": "boolean",
-            "description": "Whether it can be resumed at all: a mission of a withdrawn or overdue\norder is settled, not resumed, unless the upstream has said since where\nits payload goes. Resumed, it goes there, and the order ends as `outcome`."
+            "description": "Whether it can be resumed at all: a mission of a withdrawn or overdue\norder is settled, not resumed, unless the upstream has said since where\nits payload goes. Resumed, it goes there, and the order ends as `outcome`. One that\nwaits for `payload_id` can be where `stopped_in` is a pick a person said was done: with\n`payload` elsewhere than `on_robot`."
           },
           "cause": {
             "type": "string",
@@ -4918,7 +4919,11 @@
               "string",
               "null"
             ],
-            "description": "The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.\nAbsent where it stopped on a drive, or before that step went out."
+            "description": "The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.\nAbsent where it stopped on a drive, or before that step went out. Also the step a person\nsaid was done, while its robot does not come out of the dock on the drive after it:\n`/resume` may be told otherwise."
+          },
+          "stopped_step_done": {
+            "type": "boolean",
+            "description": "Whether the step `stopped_in` names is done already, by a person's word: the mission\ncounts it among its done tasks. `false` for one that failed, and where there is none."
           },
           "waits_for": {
             "type": [
@@ -6436,7 +6441,7 @@
       },
       "ResumeHeldMission": {
         "type": "object",
-        "description": "`POST /missions/{id}/resume` body, which may be left out: where the person found the\npayload of a pick or drop that failed. With it aboard, a failed pick is done and the robot\ngoes on to the destination, and a failed drop is run again; with it at the equipment, the\npick is run again and the drop is done; with it stuck between the two, the robot finishes\nthe transfer from there, where `can_finish_midway` says so. Left out, the fleet goes by\nwhat it knows, and runs the step again where it does not know.",
+        "description": "`POST /missions/{id}/resume` body, which may be left out: where the person found the\npayload of a pick or drop that failed. With it aboard, a failed pick is done and the robot\ngoes on to the destination, and a failed drop is run again; with it at the equipment, the\npick is run again and the drop is done; with it stuck between the two, the robot finishes\nthe transfer from there, where `can_finish_midway` says so. Left out, the fleet goes by\nwhat it knows, and runs the step again where it does not know. A step a person said was done\nis done over where the payload is found elsewhere than they said, for as long as\n`stopped_in` names it.",
         "properties": {
           "payload": {
             "oneOf": [

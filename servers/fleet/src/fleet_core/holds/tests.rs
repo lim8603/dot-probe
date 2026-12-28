@@ -889,6 +889,7 @@ fn a_failed_pick_or_drop_goes_on_from_where_the_payload_is() {
         let (mission, hold) = core.held().iter().next().expect("held");
         let (mission, robot) = (mission.as_uuid(), hold.robot);
         assert_eq!(core.held_missions()[0].stopped_in.as_deref(), Some(kind));
+        assert!(!core.held_missions()[0].stopped_step_done, "it failed");
         assert_eq!(core.resume_from(mission, found), Ok(robot));
         assert!(core.held().is_empty());
         let sent = run_dispatches(&mut core, &[loader(robot, 0.0)]);

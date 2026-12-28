@@ -13,7 +13,9 @@ use probe_host_interface::{
 use probe_world::{ProtocolExecutor, RouteGraph};
 
 use super::super::refused_cancels::tests::{ORDER, Run, core_of, floor, port};
-use super::super::tests::{equipment_port, handshake_report, node, pinned, through_the_ledger};
+use super::super::tests::{
+    equipment_port, handshake_report, node, pinned, through_the_ledger, tick,
+};
 use super::super::{
     EndReason, ExceptionReport, FleetCore, HeldOutcome, HoldError, LadenCancel, PayloadPlace,
     Settlement, SitePolicy, Uuid,
@@ -1067,4 +1069,108 @@ fn a_pick_done_with_no_reading_asked_goes_on() {
         end.payload_identity,
         identity(NAMED, None, HostIdentityState::NotScanned)
     );
+}
+
+// ── A pick a person said was done, and was not ──────────────────────────
+
+/// The pick asked for a reading and stopped, done by the word of a person who finds the
+/// payload aboard. Which it is nobody knows, and the robot refuses to drive out and wait.
+fn said_aboard_and_unread() -> Run {
+    let mut run = running(&PICK_AND_DROP);
+    run.reads_labels = true;
+    on_the_pick(&mut run);
+    fails_at(&mut run, TransferPhase::During, PayloadHolder::Unknown);
+    let mission = run.mission();
+    let resumed = run.core.resume_from(mission, Some(PayloadFound::OnRobot));
+    resumed.expect("a person says so");
+    for _ in 0..2 {
+        refuses(&mut run);
+    }
+    assert_eq!(hold(&run).cause, EndReason::PayloadUnread);
+    run
+}
+
+fn refuses(run: &mut Run) {
+    let input = run.input();
+    for sent in tick(&mut run.core, &[input]).dispatches {
+        let reason = "equipment: the payload may hang";
+        run.core.refuse_dispatch(sent.task_uuid, run.robot, reason);
+    }
+}
+
+/// Found at the equipment after all, there is no payload aboard to name: the pick goes out
+/// again and asks for a reading of its own. Aboard, it waits for its id as before.
+#[test]
+fn an_unread_payload_found_at_the_equipment_after_all_is_picked_and_read_again() {
+    for restarts in [false, true] {
+        let mut run = said_aboard_and_unread();
+        if restarts {
+            restarted(&mut run, policy(OnMismatch::Wait, LadenCancel::default()));
+            refuses(&mut run);
+        }
+        let mission = run.mission();
+        let row = run.core.held_missions().remove(0);
+        assert_eq!(row.stopped_in.as_deref(), Some("pick"));
+        assert!(row.can_resume);
+        for found in [None, Some(PayloadFound::OnRobot)] {
+            let refused = run.core.resume_from(mission, found);
+            assert_eq!(refused, Err(HoldError::PayloadUnread));
+        }
+        assert!(hold(&run).unread);
+
+        run.hears();
+        let found = Some(PayloadFound::AtEquipment);
+        assert_eq!(run.core.resume_from(mission, found), Ok(run.robot));
+        let told = run.hears().pop().expect("the upstream is told");
+        let not_scanned = identity(NAMED, None, HostIdentityState::NotScanned);
+        assert_eq!(told.payload_identity, not_scanned);
+        let sent = (0..4).find_map(|_| run.tick().dispatches.pop());
+        let again = sent.expect("the pick goes out").spec;
+        assert_eq!((again.task_type.as_str(), again.attempt), ("pick", 2));
+        assert!(again.scan.is_some());
+        assert!(standing(&run, PAYLOAD_ID_UNREAD_CODE).is_none());
+        run.reads = Some(read_on_try(again.task_id, 2, NAMED));
+        let end = run.runs_to_its_end();
+        assert_eq!(end.state, HostOrderState::Completed);
+        let read = identity(NAMED, NAMED, HostIdentityState::Match);
+        assert_eq!(end.payload_identity, read);
+    }
+}
+
+/// The robot that took the drive to the wait node comes out of the dock with the payload:
+/// there is nothing to take back, though it stands there still.
+#[test]
+fn an_unread_payload_on_its_way_to_wait_is_not_picked_again() {
+    let mut run = said_aboard_and_unread();
+    run.sets_off_to_wait();
+    let row = run.core.held_missions().remove(0);
+    assert_eq!((row.stopped_in, row.can_resume), (None, false));
+    let mission = run.mission();
+    let found = Some(PayloadFound::AtEquipment);
+    let refused = run.core.resume_from(mission, found);
+    assert_eq!(refused, Err(HoldError::PayloadUnread));
+    run.stands_held_at_the_wait_node();
+}
+
+/// Known to be another payload, it is not picked up again wherever it is found: it is sent
+/// on or settled, as after any pick that stopped.
+#[test]
+fn a_wrong_payload_found_at_the_equipment_after_all_is_settled() {
+    let mut run = said_aboard_and_unread();
+    let mission = run.mission();
+    let wrong = WRONG.expect("an id");
+    let entered = run
+        .core
+        .confirm_payload_id(mission, wrong, Some("kim"))
+        .expect("taken");
+    assert!(!entered.went_on);
+    let before = run.core.missions()[0].clone();
+    for found in [PayloadFound::AtEquipment, PayloadFound::OnRobot] {
+        let refused = run.core.resume_from(mission, Some(found));
+        assert_eq!(refused, Err(HoldError::PayloadMismatched));
+    }
+    assert_eq!(run.core.missions()[0], before);
+    let settled = Settlement::ReturnedToOrigin;
+    run.core.settle_held(mission, &settled).expect("held");
+    assert_eq!(end(&run).state, HostOrderState::Failed);
 }

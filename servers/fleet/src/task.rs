@@ -241,6 +241,19 @@ impl Task {
         }
     }
 
+    /// [`Self::anew`] as the next try of this pick or drop, which was taken for done and is
+    /// not: nothing is left on it of how that ended.
+    ///
+    /// It takes a name of its own, unlike a step that stopped: a robot's word that it
+    /// finished names the task and not the try, so one of the try before would end this one.
+    #[must_use]
+    pub(crate) fn not_done_after_all(&self) -> Self {
+        Self {
+            attempt: self.attempt + 1,
+            ..self.anew()
+        }
+    }
+
     /// Override the generated id (e.g. when rehydrating from storage).
     #[must_use]
     pub fn with_id(mut self, id: TaskId) -> Self {
