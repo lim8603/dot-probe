@@ -4673,6 +4673,26 @@ test('held missions - a failed pick asks where its payload is before it resumes,
   expect(acts).toEqual([{ path: `/missions/${row.mission_id}/resume`, body: { payload: 'on_robot' } }]);
 });
 
+test('held missions - a payload only reasoned to be aboard is left for the person to place', async ({ page }) => {
+  const row = { ...HELD_ROWS[0], cause: 'task_failed', resumable: true, stopped_in: 'pick', evidence: 'progress' };
+  const acts = await mockHeld(page, [row]);
+  await mockFleetSocket(page, heldOrderFrame(row, 3));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+  await page.locator(`[data-held="${row.mission_id}"] [data-held-resume]`).click();
+
+  // The dialog asks for a look, so it does not answer for the person.
+  const dialog = page.getByRole('dialog');
+  const submit = dialog.getByRole('button', { name: ko.held.resume });
+  await expect(dialog.locator('[data-held-grounds="check"]')).toContainText(ko.held.grounds.check);
+  await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(submit).toBeDisabled();
+  await dialog.locator('[data-resume-option="at_equipment"]').click();
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  expect(acts).toEqual([{ path: `/missions/${row.mission_id}/resume`, body: { payload: 'at_equipment' } }]);
+});
+
 test('held missions - a payload stuck between the robot and the equipment is moved on once its cause is said to be cleared', async ({
   page,
 }) => {
@@ -4706,7 +4726,14 @@ test('held missions - a failed drop known to be aboard is chosen already, and on
   page,
 }) => {
   // Withdrawn since, it ends as cancelled: on arrival, or at once where it is put down already.
-  const row = { ...HELD_ROWS[1], cause: 'task_failed', judgement: 'present', can_resume: true, stopped_in: 'drop' };
+  const row = {
+    ...HELD_ROWS[1],
+    cause: 'task_failed',
+    judgement: 'present',
+    can_resume: true,
+    stopped_in: 'drop',
+    evidence: 'robot_sensor',
+  };
   const acts = await mockHeld(page, [row]);
   await mockFleetSocket(page, heldOrderFrame(row, 1));
   await page.goto('/fleet');
