@@ -10,10 +10,11 @@ import {
   heldGrounds,
   heldNoResume,
   heldPlace,
-  knownAboard,
   oldestHeldMinutes,
+  resumeChoices,
   resumeEnds,
   resumeNext,
+  stepsLeftAt,
   stoppedStep,
 } from './heldText';
 
@@ -84,14 +85,45 @@ describe('held mission words', () => {
     expect(known('on_robot')).toEqual({ text: '설비와 신호를 주고받아 끝낸 이재', check: true });
   });
 
-  it('knows a payload to be aboard only where something read it there or a person said so', () => {
-    const known = (evidence: string | null, judgement = 'present') =>
-      knownAboard(row({ evidence, judgement, place: { kind: 'on_robot' } }));
-    expect(['robot_sensor', 'person'].map((by) => known(by))).toEqual([true, true]);
-    expect(['progress', 'handshake', 'port_sensor', 'next_year', null].map((by) => known(by))).toEqual(
-      Array(5).fill(false),
+  it('answers for the person who resumes only where the load sensor reads the payload aboard', () => {
+    const chosen = (evidence: string | null, judgement = 'present') => resumeChoices(row({ evidence, judgement })).chosen;
+    expect(chosen('robot_sensor')).toBe('on_robot');
+    // What a person said before may be what keeps the robot in the dock.
+    expect(['person', 'progress', 'handshake', 'port_sensor', 'next_year', null].map((by) => chosen(by))).toEqual(
+      Array(6).fill(null),
     );
-    expect(known('robot_sensor', 'unknown')).toBe(false);
+    expect(chosen('robot_sensor', 'unknown')).toBeNull();
+  });
+
+  it('asks for a look at a payload whose place is a word the robot does not leave the dock on', () => {
+    const asks = (evidence: string, stopped_step_done: boolean) =>
+      heldGrounds(t, row({ evidence, stopped_in: 'pick', stopped_step_done }), null)?.check;
+    expect([asks('person', true), asks('person', false)]).toEqual([true, false]);
+    expect(asks('robot_sensor', true)).toBe(false);
+  });
+
+  it('counts a step done on a word among the steps left, so the drive after it does not end the order', () => {
+    const doubted = row({ stopped_in: 'drop', stopped_step_done: true });
+    // The frame counts that step as done and has the drive after it left.
+    const left = stepsLeftAt(doubted, 1);
+    expect(left).toBe(2);
+    expect(resumeNext(t, 'drop', 'at_equipment', left, 'P-9')).toBe('다음 단계로 이어 감');
+    expect(resumeEnds('pick', 'on_robot', left)).toBe(false);
+    // A drive is left even where the frame has the mission no more.
+    expect(resumeEnds('drop', 'at_equipment', stepsLeftAt(doubted, null))).toBe(false);
+    // One that only failed is among them already.
+    expect([stepsLeftAt(row({ stopped_in: 'drop' }), 1), stepsLeftAt(row({}), null)]).toEqual([1, null]);
+  });
+
+  it('offers only the places the fleet takes', () => {
+    const places = (over: Partial<HeldMission>) => resumeChoices(row(over)).places;
+    expect(places({})).toEqual(['on_robot', 'at_equipment']);
+    expect(places({ can_finish_midway: true })).toEqual(['on_robot', 'at_equipment', 'between']);
+    // Aboard, a payload nobody could identify waits for its id rather than for its place.
+    const unread = { waits_for: 'payload_id', evidence: 'robot_sensor' };
+    expect(resumeChoices(row(unread))).toEqual({ places: ['at_equipment'], chosen: null });
+    expect(places({ ...unread, can_finish_midway: true })).toEqual(['at_equipment', 'between']);
+    expect(places({ waits_for: 'destination' })).toEqual(['on_robot', 'at_equipment']);
   });
 
   it('words the time since in its largest unit, and leaves out one it cannot tell', () => {

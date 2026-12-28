@@ -78,19 +78,35 @@ export interface HeldGrounds {
 /**
  * Whether the place of `row`'s payload was read or told, and still holds. A handshake does not count
  * for a payload aboard: it says that the payload was taken on, not that it stayed, and people do take
- * one off a robot that stands. Grounds this console has no words for do not count either.
+ * one off a robot that stands. Nor does a person's word that the robot does not leave the dock on, nor
+ * grounds this console has no words for.
  */
 function isConfirmed(row: HeldMission): boolean {
   if (row.evidence === 'handshake' && row.place.kind === 'on_robot') return false;
+  if (row.evidence === 'person' && row.stopped_step_done) return false;
   return CONFIRMING.some((known) => known === row.evidence);
 }
 
+/** Where the payload may be said to be as the work resumes, and the answer chosen already. */
+export interface ResumeChoices {
+  places: PayloadFound[];
+  chosen: PayloadFound | null;
+}
+
 /**
- * Whether the payload is known to be aboard, so that a person need not say so. One only reasoned to
- * be there is theirs to look for: the fleet keeps their answer as a person's word.
+ * The places the fleet takes for `row`'s payload as its work resumes. One nobody could identify is not
+ * offered as aboard: there it waits for its id. One stuck between the two is offered only where the
+ * robot and the port's protocol can finish the transfer from there.
+ *
+ * Aboard is chosen already only where the robot's load sensor reads it. The fleet keeps the answer as
+ * a person's word, so one only reasoned to be aboard is theirs to look for. So is one a person said
+ * was aboard: a robot that does not come out of the dock on that word puts it in doubt.
  */
-export function knownAboard(row: HeldMission): boolean {
-  return row.judgement === 'present' && isConfirmed(row);
+export function resumeChoices(row: HeldMission): ResumeChoices {
+  const places: PayloadFound[] = row.waits_for === 'payload_id' ? ['at_equipment'] : ['on_robot', 'at_equipment'];
+  if (row.can_finish_midway) places.push('between');
+  const aboard = row.judgement === 'present' && row.evidence === 'robot_sensor';
+  return { places, chosen: aboard && places.includes('on_robot') ? 'on_robot' : null };
 }
 
 /** How long ago `atMs` was, in its largest whole unit; both on the fleet's wall clock. */
@@ -121,6 +137,15 @@ export type HandoverStep = 'pick' | 'drop';
 /** The pick or drop a row stopped in; null where it stopped on a drive or before that step went out. */
 export function stoppedStep(row: HeldMission): HandoverStep | null {
   return row.stopped_in === 'pick' || row.stopped_in === 'drop' ? row.stopped_in : null;
+}
+
+/**
+ * The steps left at `row`, the one it stopped in included, from the `left` its mission has in the live
+ * frame; null where neither tells. The frame counts a step a person said was done as done, though the
+ * robot stays in the dock and may do it over; the drive after it is still to come.
+ */
+export function stepsLeftAt(row: HeldMission, left: number | null): number | null {
+  return row.stopped_step_done ? (left ?? 1) + 1 : left;
 }
 
 /** Whether a payload `found` there means the step is done, rather than to be run again or finished. */

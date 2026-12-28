@@ -30,13 +30,14 @@ import {
   heldCause,
   heldEndsAs,
   heldGrounds,
-  knownAboard,
   heldNoResume,
   heldMinutes,
   heldOutcome,
   heldPlace,
+  resumeChoices,
   resumeEnds,
   resumeNext,
+  stepsLeftAt,
   stoppedStep,
   waitsForPlace,
   type FleetT,
@@ -74,7 +75,7 @@ export interface HeldListProps {
   destinationOf: (orderId: string) => string | null;
   /** The same where the upstream changed it since the order was given; null otherwise. */
   changedDestinationOf: (orderId: string) => string | null;
-  /** The steps a mission has left, the one it stopped in included; null when the live frame has it no more. */
+  /** The steps the live frame has a mission left with; null when it has the mission no more. */
   stepsLeftOf: (missionId: string) => number | null;
   /** Orders this fleet version cannot read; they count as held and are settled the same way. */
   unreadable: UnreadableOrder[];
@@ -260,7 +261,7 @@ export function HeldList({
           robot={hasRobot(dialog.row) ? robotOf(dialog.row) : null}
           destination={destinationOf(dialog.row.order_id)}
           changed={changedDestinationOf(dialog.row.order_id) !== null}
-          stepsLeft={stepsLeftOf(dialog.row.mission_id)}
+          stepsLeft={stepsLeftAt(dialog.row, stepsLeftOf(dialog.row.mission_id))}
           wallNowMs={wallNowMs}
           onClose={() => setDialog(null)}
           onResume={onResume}
@@ -439,13 +440,11 @@ function heldSubtitle(t: FleetT, row: HeldMission, robot: string): string {
 
 /**
  * Resuming on the same robot. Work that stopped in a pick or a drop asks where the payload is, since
- * that decides whether the step is done or runs again, and each choice says what follows it. A payload
- * known to be aboard is chosen already ({@link knownAboard}). Otherwise nothing is, and the button
- * stays off: the fleet takes no answer as leave to run the step again, and a robot that failed midway
- * may leave the dock on the answer alone.
+ * that decides whether the step is done or runs again, and each choice says what follows it
+ * ({@link resumeChoices}). Until one is chosen the button stays off: the fleet takes no answer as leave
+ * to run the step again, and a robot that failed midway may leave the dock on the answer alone.
  *
- * Stuck between the two is offered only where the robot and the port's protocol can finish the
- * transfer from there. It is for a payload people cannot move, so the robot moves it on at once from
+ * Stuck between the two is for a payload people cannot move, so the robot moves it on at once from
  * where it failed: the person first ticks that what stopped it is cleared. The tick gates this button
  * only and is not sent.
  */
@@ -476,12 +475,10 @@ function ResumeHeldDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const step = stoppedStep(row);
-  const [found, setFound] = useState<PayloadFound | null>(knownAboard(row) ? 'on_robot' : null);
+  const { places, chosen } = resumeChoices(row);
+  const [found, setFound] = useState<PayloadFound | null>(chosen);
   const [cleared, setCleared] = useState(false);
   const midway = step !== null && found === 'between';
-  const places: PayloadFound[] = row.can_finish_midway
-    ? ['on_robot', 'at_equipment', 'between']
-    : ['on_robot', 'at_equipment'];
   const why =
     step !== null && found === null ? t('held.pickWhere') : midway && !cleared ? t('held.clearedFirst') : null;
   // Withdrawn or overdue, it resumes only to a place the upstream has named since, and ends as that says.
@@ -535,6 +532,11 @@ function ResumeHeldDialog({
                 ? t('held.resumeLineTo', { robot, destination })
                 : t('held.resumeLineWaiting', { robot })
             : t('held.resumeLineNoRobot')}
+        </Typography>
+      )}
+      {step && !places.includes('on_robot') && (
+        <Typography data-resume-needs-id sx={{ fontSize: fs.body, color: 'text.secondary' }}>
+          {t('held.aboardNeedsId')}
         </Typography>
       )}
       {ends && arrives && (
