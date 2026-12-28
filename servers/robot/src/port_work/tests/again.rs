@@ -1,6 +1,8 @@
 //! Work given again to a robot that stands in the dock, as a person has a failed pick or
 //! drop done over.
 
+use probe_fleet_interface::types::LoadAboard;
+
 use super::*;
 
 /// A robot that stands docked at `spec`, `loaded` or not.
@@ -157,7 +159,6 @@ fn work_given_again_at_a_rack_goes_by_the_robots_own_sensors() {
 fn a_robot_left_in_the_dock_drives_out_only_with_the_payload_clear_of_the_port() {
     use crate::port_work::{AboutToLeave, StaysInDock};
     use probe_device::{PioLink, PioSample};
-    use probe_fleet_interface::types::LoadAboard;
 
     let [transfer, _, _] = seeded_bodies();
     let spec = port(transfer, true);
@@ -277,7 +278,6 @@ fn a_robot_left_in_the_dock_drives_out_only_with_the_payload_clear_of_the_port()
 #[test]
 fn what_is_not_known_holds_the_robot_only_where_the_payload_may_hang() {
     use crate::port_work::{AboutToLeave, LeftInDock, StaysInDock};
-    use probe_fleet_interface::types::LoadAboard;
 
     let unheard = |own_load: Option<bool>, told: LoadAboard| AboutToLeave {
         device: Some(RuntimeMode::Idle),
@@ -341,6 +341,205 @@ fn what_is_not_known_holds_the_robot_only_where_the_payload_may_hang() {
         left.stays(&unheard(None, LoadAboard::Unknown)),
         Some(StaysInDock::PayloadBetween)
     );
+}
+
+/// What the robot senses of its payload.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Sees {
+    Nothing,
+    /// The payload where the transfer takes it from.
+    Before,
+    /// The payload where the transfer takes it to.
+    After,
+}
+
+/// `robot`, docked at `spec`, is given its work again with `told` the fleet's word on the
+/// load, a payload hanging there for all it knew before. Returns how the work ends.
+fn given_again(
+    robot: &mut SimRobot,
+    spec: &PortSpec,
+    direction: TransferDirection,
+    told: LoadAboard,
+) -> Result<(), HandshakeFailure> {
+    let step = step(spec, direction, 0);
+    let hangs = robot.begin(&step, 0).left_in_dock().unwrap();
+    let mut work = robot.begin(&step, 0);
+    work.goes_on_from(&hangs, told);
+    let (mut now, mut faulted) = (0, false);
+    loop {
+        assert!(now < GIVE_UP_MS);
+        if let Some(result) = robot.cycle(&mut work, now, &mut faulted) {
+            return result;
+        }
+        now += CYCLE_MS;
+    }
+}
+
+/// A pick or drop given again after one that failed on its way comes out of the dock only
+/// once it is known where the payload is: by the robot's load sensor, or at a port that
+/// trades no signals by the fleet's word where the robot has none. Else it stands there
+/// under `TRANSFER_LOAD_MISMATCH`, its device not moved either.
+#[test]
+fn work_given_again_stays_in_the_dock_until_it_is_known_where_its_payload_is() {
+    use LoadAboard::{Empty, Laden, Unknown};
+    use TransferDirection::{Deliver, Receive};
+
+    let laden = || Laden(Vec::new());
+    let mut wrong = Vec::new();
+    for (direction, told, sees, comes_out) in [
+        (Receive, Unknown, Sees::Nothing, false),
+        (Receive, Empty, Sees::Nothing, true),
+        (Receive, laden(), Sees::Nothing, true),
+        (Receive, Unknown, Sees::Before, true),
+        (Receive, Empty, Sees::Before, true),
+        (Receive, laden(), Sees::Before, false),
+        (Receive, Empty, Sees::After, false),
+        (Deliver, Unknown, Sees::Nothing, false),
+        (Deliver, laden(), Sees::Nothing, true),
+        (Deliver, Unknown, Sees::Before, true),
+        (Deliver, laden(), Sees::Before, true),
+        (Deliver, Empty, Sees::Before, false),
+        (Deliver, laden(), Sees::After, false),
+    ] {
+        let case = format!("{direction:?}, told {told:?}, sees {sees:?}");
+        let receive = direction == Receive;
+        let spec = rack(receive);
+        let mut robot = docked_at(&spec, receive == (sees == Sees::After));
+        robot.senses_load = sees != Sees::Nothing;
+        let result = given_again(&mut robot, &spec, direction, told);
+        if result.is_ok() != comes_out {
+            wrong.push(case);
+            continue;
+        }
+        if comes_out {
+            assert_eq!(ends(&robot), [CONTACT.x, DOCK.0, CONTACT.x], "{case}");
+            continue;
+        }
+        let failure = result.expect_err(&case);
+        assert_eq!(
+            (failure.phase, failure.payload, failure.cause),
+            (
+                TransferPhase::During,
+                PayloadHolder::Unknown,
+                Some(HandshakeCause::LoadMismatch)
+            ),
+            "{case}"
+        );
+        assert!(robot.paths.is_empty() && robot.load_mismatch, "{case}");
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// At a port that trades signals the robot's load sensor and the port's both have to tell,
+/// whatever the fleet says, and what the module hears of another port tells nothing.
+#[test]
+fn work_given_again_over_signals_goes_by_both_sensors() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let receive = TransferDirection::Receive;
+    let mut robot = docked_at(&spec, false);
+    assert_eq!(
+        given_again(&mut robot, &spec, receive, LoadAboard::Unknown),
+        Ok(())
+    );
+
+    let mut robot = docked_at(&spec, false);
+    robot.senses_load = false;
+    let failure = given_again(&mut robot, &spec, receive, LoadAboard::Empty).unwrap_err();
+    assert_eq!(failure.cause, Some(HandshakeCause::LoadMismatch));
+    assert!(robot.paths.is_empty() && robot.load_mismatch);
+
+    let other = PortSpec {
+        comm_id: Some("STK09Z".into()),
+        ..spec.clone()
+    };
+    let hangs = docked_at(&other, false)
+        .begin(&step(&other, receive, 0), 0)
+        .left_in_dock()
+        .unwrap();
+    let mut robot = docked_at(&spec, false);
+    let mut work = robot.begin(&step(&spec, receive, 0), 0);
+    work.goes_on_from(&hangs, LoadAboard::Empty);
+    let (mut now, mut faulted) = (0, false);
+    let result = loop {
+        assert!(now < GIVE_UP_MS);
+        if let Some(result) = robot.cycle(&mut work, now, &mut faulted) {
+            break result;
+        }
+        now += CYCLE_MS;
+    };
+    assert_eq!(
+        result.unwrap_err().cause,
+        Some(HandshakeCause::LoadMismatch)
+    );
+    assert!(robot.paths.is_empty(), "the port it hung at is another");
+}
+
+/// Work at another port of the same dock, kept in it for the payload that hangs at the first,
+/// leaves the robot knowing of that one however often it is given: neither it nor a drive
+/// takes the robot out. Given its own work again the module hears the first port once more,
+/// and the robot comes out.
+#[test]
+fn a_payload_that_hangs_at_one_port_is_not_forgotten_for_work_at_another() {
+    use crate::port_work::{AboutToLeave, StaysInDock};
+
+    let [transfer, _, _] = seeded_bodies();
+    let receive = TransferDirection::Receive;
+    let first = port(transfer, true);
+    let other = PortSpec {
+        comm_id: Some("STK09Z".into()),
+        ..first.clone()
+    };
+    let mut hangs = docked_at(&first, false)
+        .begin(&step(&first, receive, 0), 0)
+        .left_in_dock()
+        .unwrap();
+    let mut offer = |spec: &PortSpec, silent: bool| {
+        let mut robot = docked_at(spec, false);
+        if silent {
+            robot.world.set_scenario("A1", Scenario::Silent);
+        }
+        let mut work = robot.begin(&step(spec, receive, 0), 0);
+        work.goes_on_from(&hangs, LoadAboard::Unknown);
+        let (mut now, mut faulted) = (0, false);
+        let result = loop {
+            assert!(now < GIVE_UP_MS);
+            if let Some(result) = robot.cycle(&mut work, now, &mut faulted) {
+                break result;
+            }
+            now += CYCLE_MS;
+        };
+        let left = work.stands_with(Some(&hangs));
+        let drive = left.as_ref().and_then(|left| {
+            left.stays(&AboutToLeave {
+                device: Some(RuntimeMode::Idle),
+                lift_mm: None,
+                own_load: Some(robot.loaded),
+                pio: PioHeard {
+                    sample: robot.pio.latest_sample(),
+                    ..PioHeard::default()
+                },
+                told: LoadAboard::Unknown,
+            })
+        });
+        if let Some(left) = left {
+            hangs = left;
+        }
+        (result.map_err(|f| f.cause), robot.paths.is_empty(), drive)
+    };
+    let stays = Some(StaysInDock::PayloadBetween);
+    for time in 0..3 {
+        assert_eq!(
+            offer(&other, false),
+            (Err(Some(HandshakeCause::LoadMismatch)), true, stays),
+            "offer {time}"
+        );
+    }
+    assert_eq!(
+        offer(&other, true),
+        (Err(Some(HandshakeCause::NoSignal)), true, stays)
+    );
+    assert_eq!(offer(&first, false), (Ok(()), false, None));
 }
 
 /// The robot counts as left in the dock until it is back at the entry node, however it got
@@ -588,7 +787,6 @@ fn work_to_the_end(robot: &mut SimRobot, step: &EquipmentStep) -> (HandshakeFail
 #[test]
 fn work_that_moved_nothing_leaves_the_payload_where_it_may_hang() {
     use crate::port_work::{AboutToLeave, StaysInDock};
-    use probe_fleet_interface::types::LoadAboard;
 
     let [transfer, _, _] = seeded_bodies();
     let spec = port(transfer, true);

@@ -32,8 +32,10 @@
 //! to where it drives in with it, drives out to the entry node and begins at step 1 from
 //! there. It does so only while the load sensors read as before a transfer: a payload
 //! seen anywhere else may hang between the robot and the equipment, and driving would
-//! drag it. The run then ends where the robot stands ([`Event::PayloadAstray`]), and so
-//! does one whose device does not get back.
+//! drag it. A sensor that cannot be read holds it only where whoever carries the run out
+//! knows of a payload that may hang there ([`Executor::hold_in_dock`]). The run then ends
+//! where the robot stands ([`Event::PayloadAstray`]), and so does one whose device does not
+//! get back.
 //!
 //! # Begun midway
 //!
@@ -641,6 +643,8 @@ pub struct Executor {
     release: Release,
     /// See [`hold_departure`](Self::hold_departure).
     departure_held: bool,
+    /// See [`Executor::hold_in_dock`].
+    held_in_dock: bool,
     /// What the robot's own wait has done to the step in progress.
     held: HeldStep,
     /// Only [`hold_departure`](Self::hold_departure) kept the run from driving out or
@@ -710,6 +714,7 @@ impl Executor {
             wind: Wind::Running,
             release: Release::DriveOut,
             departure_held: false,
+            held_in_dock: false,
             held: HeldStep::default(),
             departing: false,
             by_hand: ByHand::No,
@@ -808,6 +813,13 @@ impl Executor {
     /// Changes nothing in a run that does not charge.
     pub fn hold_departure(&mut self, held: bool) {
         self.departure_held = held && self.plan.charges();
+    }
+
+    /// Whether the payload may hang between the robot and the equipment, for all that is
+    /// known: a run that is to come out of the dock first stays there while it may, as it
+    /// does with a payload seen astray. Changes nothing once the robot drives out.
+    pub fn hold_in_dock(&mut self, held: bool) {
+        self.held_in_dock = held;
     }
 
     /// The robot no longer stands where it docked for a charge: people moved it off
@@ -1375,7 +1387,9 @@ impl Executor {
             ComingOut::Look | ComingOut::Home if !(seen.link_up && self.answers_lines(inputs)) => {
                 stage
             }
-            ComingOut::Look | ComingOut::Home if !self.none_astray(inputs, seen) => {
+            ComingOut::Look | ComingOut::Home
+                if self.held_in_dock || !self.none_astray(inputs, seen) =>
+            {
                 return self.stay_astray(inputs, seen, events);
             }
             ComingOut::Look => {
