@@ -295,12 +295,22 @@ function RateWindowMenu({
   );
 }
 
+/** Sample texts of a cell, as long as they get; `subs` has one for each form its side text takes. */
+interface Widest {
+  value: string;
+  subs?: string[];
+  icon?: boolean;
+}
+
 interface Cell {
   key: string;
   label: string;
   value: string;
   unit: string;
+  /** Beside the number; empty for none. */
   sub: string;
+  /** The longest texts the cell is to hold, which set its width: a large site's numbers and names. */
+  widest: Widest;
   color: string;
   /** 0 to 100; null draws no track (the metric is not a ratio). */
   bar: number | null;
@@ -351,6 +361,7 @@ function kpiCells(
             })}`
           : t('strip.utilizationSub', { ...kpi.utilization })
         : t('strip.noFleet'),
+      widest: { value: '100', subs: [t('strip.utilizationSub', { count: 300, total: 300 })] },
       color: theme.palette.primary.main,
       bar: kpi.utilization ? pct(kpi.utilization) : null,
     },
@@ -360,6 +371,7 @@ function kpiCells(
       value: battery === null ? dash : String(battery),
       unit: battery === null ? '' : '%',
       sub: kpi.lowestBattery?.label ?? t('strip.noReport'),
+      widest: { value: '100', subs: ['AMR-0000-A'], icon: true },
       color: battery === null ? theme.palette.text.secondary : batteryColor,
       bar: battery,
       icon: <BatteryIcon sx={{ fontSize: 13 }} />,
@@ -373,7 +385,8 @@ function kpiCells(
       unit: t('strip.unitRobots'),
       // Loading, docking and waiting a turn count too, so it is a plain number without a warning's colour
       // or mark: a robot that is really stuck has an alarm of its own.
-      sub: stalled > 0 ? t('strip.stalledSub') : t('strip.noStall'),
+      sub: '',
+      widest: { value: '300' },
       color: stalled > 0 ? theme.palette.text.primary : theme.palette.text.secondary,
       bar: null,
       onClick: pick(kpi.stalled),
@@ -406,6 +419,7 @@ function rateCell(
         ? t('strip.rateSub', { received: counts.received_orders, completed: counts.completed_orders })
         : t('strip.noRate')
       : t('strip.noReport'),
+    widest: { value: '1000', subs: [t('strip.rateSub', { received: 10000, completed: 10000 })] },
     color: theme.palette.secondary.main,
     bar: percent,
     onClick: onOpen,
@@ -415,7 +429,8 @@ function rateCell(
 
 /**
  * Today's completions card, a server-aggregated calendar-day KPI (live only). Main number =
- * completed orders, subtitle = completed missions and tasks. Not a ratio, so no track.
+ * completed orders; the completed missions and tasks are in the tooltip, as a large site's counts of
+ * them beside it would push the cell out of all but the widest windows. Not a ratio, so no track.
  */
 function throughputCell(tp: TimelineThroughput, theme: Theme, t: FleetT): Cell {
   return {
@@ -423,7 +438,9 @@ function throughputCell(tp: TimelineThroughput, theme: Theme, t: FleetT): Cell {
     label: t('strip.throughput'),
     value: String(tp.completed_orders),
     unit: t('strip.unitOrders'),
-    sub: t('strip.throughputSub', {
+    sub: '',
+    widest: { value: '10000' },
+    tip: t('strip.throughputSub', {
       missions: tp.completed_missions,
       tasks: tp.completed_tasks,
     }),
@@ -461,6 +478,11 @@ function heldCell(held: HeldSummary, theme: Theme, t: FleetT, onOpen: (() => voi
           : hot
             ? ''
             : t('held.kpiNone'),
+    widest: {
+      value: '10',
+      subs: [t('held.kpiOldest', { min: 100 }), t('held.unreadable.kpi', { n: 10 })],
+      icon: true,
+    },
     color: hot ? theme.palette.warning.dark : theme.palette.text.secondary,
     bar: null,
     icon: hot ? <PackageIcon sx={{ fontSize: 13 }} /> : undefined,
@@ -470,14 +492,41 @@ function heldCell(held: HeldSummary, theme: Theme, t: FleetT, onOpen: (() => voi
   };
 }
 
+const LABEL_SX = { fontSize: fs.micro, fontWeight: 700, lineHeight: 1.2, letterSpacing: '.02em' } as const;
+const VALUE_SX = { fontSize: fs.kpi, fontWeight: 700, lineHeight: 1, flex: 'none' } as const;
+const UNIT_SX = { fontSize: fs.badge, fontWeight: 700, lineHeight: 1.2, flex: 'none' } as const;
+const SUB_SX = { fontSize: fs.micro, lineHeight: 1.3, ml: 0.4 } as const;
+/** Draws `data-widest` in place but outside the page's text: it takes room and is not there to be read. */
+const SAMPLE_SX = { '&::before': { content: 'attr(data-widest)' } } as const;
+
+/**
+ * Holds a cell as wide as its longest texts, in the language and font on screen, so that neither it
+ * nor the cells beside it move as the values change.
+ */
+function WidthHolder({ cell }: { cell: Cell }) {
+  const { value, subs = [''], icon } = cell.widest;
+  return (
+    <Box aria-hidden sx={{ height: 0, overflow: 'hidden', visibility: 'hidden' }}>
+      <Typography data-widest={cell.label} sx={{ ...LABEL_SX, ...SAMPLE_SX }} />
+      {subs.map((sub) => (
+        <Stack key={sub} direction="row" spacing={0.5}>
+          {icon && <Box sx={{ width: 13, flex: 'none' }} />}
+          <Typography data-widest={value} sx={{ ...VALUE_SX, ...SAMPLE_SX }} />
+          <Typography data-widest={cell.unit || '%'} sx={{ ...UNIT_SX, ...SAMPLE_SX }} />
+          {sub && <Typography data-widest={sub} sx={{ ...SUB_SX, ...SAMPLE_SX }} />}
+        </Stack>
+      ))}
+    </Box>
+  );
+}
+
 function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
   const theme = useTheme();
   const warn = theme.palette.warning.dark;
   const body = (
-    <Stack
+    <Box
       data-kpi={cell.key}
       data-kpi-hot={cell.hot ? true : undefined}
-      justifyContent="center"
       onClick={cell.onClick ? (event) => cell.onClick?.(event.currentTarget) : undefined}
       role={cell.onClick ? 'button' : undefined}
       tabIndex={cell.onClick ? 0 : undefined}
@@ -491,11 +540,11 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
           : undefined
       }
       sx={{
-        gap: 0.25,
-        px: 1.9,
+        px: 1.6,
         flex: 'none',
         height: '100%',
         whiteSpace: 'nowrap',
+        fontVariantNumeric: 'tabular-nums',
         borderLeft: first ? undefined : '1px solid',
         borderColor: 'divider',
         cursor: cell.onClick ? 'pointer' : 'default',
@@ -509,50 +558,38 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
           : {}),
       }}
     >
-      <Typography sx={{ fontSize: fs.micro, fontWeight: 700, lineHeight: 1.2, letterSpacing: '.02em', color: 'probe.textFaint' }}>
-        {cell.label}
-      </Typography>
-      <Stack direction="row" alignItems="baseline" spacing={0.5}>
-        {cell.icon && (
-          <Box sx={{ display: 'flex', alignSelf: 'center', color: cell.color }}>{cell.icon}</Box>
-        )}
-        <Typography
-          sx={{
-            fontSize: fs.kpi,
-            fontWeight: 700,
-            lineHeight: 1,
-            color: cell.color,
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
-          {cell.value}
-        </Typography>
-        <Typography sx={{ fontSize: fs.badge, fontWeight: 700, lineHeight: 1.2, color: cell.color, opacity: 0.75 }}>
-          {cell.unit}
-        </Typography>
-        {/* A robot name can be long; it ends in an ellipsis and the full text is in the tooltip. */}
-        <Typography
-          noWrap
-          title={cell.sub}
-          sx={{ fontSize: fs.micro, lineHeight: 1.3, color: 'text.secondary', ml: 0.4, maxWidth: 160 }}
-        >
-          {cell.sub}
-        </Typography>
+      <WidthHolder cell={cell} />
+      <Stack data-kpi-body justifyContent="center" sx={{ gap: 0.25, height: '100%', width: 0, minWidth: '100%' }}>
+        <Typography sx={{ ...LABEL_SX, color: 'probe.textFaint' }}>{cell.label}</Typography>
+        {/* One height with or without a side text, so that the names stand on one line. */}
+        <Stack direction="row" alignItems="baseline" spacing={0.5} sx={{ height: 20 }}>
+          {cell.icon && (
+            <Box sx={{ display: 'flex', flex: 'none', alignSelf: 'center', color: cell.color }}>{cell.icon}</Box>
+          )}
+          <Typography sx={{ ...VALUE_SX, color: cell.color }}>{cell.value}</Typography>
+          <Typography sx={{ ...UNIT_SX, color: cell.color, opacity: 0.75 }}>{cell.unit}</Typography>
+          {/* What does not fit ends in an ellipsis, and the full text is in the tooltip. */}
+          {cell.sub && (
+            <Typography noWrap title={cell.sub} sx={{ ...SUB_SX, color: 'text.secondary', minWidth: 0 }}>
+              {cell.sub}
+            </Typography>
+          )}
+        </Stack>
+        {/* A cell without a ratio keeps the track's place empty, so that the names stand on one line. */}
+        <Box sx={{ height: 3, borderRadius: '2px', bgcolor: cell.bar === null ? 'transparent' : 'action.hover' }}>
+          {cell.bar !== null && (
+            <Box
+              sx={{
+                height: '100%',
+                borderRadius: '2px',
+                width: `${Math.max(2, Math.min(100, cell.bar))}%`,
+                bgcolor: cell.color,
+              }}
+            />
+          )}
+        </Box>
       </Stack>
-      {/* A cell without a ratio keeps the track's place empty, so that the names stand on one line. */}
-      <Box sx={{ height: 3, borderRadius: '2px', bgcolor: cell.bar === null ? 'transparent' : 'action.hover' }}>
-        {cell.bar !== null && (
-          <Box
-            sx={{
-              height: '100%',
-              borderRadius: '2px',
-              width: `${Math.max(2, Math.min(100, cell.bar))}%`,
-              bgcolor: cell.color,
-            }}
-          />
-        )}
-      </Box>
-    </Stack>
+    </Box>
   );
   return cell.tip ? <Tooltip title={cell.tip}>{body}</Tooltip> : body;
 }
