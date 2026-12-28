@@ -4247,3 +4247,73 @@ fn work_at_the_dock_the_robot_stands_in_is_taken_only_from_its_contact_node() {
     };
     assert!(job.path.is_empty() && job.dock.is_some());
 }
+
+/// A pick or drop to finish from midway is taken by a robot that stands docked at the port,
+/// its load sensor reading either way, and refused with a route to drive, off the dock, not
+/// knowing its place, or where the port's protocol takes none up.
+#[test]
+fn a_transfer_is_finished_from_midway_only_docked_and_where_the_protocol_takes_it_up() {
+    use crate::port_work::{MIDWAY_NOT_DOCKED, MIDWAY_NOT_TAKEN_UP};
+    let on = docked("f1");
+    let work = |direction: TransferDirection, route: &[&str], taken_up: bool| {
+        let mut protocol = match direction {
+            TransferDirection::Receive => transfer_protocol(),
+            TransferDirection::Deliver => {
+                probe_world::protocol::seeded_body(SEED, "Probe standard load IR").unwrap()
+            }
+        };
+        protocol.finish_midway = taken_up;
+        let protocol = PinnedProtocol::new("p-1".into(), 2, "RF".into(), false, protocol);
+        let mut request = port_task(&task(1), direction, Some(protocol), &on.0);
+        let mut step = equipment_from_pb(request.equipment.as_ref().unwrap()).unwrap();
+        step.midway = true;
+        request.equipment = Some(equipment_to_pb(&step));
+        request.route = route.iter().map(|&node| node.to_owned()).collect();
+        request
+    };
+    for direction in [TransferDirection::Receive, TransferDirection::Deliver] {
+        let mut link = ready(&on);
+        let place = |link: &Link, node: &str| {
+            let (x, y) = link
+                .layouts
+                .node(Some(&bundle_ref(&on.0)), node)
+                .expect("a node of the layout");
+            Pose::new(x, y, 0.0)
+        };
+        let refused = |link: &mut Link, request: &pb::DispatchRequest| match link.offer(request) {
+            Dispatch::Refuse(reason) => reason,
+            other => panic!("{direction:?}: refused, got {other:?}"),
+        };
+        let here = work(direction, &["B"], true);
+
+        assert_eq!(
+            refused(&mut link, &here),
+            MIDWAY_NOT_DOCKED,
+            "no place known"
+        );
+        let entry = place(&link, "A");
+        link.sense_pose(entry);
+        assert_eq!(refused(&mut link, &here), MIDWAY_NOT_DOCKED, "at the entry");
+        let way_in = work(direction, &["A", "B"], true);
+        assert_eq!(refused(&mut link, &way_in), MIDWAY_NOT_DOCKED);
+
+        let contact = place(&link, "B");
+        link.sense_pose(contact);
+        let round = work(direction, &["B", "A", "B"], true);
+        assert_eq!(refused(&mut link, &round), MIDWAY_NOT_DOCKED);
+        let deaf = work(direction, &["B"], false);
+        assert_eq!(refused(&mut link, &deaf), MIDWAY_NOT_TAKEN_UP);
+        for (n, aboard) in (2..).zip([Some(false), Some(true), None]) {
+            link.load = aboard;
+            let next = pb::DispatchRequest {
+                task_id: task(n),
+                ..here.clone()
+            };
+            let taken = take(&mut link, &next);
+            assert!(
+                link.completed(taken),
+                "{direction:?}, the sensor reading {aboard:?}"
+            );
+        }
+    }
+}

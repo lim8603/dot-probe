@@ -320,7 +320,8 @@ pub struct PortTools {
     /// The check after the latest charge; `None` before the first.
     pub after_charge: watch::Sender<Option<SelfCheck>>,
     /// The contact node of the dock the robot's last pick or drop ended in, failed, and
-    /// what that work knew of the port; `None` once other work begins or it leaves.
+    /// what that work knew of the port; `None` once other work there has run or it leaves.
+    /// Work that could not begin moved nothing, and leaves it as it was.
     pub in_dock: Mutex<Option<(String, LeftInDock)>>,
     /// How many handshakes at a port have ended.
     pub ended: std::sync::atomic::AtomicU64,
@@ -713,8 +714,9 @@ impl Seat {
     }
 
     /// What the robot's software answers for, as it announces it: the model's settings
-    /// where it runs by a model file, and the counters commands while it keeps a report
-    /// chain to answer them from.
+    /// where it runs by a model file, the counters commands while it keeps a report
+    /// chain to answer them from, and finishing a transfer from midway where it has a
+    /// device to move payloads with.
     fn software_features(&self) -> Vec<String> {
         use probe_fleet_interface::handover::features;
         let mut answers = Vec::new();
@@ -733,6 +735,9 @@ impl Seat {
                 features::COUNTERS_SET_BASELINE,
                 features::COUNTERS_RESTORE_TARGET,
             ]);
+        }
+        if self.feed.port.is_some() && self.feed.transfer.is_some() {
+            answers.push(features::TRANSFER_MIDWAY);
         }
         answers.into_iter().map(str::to_owned).collect()
     }
@@ -1858,7 +1863,6 @@ impl Seat {
             }
         };
         let on_task = || lock(&self.link).on(run);
-        lock(&port.in_dock).take();
         let handshake = self
             .handshake(
                 port,
@@ -1957,13 +1961,13 @@ impl Seat {
         match ended {
             // A charge stopped early, by the fleet or by people, ends as cancelled.
             Ok(Some(ended)) => {
-                if let Some(left) = ended.in_dock
-                    && ended.result.is_err()
-                    && step.direction.is_some()
-                {
+                let left = ended
+                    .in_dock
+                    .filter(|_| ended.result.is_err() && step.direction.is_some());
+                if let Some(left) = &left {
                     self.lower_after_reset(left.peer());
-                    *lock(&port.in_dock) = Some((step.contact_node.clone(), left));
                 }
+                *lock(&port.in_dock) = left.map(|left| (step.contact_node.clone(), left));
                 if ended.moved_off {
                     tracing::warn!("charge: the robot was pulled off the charger while charging");
                 }

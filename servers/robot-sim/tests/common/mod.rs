@@ -92,6 +92,9 @@ pub struct Seat {
     pub events: mpsc::Receiver<RobotTaskEvent>,
     /// The layout handed over, which every task names.
     pub layout: LayoutRef,
+    /// The software features the robot announced.
+    #[allow(dead_code, reason = "not every drill asks what the robot announced")]
+    pub features: Vec<String>,
     /// How the robot's own time runs against the wall clock on this host.
     pace: Pace,
 }
@@ -185,6 +188,7 @@ impl Seat {
                 map: on.map.clone(),
                 hash: on.hash.clone(),
             },
+            features: announced.software_features,
             pace: Pace::default(),
         };
         seat.await_state(simulator, "with this boot handed over", |s| {

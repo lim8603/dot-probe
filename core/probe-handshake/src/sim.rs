@@ -30,6 +30,10 @@ use crate::plan::{Plan, Step, StepAction};
 /// waits it out reads the answer.
 pub const RESPONSE_MS: u64 = 30;
 
+/// How long simulated equipment takes to move a payload that stands part way the rest of
+/// the way, in ms ([`Scenario::Midway`]).
+pub const FINISH_MS: u64 = 500;
+
 /// Lines that show a change only once it has stood for a response time, and the
 /// lines before until then. A change that changes again before showing starts its
 /// wait over, so a change shorter than the response time never shows.
@@ -93,14 +97,18 @@ pub enum Scenario {
     /// material signal, where it has one, tells the robot what the robot's own
     /// payload sensors tell at equipment that trades no signals.
     Misplaced,
+    /// The payload stands part way as the handshake begins, gone as far as the robot's
+    /// device takes it: the equipment moves it the rest of the way, [`FINISH_MS`] after it
+    /// comes to the transfer.
+    Midway,
 }
 
 impl std::str::FromStr for Scenario {
     type Err = String;
 
     /// `normal`, `stall:N` (never gets to step N), `error:N` (raises its error at
-    /// step N), `silent` (out of reach) or `misplaced` (the payload is not where the
-    /// task expects it).
+    /// step N), `silent` (out of reach), `misplaced` (the payload is not where the
+    /// task expects it) or `midway` (the payload stops part way).
     fn from_str(spec: &str) -> Result<Self, Self::Err> {
         let spec = spec.trim();
         let step = |n: &str| {
@@ -111,10 +119,11 @@ impl std::str::FromStr for Scenario {
             None if spec.is_empty() || spec == "normal" => Ok(Self::Normal),
             None if spec == "silent" => Ok(Self::Silent),
             None if spec == "misplaced" => Ok(Self::Misplaced),
+            None if spec == "midway" => Ok(Self::Midway),
             Some(("stall", n)) => step(n).map(Self::StallAt),
             Some(("error", n)) => step(n).map(Self::ErrorAt),
             _ => Err(format!(
-                "equipment scenario `{spec}`: expected normal, stall:N, error:N, silent or misplaced"
+                "equipment scenario `{spec}`: expected normal, stall:N, error:N, silent, misplaced or midway"
             )),
         }
     }
@@ -130,6 +139,8 @@ pub struct SimEquipment {
     at: usize,
     /// The payload is on the equipment.
     material: Arc<AtomicBool>,
+    /// Since when it stands at the transfer or past it, in ms.
+    transfer_since: Option<u64>,
     /// The lines the robot is shown: those it decided on, once they have stood.
     shown: Lag,
 }
@@ -145,6 +156,7 @@ impl SimEquipment {
             scenario: Scenario::Normal,
             at: 0,
             material,
+            transfer_since: None,
             shown: Lag::new(None),
         }
     }
@@ -214,7 +226,26 @@ impl SimEquipment {
     /// change again before showing start their wait over.
     pub fn respond_at(&mut self, robot_lines: u8, now_ms: u64) -> Option<u8> {
         let decided = self.respond(robot_lines)?;
+        self.finish_midway(now_ms);
         Some(self.shown.show(decided, now_ms))
+    }
+
+    /// Moves a payload that stands part way to where it was to go. See
+    /// [`Scenario::Midway`].
+    fn finish_midway(&mut self, now_ms: u64) {
+        let transfer = self.plan.action_index(StepAction::Transfer, self.branch);
+        if transfer.is_none_or(|transfer| self.at < transfer) {
+            self.transfer_since = None;
+            return;
+        }
+        let since = *self.transfer_since.get_or_insert(now_ms);
+        if self.scenario == Scenario::Midway
+            && now_ms.saturating_sub(since) >= FINISH_MS
+            && let Some(direction) = self.plan.direction
+        {
+            self.material
+                .store(!direction.material_before(), Ordering::Release);
+        }
     }
 
     /// The first step ahead whose lines the robot shows, or where the equipment

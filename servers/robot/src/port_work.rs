@@ -61,6 +61,13 @@
 //!   at, or the conveyor stands still, before the robot drives. One standing anywhere
 //!   else inside the dock is refused ([`IN_THE_DOCK`]). What a robot left in a dock waits
 //!   for before a drive out of it is [`LeftInDock`]'s to say.
+//! - **A pick or drop to finish from midway** ([`EquipmentStep::midway`]) is worked where
+//!   the robot stands docked ([`Executor::finish_midway`]): it neither drives in nor sends
+//!   the fork's lift to the height it comes in at, and no payload sensor is asked where the
+//!   payload starts from. One not docked within the tolerance is refused ([`MIDWAY_NOT_DOCKED`]).
+//!   An emergency stop that takes the robot off its task ends it at once. Where a conveyor
+//!   works a port that trades no signals, a load sensor that reads the end before it runs
+//!   leaves nothing to tell the end by: the robot stands under `TRANSFER_LOAD_MISMATCH`.
 //! - **Equipment that trades no signals** leaves the robot's own payload sensors,
 //!   where it has them, to check what the upstream says, each at its layer
 //!   ([`TransferSensing`]): from the entry node before the drive in, and once the
@@ -530,6 +537,8 @@ pub struct PortWork {
     receive: bool,
     way: Way,
     tolerance: Option<DockTolerance>,
+    /// The payload stands part way already. See [`EquipmentStep::midway`].
+    midway: bool,
     drive: Option<Drive>,
     transfer: Option<Transfer>,
     /// The robot stands docked: the docking drive is done and no drive out has
@@ -661,7 +670,14 @@ impl PortWork {
         let signalled = plan.signalled();
         let mut executor =
             Executor::new(plan.clone(), now_ms).map_err(|e| format!("equipment.protocol: {e}"))?;
-        let way = Way::through(dock, at, model, step.direction.is_none())?;
+        if step.midway {
+            model.judge_midway(step, dock, at)?;
+        }
+        let mut way = Way::through(dock, at, model, step.direction.is_none())?;
+        if step.midway {
+            (way.comes_out, way.in_place) = (false, true);
+            executor.finish_midway();
+        }
         if way.comes_out {
             executor.come_out_first();
         }
@@ -691,6 +707,7 @@ impl PortWork {
             receive: step.direction == Some(TransferDirection::Receive),
             way,
             tolerance: step.dock_tolerance.or(model.tolerance),
+            midway: step.midway,
             drive: None,
             transfer: None,
             docked: in_dock,
@@ -992,6 +1009,15 @@ impl PortWork {
             || self.steer_check.is_some_and(|s| s.holds())
     }
 
+    /// Tells the executor what this robot's own part asks of the run this cycle: to wait on
+    /// the charger for a check, or to end a transfer from midway whose task the robot left.
+    fn tell_executor(&mut self, sensed: &Sensed<'_>) {
+        self.executor.hold_departure(self.holds_departure());
+        if self.midway && sensed.left {
+            self.executor.leave_midway();
+        }
+    }
+
     /// What the executor hears this cycle, from what the robot senses.
     fn inputs(&mut self, sensed: &Sensed<'_>) -> Inputs {
         self.handled |= self.on_dock && mode_of(&sensed.duty) != Mode::Automatic;
@@ -1030,7 +1056,7 @@ impl PortWork {
         let contactor_check = self.judge_contactor(sensed);
         let (check_steering, steer_check) = self.judge_steer(sensed);
         let inputs = self.inputs(sensed);
-        self.executor.hold_departure(self.holds_departure());
+        self.tell_executor(sensed);
         if let Some(transfer) = &mut self.transfer {
             transfer.reported = true;
         }
@@ -1347,7 +1373,7 @@ impl PortWork {
             Verdict::Go if to == DriveTo::EntryNode && !self.on_dock => {
                 self.drive = Some(unmoved(Progress::Done));
             }
-            // Docked at the charger already: the docking is judged where it stands.
+            // Docked already: the docking is judged where it stands.
             Verdict::Go if to == DriveTo::Dock && self.way.in_place => {
                 self.drive = Some(unmoved(
                     if within(sensed.pose, self.way.dock, self.tolerance) {
@@ -1432,8 +1458,13 @@ impl PortWork {
         if home && !sensed.left && sensed.transfer_device == Some(RuntimeMode::EStop) {
             return;
         }
+        let ends_unseen =
+            run && self.midway && self.fork.is_none() && sensed.own_load == Some(self.receive);
         // Only a pick has a payload to find at the fork's root.
-        let verdict = if (run || home) && self.receive {
+        let verdict = if ends_unseen && let Some(checks) = &mut self.unsignalled {
+            checks.mismatch = true;
+            Verdict::Fail(ActionFailure::LoadMismatch)
+        } else if (run || home) && self.receive {
             self.judge(order, sensed.before_lift, sensed.now_ms)
         } else {
             Verdict::Go
@@ -1535,8 +1566,12 @@ impl PortWork {
 
     /// What payload sensor layer `layer` says of order `order` at `now`, at
     /// equipment that trades no signals; signalled equipment answers for itself.
-    /// Ahead of a pick the payload must be there, ahead of a drop the place free.
+    /// Ahead of a pick the payload must be there, ahead of a drop the place free; one
+    /// that stands part way is neither.
     fn judge(&mut self, order: u32, layer: Layer, now: u64) -> Verdict {
+        if self.midway {
+            return Verdict::Go;
+        }
         let receive = self.receive;
         let Some(checks) = self.unsignalled.as_mut() else {
             return Verdict::Go;
@@ -2053,12 +2088,12 @@ impl LeftInDock {
         }
         let own = seen.own_load?;
         let material = self.plan.roles.material;
+        // The material signal answers no line of the robot's: one heard before the lines
+        // went down, a moment ago, still tells.
         let at_port = seen
             .pio
             .sample
-            .filter(|sample| {
-                !seen.pio.stale && material != 0 && sample.link == probe_device::PioLink::Connected
-            })
+            .filter(|sample| material != 0 && sample.link == probe_device::PioLink::Connected)
             .is_some_and(|sample| self.plan.from_lines(sample.inputs) & material != 0);
         let told_otherwise = match &seen.told {
             LoadAboard::Empty => own,
@@ -2181,6 +2216,13 @@ pub const OUT_OF_REACH: &str =
 /// stands docked is not refused: a charge starts where it stands, and a pick or drop comes
 /// out by itself first.
 pub const IN_THE_DOCK: &str = "equipment: the robot stands inside the dock, past its entry node; it must drive out by the link back out before work there starts";
+/// Why a robot refuses to finish a transfer from midway at a port whose protocol does not
+/// say that its equipment takes one up there.
+pub const MIDWAY_NOT_TAKEN_UP: &str =
+    "equipment.midway: the port's protocol takes up no transfer that stopped part way";
+/// Why a robot refuses to finish a transfer from midway anywhere but docked at the port: the
+/// payload hangs between the two, and any drive would drag it.
+pub const MIDWAY_NOT_DOCKED: &str = "equipment.midway: only a robot that stands docked at the port, with no route to drive, finishes a transfer that stopped part way";
 /// Why a robot refuses to charge at a charger whose entry link, driven as drawn,
 /// turns none of its charge contacts into the dock. The fleet does not judge it:
 /// where the contacts sit is the robot model's own.
@@ -2239,6 +2281,30 @@ impl DockingModel {
             })
             .then_some(heading)
             .ok_or(away)
+    }
+
+    /// Whether this robot, standing at `at`, can finish `step`'s transfer from midway
+    /// through `dock`: the port's protocol takes one up, and the robot stands docked there
+    /// within the port's docking tolerance, or the model's.
+    ///
+    /// # Errors
+    /// The refusal to name: [`MIDWAY_NOT_TAKEN_UP`] or [`MIDWAY_NOT_DOCKED`].
+    pub fn judge_midway(
+        &self,
+        step: &EquipmentStep,
+        dock: &Dock,
+        at: Pose,
+    ) -> Result<(), &'static str> {
+        let taken_up = step.direction.is_some()
+            && (step.protocol.as_ref()).is_some_and(|protocol| protocol.body.finish_midway);
+        if !taken_up {
+            return Err(MIDWAY_NOT_TAKEN_UP);
+        }
+        let tolerance = step.dock_tolerance.or(self.tolerance);
+        Way::through(dock, at, self, false)
+            .is_ok_and(|way| way.comes_out && within(at, way.dock, tolerance))
+            .then_some(())
+            .ok_or(MIDWAY_NOT_DOCKED)
     }
 
     /// How it drives into a dock, as it tells the fleet when it announces itself:
@@ -2314,8 +2380,8 @@ struct Way {
     /// The largest heading error a drive sets off with in the dock, rad.
     depart_rad: f64,
     /// The robot stands docked at the charger it charges at, as after a restart
-    /// there or a charge people stopped: the drive in is done where it stands,
-    /// until the robot first drives out.
+    /// there or a charge people stopped, or at the port whose transfer it finishes from
+    /// midway: the drive in is done where it stands, until the robot first drives out.
     in_place: bool,
     /// The robot stands docked at the port it picks from or drops at, and comes out first.
     comes_out: bool,
