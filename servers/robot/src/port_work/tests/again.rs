@@ -14,6 +14,20 @@ pub(super) fn docked_at(spec: &PortSpec, loaded: bool) -> SimRobot {
     robot
 }
 
+/// A port that trades no signals, holding a payload or free.
+fn rack(material: bool) -> PortSpec {
+    let body = probe_world::protocol::seeded_body(
+        probe_world::seeded::SOLUTION_MIGRATIONS,
+        "Probe standard signal-less transfer",
+    )
+    .unwrap();
+    PortSpec {
+        protocol: PinnedProtocol::new("p-2".into(), 1, "NONE".into(), false, body),
+        comm_id: None,
+        ..port(seeded_bodies()[0].clone(), material)
+    }
+}
+
 /// Where each path the robot was told to drive ends along the dock's line.
 pub(super) fn ends(robot: &SimRobot) -> Vec<f64> {
     let end = |path: &Vec<Waypoint>| path.last().unwrap().x;
@@ -115,18 +129,6 @@ fn work_given_again_right_after_a_reset_waits_for_the_device() {
 /// fork's root that finds no payload to pick keeps the robot there: neither sees it.
 #[test]
 fn work_given_again_at_a_rack_goes_by_the_robots_own_sensors() {
-    let rack = |material: bool| {
-        let body = probe_world::protocol::seeded_body(
-            probe_world::seeded::SOLUTION_MIGRATIONS,
-            "Probe standard signal-less transfer",
-        )
-        .unwrap();
-        PortSpec {
-            protocol: PinnedProtocol::new("p-2".into(), 1, "NONE".into(), false, body),
-            comm_id: None,
-            ..port(seeded_bodies()[0].clone(), material)
-        }
-    };
     for direction in [TransferDirection::Receive, TransferDirection::Deliver] {
         let receive = direction == TransferDirection::Receive;
         let spec = rack(receive);
@@ -422,4 +424,244 @@ fn an_error_after_the_transfer_halts_the_robot_in_the_dock_for_a_person() {
         assert!(!faulted && robot.stage_timeouts.is_empty());
         assert!(robot.halted_in_dock, "{direction:?}");
     }
+}
+
+/// A robot given its work again in the dock ends it under an emergency stop just as well
+/// before it has come out: waiting for the equipment, and looking at where the payload is.
+#[test]
+fn an_emergency_stop_ends_work_given_again_before_the_robot_has_come_out() {
+    let [transfer, _, _] = seeded_bodies();
+    for (scenario, stale, waits) in [
+        (Scenario::Silent, false, "for the equipment"),
+        (Scenario::Normal, true, "for an answer to its lines"),
+        (Scenario::Normal, false, "for its device"),
+    ] {
+        let spec = port(transfer.clone(), true);
+        let mut robot = docked_at(&spec, false);
+        robot.world.set_scenario("A1", scenario);
+        robot.pio_stale = stale;
+        let mut work = robot.begin(&step(&spec, TransferDirection::Receive, 3), 0);
+        let (mut now, mut faulted) = (0, false);
+        while now < 500 {
+            robot.mode = RuntimeMode::EStop;
+            assert!(robot.cycle(&mut work, now, &mut faulted).is_none());
+            now += CYCLE_MS;
+        }
+        robot.left = true;
+        robot.duty.fault = RobotFaultState::EmergencyStop;
+        let stopped = now;
+        let result = loop {
+            assert!(now < stopped + 200, "waiting {waits}, it goes on");
+            robot.mode = RuntimeMode::EStop;
+            if let Some(result) = robot.cycle(&mut work, now, &mut faulted) {
+                break result;
+            }
+            now += CYCLE_MS;
+        };
+
+        let failure = result.unwrap_err();
+        assert_eq!(
+            (failure.phase, failure.cause),
+            (TransferPhase::Before, Some(HandshakeCause::RobotAction)),
+            "waiting {waits}"
+        );
+        assert_eq!(
+            (faulted, ends(&robot)),
+            (false, Vec::new()),
+            "waiting {waits}"
+        );
+        assert!(robot.halted_in_dock, "it says it stands there");
+    }
+}
+
+/// Work that ends once its payload has landed says it is where the transfer took it, also
+/// where no sensor is left to tell: at a rack, and with the equipment's link gone. One that
+/// reads otherwise since leaves it unknown.
+#[test]
+fn a_payload_that_landed_is_where_the_transfer_took_it_when_the_work_ends() {
+    let [transfer, load, _] = seeded_bodies();
+    let (robot_has, port_has) = (PayloadHolder::Robot, PayloadHolder::Equipment);
+    for (spec, receive, senses, lost, holder, what) in [
+        (
+            rack(false),
+            false,
+            true,
+            false,
+            port_has,
+            "a drop at a rack",
+        ),
+        (
+            rack(false),
+            false,
+            false,
+            false,
+            port_has,
+            "an unsensed drop at a rack",
+        ),
+        (
+            rack(true),
+            true,
+            false,
+            false,
+            robot_has,
+            "an unsensed pick at a rack",
+        ),
+        (
+            port(load, false),
+            false,
+            true,
+            true,
+            port_has,
+            "a drop, the link gone",
+        ),
+        (
+            port(transfer, true),
+            true,
+            true,
+            true,
+            robot_has,
+            "a pick, the link gone",
+        ),
+        (
+            rack(true),
+            true,
+            true,
+            true,
+            PayloadHolder::Unknown,
+            "a pick fallen off",
+        ),
+    ] {
+        let direction = if receive {
+            TransferDirection::Receive
+        } else {
+            TransferDirection::Deliver
+        };
+        let mut robot = SimRobot::new(&spec, !receive);
+        robot.senses_load = senses;
+        let mut work = robot.begin(&step(&spec, direction, 0), 0);
+        let (mut now, mut faulted) = (0, false);
+        while !work.landed() {
+            assert!(now < GIVE_UP_MS, "{what}: never landed");
+            let ended = robot.cycle(&mut work, now, &mut faulted);
+            assert!(ended.is_none(), "{what}: {ended:?}");
+            now += CYCLE_MS;
+        }
+        if lost && spec.comm_id.is_some() {
+            robot.world.set_scenario("A1", Scenario::Silent);
+        } else if lost {
+            robot.loaded = false;
+        }
+        robot.left = true;
+        robot.duty.fault = RobotFaultState::EmergencyStop;
+        let result = loop {
+            assert!(now < GIVE_UP_MS, "{what}: it goes on");
+            if let Some(result) = robot.cycle(&mut work, now, &mut faulted) {
+                break result;
+            }
+            now += CYCLE_MS;
+        };
+        let failure = result.unwrap_err();
+        assert_eq!(
+            (failure.phase, failure.payload),
+            (TransferPhase::After, holder),
+            "{what}"
+        );
+    }
+}
+
+/// Runs `step` on `robot` until it ends, and returns how with the work.
+fn work_to_the_end(robot: &mut SimRobot, step: &EquipmentStep) -> (HandshakeFailure, PortWork) {
+    let mut work = robot.begin(step, 0);
+    let (mut now, mut faulted) = (0, false);
+    loop {
+        assert!(now < GIVE_UP_MS);
+        if let Some(result) = robot.cycle(&mut work, now, &mut faulted) {
+            return (result.unwrap_err(), work);
+        }
+        now += CYCLE_MS;
+    }
+}
+
+/// A payload that stopped on its way hangs there still after work given again in the dock
+/// that moved nothing, whatever the port of that work; one that came out of the dock first
+/// has left what hung there behind.
+#[test]
+fn work_that_moved_nothing_leaves_the_payload_where_it_may_hang() {
+    use crate::port_work::{AboutToLeave, StaysInDock};
+    use probe_fleet_interface::types::LoadAboard;
+
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let pick = step(&spec, TransferDirection::Receive, 0);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.faults_as_it_moves = true;
+    let (failure, work) = work_to_the_end(&mut robot, &pick);
+    assert_eq!(failure.phase, TransferPhase::During);
+    let hangs = work.stands_with(None).expect("in the dock");
+
+    let unheard = AboutToLeave {
+        device: Some(RuntimeMode::Idle),
+        lift_mm: None,
+        own_load: Some(false),
+        pio: PioHeard::default(),
+        told: LoadAboard::Unknown,
+    };
+    assert_eq!(hangs.stays(&unheard), Some(StaysInDock::PayloadBetween));
+
+    let mut robot = docked_at(&spec, false);
+    robot.world.set_scenario("A1", Scenario::Silent);
+    let (failure, work) = work_to_the_end(&mut robot, &pick);
+    assert_eq!(failure.phase, TransferPhase::Before);
+    let still = work.stands_with(Some(&hangs)).expect("in the dock");
+    assert_eq!(still.stays(&unheard), Some(StaysInDock::PayloadBetween));
+    let found_none = work.stands_with(None).expect("in the dock");
+    assert_eq!(
+        found_none.stays(&unheard),
+        None,
+        "nothing hung there before"
+    );
+
+    // Both sensors read, the payload is known to be aboard, unless the module has talked
+    // to another port since: what it hears may be that one's.
+    let clear = AboutToLeave {
+        own_load: Some(true),
+        pio: PioHeard {
+            sample: Some(probe_device::PioSample {
+                inputs: 0,
+                link: probe_device::PioLink::Connected,
+            }),
+            ..PioHeard::default()
+        },
+        ..unheard.clone()
+    };
+    assert_eq!(still.stays(&clear), None);
+    let other = PortSpec {
+        comm_id: Some("STK09Z".into()),
+        ..spec.clone()
+    };
+    let mut robot = docked_at(&other, false);
+    robot.world.set_scenario("A1", Scenario::Silent);
+    let other = step(&other, TransferDirection::Receive, 0);
+    let (_, work) = work_to_the_end(&mut robot, &other);
+    let still = work.stands_with(Some(&hangs)).expect("in the dock");
+    assert_eq!(still.stays(&clear), Some(StaysInDock::PayloadBetween));
+
+    // It came out, went in again, and failed there before its payload moved.
+    let mut robot = docked_at(&spec, false);
+    robot.world.set_scenario("A1", Scenario::StallAt(4));
+    let mut work = robot.begin(&pick, 0);
+    let (mut now, mut faulted) = (0, false);
+    while ends(&robot).len() < 2 || !work.docked() {
+        assert!(now < GIVE_UP_MS);
+        assert!(robot.cycle(&mut work, now, &mut faulted).is_none());
+        now += CYCLE_MS;
+    }
+    robot.left = true;
+    robot.duty.fault = RobotFaultState::EmergencyStop;
+    while robot.cycle(&mut work, now, &mut faulted).is_none() {
+        assert!(now < GIVE_UP_MS);
+        now += CYCLE_MS;
+    }
+    let new = work.stands_with(Some(&hangs)).expect("in the dock");
+    assert_eq!(new.stays(&unheard), None, "the robot was out of the dock");
 }

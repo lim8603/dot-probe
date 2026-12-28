@@ -417,6 +417,8 @@ pub struct SimPorts {
     pub set_up_door: DoorSetUp,
     /// Where its transfer device moves a payload: the port set up last.
     pub transfer_peer: TransferPeer,
+    /// The robot's lines as the equipment last saw them.
+    pub robot_lines: std::sync::Arc<std::sync::atomic::AtomicU8>,
 }
 
 /// How often the PIO module reads its equipment, in ms: as often as the
@@ -795,8 +797,10 @@ fn attach_payload_sensor(
 #[cfg(feature = "virtual")]
 fn sim_ports(equipment: crate::sim_equipment::SimulatedEquipment) -> SimPorts {
     let transfer_peer = equipment.transfer_peer();
+    let robot_lines = equipment.robot_lines();
     let doors = equipment.clone();
     SimPorts {
+        robot_lines,
         set_up: Box::new(move |step| equipment.set_up(step)),
         set_up_door: Box::new(move |pass| doors.set_up_door(pass)),
         transfer_peer,
