@@ -63,7 +63,7 @@ describe('held mission words', () => {
     const now = 1_800_000_000_000;
     const known = (evidence: string | null, minutesAgo = 3) =>
       heldGrounds(t, row({ evidence, known_at_ms: now - minutesAgo * 60_000 }), now);
-    expect(known('robot_sensor')).toEqual({ text: '로봇 센서 · 3분 전', check: false });
+    expect(known('robot_sensor')).toEqual({ text: '로봇 적재 센서 · 3분 전', check: false });
     expect(known('equipment_sensor')).toEqual({ text: '설비 신호 · 3분 전', check: false });
     expect(known('person')).toEqual({ text: '사람이 확인 · 3분 전', check: false });
     expect(known('progress')).toEqual({ text: '작업 진행으로 추정 · 3분 전', check: true });
