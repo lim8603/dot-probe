@@ -156,11 +156,11 @@ feature/<좌석>-<주제> · release/x.y.z · hotfix/x.y.z
 # GitHub Actions 기본 매트릭스
 strategy:
   matrix:
-    os: [ubuntu-latest, windows-latest, macos-latest]
+    os: [ubuntu-latest, windows-latest] # macOS = ci-macos.yml
     rust: [stable]
 ```
 
-- 모든 PR에서 3개 OS 빌드 + 테스트 통과 필수
+- 푸시 · PR = Linux · Windows 빌드와 시험 통과 필수. macOS = 매일 밤과 릴리즈 · 핫픽스를 `main` 에 합치기 전(`ci-macos.yml`)
 - WASM 빌드는 Linux runner에서만 실행 (wasm-pack)
 
 ---
