@@ -398,6 +398,23 @@ async fn resuming_may_say_where_the_payload_is() {
         let (status, answer) = call(port, "POST", &path, body, Some(&token)).await;
         assert_eq!(status, expected, "{body}: {answer}");
     }
+    let withdrawn = format!("/missions/{}/resume", known.withdrawn);
+    for (path, body, code) in [
+        (&withdrawn, "", "fleet.mission_not_resumable"),
+        (
+            &path,
+            r#"{"payload":"at_equipment"}"#,
+            "fleet.payload_not_aboard",
+        ),
+        (
+            &path,
+            r#"{"payload":"between"}"#,
+            "fleet.transfer_not_midway",
+        ),
+    ] {
+        let (_, answer) = call(port, "POST", path, body, Some(&token)).await;
+        assert!(answer.contains(code), "{body}: {answer}");
+    }
 }
 
 #[tokio::test]

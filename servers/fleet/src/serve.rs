@@ -5293,9 +5293,9 @@ fn hold_refusal(error: crate::payload_hold::HoldError) -> AxumResponse {
     use crate::payload_hold::HoldError;
     let (status, code) = match error {
         HoldError::NotHeld => (StatusCode::NOT_FOUND, codes::MISSION_NOT_HELD),
-        HoldError::NotResumable | HoldError::PayloadNotAboard | HoldError::NotMidway => {
-            (StatusCode::CONFLICT, codes::MISSION_NOT_RESUMABLE)
-        }
+        HoldError::NotResumable => (StatusCode::CONFLICT, codes::MISSION_NOT_RESUMABLE),
+        HoldError::PayloadNotAboard => (StatusCode::CONFLICT, codes::PAYLOAD_NOT_ABOARD),
+        HoldError::NotMidway => (StatusCode::CONFLICT, codes::TRANSFER_NOT_MIDWAY),
         HoldError::NotRedirectable => (StatusCode::CONFLICT, codes::MISSION_NOT_REDIRECTABLE),
         HoldError::UnknownPlace => (StatusCode::BAD_REQUEST, codes::UNKNOWN_PLACE),
     };

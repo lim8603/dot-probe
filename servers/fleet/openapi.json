@@ -5163,6 +5163,8 @@
           "fleet.estop_unread",
           "fleet.mission_not_held",
           "fleet.mission_not_resumable",
+          "fleet.payload_not_aboard",
+          "fleet.transfer_not_midway",
           "fleet.mission_not_redirectable",
           "fleet.unknown_place",
           "fleet.unknown_robot",
