@@ -65,7 +65,6 @@ describe('held mission words', () => {
       heldGrounds(t, row({ evidence, known_at_ms: now - minutesAgo * 60_000 }), now);
     expect(known('robot_sensor')).toEqual({ text: '로봇 센서 · 3분 전', check: false });
     expect(known('equipment_sensor')).toEqual({ text: '설비 신호 · 3분 전', check: false });
-    expect(known('handshake')).toEqual({ text: '설비와 신호를 주고받아 끝낸 이재 · 3분 전', check: false });
     expect(known('person')).toEqual({ text: '사람이 확인 · 3분 전', check: false });
     expect(known('progress')).toEqual({ text: '작업 진행으로 추정 · 3분 전', check: true });
     expect(known('port_sensor')).toEqual({ text: '포트에 센서가 있으나 관제가 값을 읽지 않음 · 3분 전', check: true });
@@ -74,6 +73,13 @@ describe('held mission words', () => {
     expect(known('toString')).toEqual({ text: '근거를 모름 · 3분 전', check: true });
     expect(known(null)).toBeNull();
     expect(heldGrounds(t, row({}), now)).toBeNull();
+  });
+
+  it('takes a handshake for where a payload was put down, not for one still aboard', () => {
+    const known = (kind: string) => heldGrounds(t, row({ evidence: 'handshake', place: { kind } }), null);
+    expect(known('destination')).toEqual({ text: '설비와 신호를 주고받아 끝낸 이재', check: false });
+    // Taken on by signals, it may have been taken off by hand since the robot stands.
+    expect(known('on_robot')).toEqual({ text: '설비와 신호를 주고받아 끝낸 이재', check: true });
   });
 
   it('words the time since in its largest unit, and leaves out one it cannot tell', () => {

@@ -4750,7 +4750,8 @@ test('held missions - how the place of a payload is known stands in the list, th
     known_at_ms: now - 2 * 3_600_000,
     place: { kind: 'on_robot', robot_id: FAULT_ROBOT.robot_id },
   };
-  await mockHeld(page, [read, inferred, HELD_ROWS[2]]);
+  const rows = [read, inferred, HELD_ROWS[2]];
+  await mockHeld(page, rows);
   await mockFleetSocket(page, frame({ wall_time_ms: now }));
   await page.goto('/fleet');
   await page.locator('[data-kpi="held"]').click();
@@ -4772,6 +4773,20 @@ test('held missions - how the place of a payload is known stands in the list, th
   // Picking the row picks its robot, whose popup says the same.
   await card(read).click();
   await expect(page.locator('[data-popup-held-grounds="confirmed"]')).toHaveText(`로봇 위 · ${by.robot_sensor} · 3분 전`);
+
+  // Taken on by signals and not seen since, it asks for a look in every place that names it.
+  rows.splice(0, rows.length, { ...read, evidence: 'handshake', resumable: true });
+  await page.reload();
+  await page.locator('[data-kpi="held"]').click();
+  await expect(card(read).locator('[data-held-grounds="check"]')).toContainText(`${by.handshake} · 3분 전`);
+  for (const act of ['resume', 'redirect']) {
+    await card(read).locator(`[data-held-${act}]`).click();
+    await expect(dialog.locator('[data-held-grounds="check"]')).toContainText(check);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  }
+  await card(read).click();
+  await expect(page.locator('[data-popup-held-grounds="check"]')).toContainText(check);
 });
 
 test('held missions - sending a payload elsewhere takes a place the layout has and says what arrival reports', async ({

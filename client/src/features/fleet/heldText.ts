@@ -71,7 +71,7 @@ const UNCONFIRMED = ['progress', 'port_sensor'] as const;
 export interface HeldGrounds {
   /** What says it, and how long ago the fleet learned it. */
   text: string;
-  /** Nothing read or saw the payload, so a person has to look before going by the place. */
+  /** Nothing says that the payload is there now, so a person has to look before going by the place. */
   check: boolean;
 }
 
@@ -87,15 +87,18 @@ function ago(t: FleetT, nowMs: number, atMs: number): string {
 /**
  * How the place of `row`'s payload is known, or null where the fleet does not say: the place is not
  * known, or the row was kept before the fleet noted it. Grounds this console has no words for count
- * as unconfirmed. `wallNowMs` is the fleet's wall clock; without it the time is left out.
+ * as unconfirmed. So does a handshake for a payload aboard: it says that the payload was taken on,
+ * not that it stayed, and people do take one off a robot that stands. `wallNowMs` is the fleet's
+ * wall clock; without it the time is left out.
  */
 export function heldGrounds(t: FleetT, row: HeldMission, wallNowMs: number | null | undefined): HeldGrounds | null {
-  const { evidence, known_at_ms: knownAt } = row;
+  const { evidence, known_at_ms: knownAt, place } = row;
   if (!evidence) return null;
   const confirming = CONFIRMING.find((known) => known === evidence);
   const by = t(`held.grounds.by.${confirming ?? UNCONFIRMED.find((known) => known === evidence) ?? 'unknown'}`);
   const since = knownAt != null && wallNowMs != null ? ago(t, wallNowMs, knownAt) : null;
-  return { text: [by, since].filter(Boolean).join(' · '), check: confirming === undefined };
+  const onlyLoaded = confirming === 'handshake' && place.kind === 'on_robot';
+  return { text: [by, since].filter(Boolean).join(' · '), check: confirming === undefined || onlyLoaded };
 }
 
 /** A step that hands a payload over: failed, it may have moved the payload or not. */
