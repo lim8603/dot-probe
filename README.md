@@ -4,6 +4,10 @@ Fleet control for mobile robots in factories, written in Rust: a fleet server, a
 site editor with a web console, the robot's own control server, and simulators
 to try all of it without a robot.
 
+![The live map of a battery plant: robots drive along links between workstations, junctions turn orange when reserved and blue when a robot is in them, and robots with an alarm are ringed in amber](docs/images/fleet.gif)
+
+<sub>A generated battery plant with 50 virtual robots, half a minute at three times the speed.</sub>
+
 > **Pre-release (0.1.0).** Probe is under active development and is not meant
 > to run a real site. It carries no safety certification, its APIs and data
 > formats may change without notice, and its defaults are for development
@@ -26,6 +30,12 @@ to try all of it without a robot.
   as a real one.
 - **Updates software.** Signed packages, installed by an agent on each host that
   checks the signature again and rolls back when a health check fails.
+
+| ![A robot picked on the live map: its speed, battery, load, destination and planned route, with buttons to follow it, send it a position or stop it, beside the list of missions](docs/images/robot.png) | ![The same map rewound by three minutes, framed in orange and marked as not real-time, with the events up to that moment beside it](docs/images/rewind.png) |
+|---|---|
+| **Live map.** One robot's speed, load and route. | **Rewind.** The same map as it was three minutes ago. |
+| ![The layout editor: nodes, one-way links, junctions and docks around the equipment, and the position and ports of the buffer rack picked](docs/images/layout-editor.png) | ![The list of checks a site was promoted on, each marked as passed or not run, with what it looked at](docs/images/promotion-checks.png) |
+| **Layout editor.** Nodes, links, junctions and docks. | **Promotion checks.** What has to hold before a layout goes live. |
 
 ## How it fits together
 
