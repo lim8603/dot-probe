@@ -3703,12 +3703,13 @@ mod mqtt_tracer {
         }
     }
 
-    /// A broker that sends `last` once `go` says so and ends the connection with it, so a
-    /// robot reads both at once, then takes the robot's next dial. Returns its port and what
-    /// the robot sends on that second connection.
+    /// A broker that sends `last` once `go` says so and ends the connection with it, says
+    /// so on `ended`, then takes the robot's next dial. Returns its port and what the robot
+    /// sends on that second connection.
     fn broker_ending_with(
         last: rumqttc::Publish,
         go: mpsc::Receiver<()>,
+        ended: mpsc::Sender<()>,
     ) -> (u16, mpsc::Receiver<Packet>) {
         use std::io::Write as _;
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -3723,6 +3724,7 @@ mod mqtt_tracer {
             last.write(&mut bytes).unwrap();
             first.write_all(&bytes).unwrap();
             first.shutdown(std::net::Shutdown::Write).unwrap();
+            ended.send(()).unwrap();
 
             let (second, _) = listener.accept().unwrap();
             accept_robot(second, &heard);
@@ -3747,25 +3749,42 @@ mod mqtt_tracer {
         );
         last.pkid = 1;
         let (go, gone) = mpsc::channel();
-        let (port, hearing) = broker_ending_with(last, gone);
-        let boot = tokio::runtime::Runtime::new().unwrap();
-        boot.block_on(MqttConduitRobot::new(robot_id).serve("127.0.0.1".to_owned(), port))
+        let (ended, end) = mpsc::channel();
+        let (port, hearing) = broker_ending_with(last, gone, ended);
+        // The robot runs only inside `block_on`. It is not there while the broker sends the
+        // dispatch and ends the connection, so it always finds the two together: one that
+        // read the dispatch alone would answer it on the connection about to end.
+        let boot = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
             .unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        boot.block_on(async {
+            let robot = MqttConduitRobot::new(robot_id);
+            robot.serve("127.0.0.1".to_owned(), port).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        });
         go.send(()).unwrap();
+        end.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(50));
 
         let told = [ack_topic(robot_id), announce_topic(robot_id)];
-        let first = loop {
-            let packet = hearing
-                .recv_timeout(Duration::from_secs(30))
-                .expect("the robot is back");
-            if let Packet::Publish(p) = packet
-                && told.contains(&p.topic)
-            {
-                break p.topic;
-            }
-        };
-        assert_eq!(first, told[0]);
+        let answered = told[0].clone();
+        let first = boot.block_on(async {
+            let heard = tokio::task::spawn_blocking(move || {
+                loop {
+                    let packet = hearing
+                        .recv_timeout(Duration::from_secs(30))
+                        .expect("the robot is back");
+                    if let Packet::Publish(p) = packet
+                        && told.contains(&p.topic)
+                    {
+                        break p.topic;
+                    }
+                }
+            });
+            heard.await.unwrap()
+        });
+        assert_eq!(first, answered);
     }
 
     /// A robot whose first dial the broker drops dials again and connects.
