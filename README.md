@@ -1,13 +1,44 @@
-# probe
-Probe is a simulation-first robotics operations framework.
+# Probe
 
-Development started in March 2026.
+Fleet control for mobile robots in factories, written in Rust: a fleet server, a
+site editor with a web console, the robot's own control server, and simulators
+to try all of it without a robot.
 
 > **Pre-release (0.1.0).** Probe is under active development and is not meant
 > to run a real site. It carries no safety certification, its APIs and data
 > formats may change without notice, and its defaults are for development
 > only. See [Known limitations](#known-limitations) before running it anywhere
 > other people or machines can reach.
+
+## What it does
+
+- **Runs a fleet.** Takes orders from the system above, turns them into
+  missions, picks a robot for each, and keeps the robots out of each other's way
+  on a map of nodes and links. Orders are kept in a ledger, so a restarted fleet
+  server goes on with those under way.
+- **Prepares a site.** Draw the layout over a CAD background, place equipment and
+  chargers, and define robot models and jobs. A set of checks has to pass before
+  a layout goes live.
+- **Shows what happens, and what happened.** A live map with robots, orders and
+  alarms, and a rewind on the same map.
+- **Simulates first.** A virtual robot runs the robot server's own control and
+  safety code on virtual devices, and reaches the fleet over the same MQTT link
+  as a real one.
+- **Updates software.** Signed packages, installed by an agent on each host that
+  checks the signature again and rolls back when a health check fails.
+
+## How it fits together
+
+```mermaid
+flowchart TB
+  console["Console (client)"] -->|REST| solution["Solution server<br/>layouts, models, users, releases"]
+  console -->|WebSocket| fleet["Fleet server<br/>orders, missions, traffic, alarms"]
+  solution <-->|gRPC| fleet
+  host["Upstream system<br/>or order-sim"] -->|gRPC| fleet
+  robots["Robot servers<br/>or robot-sim"] -->|MQTT| fleet
+  vda["VDA 5050 robots<br/>or vda-robot"] -->|MQTT| fleet
+  agent["Agent, one per host"] <-->|gRPC| solution
+```
 
 ## Known limitations
 
@@ -42,7 +73,7 @@ never against a real one.
 | `cancelOrder`, `startPause`, `stopPause` | Yes |
 | State, errors, battery, safety state, connection, factsheet | Yes, shown and raised as alarms |
 | Map check (the robot must have the fleet's map enabled) | Yes |
-| Emergency stop from the fleet | No such command in the standard: the fleet asks for a pause and says so |
+| Emergency stop from the fleet | No such command in the specification: the fleet asks for a pause and says so |
 | Ports, chargers and doors where the robot exchanges signals with equipment | No: the robot gets no such work |
 | Zones (`zoneSet`, `responses`), corridors, map download, certificate update | Not yet |
 | `visualization` | Not read |
@@ -51,10 +82,26 @@ never against a real one.
 Topics are `/tenants/{robot id}/vda5050/{topic}`, and a robot signs in with its own
 client certificate.
 
+## Repository
+
+| Folder | Holds |
+|---|---|
+| `servers/` | The programs: `solution`, `fleet`, `robot`, `agent`, and the simulators `robot-sim`, `order-sim` and `vda-robot` |
+| `client/` | The web console (React, TypeScript) |
+| `core/` | What the servers share: world model, events, clock, motion, alarms, TLS |
+| `ports/` | The contracts a plugin implements |
+| `plugins/` | Implementations: robot links, devices, planning and traffic strategies |
+| `proto/` | gRPC and MQTT message definitions |
+| `data/` | Reference sites of 50 to 300 robots, and the facts they are built from |
+| `deploy/` | Local stack, containers and drills |
+| `docs/` | Safety, security, hardware and policy documents, mostly in Korean |
+| `.cowork/` | Design decisions, plans and reviews, in Korean |
+
 ## Plans
 
 `.cowork/` holds how Probe is designed and built, work not started included. Plans
-there may change or be dropped, and are not a promise.
+there may change or be dropped, and are not a promise. Development started in
+March 2026.
 
 ## License
 
