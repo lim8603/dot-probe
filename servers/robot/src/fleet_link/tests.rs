@@ -4308,6 +4308,40 @@ fn work_at_the_dock_the_robot_stands_in_is_taken_only_from_its_contact_node() {
     assert!(job.path.is_empty() && job.dock.is_some());
 }
 
+/// A charge where the robot stands drives it out of the dock in the end, so it is refused
+/// where a drive out would be. Work given again there is taken: it looks at its payload
+/// itself before it comes out.
+#[test]
+fn a_robot_kept_in_the_dock_takes_no_charge_there() {
+    use crate::port_work::StaysInDock;
+
+    let on = docked("f1");
+    let mut link = ready(&on);
+    link.sense_pose(Pose::new(5.0, 0.0, 0.0));
+    let here = pb::DispatchRequest {
+        route: vec!["B".to_owned()],
+        ..charge(&task(1), &on.0)
+    };
+    for stays in StaysInDock::ALL {
+        link.sense_dock(Some(stays));
+        let Dispatch::Refuse(reason) = link.offer(&here) else {
+            panic!("{stays:?}: a charge was taken");
+        };
+        assert_eq!(reason, stays.to_string());
+    }
+    let protocol = PinnedProtocol::new("p-1".into(), 2, "RF".into(), false, transfer_protocol());
+    let again = pb::DispatchRequest {
+        route: vec!["B".to_owned()],
+        ..port_task(&task(2), TransferDirection::Receive, Some(protocol), &on.0)
+    };
+    assert!(!job(&mut link, &again).drives());
+
+    let mut link = ready(&on);
+    link.sense_pose(Pose::new(5.0, 0.0, 0.0));
+    link.sense_dock(None);
+    assert!(!job(&mut link, &here).drives(), "charges where it stands");
+}
+
 /// A pick or drop to finish from midway is taken by a robot that stands docked at the port,
 /// its load sensor reading either way, and refused with a route to drive, off the dock, not
 /// knowing its place, or where the port's protocol takes none up.

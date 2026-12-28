@@ -17,16 +17,16 @@ use super::super::{
     CHARGE_FAILED_RETRY_FIRST_MS, CHARGE_HELD_UNFIT_CODE, CHARGE_NOT_RISING, CHARGE_NOT_RISING_MS,
     CHARGE_RETRY_FIRST_MS, CHARGE_SOC_JUMP_CODE, CHARGE_STOPPED_CODE, CHARGE_TRIP_LATE_CODE,
     CHARGE_WAITING_AFTER_MS, CHARGE_WAITING_CODE, ChargeDone, ChargeStage, ChargerId,
-    DEFAULT_TICK_DT_MS, DRAIN_READ_AFTER_MS, ENDED_TASK_GRACE_MS, FleetCore, FleetPersistSnapshot,
-    HANDSHAKE_STOP_MARGIN_MS, HandshakeCause, HandshakeFailure, HashSet, HeldOnStop,
-    HostOrderState, Interrupt, InterruptIntent, LONG_WAIT_AFTER_MS, MissionId, MissionState,
-    NAVIGATE, OrderState, Overrides, PORT_PROTOCOL_MISSING_CODE, PULLED_OFF_CHARGER_CODE, ParkMove,
-    PinnedProtocol, ProbeEvent, ProtocolExecutor, ROUTE_UNAVAILABLE_CODE, Reach, RejectionReason,
-    ReportedAlarm, RobotInput, RouteGraph, SHADOW_HEAD_ON_CODE, SOC_FELL_CODE,
-    SOC_UNKNOWN_AFTER_MS, SOC_UNKNOWN_CODE, STOP_WAITING_CODE, Settlement, SitePolicy,
-    TRIP_CHECK_MS, TRIP_SLACK, TRIP_STALL_MS, TRIP_SWITCH_GAIN_S, TRIP_SWITCH_SHARE, TaskBinding,
-    TaskSpec, Uuid, WaitTier, WireAlarmGrade, WireAlarmRecovery, WorkDone, WorldContext,
-    WorldParts, ZoneTaxonomy, congestion, node_constraint, restart_state,
+    DEFAULT_TICK_DT_MS, DISPATCH_REFUSED_CODE, DRAIN_READ_AFTER_MS, ENDED_TASK_GRACE_MS, FleetCore,
+    FleetPersistSnapshot, HANDSHAKE_STOP_MARGIN_MS, HandshakeCause, HandshakeFailure, HashSet,
+    HeldOnStop, HostOrderState, Interrupt, InterruptIntent, LONG_WAIT_AFTER_MS, MissionId,
+    MissionState, NAVIGATE, OrderState, Overrides, PORT_PROTOCOL_MISSING_CODE,
+    PULLED_OFF_CHARGER_CODE, ParkMove, PinnedProtocol, ProbeEvent, ProtocolExecutor,
+    ROUTE_UNAVAILABLE_CODE, Reach, RejectionReason, ReportedAlarm, RobotInput, RouteGraph,
+    SHADOW_HEAD_ON_CODE, SOC_FELL_CODE, SOC_UNKNOWN_AFTER_MS, SOC_UNKNOWN_CODE, STOP_WAITING_CODE,
+    Settlement, SitePolicy, TRIP_CHECK_MS, TRIP_SLACK, TRIP_STALL_MS, TRIP_SWITCH_GAIN_S,
+    TRIP_SWITCH_SHARE, TaskBinding, TaskSpec, Uuid, WaitTier, WireAlarmGrade, WireAlarmRecovery,
+    WorkDone, WorldContext, WorldParts, ZoneTaxonomy, congestion, node_constraint, restart_state,
 };
 use super::super::{
     BTreeSet, CHARGE_HELD_LADEN_CODE, CONTRACT_VERSION, PAYLOAD_MISMATCH_CODE,
@@ -146,6 +146,33 @@ fn low_soc_idle_robot_is_dispatched_to_a_reserved_charger() {
     assert_eq!(route, &serde_json::json!(["A", "M", "B"]));
     // Charger was reserved for the robot.
     assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+}
+
+/// A charge its robot refuses, as one that stands in a dock where a payload may hang, stays
+/// the same task and waits longer before each offer, whether the robot has yet to drive to
+/// the charger or stands at it.
+#[test]
+fn a_charge_a_robot_refuses_is_offered_again_after_a_growing_wait() {
+    for (x, kind) in [(0.0, "navigate"), (20.0, "charge")] {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let low = charge_input(robot, x, 0.0, true, 0.2, vec![]);
+        let mut sent: Vec<(u64, Uuid)> = Vec::new();
+        for tick in 0..(40_000 / DEFAULT_TICK_DT_MS) {
+            let decision = core.begin_tick(std::slice::from_ref(&low));
+            for dispatch in decision.dispatches {
+                assert_eq!(dispatch.spec.task_type, kind);
+                sent.push((tick * DEFAULT_TICK_DT_MS, dispatch.task_uuid));
+                core.refuse_dispatch(dispatch.task_uuid, robot, "the payload may hang");
+            }
+            core.finish_tick();
+        }
+        assert!((3..=8).contains(&sent.len()), "{kind}: {sent:?}");
+        assert!(sent.iter().all(|(_, task)| *task == sent[0].1), "{sent:?}");
+        let gaps: Vec<u64> = sent.windows(2).map(|w| w[1].0 - w[0].0).collect();
+        assert!(gaps.windows(2).all(|w| w[1] > w[0]), "{kind}: {gaps:?}");
+        assert!(alarm_on(&core, DISPATCH_REFUSED_CODE, robot));
+    }
 }
 
 /// A robot that needs charging is sent to the free charger it reaches

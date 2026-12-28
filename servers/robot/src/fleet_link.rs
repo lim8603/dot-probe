@@ -1333,10 +1333,11 @@ impl Link {
         };
         let leaves = |job: Job| {
             let moving = || self.device_moves && self.starts_at_a_dock(msg);
-            let stays = self
-                .stays
-                .or_else(|| moving().then_some(StaysInDock::DeviceMoves));
-            match stays.filter(|_| job.drives()) {
+            // A charge where the robot stands ends with the drive out of the dock, and looks
+            // at no payload before it.
+            let charges = (job.equipment.as_ref()).is_some_and(|step| step.direction.is_none());
+            let stays = self.stays.filter(|_| job.drives() || charges);
+            match stays.or_else(|| (job.drives() && moving()).then_some(StaysInDock::DeviceMoves)) {
                 Some(stays) => Err(stays.to_string()),
                 None => Ok(job),
             }

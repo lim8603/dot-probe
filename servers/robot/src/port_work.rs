@@ -580,6 +580,8 @@ pub struct PortWork {
     said: bool,
     /// Where the payload was as the handshake failed; `None` until it does.
     failed_in: Option<Phase>,
+    /// The robot, to come out of the dock first, was kept in it for its payload.
+    kept_in: bool,
     /// What the robot's last work left hanging in the dock this work begins in, and what the
     /// fleet says is aboard for it; `None` when nothing may. See
     /// [`goes_on_from`](Self::goes_on_from).
@@ -745,6 +747,7 @@ impl PortWork {
             moved_off_way: false,
             said: false,
             failed_in: None,
+            kept_in: false,
             hangs: None,
             drawn: dock.clone(),
             began: (at.x, at.y),
@@ -1212,7 +1215,10 @@ impl PortWork {
                     commands.load_mismatch = true;
                 }
                 Event::TransferFault(_) => commands.transfer_fault = true,
-                Event::PayloadAstray => commands.load_mismatch = true,
+                Event::PayloadAstray => {
+                    self.kept_in = true;
+                    commands.load_mismatch = true;
+                }
                 Event::TimedOut(stage) => {
                     self.timed_out = true;
                     commands.stage_timeout = Some(*stage);
@@ -1610,7 +1616,8 @@ impl PortWork {
     /// one that may hang there: `before` stands.
     #[must_use]
     pub fn stands_with(&self, before: Option<&LeftInDock>) -> Option<LeftInDock> {
-        let moved_nothing = self.charge.is_some() || self.failed_in == Some(Phase::Before);
+        let moved_nothing =
+            self.charge.is_some() || self.kept_in || self.failed_in == Some(Phase::Before);
         let as_found = self.on_dock && self.stayed && moved_nothing;
         before
             .filter(|_| as_found)
@@ -1625,7 +1632,8 @@ impl PortWork {
     /// it; `None` when nothing may.
     fn still_hangs(&self, before: &LeftInDock) -> Option<LeftInDock> {
         before.may_hang.then(|| LeftInDock {
-            unheard: before.unheard || before.plan.peer != self.plan.peer,
+            // The module talks to this work's peer from here on, the one before or not.
+            unheard: before.plan.peer != self.plan.peer,
             ..before.clone()
         })
     }
@@ -2117,7 +2125,7 @@ pub struct LeftInDock {
     /// The work ended with the payload on its way: it may hang between the two until the
     /// sensors say otherwise. One that ended before or after left it at either end.
     may_hang: bool,
-    /// Later work in the dock had the PIO module talk to other equipment: what it hears
+    /// The last work in the dock had the PIO module talk to other equipment: what it hears
     /// may no longer be this port's, and tells nothing.
     unheard: bool,
     dock: Dock,

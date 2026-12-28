@@ -475,6 +475,73 @@ fn work_given_again_over_signals_goes_by_both_sensors() {
     assert!(robot.paths.is_empty(), "the port it hung at is another");
 }
 
+/// Work at another port of the same dock, kept in it for the payload that hangs at the first,
+/// leaves the robot knowing of that one however often it is given: neither it nor a drive
+/// takes the robot out. Given its own work again the module hears the first port once more,
+/// and the robot comes out.
+#[test]
+fn a_payload_that_hangs_at_one_port_is_not_forgotten_for_work_at_another() {
+    use crate::port_work::{AboutToLeave, StaysInDock};
+
+    let [transfer, _, _] = seeded_bodies();
+    let receive = TransferDirection::Receive;
+    let first = port(transfer, true);
+    let other = PortSpec {
+        comm_id: Some("STK09Z".into()),
+        ..first.clone()
+    };
+    let mut hangs = docked_at(&first, false)
+        .begin(&step(&first, receive, 0), 0)
+        .left_in_dock()
+        .unwrap();
+    let mut offer = |spec: &PortSpec, silent: bool| {
+        let mut robot = docked_at(spec, false);
+        if silent {
+            robot.world.set_scenario("A1", Scenario::Silent);
+        }
+        let mut work = robot.begin(&step(spec, receive, 0), 0);
+        work.goes_on_from(&hangs, LoadAboard::Unknown);
+        let (mut now, mut faulted) = (0, false);
+        let result = loop {
+            assert!(now < GIVE_UP_MS);
+            if let Some(result) = robot.cycle(&mut work, now, &mut faulted) {
+                break result;
+            }
+            now += CYCLE_MS;
+        };
+        let left = work.stands_with(Some(&hangs));
+        let drive = left.as_ref().and_then(|left| {
+            left.stays(&AboutToLeave {
+                device: Some(RuntimeMode::Idle),
+                lift_mm: None,
+                own_load: Some(robot.loaded),
+                pio: PioHeard {
+                    sample: robot.pio.latest_sample(),
+                    ..PioHeard::default()
+                },
+                told: LoadAboard::Unknown,
+            })
+        });
+        if let Some(left) = left {
+            hangs = left;
+        }
+        (result.map_err(|f| f.cause), robot.paths.is_empty(), drive)
+    };
+    let stays = Some(StaysInDock::PayloadBetween);
+    for time in 0..3 {
+        assert_eq!(
+            offer(&other, false),
+            (Err(Some(HandshakeCause::LoadMismatch)), true, stays),
+            "offer {time}"
+        );
+    }
+    assert_eq!(
+        offer(&other, true),
+        (Err(Some(HandshakeCause::NoSignal)), true, stays)
+    );
+    assert_eq!(offer(&first, false), (Ok(()), false, None));
+}
+
 /// The robot counts as left in the dock until it is back at the entry node, however it got
 /// there: a person who drove it out by hand has it drive on.
 #[test]
