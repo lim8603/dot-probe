@@ -180,7 +180,7 @@ class Programs:
                                        stdout=out, stderr=subprocess.STDOUT,
                                        env=os.environ | {k: str(v) for k, v in env.items()}, **apart)
         self.started.append((name, process, log))
-        PIDS.write_text(json.dumps([{"name": n, "pid": p.pid, "program": Path(str(p.args[0])).stem}
+        PIDS.write_text(json.dumps([{"name": n, "pid": p.pid, "program": p.args[0]}
                                     for n, p, _ in self.started]), encoding="utf-8")
 
     def check(self):
@@ -215,31 +215,33 @@ def listens(port: int) -> bool:
         return probe.connect_ex(("127.0.0.1", port)) == 0
 
 
-def program_of(pid: int) -> str:
-    """The name of the program a process runs, empty when there is no such process."""
+def runs(pid: int, program: str) -> bool:
+    """Whether the process `pid` runs `program`: an id is given again once its process has ended."""
     if WINDOWS:
         listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
                                 capture_output=True, text=True, errors="replace").stdout
-        found = re.match(r'"([^"]+)"', listed.strip())
-        return Path(found.group(1)).stem if found else ""
-    listed = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True)
-    return Path(listed.stdout.strip()).name
+        return listed.strip().lower().startswith(f'"{Path(program).name.lower()}"')
+    # The command line, not the name: Node gives its process a name of its own.
+    listed = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True)
+    return listed.stdout.startswith(program)
 
 
 def stop() -> bool:
     if not PIDS.exists():
         return False
     for one in reversed(json.loads(PIDS.read_text(encoding="utf-8"))):
-        # A process id is given again once its process has ended, so the name has to match too.
-        # Linux cuts it to 15 characters.
-        running = program_of(one["pid"])
-        if not running or not one["program"].lower().startswith(running.lower()):
+        pid, program = one["pid"], one["program"]
+        if not runs(pid, program):
             continue
         if WINDOWS:
-            subprocess.run(["taskkill", "/PID", str(one["pid"]), "/T", "/F"], capture_output=True)
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
         else:
-            os.killpg(one["pid"], signal.SIGTERM)
-        say(f"stopped {one['name']}")
+            os.killpg(pid, signal.SIGTERM)
+        # Its ports are free only once it is gone.
+        deadline = time.monotonic() + 15
+        while runs(pid, program) and time.monotonic() < deadline:
+            time.sleep(0.2)
+        say(f"{one['name']} (pid {pid}) does not stop" if runs(pid, program) else f"stopped {one['name']}")
     PIDS.unlink()
     return True
 
