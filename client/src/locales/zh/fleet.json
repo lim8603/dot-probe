@@ -699,7 +699,25 @@
       "origin": "出发端口",
       "on_robot": "在机器人上",
       "destination": "到达端口",
+      "near": "{{node}} 附近",
       "unknown": "未知"
+    },
+    "grounds": {
+      "label": "依据",
+      "now": "刚刚",
+      "minutes": "{{n}} 分钟前",
+      "hours": "{{n}} 小时前",
+      "days": "{{n}} 天前",
+      "check": "请现场确认",
+      "by": {
+        "robot_sensor": "机器人传感器",
+        "equipment_sensor": "设备信号",
+        "handshake": "与设备交换信号后完成的移载",
+        "person": "人员确认",
+        "progress": "根据作业进度推断",
+        "port_sensor": "端口有传感器，但管控不读取其值",
+        "unknown": "依据不明"
+      }
     },
     "outcomes": {
       "completed": "完成",
@@ -730,7 +748,8 @@
       "destination": "前往目的地 {{destination}}",
       "step": "继续下一步",
       "between": "从该处继续完成移载",
-      "completes": "订单完成"
+      "completes": "订单完成",
+      "ends": "订单结束 · {{outcome}}"
     },
     "clearedConfirm": "已排除停止原因",
     "clearedFirst": "请先排除停止原因再勾选",

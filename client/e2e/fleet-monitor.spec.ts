@@ -4702,10 +4702,10 @@ test('held missions - a payload stuck between the robot and the equipment is mov
   expect(acts).toEqual([{ path: `/missions/${row.mission_id}/resume`, body: { payload: 'between' } }]);
 });
 
-test('held missions - a failed drop known to be aboard is chosen already, and one at the equipment completes the order', async ({
+test('held missions - a failed drop known to be aboard is chosen already, and one at the equipment ends the order', async ({
   page,
 }) => {
-  // Withdrawn since, it would end as cancelled on arrival; put down already, it is completed.
+  // Withdrawn since, it ends as cancelled: on arrival, or at once where it is put down already.
   const row = { ...HELD_ROWS[1], cause: 'task_failed', judgement: 'present', can_resume: true, stopped_in: 'drop' };
   const acts = await mockHeld(page, [row]);
   await mockFleetSocket(page, heldOrderFrame(row, 1));
@@ -4720,12 +4720,58 @@ test('held missions - a failed drop known to be aboard is chosen already, and on
   await expect(aboard).toContainText(ko.held.next.drop);
   await expect(dialog.locator('[data-resume-ends]')).toContainText(ko.held.outcomes.cancelled);
   await expect(atPort).toContainText(ko.held.found.at_drop);
-  await expect(atPort).toContainText(ko.held.next.completes);
+  await expect(atPort).toContainText(ko.held.next.ends.replace('{{outcome}}', ko.held.outcomes.cancelled));
   await atPort.click();
   await expect(dialog.locator('[data-resume-ends]')).toHaveCount(0);
   await dialog.getByRole('button', { name: ko.held.resume }).click();
   await expect(dialog).toBeHidden();
   expect(acts).toEqual([{ path: `/missions/${row.mission_id}/resume`, body: { payload: 'at_equipment' } }]);
+});
+
+/**
+ * A person has the robot go on by where the payload is, so the screens say how that is known: read or
+ * told, or only reasoned from the work done, which asks for a look before anything moves.
+ */
+test('held missions - how the place of a payload is known stands in the list, the resume dialog and the popup', async ({ page }) => {
+  const now = Date.now();
+  const read = {
+    ...HELD_ROWS[0],
+    cause: 'task_failed',
+    resumable: true,
+    evidence: 'robot_sensor',
+    known_at_ms: now - 3 * 60_000,
+    place: { kind: 'on_robot', robot_id: READY_ROBOT.robot_id, node_id: 'n1' },
+  };
+  const inferred = {
+    ...HELD_ROWS[1],
+    judgement: 'present',
+    can_resume: true,
+    evidence: 'progress',
+    known_at_ms: now - 2 * 3_600_000,
+    place: { kind: 'on_robot', robot_id: FAULT_ROBOT.robot_id },
+  };
+  await mockHeld(page, [read, inferred, HELD_ROWS[2]]);
+  await mockFleetSocket(page, frame({ wall_time_ms: now }));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+
+  const card = (row: { mission_id: string }) => page.locator(`[data-held="${row.mission_id}"]`);
+  const { by, check } = ko.held.grounds;
+  await expect(card(read)).toContainText('로봇 위 · n1 부근');
+  await expect(card(read).locator('[data-held-grounds="confirmed"]')).toHaveText(`${by.robot_sensor} · 3분 전`);
+  await expect(card(inferred).locator('[data-held-grounds="check"]')).toContainText(`${by.progress} · 2시간 전`);
+  await expect(card(inferred).locator('[data-held-grounds="check"]')).toContainText(check);
+  // A row the fleet gives no grounds for says nothing of them.
+  await expect(card(HELD_ROWS[2]).locator('[data-held-grounds]')).toHaveCount(0);
+
+  await card(inferred).locator('[data-held-resume]').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('[data-held-grounds="check"]')).toContainText(check);
+  await page.keyboard.press('Escape');
+
+  // Picking the row picks its robot, whose popup says the same.
+  await card(read).click();
+  await expect(page.locator('[data-popup-held-grounds="confirmed"]')).toHaveText(`로봇 위 · ${by.robot_sensor} · 3분 전`);
 });
 
 test('held missions - sending a payload elsewhere takes a place the layout has and says what arrival reports', async ({

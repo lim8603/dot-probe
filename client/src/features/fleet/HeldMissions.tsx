@@ -29,11 +29,12 @@ import {
   heldBecause,
   heldCause,
   heldEndsAs,
+  heldGrounds,
   heldNoResume,
   heldMinutes,
   heldOutcome,
   heldPlace,
-  resumeCompletes,
+  resumeEnds,
   resumeNext,
   stoppedStep,
   waitsForPlace,
@@ -59,6 +60,8 @@ const SUGGESTED_PORTS = 6;
 export interface HeldListProps {
   held: HeldMission[];
   nowMs: number | null;
+  /** The fleet's wall clock, for how long ago a payload's place was learned. */
+  wallNowMs: number | null;
   robotName: (robotId: string) => string | null;
   selectedRobotId: string | null;
   onSelectRobot: (robotId: string | null) => void;
@@ -86,6 +89,7 @@ type HeldDialog =
 export function HeldList({
   held,
   nowMs,
+  wallNowMs,
   robotName,
   selectedRobotId,
   onSelectRobot,
@@ -177,10 +181,7 @@ export function HeldList({
                     </Stack>
                   )}
                 </Stack>
-                <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('held.payload')}</Typography>
-                <Typography noWrap sx={{ fontSize: fs.help, fontWeight: 600 }}>
-                  {heldPlace(t, row)}
-                </Typography>
+                <PayloadFacts row={row} wallNowMs={wallNowMs} />
                 {changedTo && (
                   <>
                     <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('held.destination')}</Typography>
@@ -259,6 +260,7 @@ export function HeldList({
           destination={destinationOf(dialog.row.order_id)}
           changed={changedDestinationOf(dialog.row.order_id) !== null}
           stepsLeft={stepsLeftOf(dialog.row.mission_id)}
+          wallNowMs={wallNowMs}
           onClose={() => setDialog(null)}
           onResume={onResume}
         />
@@ -278,6 +280,7 @@ export function HeldList({
           row={dialog.row}
           robot={robotOf(dialog.row)}
           destination={destinationOf(dialog.row.order_id)}
+          wallNowMs={wallNowMs}
           solutionId={solutionId}
           onClose={() => setDialog(null)}
           onRedirect={onRedirect}
@@ -387,6 +390,47 @@ function UnreadableGroup({
   );
 }
 
+/**
+ * Where a held payload is and how that is known, as two rows of the grid around them. A place that
+ * nothing read is marked by a sign and by words asking for a look, not by its colour alone; one the
+ * fleet gives no grounds for says nothing of them.
+ */
+function PayloadFacts({ row, wallNowMs }: { row: HeldMission; wallNowMs: number | null }) {
+  const { t } = useTranslation('fleet');
+  const grounds = heldGrounds(t, row, wallNowMs);
+  return (
+    <>
+      <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('held.payload')}</Typography>
+      <Typography sx={{ fontSize: fs.help, fontWeight: 600, overflowWrap: 'anywhere' }}>{heldPlace(t, row)}</Typography>
+      {grounds && (
+        <>
+          <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint', alignSelf: 'start' }}>{t('held.grounds.label')}</Typography>
+          <Box data-held-grounds={grounds.check ? 'check' : 'confirmed'} sx={{ fontSize: fs.help, fontWeight: 600 }}>
+            {grounds.text}
+            {grounds.check && (
+              <Stack component="span" direction="row" spacing={0.4} alignItems="center" sx={{ color: 'probe.warningText', fontWeight: 700 }}>
+                <WarningIcon sx={{ fontSize: 12 }} />
+                <span>{t('held.grounds.check')}</span>
+              </Stack>
+            )}
+          </Box>
+        </>
+      )}
+    </>
+  );
+}
+
+/** The same in a dialog that acts on the place being right; nothing where the fleet gives no grounds. */
+function PayloadGrounds({ row, wallNowMs }: { row: HeldMission; wallNowMs: number | null }) {
+  const { t } = useTranslation('fleet');
+  if (!heldGrounds(t, row, wallNowMs)) return null;
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 1.5, rowGap: 0.5, alignItems: 'center' }}>
+      <PayloadFacts row={row} wallNowMs={wallNowMs} />
+    </Box>
+  );
+}
+
 /** The dialog subtitle: which order, which robot, why it stopped. */
 function heldSubtitle(t: FleetT, row: HeldMission, robot: string): string {
   return [row.external_id, robot, heldBecause(t, row)].join(' · ');
@@ -409,6 +453,7 @@ function ResumeHeldDialog({
   destination,
   changed,
   stepsLeft,
+  wallNowMs,
   onClose,
   onResume,
 }: {
@@ -421,6 +466,7 @@ function ResumeHeldDialog({
   changed: boolean;
   /** The steps left, the one it stopped in included; null when the frame has the mission no more. */
   stepsLeft: number | null;
+  wallNowMs: number | null;
   onClose: () => void;
   onResume: (missionId: string, found: PayloadFound | null) => Promise<void>;
 }) {
@@ -438,8 +484,8 @@ function ResumeHeldDialog({
     step !== null && found === null ? t('held.pickWhere') : midway && !cleared ? t('held.clearedFirst') : null;
   // Withdrawn or overdue, it resumes only to a place the upstream has named since, and ends as that says.
   const ends = row.outcome !== 'mission_failed';
-  // An order the resume itself completes has no arrival left to report.
-  const arrives = step === null || (found !== null && !resumeCompletes(step, found, stepsLeft));
+  // An order the resume itself ends has no arrival left to report.
+  const arrives = step === null || (found !== null && !resumeEnds(step, found, stepsLeft));
   return (
     <FormDialogFrame
       open
@@ -466,6 +512,7 @@ function ResumeHeldDialog({
       submitWhy={why ?? undefined}
       banner={error ? <Alert severity="error" sx={{ mb: 2 }}>{t('held.failed', { reason: error })}</Alert> : undefined}
     >
+      <PayloadGrounds row={row} wallNowMs={wallNowMs} />
       {step ? (
         <WhereChoice
           mark="data-resume-option"
@@ -474,7 +521,7 @@ function ResumeHeldDialog({
           options={places.map((value) => ({
             value,
             label: t(value === 'at_equipment' ? `held.found.at_${step}` : `held.found.${value}`),
-            note: resumeNext(t, step, value, stepsLeft, destination),
+            note: resumeNext(t, step, value, stepsLeft, destination, ends ? heldEndsAs(t, row) : null),
           }))}
         />
       ) : (
@@ -524,6 +571,7 @@ function RedirectHeldDialog({
   row,
   robot,
   destination,
+  wallNowMs,
   solutionId,
   onClose,
   onRedirect,
@@ -532,6 +580,7 @@ function RedirectHeldDialog({
   robot: string;
   /** The order's own destination; null when the live frame no longer carries the order. */
   destination: string | null;
+  wallNowMs: number | null;
   solutionId: string | null;
   onClose: () => void;
   onRedirect: (missionId: string, place: string) => Promise<void>;
@@ -591,6 +640,7 @@ function RedirectHeldDialog({
       submitWhy={why ?? undefined}
       banner={error ? <Alert severity="error" sx={{ mb: 2 }}>{t('held.failed', { reason: error })}</Alert> : undefined}
     >
+      <PayloadGrounds row={row} wallNowMs={wallNowMs} />
       <Stack spacing={1}>
         <TextField
           autoFocus

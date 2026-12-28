@@ -7,19 +7,20 @@ import {
   hasRobot,
   heldBecause,
   heldEndsAs,
+  heldGrounds,
   heldNoResume,
   heldPlace,
   oldestHeldMinutes,
-  resumeCompletes,
+  resumeEnds,
   resumeNext,
   stoppedStep,
 } from './heldText';
 
 /** A `t` over the Korean fleet bundle, enough for these words. */
-const t = ((key: string, opts?: { defaultValue?: string; destination?: string }) => {
+const t = ((key: string, opts?: { defaultValue?: string } & Record<string, unknown>) => {
   const value = key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown>)?.[part], ko);
   return typeof value === 'string'
-    ? value.replace('{{destination}}', opts?.destination ?? '')
+    ? value.replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(opts?.[name] ?? ''))
     : (opts?.defaultValue ?? key);
 }) as unknown as TFunction<'fleet'>;
 
@@ -49,6 +50,42 @@ describe('held mission words', () => {
     // An unknown place already says it is unknown.
     expect(heldPlace(t, row({ judgement: 'unknown', place: { kind: 'unknown' } }))).toBe('모름');
     expect(heldPlace(t, row({ place: { kind: 'named', place: '창고 뒤편' } }))).toBe('창고 뒤편');
+  });
+
+  it('says by which node a robot stands with it, except beside the robot itself', () => {
+    const aboard = row({ place: { kind: 'on_robot', robot_id: 'r', node_id: 'N-12' } });
+    expect(heldPlace(t, aboard)).toBe('로봇 위 · N-12 부근');
+    expect(heldPlace(t, aboard, { node: false })).toBe('로봇 위');
+    expect(heldPlace(t, row({}))).toBe('로봇 위');
+  });
+
+  it('says how the place is known, and asks for a look where nothing read the payload', () => {
+    const now = 1_800_000_000_000;
+    const known = (evidence: string | null, minutesAgo = 3) =>
+      heldGrounds(t, row({ evidence, known_at_ms: now - minutesAgo * 60_000 }), now);
+    expect(known('robot_sensor')).toEqual({ text: '로봇 센서 · 3분 전', check: false });
+    expect(known('equipment_sensor')).toEqual({ text: '설비 신호 · 3분 전', check: false });
+    expect(known('handshake')).toEqual({ text: '설비와 신호를 주고받아 끝낸 이재 · 3분 전', check: false });
+    expect(known('person')).toEqual({ text: '사람이 확인 · 3분 전', check: false });
+    expect(known('progress')).toEqual({ text: '작업 진행으로 추정 · 3분 전', check: true });
+    expect(known('port_sensor')).toEqual({ text: '포트에 센서가 있으나 관제가 값을 읽지 않음 · 3분 전', check: true });
+    // Grounds a newer fleet names are not shown as their code, nor taken for a confirmation.
+    expect(known('lidar_guess')).toEqual({ text: '근거를 모름 · 3분 전', check: true });
+    expect(known('toString')).toEqual({ text: '근거를 모름 · 3분 전', check: true });
+    expect(known(null)).toBeNull();
+    expect(heldGrounds(t, row({}), now)).toBeNull();
+  });
+
+  it('words the time since in its largest unit, and leaves out one it cannot tell', () => {
+    const now = 1_800_000_000_000;
+    const since = (ms: number) => heldGrounds(t, row({ evidence: 'person', known_at_ms: now - ms }), now)?.text;
+    const [minute, hour] = [60_000, 3_600_000];
+    // A fleet clock read a moment before the row's reads as just now, not as minus one minute.
+    expect([-5_000, 59_000, minute, 59 * minute, hour, 23 * hour, 49 * hour].map(since)).toEqual(
+      ['방금', '방금', '1분 전', '59분 전', '1시간 전', '23시간 전', '2일 전'].map((ago) => `사람이 확인 · ${ago}`),
+    );
+    expect(heldGrounds(t, row({ evidence: 'person', known_at_ms: now }), null)?.text).toBe('사람이 확인');
+    expect(heldGrounds(t, row({ evidence: 'person', known_at_ms: null }), now)?.text).toBe('사람이 확인');
   });
 
   it('tells a cancel the fleet refused from one it took, and says what each ends as', () => {
@@ -88,7 +125,7 @@ describe('held mission words', () => {
   it('says that a payload stuck between the two is moved on from there, which ends no order by itself', () => {
     for (const step of ['pick', 'drop'] as const) {
       expect(resumeNext(t, step, 'between', 1, 'P-9')).toBe('그 자리에서 이재를 이어서 끝냄');
-      expect(resumeCompletes(step, 'between', 1)).toBe(false);
+      expect(resumeEnds(step, 'between', 1)).toBe(false);
     }
   });
 
@@ -102,13 +139,18 @@ describe('held mission words', () => {
     expect(resumeNext(t, 'pick', 'on_robot', 1, null)).toBe('주문 완료');
   });
 
-  it('completes the order at once only where the last step is done', () => {
-    expect(resumeCompletes('drop', 'at_equipment', 1)).toBe(true);
-    expect(resumeCompletes('drop', 'at_equipment', 2)).toBe(false);
-    expect(resumeCompletes('drop', 'on_robot', 1)).toBe(false);
-    expect(resumeCompletes('pick', 'at_equipment', 1)).toBe(false);
+  it('ends an order withdrawn or overdue as that, delivered or not', () => {
+    expect(resumeNext(t, 'drop', 'at_equipment', 1, 'P-9', '취소')).toBe('주문 종료 · 취소');
+    expect(resumeNext(t, 'drop', 'on_robot', 1, 'P-9', '취소')).toBe('놓기를 다시 함');
+  });
+
+  it('ends the order at once only where the last step is done', () => {
+    expect(resumeEnds('drop', 'at_equipment', 1)).toBe(true);
+    expect(resumeEnds('drop', 'at_equipment', 2)).toBe(false);
+    expect(resumeEnds('drop', 'on_robot', 1)).toBe(false);
+    expect(resumeEnds('pick', 'at_equipment', 1)).toBe(false);
     // Without the mission in the frame, a drop is the last step and a pick is not.
-    expect([resumeCompletes('drop', 'at_equipment', null), resumeCompletes('pick', 'on_robot', null)]).toEqual([true, false]);
+    expect([resumeEnds('drop', 'at_equipment', null), resumeEnds('pick', 'on_robot', null)]).toEqual([true, false]);
   });
 
   it('knows a row without a robot', () => {

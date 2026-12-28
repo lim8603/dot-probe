@@ -18,6 +18,7 @@ import type { AlarmLive, Robot } from './fleetTypes';
 import type { StopAnswer } from './estop';
 import { fleetFailureOf, type FleetFailure } from './fleetRest';
 import type { HeldMission } from './heldApi';
+import { heldGrounds, heldPlace } from './heldText';
 import OverrideSwitch from './OverrideSwitch';
 import PayloadSettleDialog from './PayloadSettleDialog';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
@@ -270,6 +271,7 @@ export default function RobotPopup({
       ? theme.palette.probe.errorText
       : theme.palette.probe.warningText;
   const mismatch = payload !== null && payload.mismatch !== null;
+  const heldBy = held && heldGrounds(t, held, wallNowMs);
   // A self-check still running or ended short of a pass explains why the robot is standing, so it
   // stays in view; a passed check, or none, is a detail.
   const checkInView = !['allPassed', 'unknown'].includes(selfCheckView(robot.selfCheck).headline);
@@ -409,21 +411,36 @@ export default function RobotPopup({
           {held && (
             <Tooltip title={onOpenHeld ? t('held.view') : ''}>
               <Stack
-                direction="row"
-                alignItems="center"
-                spacing={1}
+                spacing={0.5}
                 data-popup-held={held.mission_id}
                 {...buttonProps(onOpenHeld)}
                 sx={{ ...popupNotice(theme), ...FOCUS_RING, cursor: onOpenHeld ? 'pointer' : 'default' }}
               >
-                <PackageIcon sx={{ fontSize: 15, color: 'warning.dark', flex: 'none' }} />
-                <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'warning.dark', flex: 'none' }}>
-                  {t('held.lock')}
-                </Typography>
-                <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 600, ml: 'auto' }}>
-                  {held.external_id}
-                </Typography>
-                {onOpenHeld && <ChevronIcon sx={{ fontSize: 14, color: 'probe.textFaint', flex: 'none' }} />}
+                <Stack direction="row" alignItems="center" spacing={1}>
+                  <PackageIcon sx={{ fontSize: 15, color: 'warning.dark', flex: 'none' }} />
+                  <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'warning.dark', flex: 'none' }}>
+                    {t('held.lock')}
+                  </Typography>
+                  <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 600, ml: 'auto' }}>
+                    {held.external_id}
+                  </Typography>
+                  {onOpenHeld && <ChevronIcon sx={{ fontSize: 14, color: 'probe.textFaint', flex: 'none' }} />}
+                </Stack>
+                {/* The popup stands at the robot, so where the robot is goes without saying. */}
+                {heldBy && (
+                  <Typography
+                    component="span"
+                    data-popup-held-grounds={heldBy.check ? 'check' : 'confirmed'}
+                    sx={{ fontSize: fs.help, color: 'text.secondary', overflowWrap: 'anywhere' }}
+                  >
+                    {`${heldPlace(t, held, { node: false })} · ${heldBy.text}`}
+                    {heldBy.check && (
+                      <Box component="span" sx={{ fontWeight: 700, color: 'probe.warningText' }}>
+                        {` · ${t('held.grounds.check')}`}
+                      </Box>
+                    )}
+                  </Typography>
+                )}
               </Stack>
             </Tooltip>
           )}

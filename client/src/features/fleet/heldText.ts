@@ -47,17 +47,55 @@ export function heldEndsAs(t: FleetT, row: HeldMission): string {
 
 /**
  * The payload column: where it is, plus "unconfirmed" when the judgement is unknown but a place is
- * still named (an unknown place already says so).
+ * still named (an unknown place already says so). Aboard, it is where the robot stands, by the node
+ * nearest to it; `node` false leaves that out, for a view that shows the robot itself.
  */
-export function heldPlace(t: FleetT, row: HeldMission): string {
-  const { kind, target, place } = row.place;
+export function heldPlace(t: FleetT, row: HeldMission, { node = true }: { node?: boolean } = {}): string {
+  const { kind, target, place, node_id: near } = row.place;
+  const at = node && near ? t('held.places.near', { node: near }) : target;
   const where =
     kind === 'named'
       ? (place ?? '')
-      : [t(`held.places.${kind}`, { defaultValue: kind }), target].filter(Boolean).join(' · ');
+      : [t(`held.places.${kind}`, { defaultValue: kind }), at].filter(Boolean).join(' · ');
   return row.judgement === 'unknown' && kind !== 'unknown'
     ? `${where} · ${t('held.unconfirmed')}`
     : where;
+}
+
+/** What the fleet read or was told of the payload itself, as against what it reasons or trusts. */
+const CONFIRMING = ['robot_sensor', 'equipment_sensor', 'handshake', 'person'] as const;
+/** The rest this console has words for. */
+const UNCONFIRMED = ['progress', 'port_sensor'] as const;
+
+/** How the place of a held payload is known. */
+export interface HeldGrounds {
+  /** What says it, and how long ago the fleet learned it. */
+  text: string;
+  /** Nothing read or saw the payload, so a person has to look before going by the place. */
+  check: boolean;
+}
+
+/** How long ago `atMs` was, in its largest whole unit; both on the fleet's wall clock. */
+function ago(t: FleetT, nowMs: number, atMs: number): string {
+  const minutes = Math.floor((nowMs - atMs) / 60_000);
+  if (minutes < 1) return t('held.grounds.now');
+  if (minutes < 60) return t('held.grounds.minutes', { n: minutes });
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? t('held.grounds.hours', { n: hours }) : t('held.grounds.days', { n: Math.floor(hours / 24) });
+}
+
+/**
+ * How the place of `row`'s payload is known, or null where the fleet does not say: the place is not
+ * known, or the row was kept before the fleet noted it. Grounds this console has no words for count
+ * as unconfirmed. `wallNowMs` is the fleet's wall clock; without it the time is left out.
+ */
+export function heldGrounds(t: FleetT, row: HeldMission, wallNowMs: number | null | undefined): HeldGrounds | null {
+  const { evidence, known_at_ms: knownAt } = row;
+  if (!evidence) return null;
+  const confirming = CONFIRMING.find((known) => known === evidence);
+  const by = t(`held.grounds.by.${confirming ?? UNCONFIRMED.find((known) => known === evidence) ?? 'unknown'}`);
+  const since = knownAt != null && wallNowMs != null ? ago(t, wallNowMs, knownAt) : null;
+  return { text: [by, since].filter(Boolean).join(' · '), check: confirming === undefined };
 }
 
 /** A step that hands a payload over: failed, it may have moved the payload or not. */
@@ -74,10 +112,10 @@ function stepIsDone(step: HandoverStep, found: PayloadFound): boolean {
 }
 
 /**
- * Whether resuming with the payload `found` there completes the order at once: the step is done and
+ * Whether resuming with the payload `found` there ends the order at once: the step is done and
  * nothing follows it. `stepsLeft` counts that step too; where it is null, a drop is taken for the last.
  */
-export function resumeCompletes(step: HandoverStep, found: PayloadFound, stepsLeft: number | null): boolean {
+export function resumeEnds(step: HandoverStep, found: PayloadFound, stepsLeft: number | null): boolean {
   return stepIsDone(step, found) && (stepsLeft === null ? step === 'drop' : stepsLeft <= 1);
 }
 
@@ -86,7 +124,8 @@ const ONE_DELIVERY = 3;
 
 /**
  * What the robot does once resumed with the payload `found` there. The destination is named only
- * where the robot goes there next: an order may have more to pick first.
+ * where the robot goes there next: an order may have more to pick first. `endsAs` words how an order
+ * withdrawn or overdue ends, which being delivered does not change; null for one still wanted.
  */
 export function resumeNext(
   t: FleetT,
@@ -94,10 +133,13 @@ export function resumeNext(
   found: PayloadFound,
   stepsLeft: number | null,
   destination: string | null,
+  endsAs: string | null = null,
 ): string {
   if (found === 'between') return t('held.next.between');
   if (!stepIsDone(step, found)) return t(`held.next.${step}`);
-  if (resumeCompletes(step, found, stepsLeft)) return t('held.next.completes');
+  if (resumeEnds(step, found, stepsLeft)) {
+    return endsAs === null ? t('held.next.completes') : t('held.next.ends', { outcome: endsAs });
+  }
   return step === 'pick' && destination && (stepsLeft ?? ONE_DELIVERY) <= ONE_DELIVERY
     ? t('held.next.destination', { destination })
     : t('held.next.step');
