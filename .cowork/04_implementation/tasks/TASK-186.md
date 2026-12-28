@@ -14,7 +14,7 @@
 | 무엇 | 실측 |
 |---|---|
 | 커미셔닝 조인 | `fleet_client::assigned_serials` → `serial_number = ANY(instances)` (#127 · 2026-08-02) |
-| 검증 · 뷰 · 교체 | `validate_assignments`(UUID · 같은 모델) · 0050 `placements` · `move_assignment_rows` = **개체 id** (`240ff25b` · 2026-09-05) |
+| 검증 · 뷰 · 교체 | `validate_assignments`(UUID · 같은 모델) · 0050 `placements` · `move_assignment_rows` = **개체 id** (`58984a1e` · 2026-09-05) |
 | 결과 | 09-05 이후 검증을 지난 배정은 **Fleet 에 0대**(경고만 남는다) · 화면의 라이브 입력은 쉼표 텍스트라 시리얼을 적으면 422 |
 | e2e 시드 | `instances: SIM_SERIALS`(시리얼) — 데모 솔루션이 있으면 시드가 거기서 끝나(`seed.setup.ts:221`) 가려졌다 · **빈 DB 에서는 422** · CI 에 e2e 없음 |
 | `count` | 커미셔닝이 읽지 않는다 · `move_assignment_rows` 가 「비었고 count 없음」 조건으로만 다룬다 |

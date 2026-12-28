@@ -820,11 +820,11 @@ gRPC 와 함께** 서빙된다(`serve.rs`, ADR-041 *"한쪽만 암호화 = 이�
 
 ### 11-4. 실행 기록 (레이어별)
 
-**백엔드**(`b5bccea`): `order.rs`(`OrderSource::Console`) · `fleet_core.rs`(`process_order` 추출 ·
+**백엔드**(`a19c541`): `order.rs`(`OrderSource::Console`) · `fleet_core.rs`(`process_order` 추출 ·
 `reject_order`/`report_outcome` 분리 · `submit_console_order` · +코어 테스트 3) · `runtime.rs`
 (`submit_console_order` + `robot_states` 추출) · `serve.rs`(`ServerCommand::SubmitOrder` + `POST /orders`).
-**프론트**(`e662fd5`): `orderApi.ts`(신설+test) · `OrderDialog.tsx`(신설) · `OperationsPanel.tsx`([+ 주문 추가]
-활성화) · `FleetView.tsx`(상태+알림) · locales ko/en/zh. **E2E**(`dd4f670`): `order-dialog.spec.ts`.
+**프론트**(`21ca09e`): `orderApi.ts`(신설+test) · `OrderDialog.tsx`(신설) · `OperationsPanel.tsx`([+ 주문 추가]
+활성화) · `FleetView.tsx`(상태+알림) · locales ko/en/zh. **E2E**(`09f6aff`): `order-dialog.spec.ts`.
 
 ### 11-5. 검증 — 실 브라우저까지
 

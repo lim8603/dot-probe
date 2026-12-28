@@ -18,13 +18,13 @@
 
 ## 현재 담당 작업
 
-> 공유 상태를 복제하지 않는다(#438 · `document_hygiene.md` §2 — 정본은 하나). Task 의 상태 · 남은 일 = [task_registry.md](../../../04_implementation/task_registry.md) 상태 칸 · 지금 재개할 것 = [project_state.md](../../../06_evolution/project_state.md) §활성 Task 요약. 여기에는 Master 가 정한 순서에서 내 차례인 것만 적는다. #438 이전의 표(행 37 개)는 `git show 77113ccb:.cowork/members/lim8603/workspace/my_state.md`.
+> 공유 상태를 복제하지 않는다(#438 · `document_hygiene.md` §2 — 정본은 하나). Task 의 상태 · 남은 일 = [task_registry.md](../../../04_implementation/task_registry.md) 상태 칸 · 지금 재개할 것 = [project_state.md](../../../06_evolution/project_state.md) §활성 Task 요약. 여기에는 Master 가 정한 순서에서 내 차례인 것만 적는다. #438 이전의 표(행 37 개)는 `git show ae78ea1d:.cowork/members/lim8603/workspace/my_state.md`.
 
 | 순서 | Task | 지금 |
 |---|---|---|
-| ⓪⁰ | **묶음 3 — 0.1.0 공개** | **순서 = `project_state.md` 맨 위 「최우선」 절** — 묶음 2 닫힘(#677 · `74499f3d5`) · TASK-273 · TASK-191 · TASK-275 · TASK-256 S2 끝(#681) · S3 끝(#683) · 묶음 끝 리뷰와 시험 끝 · 지금 = S4 공개 준비 |
+| ⓪⁰ | **묶음 3 — 0.1.0 공개** | **순서 = `project_state.md` 맨 위 「최우선」 절** — 묶음 2 닫힘(#677 · `d23df555d`) · TASK-273 · TASK-191 · TASK-275 · TASK-256 S2 끝(#681) · S3 끝(#683) · 묶음 끝 리뷰와 시험 끝 · 지금 = S4 공개 준비 |
 | ⓪ | **공개 전 최소선**(TASK-256 §5B · Master #578) | **§5B 끝 #597 · Master 판정 받음 #603 · 지금 = TASK-256 공개 앞(관제 고침 merge · 문구 정리 #608) → S4 · TASK-192 · 264 Done #595 · TASK-233 Done #592 · TASK-261 Done #587** · 화면 방향 = 받음 #580(배포 · 규칙 메뉴 지움 · 비교 · 가상 둘 숨김) · 구현 = ~~TASK-207 S25~~(Done #578) · ~~TASK-262~~(Done #580) · TASK-261 · 233 · 192 / 계약 모양만 = TASK-219 · 134 S18 · 144 · 215 · 143 / 거취만 = TASK-223 · 229 · 146 · 계약 판은 한 판으로 → TASK-256 S4 · S5 · 작업 방식 = 무거운 검증은 묶음 끝에 한 번(#578) |
-| ⓪′ | ~~TASK-262 다이어트 2 차~~ | **Done #580**(S4 merge `91483e1e` · S5 merge `0d1dabb3`) |
+| ⓪′ | ~~TASK-262 다이어트 2 차~~ | **Done #580**(S4 merge `8f0f5758` · S5 merge `31bd8ba7`) |
 | ⓪' | **TASK-258 되감기 메모리 방식**(ADR-111 Accepted) | S1 끝(#629 · TASK-258 §2A): 메모리 방식은 관제가 답하는 시간만 줄여 체감은 많아야 절반 → 묶음 6 을 열 때 방식을 다시 봄 |
 | ⓪''' | **관제 결함 이월 · 관찰** | B168(막다른 차선 마주 보기 · 비켜설 자리 = 대기 노드뿐) · estimate p99 409.6 ms(300c 다음 줄일 자리 1 순위) · `witness` 시험 흔들림 · 끊긴 로봇에 비켜서기 주문(침묵 판정 전 틈으로 봄 · 시각 미대조) |
 | ① | **TASK-251** 관제 몫(MS-005) | A1 – A4 · C1a · C1c Done #460 · E Done #472 · 남음 = S1(약전계 알람 · 링크 설정 = 문턱 · 끊김 간격) · S2(ADR-110 D5 10 분 분석 · 히스토그램 표 · 보존 정리 · REST) |
@@ -44,7 +44,7 @@
 
 ## 참조 세션 로그
 
-- [session_2026-12-21_001.md](session_logs/session_2026-12-21_001.md) (#586) — `dot-probe-s4` 지움 · Sage 리뷰 004 일곱 건 처리 merge `38ecfaad`(공통 관문 = 관제가 쥐지 않은 경로로 로봇을 놓아주지 않음 · 교차 검토 F1 = 모든 취소에 막으면 도는 로봇과 서로 기다림 → 좁힘) · 게이트 둘 초록 · 푸시 `c92d4c77` · 다음 = Pulse 드릴 2차 + TASK-233 S0.
-- [session_2026-12-20_004.md](session_logs/session_2026-12-20_004.md) (#583) — TASK-261 S0 – S5 merge(`f03481e1` · `820e9f53` · `432c35be`) · 교차 검토 셋 · 끝 게이트 실패 0 · 드릴 1차 FAIL(인계 전 SayRoute) → 고침 · Sage 리뷰 004(높음 3 · R2 고침 `23ee40dd`) · Claude 주간 사용량 90%
-- [session_2026-12-20_001.md](session_logs/session_2026-12-20_001.md) (#580) — 공개 전 화면 결정(배포 · 규칙 메뉴 지움) · TASK-262 S4 · S5 Done(판 7 한 판 · ADR-113 · Sage 리뷰 셋 · 모드 없는 프레임 안전 결함 R1 · 토큰 검사기 하나 · Windows · WSL 게이트 · r8) · 푸시 `f6c355a6` · rm -rf 금지 규칙 뺌 · 다음 = TASK-261.
+- [session_2026-12-21_001.md](session_logs/session_2026-12-21_001.md) (#586) — `dot-probe-s4` 지움 · Sage 리뷰 004 일곱 건 처리 merge `875a94c6`(공통 관문 = 관제가 쥐지 않은 경로로 로봇을 놓아주지 않음 · 교차 검토 F1 = 모든 취소에 막으면 도는 로봇과 서로 기다림 → 좁힘) · 게이트 둘 초록 · 푸시 `4c8333db` · 다음 = Pulse 드릴 2차 + TASK-233 S0.
+- [session_2026-12-20_004.md](session_logs/session_2026-12-20_004.md) (#583) — TASK-261 S0 – S5 merge(`9d4ea190` · `17296ea6` · `92efe443`) · 교차 검토 셋 · 끝 게이트 실패 0 · 드릴 1차 FAIL(인계 전 SayRoute) → 고침 · Sage 리뷰 004(높음 3 · R2 고침 `4746ab32`) · Claude 주간 사용량 90%
+- [session_2026-12-20_001.md](session_logs/session_2026-12-20_001.md) (#580) — 공개 전 화면 결정(배포 · 규칙 메뉴 지움) · TASK-262 S4 · S5 Done(판 7 한 판 · ADR-113 · Sage 리뷰 셋 · 모드 없는 프레임 안전 결함 R1 · 토큰 검사기 하나 · Windows · WSL 게이트 · r8) · 푸시 `a975b279` · rm -rf 금지 규칙 뺌 · 다음 = TASK-261.
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인).

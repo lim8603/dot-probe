@@ -3,10 +3,10 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | Forge #542 (Master 「밤새 진행해」 · 처리 = Forge) |
-| 범위 | `servers/fleet/src/fleet_core.rs` 와 새 `servers/fleet/src/fleet_core/*.rs` · `*/tests.rs` — 분리 전 `092621d3` ↔ 분리 뒤 `8e561121`(커밋 55 개 = S1 단위 24 · S2 30(단위별 시험 이동 28 · 공용 시험 도우미 1 · 가시성 좁히기 1) · 문서 1). 이동 도구 `.cowork/tools/fleet_core_split.py` 도 함께 본다 |
+| 범위 | `servers/fleet/src/fleet_core.rs` 와 새 `servers/fleet/src/fleet_core/*.rs` · `*/tests.rs` — 분리 전 `1701a44d` ↔ 분리 뒤 `7baed6b1`(커밋 55 개 = S1 단위 24 · S2 30(단위별 시험 이동 28 · 공용 시험 도우미 1 · 가시성 좁히기 1) · 문서 1). 이동 도구 `.cowork/tools/fleet_core_split.py` 도 함께 본다 |
 | 렌즈 | **동작 불변** — 옮긴 것이 글자 그대로인가, 옮기며 뜻이 바뀐 자리가 있는가. ① 문서 주석 · 속성(`#[cfg(test)]` · `#[allow]` · `#[expect]` · `#[must_use]`)이 제 항목과 함께 갔는가 — 속성이 남아 다른 항목에 붙으면 컴파일러도 clippy 도 못 잡는 경우가 있다(`#[allow]`) ② 공개 경로가 그대로인가(`pub` 항목 · `crate::fleet_core::…` 경로 · 재내보내기 `pub use intake::unreadable_orders_alarm`) ③ `pub(super)` 로 넓힌 것이 필요 이상인가 · 좁힌 17 개가 맞는가 ④ 시험 584 개가 하나도 빠지거나 두 번 돌지 않는가(시험 이름 집합 대조) ⑤ `#[cfg(test)]` 전용 항목이 lib 빌드에 새어 들어가거나 그 반대인가 ⑥ 도구의 자체 대조(옮긴 본문 = 원문 · 들여쓰기만 다름)가 믿을 만한가 — 대조가 놓칠 수 있는 자리(문자열 안 줄 · 매크로 · `thread_local!`) |
 | 배경 | TASK-244 §6(배정표 · 규칙) · §6.6(S1 결과). 커밋마다 fmt · clippy 둘 · 관제 스위트 1,454/0 · 공개 항목 258 대조를 거쳤다. 도구가 처음 만난 함정과 고침은 세션 로그 #542 「S1 진행」에 있다(가져올 이름 계산 쪽). 로직은 한 줄도 바꾸지 않는 것이 목표다 — 바꿀 만한 것(중복 · 죽은 코드 · 두 진척 길)은 S3 몫이니 지적이 아니라 「S3 후보」로 따로 적어 달라. |
-| 기준점 | `8e561121` (develop) |
+| 기준점 | `7baed6b1` (develop) |
 
 ## 알려진 한계
 

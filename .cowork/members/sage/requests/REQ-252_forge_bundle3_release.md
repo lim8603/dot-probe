@@ -3,8 +3,8 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | Forge #683 (orca_session_id:2a2541e1-b11f-406b-8f75-ef94961d19d1) |
-| 범위 | `git diff 74499f3d5..d4d451653` 에서 `.cowork` · 생성물 · 그림을 뺀 것 = `servers/solution` · `servers/fleet` · `core/probe-alarm` · `core/probe-event` · `client` · `deploy/demo.py` · `deploy/seed_reference.py` · `deploy/drills/pair_drill.py` · README 들. |
-| 배경 | 0.1.0 공개 앞의 묶음. 가입 신청(TASK-191 · `7fef8c813` · `ba57073ec`) · 메뉴와 낱말(TASK-273) · 로그인 앞의 언어(TASK-275 · `a658bfacc`) · SSO 단추 제거 · 한 명령 데모(`df8af58f5` · `e4b3287e0`) · 해제된 알람의 문장(`22e2fa55f` · `ffd637328`) · 관제 위쪽 숫자 칸(`86f08ed39` · `131981da8` · `1f089fe9e`). |
+| 범위 | `git diff d23df555d..e9a0c22f4` 에서 `.cowork` · 생성물 · 그림을 뺀 것 = `servers/solution` · `servers/fleet` · `core/probe-alarm` · `core/probe-event` · `client` · `deploy/demo.py` · `deploy/seed_reference.py` · `deploy/drills/pair_drill.py` · README 들. |
+| 배경 | 0.1.0 공개 앞의 묶음. 가입 신청(TASK-191 · `ae9446878` · `867e65ab1`) · 메뉴와 낱말(TASK-273) · 로그인 앞의 언어(TASK-275 · `bb57ac92e`) · SSO 단추 제거 · 한 명령 데모(`3209431d0` · `833ac1cf9`) · 해제된 알람의 문장(`3b15b90aa` · `5f877457e`) · 관제 위쪽 숫자 칸(`620c53cee` · `3c1765f70` · `f9b0c0b02`). |
 | 렌즈 | ① **가입 신청**(`entities/signups.rs` · `auth.rs`) = 로그인 없이 서버에 쓰는 유일한 자리: 쏟아지는 신청 · 큰 값 · 이미 있는 이름을 알아내는 길 · 기다리는 계정이 토큰이나 역할을 얻는 길 · 활성화가 권한이나 조직의 경계를 넘는 길 · 감사 기록에 남는 것 ② **로그인 앞의 언어**: 계정의 언어와 브라우저의 언어가 섞이는 길 · 로그아웃 뒤에 앞사람의 것이 남는 길 ③ **`AlarmCleared` 의 새 칸 둘**: 옛 기록 · 옛 상대와 주고받을 때 읽히는가 · 문장과 값이 해제된 그 알람의 것인가 ④ **`deploy/demo.py`**: DB 를 지우고 다시 만들고 프로세스를 멈춘다. 데모의 것이 아닌 DB 나 프로세스에 닿는 길 · 기본 비밀번호와 서명 키가 데모 밖에서 쓰이는 길 ⑤ **README 를 처음 보는 사람**: 글이 말하는 것과 코드가 하는 것이 다른 자리 · 공개하면 안 되는 것(이름 · 내부 주소 · 비밀값) ⑥ 관제 위쪽 숫자 칸이 사실과 다르게 말하는 길. |
 | 정해진 것 | 이의가 있으면 지적과 나누어 「결정에 대한 이의」로 적는다. SSO 단추는 화면에서 뺐다(Master #681). 공개에서 뺄 계획은 없다(Master #681). |
 | 이미 확인한 것 | 닿는 크레이트의 시험과 clippy(Windows) · 콘솔의 tsc · eslint · vitest · 데모(Windows · Ubuntu 빈 클론). **e2e 전체와 두 OS 전체 게이트는 이 리뷰의 처리가 끝난 뒤에 한 번 돌린다.** |

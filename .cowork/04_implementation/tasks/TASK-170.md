@@ -44,16 +44,16 @@ TASK-066 ④ 착수 실사가 ④="플릿 재시작 생존"임을 드러냈다. 
 
 - [x] **S0 — 이음새 확정 + 재구성 primitive (#160).** ADR-051 Proposed + 설계 노트. `FleetCore::reconcile_binding`
   (task→robot 재구성, **갭만 채우고 절대 안 옮김** · idempotent) + 테스트 `a_robot_report_reconstructs_a_lost_binding`.
-  커밋 `bf90b00`. 검증 fleet lib **182** · clippy/fmt/serve-check 0.
-- [x] **S1 — 재구성 배선 (#160, `2a9b05a`).** `RobotInput` += `reported_task`, 두 틱 경로(FleetRuntime::tick
+  커밋 `7367e76`. 검증 fleet lib **182** · clippy/fmt/serve-check 0.
+- [x] **S1 — 재구성 배선 (#160, `f123e56`).** `RobotInput` += `reported_task`, 두 틱 경로(FleetRuntime::tick
   via `robot_states()` · FleetServer::tick)가 `snapshot.current_task` 로 채움, `begin_tick` 이 **fleet 이 아직 든
   task** 에 대해 `reconcile_binding` 호출(모르는 task 는 S3 애그리거트 문제). 테스트 `begin_tick_reconstructs_a_binding_from_a_robot_report`.
-- [x] **S2 — 보고 계약 (#160, `2a9b05a`).** `RobotStateUpdated` += `executing_task`(serde default — **파급은 16곳이
+- [x] **S2 — 보고 계약 (#160, `f123e56`).** `RobotStateUpdated` += `executing_task`(serde default — **파급은 16곳이
   아니라 1곳**, 모든 기존 사이트가 `new()` 경유라 vda5050 매퍼 리터럴 하나만) → `apply_state` 가 `current_task` 를
   **갭일 때만** 채움(이벤트-known 안 덮음·누락으로 안 지움). **vda5050 매퍼가 `state.orderId`→task uuid 실매핑**
   (배차가 `order_id=task_id.to_string()` 세우므로 왕복 성립 · 빈값/비-uuid→None). 테스트 = fold 3케이스 + orderId 왕복 3케이스.
   ⚠ **재시작 후 full 복구는 S3 대기** — core 가 비면 미션이 없어 `begin_tick` 가드가 막는다(재접속·미션 보존 시엔 지금 발화).
-- [x] **S3+S4 — 복구 정책 + 영속 seam (#160, `5c54ac4`).** ⚠ **전제 정정**: 로봇 보고는 **바인딩(task id)만** 주고
+- [x] **S3+S4 — 복구 정책 + 영속 seam (#160, `e922a72`).** ⚠ **전제 정정**: 로봇 보고는 **바인딩(task id)만** 주고
   **오더 애그리거트(origin·dest·payload)는 로봇이 모른다** → 진행 중 오더 **완전 복구 = 영속(FleetPersist) 일**이지
   로봇-보고 일이 아니다. 그래서 S3("로봇으로 재구성")은 실은 "**store 에서 reload → S1/S2 rebind**"이고, S3·S4 는
   **한 seam**이다. 구현(Master #160 = 포트 seam + 인메모리 스텁): `RecoveryPolicy{UpstreamResubmit(기본·무상태),

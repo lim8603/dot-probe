@@ -3,10 +3,10 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | Lux #503 (merge = Forge #502) |
-| 범위 | Lux 커밋 — `0f8348fa` – `cf255b12`(리뷰 004 R1 – R7 · 006 R1 – R2 · merge `7f72d9c5`) · `533c4f39` · `f577b8e4` · `0faf413b`(처리율 · 미배정 · merge `df3143ff`) · `ad50e7d4` · `f73b17f5`(하단 띠 · 진행 방향 위 · merge `c6db6fef`) · `4a905e95`(알람 숫자 실시간 · merge `5155d4b7`). 경로 = `client/src/features/fleet/*` · `client/src/features/layout/*` · `client/e2e/{fleet-monitor,layout-editor}.spec.ts` · `client/src/locales/*/fleet.json`. 대조 기준 = 리뷰 `review_2026-11-26_004.md` · `_006.md` 처리 절 · 계약 `4eda8f35`(처리량 창 · `waiting_for_robot`) · ADR-042(되감기) · ADR-056 · `frontend_ux_conventions.md` |
+| 범위 | Lux 커밋 — `19ebafe4` – `4eca1316`(리뷰 004 R1 – R7 · 006 R1 – R2 · merge `db459412`) · `63202247` · `2b3a0230` · `990672ed`(처리율 · 미배정 · merge `bc6af11e`) · `5a62afa8` · `b762a22e`(하단 띠 · 진행 방향 위 · merge `475736d1`) · `7a2ae796`(알람 숫자 실시간 · merge `8e01d1e4`). 경로 = `client/src/features/fleet/*` · `client/src/features/layout/*` · `client/e2e/{fleet-monitor,layout-editor}.spec.ts` · `client/src/locales/*/fleet.json`. 대조 기준 = 리뷰 `review_2026-11-26_004.md` · `_006.md` 처리 절 · 계약 `e01a88ae`(처리량 창 · `waiting_for_robot`) · ADR-042(되감기) · ADR-056 · `frontend_ux_conventions.md` |
 | 렌즈 | 되감기와 라이브의 경계(실행 · 층 · 창이 바뀔 때 남는 상태) · 같은 객체 유지(리렌더 · 메모) · 키 처리(초점이 어디 있을 때 무엇이 먹는가) · 계약 소비(서버 값이 없거나 0 일 때 표시) · 브라우저 저장값 |
 | 배경 | Master TASK-250 재확인(100 대 스택) 중 지적 · Master #502 「임무 진척 … 받은 오더 대비 완료」 · 「알람 경고만 누적」 · Lux 발견 「미배정 늘 0」 |
-| 기준점 | `52e2a825` — develop · Lux #500 merge |
+| 기준점 | `1e5dff50` — develop · Lux #500 merge |
 
 ## 의심 (Lux 가 적은 곳)
 
@@ -22,4 +22,4 @@
 
 - 층 전환 트랙(004 R1)은 화면 미확인(실행 솔루션이 하나).
 - 전체 e2e 1 회 `drive-limits.spec.ts:115` 일시 실패(혼자 · 직렬 5 회 통과).
-- 「오늘 완료」 태스크 수는 서버 고침(`c900252b`) 뒤 실화면 재확인 전.
+- 「오늘 완료」 태스크 수는 서버 고침(`26f0d010`) 뒤 실화면 재확인 전.

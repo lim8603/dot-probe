@@ -3,7 +3,7 @@
 > #241 · 근거 = [TASK-199.md](../../04_implementation/tasks/TASK-199.md) §2 S5 · 감사 H8 · ADR-034 ③(거절 어휘 7종 · 4 `DestinationUnavailable` · 5 `NoRoute`) · ADR-037 ①③(스텝 = 노드에서 이동 + 행위)
 > 실사 = #241 Explore + 직접 확인. **Master 결정 둘**(§4 D1 · D2) — 나머지는 계약대로.
 
-## 1. 지금의 구멍 (HEAD `3a8c5011`)
+## 1. 지금의 구멍 (HEAD `6528813d`)
 
 | # | 자리 | 지금 | 결과 |
 |---|---|---|---|

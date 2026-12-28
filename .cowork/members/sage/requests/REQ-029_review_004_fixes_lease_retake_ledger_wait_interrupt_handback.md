@@ -3,9 +3,9 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | 주 세션 #241 (리뷰 2026-10-03 004 = Master 직접 지시 재검사 Step2 의 실결함 3 처리 · ADR-081 D9 개정 문단 한 줄) |
-| 범위 | `dedce343..8a728647` 의 코드 커밋 둘. **① 리스 재취득 (가장 중요)** `ea2197ed`(`servers/solution/src/fleet_witness.rs` `retakes_a_trusted_lease` · 새 세대의 `LeaseDb::Pending` · `tests/fleet_rejoin.rs` 새 시험) **② 관제 런타임** `8a728647`(`servers/fleet/src/runtime.rs` `CommitWait` · `held_back` · 회수 채널 `unbounded_channel` · 시험 둘) |
+| 범위 | `2e603aaa..0c7af011` 의 코드 커밋 둘. **① 리스 재취득 (가장 중요)** `d24e4896`(`servers/solution/src/fleet_witness.rs` `retakes_a_trusted_lease` · 새 세대의 `LeaseDb::Pending` · `tests/fleet_rejoin.rs` 새 시험) **② 관제 런타임** `0c7af011`(`servers/fleet/src/runtime.rs` `CommitWait` · `held_back` · 회수 채널 `unbounded_channel` · 시험 둘) |
 | 렌즈 | **① 재취득**: 이제 「판정 전(`retaken: false`)」이던 리스를 같은 호스트가 다시 잡아도 믿지 않는다 — 정상 재기동(설명된 리스를 쥐던 관제가 보고 전에 죽고 다시 뜬 경우)이 불필요하게 「설명 없음」이 되어 옛 주 DB 복귀를 막는 길이 있는가 · `Pending { retaken: true }` 를 믿는 갈래가 같은 세탁을 다시 여는가(설명 없음 → 다른 호스트 → 같은 호스트) · 사람이 분할을 해결했을 때 표시를 지우는 길이 지금 무엇인가 **② 대기 예산**: `keeps_up()` 을 settle **전에** 읽는다 — 이번 틱에 넘긴 행 때문에 아직 따라잡지 못한 것을 「뒤처짐」으로 보는 경우 · 주문 후보가 없는 동안 원장이 따라잡아도 예산은 다음 후보 틱에야 열리는 것 · `dispatch_held` 와 `CommitWait` 가 서로 다르게 움직이는 틱에서 정체 알람(`ledger_stalled`)의 뜻 **③ 회수 채널**: 상한이 없어진 채널이 실제로 자랄 수 있는 길(틱이 멈춘 동안 액터가 계속 거절하는 경우 · 인계 대기 · 정지 중) · Pause 와 Resume 이 함께 실패했을 때 코어가 받는 순서 |
 | 배경 | 리뷰 2026-10-03 004 의 R1 · R2 · R3. 처리 판정 = `review_2026-10-03_004.md` §처리 · ADR-081 D9 개정 문단 |
-| 기준점 | `dedce343` — 이 앞의 코드는 REQ-001 ~ 028 로 보냈다 |
+| 기준점 | `2e603aaa` — 이 앞의 코드는 REQ-001 ~ 028 로 보냈다 |
 | 알려진 한계 | R1 드릴(A 에만 있는 쓰기 X 가 남는지)은 실행하지 않았다 · R2 는 DB 통합 변형 없이 단위 시험(예산 기록)으로만 · R3 은 채널 타입이 바뀌어 변이 대신 옛 API 시험의 실패로 판별력을 보였다 |
 | 재현 테스트 | 순서 · 경합이 얽힌 지적은 재현 테스트 초안을 보고서에 함께 적어 주세요(PROP-006 D5). 도우미 = `fleet_rejoin.rs` `pair` · `fail_over` · `own` · `release_lease` · 런타임 시험 `BehindGate` · `runtime_with_an_order` |

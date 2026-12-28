@@ -2,13 +2,13 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Done (#641)** — S0 판정 표 · S1 숨은 피처 닫음 `4ab903ed1` · S2 – S3 바이너리 14 개와 스택 · e2e 서버를 봄(§8) |
+| 상태 | **Done (#641)** — S0 판정 표 · S1 숨은 피처 닫음 `29e8ae7d8` · S2 – S3 바이너리 14 개와 스택 · e2e 서버를 봄(§8) |
 | Milestone | MS-005 Fleet(관제 · 에이전트 · 주문 발생기 서버가 대부분) |
 | 담당 | Forge + Sage · 로봇 서버 피처(`reflector` · `virtual`) = Pulse 확인 |
 | 착수 시점 | **TASK-244(관제 코어 파일 분리) 창과 함께** — 둘 다 동작을 바꾸지 않는 구조 정리이고, Pulse 가 멈춘 창에서 빌드 · 게이트를 여러 번 돈다. 한 창에 묶으면 빌드 · 게이트 비용이 한 번이다 |
 | 연결 | `dev_environment_guide.md` §2-5 빌드 표(정본 · 이 Task 가 끝나면 함께 고친다) · TASK-244 · TASK-246(빌드 표의 출처) · `gates.py` · `deploy/run-local-stack.ps1` · ADR-041(`insecure-plaintext`) |
 
-## 1. 지금 모양 (2026-11-16 `37d29e26` · `cargo metadata --no-deps`)
+## 1. 지금 모양 (2026-11-16 `49047ece` · `cargo metadata --no-deps`)
 
 패키지 58 · 피처 34(패키지 11 개에 걸침).
 
@@ -30,7 +30,7 @@
 
 - 피처를 빠뜨리면 조용히 다른 것이 뜬다 — `insecure-plaintext` 없이 TLS 전용으로 기동 거부(#129) · `serve` 조합의 컴파일 오류를 WSL 게이트가 늦게 잡음(#436) · `serve` 가 `--workspace` 밖이라 #148 이후 컴파일되지 않던 일(state_archive #150).
 - 같은 뜻의 피처가 크레이트마다 따로 있다 — `insecure-plaintext` 6 곳(모두 `probe-tls/insecure-plaintext` 를 넘기기만 함) · `test-support` 3 곳.
-- 게이트가 돌지 않는 조합은 깨져도 모른다 — `probe-tls --no-default-features --all-targets` 는 시험 둘(`handshake` · `cert_issue_cli`)이 `issue` 를 요구해 컴파일되지 않았다(#449 에 리뷰 R1 을 고치다 발견 · `[[test]] required-features` 로 고침 `586bb0d7`). S3 의 조합 게이트가 이런 자리를 잡는다.
+- 게이트가 돌지 않는 조합은 깨져도 모른다 — `probe-tls --no-default-features --all-targets` 는 시험 둘(`handshake` · `cert_issue_cli`)이 `issue` 를 요구해 컴파일되지 않았다(#449 에 리뷰 R1 을 고치다 발견 · `[[test]] required-features` 로 고침 `2b4fe46a`). S3 의 조합 게이트가 이런 자리를 잡는다.
 - 숨은 피처 8 개 — `wasm = ["wasm-bindgen", …]` 처럼 `dep:` 없이 선택 의존성을 켜서 의존성 이름이 공개 피처가 됐다. `--features getrandom` 같은 뜻 없는 조합이 열려 있다.
 
 ## 3. 범위
@@ -51,7 +51,7 @@
 - wasm 생성물이 같은 답을 낸다(커널 일치 시험 · 바이트 비교는 쓰지 않는다: 고치지 않은 소스도 다른 작업 트리에서 만들면 바이트가 달라진다) · WSL 전체 게이트 · Windows 서버 게이트 통과.
 - 빌드 표의 피처 칸 = `cargo metadata` 실측(손으로 쓴 표와 실물이 어긋나지 않는다).
 
-## 6. S0 의 판정 (#632 · develop `de6a62590`)
+## 6. S0 의 판정 (#632 · develop `bc15352b4`)
 
 피처 33 개(`default` 넷을 빼고) = 유지 25 · 닫음 8(숨은 것) · 이름 바꿈 0 · 합침 0. 표본 대조 = 패키지 59 · 키 37 · 숨은 것 8 · 관제 `serve` 84 줄 32 파일 · 로봇 `virtual` 86 줄 · `gates.py` 와 `ci.yml` 의 줄.
 
@@ -134,12 +134,12 @@ wasm32 clippy 추가는 타깃 설치를 전제로 하므로 따로 판단합니
 - 빌드 표(dev guide §2-5)의 「실기 = `--no-default-features`」는 `reflector` 측위도 함께 뺀다. 실기 모델이 `reflector` 를 고르면 `FeatureDisabled` 로 멈춘다. 실기가 무엇을 고르는지는 Pulse 에 확인한다(S2 – S3).
 - `fleet-openapi` 는 `serve` 없이 빌드된다. 빌드 표의 「`serve`」는 필수가 아니다(S2 – S3 에서 고침).
 
-## 7. S1 (#632 `4ab903ed1`)
+## 7. S1 (#632 `29e8ae7d8`)
 
 숨은 피처 여덟을 `dep:` 로 닫았다. 피처 키 37 → 29 · `cargo tree --features wasm` 은 두 크레이트 모두 그대로 · `.wasm` 은 크기가 같고 바이트의 차례만 다름 · 커널 일치 시험 통과 · `--features getrandom` 은 이제 거절된다.
 
 ## 8. S2 – S3 에서 할 것
 - (끝 · #632) `gates.py` 에 두 줄 `clippy-fleet-shipped` · `test-solution-support`: `cargo clippy -p probe-fleet-server --features serve --all-targets -- -D warnings`(출하 조합을 로컬 게이트가 한 번도 빌드하지 않는다) · `cargo test -p probe-solution-server --features test-support --test test_support_gate --test world_packs`.
 - (끝 · #632) 빌드 표를 실물에 맞춤.
-- (끝 · #639 · #641) 바이너리 14 개를 빌드 표의 피처대로 빌드함(API 문서 둘은 저장소와 같음) · 로컬 스택이 뜨고 로봇 둘이 인계를 받음 · e2e 서버로 e2e 전체 332 가운데 331 통과 · 건너뜀 1 · 두 OS 전체 게이트 실패 0(`1e56b6dbe`). 판 스택은 띄우지 않았다: 빌드 명령(`drill_common.py` 의 `build`)의 바이너리와 피처가 위의 것과 같다. `order-sim-serve` · `agent-serve` · `conduit-robot` 은 빌드만 봤다.
+- (끝 · #639 · #641) 바이너리 14 개를 빌드 표의 피처대로 빌드함(API 문서 둘은 저장소와 같음) · 로컬 스택이 뜨고 로봇 둘이 인계를 받음 · e2e 서버로 e2e 전체 332 가운데 331 통과 · 건너뜀 1 · 두 OS 전체 게이트 실패 0(`4130742da`). 판 스택은 띄우지 않았다: 빌드 명령(`drill_common.py` 의 `build`)의 바이너리와 피처가 위의 것과 같다. `order-sim-serve` · `agent-serve` · `conduit-robot` 은 빌드만 봤다.
 - **실기 빌드의 `reflector`(Pulse 의 답 · #632)**: 반사판 측위는 Must 요구라 필요한 쪽이 맞다. 다만 지금 맵은 코드에 적힌 임시 표식 셋이라, 켜면 로봇이 가짜 맵으로 위치를 계산할 수 있다. 그래서 실기 칸은 맵을 읽는 코드가 생길 때 바꾸고, 그때 임시 표식을 없애 맵이 없으면 기동을 거절하게 한다. 게이트에는 `clippy-robot-reflector` 를 더했다.

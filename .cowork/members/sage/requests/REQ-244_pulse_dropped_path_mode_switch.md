@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | Forge #641 (orca_session_id:31918f9f-cb56-4ff3-b550-882d30b2352e) (만든 좌석 = Pulse) |
-| 범위 | 커밋 `db77efccd`(버린 경로를 언제나 말함 · `core/probe-robot/src/{runtime,state}.rs`) · `dcd4511c9`(모드 스위치가 끊기면 자동이라고 말하지 않음 · `core/probe-runtime/src/safety_thread.rs` · `core/probe-runtime/src/process.rs` · `servers/robot/src/{port_work,door_work,fleet_link}.rs` · `fleet_link/mqtt.rs`) · `387a6723b`(호스트가 멈췄다 깬 감독 스레드 · `core/probe-runtime/src/supervisor.rs`). |
+| 범위 | 커밋 `4024b385e`(버린 경로를 언제나 말함 · `core/probe-robot/src/{runtime,state}.rs`) · `33323ca9d`(모드 스위치가 끊기면 자동이라고 말하지 않음 · `core/probe-runtime/src/safety_thread.rs` · `core/probe-runtime/src/process.rs` · `servers/robot/src/{port_work,door_work,fleet_link}.rs` · `fleet_link/mqtt.rs`) · `7c6ce130b`(호스트가 멈췄다 깬 감독 스레드 · `core/probe-runtime/src/supervisor.rs`). |
 | 배경 | 관제는 로봇이 일을 놓았다는 말을 들어야 주문을 끝내고, 모드가 자동이 아니라는 말을 들어야 세운 로봇을 푼다. 정본 = ADR-034 ④ · ADR-051 Am.2 · 로봇 쪽 규칙 = `domain_principles.md`. |
 | 렌즈 | ① 로봇이 일을 끝내거나 버리고도 사건을 내지 않는 길 · 같은 사건을 두 번 내는 길 ② 모드 스위치가 끊긴 동안 로봇이 움직이거나, 충전기 · 포트에서 끌려 나오거나, 비상정지가 늦어지는 길 ③ 감독 스레드가 진짜로 멈춘 스레드를 놓치는 길 ④ RT 경로에서 할당 · 잠금 · 긴 일이 새로 생겼는가. |
 | 이미 확인한 것 | 두 OS 전체 게이트. 실제 장치로는 확인하지 않았다. |

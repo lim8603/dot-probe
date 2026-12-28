@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | 메인 #458 |
-| 범위 | `f5425e7b`(코드) · `26259f73`(처리 절 · 그림자 설계 §3.4) · `de897942`(시드 모델 충전 속도). 경로 = `servers/fleet/src/fleet_core.rs`(`place_robots` · `standing_at_nodes` · `pause_shadowed` · 새 `hold_shadowed` · `WorldContext::cost_from` · 시험 셋) · `deploy/robot-sim/seed-*.toml` |
+| 범위 | `e5d6a533`(코드) · `897cf7d4`(처리 절 · 그림자 설계 §3.4) · `80650367`(시드 모델 충전 속도). 경로 = `servers/fleet/src/fleet_core.rs`(`place_robots` · `standing_at_nodes` · `pause_shadowed` · 새 `hold_shadowed` · `WorldContext::cost_from` · 시험 셋) · `deploy/robot-sim/seed-*.toml` |
 | 렌즈 | 처리의 완결성(R1 · R2 의 원래 재현과 그 변형) · 안전(관제 둘째 겹 · 정지를 풀 증거) · 무언정지(끊긴 로봇이 세운 로봇이 알람 없이 오래 서는가) · 예상 = 계획 일치 |
 | 배경 | R1 고침 = 단절된 로봇도 마지막으로 들은 자리에 몸체 · 내준 구간을 둔다 · 단절된 움직이는 쪽은 판정하지 않고 그림자 멈춤을 그대로 둔다(Pause 재전송 · Resume 없음). 메인이 스스로 본 의심: ① 끊긴 로봇의 `let_on` 이 `shadow_held` 에 남아 다른 로봇의 창 늘리기(`first_shadowed`)를 막는다 — 의도(노드 점유와 같은 규칙)지만, 끊긴 채 오래 가면 그 뒤 로봇들이 무엇으로 알람을 받는가(정체 알람 · 고리 탐지가 이 대기를 보는가) ② 끊긴 로봇의 그림자(`shadow`)는 마지막 속도로 계산돼 남는다 — 판정에는 쓰지 않지만 다른 소비처가 읽는가 ③ 멈춘 B 가 끊긴 사이 노드 대기 기록(`node_waits`)을 다시 쓰는 것이 맞는가. R2 고침 = 시간 기준 링크 출발이 캐시에서 길을 못 찾고 다음 노드가 구역 안이면 `time_to_far_end` + `quickest_route_arriving` — 의심 ④ 캐시의 `back.busy` 와 계산 시점의 `costing.busy` 가 다를 때 두 갈래가 다른 혼잡을 쓴다(`start_toward` 는 `costing.busy`). 시드 충전 속도 근거 = TASK-220 §판 초기 조건(실측 방전 ≈ 40 %/h · 충전 = 약 6 배). 확인 = 새 시험 셋이 고치기 전 실패 · 고친 뒤 관제 스위트 1,224 · fmt · clippy 둘. |
-| 기준점 | `255fbfab` |
+| 기준점 | `741e73c7` |

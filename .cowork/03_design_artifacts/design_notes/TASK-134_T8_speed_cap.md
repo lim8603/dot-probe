@@ -88,7 +88,7 @@ flowchart TD
 
 - 실측(판 끝 틱 보고): 300b `core.traffic.shadow` p50 0.93 · p99 1.47 ms · `core.traffic.shadow_pause` p50 1.66 · p99 2.30 ms(`storages/bench/fleet-ticks-300b-end.json`) · 200ad 0.54 / 0.83 · 1.02 / 1.41 ms · 100e 0.29 / 0.43 · 0.32 / 0.43 ms. 300f 의 p99 3.46 + 6.66 ms(`fleet-ticks-300f-end.json`)는 **debug 빌드 관제**의 값이라 예산과 견주지 않는다(아래).
 - T8 단계 = 새 `Phase::SpeedCap`(`core.traffic.speed_cap`) · **예산 = 300 대 p99 ≤ 1 ms**. 새 기하 · 새 전체 훑기 없음 — `robot_places` · `node_waits` · `LinkSpans` 조회와 holder 의 경로 앞 몇 링크 길이 합만. 대기 중인 로봇만 계산한다.
-- T14 예산 「`core.shadow` ≤ 5 ms(300 대)」(MS-015 19행)는 그림자 두 단계의 합으로 보고 S5 에서 T8 단계와 함께 잰다. 300f 의 초과(S0 에서 확인 · #531): 300f(11/12 17:49)는 관제를 release 로 띄우는 선택(`-ReleaseFleet` `b1d6456b` · 같은 날 20:46)이 생기기 전의 판이다. 같은 지도 · 200 대의 debug 200a ↔ release 200b(고리 고침 `630d5703` 도 다름)에서 그림자 두 단계 p99 는 2.05 + 2.94 → 0.80 + 1.22 ms 였고, release 300 대 판의 p99 합은 300a 2.75 · 300b 3.77 · 300c 3.77 ms 로 5 ms 안이다. S5 의 예산 판정은 release 판으로만 한다.
+- T14 예산 「`core.shadow` ≤ 5 ms(300 대)」(MS-015 19행)는 그림자 두 단계의 합으로 보고 S5 에서 T8 단계와 함께 잰다. 300f 의 초과(S0 에서 확인 · #531): 300f(11/12 17:49)는 관제를 release 로 띄우는 선택(`-ReleaseFleet` `199ff422` · 같은 날 20:46)이 생기기 전의 판이다. 같은 지도 · 200 대의 debug 200a ↔ release 200b(고리 고침 `b06ba386` 도 다름)에서 그림자 두 단계 p99 는 2.05 + 2.94 → 0.80 + 1.22 ms 였고, release 300 대 판의 p99 합은 300a 2.75 · 300b 3.77 · 300c 3.77 ms 로 5 ms 안이다. S5 의 예산 판정은 release 판으로만 한다.
 
 ## 4. 계약 — 어디에 싣나
 
@@ -251,7 +251,7 @@ Pulse 지시 · Lux 지시는 메인이 `project_state.md` 📨 · 🖌 칸에 �
 
 ### 7.3 S3 실제 스택 드릴 결과 (Pulse #529 · 병합 #531)
 
-`deploy/drills/speed_cap_drill.py` · world `5c4a599b` · dev-amr 두 대(감속 0.6 m/s² · 저크 한계를 알리지 않음). 장면 = 앞 로봇이 W1 로 들어가는 동안 뒤 로봇이 차선 출구 C1A 에서 기다림. 판 빌드는 관제의 새 보고 판정(`a7ca1e84`) 앞이다.
+`deploy/drills/speed_cap_drill.py` · world `5c4a599b` · dev-amr 두 대(감속 0.6 m/s² · 저크 한계를 알리지 않음). 장면 = 앞 로봇이 W1 로 들어가는 동안 뒤 로봇이 차선 출구 C1A 에서 기다림. 판 빌드는 관제의 새 보고 판정(`46609c33`) 앞이다.
 
 | 판 | 뒤 로봇의 C1A 대기 | 메아리한 상한 | 알람 | 판정 |
 |---|---|---|---|---|
@@ -268,7 +268,7 @@ Pulse 지시 · Lux 지시는 메인이 `project_state.md` 📨 · 🖌 칸에 �
 
 ### 7.4 S5 측정 결과 (#531 · 12-05 16:57 – 12-06 06:17)
 
-같은 빌드(`da764fdd` · 관제 · robot-sim release) · 시드 = BATT 기준 시드에 `traffic.speed_cap` 만 바꾼 변형(`storages/seeds/s5-{대수}-{on,off}`) · 이재 주문 · 배터리 · 판마다 주문 투입부터 1 시간(예열 600 s + 측정 3,000 s) · 판 순서 = 켬 · 끔 · 끔 · 켬(50 · 100) · 켬 · 끔(200 · 300 = 정보 판). 판마다 manifest 의 적용 정책으로 켬 · 끔을 확인했다. 도구 = `storages/bench/run-tools/chain-531.sh` · `chain-531b.sh` · 로봇 시간 칸 = `deploy/drills/run_shares.py`(판 끝 600 s) · 완료 · 작업 수 = 판 전체.
+같은 빌드(`c58fd240` · 관제 · robot-sim release) · 시드 = BATT 기준 시드에 `traffic.speed_cap` 만 바꾼 변형(`storages/seeds/s5-{대수}-{on,off}`) · 이재 주문 · 배터리 · 판마다 주문 투입부터 1 시간(예열 600 s + 측정 3,000 s) · 판 순서 = 켬 · 끔 · 끔 · 켬(50 · 100) · 켬 · 끔(200 · 300 = 정보 판). 판마다 manifest 의 적용 정책으로 켬 · 끔을 확인했다. 도구 = `storages/bench/run-tools/chain-531.sh` · `chain-531b.sh` · 로봇 시간 칸 = `deploy/drills/run_shares.py`(판 끝 600 s) · 완료 · 작업 수 = 판 전체.
 
 | 대수(짝 수) | M1 재출발 / 로봇 · 시간 켬 ↔ 끔 | 「둘 다 아님」 켬 ↔ 끔 | 그 선 시간 합 | 움직임 | 작업 / 1 시간 | 거절 | 상한 아래 움직인 몫 |
 |---|---|---|---|---|---|---|---|
@@ -314,7 +314,7 @@ Pulse 지시 · Lux 지시는 메인이 `project_state.md` 📨 · 🖌 칸에 �
 
 ### 7.5 S6 ② 측정 결과 (#534 · 12-06 07:56 – 14:38)
 
-② = §3.2 〔#534〕 두 줄(holder 의 모퉁이 시간 · 제자리 회전 중인 holder) · 같은 빌드(`607735ac` · 관제 · robot-sim release) · S5 와 같은 시드 · 주문 · 판 길이 · 판 순서 = 100 대 켬 · 끔 · 끔 · 켬 · 200 대 켬 · 끔 · 도구 = `storages/bench/run-tools/chain-534.sh` · 정지 가름 = `stops_kind.py` · `stops_by_cap.py`(스크래치에서 run-tools 로 옮김 · S5 판에 다시 돌려 §7.4 의 값 310 · 365 · 1,085 · 1,166 이 그대로 나옴 = 같은 기준).
+② = §3.2 〔#534〕 두 줄(holder 의 모퉁이 시간 · 제자리 회전 중인 holder) · 같은 빌드(`2dd48b76` · 관제 · robot-sim release) · S5 와 같은 시드 · 주문 · 판 길이 · 판 순서 = 100 대 켬 · 끔 · 끔 · 켬 · 200 대 켬 · 끔 · 도구 = `storages/bench/run-tools/chain-534.sh` · 정지 가름 = `stops_kind.py` · `stops_by_cap.py`(스크래치에서 run-tools 로 옮김 · S5 판에 다시 돌려 §7.4 의 값 310 · 365 · 1,085 · 1,166 이 그대로 나옴 = 같은 기준).
 
 **교통 정지(`Navigating` 만 · 판 끝 600 s)**
 

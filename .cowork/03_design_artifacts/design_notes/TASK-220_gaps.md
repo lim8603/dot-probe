@@ -23,7 +23,7 @@
 
 | # | 빈칸 | 지금 | 분류 · 근거 | 시드 영향 |
 |---|---|---|---|---|
-| P1 | **곡선 링크**(D15 · 이미 짚음) | 표현 ✖ · 검증 = 호를 현으로 읽음 · 소비 ✖. 차동 로봇은 꺾일 때 제자리 회전(`path_follower.rs` `compute_nonholonomic_velocity` · `25a7a657`) | 예정(Master 10-16 「기본 기능」) — **저장소에 Task · B# 없음** | `links_not_crossing` 227 – 401 쌍 실패 · 회전 반경 검사 16 – 20 곳 실패 · 호의 택타임 이득 0 |
+| P1 | **곡선 링크**(D15 · 이미 짚음) | 표현 ✖ · 검증 = 호를 현으로 읽음 · 소비 ✖. 차동 로봇은 꺾일 때 제자리 회전(`path_follower.rs` `compute_nonholonomic_velocity` · `8ae1a986`) | 예정(Master 10-16 「기본 기능」) — **저장소에 Task · B# 없음** | `links_not_crossing` 227 – 401 쌍 실패 · 회전 반경 검사 16 – 20 곳 실패 · 호의 택타임 이득 0 |
 | P2 | **구역의 뜻이 실행까지 가지 않는다**(D13 이미 짚음 + 신규) | 모든 구역 = 한 대 점유 · `restricted` · `safety` 를 경로가 피하지 않음(주석은 「traversal keep-out」 `core/probe-world/src/types.rs`) · `rules_ref` 가 IR 로 안 감 · 대수 · 속도 · 방향 칸 없음 | 결정 필요(구역 속성 모양 — 선례 VDA5050 3.0 구역 종류) | 주입실이 진입 제한이 아니라 방 전체 직렬화 · 교차로 구역 수만큼 직렬화 |
 | P3 | **겹친 구역은 첫 구역만 점유**(신규) | `fleet_core.rs` `zone_of` = `find` 첫 일치 | **고칠 수 있는 결함** — 결정 불필요 | 둘째 구역이 다른 로봇에게 허가될 수 있음 · 시드 50 대에 6 쌍 |
 | P4 | **선언만 있고 실행 때 읽히지 않는 칸**(신규) | 링크 `speed_limit`(ADR-094 「진입 링크 속도 = `speed_limit`」 · 로봇 `Waypoint` 에 속도 없음 · VDA 매퍼 `max_speed: None`) · 노드 `charging-only` · `no-stop`(편집기 선택지 · 시험뿐) | 이미 정한 뜻의 구현 — `speed_limit` 는 ADR-094 결정 · 노드 제약은 뜻이 이름에 있음 | 진입 링크 감속 · 호 속도 효과 0 · 경로가 충전 노드 · 정지 금지 노드를 지나고 선다 |

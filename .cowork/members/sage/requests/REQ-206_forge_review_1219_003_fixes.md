@@ -3,6 +3,6 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | Forge #570 |
-| 범위 | Forge 커밋 `e129e3a8`(Solution 시험 `seed_fleet` · `fleet_install` 이 주소를 주장 · 관제 `backlog_after` stale 판정 · `CountersBacklog.stale` 문서) · 처리 절 `ee9263c0` · develop merge `b56328ff`. |
+| 범위 | Forge 커밋 `704477bd`(Solution 시험 `seed_fleet` · `fleet_install` 이 주소를 주장 · 관제 `backlog_after` stale 판정 · `CountersBacklog.stale` 문서) · 처리 절 `14d05307` · develop merge `86f63f10`. |
 | 렌즈 | ① 보고서 2026-12-19 003 의 R1 · R2 가 처리 절대로 닫혔는가 ② 공용 DB 에서 솔루션을 시작하면서 대역 관제 주소를 주장하지 않는 시험이 아직 있는가(도우미를 거치지 않는 곳) ③ `stale` 판정 = 「집계 실패면 늘 · 원장 없음이면 이월 값이 있을 때만」이 틀리는 순서 ④ 고치지 않아도 통과하는 시험. |
 | 배경 | REQ-204 보고서(2026-12-19 003)의 고침이다. 화면 문구는 Lux(REQ-207). 보고서는 요청 하나에 하나. |

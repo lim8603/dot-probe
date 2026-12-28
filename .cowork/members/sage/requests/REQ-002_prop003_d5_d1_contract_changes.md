@@ -3,6 +3,6 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | 주 세션 #215 |
-| 범위 | 커밋 `5e75f2a3` · `83b01176` · `c904eb86` (각 diff 와, 바뀐 함수 · 메시지를 쓰는 곳) |
+| 범위 | 커밋 `1a4335ea` · `38403188` · `00acf172` (각 diff 와, 바뀐 함수 · 메시지를 쓰는 곳) |
 | 렌즈 | 정확성 · 계약 호환(wire · 필드 번호 · enum 값) · 동기화 의미(무엇이 언제 반영되는가) · 누락된 호출 경로 |
-| 배경 | `5e75f2a3` 은 `solution.proto` · `simulation.proto` 를 지우고 Fleet gRPC 의 미션 RPC 넷을 걷었다(`EnvironmentProfile` · `StopMode` 는 `fleet.proto` 로 옮김). `83b01176` 은 `SyncFleet` 에 작업양식 · 적재물 기한 scope 를 더하고 Solution 저장 경로가 재동기화하게 했다(ADR-039 Amendment 3). `c904eb86` 은 리뷰 002 R3 의 수정이다. 의심 가는 곳: 작업양식 · 적재물을 바꾸는 쓰기 경로 중 재동기화를 부르지 않는 곳이 남았는지(버전 복원, 조직 변경, 시드 등), 두 세트가 현장 전체 한 벌이라 여러 솔루션이 한 플릿에 붙을 때 생길 문제, 걷은 RPC 를 아직 기대하는 문서 · 스크립트 · 테스트, DXF sweep 정규화가 원래 모양을 바꾸는 경우. |
+| 배경 | `1a4335ea` 은 `solution.proto` · `simulation.proto` 를 지우고 Fleet gRPC 의 미션 RPC 넷을 걷었다(`EnvironmentProfile` · `StopMode` 는 `fleet.proto` 로 옮김). `38403188` 은 `SyncFleet` 에 작업양식 · 적재물 기한 scope 를 더하고 Solution 저장 경로가 재동기화하게 했다(ADR-039 Amendment 3). `00acf172` 은 리뷰 002 R3 의 수정이다. 의심 가는 곳: 작업양식 · 적재물을 바꾸는 쓰기 경로 중 재동기화를 부르지 않는 곳이 남았는지(버전 복원, 조직 변경, 시드 등), 두 세트가 현장 전체 한 벌이라 여러 솔루션이 한 플릿에 붙을 때 생길 문제, 걷은 RPC 를 아직 기대하는 문서 · 스크립트 · 테스트, DXF sweep 정규화가 원래 모양을 바꾸는 경우. |

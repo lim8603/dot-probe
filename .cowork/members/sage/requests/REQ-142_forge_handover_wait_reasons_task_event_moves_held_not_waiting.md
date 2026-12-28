@@ -3,10 +3,10 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | Forge #507 |
-| 범위 | `3bc5fd15` — `servers/solution/src/{fleet_handover,fleet_signal}.rs` · `servers/solution/tests/fleet_routing.rs` · `servers/fleet/src/{handover,runtime,serve,fleet_core}.rs` · `deploy/README.md`. 대조 기준 = 리뷰 `review_2026-11-27_001.md` R1 · R2 처리 절 · REQ-140 · REQ-141 · ADR-082(인계) · 도메인 원칙(무언정지 금지) |
+| 범위 | `ea17a7ec` — `servers/solution/src/{fleet_handover,fleet_signal}.rs` · `servers/solution/tests/fleet_routing.rs` · `servers/fleet/src/{handover,runtime,serve,fleet_core}.rs` · `deploy/README.md`. 대조 기준 = 리뷰 `review_2026-11-27_001.md` R1 · R2 처리 절 · REQ-140 · REQ-141 · ADR-082(인계) · 도메인 원칙(무언정지 금지) |
 | 렌즈 | 무언정지(인계를 받지 못한 관제가 이유 없이 · 알람 없이 서는 길이 남았는가) · 알람 수명(이유가 바뀔 때 · 인계가 올 때 · 부팅 월드로 진행할 때 선 알람이 정확히 하나만 남고 내려가는가) · 사건 기록의 정확성(두 길이 겹칠 때 태스크 사건이 한 번씩 · 순서대로인가) · 계약(`MissionLive.waiting_for_robot`) |
-| 배경 | 지운 설치 id 로 재시작한 관제는 Solution 이 「돌릴 솔루션 없음」으로 답해 알람 없이 풀려난 채 기다렸다. Solution 이 모르는 설치를 `NOT_FOUND` 로 거절하고, 관제는 거절 이유가 바뀔 때마다 런타임에 알려 기한을 넘기면 이유별 코드 하나(`fleet_handover_unknown_install{install}` · `_ambiguous{host}` · `_unreachable{after_s}` · 모름 = `fleet_handover_overdue{secs}`)를 세운다. 번역 = Lux `1cb7ca94` |
-| 기준점 | `7d62153a` — develop · 이 커밋의 부모 |
+| 배경 | 지운 설치 id 로 재시작한 관제는 Solution 이 「돌릴 솔루션 없음」으로 답해 알람 없이 풀려난 채 기다렸다. Solution 이 모르는 설치를 `NOT_FOUND` 로 거절하고, 관제는 거절 이유가 바뀔 때마다 런타임에 알려 기한을 넘기면 이유별 코드 하나(`fleet_handover_unknown_install{install}` · `_ambiguous{host}` · `_unreachable{after_s}` · 모름 = `fleet_handover_overdue{secs}`)를 세운다. 번역 = Lux `873cd538` |
+| 기준점 | `d5393309` — develop · 이 커밋의 부모 |
 
 ## 의심
 

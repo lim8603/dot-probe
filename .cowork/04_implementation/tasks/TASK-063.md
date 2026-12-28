@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Done (#632)** — 콘솔이 커널의 판정을 베껴 두지 않음(곡선 끝의 방향 #629 · 점이 다각형 안인가 `4ab903ed1` · `e73126edb`) · probe-event 의 몫은 TASK-062 S3 · TASK-054 S1 |
+| 상태 | **Done (#632)** — 콘솔이 커널의 판정을 베껴 두지 않음(곡선 끝의 방향 #629 · 점이 다각형 안인가 `29e8ae7d8` · `377e4809d`) · probe-event 의 몫은 TASK-062 S3 · TASK-054 S1 |
 | Milestone | MS-007 Solution Client |
 | 담당 | Lux · 커널의 바인딩과 `gen:wasm` = Forge |
 | 근거 | [ADR-112](../../03_design_artifacts/adrs/ADR-112.md) D1(같은 판정은 커널 하나) · Master 12-25 「상세 분석을 하고 닫는다」 |
@@ -25,7 +25,7 @@
 ## 2. 조각
 
 - **S1** — 분석(§1). 끝(#629).
-- **S2** — Forge 의 몫은 끝(`4ab903ed1` · `polygonContains(vertices, x, y)` · `vertices` 는 `[x0, y0, x1, y1, …]` 로 편 `Float64Array` · 꼭짓점이 없으면 거짓). Lux: 콘솔의 사본 둘을 지우고 그것을 부른다. 끝(`e73126edb` · `zoneArea.ts` 의 `outlineContains` 한 곳). 옛 식과 무작위 40만 점에서 다른 것 0 · 5,000 노드 × 100 구역 = 90 ms → 44 ms · 지도와 편집기의 e2e 통과.
+- **S2** — Forge 의 몫은 끝(`29e8ae7d8` · `polygonContains(vertices, x, y)` · `vertices` 는 `[x0, y0, x1, y1, …]` 로 편 `Float64Array` · 꼭짓점이 없으면 거짓). Lux: 콘솔의 사본 둘을 지우고 그것을 부른다. 끝(`377e4809d` · `zoneArea.ts` 의 `outlineContains` 한 곳). 옛 식과 무작위 40만 점에서 다른 것 0 · 5,000 노드 × 100 구역 = 90 ms → 44 ms · 지도와 편집기의 e2e 통과.
 
 ## 3. 확인하지 못한 것
 

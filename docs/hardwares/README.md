@@ -5,7 +5,7 @@
 | 문서 | 내용 |
 |------|------|
 | [realtime_cpu_core_planning.md](realtime_cpu_core_planning.md) | 실시간 주행 SW 의 CPU 코어 활용 계획 — 코어 역할 · 선택 규칙 · 격리 개수(최소 · 증가 · 최대) · 코어 개수별 배정 · 시판 로봇 CPU 별 권장 배정 · 최소 CPU 요구사항(잠정) |
-| [virtual_devices_and_ports.md](virtual_devices_and_ports.md) | 가상 장치와 장치 포트 구현 현황 — 포트마다 가상 구현 · 흉내 내는 동작 · 고장 주입 · 실제 드라이버 · 런타임 연결 · 쓰는 모델 · 설비 쪽 시뮬레이션 · 모델별 장치(기준 시점 develop `84ae57e6`) |
+| [virtual_devices_and_ports.md](virtual_devices_and_ports.md) | 가상 장치와 장치 포트 구현 현황 — 포트마다 가상 구현 · 흉내 내는 동작 · 고장 주입 · 실제 드라이버 · 런타임 연결 · 쓰는 모델 · 설비 쪽 시뮬레이션 · 모델별 장치(기준 시점 develop `65ddfd97`) |
 | [representative_devices_survey.md](representative_devices_survey.md) | 로봇 하드웨어 대표 제품 조사(TASK-249 S0) — 감지 · 안전 센서 · 구동 · 전원 · 안전 제어 · 설비 연동 · 표시 · 식별 · 이재 장치 · 나머지 장치마다 대표 제품 · 통신 · 드라이버 생태계(ROS 2 · Rust crate) · 근거 URL · 네 갈래 전송 · 공통 결론 · 포트 계약과 어긋날 자리 · #019 30 종 대응표 · AMR 1 대 기본 구성(조사 시점 2026-11-16) |
 | [safety_scanner_requirements.md](safety_scanner_requirements.md) | 안전 스캐너 요구사항(TASK-249 S1) — 로봇에 보이는 보호 정지 장치는 하나(여러 스캐너는 안전 컨트롤러가 묶음) · 하드웨어가 닫는 안전 기능(PL d · OSSD → STO · 안전 경로 필드 세트 전환) · 필수 상태 보고 · 권장 항목 · 필드 크기와 시간 · 포트 계약과 어긋나는 자리 · 공급사 자료(잠정) |
 | [servo_drive_requirements.md](servo_drive_requirements.md) | 서보 드라이브 요구사항(TASK-249 S2) — 로봇에 보이는 것은 바퀴 구동기 하나 · EtherCAT CiA 402 기본(CANopen 보급형) · 하드웨어가 닫는 안전 기능(STO · SBC · 정지 감속 · 통신 끊김 정지 · 회생) · 필수 객체 · 권장 항목 · 주기와 시간 · 런타임 계약과 어긋나는 자리 · 공급사 자료 · CANopen 스택 · CiA 402 / ESI 판단 자료(잠정) |

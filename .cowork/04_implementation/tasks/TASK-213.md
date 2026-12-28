@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#352)** — Master 「권고대로」 MS-006 은 213 먼저 · S4 Done(#353 `5c541454`) · S0 계약 Done(#352 · `TASK-213_S0_contract.md` · ADR-101) · **S1 Done #354**(Pulse ⑪ – ⑬ merge `fef5e804` · `9855e3a4` · `cd7c9662` — 가상 장치 원인 · 입구 · 용착 감시 · `fleet_link_lost` 루프백) · 다음 = S2 시나리오 연결(TASK-211 시간표) · 〔#290〕 이월 B99 승격 |
+| 상태 | **In Progress (#352)** — Master 「권고대로」 MS-006 은 213 먼저 · S4 Done(#353 `27c5ad5c`) · S0 계약 Done(#352 · `TASK-213_S0_contract.md` · ADR-101) · **S1 Done #354**(Pulse ⑪ – ⑬ merge `1228aa41` · `0255c198` · `3c3a9b64` — 가상 장치 원인 · 입구 · 용착 감시 · `fleet_link_lost` 루프백) · 다음 = S2 시나리오 연결(TASK-211 시간표) · 〔#290〕 이월 B99 승격 |
 | 담당 | 계약 = Forge + Sage(메인) · 가상 장치 입력 = Pulse · 화면 = Lux(TASK-163) |
 | Milestone | MS-006 |
 | Intent | INT-003 |
@@ -29,8 +29,8 @@ E-Stop 누름 · 센서 자체 고장(장애물 없이 필드 침범 · 인지 �
 
 - **S0 계약** — 시뮬레이터 조작 포트(메인 몫 · ADR-101 D5): 대상(로봇 id · 장치) · 원인 어휘 · 고침 · 리셋 · 시나리오 시간표에서의 표기.
   로봇 한 대 = `robot-sim-serve --robots 1` — TASK-210 S2 를 기다리지 않는다.
-- **S1 가상 장치 입력** — ✅ Done #354(Pulse ⑪ – ⑬ merge `fef5e804` · `9855e3a4` · `cd7c9662`) — Pulse 몫(장치마다 원인 입력 · 고침). #291 받음 = 인지 대상 주입 → 로봇 **Caution**(감속 · 경광 · 소리 — ADR-079 Am.2) · 지금 `control_thread.rs` 가 인지 출력을 읽고 버린다 → 출력 구현도 Pulse.
-  - **#353 Pulse 구현** — ① `2e769cdf` `PERCEPTION_UNRESPONSIVE`(Warning · 인지 주기 5 번 · 최소 1 s 완료 없음 · 계속 주행) ② `7c9d65c5` 장치 작업 Error = 느린 재접속(ADR-006 Am.2 · 메인 판정) — ①② merge `31e248fb` ③ `5a2acebb` 가상 장치 원인 핸들(새 크레이트 `probe-device-link-virtual` = 무응답 · 끊김 · 장치별 = 스캐너 E-Stop · 필드 / 브레이크 고착 / 접촉기 용착 / BMS 결함 / 스위치 레버 / 패널 버튼 · 기울기) · 조립이 `Causes` 를 내줌 · `CauseBoard`(이름별 · 다시 걸면 바꿈 · 고침 · 리셋 = 패널 버튼 300 ms) · 원인별 시험(조립된 로봇) ④ `5b9d6a0b` `robot-sim-serve` 입구(계약 §1 · §2).
-  - **계약과 다른 점 · 남김** — `device` = 모델 파일의 장치 **id**(`GET /robots` 의 `devices` 가 목록) · `ROBOT_SIM_HTTP_ADDR=off` = 입구 없이(측정 · 입구가 필요 없는 시험 — 인증 없는 경로가 아니라 입구가 없음) · TLS = `PROBE_TLS_CERT` · `KEY`(평문은 `insecure-plaintext` 빌드만 · 스택이 넘김) · ~~`fleet_link_lost` 미구현~~ → **⑬ #353**: `robot-sim-serve` 가 루프백 브로커마다 TCP 중계(같은 호스트 · 다른 포트 — 로봇 TLS 가 다이얼한 호스트 이름으로 인증서를 검증) · 원인이 서면 이어진 연결을 끊고 새 연결은 받자마자 닫음 · 원격 브로커 로봇 = 409(메인 받음) · `tilt` = 운전 중 판정 없음(기동 브레이크 시험만 읽음) · ~~접촉기 용착은 운전 중 아무도 모른다~~ → **⑫ #353 merge `9855e3a4`**: `open_request` 모델은 전체 정지의 차단을 지켜봐 2 s 넘게 닫히면 `CONTACTOR_WELD_DETECTED`(ADR-079 Am.5 예외 둘) · 브레이크 고착 = Critical 래치(고침 뒤에도 재기동만 · 한 대 재시작 = ADR-070 결정 16 · 뒤로).
+- **S1 가상 장치 입력** — ✅ Done #354(Pulse ⑪ – ⑬ merge `1228aa41` · `0255c198` · `3c3a9b64`) — Pulse 몫(장치마다 원인 입력 · 고침). #291 받음 = 인지 대상 주입 → 로봇 **Caution**(감속 · 경광 · 소리 — ADR-079 Am.2) · 지금 `control_thread.rs` 가 인지 출력을 읽고 버린다 → 출력 구현도 Pulse.
+  - **#353 Pulse 구현** — ① `fb70e45f` `PERCEPTION_UNRESPONSIVE`(Warning · 인지 주기 5 번 · 최소 1 s 완료 없음 · 계속 주행) ② `6380f82c` 장치 작업 Error = 느린 재접속(ADR-006 Am.2 · 메인 판정) — ①② merge `cfe1e639` ③ `2fab0db6` 가상 장치 원인 핸들(새 크레이트 `probe-device-link-virtual` = 무응답 · 끊김 · 장치별 = 스캐너 E-Stop · 필드 / 브레이크 고착 / 접촉기 용착 / BMS 결함 / 스위치 레버 / 패널 버튼 · 기울기) · 조립이 `Causes` 를 내줌 · `CauseBoard`(이름별 · 다시 걸면 바꿈 · 고침 · 리셋 = 패널 버튼 300 ms) · 원인별 시험(조립된 로봇) ④ `1840ca34` `robot-sim-serve` 입구(계약 §1 · §2).
+  - **계약과 다른 점 · 남김** — `device` = 모델 파일의 장치 **id**(`GET /robots` 의 `devices` 가 목록) · `ROBOT_SIM_HTTP_ADDR=off` = 입구 없이(측정 · 입구가 필요 없는 시험 — 인증 없는 경로가 아니라 입구가 없음) · TLS = `PROBE_TLS_CERT` · `KEY`(평문은 `insecure-plaintext` 빌드만 · 스택이 넘김) · ~~`fleet_link_lost` 미구현~~ → **⑬ #353**: `robot-sim-serve` 가 루프백 브로커마다 TCP 중계(같은 호스트 · 다른 포트 — 로봇 TLS 가 다이얼한 호스트 이름으로 인증서를 검증) · 원인이 서면 이어진 연결을 끊고 새 연결은 받자마자 닫음 · 원격 브로커 로봇 = 409(메인 받음) · `tilt` = 운전 중 판정 없음(기동 브레이크 시험만 읽음) · ~~접촉기 용착은 운전 중 아무도 모른다~~ → **⑫ #353 merge `0255c198`**: `open_request` 모델은 전체 정지의 차단을 지켜봐 2 s 넘게 닫히면 `CONTACTOR_WELD_DETECTED`(ADR-079 Am.5 예외 둘) · 브레이크 고착 = Critical 래치(고침 뒤에도 재기동만 · 한 대 재시작 = ADR-070 결정 16 · 뒤로).
 - **S2 시나리오 연결** — TASK-211 시간표로 주입 · 판정.
 - **S3 화면** — 가상 로봇 화면(TASK-163)에서 주입 · 고침.

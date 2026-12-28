@@ -4,7 +4,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Done (#352)** — S6 = 해제 증거 칸(Pulse `48bab215`) · 만료 = ADR-079 Am.12 로 걷음(#348) · 분류 칸 = 관제 `Alarm.category` → `AlarmLive.category` → 등급 배지 툴팁(`a839ddda`) · 〔#293〕 S1 – S5 Done |
+| 상태 | **Done (#352)** — S6 = 해제 증거 칸(Pulse `23fefe53`) · 만료 = ADR-079 Am.12 로 걷음(#348) · 분류 칸 = 관제 `Alarm.category` → `AlarmLive.category` → 등급 배지 툴팁(`6f97493d`) · 〔#293〕 S1 – S5 Done |
 | 담당 | Forge + Lux(콘솔) + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 · MS-010 |
 | Intent | INT-003 |
@@ -38,7 +38,7 @@
 | S2 | 서 있는 알람 + 해제 증거 3(+ `fleet_standby_lost`) — `AlarmManager` 에 세우고 증거로 내림 — **Done (#293)**: `signal_order_holds`(매 틱 + `finish_tick` 끝 · `held` 에서 다시 맞춤 — 재기동 복원 · 재개 · 정리 · 철회 · 다른 곳으로 보냄이 따라옴) · 보류 갈래 deadline = Danger · `stand_fleet_alarm`(handover_overdue = `end_handover` 에서 해제 · standby_lost) · `fleet_unreadable_orders` = 남은 수 · 마지막 정리에 해제 · 변이 5/5 | 메인 | 관제 시험(세움 → 증거 → 내림 · 증거 없이 남음) · 변이 |
 | S3 | 충전 보류 계열 등급 · `robot_pulled_off_charger` · 표기 정정 — **Done (#293)**: 충전 보류 계열 = Danger 상한(Master 「권고대로」 · ADR-035 Am.4) · `robot_pulled_off_charger` = 이벤트(끌려 나간 순간 한 번) · 복구 `Manual` → `Auto` 5(mismatch · task_mismatch · port_protocol · port_pose · robot_pio) | 메인 | 관제 시험 |
 | S4 | 콘솔 — 알람 띠 · 타임라인 · 배지의 구분(디자인 확인 한 번) — **Done (#293)**: 디자인 요청 없이 기존 관용구(#198 위임) — System 레인 `AlarmRaised` = 「사건 기록」 · 서 있는 알람 출처 = 「관제」 · 「주문 MES-7」 · B40 띠 중복 키(`<h2>` 안 `<h6>` 남음) | 메인(Lux) | e2e |
-| S5 | 로봇 쪽 둘 — **Done (Pulse #286 `5df6f1e8`)**: `SAFETY_LOOP_STOPPED` = **Critical**(안전 스레드 패닉 → 프로세스 종료 · 사용자 해제를 처리할 루프가 없어 재시작으로만 풀림 → D4 Critical 이 사실과 맞다 · Am.1 은 올림만 허용하므로 모델이 Emergency 로 낮출 수 없다). 패닉 경로의 마지막 발행이 카탈로그 등급을 읽는다(`publish_safety_loop_stopped`) · 관제 보고 = Critical / Manual. `PIO_TIMEOUT` = 올리는 자리 없음 확인(실패는 작업 결과 보고 · 짐이 움직이던 중이면 `PIO_TRANSFER_FAULT`) → 카탈로그 주석 「Never raised · 이름 재사용 금지로 남음」 · 단계 설명(`probe-world` · OpenAPI · 클라이언트 생성 코드)에서 이 코드를 가리키던 문장 정정. 변이 = 카탈로그 등급 되돌림 → 시험 둘 실패 | Pulse | 로봇 시험 |
+| S5 | 로봇 쪽 둘 — **Done (Pulse #286 `bd89351c`)**: `SAFETY_LOOP_STOPPED` = **Critical**(안전 스레드 패닉 → 프로세스 종료 · 사용자 해제를 처리할 루프가 없어 재시작으로만 풀림 → D4 Critical 이 사실과 맞다 · Am.1 은 올림만 허용하므로 모델이 Emergency 로 낮출 수 없다). 패닉 경로의 마지막 발행이 카탈로그 등급을 읽는다(`publish_safety_loop_stopped`) · 관제 보고 = Critical / Manual. `PIO_TIMEOUT` = 올리는 자리 없음 확인(실패는 작업 결과 보고 · 짐이 움직이던 중이면 `PIO_TRANSFER_FAULT`) → 카탈로그 주석 「Never raised · 이름 재사용 금지로 남음」 · 단계 설명(`probe-world` · OpenAPI · 클라이언트 생성 코드)에서 이 코드를 가리키던 문장 정정. 변이 = 카탈로그 등급 되돌림 → 시험 둘 실패 | Pulse | 로봇 시험 |
 | S6 | 규칙을 카탈로그 정의 자리에 — 새 코드를 더할 때 해제 증거 칸을 쓰게(시험 또는 리뷰 체크) · #291 받음 = ADR-079 D2 · D3 카탈로그 알람 **만료** · 안전 스레드 적용(`AlarmSpec` 에 칸 없음 — 구현하거나 만료를 걷는 Amendment · 착수 때 판정) · D5 **분류 칸**을 관제 `ReportedAlarm` 에 | 메인 + Pulse | — |
 
 ## 4. 이웃

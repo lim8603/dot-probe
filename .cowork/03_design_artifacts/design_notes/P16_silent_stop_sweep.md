@@ -1,6 +1,6 @@
 # P16 무언정지 점검 — 설비 이재 실패 원인별 알람 (#310)
 
-- 기준: develop `3daf413b` · 정적 읽기(시험 미실행) · 조사 = 분석 에이전트 · 핵심 갈래(M2 · M3)는 메인이 코드로 다시 확인(`core/probe-handshake/src/executor.rs:1049`–`:1052` · `:1085`–`:1100`).
+- 기준: develop `87e8172f` · 정적 읽기(시험 미실행) · 조사 = 분석 에이전트 · 핵심 갈래(M2 · M3)는 메인이 코드로 다시 확인(`core/probe-handshake/src/executor.rs:1049`–`:1052` · `:1085`–`:1100`).
 - 원칙: [domain_principles.md](../domain_principles.md) §P16 — 로봇이 서거나 기다리거나 되돌아가는 갈래마다 「절차가 정한 상태인가」 → 아니면 그때 알람 · 등급이 처리 · 해제 증거로 내림(ADR-079 Am.10).
 - 낱말: **사건** = 서지 않는 일회성 기록(`AlarmNoted`) · **보류** = 관제 `order_payload_held`(Warning · 서 있음) · **짐 판정** = 실패 순간 실행기가 보고하는 `payload` 칸(`executor.rs:599`–`:607`)을 관제 `judge_handshake`(`servers/fleet/src/payload_hold.rs:409`–`:436`)가 읽은 결과. 관제 처분은 원인보다 짐 판정으로 갈린다.
 - 관제는 실패를 받아도 재시도 · 다른 로봇 배정을 하지 않는다(실패한 태스크는 다시 내지 않음 · 미션은 보류 또는 실패 · `fleet_core.rs:7559`–`:7618`). 재시도는 로봇 실행기의 `retries` 뿐이다.
@@ -12,7 +12,7 @@
 
 **지금 코드** — `PIO_TIMEOUT` = 「Never raised」(`core/probe-robot/src/alarm.rs:281`) · 단계 시한은 실행기가 재고(`executor.rs:723`–`:731`) 실패 보고에 `stage` · `cause` · `phase` · `payload` 를 싣는다 · 주행 실패 = `NavigationFailed { PathFault }` 이벤트뿐(`core/probe-robot/src/runtime.rs:178` · `LegFault` = `Kinematics` · `NoTurn`(출발 헤딩 틀어짐 · 회전 금지) · `Missed`(정밀 구간 끝에서 선 · 헤딩 허용 밖)) · 주행 중 이탈 감시는 찾지 못함(선까지 거리는 계산된다 · `path_follower.rs:189`) · 규약 단계 수 상한 없음 · 알람 보고(비트맵 → 관제 집합 대조)는 여럿을 싣는다.
 
-**권고안 — Master 「권고대로」(#310) · 정본 = ADR-085 §#310 보강 · 작업 = [TASK-222](../../04_implementation/tasks/TASK-222.md)** · J1 – J4(§2)는 이 결정으로 다음처럼 정리된다: J1 = 설비 ERROR 표시와 무관하게 로봇 단계 알람이 선다 · J3 = pause 시작 즉시 `EQUIPMENT_PAUSED` Caution · 상한(기본 300 s 잠정 · 포트 덮어쓰기) 넘으면 그 단계 PIO 타임아웃(Master 「권고대로」 · TASK-222 S11 · S7) · J2 = T2 와 맞춤(`PAYLOAD_ABSENT_AT_PORT` Warning · Master 「권고대로」 · TASK-222 S10) · J4 = T5 를 충전에(`PIO_TIMEOUT_CHARGE_NN` Emergency · 사람 리셋 · 따로 알람 없음) + 관제 문구 `held`(`9db2a2a2`) · Master 「권고대로」
+**권고안 — Master 「권고대로」(#310) · 정본 = ADR-085 §#310 보강 · 작업 = [TASK-222](../../04_implementation/tasks/TASK-222.md)** · J1 – J4(§2)는 이 결정으로 다음처럼 정리된다: J1 = 설비 ERROR 표시와 무관하게 로봇 단계 알람이 선다 · J3 = pause 시작 즉시 `EQUIPMENT_PAUSED` Caution · 상한(기본 300 s 잠정 · 포트 덮어쓰기) 넘으면 그 단계 PIO 타임아웃(Master 「권고대로」 · TASK-222 S11 · S7) · J2 = T2 와 맞춤(`PAYLOAD_ABSENT_AT_PORT` Warning · Master 「권고대로」 · TASK-222 S10) · J4 = T5 를 충전에(`PIO_TIMEOUT_CHARGE_NN` Emergency · 사람 리셋 · 따로 알람 없음) + 관제 문구 `held`(`f319de90`) · Master 「권고대로」
 
 | # | 정할 것 | 권고 | 근거 |
 |---|---|---|---|

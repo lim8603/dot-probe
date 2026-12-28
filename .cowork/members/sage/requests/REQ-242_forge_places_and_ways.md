@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | Forge #641 (orca_session_id:31918f9f-cb56-4ff3-b550-882d30b2352e) |
-| 범위 | `git diff 2ed39bbd0..1e56b6dbe` 의 제품 코드(시험 · `linked_bench` · `traffic_bench` 제외) 가운데: `servers/fleet/src/place_check.rs` · `session.rs` · `snapshot.rs` · `drive_shadow.rs` · `fleet_core/{traffic,shadow,node_holds,give_way,parking,charging,charge_watch,congestion,stalls,world,uncommanded,traffic_case,speed_cap,doors,tick,setup}.rs` · VDA5050 어댑터 `link.rs`(다시 켜짐을 알아보는 자리). |
+| 범위 | `git diff 98177f973..4130742da` 의 제품 코드(시험 · `linked_bench` · `traffic_bench` 제외) 가운데: `servers/fleet/src/place_check.rs` · `session.rs` · `snapshot.rs` · `drive_shadow.rs` · `fleet_core/{traffic,shadow,node_holds,give_way,parking,charging,charge_watch,congestion,stalls,world,uncommanded,traffic_case,speed_cap,doors,tick,setup}.rs` · VDA5050 어댑터 `link.rs`(다시 켜짐을 알아보는 자리). |
 | 배경 | 관제는 로봇의 말로만 로봇이 어디 있는지 안다. 끊긴 로봇 · 다시 켜진 로봇 · 틀린 자리를 말하는 로봇 · 명령 없이 움직이는 로봇이 있어도, 로봇이 있을 수 있는 자리와 달릴 수 있는 길을 다른 로봇에게 내주지 않는 것이 목적이다. 규칙의 정본 = ADR-103(D2 · D3 · D9 · D11) · ADR-051 Am.2 · ADR-109. 등재 = `TASK-237.md`(S6 · S10 · S11 · S8 = 남긴 것). |
 | 렌즈 | ① **부딪침**: 로봇이 실제로 있거나 달릴 수 있는 자리 · 링크 · 구역이 풀리는 순간이 남았는가(믿음이 바뀔 때 · 작업이 끝날 때 · 끊김 · 두 번의 재시작 · 배치 교체) ② **무언정지**: 자리를 지키느라 선 로봇이 저절로 풀리지도 알람이 서지도 않는 길 · 두 로봇이 서로를 기다려 영영 서는 길 ③ 멀쩡한 로봇을 의심하거나 세우는 길(우리 로봇 · 타사 로봇의 정상 동작: 제자리 회전 · 도킹 · 긴 링크 · 드문 보고 · 몰려 온 보고) ④ 정지와 재개가 서로 다른 까닭으로 겹칠 때 한쪽이 다른 쪽을 푸는 길 ⑤ 한 대의 고장이 라인을 세우는 길 ⑥ ADR 의 문장과 코드의 차이. |
 | 이미 확인한 것 | 두 OS 전체 게이트 · 관제의 통합 시험(실제 DB) · 이어진 시험대의 무작위 판 2,800(원장이 늦지 않은 2,000 판에서 어긴 판 0). 서브 에이전트의 교차 검토를 두 번 거쳤고 그 지적은 고쳤다. **이 요청은 그 검토를 전제하지 않는다.** |

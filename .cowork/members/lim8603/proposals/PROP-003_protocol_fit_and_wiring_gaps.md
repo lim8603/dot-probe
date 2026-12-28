@@ -281,9 +281,9 @@ Solution 이 Fleet 에 직접 닿지 않을 때, Fleet 호스트의 에이전트
 
 <!-- Master 권한자가 처리 후 기록 -->
 
-- **A1 · A2 · A3 (#214)** — `f90df505` · `e079cdd8` · `1ca6b23d`. 테스트로 실패를 먼저 확인한 뒤 고쳤다.
-- **B1 (#215)** — `c0484191`. `FLEET_GRPC_ADDR` · `FLEET_HTTP_ADDR` 를 추가했다(기본값은 루프백 그대로). 잘못된 값을 주면 변수 이름을 담은 오류로 기동을 거절한다. 단위 테스트 3.
-- **B2 (#215)** — `2686e4f2`. 로컬 스택에서 Solution 에는 `FLEET_GRPC_URL`, Fleet 에는 `FLEET_SOLUTION_SIGNAL_ADDR` 를 넣었고, mTLS 일 때는 양쪽에 클라이언트 인증서를 준다. mTLS 스택을 실제로 띄워 `POST /solutions/{id}/sync-fleet` 이 Fleet 까지 가는 것을 확인했다(`applied=true added=2`). Fleet→Solution 신호는 설정과 인증서까지만 확인했다. 제안의 「e2e 한 경로」는 Playwright e2e 가 Fleet 을 띄우지 않고 WS 를 가로채는 구조라서 넣지 않고, 로컬 스택 실행 확인으로 대신했다.
+- **A1 · A2 · A3 (#214)** — `43d54a46` · `d0b322c5` · `5d84302a`. 테스트로 실패를 먼저 확인한 뒤 고쳤다.
+- **B1 (#215)** — `e4145213`. `FLEET_GRPC_ADDR` · `FLEET_HTTP_ADDR` 를 추가했다(기본값은 루프백 그대로). 잘못된 값을 주면 변수 이름을 담은 오류로 기동을 거절한다. 단위 테스트 3.
+- **B2 (#215)** — `a266a8c6`. 로컬 스택에서 Solution 에는 `FLEET_GRPC_URL`, Fleet 에는 `FLEET_SOLUTION_SIGNAL_ADDR` 를 넣었고, mTLS 일 때는 양쪽에 클라이언트 인증서를 준다. mTLS 스택을 실제로 띄워 `POST /solutions/{id}/sync-fleet` 이 Fleet 까지 가는 것을 확인했다(`applied=true added=2`). Fleet→Solution 신호는 설정과 인증서까지만 확인했다. 제안의 「e2e 한 경로」는 Playwright e2e 가 Fleet 을 띄우지 않고 WS 를 가로채는 구조라서 넣지 않고, 로컬 스택 실행 확인으로 대신했다.
 - 독립 리뷰 요청 = `members/sage/requests/REQ-001`.
 - **Master 결정 (#215)**
   - **D1 채택** — 운영 중 작업양식 · 적재물 설정 변경도 Fleet 에 동기화한다. 옛 결정(「런타임 갱신은 후속」 · `design_decisions_sw_update_order.md` D1)의 후속이 이것이다.
@@ -308,11 +308,11 @@ Solution 이 Fleet 에 직접 닿지 않을 때, Fleet 호스트의 에이전트
   - 해시가 조각 전체를 덮으므로 잘못 이어받으면 해시에서 걸린다. 그때는 처음부터 한 번 더 받는다(설치로 가지 않는다). 빌드가 다른 조각(해시 파일 불일치 · 끝을 넘는 offset)은 처음부터 받는다. 서명 검증은 그대로 전체를 받은 뒤다(ADR-047).
   - 테스트 = Solution 실물 offset 1(DB) · agent 각본 서버 4 · store 1. 변이 3종(이어받기 끄기 · 링크 실패에도 조각 삭제 · 해시 실패 재시작 끄기)을 각각 해당 테스트가 잡는 것을 확인했다. TASK-064 판단 ⓑ 의 「이어받기는 하지 않는다」를 뒤집는다.
 - **D2 구현 (#215 · 진행 중)** — 설계 = 위 「D2 구현 설계안」 · ADR-039 Amendment 4.
-  - **C1** `4cd55216` — `InitFleet.world_pack` 에 승격 월드. Solution 은 저장된 팩을 다시 만들어 해시가 재현되는지 확인(`world_packs::pack_for` · 소수 좌표 포함 DB 테스트)하고, 보내기 전에 크기를 64 MiB 한도(`probe_proto::fleet::MAX_MESSAGE_BYTES`)와 대조해 넘으면 부분별 크기를 담아 거절. Fleet 은 수신 한도 64 MiB · 해시를 다시 계산해 불일치면 아무것도 적용하지 않고 `INVALID_ARGUMENT` · 부팅 월드와 같은 설치 경로(`world_install`).
-  - **C2** `fd8f3792` · `8eb7bb7a` — 예약 교체. 새 미션 시작 · 새 충전 주기 중단, 시작한 미션(작업 하나라도 `Pending` 을 벗어난 것)과 충전은 소진, 예약 중 주문은 예약된 월드로 판정, tick 시작에서 교체, 새 월드에 목적지가 없는 대기 미션은 취소, 지금 월드를 다시 요청하면 예약 철회. HTTP `GET /world`(상태 · 막는 미션 · 충전 로봇) · `POST /world/withdraw`(Administrator). 테스트 = 코어 5 · 런타임 3 · serve 2 · HTTP 2, 게이트 셋(할당 · 충전 · 접수 판정)은 변이로 확인.
+  - **C1** `ae2ffbd8` — `InitFleet.world_pack` 에 승격 월드. Solution 은 저장된 팩을 다시 만들어 해시가 재현되는지 확인(`world_packs::pack_for` · 소수 좌표 포함 DB 테스트)하고, 보내기 전에 크기를 64 MiB 한도(`probe_proto::fleet::MAX_MESSAGE_BYTES`)와 대조해 넘으면 부분별 크기를 담아 거절. Fleet 은 수신 한도 64 MiB · 해시를 다시 계산해 불일치면 아무것도 적용하지 않고 `INVALID_ARGUMENT` · 부팅 월드와 같은 설치 경로(`world_install`).
+  - **C2** `49a387d8` · `74a54e2d` — 예약 교체. 새 미션 시작 · 새 충전 주기 중단, 시작한 미션(작업 하나라도 `Pending` 을 벗어난 것)과 충전은 소진, 예약 중 주문은 예약된 월드로 판정, tick 시작에서 교체, 새 월드에 목적지가 없는 대기 미션은 취소, 지금 월드를 다시 요청하면 예약 철회. HTTP `GET /world`(상태 · 막는 미션 · 충전 로봇) · `POST /world/withdraw`(Administrator). 테스트 = 코어 5 · 런타임 3 · serve 2 · HTTP 2, 게이트 셋(할당 · 충전 · 접수 판정)은 변이로 확인.
   - **실행 확인(mTLS 스택)**: order-sim 이 주문을 넣는 중에 라이브 솔루션을 다시 시작 → C1 때는 `FAILED_PRECONDITION`(92 미션 · 1 충전), C2 뒤에는 `InitFleet reserved its world`(시작한 미션 26) — **30초 동안 26 → 25 로만 줄었다.** 「시작한 미션」 26건이 실제로 진행 중인지, 멈춘 채 남은 것인지(B82 미션 누적과 같은 축일 수 있다) 다음 세션에서 먼저 가린다. 이 판별이 W2-c(막는 미션 표시 · 철회)의 실효를 정한다.
-  - **막힘 판별 (#216)** — 시작한 미션 26건 가운데 23건은 **지금 없는 로봇에 결속된 복원 미션**이었다(로컬 스택의 스텁 로봇은 기동마다 새 id). 2건은 결속 없는 진행 중 미션(full-fidelity 로봇 결속은 저장하지 않는다). 실제로 진행 중인 것은 약 3건. **Master 결정 = 되찾지 않은 복원 작업은 실패 처리** → ADR-051 Amendment 1(`60d71bdc` · 유예 sim 60초 `FLEET_RECOVERY_CLAIM_S`). 재실측: 솔루션 재시작 → 예약 → **약 37초 만에 교체 완료**, 새 월드에서 작업 · 주문 완료. 로컬 스택 전체 기동은 저장소를 비운다(`47599725` · order-sim 번호와 스텁 id 가 새로 시작하므로 `DuplicateOrder` 가 났다).
-  - **C3a (#216)** `0b2d0c48` · `78c0561f` — `RobotConfig.width_mm` · `depth_mm`(필드 6 · 7, 0 = 미입력, 로스터 해시에 포함). 상시 판정 `off_graph`(관제 판정 · 경고 · 저절로 풀림) + 할당 · 충전 시작 제외. 허용 = 긴 변 × 1.5(`FLEET_OFF_GRAPH_SIZE_FACTOR`), 크기 미입력 = 1.0 m(`FLEET_OFF_GRAPH_TOLERANCE_M`) · 기동 로그에 크기 없는 모델. 위치를 확인하지 않은 로봇은 판정하지 않는다. 거리 = `RouteGraph::distance_to_network`(노드 · 직선 링크).
+  - **막힘 판별 (#216)** — 시작한 미션 26건 가운데 23건은 **지금 없는 로봇에 결속된 복원 미션**이었다(로컬 스택의 스텁 로봇은 기동마다 새 id). 2건은 결속 없는 진행 중 미션(full-fidelity 로봇 결속은 저장하지 않는다). 실제로 진행 중인 것은 약 3건. **Master 결정 = 되찾지 않은 복원 작업은 실패 처리** → ADR-051 Amendment 1(`032b86af` · 유예 sim 60초 `FLEET_RECOVERY_CLAIM_S`). 재실측: 솔루션 재시작 → 예약 → **약 37초 만에 교체 완료**, 새 월드에서 작업 · 주문 완료. 로컬 스택 전체 기동은 저장소를 비운다(`47599725` · order-sim 번호와 스텁 id 가 새로 시작하므로 `DuplicateOrder` 가 났다).
+  - **C3a (#216)** `08d6b081` · `eba6a8a2` — `RobotConfig.width_mm` · `depth_mm`(필드 6 · 7, 0 = 미입력, 로스터 해시에 포함). 상시 판정 `off_graph`(관제 판정 · 경고 · 저절로 풀림) + 할당 · 충전 시작 제외. 허용 = 긴 변 × 1.5(`FLEET_OFF_GRAPH_SIZE_FACTOR`), 크기 미입력 = 1.0 m(`FLEET_OFF_GRAPH_TOLERANCE_M`) · 기동 로그에 크기 없는 모델. 위치를 확인하지 않은 로봇은 판정하지 않는다. 거리 = `RouteGraph::distance_to_network`(노드 · 직선 링크).
   - **C3b (#216)** — 예약 중 한가한 로봇이 새 경로망에서 허용 거리 밖이면, 옛 월드 경로로 가장 가까운 **공통 노드(새 경로망 위에 서 있는 옛 월드 노드)** 가 이동 한도(10 m · `FLEET_WORLD_SWAP_PARK_LIMIT_M`) 안일 때 그리로 보내고 교체는 도착을 기다린다(`GET /world` 의 `parking_robots`). 한도 밖이면 옮기지 않고 교체를 막지 않으며, 교체 뒤 `off_graph` 가 받는다. 이동 중인 로봇은 다른 일 · 충전을 받지 않는다.
   - **남은 것** — 콘솔 표시(예약 상태 · 막는 항목 · 철회 버튼 · `off_graph` 알람 문구)는 디자인 요청이 필요하다.
 - **D5 정지 순서 (#216)** — 설계 = 위 「D5 정지 순서 구현 설계안」 · ADR-070 Amendment 3. 첫 조각(본체) 구현:

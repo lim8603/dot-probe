@@ -9,7 +9,7 @@
 | Milestone | MS-005 |
 | Intent | INT-003 |
 | 유래 | Master #274 — 아래 §0 |
-| 관련 | ADR-079(상태 제어 + 알람 제어) · ADR-011(초기 위치 = Initializing) · ADR-088 / TASK-203 S2(관제 투입 판정) · ADR-055 · ADR-035 · 커밋 `929ab667`(F1 거절 재전송) |
+| 관련 | ADR-079(상태 제어 + 알람 제어) · ADR-011(초기 위치 = Initializing) · ADR-088 / TASK-203 S2(관제 투입 판정) · ADR-055 · ADR-035 · 커밋 `ce25a567`(F1 거절 재전송) |
 
 ---
 
@@ -30,7 +30,7 @@
 - **고장 축 래치** — 정지 등급(Emergency · Critical) 알람은 런타임이 고장 축을 `EmergencyStop` 으로 잠근다(`runtime.rs`).
 - **런타임의 수락 판정** `RobotRuntime::can_dispatch()` = Automatic ∧ 고장 없음 ∧ Idle. 경로 시작(`start_path`)이 이것으로 거절한다(`NotDispatchable`).
 - **인터럽트는 상태와 무관하게 받는다** — 취소 · 비상정지 · 일시정지 · 재개(`fleet_link.rs` `take_interrupt`). 예외 = 핸드셰이크 중 취소(설비와 맞물린 동안).
-- **관제의 거절 처리**(F1 `929ab667`) — 로봇이 거절하면 1 s 에서 30 s 까지 늘려 가며 다시 보내고, 10 s 넘게 거절이 이어지면 `fleet_dispatch_refused` 경보(사유 · 태스크).
+- **관제의 거절 처리**(F1 `ce25a567`) — 로봇이 거절하면 1 s 에서 30 s 까지 늘려 가며 다시 보내고, 10 s 넘게 거절이 이어지면 `fleet_dispatch_refused` 경보(사유 · 태스크).
 - **관제의 배정 조건** `RobotSnapshot::is_available()` = 통신 살아 있음 ∧ Automatic ∧ 고장 없음 ∧ 태스크 없음. 관제는 로봇의 알람 목록 · 일시정지 · 측위 여부를 이미 보고받는다(conduit `RobotState`).
 - **관제는 알람이 하나라도 있으면 고장으로 읽는다** — 로봇은 활성 알람을 등급과 무관하게 모두 보고하고(`fleet_link.rs` `state`), conduit 어댑터는 Emergency 가 있으면 `EmergencyStop`, 그 밖의 알람이 하나라도 있으면 `Fault` 로 읽는다(ADR-055 불변식 「알람 있음 ⟺ 고장 ≠ 없음」을 관제 쪽에서 세우는 자리). 그래서 **지금 관제는 Caution 알람 하나만 있는 로봇에도 작업을 배정하지 않는다** — 관제 쪽 규칙은 이미 「오류가 없을 때」이고, 그 오류에 모든 등급이 들어 있다.
 - **관제 투입 판정 계획** — TASK-203 S2 뒷부분: 로봇마다 · 매 프레임 인계 · 계약 판 · 레이아웃 · 시간 · 운전 모드 · 측위 · 능력 · 짐 → 배정 가드 + 사유 + 알람.

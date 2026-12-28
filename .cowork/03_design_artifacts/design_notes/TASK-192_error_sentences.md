@@ -2,7 +2,7 @@
 
 오류 사유에 코드를 붙이는 기준 = **화면을 바르게 써도 만나는가**(상태나 다른 데이터 때문의 거절 · 로그인 · 권한 · 파일 반입 · 서버 설정 없음). 화면의 입력 칸이 먼저 막거나 화면이 만들 수 없는 요청은 개발자가 읽는 영문 문장만 둔다. 코드가 있는 사유의 목록은 코드가 정본이다 — `servers/solution/src/message_codes.rs` · `servers/fleet/src/message_codes.rs` · `servers/order-sim/src/message_codes.rs`(OpenAPI `MessageCode`).
 
-줄 번호는 #595 판정 때(`50b878e89`)의 것이다.
+줄 번호는 #595 판정 때(`eb616ea2d`)의 것이다.
 
 ## Solution
 

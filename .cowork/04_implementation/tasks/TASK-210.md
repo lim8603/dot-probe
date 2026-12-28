@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#296)** — S0 · S1 Done(#298 `fbea0af0` · `bd2f17ea` · #528 대조) · S3 규모 측정은 TASK-220 의 100 – 300 대 판이 대신함 · 다음 = S2 기동 |
+| 상태 | **In Progress (#296)** — S0 · S1 Done(#298 `1f7d2f29` · `9f1a1baf` · #528 대조) · S3 규모 측정은 TASK-220 의 100 – 300 대 판이 대신함 · 다음 = S2 기동 |
 | 담당 | Forge + Sage · 가상 로봇 조립(로봇 서버 라이브러리) = Pulse 와 경계 협의 |
 | Milestone | MS-006 |
 | Intent | INT-002 · INT-003 |
@@ -46,8 +46,8 @@
 
 ### 5.1 한 것
 
-- **한 대 조립 = 라이브러리**(ADR-070 Am.4 결정 9) — `servers/robot/src/assembly.rs`(`d602d3e2`): `RobotSpec`(로봇 id · 관제 브로커와 그 로봇의 TLS · 데이터 디렉터리 · boot · 리셋 감독 여부) → `assemble` → `AssembledRobot::start`(초기화 → 관제 링크). 환경변수를 읽지 않으므로 한 프로세스에 여럿을 올릴 수 있다. `robot-serve` 에는 프로세스 몫(실시간 계획 · 로그 · 에이전트 하위 축 · OS 신호)만 남았다. 동작 불변 — 크레이트 시험 159(실제 `robot-serve` 관제 드릴 10 포함) · `--demo` 직접 실행.
-- **시뮬레이터 첫 모양**(`f5a48015` 때 이름 `servers/simulation` · `sim-serve` → #296 D11 로 `servers/robot-sim` · `robot-sim-serve`) — 모델 하나 · N 대 · 관제 링크 없음 · 실시간 계획 끔(프로세스에 한 번) · `PROBE_TICK_REPORT` 가 로봇마다 실시간 스레드의 주기 기록(`r<번호>/<스레드>`).
+- **한 대 조립 = 라이브러리**(ADR-070 Am.4 결정 9) — `servers/robot/src/assembly.rs`(`ea64c900`): `RobotSpec`(로봇 id · 관제 브로커와 그 로봇의 TLS · 데이터 디렉터리 · boot · 리셋 감독 여부) → `assemble` → `AssembledRobot::start`(초기화 → 관제 링크). 환경변수를 읽지 않으므로 한 프로세스에 여럿을 올릴 수 있다. `robot-serve` 에는 프로세스 몫(실시간 계획 · 로그 · 에이전트 하위 축 · OS 신호)만 남았다. 동작 불변 — 크레이트 시험 159(실제 `robot-serve` 관제 드릴 10 포함) · `--demo` 직접 실행.
+- **시뮬레이터 첫 모양**(`6ac14193` 때 이름 `servers/simulation` · `sim-serve` → #296 D11 로 `servers/robot-sim` · `robot-sim-serve`) — 모델 하나 · N 대 · 관제 링크 없음 · 실시간 계획 끔(프로세스에 한 번) · `PROBE_TICK_REPORT` 가 로봇마다 실시간 스레드의 주기 기록(`r<번호>/<스레드>`).
 
 ### 5.2 실측 — 한 대의 비용 (Windows)
 
@@ -99,9 +99,9 @@
 
 | 조각 | 커밋 | 내용 · 검증 |
 |---|---|---|
-| 명단 · 관제 링크 | `fbea0af0` | `robot-sim-serve --roster` — 브로커 · CA · 로봇마다 {id · 모델 · 시작 자세 · 인증서 · 키} · 상대 경로 = 명단 폴더 기준 · CA 가 있으면 로봇마다 인증서 필수 · `[simulation]` 없는 모델 거절 · 데이터 = `<data_dir>/<id>/` · **도킹 표식은 기동 때 지움**(명단이 매번 위치를 정함 · Pulse #297 D10 덧붙임) · 수명 카운터는 남김 · 종료 = 로봇마다 `shutdown` 뒤 기록기 `join`. 시험 = 명단 단위 4 · `tests/two_robots.rs`(실제 바이너리 두 대 · 한 대 받기 끝 · 다른 한 대 설비 `error:4` 로 이재 전 실패 · 변이 둘 = 표식 지움 · 시작 자세) |
-| 개발 스택 전환(D9) | `fbea0af0` | `run-local-stack.ps1 -Conduit` = `robot-sim-serve` 두 대(`1111…` (14, 30) · `2222…` (14, 10)) · 모델 `deploy/robot-sim/dev-amr.toml` · 명단 = `storages/local-stack/robot-sim-roster.toml` · `-Alarm` · `-RobotDriveMs` 걷음 · `-RobotEquipment` = 모델의 PIO `scenario`. mTLS 두 대 접속 · 인계 · 레이아웃 받기 확인. `conduit-robot` 은 관제 시험 · 드릴 더블로 남음(Am.4 결정 10) |
-| 두 칸 시드 · 주문 드릴 | `bd2f17ea` | `seed-protocol-port.ps1` = 로봇마다 칸 하나(시작 노드 · 받는 포트(표준 이재) · 놓는 포트(표준 적재)) · 솔루션 `dev-robot-cells` 가 같은 배경의 운영 솔루션에서 설치본을 넘겨받음. 옛 안내 주문(설비 없는 노드에 놓기)은 설비로만 짐을 옮기는 로봇이 거절해 끝나지 않았다 — 관제는 설계대로 다시 제안 + `fleet_dispatch_refused`. `deploy/drills/robot_sim_orders.py` — `normal` = 두 주문 39 s 완료 · 짐 = 각 칸 놓는 포트 · 로봇 = 각자 칸의 놓는 포트 / `error:4` = 두 주문 14 s 실패 · 짐 = 받는 포트 |
+| 명단 · 관제 링크 | `1f7d2f29` | `robot-sim-serve --roster` — 브로커 · CA · 로봇마다 {id · 모델 · 시작 자세 · 인증서 · 키} · 상대 경로 = 명단 폴더 기준 · CA 가 있으면 로봇마다 인증서 필수 · `[simulation]` 없는 모델 거절 · 데이터 = `<data_dir>/<id>/` · **도킹 표식은 기동 때 지움**(명단이 매번 위치를 정함 · Pulse #297 D10 덧붙임) · 수명 카운터는 남김 · 종료 = 로봇마다 `shutdown` 뒤 기록기 `join`. 시험 = 명단 단위 4 · `tests/two_robots.rs`(실제 바이너리 두 대 · 한 대 받기 끝 · 다른 한 대 설비 `error:4` 로 이재 전 실패 · 변이 둘 = 표식 지움 · 시작 자세) |
+| 개발 스택 전환(D9) | `1f7d2f29` | `run-local-stack.ps1 -Conduit` = `robot-sim-serve` 두 대(`1111…` (14, 30) · `2222…` (14, 10)) · 모델 `deploy/robot-sim/dev-amr.toml` · 명단 = `storages/local-stack/robot-sim-roster.toml` · `-Alarm` · `-RobotDriveMs` 걷음 · `-RobotEquipment` = 모델의 PIO `scenario`. mTLS 두 대 접속 · 인계 · 레이아웃 받기 확인. `conduit-robot` 은 관제 시험 · 드릴 더블로 남음(Am.4 결정 10) |
+| 두 칸 시드 · 주문 드릴 | `9f1a1baf` | `seed-protocol-port.ps1` = 로봇마다 칸 하나(시작 노드 · 받는 포트(표준 이재) · 놓는 포트(표준 적재)) · 솔루션 `dev-robot-cells` 가 같은 배경의 운영 솔루션에서 설치본을 넘겨받음. 옛 안내 주문(설비 없는 노드에 놓기)은 설비로만 짐을 옮기는 로봇이 거절해 끝나지 않았다 — 관제는 설계대로 다시 제안 + `fleet_dispatch_refused`. `deploy/drills/robot_sim_orders.py` — `normal` = 두 주문 39 s 완료 · 짐 = 각 칸 놓는 포트 · 로봇 = 각자 칸의 놓는 포트 / `error:4` = 두 주문 14 s 실패 · 짐 = 받는 포트 |
 
 드릴에서 본 것(결함 판정은 로봇 쪽 · Pulse 에 전달): 받기를 마친 로봇이 출발 노드로 돌아갈 때 제자리 회전 없이 호를 그려 경로망에서 1.4 – 1.7 m 벗어나 관제 `off_graph` Warning 이 섰다가 내려갔다(두 대 모두). 개발 DB 의 모델 `dev-protocol-port-amr` 에 #289 충전 드릴 때 더한 `charge_contactor` 능력이 남아 `robot_capability_missing` Warning(개발 데이터 · 모델에 컨택터가 없음).
 

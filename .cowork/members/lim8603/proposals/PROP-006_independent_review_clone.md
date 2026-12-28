@@ -50,7 +50,7 @@ git -C D:/GitHub/lim8603/dot-probe-review fetch main
 ```
 
 - 리뷰 범위 = **지난 리뷰 지점 이후의 diff.** 리뷰 클론이 ref `review/last` 를 들고, 리뷰를 마칠 때 리뷰한 커밋으로 옮긴다.
-- 리뷰 클론은 코드를 고치지 않는다 — `sage/reviews` 브랜치는 보고서 커밋 전용이다(D3). 기본 범위의 기준점은 `review.py finish --advance` 가 옮긴다(#215). **#223 개정(Master 「제안대로」)** — 요청 방식에서는 「기본 범위 전체를 봤을 때만 옮긴다」가 채워지지 않아 기준점이 `2676e1d8` 에 멈춘 채 기본 범위가 278 커밋으로 쌓였다. 기준점은 주 세션이 요청서 `기준점` 칸으로 정하고, 그 요청을 닫는 회차가 `--advance <커밋>` 으로 옮긴다(`requests/README.md`).
+- 리뷰 클론은 코드를 고치지 않는다 — `sage/reviews` 브랜치는 보고서 커밋 전용이다(D3). 기본 범위의 기준점은 `review.py finish --advance` 가 옮긴다(#215). **#223 개정(Master 「제안대로」)** — 요청 방식에서는 「기본 범위 전체를 봤을 때만 옮긴다」가 채워지지 않아 기준점이 `cc2f6be4` 에 멈춘 채 기본 범위가 278 커밋으로 쌓였다. 기준점은 주 세션이 요청서 `기준점` 칸으로 정하고, 그 요청을 닫는 회차가 `--advance <커밋>` 으로 옮긴다(`requests/README.md`).
 
 ### D3. 출력 — 결과가 돌아오는 경로 (#215 개정 · 구축 때의 `_reviews/` 복사 방식 대체)
 
@@ -126,7 +126,7 @@ sequenceDiagram
 | 푸시 차단 | `main` remote 의 push URL = `DISABLED-review-clone-never-pushes` |
 | 진입 문서 | `REVIEWER.md` · `AGENTS.override.md` · `.gemini/settings.json` (D5) |
 | 출력 폴더 | ~~`_reviews/` (git 제외)~~ → #215: `.cowork/members/sage/reviews/` 직접 커밋(D3) |
-| 첫 리뷰 시작점 | `refs/review/last` = `2676e1d8` — 다음 커밋부터 PROP-003 보안 수정 3건(`1ca6b23d` · `e079cdd8` · `f90df505`)이 들어 있어, 파일럿 1회차가 의도가 분명한 보안 수정을 포함한다. 범위 17커밋 |
+| 첫 리뷰 시작점 | `refs/review/last` = `cc2f6be4` — 다음 커밋부터 PROP-003 보안 수정 3건(`5d84302a` · `d0b322c5` · `43d54a46`)이 들어 있어, 파일럿 1회차가 의도가 분명한 보안 수정을 포함한다. 범위 17커밋 |
 | 주 클론 쪽 | 변경 없음. `members/sage/reviews/` 는 첫 리뷰를 가져올 때 만든다 · Sage `profile.md` 의 LLM 매핑은 D1 승인 때 적는다 |
 
 ---
@@ -135,9 +135,9 @@ sequenceDiagram
 
 <!-- Master 권한자가 처리 후 기록 -->
 
-- **승인 · 구축 (2026-09-25 · Master)** — 구축은 데스크톱 세션이 했고, 주 세션(#214)은 읽기로만 확인했다: 리뷰 클론 `main` remote = 주 클론 폴더(push URL 차단) · 작업 트리 깨끗 · `.git/info/exclude` 넷 · `.gemini/settings.json` → `REVIEWER.md` · `AGENTS.override.md` = `REVIEWER.md` 사본(바이트 동일) · `refs/review/last` = `2676e1d8` · `main/develop` = `e09367c5`(첫 회차 범위 17커밋 · 50 파일) · 주 클론 remote 변경 없음.
+- **승인 · 구축 (2026-09-25 · Master)** — 구축은 데스크톱 세션이 했고, 주 세션(#214)은 읽기로만 확인했다: 리뷰 클론 `main` remote = 주 클론 폴더(push URL 차단) · 작업 트리 깨끗 · `.git/info/exclude` 넷 · `.gemini/settings.json` → `REVIEWER.md` · `AGENTS.override.md` = `REVIEWER.md` 사본(바이트 동일) · `refs/review/last` = `cc2f6be4` · `main/develop` = `803ff2b5`(첫 회차 범위 17커밋 · 50 파일) · 주 클론 remote 변경 없음.
 - **남은 것** — D1 Sage `profile.md` 의 LLM 매핑(실행 모델)은 첫 회차를 돌린 모델로 적는다 · D6 서비스별 학습 활용 끄기 확인은 Master 몫 · D7 파일럿 3회 동안 실결함 · 오탐 비율 기록.
 - **반입 절차(주 세션)** — `_reviews/review_*.md` 를 `.cowork/members/sage/reviews/` 로 복사 → 지적마다 읽기 전용 판정 → 실결함만 테스트 먼저 실패 확인 후 수정 → 「처리」 절 기록 → 커밋 → 리뷰 클론 `_reviews/` 원본 삭제.
 - **1회차 반입 · 처리 (#215)** — Gemini Antigravity 가 Master 지시로 `client/src` 전반을 보고 `sage/reviews` 브랜치에 커밋해 두었다(구축 계약 밖이었지만 Master 가 이쪽이 맞다고 판단 → D3 개정). 주 세션이 검증: 실결함 5 · 오탐 3 → 수정 5커밋 · 처리 = 보고서 「처리」 절. 커밋 뒤 리뷰 클론 작업 트리의 보고서가 0바이트로 비어 있었다(커밋본은 멀쩡) → 계약이 git 을 스크립트로만 다루게 바꾼 이유.
-- **개정 · 구축 (#215 · Master 「제안한 절차로 진행할 수 있게 양쪽 프로젝트 폴더 수정하자」)** — D3 개정 · D8 신설 · `review.py` · `requests/` · 리뷰 클론 `REVIEWER.md` · `AGENTS.override.md` 갱신 · Sage `profile.md` LLM 매핑(D1 해소). 임시 클론 두 개로 왕복 시험(추적 파일 수정 거부 · 커밋 작성자 · 미반입 보고서가 있으면 sync 정지 · pull 두 번째는 무동작 · 주 클론이 앞서 나간 뒤 cherry-pick · 요청 열림 → 닫힘) 통과. 리뷰 클론은 `sync` 로 새 절차 시작 상태(`refs/review/last` = `2676e1d8` 유지 — 서버 쪽 PROP-003 보안 수정이 아직 리뷰 전이다).
+- **개정 · 구축 (#215 · Master 「제안한 절차로 진행할 수 있게 양쪽 프로젝트 폴더 수정하자」)** — D3 개정 · D8 신설 · `review.py` · `requests/` · 리뷰 클론 `REVIEWER.md` · `AGENTS.override.md` 갱신 · Sage `profile.md` LLM 매핑(D1 해소). 임시 클론 두 개로 왕복 시험(추적 파일 수정 거부 · 커밋 작성자 · 미반입 보고서가 있으면 sync 정지 · pull 두 번째는 무동작 · 주 클론이 앞서 나간 뒤 cherry-pick · 요청 열림 → 닫힘) 통과. 리뷰 클론은 `sync` 로 새 절차 시작 상태(`refs/review/last` = `cc2f6be4` 유지 — 서버 쪽 PROP-003 보안 수정이 아직 리뷰 전이다).
 - **개정 (#511 · Master 「오르카 cli 로 독립 리뷰 세션들과도 통신 … 프로세스화」)** — 요청과 회신이 Orca 메일로 오간다: 주 세션은 REQ 를 커밋한 뒤 `seat.py wake sage --type dispatch`(세션이 없으면 Codex 세션을 띄움 · Master #511 · 측정 창에는 깨우지 않음) · 리뷰 쪽은 `finish` 뒤 받은 메일에 `orchestration reply`(메일 없이 시작했으면 `seat.py send forge`) · 본문 파일은 리뷰 클론 밖. `review.py pull` 반입은 그대로. 리뷰 클론 `REVIEWER.md` 「마칠 때」 3 · 4 갱신 · `AGENTS.override.md` 다시 복사(바이트 동일). 공통 계약 = `tooling_environment_guide.md` §6.

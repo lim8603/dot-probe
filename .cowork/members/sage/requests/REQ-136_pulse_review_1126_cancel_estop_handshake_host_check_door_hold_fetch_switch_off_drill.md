@@ -3,10 +3,10 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | Pulse #497 (merge = Forge #499) |
-| 범위 | Pulse 커밋 여덟 — `0d339de7` · `aa9d9230` · `9e9842e0` · `b4a10817` · `9506e559` · `f4eba2ba`(merge `pulse/review-1126`) · `eea63f5d` · `1afd338c`(merge `e24a4814`) · 경로 `servers/robot/src/{fleet_link,fleet_link/mqtt,door_work,port_work,managed,assembly,main}.rs` 와 시험 · `deploy/drills/link_switch_off_drill.py` · `deploy/drills/tests/test_link_switch_off_drill.py`. 대조 기준 = 리뷰 `review_2026-11-26_001.md` 지적 · 처리 절 · ADR-085 D17 · ADR-088(인계) · ADR-102(문) · ADR-087(레이아웃 꾸러미) · ADR-068 결정 6 #496 |
+| 범위 | Pulse 커밋 여덟 — `06fddf15` · `14b57d65` · `20b3a47d` · `c198f8a2` · `41d3de55` · `152d46ab`(merge `pulse/review-1126`) · `d434f0b2` · `2ef6e3e2`(merge `684d972d`) · 경로 `servers/robot/src/{fleet_link,fleet_link/mqtt,door_work,port_work,managed,assembly,main}.rs` 와 시험 · `deploy/drills/link_switch_off_drill.py` · `deploy/drills/tests/test_link_switch_off_drill.py`. 대조 기준 = 리뷰 `review_2026-11-26_001.md` 지적 · 처리 절 · ADR-085 D17 · ADR-088(인계) · ADR-102(문) · ADR-087(레이아웃 꾸러미) · ADR-068 결정 6 #496 |
 | 렌즈 | 안전(비상정지 리셋 뒤 버려진 작업이 아무것도 움직이지 않는가 · 문 안에서 끝나지 않는가) · 무언정지(BUSY · 레이아웃 보류가 풀리지 않고 남는 길 · 재접속 hold 가 Resume 을 덮지 않는가) · 오더 유실(인계 취소가 관제 쪽 실패로 세지는가) · 동시성(링크 잠금 · duty 빌림 순서 · `Notify` 깨움 경합) · 드릴 판정이 장치를 지키는가 |
 | 배경 | 리뷰 2026-11-26 001 = Master 직접 요청(로봇 쪽 네트워크 · 관제 장애 때 작업 처리 · 복구). 링크 끄기 드릴 = B58 실스택 확인(두 판 세 장면 PASS · 장면 1 의 첫 FAIL 은 드릴이 「새 task id」를 재계획 증거로 본 판정 결함 → 경로 기준으로 고침) |
-| 기준점 | `d1607a3c` — develop · 메인 #496 마감(REQ-134 · 135 와 같음) |
+| 기준점 | `1d6aeeef` — develop · 메인 #496 마감(REQ-134 · 135 와 같음) |
 
 ## 의심
 

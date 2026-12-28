@@ -1,10 +1,10 @@
 # TASK-202 — 관제 → 로봇 레이아웃 꾸러미 받기 (ADR-087)
 
-> **ADR-094 (#301)**: 레이아웃 꾸러미 형식은 **`probe.layout.v2`**(ADR-094 · TASK-221 S1 `f4e498ba` · #301) — 링크 = 자세 · 회전 허용 · 정밀 · 노드 = 인식 거리 · 꾸러미 = 전역 인식 거리 · 노드 제약 상수 `no-rotation` · `dock`. 아래 S1 결과의 `v1` 서술은 그때의 것.
+> **ADR-094 (#301)**: 레이아웃 꾸러미 형식은 **`probe.layout.v2`**(ADR-094 · TASK-221 S1 `75aeaefc` · #301) — 링크 = 자세 · 회전 허용 · 정밀 · 노드 = 인식 거리 · 꾸러미 = 전역 인식 거리 · 노드 제약 상수 `no-rotation` · `dock`. 아래 S1 결과의 `v1` 서술은 그때의 것.
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Done (#528)** — S1 · S3 · S4 · S5 Done(콘솔 = Lux `aa3666ff` · merge `f8e50785`) · S2 = TASK-203 S1 · S6 Done(Pulse 드릴 · merge `c8666795` · 스택 판 #497 장면 1 · 2 PASS) · S7 문서 Done #528(`interface_contract.md` §3.3.1 꾸러미 받기 · §4.7 conduit 레이아웃 · 섞인 버전 · `deploy/README.md` · `dev_environment_guide.md` §2-6 · D7 「레이아웃 칸 없는 로봇」 연결마다 경고 `272c1db4`) |
+| 상태 | **Done (#528)** — S1 · S3 · S4 · S5 Done(콘솔 = Lux `35661829` · merge `4442f8e2`) · S2 = TASK-203 S1 · S6 Done(Pulse 드릴 · merge `af9944ee` · 스택 판 #497 장면 1 · 2 PASS) · S7 문서 Done #528(`interface_contract.md` §3.3.1 꾸러미 받기 · §4.7 conduit 레이아웃 · 섞인 버전 · `deploy/README.md` · `dev_environment_guide.md` §2-6 · D7 「레이아웃 칸 없는 로봇」 연결마다 경고 `a7440854`) |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 · INT-004 |
@@ -42,7 +42,7 @@
   - 「짝이 같은 월드로 같은 바이트」 = S1 결정성 시험(같은 월드 → 같은 바이트)이 이미 고정.
 - 남김: 콘솔 · 원장에 레이아웃 해시를 드러내는 길은 없다(S5 콘솔 때) · 받기 알람 · 순서 = S4.
 
-### S4. 관제 판단 (D4) — ✅ Done (#478 `e6084f63`)
+### S4. 관제 판단 (D4) — ✅ Done (#478 `35b514eb`)
 - 결과(#478):
   - **있던 것** = 할당 가드(`readiness::judge` `Unready::Layout`) · 계약 `SyncScope::Layout` · `layout_ready` · 레이아웃 세대 · 로봇 서버의 레이아웃 sync 처리(`fleet_link.rs` `take_sync` → 받기 · 쥔 일 없을 때 켬) → 로봇 쪽 변경 없음.
   - **판정** = `servers/fleet/src/layout_rollout.rs`(순수 · 시험 4) — 예약 레이아웃이 현재와 다르면 그것을 쥐지 않은 연결 로봇에게 한 번에 `LAYOUT_FETCHES_AT_ONCE`(4) 대씩 · 쉬는 로봇 먼저(id 순) · 받아 두면 자리가 다음으로 · 끊긴 로봇은 자리를 내줌 · 모두 쥐었거나 `LAYOUT_TAKE_LIMIT`(1 분)이 지나면 교체 허락 · 예약이 바뀌면 처음부터. 레이아웃을 보고하지 않는 로봇(D7)은 빠진다.
@@ -65,7 +65,7 @@
   - **범위** = 상한 30 – 900 s(짧으면 큰 꾸러미가 상한에 걸림 · 길면 새 솔루션 시작이 로봇을 기다리는 시간이 현장이 라인 전환을 기다릴 시간을 넘음) · 동시 1 – 32(1 = 가장 느리지만 무선을 가장 덜 씀 · 32 넘으면 제한의 뜻이 없음).
   - 콘솔 칸 둘 = Lux(🖌 · `FleetSettings.tsx` 의 drive-stall 칸과 같은 꼴 · 서버 · 생성물 커밋 뒤 해시 알림).
   - **결과 #482**: `layout_rollout_config.rs`(원자 값 둘 · 범위 · 시험 2) · `fleet_settings` `LAYOUT_ROLLOUT` 저장 · `restore_layout_rollout` · `wire::LayoutRolloutSettings{,Update}`(PUT 은 두 값을 함께) · `openapi`(문서 둘 · 스키마 둘 · `openapi.json` · `generatedFleet.ts` 재생성) · 런타임 = 매 틱 설정값으로 `plan()` · 경고 추적기 시간(`SettingsTracker::set_undelivered_after`) · 옛 상수 `LAYOUT_FETCHES_AT_ONCE` · `LAYOUT_TAKE_LIMIT` 지움. 시험 = 통합 2(권한 · 범위 · 한 값만 보내면 400 / DB 저장 → 다음 실행 복원).
-  - **콘솔 #484(Lux) · S5 Done #485** — `aa3666ff`(관제 설정 「레이아웃 교체」 절 · 두 값 한 PUT · 범위 밖 저장 잠금 · 그 경로가 없는 관제에서는 절을 뺌 · 관리자 편집) · merge `f8e50785` · e2e `fleet-monitor` · `solution-fleet` · `users` 75 통과 · 사진첩 `storages/album/484-fleet-settings`(axe 위반 새로 0) · 메인 확인 = merge 뒤 tsc · eslint · vitest 688. 알려진 한계(세 절 공통) = `GET` 이 일시 실패해도 「옛 관제」로 읽고 절을 뺀다.
+  - **콘솔 #484(Lux) · S5 Done #485** — `35661829`(관제 설정 「레이아웃 교체」 절 · 두 값 한 PUT · 범위 밖 저장 잠금 · 그 경로가 없는 관제에서는 절을 뺌 · 관리자 편집) · merge `4442f8e2` · e2e `fleet-monitor` · `solution-fleet` · `users` 75 통과 · 사진첩 `storages/album/484-fleet-settings`(axe 위반 새로 0) · 메인 확인 = merge 뒤 tsc · eslint · vitest 688. 알려진 한계(세 절 공통) = `GET` 이 일시 실패해도 「옛 관제」로 읽고 절을 뺀다.
 - 상한 시간 · 동시 받기 수 = 관제 옵션. `/config/sw-update`(결과 대기 시한)와 같은 관용구 — 관제가 저장 · `GET` / `PUT`(Administrator 이상) · OpenAPI 재생성 · `npm run gen:api`.
 - 콘솔 관제 운영 설정에 칸 둘(기존 sw-update 칸과 같은 꼴 · `frontend_ux_conventions.md` 대조). 새 화면이 아니라 칸 추가라 디자인 요청 없이 기존 관용구로(#198 방침) — 어긋나면 그때 요청.
 - 기본값 = S1 레이아웃 실측(데모 · 큰 현장 크기 가정)으로 정한다.
@@ -80,7 +80,7 @@
 - `interface_contract.md` §3.3.1 을 꾸러미 받기로 일반화(작업지시서 팩은 같은 층의 다음 소비자) · conduit 계약 절 · 섞인 버전 · `deploy/README.md` · `dev_environment_guide.md`(리스너 주소 · 인증서).
 
 ### 로봇 쪽 (Pulse · ADR-087 D9)
-- 로봇 서버의 관제 링크 전체(디스패치 수신 · 상태 보고 · 인터럽트) · 꾸러미 수신 · 검증 · 보관 · 켜기 · 노드 → `Waypoint` 변환 · 허락받은 경로 주행. ✅ 됨(Pulse · `d2bf1756` · `fbb9932c` · `e67576ff` · `272dd895` · `c21d770b` · 일을 쥔 동안 켜지 않음 `036162de` · `dbacf30e` · #528 대조)
+- 로봇 서버의 관제 링크 전체(디스패치 수신 · 상태 보고 · 인터럽트) · 꾸러미 수신 · 검증 · 보관 · 켜기 · 노드 → `Waypoint` 변환 · 허락받은 경로 주행. ✅ 됨(Pulse · `5be90886` · `fa7400a8` · `a207c4ec` · `aaffd8fd` · `375acb89` · 일을 쥔 동안 켜지 않음 `21d174c6` · `b1239999` · #528 대조)
 
 ## 범위 밖
 - 작업지시서 팩 · 측위 맵 · 링크 속성(B101) 꾸러미 · VDA5050 맵 액션 매핑(N6) · 감지 장애물 공유(B108).

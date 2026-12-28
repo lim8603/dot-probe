@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | Forge #623 |
-| 범위 | 브랜치 `forge/vda5050`(develop 에 없음 · `git fetch main forge/vda5050`)의 커밋 일곱 — `41eafe6d1` · `e829d4f2a` · `c48c2692d` · `06b1cfb20` · `5fb0326cf` · `0a2b9866c` · `e057cc909`. 관제 코어 = `servers/fleet/src/fleet_core/` 의 `lifecycle.rs`(`settled_or_reclaimed` · `between_tries`) · `interrupts.rs`(`goes_again`) · `order_end.rs`(`ledger_bindings`) · `progress.rs`(`bind_by_its_word`) · `alarms.rs`(`expected_payload`). 어댑터 = `plugins/adapters/interfaces/probe-fleet-interface-vda5050/src/`. 닿는 나머지 코드도 함께 본다. |
+| 범위 | 브랜치 `forge/vda5050`(develop 에 없음 · `git fetch main forge/vda5050`)의 커밋 일곱 — `2f78159fb` · `a43c82c7b` · `2c6efb5f9` · `ba3d56fc3` · `b25114300` · `ad69ce0d8` · `b2d69cfe8`. 관제 코어 = `servers/fleet/src/fleet_core/` 의 `lifecycle.rs`(`settled_or_reclaimed` · `between_tries`) · `interrupts.rs`(`goes_again`) · `order_end.rs`(`ledger_bindings`) · `progress.rs`(`bind_by_its_word`) · `alarms.rs`(`expected_payload`). 어댑터 = `plugins/adapters/interfaces/probe-fleet-interface-vda5050/src/`. 닿는 나머지 코드도 함께 본다. |
 | 배경 | 관제를 갑자기 끄고 다시 켜는 드릴에서 주문 하나를 잃었다. 고치는 동안 짐이 실린 로봇을 두고 배달이 다른 로봇에 나가는 길이 드러났다. **우리 로봇에도 걸리는 변경**이다. 규칙의 정본 = 같은 브랜치의 ADR-051 Amendment 8(Am.1 을 고침) · 도메인 원칙(`domain_principles.md` — 주문 유실 금지 · 무언정지 금지). |
 | 렌즈 | ① 짐을 실은(실었을 수 있는) 일이 다른 로봇에 나가는 길이 남았는가 ② 주문을 잃거나, 알람 없이 끝없이 기다리는 길 — 로봇만 · 관제만 · 둘 다 꺼짐, 끄는 시점이 취소 전 · 답한 뒤 · 다시 나간 뒤일 때, 두 번 이어서 끌 때 ③ 원장의 행이 로봇의 실제보다 오래됐거나 옛 판이 쓴 행일 때 ④ 하지 않은 일을 끝냈다고, 끝낸 일을 하지 않았다고 읽는 길 ⑤ 새 규칙이 Am.1 – Am.7 과 부딪치는 자리 ⑥ TASK-142 §6 「남긴 것」 가운데 지금 고쳐야 할 것 |
 | 이미 확인한 것 | 새 시험은 모두 고치기 전에 실패하는 것을 보았다. 교차 검토(서브에이전트)만 받았고 독립 리뷰는 처음이다. 어댑터의 재시작은 무작위 2 만 판을 통과했다. **관제 코어의 재시작에는 무작위 시험이 없다.** 실제 스택의 드릴은 이 리뷰와 같은 때에 돈다. |

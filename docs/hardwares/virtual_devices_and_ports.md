@@ -2,7 +2,7 @@
 
 로봇 SW 가 장치를 다루는 포트(장치 종류마다 정의된 인터페이스)마다 가상 구현 · 실제 드라이버 · 런타임 연결이 어디까지 와 있는지 한곳에 모은 문서다. 실물 장치를 고르거나 드라이버를 붙일 때, 그리고 시뮬레이션이 어떤 장치 처리까지 실제 코드로 돌리는지 확인할 때 이 문서를 본다.
 
-- **기준 시점** = develop `84ae57e6`(2026-11-16). 포트나 드라이버가 늘면 이 문서를 함께 고친다.
+- **기준 시점** = develop `65ddfd97`(2026-11-16). 포트나 드라이버가 늘면 이 문서를 함께 고친다.
 - **기준 코드** = 포트 정의 `ports/probe-device` · `ports/probe-attachment` · `ports/probe-charger` · 바퀴 구동 `core/probe-robot/src/drive.rs` · 가상 장치 `plugins/devices/*/*-virtual` · 모델 `type` 이름과 조립 `servers/robot/src/factory.rs` · 설비 시뮬레이션 `core/probe-handshake/src/sim.rs` · `servers/robot/src/sim_equipment.rs` · `servers/robot/src/sim_doors.rs`.
 - **가상 장치가 들어가는 빌드** = 로봇 서버의 기본 기능 `default = ["reflector", "virtual"]`(`servers/robot/Cargo.toml`). 가상 장치는 장치의 동작을 흉내 내는 행위 모델이고(ADR-017), 그 위에서 로봇의 실제 안전 · 알람 · 모드 처리 코드가 그대로 돈다.
 

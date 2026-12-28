@@ -3,10 +3,10 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | Pulse #501 · #504 (merge = Forge #502) |
-| 범위 | Pulse 커밋 일곱 — `e6ae37b2`(R1) · `90f444e4`(R2) · `b7051b01`(R3) · `b737801a`(R4) · `82b3e281`(R5) · `fa956e13`(R6) · merge `29bb1bdd` · `eb09adfc`(R6 시험 · merge `03684413`). 경로 = `servers/robot/src/{fleet_link,fleet_link/mqtt,port_work}.rs` 와 시험. 대조 기준 = 리뷰 `review_2026-11-26_007.md` 지적 · 처리 절 · ADR-085 D17 · ADR-102(문) · ADR-088(인계) · ADR-087(레이아웃 꾸러미) |
+| 범위 | Pulse 커밋 일곱 — `afdfd567`(R1) · `cccd55e4`(R2) · `a182ffdf`(R3) · `4d50cd11`(R4) · `0b3aceb5`(R5) · `31c9103d`(R6) · merge `ac19a303` · `4a9f4435`(R6 시험 · merge `03684413`). 경로 = `servers/robot/src/{fleet_link,fleet_link/mqtt,port_work}.rs` 와 시험. 대조 기준 = 리뷰 `review_2026-11-26_007.md` 지적 · 처리 절 · ADR-085 D17 · ADR-102(문) · ADR-088(인계) · ADR-087(레이아웃 꾸러미) |
 | 렌즈 | 안전(비상정지 리셋 뒤 떠난 작업이 로봇 · 문 · 접촉기를 움직이지 않는가) · 무언정지(깨움 유실 · 끊김 순서) · 동시성(잠금 순서 · `watch` 세대 카운터) · 시험 틀의 견고함 |
-| 배경 | 리뷰 007 = REQ-136 고침의 다음 리뷰 · 여섯 모두 실결함. R5 는 결정적 회귀 시험 불가 판정(처리 절 `ffb81df5`) |
-| 기준점 | `bbd14d5b` — develop · Pulse 고침이 얹힌 자리 |
+| 배경 | 리뷰 007 = REQ-136 고침의 다음 리뷰 · 여섯 모두 실결함. R5 는 결정적 회귀 시험 불가 판정(처리 절 `df7ddc98`) |
+| 기준점 | `e474af2f` — develop · Pulse 고침이 얹힌 자리 |
 
 ## 의심 (Pulse 가 적은 렌즈)
 
@@ -16,7 +16,7 @@
 - **④ R4 `fetch_wake` `watch` 세대 카운터**: 시도 직전 `borrow_and_update` 로 표시 — 표시 자리가 뒤로 밀리면 다시 유실 · 여러 가져오기가 한 카운터를 나눠 볼 때.
 - **⑤ R5 `Inbound::Dropped(Instant)` 를 inbox 순서 안으로**: 처리 태스크가 `publish().await` 에 막힌 동안 `Dropped` 도 늦음(그사이 `up=false` 는 즉시라 프레임은 안 나감) · 끊긴 시각을 이벤트 루프에서 잡아 넘기는 판단.
 - **⑥ R6 `tell_work`**: `take_dispatch` 직후 같은 잠금 안 — `Held` · `Refuse` 에서도 부르는데 work 가 바뀌지 않으면 알리지 않음(`send_if_modified`) · `report()` 와 같은 함수라 두 길이 어긋나지 않는가.
-- **⑦ R6 시험 `eb09adfc`**: 시험이 `Seat` 를 직접 만들고 요청 큐(용량 1)를 채워 응답을 멈춤 — `Seat` 필드 추가에 따라 깨지기 쉬운가(도우미 `process_and_link` · `feed_of`).
+- **⑦ R6 시험 `4a9f4435`**: 시험이 `Seat` 를 직접 만들고 요청 큐(용량 1)를 채워 응답을 멈춤 — `Seat` 필드 추가에 따라 깨지기 쉬운가(도우미 `process_and_link` · `feed_of`).
 
 ## 알려진 한계
 

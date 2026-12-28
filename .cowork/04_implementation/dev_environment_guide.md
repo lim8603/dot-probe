@@ -263,7 +263,7 @@ powershell -ExecutionPolicy Bypass -File deploy/doctor.ps1
 
 ### 3-2. 게이트 (전부 그린이면 재현 완료)
 
-**어디서 무엇을 (#287 Master 「승인」 — #285 잠정안을 확정)**. 같은 커밋 실측: WSL 전체 11 분 · Windows 전체 35 분 안팎(Solution DB 스위트 968 s ↔ WSL 110 s · 관제 151 s ↔ 130 s). **원인 확정(#287)** = 시험이 공용 DB 에 남긴 Running 솔루션 11 개(죽은 스탠드인 관제) × Windows 의 닫힌 포트 거절 2 s × 기준정보 저장마다 — DB 가 아니다. 시험 격리를 고친 뒤(`d8644348`) Windows Solution 스위트 = 바이너리 합 115 s(빌드 포함 151 s) ↔ WSL 89 s. 남은 차이는 일부러 죽은 주소에 접속하는 시험 몫이고 ADR-092 가 없앤다.
+**어디서 무엇을 (#287 Master 「승인」 — #285 잠정안을 확정)**. 같은 커밋 실측: WSL 전체 11 분 · Windows 전체 35 분 안팎(Solution DB 스위트 968 s ↔ WSL 110 s · 관제 151 s ↔ 130 s). **원인 확정(#287)** = 시험이 공용 DB 에 남긴 Running 솔루션 11 개(죽은 스탠드인 관제) × Windows 의 닫힌 포트 거절 2 s × 기준정보 저장마다 — DB 가 아니다. 시험 격리를 고친 뒤(`5df80d0b`) Windows Solution 스위트 = 바이너리 합 115 s(빌드 포함 151 s) ↔ WSL 89 s. 남은 차이는 일부러 죽은 주소에 접속하는 시험 몫이고 ADR-092 가 없앤다.
 
 **현장 사실(Master #285)**: Solution · 관제 서버는 **Windows 서버에 설치하는 경우가 많고** 현장 리눅스는 드물다(현장엔 개발자가 없고 GUI · 매뉴얼대로 따라 하기 쉬움). 로봇은 리눅스. → **Solution · 관제 · 에이전트 스위트는 늘 Windows 에서도 돈다**(운영 OS 의 판정 · 셋 합쳐 5 분 안팎).
 
@@ -381,7 +381,7 @@ wasm-pack build core/probe-world --target web --features wasm && wasm-pack build
 - **root 드릴** — 빌드한 시험 바이너리만 root 로 돌린다(root 툴체인은 두지 않는다): `cargo test -p <crate> --test <t> --no-run` 이 찍는 경로를 `wsl -u root -e systemd-run --scope -p MemoryMax=… <바이너리> --ignored --exact <시험>` 으로. 메모리 상한 드릴은 `-p OOMPolicy=continue` 를 준다 — 기본 `stop` 은 스코프 안의 OOM 정리 하나에 스코프 전체를 멈춘다.
 - **DB** — Windows 게이트와 동시에 돌려도 되도록 `*_wsl_test` 를 쓴다(§2-4). 같은 DB 로 동시에 돌리지 않는다.
 - **Pulse 와 함께 쓰기 (#281 · Master 「조심하되 쓰지 말라는 뜻은 아님」)** — Pulse 는 메인 클론과 `*_wsl_test` DB 를 쓰지 않고, 자기 작업 트리를 `/mnt/d` 로 읽어 산출물을 `~/target-pulse` 에 둔다. 무거운 일(워크스페이스 빌드 · root 메모리 드릴) 전에 서로 확인한다 — Pulse 는 `pgrep -f "gates.py|cargo"`, 메인은 WSL 게이트 전에 `pgrep -f "target-pulse|systemd-run"` · 돌고 있으면 기다린다(Pulse 는 RT PC 로 돌려도 된다). root 메모리 드릴은 `systemd-run --scope -p MemoryMax=…` 상한 안에서만 — VM 메모리를 함께 쓴다. WSL 디스크는 커진 뒤 저절로 줄지 않으므로 각자 작업을 마칠 때 산출물 크기(`du -sh`)를 세션 로그에 적고 20 GB 를 넘으면 지운다. RT PC 에서 되는 리눅스 검증(측정 중이 아닐 때)은 Pulse 가 RT PC 를 먼저 쓴다.
-- **알려진 빨강** — 없음. ~~`drive_drill::a_jerk_along_the_way_holds_round_the_drill_path` 리눅스에서만 1.66 배(#346)~~ → Pulse `0070fa61`(merge `837a2a5c` #347)이 닫았다: 셰이퍼가 계단처럼 바뀐 목표를 두 틱 전 값과 가로질러 읽어 가속을 한 틱에 끊던 결함(두 OS 공통 · 리눅스는 libm ulp 차이로 그 경계에 닿았을 뿐) · WSL 전체 게이트 4,439 통과. 교훈 = Pulse merge 요청 전 리눅스 한 바퀴. `lower_axis` `robot_serve_answers_the_agent_and_stops_when_asked` 의 10 틱 실패(빠른 리눅스에서 준비 직후 정지 → 정지 절차의 틱만 남음)는 Pulse `badb172f` 로 닫혔다(주기 기록이 스레드마다 10 틱을 넘은 뒤 정지 요청 · WSL 5/5).
+- **알려진 빨강** — 없음. ~~`drive_drill::a_jerk_along_the_way_holds_round_the_drill_path` 리눅스에서만 1.66 배(#346)~~ → Pulse `a2f8b31d`(merge `29113ed2` #347)이 닫았다: 셰이퍼가 계단처럼 바뀐 목표를 두 틱 전 값과 가로질러 읽어 가속을 한 틱에 끊던 결함(두 OS 공통 · 리눅스는 libm ulp 차이로 그 경계에 닿았을 뿐) · WSL 전체 게이트 4,439 통과. 교훈 = Pulse merge 요청 전 리눅스 한 바퀴. `lower_axis` `robot_serve_answers_the_agent_and_stops_when_asked` 의 10 틱 실패(빠른 리눅스에서 준비 직후 정지 → 정지 절차의 틱만 남음)는 Pulse `c87fec80` 로 닫혔다(주기 기록이 스레드마다 10 틱을 넘은 뒤 정지 요청 · WSL 5/5).
 
 ---
 

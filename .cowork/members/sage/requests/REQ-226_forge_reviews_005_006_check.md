@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | Forge #608 |
-| 범위 | 브랜치 `forge/no-stand-rows`(끝 `4b01e3dee` · develop 에 없음 · `git fetch main forge/no-stand-rows`)의 `b93f5226f..4b01e3dee`. 관제 = `8bafdb7d3` · 콘솔 = Lux 의 커밋. |
+| 범위 | 브랜치 `forge/no-stand-rows`(끝 `2c4c6c69a` · develop 에 없음 · `git fetch main forge/no-stand-rows`)의 `6bdffdef8..2c4c6c69a`. 관제 = `307f734f7` · 콘솔 = Lux 의 커밋. |
 | 배경 | 보고 005 R1(높음)은 원인이 된 선점을 걷어 처리했다. 나머지는 두 보고서의 처리 절에 있다. 작은 확인이라 한 요청 · 한 보고서로 받는다. |
 | 렌즈 | ① 선점을 걷은 뒤 `may_back_out` 과 교통 허가 사이에 남은 고리가 있는가 ② `way_out` 에서 줄을 지나는 창의 완화를 끈 것이 새 고리를 만드는가(출구를 쥔 로봇이 줄 앞의 로봇을 기다리는 경우) ③ 차례를 「겹치는 구역이 있으면 유지」로 바꾼 것의 불공정 ④ 콘솔 고침이 지적한 순서를 실제로 막는가 |
 | 이미 확인한 것 | Windows clippy 둘 · 관제 전체 시험. 100 대 판이 이 커밋으로 돈다. |

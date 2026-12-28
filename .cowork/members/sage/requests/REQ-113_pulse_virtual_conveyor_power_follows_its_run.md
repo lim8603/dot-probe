@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | Pulse #443 |
-| 범위 | `a8c7fc88`(리뷰 2026-11-15 001 R3 고침). 경로 = `plugins/devices/attachments/probe-attachment-conveyor-virtual/src/{lib,tests}.rs` |
+| 범위 | `18c011b1`(리뷰 2026-11-15 001 R3 고침). 경로 = `plugins/devices/attachments/probe-attachment-conveyor-virtual/src/{lib,tests}.rs` |
 | 렌즈 | 정확성 · 시뮬레이션 전력(에너지 비교의 입력) · 시간 경계 |
 | 배경 | 끝 시각을 명령 때 예측하지 않고 조회(`settle`)마다 실제 상태로 적는다. 의심(Pulse 가 적은 것): ① 응답 지연 중 대기 명령(정지 · 다른 방향)과 앞 런의 넘어감 순서에서 끝 시각이 맞는지 — 대기 중인 Forward/Reverse 가 있을 때 도는 앞 런은 `RUNS_ON` 쪽으로 적힌다 ② `Run::stopped_at` 이 `crossed` 없이 목표에 있는 경우(외부가 적재 센서를 바꿈) 시작 + 이재 시간으로 잡는 것 ③ 조회가 멈추면 최대 10 s 동안 일함으로 남는 상한. 알려진 한계 = 정상 런이 끝난 뒤 다음 조회까지(한 주기 이하) 일함으로 읽힘 · 가상 리프트는 끝이 정해져 손대지 않음. 보고서도 요청 하나에 하나(README 「좌석별로 나눠 쓴다」). |
-| 기준점 | `255fbfab` |
+| 기준점 | `741e73c7` |

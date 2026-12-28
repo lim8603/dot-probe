@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Done (#359)** — Master 「그렇게 가자」 · S0 – S3 구현(#357) · §3 결정 셋 = Master 「권고대로」 · S4 `d0b8cd2f`(#359) |
+| 상태 | **Done (#359)** — Master 「그렇게 가자」 · S0 – S3 구현(#357) · §3 결정 셋 = Master 「권고대로」 · S4 `6cb75d27`(#359) |
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-007 |
 | Intent | INT-002 |

@@ -2,7 +2,7 @@
 
 > #649 에 정함(서브에이전트의 초안을 검수해 받아들임). 규칙 = [TASK-272](../../04_implementation/tasks/TASK-272.md) §1 · [ADR-088](../adrs/ADR-088.md). 「제안」이라고 쓴 범위는 실측의 근거가 없는 넉넉한 값이고, 만들 때 다시 본다.
 
-기준 = develop `c8965cc52` · 소스를 읽기만 함(빌드 · 시험 · 실행 없음) · 「제안」이라고 쓴 숫자와 이름은 아직 정해진 것이 아니다.
+기준 = develop `04cc5c644` · 소스를 읽기만 함(빌드 · 시험 · 실행 없음) · 「제안」이라고 쓴 숫자와 이름은 아직 정해진 것이 아니다.
 
 경로 줄임: `config.rs` = `core/probe-runtime/src/config.rs` · `conduit.proto` = `plugins/adapters/interfaces/probe-fleet-interface-conduit/proto/conduit.proto` · `port/handover.rs` = `ports/probe-fleet-interface/src/handover.rs` · `conduit/handover.rs` = 같은 conduit 어댑터의 `src/handover.rs` · `fleet/` = `servers/fleet/src/` · `robot/` = `servers/robot/src/` · `solution/` = `servers/solution/src/` · 앞이 없는 `runtime.rs` = `core/probe-robot/src/runtime.rs` · `mqtt.rs` · `port_work.rs` = `robot/` 의 것 · `safety_thread.rs` · `control_thread.rs` = `core/probe-runtime/src/` 의 것.
 

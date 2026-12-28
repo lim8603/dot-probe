@@ -1,7 +1,7 @@
 # TASK-169 설계 — 예외 대기 · 짐 위치 · 사람 종결 (PROP-007 구현)
 
 > **문서 역할:** TASK-169 의 작업 설계 파일(#217). 근거 = [PROP-007](../../members/lim8603/proposals/PROP-007_payload_exception_resolution.md) · [ADR-035](../adrs/ADR-035.md) · [TASK-169](../../04_implementation/tasks/TASK-169.md).
-> 코드 사실은 HEAD `5a779487` 실사(#217)다. 줄 번호는 그 시점 기준이다.
+> 코드 사실은 HEAD `50b66c82` 실사(#217)다. 줄 번호는 그 시점 기준이다.
 > **Master 확정(#217)**: Q1 ⓐ · Q2 · Q3 재판단안 전부 동의 — 아래 본문에 반영했다.
 
 ## 최상위 원칙 — 오더를 잃지 않는다 (Master #217)
@@ -130,7 +130,7 @@ Master 질문 「주문 하나에 미션이 여럿이면?」 · 「큰 짐을 �
 | `Handoff`(릴레이) | 짐을 든 구간만 멈춤 | 짐을 든 그 미션 | 그 미션 |
 | 독립 병렬 | 나머지는 계속 | 실패한 미션만 | 그 미션 |
 
-- 짐을 싣지 않는 주문(이동 · SW 업데이트)의 미션은 예외 대기에 들지 않는다(`e3108808`).
+- 짐을 싣지 않는 주문(이동 · SW 업데이트)의 미션은 예외 대기에 들지 않는다(`0de00f5d`).
 - 지금 짐을 싣는 주문은 모두 미션 하나라 주문 단위 · 미션 단위 조작이 같게 동작한다. 그룹으로 번지는 동작은 MissionGroup 구현 때 함께 선다(ADR-021 ⓓ).
 - 한 주문 안에서 결과가 갈리는 경우(하나는 전달 · 하나는 실패)의 주문 종결은 B25(`PartiallyCompleted`)와 함께, 그런 주문이 실제로 생길 때 정한다.
 
@@ -241,26 +241,26 @@ ADR-035 는 **Amendment 1**(PROP-007 흐름 편입 · 최저 등급 축 = 재개
 | S | 무엇 | 게이트 |
 |---|---|---|
 | **S0** | **오더를 잃지 않는다(F11) = [ADR-077](../adrs/ADR-077.md) 구현** — 관제 TimescaleDB `ledger`(`orders` · `order_events`) · 적고 나서 수락 · 「바뀐 주문 집합」 원장 작업자 · outbox(커밋된 이벤트만 Redis · 상위 · 재발행) · 재시작 재적재 + 현재 상태 재보고 · 끝난 주문 메모리 퇴장(B82) · DB 없으면 접수 거절 · `history` 이관 · Redis 시간 trim · 키 유지. 세부 조각은 착수 때 | 재시작 드릴에서 진행 · 대기 · 끝난 주문이 모두 보고 · 조회된다 · DB 끊김 중 접수 거절 · 복귀 뒤 미발행 재발행 |
-| **S1** ✅ `ad74f681` · `54c8c036` (#218) | Fleet 판단 + 예외 대기 + 잠금 — 미션이 끝나는 한 곳 · `EndReason` · 할당 · 충전 · 교체 전 이동 제외 · 곁가지 F5(충전이 결속 무시) · `Dispatched` 에서 온 실패가 조용히 버려지는 구멍(실사 10번) 확인 · 영속 스냅샷에 실림 | TASK-169 DoD 음성 둘 · 회수 예외 |
+| **S1** ✅ `ba444547` · `bb1d1198` (#218) | Fleet 판단 + 예외 대기 + 잠금 — 미션이 끝나는 한 곳 · `EndReason` · 할당 · 충전 · 교체 전 이동 제외 · 곁가지 F5(충전이 결속 무시) · `Dispatched` 에서 온 실패가 조용히 버려지는 구멍(실사 10번) 확인 · 영속 스냅샷에 실림 | TASK-169 DoD 음성 둘 · 회수 예외 |
 | **S2** ✅ #218 | 상위 보고 두 칸 — proto `OrderStatus.payload_location` · `end_reason` · 포트 `OrderStatusReport` · Fleet 매핑(모르는 상태 폴백 점검) · order-sim 소비 · 원장 `end_reason` · `payload_location` 열 채움. 콘솔 `OrderLive` 표시는 S5 로 | 완료 · 자동종결 · 사람 종결 보고에 위치와 사유 |
-| **S3** ✅ `0db3bdc7` (#218) · `policy_json` 첫 소비 ✅ #221 | 재개 — 원인 해소 감시 · 최저 등급 판정 · breaker 초기화 · E-stop · 운영자 취소는 breaker 에 세지 않음(F3) · `policy_json` 첫 소비 | 비상정지 → 해제 → 재개 → 완료 e2e |
-| **S4** ✅ `0db3bdc7` (#218) · 「다시 운반」 · 정지 대기 옵션 ✅ #221 | 사람 종결 · 다시 운반 — REST 두 개(`resume` · `settle`) · 이벤트(`sub` · `role`) · 상위 취소가 보류 주문에 올 때 · 정지 승계 / 대기 · 월드 교체(§5) | DoD 양성 · 해소 경로 · 주체 기록 · 승계 |
-| **S7** ✅ `846d8121` (#221) | 조작 입구를 미션으로(§2-b · #219) — `POST /missions/{id}/resume` · `settle` · 목록 행 = 미션 · openapi 재생성 · 테스트 · 코어 조작을 미션 키로(주문 키 조작 `held_missions_of` 걷음) | fleet serve 스위트 · openapi 일치 |
-| **S5** ✅ #221 (`2f5b1b97` 목록 · 다이얼로그 · KPI · `0200047f` 짐 잠금 · `306fac93` 월드 교체 대기 · `89fe6349` 관제 정지 중) · 원장 집계 API ✅ #221 · 화면 둘(다시 운반 · 사유 통계) = 디자인 요청 31 | 콘솔 — 예외 대기 목록 · 정리 다이얼로그 · 잠금 표시 · 재개 버튼 · 사유 통계. **디자인 요청 먼저** | tsc · eslint · vitest · e2e |
+| **S3** ✅ `367b5acc` (#218) · `policy_json` 첫 소비 ✅ #221 | 재개 — 원인 해소 감시 · 최저 등급 판정 · breaker 초기화 · E-stop · 운영자 취소는 breaker 에 세지 않음(F3) · `policy_json` 첫 소비 | 비상정지 → 해제 → 재개 → 완료 e2e |
+| **S4** ✅ `367b5acc` (#218) · 「다시 운반」 · 정지 대기 옵션 ✅ #221 | 사람 종결 · 다시 운반 — REST 두 개(`resume` · `settle`) · 이벤트(`sub` · `role`) · 상위 취소가 보류 주문에 올 때 · 정지 승계 / 대기 · 월드 교체(§5) | DoD 양성 · 해소 경로 · 주체 기록 · 승계 |
+| **S7** ✅ `7e9fefdd` (#221) | 조작 입구를 미션으로(§2-b · #219) — `POST /missions/{id}/resume` · `settle` · 목록 행 = 미션 · openapi 재생성 · 테스트 · 코어 조작을 미션 키로(주문 키 조작 `held_missions_of` 걷음) | fleet serve 스위트 · openapi 일치 |
+| **S5** ✅ #221 (`d664cde4` 목록 · 다이얼로그 · KPI · `36cd36f4` 짐 잠금 · `386c2681` 월드 교체 대기 · `5d9b9ea2` 관제 정지 중) · 원장 집계 API ✅ #221 · 화면 둘(다시 운반 · 사유 통계) = 디자인 요청 31 | 콘솔 — 예외 대기 목록 · 정리 다이얼로그 · 잠금 표시 · 재개 버튼 · 사유 통계. **디자인 요청 먼저** | tsc · eslint · vitest · e2e |
 | **S6** ✅ #221 | 문서 — ADR-035 Am.1 · ADR-051 D1 기본값 확정 기록(#217 에 이미) · ADR-034 정정 · order-sim `InFlight` 주석 둘 · 콘솔 주석 「bulk mission cancel exists only over gRPC」 정정(그런 RPC 는 없다) · 로케일 「배차 전 / 운반 중 취소」 → 「할당 전 / 뒤」 · `interface_contract` `OrderState` 5~8 · `payload_hold` 표 | — |
 
 ### S0 조각 (ADR-077 구현 · #217)
 
 | 조각 | 무엇 | 동작 변화 |
 |---|---|---|
-| **S0-a 기반** ✅ `7e9978b9` | `probe-timescale` 서비스(compose · 로컬 스택 · doctor) · Fleet `sqlx`(`serve` 피처) · `servers/fleet/migrations` 의 `ledger` 스키마(`orders` · `order_events`) · `FLEET_LEDGER_DATABASE_URL` · `FLEET_HISTORY_DATABASE_URL`(기본 = 원장과 같음) · 테스트 픽스처(`TEST_FLEET_DATABASE_URL` + `PROBE_REQUIRE_DB`) | 없음 — 접속 · 마이그레이션 · 배너까지 |
-| **S0-bc 접수 + 상태 변화 (#217 합침)** ✅ `cca6e11e` · `9e5c8a67` · `5787f38f` · `ae8c9912` | 핸들러(gRPC `SubmitOrder` · REST `POST /orders`)가 Probe 주문 id 를 발급하고 `orders` 행 + `OrderReceived` 이벤트를 적은 뒤 수락 · 중복 = 같은 내용이면 같은 영수증(멱등) · 다른 내용이면 그 제출만 동기 거절(Master #217) · 원장을 쓸 수 없으면 `UNAVAILABLE` · 틱 뒤 진행 중 주문 스냅샷을 비교해 「바뀐 주문 집합」 · 상위 보고는 호스트 포트를 감싸 가로채고 원장 작업자가 커밋한 **뒤에** 호스트 큐로(outbox · `upstream_sent_at`) · DB 장애 = 쥐고 재시도 · 경보 · URL 없으면 접수 거절, `FLEET_LEDGER=off` 일 때만 휘발성 접수(개발 · 테스트 탈출구 · 큰 경고) | 수락 = 원장에 적음 · 보고 = 커밋 뒤 · 재전송 멱등 |
-| **S0-d 재시작** ✅ `154d97fe` · `157d59bc` · `bcce95ca` | 원장에서 끝나지 않은 주문 · 미션 · 결속 재적재 · 현재 상태 재보고 · 미발행 재발행 · `SqlitePersist` · `persist-sqlite` 은퇴 · 재시작 드릴 | 기본이 영속 |
-| **S0-e 정리** ✅ `6862bfcc` | 끝난 주문 메모리 퇴장(B82) · 호스트 큐 상태 맵 퇴장 · 보존 90일 정리 작업 | 장시간 메모리 상한 |
-| **S0-f Redis** ✅ `6862bfcc` | 시간 기준 trim(`MINID`) · 벽시계 스트림 id · 재시작에도 키 유지 · 주문 이벤트는 outbox 에서만 | Live Rewind 꼬리가 재시작을 넘는다 |
-| **S0-g 재개 커서** ✅ `0ddc63bc` (#218 · Master 승인) | `OrderStatus.seq`(필드 9 · 원장 `order_events.seq` · 0 = 원장 밖 휘발성 접수) · `StreamOrderStatusRequest.after_seq`(필드 3 · 0 = 커서 없음 = 지금처럼 여는 스냅샷). 커서가 있으면 구독 → 원장에서 `seq > after_seq` 인 상태 이벤트를 차례로 다시 보냄 → 라이브(이미 보낸 번호 이하는 건너뜀). 구독자가 밀리면(`Lagged`) 스냅샷 대신 마지막 번호부터 원장을 다시 읽는다. 커서가 원장 보존 창보다 오래됐거나 원장이 없으면 여는 스냅샷으로 돌아간다. order-sim 이 첫 소비자(재접속마다 마지막 번호) | 재접속 사이 · 1024 창 밖 · 재시작을 넘어도 보고가 빠지지 않는다 |
+| **S0-a 기반** ✅ `ea1bdbc3` | `probe-timescale` 서비스(compose · 로컬 스택 · doctor) · Fleet `sqlx`(`serve` 피처) · `servers/fleet/migrations` 의 `ledger` 스키마(`orders` · `order_events`) · `FLEET_LEDGER_DATABASE_URL` · `FLEET_HISTORY_DATABASE_URL`(기본 = 원장과 같음) · 테스트 픽스처(`TEST_FLEET_DATABASE_URL` + `PROBE_REQUIRE_DB`) | 없음 — 접속 · 마이그레이션 · 배너까지 |
+| **S0-bc 접수 + 상태 변화 (#217 합침)** ✅ `193dc368` · `9fe9b857` · `2a60ff6f` · `a2514758` | 핸들러(gRPC `SubmitOrder` · REST `POST /orders`)가 Probe 주문 id 를 발급하고 `orders` 행 + `OrderReceived` 이벤트를 적은 뒤 수락 · 중복 = 같은 내용이면 같은 영수증(멱등) · 다른 내용이면 그 제출만 동기 거절(Master #217) · 원장을 쓸 수 없으면 `UNAVAILABLE` · 틱 뒤 진행 중 주문 스냅샷을 비교해 「바뀐 주문 집합」 · 상위 보고는 호스트 포트를 감싸 가로채고 원장 작업자가 커밋한 **뒤에** 호스트 큐로(outbox · `upstream_sent_at`) · DB 장애 = 쥐고 재시도 · 경보 · URL 없으면 접수 거절, `FLEET_LEDGER=off` 일 때만 휘발성 접수(개발 · 테스트 탈출구 · 큰 경고) | 수락 = 원장에 적음 · 보고 = 커밋 뒤 · 재전송 멱등 |
+| **S0-d 재시작** ✅ `7d1f2747` · `9fa2d0a3` · `0f5b79e1` | 원장에서 끝나지 않은 주문 · 미션 · 결속 재적재 · 현재 상태 재보고 · 미발행 재발행 · `SqlitePersist` · `persist-sqlite` 은퇴 · 재시작 드릴 | 기본이 영속 |
+| **S0-e 정리** ✅ `6de894ed` | 끝난 주문 메모리 퇴장(B82) · 호스트 큐 상태 맵 퇴장 · 보존 90일 정리 작업 | 장시간 메모리 상한 |
+| **S0-f Redis** ✅ `6de894ed` | 시간 기준 trim(`MINID`) · 벽시계 스트림 id · 재시작에도 키 유지 · 주문 이벤트는 outbox 에서만 | Live Rewind 꼬리가 재시작을 넘는다 |
+| **S0-g 재개 커서** ✅ `a81dd224` (#218 · Master 승인) | `OrderStatus.seq`(필드 9 · 원장 `order_events.seq` · 0 = 원장 밖 휘발성 접수) · `StreamOrderStatusRequest.after_seq`(필드 3 · 0 = 커서 없음 = 지금처럼 여는 스냅샷). 커서가 있으면 구독 → 원장에서 `seq > after_seq` 인 상태 이벤트를 차례로 다시 보냄 → 라이브(이미 보낸 번호 이하는 건너뜀). 구독자가 밀리면(`Lagged`) 스냅샷 대신 마지막 번호부터 원장을 다시 읽는다. 커서가 원장 보존 창보다 오래됐거나 원장이 없으면 여는 스냅샷으로 돌아간다. order-sim 이 첫 소비자(재접속마다 마지막 번호) | 재접속 사이 · 1024 창 밖 · 재시작을 넘어도 보고가 빠지지 않는다 |
 
-**S0 뒤 남은 것 (#217)** — ~~① `FleetCore.event_log` 무한 증가~~ → serve 루프가 팬아웃 뒤 가져간다(`51130bb6` · #218) ~~② 전체 스트림 구독자가 같은 epoch 에서 오래 끊기면 종결 1024 창 밖을 못 듣는다~~ → S0-g 재개 커서로 해소(#218 · 남은 한계: 개발 원장을 비우면(`-ResetLedger`) 상위가 쥔 커서가 새 번호와 섞일 수 있다 — 개발 전용 조작이라 둔다) ③ 틱 `Frame` 안의 주문 이벤트는 원장보다 앞설 수 있다 — 화면 표시용이라 두고, ADR-077 ⑤ 동등성은 주문 항목에 대한 것 ④ 미발행 · 원장 상태의 헬스 노출 자리(Fleet 에 헬스 면 없음) — S5 콘솔과 함께 ⑤ `OrderReceived` 의 `sim_time_ms` NULL — 소비자 0(콘솔 · 타임라인 색인 모두 원장 사본 `OrderReceived` 를 읽지 않는다 · #218 확인) → 소비자가 생길 때 인입에 틱 시각을 싣는다 ⑥ CI: timescale · Redis 서비스 레그(10/1 리셋 뒤 `.github` 와 함께) ⑦ 원장 복원 작업양식 주문이 InitFleet 전 틱에 `UnknownJobTemplate` 판정될 틈 — #218 실사: 더 큰 공백의 한 면이다. **Fleet 이 재시작하면 Solution 이 인계(`InitFleet` · 로스터 · 작업양식 · 오버라이드 · 적재물 기한 · 월드 팩)를 다시 보내지 않는다**(`InitFleet` 은 솔루션 시작 때만). Master 결정 대기(권고 = Solution 이 Fleet epoch 변화를 보고 실행 중 솔루션의 `InitFleet` 을 다시 보냄 → 그 뒤 복원 주문을 판정).
+**S0 뒤 남은 것 (#217)** — ~~① `FleetCore.event_log` 무한 증가~~ → serve 루프가 팬아웃 뒤 가져간다(`d2c2626a` · #218) ~~② 전체 스트림 구독자가 같은 epoch 에서 오래 끊기면 종결 1024 창 밖을 못 듣는다~~ → S0-g 재개 커서로 해소(#218 · 남은 한계: 개발 원장을 비우면(`-ResetLedger`) 상위가 쥔 커서가 새 번호와 섞일 수 있다 — 개발 전용 조작이라 둔다) ③ 틱 `Frame` 안의 주문 이벤트는 원장보다 앞설 수 있다 — 화면 표시용이라 두고, ADR-077 ⑤ 동등성은 주문 항목에 대한 것 ④ 미발행 · 원장 상태의 헬스 노출 자리(Fleet 에 헬스 면 없음) — S5 콘솔과 함께 ⑤ `OrderReceived` 의 `sim_time_ms` NULL — 소비자 0(콘솔 · 타임라인 색인 모두 원장 사본 `OrderReceived` 를 읽지 않는다 · #218 확인) → 소비자가 생길 때 인입에 틱 시각을 싣는다 ⑥ CI: timescale · Redis 서비스 레그(10/1 리셋 뒤 `.github` 와 함께) ⑦ 원장 복원 작업양식 주문이 InitFleet 전 틱에 `UnknownJobTemplate` 판정될 틈 — #218 실사: 더 큰 공백의 한 면이다. **Fleet 이 재시작하면 Solution 이 인계(`InitFleet` · 로스터 · 작업양식 · 오버라이드 · 적재물 기한 · 월드 팩)를 다시 보내지 않는다**(`InitFleet` 은 솔루션 시작 때만). Master 결정 대기(권고 = Solution 이 Fleet epoch 변화를 보고 실행 중 솔루션의 `InitFleet` 을 다시 보냄 → 그 뒤 복원 주문을 판정).
 
 Solution `map_versions` 병렬 경합(#217 기록) — #218 에 Solution 스위트를 세 번 연달아 돌려 재현되지 않았다(363 × 3 통과). 운영 경로의 번호 할당은 이미 `lock_map` 안이고 재현 조건 기록이 없어 **관찰로 둔다** — 다시 보이면 테스트 이름과 함께 적는다.
 
@@ -268,7 +268,7 @@ Solution `map_versions` 병렬 경합(#217 기록) — #218 에 Solution 스위�
 
 ### S1~S4 코드 설계 (#218)
 
-실사(#218) — 미션 · 태스크 FSM 은 fleet 크레이트(`mission.rs` · `task.rs`)에 있다. `Dispatched` 에서 실패 · 완료가 막혀 미션이 영구히 `Running` 으로 남던 구멍(실사 10번)은 먼저 고쳤다(`ad74f681`).
+실사(#218) — 미션 · 태스크 FSM 은 fleet 크레이트(`mission.rs` · `task.rs`)에 있다. `Dispatched` 에서 실패 · 완료가 막혀 미션이 영구히 `Running` 으로 남던 구멍(실사 10번)은 먼저 고쳤다(`ba444547`).
 
 | 결정 | 내용 | 이유 |
 |---|---|---|

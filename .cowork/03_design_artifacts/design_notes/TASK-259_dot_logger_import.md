@@ -4,7 +4,7 @@
 |---|---|
 | 상위 | [TASK-259](../../04_implementation/tasks/TASK-259.md) · 이월 B162 · Master #485 · #535 |
 | 상태 | **S0 초안 완료(Pulse #539 · 2026-12-08)** — dot-logger 회신(§10) · Master 답(§7 ①) 반영 · **메인 검토 전** |
-| 읽은 것 | dot-logger `21f0dfe`(RT PC · README · Cargo · TASK-026) · 회신 기준 `fe095d8` · Probe `51560adb` |
+| 읽은 것 | dot-logger `21f0dfe`(RT PC · README · Cargo · TASK-026) · 회신 기준 `fe095d8` · Probe `72c82191` |
 | 범위 | 로봇 서버와 시뮬레이터의 가상 로봇. 관제에는 붙이지 않는다 |
 
 ## 1. 지금 있는 것

@@ -3,10 +3,10 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | Forge #508(Pulse 작업) |
-| 범위 | `38489278`(리뷰 2026-11-28 001 R6 · MQTT 수신 루프에서 비상정지를 바로 안전 입력에) · `35a1889b`(R7 · 정상 종료가 작업 감시의 끝 기록을 기다림) · `2bf7e70b`(서려고 감속하는 로봇의 필드 세트를 그 틱에 허락된 속도로) · `5143bcc4`(안전 등급의 계수 · 상한은 순항 목표에만). 고친 곳 = `servers/robot/src/{fleet_link/mqtt.rs,main.rs,kept_frontier.rs}` · `core/probe-robot/src/{path_follower,runtime}.rs` · `core/probe-robot/src/runtime/tests/ladder_jerk.rs`. 대조 기준 = 리뷰 처리 절(2026-11-28 001 R6 · R7) · ADR-105 #410 · #508 개정 · ADR-079 Am.14 · Am.15 · ADR-102 D6 · 도메인 원칙(안전 최우선) |
+| 범위 | `38489278`(리뷰 2026-11-28 001 R6 · MQTT 수신 루프에서 비상정지를 바로 안전 입력에) · `6622fe23`(R7 · 정상 종료가 작업 감시의 끝 기록을 기다림) · `24b3c95b`(서려고 감속하는 로봇의 필드 세트를 그 틱에 허락된 속도로) · `da65ae7d`(안전 등급의 계수 · 상한은 순항 목표에만). 고친 곳 = `servers/robot/src/{fleet_link/mqtt.rs,main.rs,kept_frontier.rs}` · `core/probe-robot/src/{path_follower,runtime}.rs` · `core/probe-robot/src/runtime/tests/ladder_jerk.rs`. 대조 기준 = 리뷰 처리 절(2026-11-28 001 R6 · R7) · ADR-105 #410 · #508 개정 · ADR-079 Am.14 · Am.15 · ADR-102 D6 · 도메인 원칙(안전 최우선) |
 | 렌즈 | 안전(비상정지가 다른 잠금 · 큐 뒤에 서는 길 · 정지점 너머 필드 길이 · 안전 등급 아래 제동이 계획보다 약해지는 길) · 정지 · 재개의 결정성(틱마다 오가는 명령 · 세트) · 기록 유실(정상 종료) |
 | 배경 | 200aa 의 보호 정지 1 = 서는 감속 중 추종기 명령이 제동 속도 ↔ 순항을 오가 선택기가 한 칸 긴 세트를 골라 정지점 너머 필드가 1.24 m(약속 ≈ 0.76) |
-| 기준점 | `4bf6db69` — develop · Pulse 브랜치들의 분기점 |
+| 기준점 | `1aff3784` — develop · Pulse 브랜치들의 분기점 |
 
 ## 의심
 

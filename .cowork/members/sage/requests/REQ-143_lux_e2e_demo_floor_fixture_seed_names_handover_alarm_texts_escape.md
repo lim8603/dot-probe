@@ -3,10 +3,10 @@
 | 항목 | 내용 |
 | --- | --- |
 | 요청자 | Lux #505 · #506 (merge = Forge #507) |
-| 범위 | Lux 커밋 일곱 — `e5e5cc99` · `40a71da4`(merge `c6ff67fd`) · `dfdcbacb` · `8ee47353` · `937a8104`(merge `1cb7ca94`) · `ca9161f6` · `ce05ce4e`(merge `592b6558` · 방금 만든 행이 다른 쪽에 놓여도 목록에 남아 상세가 열림). 경로 = `client/src/hooks/useCrudResource.{ts,test.ts}` · `client/src/features/master/BackgroundsView.tsx` · `client/e2e/{fixtures.ts,fleet-monitor.spec.ts}` · `client/album/fleetMock.ts` · `client/playwright.bench.config.ts` · `client/src/features/layout/mapLabels.test.ts` · `client/src/features/fleet/KpiStrip.tsx` · `client/src/locales/{ko,en,zh}/fleet.json`. 대조 기준 = 리뷰 `review_2026-11-27_003.md` R1 처리 절 · `frontend_ux_conventions.md` · 관제 알람 코드 · params(`3bc5fd15` `runtime.rs` `waiting_alarm`) |
+| 범위 | Lux 커밋 일곱 — `51b52d63` · `64e8f6a9`(merge `c400b1a6`) · `3ebadd39` · `880be9b5` · `17714f17`(merge `873cd538`) · `09072285` · `23781b90`(merge `96a56184` · 방금 만든 행이 다른 쪽에 놓여도 목록에 남아 상세가 열림). 경로 = `client/src/hooks/useCrudResource.{ts,test.ts}` · `client/src/features/master/BackgroundsView.tsx` · `client/e2e/{fixtures.ts,fleet-monitor.spec.ts}` · `client/album/fleetMock.ts` · `client/playwright.bench.config.ts` · `client/src/features/layout/mapLabels.test.ts` · `client/src/features/fleet/KpiStrip.tsx` · `client/src/locales/{ko,en,zh}/fleet.json`. 대조 기준 = 리뷰 `review_2026-11-27_003.md` R1 처리 절 · `frontend_ux_conventions.md` · 관제 알람 코드 · params(`ea17a7ec` `runtime.rs` `waiting_alarm`) |
 | 렌즈 | 시험 틀의 견고함(픽스처가 시험을 다른 층 · 다른 시드에 기대게 하지 않는가) · 키보드 · 포커스 · 문구와 서버 계약의 일치 |
 | 배경 | 기준 시드 개명(`BATT-50` 등) 뒤 콘솔 기본 층 고르기가 이름순 첫 실행 솔루션으로 바뀌어 e2e 51 건이 「기본 층 = 데모」에 기대다 실패했다 → 공통 픽스처가 데모 층을 고정. 합친 상태 = tsc 0 · eslint 0 · vitest 755/0 · 전체 e2e 209 통과 / 1 실패(`robots.spec.ts:20` · 무관한 기존 결함 · 다음 Lux 일) |
-| 기준점 | `aa5252eb` — develop · 두 merge 의 부모 |
+| 기준점 | `93b4dc89` — develop · 두 merge 의 부모 |
 
 ## 의심 (Lux 가 적은 곳)
 
