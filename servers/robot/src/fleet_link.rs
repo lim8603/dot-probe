@@ -95,7 +95,9 @@ use uuid::Uuid;
 use crate::boot::Boot;
 use crate::kept_settings::KeptSettings;
 use crate::layout_store::{Dock, LayoutStore, PathRefusal};
-use crate::port_work::{DockingModel, Fork, IN_THE_DOCK, NOT_A_DOCK, StaysInDock, inside};
+use crate::port_work::{
+    DockingModel, Fork, IN_THE_DOCK, MIDWAY_NOT_DOCKED, NOT_A_DOCK, StaysInDock, inside,
+};
 
 /// Why the robot refuses to cancel a task in a handshake with equipment.
 pub const IN_HANDSHAKE: &str = "in a handshake with equipment, which ends on its own";
@@ -1399,6 +1401,11 @@ impl Link {
         if !path.is_empty() && !undocks && dock.as_ref().is_some_and(starts_inside) {
             return Err(IN_THE_DOCK.to_owned());
         }
+        if let (Some(step), Some(dock)) = (equipment.as_ref().filter(|s| s.midway), &dock) {
+            let stands = self.pose.filter(|_| path.is_empty() && legs.is_empty());
+            let at = stands.ok_or(MIDWAY_NOT_DOCKED)?;
+            self.identity.docking.judge_midway(step, dock, at)?;
+        }
         Ok(Job {
             task_id,
             run: Run::untaken(task_id),
@@ -1451,8 +1458,9 @@ impl Link {
                          names `{slot}`"
                     ));
                 }
-                // A pick onto a payload the robot carries would push two together.
-                match (kind, self.load) {
+                // A pick onto a payload the robot carries would push two together. One
+                // part way may read either way.
+                match (kind, self.load.filter(|_| !step.midway)) {
                     ("pick", Some(true)) => {
                         return Err("load: the robot already carries a payload".to_owned());
                     }

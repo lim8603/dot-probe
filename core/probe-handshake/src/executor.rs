@@ -35,6 +35,16 @@
 //! drag it. The run then ends where the robot stands ([`Event::PayloadAstray`]), and so
 //! does one whose device does not get back.
 //!
+//! # Begun midway
+//!
+//! A pick or drop may also be finished from where its payload stopped, part way between
+//! the robot and the equipment, for a person who says that it did
+//! ([`Executor::finish_midway`]). The robot, docked, runs every step from the first
+//! without going in, its payload counted as moving from the start: any failure is one
+//! during the transfer, and none is retried. The load sensors are not asked where the
+//! payload starts; where it ends they tell as ever. The payload is not reported moving
+//! until the link is up, as there is no link to lose before.
+//!
 //! # The robot out of automatic
 //!
 //! The robot drives only on automatic, and a switch turned away for a while ends no
@@ -541,6 +551,8 @@ enum Ask {
     CallOff,
     /// The robot stands in the door's way before its pass.
     InTheDoor,
+    /// The robot has left the work, its payload part way.
+    LeftMidway,
 }
 
 /// Whether a charge is ending early, and how it ends.
@@ -713,6 +725,25 @@ impl Executor {
         if self.plan.direction.is_some() && matches!(self.state, State::Connect { .. }) {
             self.out_first = true;
             self.away = true;
+        }
+    }
+
+    /// Has a run that has yet to begin finish a transfer whose payload stopped part way,
+    /// the robot standing docked. See the module documentation. Changes nothing in a run
+    /// that moves no payload.
+    pub fn finish_midway(&mut self) {
+        if self.plan.direction.is_some() && matches!(self.state, State::Connect { .. }) {
+            self.carry = Carry::Moving;
+            self.away = true;
+        }
+    }
+
+    /// Fails a run whose payload is moving, on the next cycle, as one the robot has left:
+    /// no step is entered after, or its lines would have the equipment go on with the
+    /// payload. Changes nothing before the payload moves or once it has arrived.
+    pub fn leave_midway(&mut self) {
+        if self.carry == Carry::Moving {
+            self.asked = Some(Ask::LeftMidway);
         }
     }
 
@@ -901,6 +932,16 @@ impl Executor {
             Some(Ask::CallOff) => self.take_call_off(inputs, seen, events),
             Some(Ask::InTheDoor) => {
                 self.take_in_door(inputs, seen, events);
+                false
+            }
+            Some(Ask::LeftMidway) => {
+                if !self.is_over() {
+                    let index = match self.state {
+                        State::Run { index, .. } => index,
+                        _ => 0,
+                    };
+                    self.fail(inputs, seen, index, Cause::RobotAction, events);
+                }
                 false
             }
             None => false,
@@ -1249,6 +1290,9 @@ impl Executor {
             self.enter(0, inputs.now_ms, events);
         } else if inputs.now_ms >= since.saturating_add(self.plan.steps[0].timeout_ms) {
             events.push(Event::TimedOut(0));
+            if self.carry == Carry::Moving {
+                return self.fail(inputs, seen, 0, Cause::NoSignal, events);
+            }
             let failure = self.failure(inputs, seen, 0, Cause::NoSignal);
             self.finish(Err(failure), events);
         }
@@ -1569,7 +1613,10 @@ impl Executor {
                 if ready && !acted {
                     if self.by_hand != ByHand::Moved {
                         self.order_transfer(TransferCommand::Run);
-                        self.carry = Carry::Started;
+                        // A payload part way moves already.
+                        if self.carry != Carry::Moving {
+                            self.carry = Carry::Started;
+                        }
                     }
                     acted = true;
                 }
@@ -2207,7 +2254,7 @@ impl Executor {
             // settles the payload may be moving unseen.
             transferring: (self.carry == Carry::Moving
                 || matches!(self.state, State::Settle { .. }))
-                && self.state != State::Finished
+                && !matches!(self.state, State::Connect { .. } | State::Finished)
                 && self.plan.signalled(),
             step,
             action,

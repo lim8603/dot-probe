@@ -41,7 +41,7 @@ first_answer_s = 90
 silent_at_boot_s = 45
 
 # The equipment at a port answers the handshake as `scenario` says: "normal", or
-# "stall:N", "error:N" or "silent" from step N, or "misplaced" (run-local-stack -RobotEquipment).
+# "stall:N", "error:N" or "silent" from step N, "misplaced" or "midway" (run-local-stack -RobotEquipment).
 [[devices]]
 id = "pio"
 type = "virtual_pio"

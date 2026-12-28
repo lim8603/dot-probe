@@ -264,7 +264,8 @@ python deploy/drills/robot_sim_orders.py --fork
 
 `-NoPatrol` keeps `DEMO_PATROL` off the robots, and `-RobotEquipment` picks
 the simulated equipment at every port (the PIO module's `scenario` in the model): `normal`, `stall:N` (never reaches step N),
-`error:N` (raises its error at step N), `silent` (out of reach) or `misplaced` (no payload to pick, the place to drop on taken). With
+`error:N` (raises its error at step N), `silent` (out of reach), `misplaced` (no payload to pick, the place to drop on taken) or `midway` (the payload stops part way,
+and the equipment moves it on once the robot is told to finish from there). With
 `-RobotEquipment error:4` the pick fails before the transfer with the payload
 still on the equipment: the order fails, its status names the port, the phase
 and the cause (`equipment_failure`), and the robot is free for the next order.

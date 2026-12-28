@@ -4,7 +4,7 @@
 use super::*;
 
 /// A robot that stands docked at `spec`, `loaded` or not.
-fn docked_at(spec: &PortSpec, loaded: bool) -> SimRobot {
+pub(super) fn docked_at(spec: &PortSpec, loaded: bool) -> SimRobot {
     let mut robot = SimRobot::new(spec, loaded);
     robot.pose = Pose {
         x: DOCK.0,
@@ -15,7 +15,7 @@ fn docked_at(spec: &PortSpec, loaded: bool) -> SimRobot {
 }
 
 /// Where each path the robot was told to drive ends along the dock's line.
-fn ends(robot: &SimRobot) -> Vec<f64> {
+pub(super) fn ends(robot: &SimRobot) -> Vec<f64> {
     let end = |path: &Vec<Waypoint>| path.last().unwrap().x;
     robot.paths.iter().map(end).collect()
 }
@@ -178,6 +178,12 @@ fn a_robot_left_in_the_dock_drives_out_only_with_the_payload_clear_of_the_port()
         told,
     };
     let laden = || LoadAboard::Laden(Vec::new());
+    // Heard before the lines went down with the reset a moment ago.
+    let just_reset = |own: bool, at_port: bool| {
+        let mut now = seen(Some(own), Some(at_port), LoadAboard::Unknown);
+        now.pio.stale = true;
+        now
+    };
     let between = Some(StaysInDock::PayloadBetween);
 
     for (now, stays, what) in [
@@ -203,6 +209,8 @@ fn a_robot_left_in_the_dock_drives_out_only_with_the_payload_clear_of_the_port()
             between,
             "seen by both",
         ),
+        (just_reset(true, true), between, "seen by both, just reset"),
+        (just_reset(true, false), None, "aboard, just reset"),
         (
             seen(Some(false), Some(false), laden()),
             between,
