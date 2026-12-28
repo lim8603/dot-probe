@@ -997,6 +997,22 @@ async fn an_account_that_signed_up_signs_in_once_it_is_activated() {
     let row = &listed["items"][0];
     assert_eq!(row["contact"], "ext. 12");
     let one = format!("/api/v1/users/{}", row["id"].as_str().unwrap());
+    // Whoever has an account sees that someone waits, not what they wrote to the administrators.
+    let manager = common::role_token(&fx, "reads-signups", "Manager").await;
+    let (_, listed) = send(&app, "GET", &uri, None, Some(&manager)).await;
+    assert_eq!(listed["items"][0]["username"], name);
+    assert_eq!(listed["items"][0]["contact"], Value::Null);
+    let (_, read) = send(&app, "GET", &one, None, Some(&manager)).await;
+    assert_eq!(read["contact"], Value::Null);
+    for (part, body) in [
+        ("password", json!({ "password": "another-one" })),
+        ("lock", json!({ "locked": true })),
+    ] {
+        let uri = format!("{one}/{part}");
+        let (status, body) = send(&app, "PUT", &uri, Some(body), Some(&admin)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{part}: {body}");
+        assert_eq!(body["reason_code"], "user.awaiting_activation");
+    }
     let change = json!({ "username": name, "role": "Administrator" });
     let (status, body) = send(&app, "PUT", &one, Some(change), Some(&admin)).await;
     assert_eq!(
@@ -1101,10 +1117,19 @@ async fn signing_up_is_refused_for_a_useless_name_and_past_the_accounts_that_may
     .execute(&fx.pool)
     .await
     .unwrap();
-    assert_eq!(ask("the-last", "longenough").await.0, StatusCode::CREATED);
     let full = (
         StatusCode::TOO_MANY_REQUESTS,
         "auth.signups_full".to_owned(),
     );
+    // Of those who ask for the last place at once, one gets it.
+    let (a, b, c) = tokio::join!(
+        ask("first", "longenough"),
+        ask("second", "longenough"),
+        ask("third", "longenough"),
+    );
+    let mut got = [a, b, c];
+    got.sort();
+    assert_eq!(got[0].0, StatusCode::CREATED, "{got:?}");
+    assert_eq!(&got[1..], [full.clone(), full.clone()]);
     assert_eq!(ask("one-more", "longenough").await, full);
 }

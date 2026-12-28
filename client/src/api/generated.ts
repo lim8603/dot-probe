@@ -4436,7 +4436,10 @@ export interface components {
         UrgentRelease: "off" | "urgent" | "high";
         /** @description A user account as the reads return it; the password hash never leaves the server. */
         User: {
-            /** @description Free-text contact (extension, phone, mail). */
+            /**
+             * @description Free-text contact (extension, phone, mail). Of an `Inactive` account only user
+             *     administrators are told it; it is `null` for anyone else.
+             */
             contact?: string | null;
             /** Format: date-time */
             created_at: string;

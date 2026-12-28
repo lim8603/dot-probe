@@ -9057,7 +9057,7 @@
               "string",
               "null"
             ],
-            "description": "Free-text contact (extension, phone, mail)."
+            "description": "Free-text contact (extension, phone, mail). Of an `Inactive` account only user\nadministrators are told it; it is `null` for anyone else."
           },
           "created_at": {
             "type": "string",

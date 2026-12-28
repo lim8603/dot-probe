@@ -108,7 +108,8 @@ pub struct User {
     /// invariant, and a NOT NULL here would force a sentinel organization onto every
     /// future import path.
     pub organization_id: Option<Uuid>,
-    /// Free-text contact (extension, phone, mail).
+    /// Free-text contact (extension, phone, mail). Of an `Inactive` account only user
+    /// administrators are told it; it is `null` for anyone else.
     pub contact: Option<String>,
     /// Free-text note on the account, at most [`NOTE_MAX_CHARS`] characters.
     pub note: Option<String>,
@@ -213,6 +214,35 @@ fn indefinite_lock() -> DateTime<Utc> {
     chrono::DateTime::<Utc>::MAX_UTC
 }
 
+/// `row` as `user` may read it: what someone wrote to the administrators to get an account is
+/// not told to everyone who has one.
+fn as_read_by(user: &AuthUser, mut row: User) -> User {
+    if row.state == STATE_INACTIVE && require_user_admin(user).is_err() {
+        row.contact = None;
+    }
+    row
+}
+
+/// Refuses to change an account that signed up and is not activated yet: its activation gives
+/// it its role, and says so in the trail.
+async fn refuse_awaiting(conn: &mut sqlx::PgConnection, id: Uuid) -> ApiResult<()> {
+    let waits: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND state = $2)")
+            .bind(id)
+            .bind(STATE_INACTIVE)
+            .fetch_one(conn)
+            .await?;
+    if waits {
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::USER_AWAITING_ACTIVATION,
+            [],
+            "the account signed up and is not activated yet — activate it first",
+        ));
+    }
+    Ok(())
+}
+
 fn tidy(value: Option<String>) -> Option<String> {
     value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
@@ -250,6 +280,7 @@ async fn set_password(
         "setting the password of an account holding",
     )
     .await?;
+    refuse_awaiting(&mut tx, id).await?;
     let updated = sqlx::query(
         "UPDATE users SET password_hash = $2, updated_at = now()
          WHERE id = $1 AND state <> 'Deleted'",
@@ -301,6 +332,7 @@ async fn set_lock(
         "locking an account holding",
     )
     .await?;
+    refuse_awaiting(&mut tx, id).await?;
     let row = sqlx::query_as::<_, User>(
         "UPDATE users SET locked_until = $2, failed_login_count = 0, updated_at = now()
          WHERE id = $1 AND state <> 'Deleted'
@@ -398,19 +430,30 @@ async fn activities(
 
 async fn list(
     State(state): State<AppState>,
+    user: AuthUser,
     Query(raw): Query<HashMap<String, String>>,
 ) -> ApiResult<Json<Paged<User>>> {
     let params = PageParams::from_query(&raw)?;
-    Ok(Json(fetch_page(&state.pool, &SPEC, &params, None).await?))
+    let mut page: Paged<User> = fetch_page(&state.pool, &SPEC, &params, None).await?;
+    page.items = page
+        .items
+        .into_iter()
+        .map(|row| as_read_by(&user, row))
+        .collect();
+    Ok(Json(page))
 }
 
-async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
+async fn get_one(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Response> {
     let row = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok(json_with_etag(row.updated_at, row))
+    Ok(json_with_etag(row.updated_at, as_read_by(&user, row)))
 }
 
 async fn create(
@@ -556,26 +599,14 @@ async fn update(
     };
     let password_rotated = new_hash.is_some();
     let mut tx = state.pool.begin().await?;
+    refuse_awaiting(&mut tx, id).await?;
     // The role before the write, so the audit row can say whether this was a
     // permission change (the `permission` lane of the user's history).
-    let previous: Option<(String, String)> =
-        sqlx::query_as("SELECT role, state FROM users WHERE id = $1 AND state <> 'Deleted'")
+    let previous_role: Option<String> =
+        sqlx::query_scalar("SELECT role FROM users WHERE id = $1 AND state <> 'Deleted'")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
-    // Its role is given by the activation, which says so in the trail.
-    if previous
-        .as_ref()
-        .is_some_and(|(_, state)| state == STATE_INACTIVE)
-    {
-        return Err(ApiError::coded(
-            StatusCode::CONFLICT,
-            codes::USER_AWAITING_ACTIVATION,
-            [],
-            "the account signed up and is not activated yet — activate it first",
-        ));
-    }
-    let previous_role = previous.map(|(role, _)| role);
     // The account's *current* role must also be within reach; otherwise an
     // Administrator could demote a Developer to Operator and the assignment rule above
     // would be hollow.

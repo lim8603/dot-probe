@@ -7,7 +7,8 @@
 //!
 //! Signing up is the one write open to anyone who reaches the server, so at most
 //! [`MAX_PENDING`] accounts wait at a time: past that it is refused before a password
-//! is hashed. An administrator who turns one down deletes it, which removes the row
+//! is hashed. One is taken after another, so that many at once neither pass that bound nor
+//! hash passwords on every core. An administrator who turns one down deletes it, which removes the row
 //! and frees the name (`users::delete`).
 
 use axum::extract::{Path, State};
@@ -33,6 +34,10 @@ use crate::page::json_with_etag;
 
 /// How many accounts may wait for activation at a time.
 pub const MAX_PENDING: i64 = 100;
+
+/// Held from the count of those who wait until the account is in. Waiting for it takes no
+/// database connection.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The longest contact an account takes, in characters.
 const CONTACT_MAX_CHARS: usize = 300;
@@ -89,8 +94,9 @@ pub(crate) async fn sign_up(
             "contact is longer than {CONTACT_MAX_CHARS} characters"
         )));
     }
+    let _turn = ONE_AT_A_TIME.lock().await;
     // Both before the hash, which costs a few hundred milliseconds of CPU. The unique
-    // index still decides between two that ask for one name at once.
+    // index still decides between this and an administrator who makes the same name.
     let (pending, taken): (i64, bool) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM users WHERE state = $1),
                 EXISTS (SELECT 1 FROM users WHERE username = $2)",

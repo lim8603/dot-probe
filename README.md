@@ -89,6 +89,8 @@ with TLS and drills, see [deploy/README.md](deploy/README.md).
   hold or generate development passwords, tokens and keys. Do not reuse them.
 - **No login throttling yet.** Failed sign-ins are not rate limited, so keep
   the servers off untrusted networks.
+- **Sign-up tells which usernames are taken.** Anyone who reaches the Solution
+  server can ask for an account, and is told when the name is in use.
 - **No stable API.** REST, gRPC and message formats may change in any 0.x
   release.
 
