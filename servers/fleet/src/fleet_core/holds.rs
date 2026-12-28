@@ -3,12 +3,12 @@
 
 use super::{
     BTreeMap, BTreeSet, CancelKind, ENDED_TASK_GRACE_MS, EndReason, Ending, EvidenceGrade,
-    ExceptionReport, FleetCore, HANDSHAKE_STOP_FALLBACK_MS, HANDSHAKE_STOP_MARGIN_MS,
+    ExceptionReport, FleetCore, Grounds, HANDSHAKE_STOP_FALLBACK_MS, HANDSHAKE_STOP_MARGIN_MS,
     HandshakeFailure, HashSet, HeldOutcome, Hold, HoldError, HostEndReason, HostOrderState,
-    Interrupt, InterruptIntent, Mission, MissionId, NAVIGATE, OrderId, OrderIntent,
-    OrderStatusReport, PayloadJudgement, PayloadPlace, ProbeEvent, Redirect, RobotFaultState,
-    RobotInput, RobotTaskEvent, Settlement, StepKind, Task, TaskId, TaskState, TransferDirection,
-    Uuid,
+    Interrupt, InterruptIntent, Judged, Located, Mission, MissionId, NAVIGATE, OrderId,
+    OrderIntent, OrderStatusReport, PayloadEvidence, PayloadJudgement, PayloadPlace, ProbeEvent,
+    Redirect, RobotFaultState, RobotInput, RobotTaskEvent, Settlement, StepKind, Task, TaskId,
+    TaskState, TransferDirection, Uuid,
 };
 
 use crate::payload_hold::PayloadFound;
@@ -82,7 +82,7 @@ impl FleetCore {
             }
             _ => (cause, outcome),
         };
-        let (robot, judgement, place) = self.may_carry(mission_id)?;
+        let (robot, Judged { judgement, at }) = self.may_carry(mission_id)?;
         self.winding_up.remove(&mission_id);
         let record = self.orders.record_of_mission(mission_id)?;
         let order = (record.order().id(), record.external_id().to_owned());
@@ -100,7 +100,8 @@ impl FleetCore {
                 robot,
                 cause,
                 judgement,
-                place: place.clone(),
+                place: at.place.clone(),
+                grounds: at.grounds,
                 outcome,
                 since_ms: self.clock.sim_time_ms(),
                 resumable: false,
@@ -114,7 +115,7 @@ impl FleetCore {
             self.to_turn.remove(&mission_id);
         }
         let (order_id, external_id) = order;
-        self.report_held(&external_id, order_id, cause, place);
+        self.report_held(&external_id, order_id, cause, at);
         tracing::warn!(%mission_id, %robot, ?cause, ?judgement, "mission held: its robot may carry the payload");
         Some(interrupts)
     }
@@ -162,12 +163,9 @@ impl FleetCore {
     }
 
     /// The robot that carries, or may carry, the payload of `mission`, with whether it is
-    /// aboard and where it is. `None` for a mission of no order, bound to no robot, ended,
-    /// or with nothing aboard.
-    pub(super) fn may_carry(
-        &self,
-        mission: MissionId,
-    ) -> Option<(Uuid, PayloadJudgement, PayloadPlace)> {
+    /// aboard, where it is and how that is known. `None` for a mission of no order, bound to
+    /// no robot, ended, or with nothing aboard.
+    pub(super) fn may_carry(&self, mission: MissionId) -> Option<(Uuid, Judged)> {
         let robot = *self.mission_robot.get(&mission)?;
         let spec = self.orders.record_of_mission(mission)?.order().spec();
         // A software update carries no payload, nor does a move without a pick
@@ -186,13 +184,14 @@ impl FleetCore {
         if mission.state().is_terminal() || self.drop_not_aboard(mission) {
             return None;
         }
-        let (judgement, place) = crate::payload_hold::judge_reported(
+        let mut judged = crate::payload_hold::judge_reported(
             mission,
             robot,
             &self.failed_unstarted,
             &self.handshake_failures,
         );
-        (judgement != PayloadJudgement::Absent).then_some((robot, judgement, place))
+        judged.at = judged.at.since(self.wall_ms());
+        (judged.judgement != PayloadJudgement::Absent).then_some((robot, judged))
     }
 
     /// Moves on the tasks of `mission` whose answers are still to come as if their robot had
@@ -216,13 +215,7 @@ impl FleetCore {
     }
 
     /// Tell the upstream an order is held, where the site asks for it.
-    fn report_held(
-        &mut self,
-        external_id: &str,
-        order_id: OrderId,
-        cause: EndReason,
-        place: PayloadPlace,
-    ) {
+    fn report_held(&mut self, external_id: &str, order_id: OrderId, cause: EndReason, at: Located) {
         if self.site.exception_report == ExceptionReport::Notify {
             self.report_ended(
                 external_id,
@@ -231,7 +224,7 @@ impl FleetCore {
                 None,
                 Some(Ending {
                     reason: Some(cause),
-                    place,
+                    at,
                     equipment: None,
                 }),
             );
@@ -287,13 +280,15 @@ impl FleetCore {
             }
             let robot = self.mission_robot.get(&mission_id).copied();
             let mission = &self.missions[idx];
-            let (judgement, place) = match robot {
-                Some(_) if self.drop_not_aboard(mission) => {
-                    (PayloadJudgement::Absent, PayloadPlace::Unknown)
-                }
+            let Judged { judgement, at } = match robot {
+                Some(_) if self.drop_not_aboard(mission) => Judged {
+                    judgement: PayloadJudgement::Absent,
+                    at: Located::unknown(),
+                },
                 Some(robot) => crate::payload_hold::judge(mission, robot, &self.failed_unstarted),
-                None => (PayloadJudgement::Unknown, PayloadPlace::Unknown),
+                None => Judged::unknown(),
             };
+            let at = at.since(self.wall_ms());
             let out = self.stop_tasks_out(mission_id).into_iter();
             stops.extend(out.filter_map(|(task, had, _)| Some((had.or(robot)?, task))));
             if let Some(robot) = robot {
@@ -305,7 +300,8 @@ impl FleetCore {
                     robot: robot.unwrap_or_else(Uuid::nil),
                     cause: EndReason::RestartSuspect,
                     judgement,
-                    place,
+                    place: at.place,
+                    grounds: at.grounds,
                     outcome: HeldOutcome::MissionFailed,
                     since_ms,
                     resumable: false,
@@ -328,7 +324,7 @@ impl FleetCore {
                 &external_id,
                 order_id,
                 EndReason::RestartSuspect,
-                PayloadPlace::Unknown,
+                Located::unknown(),
             );
             tracing::warn!(%order_id, held, "order quarantined: the runs before kept dying with it under way");
         }
@@ -349,6 +345,10 @@ impl FleetCore {
             .iter()
             .filter_map(|(mission, hold)| {
                 let record = self.orders.record_of_mission(*mission)?;
+                let mut place = crate::wire::PayloadPlaceWire::from(&hold.place);
+                if let PayloadPlace::OnRobot { robot } = hold.place {
+                    place.node_id = self.stands_at(robot);
+                }
                 Some(crate::wire::HeldMission {
                     order_id: record.order().id().to_string(),
                     external_id: record.external_id().to_owned(),
@@ -357,7 +357,11 @@ impl FleetCore {
                     cause: name(serde_json::to_value(hold.cause).unwrap_or_default()),
                     judgement: name(serde_json::to_value(hold.judgement).unwrap_or_default()),
                     outcome: name(serde_json::to_value(hold.outcome).unwrap_or_default()),
-                    place: (&hold.place).into(),
+                    place,
+                    evidence: hold
+                        .grounds
+                        .map(|g| name(serde_json::to_value(g.evidence).unwrap_or_default())),
+                    known_at_ms: hold.grounds.and_then(|g| g.known_at_ms),
                     since_ms: hold.since_ms,
                     resumable: hold.resumable,
                     can_resume: hold.may_go_on(),
@@ -438,6 +442,7 @@ impl FleetCore {
             return Err(HoldError::NotResumable);
         }
         let (robot, known) = (hold.robot, hold.judgement == PayloadJudgement::Present);
+        let said = found.is_some();
         let found = found.or(known.then_some(PayloadFound::OnRobot));
         let midway = found == Some(PayloadFound::Between);
         if midway && !self.finishes_midway(id, robot) {
@@ -459,6 +464,9 @@ impl FleetCore {
                 task.reconcile_state(TaskState::Completed);
                 // A person saw to it, not the equipment's signals.
                 task.note_signalled(false);
+                if said {
+                    task.note_said_done();
+                }
             }
             self.note_task_completed(step, robot);
             let live = self.missions.of_id(id);
@@ -467,7 +475,12 @@ impl FleetCore {
                 tasks.all(|t| t.state() == TaskState::Completed)
             });
             if over {
-                self.settle_held(mission, &Settlement::Delivered)?;
+                let by = if said {
+                    PayloadEvidence::Person
+                } else {
+                    PayloadEvidence::Progress
+                };
+                self.settle_by(mission, &Settlement::Delivered, by)?;
                 return Ok(robot);
             }
         }
@@ -691,7 +704,9 @@ impl FleetCore {
             }
         };
         self.held.insert(mission_id, redirect.hold);
-        if let Err(e) = self.settle_held(mission_id.as_uuid(), &settlement) {
+        // The robot got there with it: nobody has looked.
+        let by = PayloadEvidence::Progress;
+        if let Err(e) = self.settle_by(mission_id.as_uuid(), &settlement, by) {
             tracing::warn!(%mission_id, "redirected mission could not end its order: {e}");
         }
     }
@@ -707,6 +722,16 @@ impl FleetCore {
         mission: Uuid,
         settlement: &Settlement,
     ) -> Result<PayloadPlace, HoldError> {
+        self.settle_by(mission, settlement, PayloadEvidence::Person)
+    }
+
+    /// [`Self::settle_held`] with the payload's place known by `evidence`.
+    fn settle_by(
+        &mut self,
+        mission: Uuid,
+        settlement: &Settlement,
+        evidence: PayloadEvidence,
+    ) -> Result<PayloadPlace, HoldError> {
         let missions = self.hold_scope(MissionId::from_uuid(mission));
         let Some(order_id) = self.order_of_mission(mission).map(OrderId::from_uuid) else {
             return Err(HoldError::NotHeld);
@@ -716,7 +741,8 @@ impl FleetCore {
         }
         let place = self.settled_place(missions[0], settlement);
         let delivered = *settlement == Settlement::Delivered;
-        self.close_hold(&missions, order_id, place.clone(), delivered);
+        let at = self.known_by(place.clone(), evidence);
+        self.close_hold(&missions, order_id, at, delivered);
         tracing::info!(%order_id, ?place, "held order settled");
         Ok(place)
     }
@@ -730,7 +756,7 @@ impl FleetCore {
         &mut self,
         missions: &[MissionId],
         order_id: OrderId,
-        place: PayloadPlace,
+        at: Located,
         delivered: bool,
     ) {
         let hold = &self.held[&missions[0]];
@@ -751,7 +777,7 @@ impl FleetCore {
             } else {
                 reason
             }),
-            place,
+            at,
             equipment: None,
         };
         if !delivered {
@@ -865,19 +891,18 @@ impl FleetCore {
         task: Uuid,
         failure: Option<&HandshakeFailure>,
     ) -> bool {
-        let Some((mission_id, (judgement, place))) =
+        let Some((mission_id, Judged { judgement, at })) =
             self.held_handover_step(robot, task).map(|(mission, step)| {
                 let judged = match failure {
                     Some(report) => crate::payload_hold::judge_handshake(step, report, robot),
                     None if step.task_type() == "pick" => {
-                        (PayloadJudgement::Present, PayloadPlace::OnRobot { robot })
+                        Judged::aboard(robot, Grounds::of_handover(step))
                     }
-                    None => (
-                        PayloadJudgement::Absent,
-                        PayloadPlace::Destination {
-                            target: step.target().map(str::to_owned),
-                        },
-                    ),
+                    None => {
+                        let target = step.target().map(str::to_owned);
+                        let place = PayloadPlace::Destination { target };
+                        Judged::off(place, Grounds::of_handover(step))
+                    }
                 };
                 (mission, judged)
             })
@@ -896,44 +921,51 @@ impl FleetCore {
                 self.note_task_completed(task, robot);
             }
         }
-        tracing::info!(%robot, %task, %mission_id, ?place, "a held mission's robot ended the step it was told to stop");
+        let at = at.since(self.wall_ms());
+        tracing::info!(%robot, %task, %mission_id, place = ?at.place, "a held mission's robot ended the step it was told to stop");
         if judgement == PayloadJudgement::Absent {
             if let Some(order_id) = self
                 .order_of_mission(mission_id.as_uuid())
                 .map(OrderId::from_uuid)
             {
                 let missions = self.hold_scope(mission_id);
-                self.close_hold(&missions, order_id, place, false);
+                self.close_hold(&missions, order_id, at, false);
             }
             return true;
         }
-        self.relocate_hold(mission_id, judgement, place);
+        self.relocate_hold(mission_id, Judged { judgement, at });
         true
     }
 
-    /// Moves `mission_id`'s hold to a payload now known to be at `place`, and
-    /// tells the upstream when that changes where it is.
-    fn relocate_hold(
-        &mut self,
-        mission_id: MissionId,
-        judgement: PayloadJudgement,
-        place: PayloadPlace,
-    ) {
+    /// Moves `mission_id`'s hold to a payload now known as `payload` says, and tells the
+    /// upstream when that changes where it is. The same place known anew by something better
+    /// than the progress of the work is kept without a word upstream.
+    fn relocate_hold(&mut self, mission_id: MissionId, payload: Judged) {
+        let Judged { judgement, at } = payload;
         let Some(hold) = self.held.get_mut(&mission_id) else {
             return;
         };
-        if hold.place == place {
+        if hold.place == at.place {
+            if let Some(grounds) = at.grounds
+                && grounds.evidence != PayloadEvidence::Progress
+                && hold
+                    .grounds
+                    .is_none_or(|had| had.evidence != grounds.evidence)
+            {
+                hold.grounds = Some(grounds);
+            }
             return;
         }
         hold.judgement = judgement;
-        hold.place = place.clone();
+        hold.place = at.place.clone();
+        hold.grounds = at.grounds;
         let cause = hold.cause;
         let order = self
             .orders
             .record_of_mission(mission_id)
             .map(|r| (r.order().id(), r.external_id().to_owned()));
         if let Some((order_id, external_id)) = order {
-            self.report_held(&external_id, order_id, cause, place);
+            self.report_held(&external_id, order_id, cause, at);
         }
     }
 
@@ -966,11 +998,10 @@ impl FleetCore {
             .collect();
         for (mission, robot) in aboard {
             tracing::info!(%mission, %robot, "a held robot reports its payload aboard");
-            self.relocate_hold(
-                mission,
-                PayloadJudgement::Present,
-                PayloadPlace::OnRobot { robot },
-            );
+            let by_sensor = Grounds::now(PayloadEvidence::RobotSensor);
+            let mut payload = Judged::aboard(robot, by_sensor);
+            payload.at = payload.at.since(self.wall_ms());
+            self.relocate_hold(mission, payload);
         }
     }
 
@@ -1014,10 +1045,21 @@ impl FleetCore {
             OrderStatusReport::new(external_id, order_id, state, self.clock.sim_time_ms());
         report.detail = Some("settled by a person: the fleet could not read its record".into());
         report.end_reason = Some(reason);
-        report.payload_location = Some(place.clone().into());
+        let at = self.known_by(place.clone(), PayloadEvidence::Person);
+        let (location, grounds) = self.host_payload(&at);
+        report.payload_location = Some(location);
+        report.payload_grounds = grounds;
         self.send_report(&report);
         self.signal_unreadable();
         Ok(place)
+    }
+
+    /// `place` as known by `evidence` from now; nothing says a place nobody knows.
+    fn known_by(&self, place: PayloadPlace, evidence: PayloadEvidence) -> Located {
+        if place == PayloadPlace::Unknown {
+            return Located::unknown();
+        }
+        Located::by(place, Grounds::now(evidence)).since(self.wall_ms())
     }
 
     /// Where a settlement puts the payload of `mission`.
@@ -1069,6 +1111,7 @@ impl FleetCore {
                     .iter()
                     .map(MissionId::as_uuid)
                     .collect();
+                let (location, grounds) = self.host_payload(&ending.at);
                 self.send_report(
                     &OrderStatusReport::cancelled(
                         &external_id,
@@ -1077,10 +1120,8 @@ impl FleetCore {
                         sim_time_ms,
                     )
                     .with_missions(mission_uuids)
-                    .with_ending(
-                        ending.reason.map(Into::into),
-                        Some(ending.place.clone().into()),
-                    ),
+                    .with_ending(ending.reason.map(Into::into), Some(location))
+                    .with_payload_grounds(grounds),
                 );
             }
             HeldOutcome::DeadlineExceeded if self.orders.expire(order_id).is_ok() => {
@@ -1209,5 +1250,7 @@ impl FleetCore {
     }
 }
 
+#[cfg(test)]
+mod grounds_tests;
 #[cfg(test)]
 mod tests;

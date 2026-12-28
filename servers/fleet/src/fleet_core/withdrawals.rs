@@ -13,8 +13,8 @@ use uuid::Uuid;
 
 use super::{
     AlarmCode, CancelKind, EndReason, Ending, FleetCore, HOLD_RESEND_EVERY_MS, HashSet,
-    HeldOutcome, Hold, Interrupt, InterruptIntent, Mission, MissionId, OrderId, PayloadJudgement,
-    PayloadPlace, RobotInput, RobotTaskEvent, Task, TaskId, TaskState, capability, order_alarm,
+    HeldOutcome, Hold, Interrupt, InterruptIntent, Located, Mission, MissionId, OrderId,
+    PayloadJudgement, RobotInput, RobotTaskEvent, Task, TaskId, TaskState, capability, order_alarm,
     stands_still,
 };
 use crate::order_manager::OrderRecord;
@@ -628,7 +628,7 @@ impl FleetCore {
                 .iter()
                 .filter_map(|m| self.held.remove(m))
                 .collect();
-            let place = holds.into_iter().next().map(|hold| hold.place);
+            let place = holds.first().map(Hold::located);
             let cause = EndReason::UpstreamCancel;
             interrupts.extend(self.end_cancelled(order, &external_id, missions, cause, place));
         }
@@ -697,7 +697,7 @@ impl FleetCore {
                 upstream_too |= withdrawn.upstream_too;
             }
         }
-        let place = unsaid.then_some(PayloadPlace::Unknown);
+        let place = unsaid.then(Located::unknown);
         let overdue = cause == EndReason::DeadlineExceeded;
         let outcome = if overdue && !upstream_too {
             HeldOutcome::DeadlineExceeded
@@ -732,7 +732,7 @@ impl FleetCore {
         {
             let ending = Ending {
                 reason: Some(cause),
-                place: PayloadPlace::Unknown,
+                at: Located::unknown(),
                 equipment: None,
             };
             self.endings.entry(record.order().id()).or_insert(ending);

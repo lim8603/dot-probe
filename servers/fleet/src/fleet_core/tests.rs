@@ -902,7 +902,7 @@ pub(super) fn transport_past_the_pickup() -> (FleetCore, crate::host_queue::Queu
 
 /// [`transport_past_the_pickup`] in `core`'s world, which has the nodes A, M and B of
 /// the line.
-fn transport_past_the_pickup_in(
+pub(super) fn transport_past_the_pickup_in(
     mut core: FleetCore,
 ) -> (FleetCore, crate::host_queue::QueuedHost, Uuid, Uuid) {
     let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);

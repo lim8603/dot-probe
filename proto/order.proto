@@ -197,6 +197,22 @@ enum PayloadPlace {
   PAYLOAD_PLACE_UNKNOWN = 5;
 }
 
+// What says where a payload is. UNSPECIFIED = not said.
+enum PayloadEvidence {
+  PAYLOAD_EVIDENCE_UNSPECIFIED = 0;
+  // The robot's payload sensor, or its own finding at equipment that trades no
+  // signals.
+  PAYLOAD_EVIDENCE_ROBOT_SENSOR = 1;
+  // The equipment's material signal.
+  PAYLOAD_EVIDENCE_EQUIPMENT_SENSOR = 2;
+  // A pick or drop the equipment traded signals over ended well.
+  PAYLOAD_EVIDENCE_HANDSHAKE = 3;
+  // A person said so.
+  PAYLOAD_EVIDENCE_PERSON = 4;
+  // Inferred from how far the work got.
+  PAYLOAD_EVIDENCE_PROGRESS = 5;
+}
+
 // ── Messages ────────────────────────────────────────────────────────
 
 // Where a finished order's payload is.
@@ -208,6 +224,13 @@ message PayloadLocation {
   string robot_id = 3;
   // For NAMED: a port, an equipment or free text.
   string place = 4;
+  // For ON_ROBOT: the route node nearest where the robot stands as this is
+  // reported. Empty = not known.
+  string node_id = 5;
+  // What says the payload is there.
+  PayloadEvidence evidence = 6;
+  // Wall clock, Unix ms, the fleet learned it. 0 = not said.
+  int64 known_at_ms = 7;
 }
 
 // Where an equipment handshake stood when it failed.

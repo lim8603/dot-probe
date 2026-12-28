@@ -159,6 +159,12 @@ pub struct Task {
     /// the equipment, as a person found it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     midway: bool,
+    /// Wall clock, Unix ms, the fleet learned that this pick or drop was done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    done_at_ms: Option<u64>,
+    /// Whether a person, not the robot's report, said that this pick or drop was done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    said_done: bool,
 }
 
 const fn first_attempt() -> u32 {
@@ -183,6 +189,8 @@ impl Task {
             instead_of: Vec::new(),
             signalled: false,
             midway: false,
+            done_at_ms: None,
+            said_done: false,
         }
     }
 
@@ -200,6 +208,8 @@ impl Task {
             instead_of: Vec::new(),
             signalled: false,
             midway: false,
+            done_at_ms: None,
+            said_done: false,
             ..self.clone()
         }
     }
@@ -381,6 +391,29 @@ impl Task {
     /// Notes whether the equipment trades signals over the pick or drop as it goes out.
     pub(crate) fn note_signalled(&mut self, signalled: bool) {
         self.signalled = signalled;
+    }
+
+    /// When the fleet learned that this pick or drop was done (wall clock, Unix ms).
+    #[must_use]
+    pub(crate) fn done_at_ms(&self) -> Option<u64> {
+        self.done_at_ms
+    }
+
+    /// Whether a person said that this pick or drop was done.
+    #[must_use]
+    pub(crate) fn is_said_done(&self) -> bool {
+        self.said_done
+    }
+
+    /// Notes that the fleet learned at `at_ms` that this pick or drop was done. The first
+    /// word of it stands.
+    pub(crate) fn note_done(&mut self, at_ms: u64) {
+        self.done_at_ms.get_or_insert(at_ms);
+    }
+
+    /// Notes that it is a person who says this pick or drop was done.
+    pub(crate) fn note_said_done(&mut self) {
+        self.said_done = true;
     }
 
     /// Whether the robot is to finish this pick or drop from midway.

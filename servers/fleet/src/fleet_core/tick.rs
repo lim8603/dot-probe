@@ -158,6 +158,7 @@ impl FleetCore {
         self.witness_ledger(inputs);
         let lap = Lap::start(self.tick_times.as_ref());
         let part = Lap::start(self.tick_times.as_ref());
+        self.read_places_now(inputs);
         self.keep_unheard_ways(inputs);
         self.settle_own_moves_unheard(inputs);
         self.settle_unanswered(inputs);

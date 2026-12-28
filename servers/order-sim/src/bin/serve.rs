@@ -46,8 +46,9 @@ use probe_order_sim_server::http::{
 };
 use probe_order_sim_server::{
     CancelInjector, CancelKind, ConfigSource, DueOrder, EndReason, FirstFiring, Journal,
-    OrderProgress, Outcome, PayloadLocation, Publication, RejectionReason, Schedule, ScheduleSet,
-    ScheduleStep, SimSnapshot, StatusUpdate, SyncDecision, sync_decision,
+    OrderProgress, Outcome, PayloadEvidence, PayloadGrounds, PayloadLocation, Publication,
+    RejectionReason, Schedule, ScheduleSet, ScheduleStep, SimSnapshot, StatusUpdate, SyncDecision,
+    sync_decision,
 };
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_client::OrderServiceClient;
@@ -56,9 +57,10 @@ use probe_proto::order::{
     CancelRefusalReason as ProtoCancelRefusalReason, ChangeOrderDestinationRequest,
     DestinationRefusal as ProtoDestinationRefusal, EndReason as ProtoEndReason,
     GetOrderStatusRequest, OrderPriority, OrderState, OrderStatus as ProtoOrderStatus,
-    OrderStep as ProtoOrderStep, PayloadLocation as ProtoPayloadLocation,
-    PayloadPlace as ProtoPayloadPlace, RejectionReason as ProtoRejectionReason,
-    StepKind as ProtoStepKind, StreamOrderStatusRequest, SubmitOrderRequest,
+    OrderStep as ProtoOrderStep, PayloadEvidence as ProtoPayloadEvidence,
+    PayloadLocation as ProtoPayloadLocation, PayloadPlace as ProtoPayloadPlace,
+    RejectionReason as ProtoRejectionReason, StepKind as ProtoStepKind, StreamOrderStatusRequest,
+    SubmitOrderRequest,
 };
 use probe_proto::ordersim::order_sim_sync_service_server::{
     OrderSimSyncService, OrderSimSyncServiceServer,
@@ -1337,6 +1339,7 @@ fn status_update(body: &ProtoOrderStatus) -> Option<StatusUpdate> {
         mission_ids: body.linked_mission_ids.clone(),
         end_reason: end_reason(body.end_reason),
         payload_location: body.payload_location.as_ref().and_then(payload_location),
+        payload_grounds: body.payload_location.as_ref().and_then(payload_grounds),
         cancel_refusal: body.cancel_refusal.as_ref().map(cancel_refusal),
     })
 }
@@ -1358,6 +1361,27 @@ fn end_reason(raw: i32) -> Option<EndReason> {
         ProtoEndReason::RestartSuspect => EndReason::RestartSuspect,
         ProtoEndReason::UnreadableRecord => EndReason::UnreadableRecord,
         ProtoEndReason::Unspecified => return None,
+    })
+}
+
+/// What the fleet says of the payload's place beside the place; `None` when it says
+/// nothing.
+fn payload_grounds(raw: &ProtoPayloadLocation) -> Option<PayloadGrounds> {
+    let evidence = match ProtoPayloadEvidence::try_from(raw.evidence) {
+        Ok(ProtoPayloadEvidence::RobotSensor) => Some(PayloadEvidence::RobotSensor),
+        Ok(ProtoPayloadEvidence::EquipmentSensor) => Some(PayloadEvidence::EquipmentSensor),
+        Ok(ProtoPayloadEvidence::Handshake) => Some(PayloadEvidence::Handshake),
+        Ok(ProtoPayloadEvidence::Person) => Some(PayloadEvidence::Person),
+        Ok(ProtoPayloadEvidence::Progress) => Some(PayloadEvidence::Progress),
+        Ok(ProtoPayloadEvidence::Unspecified) | Err(_) => None,
+    };
+    let node_id = (!raw.node_id.is_empty()).then(|| raw.node_id.clone());
+    let known_at_ms = (raw.known_at_ms != 0).then_some(raw.known_at_ms);
+    let said = node_id.is_some() || evidence.is_some() || known_at_ms.is_some();
+    said.then_some(PayloadGrounds {
+        node_id,
+        evidence,
+        known_at_ms,
     })
 }
 
@@ -1768,6 +1792,48 @@ mod tests {
         assert_eq!(row["cancel_refusal"], "payload_aboard");
         assert_eq!(row["diverted_to"], "P-RETURNS");
         assert_eq!(row["payload_location"]["target"], "P-RETURNS");
+    }
+
+    /// What the fleet says of the payload's place rides along with the place; a fleet that
+    /// says nothing of it leaves nothing.
+    #[test]
+    fn a_status_keeps_how_the_payloads_place_is_known() {
+        let heard = |location: ProtoPayloadLocation| {
+            let body = ProtoOrderStatus {
+                state: OrderState::OrderFailed as i32,
+                payload_location: Some(location),
+                ..Default::default()
+            };
+            status_update(&body).expect("a known state").payload_grounds
+        };
+        let aboard = ProtoPayloadLocation {
+            kind: ProtoPayloadPlace::OnRobot as i32,
+            robot_id: "r1".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(heard(aboard.clone()), None);
+        for (raw, evidence) in [
+            (1, PayloadEvidence::RobotSensor),
+            (2, PayloadEvidence::EquipmentSensor),
+            (3, PayloadEvidence::Handshake),
+            (4, PayloadEvidence::Person),
+            (5, PayloadEvidence::Progress),
+        ] {
+            let said = ProtoPayloadLocation {
+                node_id: "B".to_owned(),
+                evidence: raw,
+                known_at_ms: 1_700,
+                ..aboard.clone()
+            };
+            assert_eq!(
+                heard(said),
+                Some(PayloadGrounds {
+                    node_id: Some("B".to_owned()),
+                    evidence: Some(evidence),
+                    known_at_ms: Some(1_700),
+                })
+            );
+        }
     }
 
     /// Every reason the contract has is told apart, so one the fleet gives is not counted
