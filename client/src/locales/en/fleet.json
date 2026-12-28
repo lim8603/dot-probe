@@ -699,7 +699,25 @@
       "origin": "Origin port",
       "on_robot": "On robot",
       "destination": "Destination port",
+      "near": "near {{node}}",
       "unknown": "Unknown"
+    },
+    "grounds": {
+      "label": "Known by",
+      "now": "just now",
+      "minutes": "{{n}} min ago",
+      "hours": "{{n}} h ago",
+      "days": "{{n}} d ago",
+      "check": "Check it on site",
+      "by": {
+        "robot_sensor": "Robot sensor",
+        "equipment_sensor": "Equipment signal",
+        "handshake": "Transfer ended by signals with the equipment",
+        "person": "Confirmed by a person",
+        "progress": "Inferred from the work done",
+        "port_sensor": "The port has a sensor the fleet does not read",
+        "unknown": "Unknown grounds"
+      }
     },
     "outcomes": {
       "completed": "Completed",
@@ -730,7 +748,8 @@
       "destination": "Goes to the destination, {{destination}}",
       "step": "Goes on to the next step",
       "between": "Finishes the transfer from there",
-      "completes": "Completes the order"
+      "completes": "Completes the order",
+      "ends": "Ends the order · {{outcome}}"
     },
     "clearedConfirm": "I cleared what stopped it",
     "clearedFirst": "Clear what stopped it, then tick the box",

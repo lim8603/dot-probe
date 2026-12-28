@@ -176,6 +176,8 @@ export interface OperationsPanelProps {
   hiddenAhead?: number;
   /** Converts sim time to wall-clock epoch ms, so the timeline shows local time. */
   toWall?: (simMs: number) => number | null;
+  /** The fleet's wall clock; null before its first frame. */
+  wallNowMs?: number | null;
   /**
    * Missions held because their robot may carry the payload (TASK-169), the source of the order
    * tab's "held" filter. `null` hides it: during rewind, where the list is not recorded.
@@ -243,6 +245,7 @@ export default function OperationsPanel({
   rewindAt = null,
   hiddenAhead = 0,
   toWall,
+  wallNowMs = null,
   held = null,
   onResumeHeld,
   onSettleHeld,
@@ -732,6 +735,7 @@ export default function OperationsPanel({
           <HeldList
             held={held ?? []}
             nowMs={nowMs}
+            wallNowMs={wallNowMs}
             robotName={robotName}
             selectedRobotId={selectedRobotId}
             onSelectRobot={onSelectRobot}
