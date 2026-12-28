@@ -2606,6 +2606,9 @@ pub struct FleetCore {
     /// place and for the same reason the charge cycle pins its robot.
     /// Cleared when the mission reaches a terminal state.
     mission_robot: HashMap<MissionId, Uuid>,
+    /// Robots that finish a transfer from midway, as they announce it; see
+    /// [`features::TRANSFER_MIDWAY`](probe_fleet_interface::handover::features::TRANSFER_MIDWAY).
+    finish_midway: HashSet<Uuid>,
     /// Missions that stay their robot's though it let their work go, because a person took it
     /// over or moved it. One with nothing done yet reads as not begun, and any other robot
     /// may do such work after a restart; the ledger keeps the binding of these all the same.

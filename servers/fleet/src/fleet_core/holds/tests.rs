@@ -905,6 +905,50 @@ fn a_failed_pick_or_drop_goes_on_from_where_the_payload_is() {
     assert_eq!(run("drop", unknown, Some(AtEquipment)), "");
 }
 
+/// A payload stuck between the robot and the equipment is finished from there only by a robot
+/// that says it can, at a port whose protocol takes it up, and only for a person who said it
+/// is there: resumed otherwise later, the step starts over.
+#[test]
+fn a_transfer_is_finished_from_midway_where_both_sides_can() {
+    use crate::fleet_core::WorldContext;
+    use crate::fleet_core::tests::{announcing, labelled_port, line_world};
+    use crate::payload_hold::PayloadFound::{AtEquipment, Between};
+    use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+    use probe_fleet_interface::handover::features::TRANSFER_MIDWAY;
+    let resumed = |protocol: bool, robot_can: bool, found| {
+        let failed = handshake_report(TransferPhase::During, PayloadHolder::Unknown);
+        let (mut core, _host) = fail_handover("pick", Some(&failed));
+        let mut port = equipment_port(probe_world::ProtocolExecutor::Robot);
+        port.id = "P-SRC".to_owned();
+        let mut pinned = pinned("p-1");
+        pinned.body.finish_midway = protocol;
+        let (graph, zones) = line_world();
+        let ports = [port, labelled_port("P-DST", "Destination")];
+        let world = WorldContext::with_ports(graph, zones, &ports);
+        core.install_world(world.with_protocols(vec![pinned]));
+        let (mission, hold) = core.held().iter().next().expect("held");
+        let (mission, robot) = (mission.as_uuid(), hold.robot);
+        let mut back = announcing(rf_loader(robot, 0.0), "b");
+        if robot_can && let Some(announce) = back.handover.announce.as_mut() {
+            announce.software_features = vec![TRANSFER_MIDWAY.to_owned()];
+        }
+        core.begin_tick(&[back]);
+        let offered = core.held_missions()[0].can_finish_midway;
+        let answer = core.resume_from(mission, Some(found));
+        assert_eq!(offered, protocol && robot_can);
+        answer.map(|_| {
+            let mut tasks = core.missions().iter().flat_map(|m| m.dag().tasks());
+            let pick = tasks.find(|t| t.task_type() == "pick").expect("a pick");
+            let spec = core.pending_task_spec(pick.id().as_uuid()).unwrap();
+            spec.unwrap().equipment.expect("work at the port").midway
+        })
+    };
+    assert_eq!(resumed(true, true, Between), Ok(true));
+    assert_eq!(resumed(true, false, Between), Err(HoldError::NotMidway));
+    assert_eq!(resumed(false, true, Between), Err(HoldError::NotMidway));
+    assert_eq!(resumed(true, true, AtEquipment), Ok(false));
+}
+
 /// Nobody has to say what the robot's sensor told: a pick that failed with the payload aboard
 /// goes on to the destination.
 #[test]

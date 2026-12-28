@@ -259,6 +259,8 @@ pub enum PayloadFound {
     OnRobot,
     /// At the equipment of the pick or drop that stopped.
     AtEquipment,
+    /// Stuck between the two, where people cannot move it: the robot finishes the transfer.
+    Between,
 }
 
 /// Why a held order could not be resumed or settled.
@@ -275,6 +277,12 @@ pub enum HoldError {
     /// The work left carries on a payload a person found off the robot.
     #[error("the payload is not aboard for the work that is left; settle it instead")]
     PayloadNotAboard,
+    /// A person found the payload stuck between the robot and the equipment, and the robot
+    /// or the port's protocol does not finish a transfer from there.
+    #[error(
+        "the robot and the equipment cannot finish this transfer from midway; clear the payload up first"
+    )]
+    NotMidway,
     /// More than one drive is left (a pick or a drop), so there is no single
     /// leg to send elsewhere; settle it instead.
     #[error("the work left is not a single drive; settle it instead")]

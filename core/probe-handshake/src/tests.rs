@@ -1962,6 +1962,7 @@ fn a_protocol_that_cannot_run_is_refused_before_the_handshake() {
 fn equipment_step(protocol: Option<PinnedProtocol>, direction: TransferDirection) -> EquipmentStep {
     EquipmentStep {
         slot: None,
+        midway: false,
         equipment_id: "eq-7".into(),
         port: "p-1".into(),
         contact_node: "n-12".into(),

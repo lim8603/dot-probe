@@ -44,6 +44,7 @@ pub fn equipment_to_pb(step: &EquipmentStep) -> pb::EquipmentStep {
             z_mm: o.z_mm,
         }),
         slot: step.slot.clone().unwrap_or_default(),
+        midway: step.midway,
     }
 }
 
@@ -88,6 +89,7 @@ pub fn equipment_from_pb(step: &pb::EquipmentStep) -> Result<EquipmentStep, Stri
         comm_id: crate::said(&step.comm_id),
         retries,
         slot: crate::said(&step.slot),
+        midway: step.midway,
     })
 }
 
@@ -353,6 +355,7 @@ pub(crate) mod tests {
     pub(crate) fn step() -> EquipmentStep {
         EquipmentStep {
             slot: None,
+            midway: true,
             equipment_id: "eq-7".to_owned(),
             port: "out-1".to_owned(),
             contact_node: "n-12".to_owned(),

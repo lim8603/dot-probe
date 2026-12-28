@@ -278,6 +278,10 @@ pub mod features {
     /// what it makes of them. One that does not name it is sent none: it would drop
     /// them unread and report another hash than the fleet's for good.
     pub const SETTINGS_MODEL: &str = "settings.model";
+    /// Docked with a payload stuck between it and the equipment, it finishes the transfer
+    /// from there ([`EquipmentStep::midway`](crate::equipment::EquipmentStep::midway)). One
+    /// that does not name it is never asked: it would start the transfer over.
+    pub const TRANSFER_MIDWAY: &str = "transfer.midway";
 }
 
 impl RobotAnnounce {

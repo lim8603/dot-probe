@@ -4722,9 +4722,14 @@
           "since_ms",
           "resumable",
           "can_resume",
-          "can_redirect"
+          "can_redirect",
+          "can_finish_midway"
         ],
         "properties": {
+          "can_finish_midway": {
+            "type": "boolean",
+            "description": "Whether `/resume` takes `between`: the robot, and the protocol of the port it stopped\nat, finish a transfer from midway."
+          },
           "can_redirect": {
             "type": "boolean",
             "description": "Whether it can be sent on to another place: a single drive is left\n(not a pick or a drop)."
@@ -5759,7 +5764,8 @@
         "description": "Where a person found the payload of work that stopped, as they have it go on.",
         "enum": [
           "on_robot",
-          "at_equipment"
+          "at_equipment",
+          "between"
         ]
       },
       "PayloadHold": {
@@ -6224,7 +6230,7 @@
       },
       "ResumeHeldMission": {
         "type": "object",
-        "description": "`POST /missions/{id}/resume` body, which may be left out: where the person found the\npayload of a pick or drop that failed. With it aboard, a failed pick is done and the robot\ngoes on to the destination, and a failed drop is run again; with it at the equipment, the\npick is run again and the drop is done. Left out, the fleet goes by what it knows, and\nruns the step again where it does not know.",
+        "description": "`POST /missions/{id}/resume` body, which may be left out: where the person found the\npayload of a pick or drop that failed. With it aboard, a failed pick is done and the robot\ngoes on to the destination, and a failed drop is run again; with it at the equipment, the\npick is run again and the drop is done; with it stuck between the two, the robot finishes\nthe transfer from there, where `can_finish_midway` says so. Left out, the fleet goes by\nwhat it knows, and runs the step again where it does not know.",
         "properties": {
           "payload": {
             "oneOf": [
@@ -6233,7 +6239,7 @@
               },
               {
                 "$ref": "#/components/schemas/PayloadFound",
-                "description": "`on_robot` or `at_equipment`."
+                "description": "`on_robot`, `at_equipment` or `between`."
               }
             ]
           }

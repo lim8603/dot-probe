@@ -1187,6 +1187,7 @@ impl WorldContext {
             comm_id: port.comm_id.clone(),
             retries: port.direct_comm.as_ref().map_or(0, |dc| dc.retries),
             slot: None,
+            midway: false,
         }))
     }
 

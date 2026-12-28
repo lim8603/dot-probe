@@ -948,6 +948,7 @@ mod tests {
             .with_external_id("ORD-7")
             .with_equipment(crate::equipment::EquipmentStep {
                 slot: None,
+                midway: false,
                 equipment_id: "EQ-1".to_owned(),
                 port: "P-1".to_owned(),
                 contact_node: "N-1".to_owned(),

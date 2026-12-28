@@ -1410,6 +1410,7 @@ impl Play {
                 comm_id: None,
                 retries: 0,
                 slot: None,
+                midway: false,
             });
         }
         spec.route = route;

@@ -155,6 +155,10 @@ pub struct Task {
     /// went out last. Absent from older stored tasks, which read back as one it does not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     signalled: bool,
+    /// Whether this pick or drop goes out to finish a payload stuck between the robot and
+    /// the equipment, as a person found it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    midway: bool,
 }
 
 const fn first_attempt() -> u32 {
@@ -178,6 +182,7 @@ impl Task {
             attempt: first_attempt(),
             instead_of: Vec::new(),
             signalled: false,
+            midway: false,
         }
     }
 
@@ -194,6 +199,7 @@ impl Task {
             attempt: first_attempt(),
             instead_of: Vec::new(),
             signalled: false,
+            midway: false,
             ..self.clone()
         }
     }
@@ -375,6 +381,17 @@ impl Task {
     /// Notes whether the equipment trades signals over the pick or drop as it goes out.
     pub(crate) fn note_signalled(&mut self, signalled: bool) {
         self.signalled = signalled;
+    }
+
+    /// Whether the robot is to finish this pick or drop from midway.
+    #[must_use]
+    pub(crate) fn is_midway(&self) -> bool {
+        self.midway
+    }
+
+    /// Notes whether a person has the robot finish this pick or drop from midway.
+    pub(crate) fn note_midway(&mut self, midway: bool) {
+        self.midway = midway;
     }
 
     /// Put the task back to `Pending` to go out again. A task that had gone out

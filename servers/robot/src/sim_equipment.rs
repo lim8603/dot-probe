@@ -436,6 +436,7 @@ mod tests {
     fn step(port: &str, body: ProtocolBody, direction: Option<TransferDirection>) -> EquipmentStep {
         EquipmentStep {
             slot: None,
+            midway: false,
             equipment_id: "equipment-1".into(),
             port: port.into(),
             contact_node: "N1".into(),

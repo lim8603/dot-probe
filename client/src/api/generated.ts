@@ -2211,6 +2211,13 @@ export interface components {
             /** @description Forks that follow `stages`. Empty on a one-way protocol. */
             branches?: components["schemas"]["Branch"][];
             /**
+             * @description Whether the equipment takes up a transfer that stopped with the payload between it
+             *     and the robot: the handshake runs again from its first stage with the robot docked
+             *     and the payload part way, and the transfer goes on from there. Left out, it does
+             *     not, and people clear such a payload up. See ADR-085.
+             */
+            finish_midway?: boolean;
+            /**
              * Format: int32
              * @description How long one pause of the equipment may hold a step up, s; past it the
              *     step times out. `None` = the robot's own limit. Set in the copy a port

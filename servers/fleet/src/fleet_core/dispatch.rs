@@ -1380,8 +1380,9 @@ impl FleetCore {
                     };
                     if let (Some(direction), Some(place), Some(world)) =
                         (direction, task.target(), self.world.as_ref())
-                        && let Some(step) = world.equipment_step(place, direction)?
+                        && let Some(mut step) = world.equipment_step(place, direction)?
                     {
+                        step.midway = task.is_midway();
                         spec = spec.with_equipment(step);
                     }
                     if task.task_type() == NAVIGATE

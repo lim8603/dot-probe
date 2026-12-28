@@ -350,6 +350,7 @@ fn port_task(
 ) -> pb::DispatchRequest {
     let step = EquipmentStep {
         slot: None,
+        midway: false,
         equipment_id: "stocker-1".into(),
         port: "A1".into(),
         contact_node: "B".into(),

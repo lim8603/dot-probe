@@ -100,6 +100,7 @@ async fn stand_in_tick(
                     can_resume: true,
                     can_redirect: true,
                     stopped_in: Some("pick".to_owned()),
+                    can_finish_midway: false,
                 }]);
             }
             ServerCommand::ResumeHeld {
@@ -191,6 +192,8 @@ fn resume_answer(
         Err(HoldError::NotHeld)
     } else if found == Some(PayloadFound::AtEquipment) {
         Err(HoldError::PayloadNotAboard)
+    } else if found == Some(PayloadFound::Between) {
+        Err(HoldError::NotMidway)
     } else {
         Ok(())
     }
@@ -386,6 +389,7 @@ async fn resuming_may_say_where_the_payload_is() {
         (r#"{"payload":null}"#, 200),
         (r#"{"payload":"on_robot"}"#, 200),
         (r#"{"payload":"at_equipment"}"#, 409),
+        (r#"{"payload":"between"}"#, 409),
         (r#"{"payload":"somewhere"}"#, 400),
         ("{", 400),
     ] {

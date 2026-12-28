@@ -1980,6 +1980,11 @@ export interface components {
          */
         HeldMission: {
             /**
+             * @description Whether `/resume` takes `between`: the robot, and the protocol of the port it stopped
+             *     at, finish a transfer from midway.
+             */
+            can_finish_midway: boolean;
+            /**
              * @description Whether it can be sent on to another place: a single drive is left
              *     (not a pick or a drop).
              */
@@ -2587,7 +2592,7 @@ export interface components {
          * @description Where a person found the payload of work that stopped, as they have it go on.
          * @enum {string}
          */
-        PayloadFound: "on_robot" | "at_equipment";
+        PayloadFound: "on_robot" | "at_equipment" | "between";
         /**
          * @description `payload_hold`: how the fleet treats an order whose payload may still be
          *     aboard a robot that stopped. See ADR-035.
@@ -2840,8 +2845,9 @@ export interface components {
          * @description `POST /missions/{id}/resume` body, which may be left out: where the person found the
          *     payload of a pick or drop that failed. With it aboard, a failed pick is done and the robot
          *     goes on to the destination, and a failed drop is run again; with it at the equipment, the
-         *     pick is run again and the drop is done. Left out, the fleet goes by what it knows, and
-         *     runs the step again where it does not know.
+         *     pick is run again and the drop is done; with it stuck between the two, the robot finishes
+         *     the transfer from there, where `can_finish_midway` says so. Left out, the fleet goes by
+         *     what it knows, and runs the step again where it does not know.
          */
         ResumeHeldMission: {
             payload?: null | components["schemas"]["PayloadFound"];

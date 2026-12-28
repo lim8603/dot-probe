@@ -316,9 +316,15 @@ pub(crate) fn validate_body(body: &ProtocolBody) -> ApiResult<()> {
     let mut stages = body.stages.iter();
     let mut branched = body.branches.iter().flat_map(|b| &b.stages);
     let transfers = |stage: &Stage| stage.action == Some(StageAction::Transfer);
-    if !body.taken_over.is_error() && !stages.any(transfers) && !branched.any(transfers) {
+    let moves_payload = stages.any(transfers) || branched.any(transfers);
+    if !body.taken_over.is_error() && !moves_payload {
         return Err(validation(
             "taken_over: a protocol that moves no payload has no transfer to wait in",
+        ));
+    }
+    if body.finish_midway && !moves_payload {
+        return Err(validation(
+            "finish_midway: a protocol that moves no payload has no transfer to finish",
         ));
     }
     Ok(())
@@ -1270,6 +1276,7 @@ mod tests {
             branches: Vec::new(),
             pause_limit_s: None,
             taken_over: TakenOver::Error,
+            finish_midway: false,
         }
     }
 
@@ -1846,6 +1853,29 @@ mod tests {
                 .get("taken_over")
                 .is_none()
         );
+    }
+
+    /// Finishing a transfer from midway is for a protocol that has one, signalled or not. A
+    /// body saved before there was the choice reads as not, and is written back as it was.
+    #[test]
+    fn only_a_protocol_that_transfers_finishes_midway() {
+        let midway = |body| ProtocolBody {
+            finish_midway: true,
+            ..body
+        };
+        for name in [
+            "Probe standard transfer IR",
+            "Probe standard signal-less transfer",
+        ] {
+            assert!(validate_body(&midway(seeded(name))).is_ok(), "{name}");
+        }
+        let door = midway(probe_world::seeded::standard_body("Probe standard door RF"));
+        let refused = validate_body(&door).unwrap_err();
+        assert!(refused.to_string().contains("finish_midway"), "{refused}");
+        let old = serde_json::to_value(seeded("Probe standard transfer IR")).unwrap();
+        assert!(old.get("finish_midway").is_none());
+        let read: ProtocolBody = serde_json::from_value(old).unwrap();
+        assert!(!read.finish_midway);
     }
 
     /// The standard door as the migration after the baseline writes it passes
