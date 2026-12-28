@@ -7,7 +7,7 @@
 | Intent | INT-001 ~ INT-007 |
 | 담당 | Forge(서버 · core · 계약 · 도구) + Pulse(로봇 쪽 몫) + Lux(콘솔 알림 · 생성물 뒤 확인) + Sage(리뷰) |
 | 근거 | Master #558 다이어트 기준 · Master #563 「다이어트 세션은 정식으로 다시 진행해야겠네?」 → 「응 새 TASK로 등재하고 스캐쥴 잡아줘」 |
-| 입력 | 처리 목록 `members/lim8603/workspace/diet_triage_561.md`(§#563 재검토 포함) · 감사 넷 `diet_audit_{solution,fleet,core,agent_plugins_tools}.md`(같은 폴더 · 2026-12-12 코드 기준) |
+| 입력 | 처리 목록 `members/lim8603/workspace/session_logs/archive/diet_triage_561.md`(§#563 재검토 포함) · 감사 넷 `diet_audit_{solution,fleet,core,agent_plugins_tools}.md`(같은 폴더 · 2026-12-12 코드 기준) |
 
 ## 0. 기준 (Master #558)
 
@@ -36,7 +36,7 @@
 
 ## 2A. S0 재집계 (#565 · develop `ef88bc37`)
 
-근거 = `members/lim8603/workspace/diet_s0_{solution,fleet,core,agents}.md`(영역별 서브에이전트 · 읽기 전용) · Forge 가 계획을 바꾸는 주장은 코드로 다시 봄(아래 ✔).
+근거 = `members/lim8603/workspace/session_logs/archive/diet_s0_{solution,fleet,core,agents}.md`(영역별 서브에이전트 · 읽기 전용) · Forge 가 계획을 바꾸는 주장은 코드로 다시 봄(아래 ✔).
 
 - **12-12 뒤 바뀐 것** — 감사 항목은 모두 그대로 있다. 예외 = S11(`4139c6ad` 에서 끝남 · 목록에서 뺌) · F9(Pulse `bbebeadb` 로 끝남) · A10 의 드릴 파일(#565 D3 · D11).
 - **분포** — Solution = 지움 6(S2 · S5 · S8 일부 · S9 · S12 · S15) · 결정 2(S4 · S10) / 관제 = 지움 14(F1 · F2 · F3 · F4 · F5 · F6 · F8 · F10 · F11 · F13 · F15 · F16 · F17 · F18) · 결정 1(F14) · 연결 1(F12) · F7 = S10 과 한 결정 / core = 지움 21(C2 · C6 · C7 · C9 · C11 · C12 · C14 · C17 · C19 · C20 · C21 · C22 · C24 · C25 · C26 · C27 · C29 일부) · Pulse 확인 3(C8 · C10 · C18) · 거절로 바꿔 지움 1(C16) · 남김 1(C28) · 결정 4(C-D1 · C-D2 · C-D3 · C23) / 에이전트 · 도구 = 지움 8(A2 · A3 · A5 · A6 · A11 · A12 · A15 · A16) · 합침 4(A4 · A7 · A8 · A9) · Pulse 확인 3(A10 · A13 · A14) · 남김 1(A19) · 결정 3(A1 · A17 = C23 · A18).

@@ -660,7 +660,7 @@ message RestoreCounters {
 
 ### 13.12 S25 — 관제가 가져갈 때까지 든다 (#565 · Master 「그래 S25로 등재하고 진행해」)
 
-- **왜** — §13.11 「드릴이 드러낸 결함」. 관제 원장이 로봇마다 한 행만 덮어써 들어서(`servers/fleet/src/ledger.rs:901-903` · 이유 주석 `servers/fleet/src/robot_counters.rs:52` 「새 행이 옛 행을 쓸모없게」 = 누적만 본 전제) Solution 의 1 분 수집 사이 행은 로봇 PC 에만 있었다. 근거 리포트 = `members/lim8603/workspace/report_2026-12-18_unfillable_gap.md`. 설계 = ADR-091 Am.5.
+- **왜** — §13.11 「드릴이 드러낸 결함」. 관제 원장이 로봇마다 한 행만 덮어써 들어서(`servers/fleet/src/ledger.rs:901-903` · 이유 주석 `servers/fleet/src/robot_counters.rs:52` 「새 행이 옛 행을 쓸모없게」 = 누적만 본 전제) Solution 의 1 분 수집 사이 행은 로봇 PC 에만 있었다. 근거 리포트 = `03_design_artifacts/design_notes/TASK-207_unfillable_gap.md`. 설계 = ADR-091 Am.5.
 - **계약(초안 · 구현 전 확정)** — `ListRobotCountersRequest` 에 `repeated RobotCountersTaken taken`(robot_id · seq · hash = 지난 수집에서 Solution 이 저장한 행) · 응답 `rows` = 그 로봇의 가져가지 않은 행 전부(오래된 순 · 한 번에 상한 · 남으면 `more`) · 관제 원장 새 표(`ledger.robot_counter_rows` · 열쇠 = robot_id · seq · hash) · 옛 표 `robot_counters` 는 머리 읽기 자리가 남으면 함께 두고 아니면 걷는다(출시 전 · 호환 불필요).
 - **쌓임** — 로봇당 상한(값 = 설계에서 · Solution 이 하루 끊겨도 넘지 않는 크기)과 상한에 다가가면 알람 · 넘을 때 조용히 버리지 않는다.
 - **Solution** — 수집이 여러 행을 받는다(지금은 로봇당 한 행) · 저장한 행을 다음 요청의 `taken` 으로 · 빈칸 너머 값 검사(`judge` 의 「a row past a gap」 갈래에 Solution 이 든 마지막 행과의 값 비교) · 끊긴 채 교체된 구간 = 사유 있는 표시 + 다시 채우지 않음.
@@ -704,7 +704,7 @@ S20(오늘 밤: 계획 · Am.4 · 계약 초안 · REQ-189) → S21 Pulse · S22
   - Solution 답이 틀림 — 연결됐지만 사슬 신원을 내지 않는 로봇에 쓰기를 요청하면 「안 들림 · 5 초 재시도」(`robot_counters_not_connected`)로 답했다. 업데이트 전에는 영영 성공하지 않는 재시도 = 무언정지 쪽. 복구 경로(`waiting()`)는 이미 `needs_update` 로 가르고 있었다 → 공용 판정 `restores::unnamed` · 쓰기 = `robot_counters_unsupported` · 재시도 0 · 기록 안 함(Forge `92e760db` · 빨간 시험 `a_write_to_a_robot_too_old_to_name_its_controller_says_update_it_first` · Solution 774/0 · clippy 0). 신원 없는 옛 판의 거절은 드릴이 아니라 이 시험이 맡는다.
 - 리뷰 = B172(Sage) 범위에 `92e760db` 를 넣는다.
 - **B172 리뷰 처리 뒤 다시(#565 저녁)** — 보고서 2026-12-18 001 – 003 처리(Forge `84ca4e2a` · Pulse `27de51e2` · Lux `3ddccfb5`) 뒤 드릴이 판정의 시점 문제 둘을 드러냄: ① D3 · D6 새 브레이크 셈을 그 기동의 브레이크 시험 전에 읽음(`9aefb7e7`) ② D7 · D9 가 Solution 의 빈칸 채우기 회차를 기다리지 않음(`12b2bf7a`). 둘 다 드릴 쪽 고침(Pulse). **최종 = develop `12b2bf7a` 메인 PC 열 장면 PASS(20:29 – 20:46)** · D2 = 오늘 오후 PASS(그 뒤 부팅 셈 코드 변경 없음).
-- **드릴이 드러낸 결함(열림)** — 로봇 PC 가 Solution 이 아직 못 가져간 행을 든 채 교체되면 그 행은 영영 사라진다: 관제 원장이 로봇마다 한 행만 덮어써 든다(`servers/fleet/src/ledger.rs:901-903` · 이유 주석 `servers/fleet/src/robot_counters.rs:52`) · Solution 은 빈칸을 지금 연결된 로봇에게서만 채운다. 처음엔 「설계 한계」로 두었다가 철회(Master #565 「소프트웨어로 못하는게 세상에 어딨어?」) → 고침안 = 관제가 Solution 이 가져갈 때까지 모든 행을 든다 + 빈칸 너머 값 감소 검사 · 근거 = `members/lim8603/workspace/report_2026-12-18_unfillable_gap.md` · 조각 등재는 Master 승인 대기.
+- **드릴이 드러낸 결함(열림)** — 로봇 PC 가 Solution 이 아직 못 가져간 행을 든 채 교체되면 그 행은 영영 사라진다: 관제 원장이 로봇마다 한 행만 덮어써 든다(`servers/fleet/src/ledger.rs:901-903` · 이유 주석 `servers/fleet/src/robot_counters.rs:52`) · Solution 은 빈칸을 지금 연결된 로봇에게서만 채운다. 처음엔 「설계 한계」로 두었다가 철회(Master #565 「소프트웨어로 못하는게 세상에 어딨어?」) → 고침안 = 관제가 Solution 이 가져갈 때까지 모든 행을 든다 + 빈칸 너머 값 감소 검사 · 근거 = `03_design_artifacts/design_notes/TASK-207_unfillable_gap.md` · 조각 등재는 Master 승인 대기.
 
 ## 닫음 (#578 · 2026-12-19)
 
