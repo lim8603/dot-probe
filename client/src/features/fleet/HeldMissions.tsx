@@ -37,6 +37,7 @@ import {
   resumeChoices,
   resumeEnds,
   resumeNext,
+  stepsLeftAt,
   stoppedStep,
   waitsForPlace,
   type FleetT,
@@ -74,7 +75,7 @@ export interface HeldListProps {
   destinationOf: (orderId: string) => string | null;
   /** The same where the upstream changed it since the order was given; null otherwise. */
   changedDestinationOf: (orderId: string) => string | null;
-  /** The steps a mission has left, the one it stopped in included; null when the live frame has it no more. */
+  /** The steps the live frame has a mission left with; null when it has the mission no more. */
   stepsLeftOf: (missionId: string) => number | null;
   /** Orders this fleet version cannot read; they count as held and are settled the same way. */
   unreadable: UnreadableOrder[];
@@ -260,7 +261,7 @@ export function HeldList({
           robot={hasRobot(dialog.row) ? robotOf(dialog.row) : null}
           destination={destinationOf(dialog.row.order_id)}
           changed={changedDestinationOf(dialog.row.order_id) !== null}
-          stepsLeft={stepsLeftOf(dialog.row.mission_id)}
+          stepsLeft={stepsLeftAt(dialog.row, stepsLeftOf(dialog.row.mission_id))}
           wallNowMs={wallNowMs}
           onClose={() => setDialog(null)}
           onResume={onResume}

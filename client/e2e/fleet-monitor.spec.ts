@@ -4716,12 +4716,18 @@ test('held missions - a word on where the payload is may be taken back while the
   await expect(dialog).toBeHidden();
 
   // The robot does not come out, so it is held in the pick again, on that word.
-  const doubted = { ...stopped, judgement: 'present', evidence: 'person', place: HELD_ROWS[0].place };
+  const doubted = {
+    ...stopped,
+    judgement: 'present',
+    evidence: 'person',
+    stopped_step_done: true,
+    place: HELD_ROWS[0].place,
+  };
   rows.splice(0, rows.length, doubted);
   await page.reload();
   await page.locator('[data-kpi="held"]').click();
   await resume.click();
-  await expect(dialog.locator('[data-held-grounds]')).toContainText(ko.held.grounds.by.person);
+  await expect(dialog.locator('[data-held-grounds="check"]')).toContainText(ko.held.grounds.by.person);
   await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
   await expect(submit).toBeDisabled();
   const atPort = dialog.locator('[data-resume-option="at_equipment"]');
@@ -4734,6 +4740,32 @@ test('held missions - a word on where the payload is may be taken back while the
     { path, body: { payload: 'on_robot' } },
     { path, body: { payload: 'at_equipment' } },
   ]);
+});
+
+test('held missions - a drop done on a word that is in doubt does not end an order with a drive left', async ({ page }) => {
+  const row = {
+    ...HELD_ROWS[0],
+    cause: 'task_failed',
+    judgement: 'unknown',
+    resumable: true,
+    stopped_in: 'drop',
+    stopped_step_done: true,
+    place: { kind: 'unknown' },
+  };
+  const acts = await mockHeld(page, [row]);
+  await mockFleetSocket(page, heldOrderFrame(row, 1));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+  await page.locator(`[data-held="${row.mission_id}"] [data-held-resume]`).click();
+
+  const dialog = page.getByRole('dialog');
+  const atPort = dialog.locator('[data-resume-option="at_equipment"]');
+  await expect(atPort).toContainText(ko.held.next.step);
+  await expect(dialog.locator('[data-resume-option="on_robot"]')).toContainText(ko.held.next.drop);
+  await atPort.click();
+  await dialog.getByRole('button', { name: ko.held.resume }).click();
+  await expect(dialog).toBeHidden();
+  expect(acts).toEqual([{ path: `/missions/${row.mission_id}/resume`, body: { payload: 'at_equipment' } }]);
 });
 
 test('held missions - a payload whose id was not read resumes only from where it is not aboard', async ({ page }) => {

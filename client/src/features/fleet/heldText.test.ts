@@ -14,6 +14,7 @@ import {
   resumeChoices,
   resumeEnds,
   resumeNext,
+  stepsLeftAt,
   stoppedStep,
 } from './heldText';
 
@@ -92,6 +93,26 @@ describe('held mission words', () => {
       Array(6).fill(null),
     );
     expect(chosen('robot_sensor', 'unknown')).toBeNull();
+  });
+
+  it('asks for a look at a payload whose place is a word the robot does not leave the dock on', () => {
+    const asks = (evidence: string, stopped_step_done: boolean) =>
+      heldGrounds(t, row({ evidence, stopped_in: 'pick', stopped_step_done }), null)?.check;
+    expect([asks('person', true), asks('person', false)]).toEqual([true, false]);
+    expect(asks('robot_sensor', true)).toBe(false);
+  });
+
+  it('counts a step done on a word among the steps left, so the drive after it does not end the order', () => {
+    const doubted = row({ stopped_in: 'drop', stopped_step_done: true });
+    // The frame counts that step as done and has the drive after it left.
+    const left = stepsLeftAt(doubted, 1);
+    expect(left).toBe(2);
+    expect(resumeNext(t, 'drop', 'at_equipment', left, 'P-9')).toBe('다음 단계로 이어 감');
+    expect(resumeEnds('pick', 'on_robot', left)).toBe(false);
+    // A drive is left even where the frame has the mission no more.
+    expect(resumeEnds('drop', 'at_equipment', stepsLeftAt(doubted, null))).toBe(false);
+    // One that only failed is among them already.
+    expect([stepsLeftAt(row({ stopped_in: 'drop' }), 1), stepsLeftAt(row({}), null)]).toEqual([1, null]);
   });
 
   it('offers only the places the fleet takes', () => {

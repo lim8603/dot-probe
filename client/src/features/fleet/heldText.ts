@@ -78,10 +78,12 @@ export interface HeldGrounds {
 /**
  * Whether the place of `row`'s payload was read or told, and still holds. A handshake does not count
  * for a payload aboard: it says that the payload was taken on, not that it stayed, and people do take
- * one off a robot that stands. Grounds this console has no words for do not count either.
+ * one off a robot that stands. Nor does a person's word that the robot does not leave the dock on, nor
+ * grounds this console has no words for.
  */
 function isConfirmed(row: HeldMission): boolean {
   if (row.evidence === 'handshake' && row.place.kind === 'on_robot') return false;
+  if (row.evidence === 'person' && row.stopped_step_done) return false;
   return CONFIRMING.some((known) => known === row.evidence);
 }
 
@@ -135,6 +137,15 @@ export type HandoverStep = 'pick' | 'drop';
 /** The pick or drop a row stopped in; null where it stopped on a drive or before that step went out. */
 export function stoppedStep(row: HeldMission): HandoverStep | null {
   return row.stopped_in === 'pick' || row.stopped_in === 'drop' ? row.stopped_in : null;
+}
+
+/**
+ * The steps left at `row`, the one it stopped in included, from the `left` its mission has in the live
+ * frame; null where neither tells. The frame counts a step a person said was done as done, though the
+ * robot stays in the dock and may do it over; the drive after it is still to come.
+ */
+export function stepsLeftAt(row: HeldMission, left: number | null): number | null {
+  return row.stopped_step_done ? (left ?? 1) + 1 : left;
 }
 
 /** Whether a payload `found` there means the step is done, rather than to be run again or finished. */
