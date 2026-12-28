@@ -438,6 +438,9 @@ catalog! {
     /// A payload sensor is silent: the robot cannot tell, ahead of a transfer without
     /// signals, whether the port holds a payload.
     PAYLOAD_SENSOR_COMM_LOSS = Warning, Communication, Source;
+    /// The reader of payload identifiers is silent: the robot goes on carrying, but
+    /// reports each payload it takes on as not read. See ADR-115.
+    IDENTIFIER_READER_COMM_LOSS = Caution, Communication, Source;
     /// The IMU is silent: the robot cannot tell how it stands, and its localization
     /// goes on without it. What reads the IMU treats silence as not knowing.
     IMU_COMM_LOSS = Warning, Communication, Source;

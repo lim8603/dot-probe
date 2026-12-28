@@ -17,7 +17,6 @@ use probe_localization::{LocalizationPort, StubLocalization};
 use probe_navigation::{NavigationPort, StubNavigation};
 use probe_perception::{PerceptionPort, StubPerception};
 use probe_robot::Pose;
-use probe_runtime::PayloadReading;
 use probe_runtime::attachment_runtime::AttachmentRuntime;
 use probe_runtime::config::{
     AlgoChoice, AttachmentSection, DeviceSection, ModelConfig, SimulationLevel, SimulationSection,
@@ -25,6 +24,7 @@ use probe_runtime::config::{
 use probe_runtime::device_task::{DeviceTaskConfig, ReconnectConfig};
 use probe_runtime::pio_binding::PioHandle;
 use probe_runtime::{DeviceBoot, PowerRail, RobotProcess};
+use probe_runtime::{IdentifierReader, PayloadReading};
 
 use crate::port_work::TransferSensing;
 use crate::sim_localization::{PlaceLost, SimLocalization};
@@ -272,6 +272,8 @@ pub enum DeviceRole {
     PayloadScan,
     /// A payload sensor at the fork, read once it is in and before it lifts.
     ForkSeat,
+    /// The reader of payload identifiers.
+    IdentifierReader,
     /// The system panel: its reset button resets alarms, or the whole robot when held.
     SystemPanel,
     /// The IMU: the localization reads it.
@@ -290,6 +292,7 @@ impl fmt::Display for DeviceRole {
             Self::Pio => "PIO module",
             Self::PayloadScan => "payload scan",
             Self::ForkSeat => "fork seat",
+            Self::IdentifierReader => "identifier reader",
             Self::SystemPanel => "system panel",
             Self::Imu => "IMU",
         })
@@ -395,6 +398,8 @@ pub struct Fitted {
     pub sim: Option<SimPorts>,
     /// Its payload sensors, layer by layer.
     pub sensing: TransferSensing,
+    /// Its reader of payload identifiers, when the model fits one.
+    pub reader: Option<IdentifierReader>,
     /// Handed to the transfer device so the battery knows when it works.
     pub work_until: WorkUntil,
 }
@@ -428,6 +433,9 @@ const PIO_CYCLE_MS: u64 = 20;
 /// The device kind of the virtual safety scanner.
 const VIRTUAL_SCANNER: &str = "virtual_safety_scanner";
 
+/// The device kind of the virtual reader of payload identifiers.
+const IDENTIFIER_READER: &str = "virtual_identifier_reader";
+
 /// How often the virtual safety scanner reads and writes, in ms. A set asked for takes
 /// up to two cycles to be confirmed, and the model's confirm timeout must outlast them
 /// with room for a busy host. See ADR-108.
@@ -458,6 +466,7 @@ pub fn attach_devices(
     let mut roles = Vec::with_capacity(config.devices.len());
     let mut pio = None;
     let mut sensing = TransferSensing::default();
+    let mut reader = None;
     let mut causes = Causes::default();
     let circuit = Circuit::default();
     let work_until = WorkUntil::new(std::sync::Mutex::new(std::time::Instant::now()));
@@ -502,6 +511,11 @@ pub fn attach_devices(
                     });
                 }
                 roles.push(role);
+            }
+            IDENTIFIER_READER => {
+                let fitted = (simulated()?, &mut causes, reader.as_ref());
+                reader = Some(attach_identifier_reader(process, device, task(50), fitted)?);
+                roles.push(DeviceRole::IdentifierReader);
             }
             kind => {
                 let cycle_ms = if kind == VIRTUAL_SCANNER {
@@ -548,6 +562,7 @@ pub fn attach_devices(
         pio,
         sim: equipment.map(sim_ports),
         sensing,
+        reader,
         work_until,
     })
 }
@@ -689,10 +704,12 @@ fn simulated_equipment(
 ) -> Result<Option<Equipment>, FactoryError> {
     let pio = config.devices.iter().find(|d| d.kind == "virtual_pio");
     let simulated = pio.is_some()
-        || config
-            .devices
-            .iter()
-            .any(|d| matches!(d.kind.as_str(), PAYLOAD_SCAN | FORK_SEAT))
+        || config.devices.iter().any(|d| {
+            matches!(
+                d.kind.as_str(),
+                PAYLOAD_SCAN | FORK_SEAT | IDENTIFIER_READER
+            )
+        })
         || config
             .attachment
             .as_ref()
@@ -786,6 +803,91 @@ fn attach_payload_sensor(
     _task: DeviceTaskConfig,
     _fitted: (&Equipment, &mut Causes, DeviceRole),
 ) -> Result<PayloadReading, FactoryError> {
+    Err(FactoryError::FeatureDisabled {
+        slot: "device",
+        kind: section.kind.clone(),
+        feature: "virtual",
+    })
+}
+
+/// Assembles a simulated reader of payload identifiers, with what can go wrong with it
+/// kept in `causes`, and runs it in `process`. It reads what its `sources` param lists,
+/// every kind without one. `before` is the reader the model fitted already.
+///
+/// # Errors
+/// [`FactoryError::InvalidParam`] for `sources` that name none or an unknown one, and
+/// [`FactoryError::Attach`] for a second reader or when the process refuses it.
+#[cfg(feature = "virtual")]
+fn attach_identifier_reader(
+    process: &mut RobotProcess,
+    section: &DeviceSection,
+    task: DeviceTaskConfig,
+    (equipment, causes, before): (&Equipment, &mut Causes, Option<&IdentifierReader>),
+) -> Result<IdentifierReader, FactoryError> {
+    if before.is_some() {
+        return Err(FactoryError::Attach {
+            device: section.id.clone(),
+            reason: "a second identifier reader; a model has one".into(),
+        });
+    }
+    let wrong = crate::sim_equipment::reader::ReaderCause::default();
+    causes.reader = Some(wrong.clone());
+    let reader = equipment
+        .identifier_reader(section.id.clone(), reader_sources(section)?)
+        .with_causes(
+            causes.link(&section.id, DeviceRole::IdentifierReader),
+            wrong,
+        );
+    process
+        .attach_identifier_reader(reader, task)
+        .map_err(|e| FactoryError::Attach {
+            device: section.id.clone(),
+            reason: e.to_string(),
+        })
+}
+
+/// The kinds of label the reader `section` reads.
+#[cfg(feature = "virtual")]
+fn reader_sources(
+    section: &DeviceSection,
+) -> Result<probe_device::IdentificationCapability, FactoryError> {
+    use probe_device::IdentificationCapability as Reads;
+    let Some(value) = section.params.get("sources") else {
+        return Ok(Reads::all());
+    };
+    value
+        .as_array()
+        .filter(|kinds| !kinds.is_empty())
+        .and_then(|kinds| {
+            kinds.iter().try_fold(Reads::empty(), |all, kind| {
+                let reads = match kind.as_str()? {
+                    "barcode" => Reads::BARCODE,
+                    "qr" => Reads::QR_CODE,
+                    "rfid" => Reads::RFID,
+                    "nfc" => Reads::NFC,
+                    _ => return None,
+                };
+                Some(all | reads)
+            })
+        })
+        .ok_or_else(|| FactoryError::InvalidParam {
+            device: section.id.clone(),
+            key: "sources",
+            expected: "a list of \"barcode\", \"qr\", \"rfid\" and \"nfc\"",
+        })
+}
+
+/// Stub when no virtual-device feature is compiled in.
+///
+/// # Errors
+/// Always [`FactoryError::FeatureDisabled`].
+#[cfg(not(feature = "virtual"))]
+fn attach_identifier_reader(
+    _process: &mut RobotProcess,
+    section: &DeviceSection,
+    _task: DeviceTaskConfig,
+    _fitted: (&Equipment, &mut Causes, Option<&IdentifierReader>),
+) -> Result<IdentifierReader, FactoryError> {
     Err(FactoryError::FeatureDisabled {
         slot: "device",
         kind: section.kind.clone(),
@@ -1717,18 +1819,58 @@ situations = ["forward"]
         ));
     }
 
-    /// The development stack's fork robot checks a rack that trades no signals at
-    /// both layers, and fits an IMU.
+    /// A model fits one reader of payload identifiers, reading what it says it does.
     #[cfg(feature = "virtual")]
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_development_fork_model_fits_a_payload_sensor_at_each_layer() {
+    async fn a_model_fits_one_identifier_reader_with_the_sources_it_names() {
+        use probe_device::IdentificationCapability as Reads;
+        const READER: &str = "[[devices]]\nid = \"reader\"\ntype = \"virtual_identifier_reader\"\n";
+
+        for (sources, reads) in [
+            ("", Some(Reads::all())),
+            (
+                "sources = [\"barcode\", \"rfid\"]\n",
+                Some(Reads::BARCODE | Reads::RFID),
+            ),
+            ("sources = [\"smell\"]\n", None),
+            ("sources = []\n", None),
+            ("sources = \"qr\"\n", None),
+        ] {
+            let cfg = model(&format!("{READER}{sources}"), None);
+            let mut process = spawn(&cfg);
+            match (attach_devices(&mut process, &cfg), reads) {
+                (Ok(fitted), Some(reads)) => {
+                    assert_eq!(fitted.roles, vec![DeviceRole::IdentifierReader]);
+                    assert_eq!(fitted.reader.unwrap().capabilities(), reads);
+                }
+                (Err(FactoryError::InvalidParam { key: "sources", .. }), None) => {}
+                (fitted, _) => panic!("{sources:?}: {:?}", fitted.map(|f| f.roles)),
+            }
+        }
+
+        let twice = model(
+            &format!("{READER}{}", READER.replace("\"reader", "\"other")),
+            None,
+        );
+        let mut process = spawn(&twice);
+        assert!(matches!(
+            attach_devices(&mut process, &twice),
+            Err(FactoryError::Attach { device, .. }) if device == "other"
+        ));
+    }
+
+    /// The development stack's fork robot checks a rack that trades no signals at
+    /// both layers, reads the payloads it takes on, and fits an IMU.
+    #[cfg(feature = "virtual")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_development_fork_model_fits_a_payload_sensor_at_each_layer_and_a_reader() {
         let cfg =
             ModelConfig::from_toml_str(include_str!("../../../deploy/robot-sim/dev-fork.toml"))
                 .unwrap();
         let mut process = spawn(&cfg);
         let fitted = attach_devices(&mut process, &cfg).unwrap();
         assert!(fitted.sensing.before_entry.is_some() && fitted.sensing.before_lift.is_some());
-        assert!(fitted.pio.is_some());
+        assert!(fitted.pio.is_some() && fitted.reader.is_some());
         assert!(fitted.roles.contains(&DeviceRole::Imu));
     }
 

@@ -27,6 +27,20 @@ pub struct EntityId {
     pub timestamp_ms: u64,
 }
 
+// ── ReadState ──────────────────────────────────────────────
+
+/// How the read a reader was asked for last stands.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReadState {
+    /// None was asked for since the device came up.
+    #[default]
+    Idle,
+    /// Under way.
+    Reading,
+    /// Over: it found a label or tag, or gave up.
+    Done,
+}
+
 // ── IdSource ───────────────────────────────────────────────
 
 /// Classification of the identification method.

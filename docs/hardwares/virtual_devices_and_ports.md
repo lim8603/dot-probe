@@ -12,13 +12,13 @@
 
 | 묶음 | 포트 수 | 가상 구현 | 실제 드라이버 | 스텁만 |
 |---|---|---|---|---|
-| 장치(`ports/probe-device`) | 18 | 11 | 1(게임패드) | 6 |
+| 장치(`ports/probe-device`) | 18 | 12 | 1(게임패드) | 5 |
 | 부착물(`ports/probe-attachment`) | 6 | 3 | 0 | 3 |
 | 충전기(`ports/probe-charger`) | 2 | 0 | 0 | 2 |
 | 바퀴 구동(`WheelDrive` · 코어) | 1 | 1 | 0 | 0 |
 
 - 실제 하드웨어 드라이버는 **게임패드(`JoystickPort`) 하나**다. 나머지 포트는 가상 구현으로 시뮬레이션에서 돌거나, 포트 정의만 먼저 세워 둔 자리다.
-- 스텁만 있는 포트 가운데 9 개는 런타임에 연결되어 있지 않다(§2 · §3). 일정이 잡힌 것은 필드버스(이월 B96 · EtherCAT)뿐이다.
+- 스텁만 있는 포트 가운데 8 개는 런타임에 연결되어 있지 않다(§2 · §3). 일정이 잡힌 것은 필드버스(이월 B96 · EtherCAT)뿐이다.
 - 「스텁」 = 포트 크레이트 안의 빈 구현(`Stub*`). 시험용 대역(`Test*` · 시험 모듈 안의 `Bus*`)은 표에서 뺐다.
 
 ## 2. 장치 포트
@@ -41,11 +41,11 @@
 | `FieldbusPort` | 필드버스 | 스텁 | 없음 | 없음 | 없음(EtherCAT 어댑터 = 이월 B96) | 버스 스레드 틀(`core/probe-runtime/src/fieldbus.rs`)만 있다 | 없음 |
 | `ScannerPort` | 주행용 거리 스캔 | 스텁 | 없음 | 없음 | 없음 | 연결 안 됨(제어 스레드에 `scan: None` 자리만) | 없음 |
 | `VisionPort` | 비전 | 스텁 | 없음 | 없음 | 없음 | 연결 안 됨 | 없음 |
-| `IdentificationPort` | 식별(태그 등) | 스텁 | 없음 | 없음 | 없음 | 연결 안 됨 | 없음 |
+| `IdentificationPort` | 짐 라벨 리더(바코드 · QR · RFID · NFC) | `VirtualIdentifierReader` (`virtual_identifier_reader` · `sim_equipment/reader.rs` 안) | 받기로 실은 짐의 id 를 읽는다. 시뮬레이션의 짐에는 라벨이 없으므로 받은 포트 `<설비 id>/<포트>` 로 읽는다. 짐이 아직 포트에 있으면 찾지 못한다. 읽을 수 있는 종류 = `sources`(없으면 넷 모두) | 읽지 못함(N 번 · 고칠 때까지) · 다른 id 로 읽음 · 통신 두절 | 없음 | 연결됨(자기 스레드 · 모델에 하나) | 개발 1(`dev-fork` · 기본에는 주석으로만) |
 | `PositionFeedbackPort` | 위치 피드백 | 스텁 | 없음 | 없음 | 없음 | 연결 안 됨 | 없음 |
 | `IoMapPort` | IO 맵 | 스텁 | 없음 | 없음 | 없음 | 연결 안 됨 | 없음 |
 
-- 「통신 두절」 = 공통 부품 `LinkCause`(`probe-device-link-virtual` · ADR-101)가 주입하는 두 가지 꼴: 무응답(응답 시간이 다 될 때까지 답하지 않음)과 끊김(링크가 돌아올 때까지 연결 실패). 위 가상 장치 9 종이 이 부품을 함께 쓴다.
+- 「통신 두절」 = 공통 부품 `LinkCause`(`probe-device-link-virtual` · ADR-101)가 주입하는 두 가지 꼴: 무응답(응답 시간이 다 될 때까지 답하지 않음)과 끊김(링크가 돌아올 때까지 연결 실패). 위 가상 장치 10 종이 이 부품을 함께 쓴다.
 
 ## 3. 부착물 · 충전기 · 바퀴 구동 포트
 
@@ -76,12 +76,12 @@
 
 | 모델 | 붙는 가상 장치 |
 |---|---|
-| 기본(`virtual_default.toml`) | 배터리 · 리프트 (IMU · 짐 센서 둘은 주석) |
+| 기본(`virtual_default.toml`) | 배터리 · 리프트 (IMU · 짐 센서 둘 · 라벨 리더는 주석) |
 | 안전(`virtual_safety_fields.toml`) | 안전 스캐너 · 운전 스위치 · 브레이크 · 컨택터 · 표시등 |
 | 판 시드 4 종(`seed-*.toml`) | 배터리 · 컨택터 · PIO · 안전 스캐너 + 리프트(3 종) 또는 컨베이어(1 종) |
 | 개발 `dev-amr` · `dev-amr-curve` | 배터리 · PIO · 컨베이어 |
 | 개발 `dev-amr-charge` · `-hang` · `-reversed` | 배터리 · 컨택터 · PIO · 컨베이어 |
-| 개발 `dev-fork` | 배터리 · PIO · 짐 센서 둘 · IMU · 리프트 |
+| 개발 `dev-fork` | 배터리 · PIO · 짐 센서 둘 · 라벨 리더 · IMU · 리프트 |
 
 - 규모별 리허설 판(200 대 등)의 로봇에는 **브레이크 · 표시등 · 운전 스위치 · IMU · 시스템 패널이 붙지 않는다.** 이 다섯 장치의 처리 코드는 판에서는 돌지 않고 안전 모델 · 드릴 · 시험에서만 돈다.
 
@@ -95,5 +95,5 @@
 | `FieldbusPort` 실 마스터(EtherCAT · ethercrab) · CANopen 버스 마스터 | 이월 B96 | EtherCAT 시험 장비 도착 |
 | `ScannerPort` 가상 라이다 · 레이캐스팅 | MS-013 센서 시뮬레이션(TASK-117 · 118) | Planned |
 | `ChargerPort` 실제 충전기 | 이월 B2(TASK-104 실충전 후속 · 벤더 사양 필요) | 첫 실드라이버 착수 전 |
-| `VisionPort` · `IdentificationPort` · `PositionFeedbackPort` · `IoMapPort` · `GripperPort` · `ManipulatorPort` · `ValveControllerPort` · `WirelessChargerPort` | 그 포트를 쓰는 기능과 함께(예: 식별 = 정밀 도킹 · 밸브 = 유압 포크 모델 · 그리퍼 · 매니퓰레이터 = 모바일 매니퓰레이터) | 소비 기능이 생길 때. 가상 구현만 먼저 만들지 않는다: 읽는 코드가 없으면 돌려 볼 것이 없다 |
+| `VisionPort` · `PositionFeedbackPort` · `IoMapPort` · `GripperPort` · `ManipulatorPort` · `ValveControllerPort` · `WirelessChargerPort` | 그 포트를 쓰는 기능과 함께(예: 밸브 = 유압 포크 모델 · 그리퍼 · 매니퓰레이터 = 모바일 매니퓰레이터) | 소비 기능이 생길 때. 가상 구현만 먼저 만들지 않는다: 읽는 코드가 없으면 돌려 볼 것이 없다 |
 | 실물 장치 대표 제품 조사 · 장치별 요구사항(`bms_requirements.md` 꼴) | 새 Task(Master #447 승인 · 등록 = 메인) | 지금 · Pulse |

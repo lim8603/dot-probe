@@ -29,6 +29,7 @@ use serde_json::{Map, Value, json};
 use crate::fleet_link::{CapFault, CapFaultHandle};
 
 use crate::factory::DeviceRole;
+use crate::sim_equipment::reader::{Misses, ReaderCause};
 use crate::sim_localization::PlaceLost;
 
 /// How long a reset holds the panel's button down: several of the panel's cycles,
@@ -78,6 +79,11 @@ pub enum Cause {
     /// device's input: no device stands for the robot's heeding the fleet, so
     /// this one cause goes in the robot's fleet link itself.
     SpeedCapUnheeded(CapFault),
+    /// The identifier reader's reads find nothing: this many, after which it reads
+    /// again by itself, or all of them for `None`.
+    ScanUnreadable(Option<u32>),
+    /// The identifier reader reads every payload as this one.
+    ScanOtherId(String),
 }
 
 /// How a robot's link to the fleet's broker is lost.
@@ -108,7 +114,7 @@ pub struct FleetLink {
 }
 
 /// Every cause name, in the order a robot lists the ones it takes.
-pub const CAUSE_NAMES: [&str; 15] = [
+pub const CAUSE_NAMES: [&str; 17] = [
     "estop_pressed",
     "field_breach",
     "brake_stuck_released",
@@ -124,6 +130,8 @@ pub const CAUSE_NAMES: [&str; 15] = [
     "soc_jump",
     "charger_no_current",
     "speed_cap_unheeded",
+    "scan_unreadable",
+    "scan_other_id",
 ];
 
 /// Why a cause was not put on a robot.
@@ -234,6 +242,11 @@ impl Cause {
                     other => return Err(bad("mode", other, "echoed or silent")),
                 },
             }),
+            "scan_unreadable" => Self::ScanUnreadable(times(params)?),
+            "scan_other_id" => match text(params, "id")? {
+                "" => return Err(bad("id", "", "an identifier")),
+                id => Self::ScanOtherId(id.to_owned()),
+            },
             other => return Err(CauseError::Unknown(other.to_owned())),
         };
         let known = cause.param_keys();
@@ -262,6 +275,8 @@ impl Cause {
             Self::SocJump(_) => "soc_jump",
             Self::ChargerNoCurrent => "charger_no_current",
             Self::SpeedCapUnheeded(_) => "speed_cap_unheeded",
+            Self::ScanUnreadable(_) => "scan_unreadable",
+            Self::ScanOtherId(_) => "scan_other_id",
         }
     }
 
@@ -275,6 +290,7 @@ impl Cause {
             | Self::BmsSilent
             | Self::ChargerNoCurrent
             | Self::PlaceLost
+            | Self::ScanUnreadable(None)
             | Self::FleetLinkLost(LinkLoss::Cut) => json!({}),
             Self::FleetLinkLost(LinkLoss::Silent) | Self::SpeedCapUnheeded(CapFault::Silent) => {
                 json!({ "mode": "silent" })
@@ -299,6 +315,8 @@ impl Cause {
             }}),
             Self::Tilt(roll) => json!({ "roll_deg": roll }),
             Self::SocJump(by) => json!({ "by": by }),
+            Self::ScanUnreadable(Some(times)) => json!({ "times": times }),
+            Self::ScanOtherId(id) => json!({ "id": id }),
             Self::SpeedCapUnheeded(CapFault::Echoed) => json!({ "mode": "echoed" }),
         }
     }
@@ -312,9 +330,24 @@ impl Cause {
             Self::Tilt(_) => &["roll_deg"],
             Self::FleetLinkLost(_) | Self::SpeedCapUnheeded(_) => &["mode"],
             Self::SocJump(_) => &["by"],
+            Self::ScanUnreadable(_) => &["times"],
+            Self::ScanOtherId(_) => &["id"],
             _ => &[],
         }
     }
+}
+
+/// How many times a cause goes on for, `times` in `params`; `None` until it is fixed.
+fn times(params: &Map<String, Value>) -> Result<Option<u32>, CauseError> {
+    let Some(times) = params.get("times") else {
+        return Ok(None);
+    };
+    times
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n > 0)
+        .map(Some)
+        .ok_or_else(|| CauseError::Params("`times` is a whole number from 1".into()))
 }
 
 fn text<'a>(params: &'a Map<String, Value>, key: &str) -> Result<&'a str, CauseError> {
@@ -351,6 +384,7 @@ pub struct Causes {
     pub(crate) switch: Option<(SwitchLever, SwitchPosition)>,
     pub(crate) panel: Option<PanelButton>,
     pub(crate) tilt: Option<Tilt>,
+    pub(crate) reader: Option<ReaderCause>,
     /// The way to have the robot lose its place, where its localization is simulated.
     place_lost: Option<PlaceLost>,
     /// The robot's link to the fleet's broker, where whatever runs the robot relays
@@ -487,6 +521,7 @@ impl Causes {
             "tilt" => self.tilt.is_some(),
             "fleet_link_lost" => self.fleet_link.is_some(),
             "speed_cap_unheeded" => self.cap_fault.is_some(),
+            "scan_unreadable" | "scan_other_id" => self.reader.is_some(),
             _ => true,
         };
         (!has).then_some(match name {
@@ -499,6 +534,7 @@ impl Causes {
             "tilt" => "IMU",
             "fleet_link_lost" => "relayed fleet link",
             "speed_cap_unheeded" => "fleet link",
+            "scan_unreadable" | "scan_other_id" => "identifier reader",
             _ => "device",
         })
     }
@@ -582,6 +618,20 @@ impl Causes {
                     handle.set(on.then_some(*fault));
                 }
             }
+            Cause::ScanUnreadable(times) => {
+                if let Some(reader) = &self.reader {
+                    reader.miss(match (on, times) {
+                        (false, _) => Misses::None,
+                        (true, Some(times)) => Misses::Next(*times),
+                        (true, None) => Misses::All,
+                    });
+                }
+            }
+            Cause::ScanOtherId(id) => {
+                if let Some(reader) = &self.reader {
+                    reader.read_as(on.then(|| id.clone()));
+                }
+            }
             Cause::BmsSilent
             | Cause::DeviceSilent(_)
             | Cause::DeviceDisconnected(_)
@@ -590,9 +640,17 @@ impl Causes {
     }
 
     /// Whether the robot has come out of `cause` by itself, with nobody fixing it: a lost
-    /// place, once a person says one near where the robot stands.
+    /// place, once a person says one near where the robot stands, and reads that find
+    /// nothing, once as many as were asked for did.
     fn is_over(&self, cause: &Cause) -> bool {
-        matches!(cause, Cause::PlaceLost) && self.place_lost.as_ref().is_some_and(|p| !p.get())
+        match cause {
+            Cause::PlaceLost => self.place_lost.as_ref().is_some_and(|p| !p.get()),
+            Cause::ScanUnreadable(_) => self
+                .reader
+                .as_ref()
+                .is_some_and(|reader| reader.misses() == Misses::None),
+            _ => false,
+        }
     }
 
     /// Sets every link from the causes `standing`: a lost link over a silent one,
@@ -784,6 +842,8 @@ mod tests {
             ("soc_jump", json!({ "by": 0.15 })),
             ("charger_no_current", json!({})),
             ("speed_cap_unheeded", json!({ "mode": "silent" })),
+            ("scan_unreadable", json!({ "times": 2 })),
+            ("scan_other_id", json!({ "id": "C-9" })),
         ];
         assert_eq!(samples.len(), CAUSE_NAMES.len());
         for (name, params) in samples {
@@ -855,6 +915,41 @@ mod tests {
         }
         assert!(matches!(
             parse("soc_jump", &json!({})),
+            Err(CauseError::Params(_))
+        ));
+    }
+
+    /// Reads that find nothing are over once as many as asked for did; without a number
+    /// they go on until fixed.
+    #[test]
+    fn a_reader_reads_again_once_its_misses_are_spent_or_fixed() {
+        let reader = ReaderCause::default();
+        let board = CauseBoard::new(Causes {
+            reader: Some(reader.clone()),
+            ..Causes::default()
+        });
+        assert_eq!(
+            board.causes().accepts(),
+            ["scan_unreadable", "scan_other_id"]
+        );
+        board.put(Cause::ScanUnreadable(Some(2)), 0).unwrap();
+        assert_eq!(reader.misses(), Misses::Next(2));
+        assert_eq!(board.standing().len(), 1);
+        reader.miss(Misses::None);
+        assert!(board.standing().is_empty(), "spent");
+
+        board.put(Cause::ScanUnreadable(None), 0).unwrap();
+        assert_eq!(reader.misses(), Misses::All);
+        board.fix("scan_unreadable");
+        assert_eq!(reader.misses(), Misses::None);
+        for params in [json!({ "times": 0 }), json!({ "times": "2" })] {
+            assert!(matches!(
+                parse("scan_unreadable", &params),
+                Err(CauseError::Params(_))
+            ));
+        }
+        assert!(matches!(
+            parse("scan_other_id", &json!({ "id": "" })),
             Err(CauseError::Params(_))
         ));
     }
