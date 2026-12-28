@@ -1761,8 +1761,8 @@ export interface components {
             category: components["schemas"]["EventCategory"];
             /**
              * @description Code the console words `detail` from, falling back to `detail`: the alarm
-             *     code of an `AlarmRaised` frame, or the mission name's code of a mission
-             *     frame.
+             *     code of an `AlarmRaised` or `AlarmCleared` frame, or the mission name's code
+             *     of a mission frame.
              */
             code?: string | null;
             /**

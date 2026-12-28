@@ -44,8 +44,8 @@ pub enum AlarmTransition {
     },
     /// An alarm was cleared.
     Cleared {
-        code: AlarmCode,
-        source: String,
+        /// The alarm as it last stood.
+        alarm: Alarm,
         cleared_at_ms: u64,
     },
 }
@@ -155,10 +155,9 @@ impl AlarmManager {
         source: &str,
         cleared_at_ms: u64,
     ) -> Option<AlarmTransition> {
-        self.active.remove(&Self::key(code, source))?;
+        let alarm = self.active.remove(&Self::key(code, source))?;
         Some(AlarmTransition::Cleared {
-            code: code.clone(),
-            source: source.to_owned(),
+            alarm,
             cleared_at_ms,
         })
     }

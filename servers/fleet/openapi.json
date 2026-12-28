@@ -4300,7 +4300,7 @@
               "string",
               "null"
             ],
-            "description": "Code the console words `detail` from, falling back to `detail`: the alarm\ncode of an `AlarmRaised` frame, or the mission name's code of a mission\nframe."
+            "description": "Code the console words `detail` from, falling back to `detail`: the alarm\ncode of an `AlarmRaised` or `AlarmCleared` frame, or the mission name's code\nof a mission frame."
           },
           "detail": {
             "type": [

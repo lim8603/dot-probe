@@ -161,6 +161,12 @@ pub enum ProbeEvent {
         envelope: EventEnvelope,
         source: String,
         alarm_code: String,
+        /// What the alarm said and its values, as it last stood: a reader of the clear
+        /// alone is told what cleared. Absent in events written before they were kept.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        message: String,
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        params: std::collections::BTreeMap<String, String>,
     },
     /// An emergency stop was set from the fleet, on all its robots or on one. See ADR-088.
     EstopEngaged {
@@ -510,6 +516,10 @@ mod tests {
                 envelope: env(),
                 source: "R1".into(),
                 alarm_code: "battery_low".into(),
+                message: "Battery 12%".into(),
+                params: [("level".to_owned(), "12".to_owned())]
+                    .into_iter()
+                    .collect(),
             },
             ProbeEvent::EstopEngaged {
                 envelope: env(),
@@ -684,6 +694,8 @@ mod tests {
                 envelope: env(),
                 source: "r".into(),
                 alarm_code: "a".into(),
+                message: String::new(),
+                params: std::collections::BTreeMap::new(),
             },
             ProbeEvent::EstopEngaged {
                 envelope: env(),

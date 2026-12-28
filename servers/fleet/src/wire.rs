@@ -847,8 +847,8 @@ pub struct FleetEvent {
     /// specific thing the event knows.
     pub detail: Option<String>,
     /// Code the console words `detail` from, falling back to `detail`: the alarm
-    /// code of an `AlarmRaised` frame, or the mission name's code of a mission
-    /// frame.
+    /// code of an `AlarmRaised` or `AlarmCleared` frame, or the mission name's code
+    /// of a mission frame.
     pub code: Option<String>,
     /// Values the code, or an event with no code the kind, is filled with; `None` when it
     /// has none.
@@ -1012,11 +1012,21 @@ impl FleetEvent {
                 frame.params = (!params.is_empty()).then(|| params.clone());
             }
             ProbeEvent::AlarmCleared {
-                source, alarm_code, ..
+                source,
+                alarm_code,
+                message,
+                params,
+                ..
             } => {
                 frame.category = EventCategory::Alarm;
                 frame.robot_id = Some(source.clone());
-                frame.detail = Some(alarm_code.clone());
+                frame.detail = Some(if message.is_empty() {
+                    alarm_code.clone()
+                } else {
+                    format!("{alarm_code}: {message}")
+                });
+                frame.code = Some(alarm_code.clone());
+                frame.params = (!params.is_empty()).then(|| params.clone());
             }
 
             ProbeEvent::EstopEngaged {

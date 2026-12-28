@@ -181,12 +181,14 @@ impl FleetCore {
                     standing: true,
                 });
             }
-            AlarmTransition::Cleared { code, source, .. } => {
+            AlarmTransition::Cleared { alarm, .. } => {
                 let envelope = self.envelope();
                 self.append(ProbeEvent::AlarmCleared {
                     envelope,
-                    source,
-                    alarm_code: code.to_string(),
+                    source: alarm.source,
+                    alarm_code: alarm.code.to_string(),
+                    message: alarm.message,
+                    params: alarm.params,
                 });
             }
         }

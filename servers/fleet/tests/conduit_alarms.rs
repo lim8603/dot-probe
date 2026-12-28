@@ -23,6 +23,7 @@ use probe_fleet_interface_conduit::MqttConduitRobot;
 use probe_fleet_interface_conduit::pb;
 use probe_fleet_server::fleet_core::{FleetCore, RobotInput, SYSTEM_RESET_REFUSED_CODE};
 use probe_fleet_server::snapshot::{BootRefusal, RobotSnapshot};
+use probe_fleet_server::wire::FleetEvent;
 
 use probe_event::ProbeEvent;
 use probe_router_astar::AstarRouter;
@@ -201,6 +202,17 @@ fn a_conduit_robot_alarm_raises_then_clears_through_the_fleet() {
                 if alarm_code == "INTERLOCK_ESTOP_INPUT" && *source == robot_id.to_string()
         )),
         "an empty report clears the alarm"
+    );
+    let told = |kind: &str| {
+        let events = fleet.event_log().events().iter();
+        let mut frames = events.map(FleetEvent::from_event);
+        let frame = frames.find(|f| f.kind == kind).expect(kind);
+        (frame.code, frame.params, frame.detail)
+    };
+    assert_eq!(
+        told("AlarmCleared"),
+        told("AlarmRaised"),
+        "a cleared alarm says what it was, as it did when it was raised"
     );
     assert_eq!(fleet.active_alarms().count(), 0, "the standing set emptied");
     assert_eq!(fleet.robot_alarm_grade(robot_id), None);
