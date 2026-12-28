@@ -4829,6 +4829,7 @@
           "resumable",
           "can_resume",
           "can_redirect",
+          "stopped_step_done",
           "can_finish_midway"
         ],
         "properties": {
@@ -4919,6 +4920,10 @@
               "null"
             ],
             "description": "The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.\nAbsent where it stopped on a drive, or before that step went out. Also the step a person\nsaid was done, while its robot does not come out of the dock on the drive after it:\n`/resume` may be told otherwise."
+          },
+          "stopped_step_done": {
+            "type": "boolean",
+            "description": "Whether the step `stopped_in` names is done already, by a person's word: the mission\ncounts it among its done tasks. `false` for one that failed, and where there is none."
           },
           "waits_for": {
             "type": [

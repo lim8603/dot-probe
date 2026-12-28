@@ -41,7 +41,7 @@ use crate::order::{
 };
 use crate::pose::{Given, INITIALIZE_POSITION, initialize_position};
 use crate::report::{Progress, has_map, robot_state, stands_on};
-use crate::work::{CHARGE, PICK, instant, task_actions};
+use crate::work::{CANCEL_ORDER, CHARGE, ORDER_ID, PICK, instant, task_actions};
 
 /// How long a dispatch waits for the robot to say it holds the order.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(10);
@@ -238,6 +238,25 @@ struct Job {
     by_hand: bool,
 }
 
+/// An order that is over, with an ask for its end that named none and may still get to the
+/// robot. It is asked for again until the robot is through with the last, and the robot gets
+/// no other order meanwhile.
+struct Past {
+    task: Uuid,
+    order: OrderBook,
+    sent_at: Option<Instant>,
+    /// Since when the robot could have answered.
+    since: Instant,
+}
+
+impl Past {
+    /// Whether the robot of `state` is through with the last ask.
+    fn is_settled_in(&mut self, state: &State) -> bool {
+        self.order.note_loose(state);
+        !self.order.cancel_on_its_way()
+    }
+}
+
 /// A pick the robot carried out: what a load it names once aboard is read as.
 struct Picked {
     order_id: String,
@@ -344,6 +363,7 @@ pub struct RobotLink {
     ready: Option<Layout>,
 
     job: Option<Job>,
+    past: Option<Past>,
     finished: VecDeque<Uuid>,
     /// The last pick carried out, until the next dispatch.
     picked: Option<Picked>,
@@ -456,6 +476,7 @@ impl RobotLink {
             active: None,
             ready: None,
             job: None,
+            past: None,
             finished: VecDeque::new(),
             picked: None,
             pause: None,
@@ -644,8 +665,7 @@ impl RobotLink {
         }
         // It drives one sent before by another way. That is the order taken up below, and the
         // fleet asks no more of the new one.
-        let another = |job: &mut Job| !job.order.taken() && job.order.goes_another_way_in(&state);
-        if let Some(job) = self.job.take_if(another)
+        if let Some(job) = self.job.take_if(|job| job.goes_another_way_in(&state))
             && let Some(answer) = job.answer
         {
             tracing::info!(robot = %self.serial, task = %job.task, "the robot drives an order sent before, by another way");
@@ -678,6 +698,7 @@ impl RobotLink {
                 by_hand: false,
             });
         }
+        self.past.take_if(|past| past.is_settled_in(&state));
         self.read_order(&state, taken_over, gap, now, out);
         if let Some(job) = &mut self.job {
             job.note_leaving(&state, now);
@@ -1265,7 +1286,7 @@ impl RobotLink {
             Outcome::Refused(why) if !job.order.taken() => {
                 if let Some(answer) = job.answer.take() {
                     let _ = answer.send(Ok(AdapterAck::Rejected { reason: why }));
-                    self.job = None;
+                    self.end_job(now);
                     return;
                 }
                 Some(why)
@@ -1300,7 +1321,7 @@ impl RobotLink {
                 attempt,
             });
         }
-        self.job = None;
+        self.end_job(now);
         match ended {
             None => self.note_finished(task_id),
             Some(error) => out.push(Out::Event(RobotTaskEvent::TaskFailed {
@@ -1311,6 +1332,19 @@ impl RobotLink {
                 door: None,
                 attempt,
             })),
+        }
+    }
+
+    /// Lets the job go, and keeps what may still end the robot's next order (see [`Past`]).
+    fn end_job(&mut self, now: Now) {
+        let job = self.job.take();
+        if let Some(job) = job.filter(|job| job.order.cancel_on_its_way()) {
+            self.past = Some(Past {
+                task: job.task,
+                order: job.order,
+                sent_at: job.sent_at,
+                since: job.ending_since.unwrap_or(now.at),
+            });
         }
     }
 
@@ -1381,6 +1415,10 @@ impl RobotLink {
         if self.reports_rarely() {
             return Err(refused(REPORTS_RARELY));
         }
+        let mut job = self.job.iter();
+        if self.past.is_some() || job.any(|job| job.order.cancel_on_its_way()) {
+            return Err(refused(BUSY));
+        }
         Ok((state, facts))
     }
 
@@ -1437,7 +1475,8 @@ impl RobotLink {
             )));
         }
         let names_load = |kind: &str| facts.takes_load_type(&task.task_type, kind);
-        let actions = task_actions(task, names_load).map_err(|e| refused(&e.to_string()))?;
+        let takes = |key: &str| facts.takes(&task.task_type, key);
+        let actions = task_actions(task, takes, names_load).map_err(|e| refused(&e.to_string()))?;
         if let Some(action) = actions.iter().find(|a| !facts.does_on_node(&a.action_type)) {
             return Err(refused(&format!(
                 "the robot's factsheet lists no action `{}` on a node",
@@ -1691,17 +1730,26 @@ impl RobotLink {
     /// Whether the robot is to be told again to give its order up. That is an instant action,
     /// which the interval the robot asks for between orders does not hold back.
     fn cancel_due(&self, now: Now) -> bool {
-        self.job.as_ref().is_some_and(|job| {
-            let after = if job.order.cancel_refused() {
-                CANCEL_WITHIN
-            } else {
-                AGAIN_AFTER
-            };
-            job.ending.is_some()
-                && job
-                    .sent_at
-                    .is_none_or(|at| now.at.saturating_duration_since(at) >= after)
-        })
+        self.job
+            .as_ref()
+            .is_some_and(|job| job.ending.is_some() && asks_again(&job.order, job.sent_at, now))
+    }
+
+    /// Asks once more for the end of an order that is over, where that is due (see [`Past`]).
+    /// Not while the robot takes no requests, nor while it has an order: that would end it.
+    fn settle_past(&mut self, now: Now, out: &mut Vec<Out>) {
+        let names_order = self.names_order();
+        let state = self.state.as_ref();
+        let Some(past) = &mut self.past else {
+            return;
+        };
+        if state.is_none_or(|state| !takes_requests(state) || under_way(state)) {
+            past.since = now.at;
+        } else if asks_again(&past.order, past.sent_at, now) {
+            past.sent_at = Some(now.at);
+            let action = past.order.cancel(names_order);
+            self.send_instant(action, now, out);
+        }
     }
 
     /// Whether the fleet's emergency stop is on the robot, from when it is asked for.
@@ -1838,6 +1886,7 @@ impl RobotLink {
                 && job.ending.is_none()
                 && given_up.is_some_and(|at| at >= job.answer_by)
         });
+        self.settle_past(now, &mut out);
         if self.cancel_due(now) {
             self.send_cancel(now, &mut out);
         } else if let Some(job) = &self.job
@@ -1888,6 +1937,7 @@ impl RobotLink {
     fn clear_instants(&mut self, now: Now, out: &mut Vec<Out>) {
         let unread = matches!(self.stop, Stop::Asked | Stop::Refused)
             || self.given.is_some()
+            || self.past.is_some()
             || self.job.as_ref().is_some_and(|j| j.ending.is_some());
         let waits = !self.said
             || self.pause.is_some()
@@ -2042,10 +2092,29 @@ impl RobotLink {
         }
     }
 
+    /// Whether the robot takes the id of the order with a cancel, as far as it has said.
+    fn names_order(&self) -> bool {
+        let facts = self.facts.as_ref();
+        facts.is_some_and(|facts| facts.takes(CANCEL_ORDER, ORDER_ID))
+    }
+
+    /// Tells the robot to give its order up, by name where it takes that. One that is on an
+    /// order of others is not told without: it would end that.
     fn send_cancel(&mut self, now: Now, out: &mut Vec<Out>) {
+        // Each that names no order is one more the robot has to be through with.
+        let mut job = self.job.iter();
+        let asked = job.any(|job| job.order.cancel_on_its_way() || job.order.at_loose_cancel());
+        if asked && !self.cancel_due(now) {
+            return;
+        }
+        let names_order = self.names_order();
+        let state = self.state.as_ref();
         if let Some(job) = self.job.as_mut().filter(|job| job.ending.is_some()) {
             job.sent_at = Some(now.at);
-            let action = job.order.cancel();
+            if !names_order && state.is_some_and(|state| on_another_order(state, job)) {
+                return;
+            }
+            let action = job.order.cancel(names_order);
             self.send_instant(action, now, out);
         }
     }
@@ -2240,14 +2309,15 @@ impl RobotLink {
             );
         }
         let late = |since: Instant| now.at.saturating_duration_since(since) >= CANCEL_WITHIN;
-        if let Some(job) = &self.job
-            && job.ending_since.is_some_and(late)
-        {
+        let told = self.job.as_ref();
+        let told = told.and_then(|job| job.ending_since.map(|since| (job.task, since)));
+        let told = told.or_else(|| self.past.as_ref().map(|past| (past.task, past.since)));
+        if let Some((task, _)) = told.filter(|(_, since)| late(*since)) {
             raise(
                 CANCEL_UNANSWERED,
                 true,
                 "the robot was told to give up its order and has not said it did - it is told again; check the robot",
-                &[("task", &job.task.to_string())],
+                &[("task", &task.to_string())],
             );
         } else if let Some(job) = &self.job
             && job.leaving_since.is_some_and(late)
@@ -2333,6 +2403,15 @@ impl RobotLink {
 }
 
 impl Job {
+    /// Whether the robot of `state` drives the order by another way than was sent (see
+    /// [`OrderBook::goes_another_way_in`]). One it was told to give up it may still be told
+    /// of, whichever way it goes.
+    fn goes_another_way_in(&self, state: &State) -> bool {
+        !self.order.taken()
+            && !self.order.cancel_on_its_way()
+            && self.order.goes_another_way_in(state)
+    }
+
     /// Gives the order up as the fleet wants it to, for `why`.
     fn call_off(&mut self, why: &'static str, now: Now) {
         self.called_off.get_or_insert(why);
@@ -2434,6 +2513,24 @@ fn under_way(state: &State) -> bool {
         && state.edge_states.is_empty()
         && state.action_states.iter().all(|a| ended(a.action_status));
     !state.order_id.is_empty() && !over
+}
+
+/// Whether the robot is to be asked again for the end of `order`, last asked for at `sent_at`.
+fn asks_again(order: &OrderBook, sent_at: Option<Instant>, now: Now) -> bool {
+    let after = if order.cancel_refused() {
+        CANCEL_WITHIN
+    } else {
+        // The robot's word has to come before the next ask that names no order, or that is
+        // the one waited for: they go out further and further apart.
+        AGAIN_AFTER * (1 << order.loose_cancels().saturating_sub(1).min(2))
+    };
+    !order.at_loose_cancel()
+        && sent_at.is_none_or(|at| now.at.saturating_duration_since(at) >= after)
+}
+
+/// Whether the robot carries out an order other than that of `job`.
+fn on_another_order(state: &State, job: &Job) -> bool {
+    state.order_id != job.order.id() && under_way(state)
 }
 
 /// Whether the robot lists an action the fleet asked for as `why`.

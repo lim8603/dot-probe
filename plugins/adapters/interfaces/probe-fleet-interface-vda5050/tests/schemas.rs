@@ -130,7 +130,8 @@ fn instant_actions_pass_their_schema() {
             initialize_position(&given, "", "i-1".into()),
             instant("startPause", "p-1".into()),
             instant("stateRequest", "s-1".into()),
-            book_cancel.cancel(),
+            book_cancel.cancel(true),
+            book_cancel.cancel(false),
         ],
     };
     assert_passes("instantActions", &serde_json::to_value(message).unwrap());

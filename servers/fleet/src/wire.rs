@@ -1716,6 +1716,9 @@ pub struct HeldMission {
     /// said was done, while its robot does not come out of the dock on the drive after it:
     /// `/resume` may be told otherwise.
     pub stopped_in: Option<String>,
+    /// Whether the step `stopped_in` names is done already, by a person's word: the mission
+    /// counts it among its done tasks. `false` for one that failed, and where there is none.
+    pub stopped_step_done: bool,
     /// Whether `/resume` takes `between`: the robot, and the protocol of the port it stopped
     /// at, finish a transfer from midway.
     pub can_finish_midway: bool,

@@ -38,6 +38,7 @@ const row = (over: Partial<HeldMission>): HeldMission => ({
   resumable: false,
   can_resume: true,
   can_redirect: true,
+  stopped_step_done: false,
   can_finish_midway: false,
   ...over,
 });

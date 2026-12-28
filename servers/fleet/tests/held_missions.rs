@@ -109,6 +109,7 @@ async fn stand_in_tick(
                     can_resume: true,
                     can_redirect: true,
                     stopped_in: Some("pick".to_owned()),
+                    stopped_step_done: false,
                     can_finish_midway: false,
                 }]);
             }

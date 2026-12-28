@@ -394,9 +394,9 @@ fn a_cancelled_order_ends_once_the_robot_has_let_it_go() {
     let mut book = book(4, 3, vec![pick()]);
     let order = book.message(header());
     book.read(&holding(&order, 2));
-    let action = book.cancel();
+    let action = book.cancel(true);
     assert_eq!(action.blocking_type, BlockingType::None);
-    assert_eq!(action, book.cancel(), "asked again, the same action");
+    assert_eq!(action, book.cancel(true), "asked again, the same action");
     assert_eq!(book.read(&holding(&order, 2)), Outcome::UnderWay);
     book.release(3);
     assert!(!book.advance(), "a cancelled order gets no update");
@@ -423,7 +423,7 @@ fn an_order_done_before_its_cancel_is_done() {
     let mut book = book(2, 1, Vec::new());
     let order = book.message(header());
     book.read(&holding(&order, 0));
-    book.cancel();
+    book.cancel(true);
     assert_eq!(book.read(&holding(&order, 2)), Outcome::Done);
 }
 
@@ -432,7 +432,7 @@ fn an_order_done_before_its_cancel_is_done() {
 #[test]
 fn an_order_the_robot_never_took_can_be_cancelled() {
     let mut book = book(2, 1, Vec::new());
-    let cancel = book.cancel();
+    let cancel = book.cancel(true);
     assert!(!book.awaits_word(), "it is not sent again");
     assert_eq!(book.read(&fresh()), Outcome::Unheard);
     let mut state = fresh();
