@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#688)** — S0 설계 중(§4 칸 고르기) · 이월 B26 재논의 5 · Master 「요구가 많아 반드시 해야 하는 항목」 · **계약 칸은 #597 에 확정**([ADR-114](../../03_design_artifacts/adrs/ADR-114.md) D3) |
+| 상태 | **In Progress (#688)** — S0 설계 중(§4 칸 고르기) · 이월 B26 재논의 5 · Master 「요구가 많아 반드시 해야 하는 항목」 · **계약 칸은 #597 에 확정**(ADR-114 D3) |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 |
