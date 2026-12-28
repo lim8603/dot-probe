@@ -1,7 +1,6 @@
 # Probe Data Tier (dev)
 
-Local persistence backends for the Solution server and the MS-010 recording
-follow-up. Defined in [`docker-compose.yml`](./docker-compose.yml).
+Local persistence backends for the Solution server and the robot's recordings. Defined in [`docker-compose.yml`](./docker-compose.yml).
 
 | Service | Image | Port | Role | Ref |
 |---------|-------|------|------|-----|
@@ -42,7 +41,14 @@ Defaults (from `.env.example`):
 - InfluxDB — <http://localhost:8086> (org `probe`, bucket `robot_telemetry`)
 - Grafana — <http://localhost:3000> (`admin` / `admin`)
 
-## Local 3-process stack (TASK-067)
+## Demo
+
+[`demo.py`](./demo.py) runs a whole reference site with one command: data tier, servers, virtual
+robots, orders and console, without TLS, on databases of its own (`probe_demo_*`). It is what the
+repository's quick start uses, and the stack below is what development uses. They share their
+ports, so stop one before starting the other.
+
+## Local 3-process stack
 
 With the data tier up, [`run-local-stack.ps1`](./run-local-stack.ps1) brings up the
 three shipping server processes so an order goes out and comes back in one real

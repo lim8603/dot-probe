@@ -40,6 +40,31 @@ flowchart TB
   agent["Agent, one per host"] <-->|gRPC| solution
 ```
 
+## Quick start
+
+One command builds everything and runs a generated battery plant with 50 virtual
+robots on your machine. Tried on Windows 11 and Ubuntu 24.04.
+
+You need [Rust](https://rustup.rs), `protoc`, Node.js 24 or later, Python 3.11 or
+later, and Docker running.
+
+```bash
+git clone https://github.com/lim8603/dot-probe.git
+cd dot-probe
+python deploy/demo.py      # python3 on Linux
+```
+
+When it says `ready`, open <http://127.0.0.1:5173> and sign in as `admin` /
+`admin`. The robots stand still at first: the first orders go out within a minute.
+
+```bash
+python deploy/demo.py --site BATT-100   # a larger site: 50, 100, 200 or 300 robots
+python deploy/demo.py --stop
+```
+
+Each start is a new run and forgets the one before it. For the development stack,
+with TLS and drills, see [deploy/README.md](deploy/README.md).
+
 ## Known limitations
 
 - **Not a safety function.** Probe plans and coordinates; it does not stop a

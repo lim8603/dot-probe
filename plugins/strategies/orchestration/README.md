@@ -1,24 +1,12 @@
 # orchestration/
 
-In-tree implementations of Fleet orchestration policy Port traits (ADR-016 R3).
+What the fleet server decides by. The contracts are the three modules of
+[`ports/probe-orchestration`](../../../ports/probe-orchestration).
 
-Crates live **directly here** — no per-Port folder — because the policy type is
-already in the package-name prefix (`probe-scheduler-*`, `probe-router-*`,
-`probe-traffic-*`), the same flat convention as `interfaces/`.
+| Crate | Contract | Decides |
+|---|---|---|
+| `probe-scheduler-greedy` | `SchedulerPort` | Which robot gets a task |
+| `probe-router-astar` | `PlannerPort` | The route over the site's nodes and links |
+| `probe-traffic-basic` | `TrafficPort` | Which robot may enter a zone |
 
-## Policy types (package prefix `probe-{slot}-{name}`)
-
-All three Port traits live in a **single** trait crate `ports/probe-orchestration`
-(TASK-045, ADR-016 R4 — one crate, three trait modules; not three separate port
-crates).
-
-| Prefix | Trait | Examples |
-|--------|-------|----------|
-| `probe-scheduler-*` | `SchedulerPort` | `probe-scheduler-greedy` (greedy task allocation, TASK-046) |
-| `probe-router-*` | `PlannerPort` | Fleet-level routing (A* on route graph, TASK-047) |
-| `probe-traffic-*` | `TrafficPort` | basic traffic management, lane locks (TASK-048) |
-
-`probe-router-*` covers Fleet-level routing (implements `PlannerPort`), distinct
-from Robot local navigation under `strategies/navigations/`. Populated in MS-005.
-
-See ADR-016 (R1–R4) for the full directory layout policy.
+How a robot drives between two nodes is its own matter: see `../navigations/`.

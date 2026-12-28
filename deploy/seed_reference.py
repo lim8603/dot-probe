@@ -44,6 +44,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+REPO = Path(__file__).resolve().parent.parent
 # The most rows Solution lists in one page, whatever more is asked for.
 PAGE_SIZE = 100
 
@@ -314,9 +315,9 @@ def roster(seed: dict, folder: Path):
     print(f"  wrote the roster of {len(seed['robots'])} robots to {path}")
 
 
-def fleet_install(api: Api, seed: dict, fleet_url: str) -> dict:
+def fleet_install(api: Api, seed: dict, fleet_url: str, key: Path) -> dict:
     """The seed's own fleet install on this host, made once under the seed's package
-    and pointed at `fleet_url`."""
+    and pointed at `fleet_url`. Its release is signed with `key`."""
     host = socket.gethostname()
     package_name = f"{seed['seed']}-fleet"
     found = next((i for i in api.items("/sw-instances")
@@ -337,7 +338,7 @@ def fleet_install(api: Api, seed: dict, fleet_url: str) -> dict:
                          {"name": package_name, "target_device_type": "server"})
     release = next(iter(api.items("/sw-releases", package_id=package["id"])), None)
     if not release:
-        release = upload_release(api, package)
+        release = upload_release(api, package, key)
     artifacts = api.call("GET", f"/sw-releases/{release['id']}").get("artifacts") or []
     if not artifacts:
         sys.exit(f"release {release['id']} has no artifact")
@@ -348,14 +349,11 @@ def fleet_install(api: Api, seed: dict, fleet_url: str) -> dict:
     })
 
 
-def upload_release(api: Api, package: dict) -> dict:
-    """A stand-in release of `package`, signed with the stack's OTA key: an install
-    stands on a release's artifact."""
-    repo = Path(__file__).resolve().parent.parent
-    key = repo / "storages" / "local-stack" / "ota-signing.key"
-    signer = next((p for p in (repo / "target" / "debug" / "solution-sign-package.exe",
-                               repo / "target" / "debug" / "solution-sign-package")
-                   if p.exists()), None)
+def upload_release(api: Api, package: dict, key: Path) -> dict:
+    """A stand-in release of `package`, signed with the OTA key of the Solution it goes
+    to: an install stands on a release's artifact."""
+    signer = next((p for build in ("debug", "release") for suffix in (".exe", "")
+                   if (p := REPO / "target" / build / f"solution-sign-package{suffix}").exists()), None)
     if not signer or not key.exists():
         sys.exit("signing the fleet release needs a built stack: run deploy/run-local-stack.ps1 once")
     stand_in = key.parent / f"{package['name']}.bin"
@@ -528,6 +526,9 @@ def main() -> int:
     parser.add_argument("--password", default="developer")
     parser.add_argument("--fleet", help="the fleet's gRPC address the seed's install names "
                         "(default: 127.0.0.1:21061 under the Solution URL's scheme)")
+    parser.add_argument("--signing-key", type=Path,
+                        default=REPO / "storages" / "local-stack" / "ota-signing.key",
+                        help="the OTA key whose public half the Solution holds (default: the local stack's)")
     parser.add_argument("--promote", action="store_true", help="promote the seed when it is in")
     parser.add_argument("--start", action="store_true", help="start the seed once it is live")
     parser.add_argument("--update-shared", action="store_true",
@@ -543,7 +544,7 @@ def main() -> int:
     api = Api(args.solution, args.user, args.password)
     print(f"putting {seed['seed']} into {args.solution}")
     fleet_url = args.fleet or f"{urllib.parse.urlsplit(args.solution).scheme}://127.0.0.1:21061"
-    install = fleet_install(api, seed, fleet_url)
+    install = fleet_install(api, seed, fleet_url, args.signing_key)
     map_row = background(api, seed, args.folder)
     made = units(api, seed)
     stand_ins = {u["stand_in"]: made[u["placement"]]["id"] for u in seed["equipment"]}
