@@ -19,7 +19,7 @@ use crate::messages::{
     Action, ActionParameter, ActionState, ActionStatus, BlockingType, Edge, Header, Node,
     NodePosition, Order, OrientationType, PowerSupply, RobotError, State, Trajectory,
 };
-use crate::work::{START_CHARGING, STOP_CHARGING, instant};
+use crate::work::{CANCEL_ORDER, ORDER_ID, START_CHARGING, STOP_CHARGING, instant};
 
 /// A node of the route, as the layout has it.
 #[derive(Debug, Clone, PartialEq)]
@@ -160,10 +160,26 @@ struct Cancel {
     id: String,
     /// It ends the charge that the order has begun, not the order.
     ends_charge: bool,
-    /// How many before it the robot refused.
+    /// How many went before it that the robot refused, or that named no order.
     before: u32,
     /// The robot refused it too, and goes on with the order.
     refused: bool,
+    /// The robot is at it or one before it. Read only once one named no order.
+    at_it: bool,
+}
+
+/// Asks for the order's end of which one named no order, and may still be on its way.
+///
+/// MQTT keeps the order of messages on one topic alone, and the standard does not have a robot
+/// ignore an instant action it gets twice: a copy that comes after the robot's next order ends
+/// that. So each ask has an id of its own from there on. Once the robot is through with the
+/// last, those before it have come, or never will.
+#[derive(Debug, Clone)]
+struct Loose {
+    /// The ask sent last.
+    id: String,
+    /// How many were sent.
+    sent: u32,
 }
 
 /// A task under way as an order.
@@ -193,6 +209,8 @@ pub struct OrderBook {
     reached: Option<u32>,
     /// The id of the instant action that told the robot to give the order up.
     cancel: Option<Cancel>,
+    /// The asks for the order's end that could end the robot's next one instead.
+    loose: Option<Loose>,
     charge: Charge,
     /// The most nodes a message may have.
     most: u32,
@@ -291,7 +309,7 @@ const fn moved_from_its_work(state: &State, did_any: bool) -> bool {
 const CANCEL: &str = "cancel";
 const UNCHARGE: &str = "uncharge";
 
-/// The id of the ask for the end of `order` after the robot refused `before` others.
+/// The id of the ask for the end of `order` that has `before` others before it.
 fn ask_id(order: &str, what: &str, before: u32) -> String {
     if before == 0 {
         format!("{order}.{what}")
@@ -326,6 +344,11 @@ fn asks<'a>(
         rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
     });
     listed.map(|a| a.action_status)
+}
+
+/// Whether a robot is through with an action, carried out or not.
+const fn over(status: ActionStatus) -> bool {
+    matches!(status, ActionStatus::Finished | ActionStatus::Failed)
 }
 
 /// Whether `state`'s robot is through with what a fleet run asked of it by `what` for the
@@ -528,6 +551,7 @@ impl OrderBook {
             released: until,
             reached: None,
             cancel: None,
+            loose: None,
             charge,
             most: u32::MAX,
             limit: u32::MAX,
@@ -637,6 +661,7 @@ impl OrderBook {
             released: until,
             reached: None,
             cancel: None,
+            loose: None,
             charge,
             most: u32::MAX,
             limit: u32::MAX,
@@ -776,6 +801,8 @@ impl OrderBook {
             node_id: node.id.clone(),
             sequence_id: 2 * i,
             released: i <= self.sent.until,
+            // Sent to a robot too that does not list it: one that finds its own way has
+            // nothing else to find the node by.
             node_position: Some(NodePosition {
                 x: node.x,
                 y: node.y,
@@ -817,6 +844,25 @@ impl OrderBook {
         self.cancel.as_ref().is_some_and(|cancel| cancel.refused)
     }
 
+    /// Whether an ask for the order's end that names none may still get to the robot. Until
+    /// the robot is through with the last, it is to have no other order.
+    #[must_use]
+    pub const fn cancel_on_its_way(&self) -> bool {
+        self.loose.is_some()
+    }
+
+    /// Whether the robot is at such an ask, so another would only be one more on its list.
+    #[must_use]
+    pub fn at_loose_cancel(&self) -> bool {
+        self.cancel.as_ref().is_some_and(|cancel| cancel.at_it)
+    }
+
+    /// How many such asks were sent since the robot was last through with one.
+    #[must_use]
+    pub fn loose_cancels(&self) -> u32 {
+        self.loose.as_ref().map_or(0, |loose| loose.sent)
+    }
+
     /// Whether the robot charges as the order asked. The task lasts on though nothing is
     /// left of the order.
     #[must_use]
@@ -827,8 +873,12 @@ impl OrderBook {
     /// The instant action that tells the robot to give the order up, or to end the charge
     /// once that is all there is of it. Asked for again, it is the same action, so one
     /// that got through is not done twice, until the robot refuses it.
-    pub fn cancel(&mut self) -> Action {
+    ///
+    /// `names_order` says whether the robot takes the id of the order with it. Without, each
+    /// ask is an action of its own: see [`Self::cancel_on_its_way`].
+    pub fn cancel(&mut self, names_order: bool) -> Action {
         let ends_charge = self.charging();
+        let loose = self.loose.is_some() || !ends_charge && !names_order;
         self.cancel.take_if(|c| c.ends_charge != ends_charge);
         let (what, before) = if ends_charge {
             (UNCHARGE, self.ask_from.1)
@@ -840,23 +890,45 @@ impl OrderBook {
             ends_charge,
             before,
             refused: false,
+            at_it: false,
         });
-        if std::mem::take(&mut cancel.refused) {
+        if std::mem::take(&mut cancel.refused) || loose {
             cancel.before += 1;
             cancel.id = ask_id(&self.id, what, cancel.before);
+        }
+        if loose {
+            let sent = self.loose.as_ref().map_or(0, |loose| loose.sent);
+            self.loose = Some(Loose {
+                id: cancel.id.clone(),
+                sent: sent + 1,
+            });
         }
         if ends_charge {
             return instant(STOP_CHARGING, cancel.id.clone());
         }
-        Action {
-            action_type: "cancelOrder".to_owned(),
-            action_id: cancel.id.clone(),
-            blocking_type: BlockingType::None,
-            action_parameters: vec![ActionParameter {
-                key: "orderId".to_owned(),
+        let mut action = instant(CANCEL_ORDER, cancel.id.clone());
+        if names_order {
+            action.action_parameters.push(ActionParameter {
+                key: ORDER_ID.to_owned(),
                 value: self.id.clone().into(),
-            }],
+            });
         }
+        action
+    }
+
+    /// Reads what `state`'s robot says of the asks that may end another order than this.
+    pub fn note_loose(&mut self, state: &State) {
+        if self.loose.is_none() && !self.at_loose_cancel() {
+            return;
+        }
+        if let Some(cancel) = &mut self.cancel {
+            cancel.at_it = [CANCEL, UNCHARGE]
+                .iter()
+                .any(|what| asks(state, &self.id, what).any(|status| !over(status)));
+        }
+        let mut listed = state.instant_action_states.iter();
+        self.loose
+            .take_if(|loose| listed.any(|a| a.action_id == loose.id && over(a.action_status)));
     }
 
     /// Whether `state`'s robot drives an order of this id by another way: one sent before
@@ -877,6 +949,7 @@ impl OrderBook {
 
     /// Reads a report and says what became of the order.
     pub fn read(&mut self, state: &State) -> Outcome {
+        self.note_loose(state);
         if state.order_id != self.id {
             if self.taken {
                 return if self.cancel.is_some() {
@@ -914,12 +987,7 @@ impl OrderBook {
             // actions end, whatever becomes of the instant action itself.
             let mut listed = state.instant_action_states.iter();
             let answer = listed.find(|a| a.action_id == cancel.id);
-            let at_it = answer.is_some_and(|a| {
-                !matches!(
-                    a.action_status,
-                    ActionStatus::Finished | ActionStatus::Failed
-                )
-            });
+            let at_it = asks(state, &self.id, CANCEL).any(|status| !over(status));
             if cleared && !busy && !state.driving && !at_it {
                 return Outcome::Cancelled;
             }

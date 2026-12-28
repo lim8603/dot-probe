@@ -100,6 +100,27 @@ impl Bench {
         Self::new().made_ready()
     }
 
+    /// One whose cancelOrder takes no order id, on its way from A to C.
+    fn on_an_order_it_is_not_told_the_id_of() -> (Self, TaskSpec, Order) {
+        let mut bench = Self::new();
+        bench.connect();
+        bench.factsheet_with(&["order.edges.trajectory"], |sheet| {
+            let actions = &mut sheet["protocolFeatures"]["mobileRobotActions"];
+            let actions = actions.as_array_mut().unwrap().iter_mut();
+            for action in actions.filter(|a| a["actionType"] == "cancelOrder") {
+                action["actionParameters"] = json!([]);
+            }
+        });
+        bench.say();
+        bench.init(|_| {});
+        let work = task(&["A", "B", "C"], 2);
+        let _ = bench.dispatch(&work);
+        let order = bench.orders().remove(0);
+        bench.hold(&order, 0);
+        bench.out.clear();
+        (bench, work, order)
+    }
+
     fn made_ready(self) -> Self {
         let mut bench = self;
         bench.connect();
@@ -149,6 +170,8 @@ impl Bench {
             "protocolFeatures": {"optionalParameters": reads, "mobileRobotActions": [
                 act("pick", "NODE"), act("drop", "NODE"), act("clearInstantActions", "INSTANT"),
                 act("startCharging", "NODE"), act("stopCharging", "INSTANT"),
+                {"actionType": "cancelOrder", "actionScopes": ["INSTANT"],
+                 "actionParameters": [{"key": "orderId", "valueDataType": "STRING"}]},
             ]},
         });
         change(&mut sheet);
@@ -231,6 +254,21 @@ impl Bench {
         sent.into_iter()
             .flat_map(|m| m.actions)
             .map(|a| (a.action_type, a.action_id))
+            .collect()
+    }
+
+    /// The ids of the cancels sent, none of which names an order.
+    fn unnamed_cancels(&mut self) -> Vec<String> {
+        let sent: Vec<InstantActions> = self.take(|out| match out {
+            Out::Instant(payload) => Some(serde_json::from_slice(payload).unwrap()),
+            _ => None,
+        });
+        let sent = sent.into_iter().flat_map(|m| m.actions);
+        sent.filter(|a| a.action_type == "cancelOrder")
+            .map(|a| {
+                assert!(a.action_parameters.is_empty(), "{a:?}");
+                a.action_id
+            })
             .collect()
     }
 
@@ -672,6 +710,156 @@ fn a_cancel_is_told_again_until_the_robot_stands_without_the_order() {
         task_id: Uuid::from_u128(99),
     };
     assert!(!bench.interrupt(&other), "it holds no such task");
+}
+
+/// The standard has a robot refuse an action with a parameter it does not list. A cancel that
+/// names no order ends whichever the robot has when it comes, so each is told apart, and the
+/// robot gets no other order until it is through with the last: done as the first was on its
+/// way, it would have the next one ended by that.
+#[test]
+fn a_cancel_that_names_no_order_cannot_end_the_next() {
+    let (mut bench, work, order) = Bench::on_an_order_it_is_not_told_the_id_of();
+    assert!(bench.interrupt(&Interrupt::CancelTask {
+        task_id: work.task_id,
+    }));
+    let first = bench.unnamed_cancels();
+    assert_eq!(first.len(), 1);
+    bench.hold(&order, 4);
+    assert!(bench.report().completed_tasks.contains(&work.task_id));
+    let next = {
+        let mut next = task(&["C", "D"], 1);
+        next.task_id = Uuid::from_u128(8);
+        next
+    };
+    assert_eq!(reason(bench.dispatch(&next)), BUSY);
+    bench.pass(AGAIN_AFTER);
+    let second = bench.unnamed_cancels();
+    assert_eq!(second.len(), 1);
+    assert_ne!(first, second);
+    bench.lists("cancelOrder", &first[0], "FAILED");
+    bench.say();
+    assert_eq!(
+        reason(bench.dispatch(&next)),
+        BUSY,
+        "the second may come yet"
+    );
+    bench.lists("cancelOrder", &second[0], "FAILED");
+    bench.say();
+    assert!(bench.events().is_empty(), "it was done, not cancelled");
+    bench.pass(CANCEL_WITHIN);
+    assert_eq!(bench.unnamed_cancels(), Vec::<String>::new());
+    let _ = bench.dispatch(&next);
+    assert_eq!(bench.orders().len(), 1);
+}
+
+/// The work ends for the fleet as soon as the robot says so, whatever becomes of the cancel.
+/// A robot that a person has is asked nothing, and once it is given back it has to be through
+/// with the last cancel before it gets work.
+#[test]
+fn a_person_at_the_robot_keeps_no_end_of_work_back() {
+    let (mut bench, work, _) = Bench::on_an_order_it_is_not_told_the_id_of();
+    bench.interrupt(&Interrupt::CancelTask {
+        task_id: work.task_id,
+    });
+    assert_eq!(bench.unnamed_cancels().len(), 1);
+    bench.state["operatingMode"] = json!("MANUAL");
+    bench.clear_order();
+    assert_eq!(bench.failure(), CANCELLED);
+    bench.stay(CANCEL_WITHIN * 2);
+    assert_eq!(bench.unnamed_cancels(), Vec::<String>::new());
+    assert!(!codes(&bench.report()).contains(CANCEL_UNANSWERED));
+
+    bench.state["operatingMode"] = json!("AUTOMATIC");
+    bench.say();
+    bench.pass(AGAIN_AFTER);
+    let id = bench.unnamed_cancels().remove(0);
+    let mut next = task(&["A", "B"], 1);
+    next.task_id = Uuid::from_u128(8);
+    assert_eq!(reason(bench.dispatch(&next)), BUSY);
+    bench.stay(CANCEL_WITHIN);
+    assert!(codes(&bench.report()).contains(CANCEL_UNANSWERED));
+    let last = bench.unnamed_cancels().pop().unwrap_or(id);
+    bench.lists("cancelOrder", &last, "FAILED");
+    bench.say();
+    assert!(!codes(&bench.report()).contains(CANCEL_UNANSWERED));
+    let _ = bench.dispatch(&next);
+    assert_eq!(bench.orders().len(), 1);
+}
+
+/// One that drives on to its next node first is not asked again meanwhile, and the work ends
+/// as cancelled once it stands.
+#[test]
+fn a_robot_at_a_cancel_that_names_no_order_is_not_asked_again() {
+    let (mut bench, work, _) = Bench::on_an_order_it_is_not_told_the_id_of();
+    bench.interrupt(&Interrupt::CancelTask {
+        task_id: work.task_id,
+    });
+    let id = bench.unnamed_cancels().remove(0);
+    bench.pass(AGAIN_AFTER);
+    let again = bench.unnamed_cancels().remove(0);
+    bench.lists("cancelOrder", &id, "RUNNING");
+    bench.lists("cancelOrder", &again, "FAILED");
+    bench.state["driving"] = json!(true);
+    bench.say();
+    bench.stay(CANCEL_WITHIN * 2);
+    bench.interrupt(&Interrupt::CancelTask {
+        task_id: work.task_id,
+    });
+    assert_eq!(bench.unnamed_cancels(), Vec::<String>::new());
+    bench.state["driving"] = json!(false);
+    bench.state["instantActionStates"] = json!([]);
+    bench.lists("cancelOrder", &id, "FINISHED");
+    bench.clear_order();
+    assert_eq!(bench.failure(), CANCELLED);
+}
+
+/// Each ask is one more the robot has to be through with, so they go out further and further
+/// apart: a robot whose word takes longer than that between two would never be through.
+#[test]
+fn cancels_that_name_no_order_leave_a_slow_robot_time_to_answer() {
+    let (mut bench, work, _) = Bench::on_an_order_it_is_not_told_the_id_of();
+    bench.interrupt(&Interrupt::CancelTask {
+        task_id: work.task_id,
+    });
+    let mut sent = bench.unnamed_cancels().len();
+    let mut at = vec![0];
+    for second in 1..=30 {
+        bench.pass(Duration::from_secs(1));
+        let now = bench.unnamed_cancels().len();
+        sent += now;
+        at.extend((now > 0).then_some(second));
+    }
+    assert_eq!(sent, at.len());
+    assert_eq!(at, [0, 2, 6, 14, 22, 30]);
+}
+
+/// A robot that never said it took the order, and is on one of others by now, is not told a
+/// cancel that names none: it would end that one.
+#[test]
+fn a_cancel_that_names_no_order_does_not_go_to_a_robot_on_an_order_of_others() {
+    let (mut bench, work, order) = Bench::on_an_order_it_is_not_told_the_id_of();
+    bench.hold(&order, 4);
+    let mut next = work;
+    next.task_id = Uuid::from_u128(8);
+    next.route = vec!["C".into(), "D".into()];
+    next.released_until = Some(1);
+    let _ = bench.dispatch(&next);
+    assert_eq!(bench.orders().len(), 1);
+    bench.state["orderId"] = json!("theirs");
+    bench.state["nodeStates"] = json!([{"nodeId": "x", "sequenceId": 2, "released": true}]);
+    bench.say();
+    assert!(bench.interrupt(&Interrupt::CancelTask {
+        task_id: next.task_id,
+    }));
+    bench.stay(CANCEL_WITHIN);
+    assert_eq!(bench.unnamed_cancels(), Vec::<String>::new());
+    bench.state["nodeStates"] = json!([]);
+    bench.say();
+    bench.pass(AGAIN_AFTER);
+    let id = bench.unnamed_cancels().remove(0);
+    bench.lists("cancelOrder", &id, "FAILED");
+    bench.say();
+    assert_eq!(bench.failure(), CANCELLED);
 }
 
 /// A pause goes out until the robot lists it, and its end does not lift a pause a
@@ -4071,6 +4259,26 @@ fn hands_over(
     takes: &[&str],
     extra: Value,
 ) -> (Option<String>, BTreeMap<String, Value>) {
+    hands_over_as(kind, sets, takes, extra, None)
+}
+
+/// [`hands_over`] at a port of `level` in its node's stack, `None` for the node's only one,
+/// to a robot that lists no loads.
+fn hands_over_at(
+    kind: &str,
+    level: Option<i32>,
+    takes: &[&str],
+) -> (Option<String>, BTreeMap<String, Value>) {
+    hands_over_as(kind, &[], takes, Value::Null, level)
+}
+
+fn hands_over_as(
+    kind: &str,
+    sets: &[&str],
+    takes: &[&str],
+    extra: Value,
+    level: Option<i32>,
+) -> (Option<String>, BTreeMap<String, Value>) {
     let mut bench = Bench::new();
     bench.connect();
     bench.factsheet_with(&[], |sheet| {
@@ -4093,7 +4301,10 @@ fn hands_over(
     bench.init(|_| {});
     let mut work = task(&["A", "B"], 1);
     work.task_type = kind.to_owned();
-    work.equipment = Some(contact("B"));
+    work.equipment = Some(EquipmentStep {
+        level,
+        ..contact("B")
+    });
     work.payload = Some("pallet".to_owned());
     if !extra.is_null() {
         work = work.with_param(probe_fleet_interface::HOST_EXTRA_KEY, extra);
@@ -4125,6 +4336,56 @@ fn a_pick_and_a_drop_name_a_load_the_robot_lists() {
     let own = json!({"loadType": "EPAL-2"});
     let (_, given) = hands_over("pick", &["pallet"], &takes, own);
     assert_eq!(given["loadType"], "EPAL-2", "the upstream's word stands");
+}
+
+/// A robot is told the station only where its action takes it: the standard has it refuse the
+/// whole order for a parameter it does not list. Where the port is one of several at its node
+/// the station alone says which, so the work is refused, with why, not sent without it.
+#[test]
+fn a_robot_that_takes_no_station_is_told_none() {
+    for kind in ["pick", "drop"] {
+        for (takes, level, told) in [
+            (&["stationName"][..], None, Some(true)),
+            (&["stationName"][..], Some(1), Some(true)),
+            (&[][..], None, Some(false)),
+            (&[][..], Some(1), None),
+        ] {
+            let case = format!("{kind}, takes {takes:?}, level {level:?}");
+            let (why, given) = hands_over_at(kind, level, takes);
+            if let Some(told) = told {
+                assert_eq!(why, None, "{case}");
+                assert_eq!(given.contains_key("stationName"), told, "{case}");
+            } else {
+                let why = why.expect(&case);
+                assert!(
+                    why.contains("`P-1`") && why.contains("stationName"),
+                    "{why}"
+                );
+            }
+        }
+    }
+}
+
+/// The upstream's own station stands in place of the port, and is told once.
+#[test]
+fn the_upstreams_own_station_is_told_once() {
+    let own = json!({"stationName": "S-9"});
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet_with(&[], |sheet| {
+        sheet["protocolFeatures"]["mobileRobotActions"][0]["actionParameters"] =
+            json!([{"key": "stationName", "valueDataType": "STRING"}]);
+    });
+    bench.say();
+    bench.init(|_| {});
+    let mut work = task(&["A", "B"], 1).with_param(probe_fleet_interface::HOST_EXTRA_KEY, own);
+    work.task_type = "pick".into();
+    work.equipment = Some(contact("B"));
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    let given = &order.nodes.last().unwrap().actions[0].action_parameters;
+    let given: Vec<_> = given.iter().map(|p| (p.key.as_str(), &p.value)).collect();
+    assert_eq!(given, [("stationName", &json!("S-9"))]);
 }
 
 /// A pick of a load the robot does not list is refused by name. A drop is not: the payload

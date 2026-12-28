@@ -28,8 +28,8 @@ pub struct Facts {
     reads: HashSet<String>,
     /// The actions the robot does, each with where it may be asked for.
     actions: HashMap<String, Vec<String>>,
-    /// The actions that take the type of the load they handle.
-    names_load: HashSet<String>,
+    /// The parameters each action takes.
+    parameters: HashMap<String, HashSet<String>>,
     /// The types of the loads the robot handles; `None` when it lists none.
     load_types: Option<Vec<String>>,
     /// How many nodes of an order the robot takes; `None` when it names no limit.
@@ -45,6 +45,16 @@ pub struct Facts {
 impl Facts {
     #[must_use]
     pub fn of(sheet: &Factsheet) -> Self {
+        // An action may be listed more than once, as for each scope.
+        let mut actions: HashMap<String, Vec<String>> = HashMap::new();
+        let mut parameters: HashMap<String, HashSet<String>> = HashMap::new();
+        for action in &sheet.protocol_features.mobile_robot_actions {
+            let kind = &action.action_type;
+            let scopes = actions.entry(kind.clone()).or_default();
+            scopes.extend(action.action_scopes.iter().cloned());
+            let keys = action.action_parameters.iter().map(|p| p.key.clone());
+            parameters.entry(kind.clone()).or_default().extend(keys);
+        }
         let kinematics = match sheet.type_specification.mobile_robot_kinematics.as_str() {
             "DIFFERENTIAL" => Some(Kinematics::Differential),
             "OMNIDIRECTIONAL" => Some(Kinematics::Mecanum),
@@ -93,17 +103,8 @@ impl Facts {
                 .filter(|p| p.support != Support::Unknown)
                 .map(|p| p.parameter.clone())
                 .collect(),
-            actions: features
-                .mobile_robot_actions
-                .iter()
-                .map(|a| (a.action_type.clone(), a.action_scopes.clone()))
-                .collect(),
-            names_load: features
-                .mobile_robot_actions
-                .iter()
-                .filter(|a| a.action_parameters.iter().any(|p| p.key == LOAD_TYPE))
-                .map(|a| a.action_type.clone())
-                .collect(),
+            actions,
+            parameters,
             load_types: Some(listed).filter(|listed| !listed.is_empty()),
             most_instants: most("state.instantActionStates"),
             most_nodes: most("order.nodes")
@@ -155,12 +156,19 @@ impl Facts {
         listed.is_none_or(|listed| listed.iter().any(|one| one == kind))
     }
 
+    /// Whether the robot lists the parameter `key` with `action`. The standard has it refuse
+    /// an action with one it does not list, and the whole order with it.
+    #[must_use]
+    pub fn takes(&self, action: &str, key: &str) -> bool {
+        let listed = self.parameters.get(action);
+        listed.is_some_and(|keys| keys.contains(key))
+    }
+
     /// Whether `action` is to name the load of `kind` it handles: the robot lists the type,
-    /// and the parameter with the action. The standard has it refuse an action with one it
-    /// does not list.
+    /// and the parameter with the action.
     #[must_use]
     pub fn takes_load_type(&self, action: &str, kind: &str) -> bool {
-        self.load_types.is_some() && self.handles(kind) && self.names_load.contains(action)
+        self.load_types.is_some() && self.handles(kind) && self.takes(action, LOAD_TYPE)
     }
 
     fn does(&self, action: &str, scope: &str) -> bool {
