@@ -512,6 +512,62 @@ fn work_given_again_over_signals_goes_by_both_sensors() {
     assert!(robot.paths.is_empty(), "the port it hung at is another");
 }
 
+/// People take the robot over as its drive out is ordered, and give it back. Where it stands
+/// docked still, whether the runtime has the path or refused it for the switch, it looks at
+/// its payload once more: one they left part way keeps it there, and the path ordered before
+/// is let go. One they left as it was lets it out.
+#[test]
+fn a_robot_taken_over_as_it_sets_off_looks_at_its_payload_again() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    for queue_ms in [0, 200] {
+        // What both the robot's sensor and the port's read as it is given back; `None` as
+        // they read before.
+        for left_reading in [Some(false), Some(true), None] {
+            let case = format!("queue {queue_ms} ms, both read {left_reading:?}");
+            let mut robot = docked_at(&spec, false);
+            robot.queue_ms = queue_ms;
+            robot.path_cycles = 40;
+            robot.glides = true;
+            let mut work = robot.begin(&step(&spec, TransferDirection::Receive, 0), 0);
+            let (mut now, mut faulted) = (0, false);
+            while robot.on_dock_at_paths.is_empty() {
+                assert!(robot.cycle(&mut work, now, &mut faulted).is_none());
+                now += CYCLE_MS;
+            }
+            robot.duty.mode = probe_robot::RobotModeState::Manual;
+            if let Some(reading) = left_reading {
+                robot.loaded = reading;
+                robot.material.store(reading, Ordering::Release);
+            }
+            // The person has it stand where it docked.
+            let ordered = now;
+            while now < ordered + 3_000 {
+                assert!(robot.cycle(&mut work, now, &mut faulted).is_none());
+                robot.pose = docked_at(&spec, false).pose;
+                now += CYCLE_MS;
+            }
+            let docked = work.docked();
+            robot.duty.mode = probe_robot::RobotModeState::Automatic;
+            let mut result = None;
+            while result.is_none() {
+                assert!(now < GIVE_UP_MS);
+                result = robot.cycle(&mut work, now, &mut faulted);
+                now += CYCLE_MS;
+            }
+            let ended = result.unwrap().map_err(|failure| failure.cause);
+            if left_reading.is_some() {
+                assert_eq!(ended, Err(Some(HandshakeCause::LoadMismatch)), "{case}");
+                assert!(robot.paths.len() <= 1, "{case}: no path but the first");
+                assert!((robot.pose.x - DOCK.0).abs() < 0.01, "{case}");
+            } else {
+                assert_eq!(ended, Ok(()), "{case}");
+            }
+            assert!(docked, "{case}: it stood docked as they had it");
+        }
+    }
+}
+
 /// Work at another port of the same dock, kept in it for the payload that hangs at the first,
 /// leaves the robot knowing of that one however often it is given: neither it nor a drive
 /// takes the robot out. Given its own work again the module hears the first port once more,
