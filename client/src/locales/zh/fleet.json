@@ -91,6 +91,7 @@
     "order": "订单"
   },
   "alarm": {
+    "cleared": "解除前：{{sentence}}",
     "grade": {
       "Caution": "注意",
       "Warning": "警告",

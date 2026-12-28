@@ -91,6 +91,7 @@
     "order": "주문"
   },
   "alarm": {
+    "cleared": "해제 전: {{sentence}}",
     "grade": {
       "Caution": "주의",
       "Warning": "경고",

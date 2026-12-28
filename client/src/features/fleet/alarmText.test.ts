@@ -683,6 +683,14 @@ describe('alarmSentence', () => {
     expect(alarmSentence(tOf('ko'), 'motor_overheat', {}, 'Motor 2 over 90 C')).toBe('Motor 2 over 90 C');
   });
 
+  it('tells what a cleared alarm said as past, not as still so', () => {
+    const cleared = { kind: 'AlarmCleared', code: 'SAFETY_FIELD_WARNING_2', params: {}, detail: 'SAFETY_FIELD_WARNING_2: x' };
+    for (const [lng, before] of [['ko', '해제 전: '], ['en', 'Was: '], ['zh', '解除前：']]) {
+      const raised = eventDetail(tOf(lng), { ...cleared, kind: 'AlarmRaised' });
+      expect(eventDetail(tOf(lng), cleared)).toBe(`${before}${raised}`);
+    }
+  });
+
   it('leaves a non-alarm event’s detail alone', () => {
     expect(eventDetail(tOf('ko'), { detail: 'zone A' })).toBe('zone A');
   });
