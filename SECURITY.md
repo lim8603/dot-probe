@@ -53,7 +53,7 @@ vulnerable, that is in scope — tell us.
 
 ## Supported versions
 
-**Probe 0.1.0 is a pre-release.** There is no supported release line, and no
+**Probe 0.1.1 is a pre-release.** There is no supported release line, and no
 version of Probe should be treated as production-ready today. Reports are handled
 against the latest `develop`.
 

@@ -1,6 +1,6 @@
 [package]
 name = "probe-clock"
-version = "0.1.0"
+version = "0.1.1"
 description = "SimClock, DeterminismLevel, and Seeded RNG for Probe"
 edition.workspace = true
 license.workspace = true

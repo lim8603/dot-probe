@@ -1,6 +1,6 @@
 [package]
 name = "probe-tls"
-version = "0.1.0"
+version = "0.1.1"
 description = "Transport security for Probe servers — TLS material loading, mTLS policy, and site CA issuance"
 edition.workspace = true
 license.workspace = true

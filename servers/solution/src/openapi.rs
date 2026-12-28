@@ -31,7 +31,7 @@ use crate::entities::{
     info(
         title = "Probe Solution Server API",
         description = "Master baseline-data CRUD + solution lifecycle. Lists take `?page&page_size&sort=field:asc&filter[field]=v` and return `{ items, page, page_size, total }`.",
-        version = "0.1.0"
+        version = env!("CARGO_PKG_VERSION")
     ),
     components(schemas(
         probe_fleet_interface::policy::PolicyDocument,
