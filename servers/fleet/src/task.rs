@@ -167,6 +167,9 @@ pub struct Task {
     /// aboard after a pick, empty after a drop.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     load_agreed: bool,
+    /// Whether this pick, as it went out last, asked the robot to read the payload.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    scan_asked: bool,
     /// Whether this pick or drop goes out to finish a payload stuck between the robot and
     /// the equipment, as a person found it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -202,6 +205,7 @@ impl Task {
             signalled: false,
             port_senses: false,
             load_agreed: false,
+            scan_asked: false,
             midway: false,
             done_at_ms: None,
             said_done: false,
@@ -223,6 +227,7 @@ impl Task {
             signalled: false,
             port_senses: false,
             load_agreed: false,
+            scan_asked: false,
             midway: false,
             done_at_ms: None,
             said_done: false,
@@ -431,6 +436,17 @@ impl Task {
     /// Notes whether the robot's load sensor bears this pick or drop out.
     pub(crate) fn note_load_agreed(&mut self, agreed: bool) {
         self.load_agreed = agreed;
+    }
+
+    /// Whether this pick, as it went out last, asked the robot to read the payload.
+    #[must_use]
+    pub(crate) fn scan_asked(&self) -> bool {
+        self.scan_asked
+    }
+
+    /// Notes whether this pick asks the robot to read the payload as it goes out.
+    pub(crate) fn note_scan_asked(&mut self, asked: bool) {
+        self.scan_asked = asked;
     }
 
     /// When the fleet learned that this pick or drop was done (wall clock, Unix ms).
@@ -710,6 +726,20 @@ impl TaskDag {
         new.depends_on = std::mem::replace(waits, vec![new.id]);
         self.tasks.insert(place, new);
         true
+    }
+
+    /// Takes `task` out: what waited for it waits for what it waited for.
+    pub(crate) fn remove(&mut self, task: TaskId) {
+        let Some(place) = self.tasks.iter().position(|t| t.id == task) else {
+            return;
+        };
+        let gone = self.tasks.remove(place);
+        for waiting in &mut self.tasks {
+            if let Some(at) = waiting.depends_on.iter().position(|id| *id == task) {
+                let waits = gone.depends_on.iter().copied();
+                waiting.depends_on.splice(at..=at, waits);
+            }
+        }
     }
 
     /// Adds `new`, to be done after `after`.

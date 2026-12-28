@@ -1747,6 +1747,8 @@
       "transfer_not_midway": "This robot, or the equipment protocol, cannot finish a transfer that stopped midway — move the payload onto the robot or the equipment and choose again",
       "mission_not_redirectable": "The work left is not a single drive, so it cannot be sent elsewhere — settle it instead",
       "unknown_place": "The place is not one to stand on in the running world — choose another destination; pass-through nodes and charging spots cannot be chosen",
+      "payload_not_confirmed_aboard": "The payload is not known to be aboard the robot, or is being put down — find where it is and settle it",
+      "cannot_put_down_there": "The robot cannot put the payload down there or has no way there — choose another destination",
       "unknown_robot": "This fleet holds no such robot — check which solution the fleet is serving",
       "breaker_not_tripped": "Nothing holds this robot, so there is nothing to release",
       "release_not_taken": "The release did not get through to the robot, so nothing changed. Release it again in a moment",

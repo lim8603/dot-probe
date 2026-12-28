@@ -121,7 +121,7 @@ pub struct Mission {
 /// Which payload a person said is aboard, where reading it failed. See ADR-115.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PayloadConfirmation {
-    /// The task of the reading that failed.
+    /// The pick that took the payload on without its identifier being read.
     pub task_id: Uuid,
     /// And its try.
     pub attempt: u32,

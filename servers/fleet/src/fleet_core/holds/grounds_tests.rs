@@ -419,7 +419,7 @@ fn a_withdrawal_before_the_pickup_says_progress() {
 #[test]
 fn a_redirected_arrival_is_not_a_persons_word() {
     let (mut core, host, carrier, mission) = held_transport_in(notifying());
-    core.redirect_held(mission, "M", None).unwrap();
+    core.redirect_held(mission, "M", None, &[]).unwrap();
     run_dispatches(&mut core, &[input(carrier, 10.0, 0.0, true)]);
     let last = host.status_of("MES-H").expect("a report");
     assert_eq!(

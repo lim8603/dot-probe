@@ -5378,6 +5378,10 @@ fn hold_refusal(error: crate::payload_hold::HoldError) -> AxumResponse {
         HoldError::NotMidway => (StatusCode::CONFLICT, codes::TRANSFER_NOT_MIDWAY),
         HoldError::NotRedirectable => (StatusCode::CONFLICT, codes::MISSION_NOT_REDIRECTABLE),
         HoldError::UnknownPlace => (StatusCode::BAD_REQUEST, codes::UNKNOWN_PLACE),
+        HoldError::NotConfirmedAboard => {
+            (StatusCode::CONFLICT, codes::PAYLOAD_NOT_CONFIRMED_ABOARD)
+        }
+        HoldError::CannotPutDownThere => (StatusCode::CONFLICT, codes::CANNOT_PUT_DOWN_THERE),
     };
     refuse(status, ErrorBody::coded(code, error.to_string()))
 }

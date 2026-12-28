@@ -19,10 +19,11 @@ use super::super::{
 };
 use super::{PAYLOAD_ID_MISMATCH_CODE, PAYLOAD_ID_UNREAD_CODE};
 use crate::order::OrderSource;
+use crate::payload_fit::{DeclaredPayload, PayloadFacts};
 use crate::site_policy::OnMismatch;
 
-const WRONG: Option<&str> = Some("C-2");
-const NAMED: Option<&str> = Some("C-1");
+pub(super) const WRONG: Option<&str> = Some("C-2");
+pub(super) const NAMED: Option<&str> = Some("C-1");
 
 fn core_with(on_mismatch: OnMismatch, waits: bool) -> FleetCore {
     let mut core = core_of(LadenCancel::RefuseContinue, waits);
@@ -32,19 +33,38 @@ fn core_with(on_mismatch: OnMismatch, waits: bool) -> FleetCore {
         on_mismatch,
         ..SitePolicy::default()
     });
+    declare(&mut core, Some(ScanSource::Barcode), None);
     core
 }
 
-fn run_of(on_mismatch: OnMismatch, waits: bool, payload_id: Option<&str>) -> Run {
+/// Declares the payload the orders carry: what its identifier is read from, and how long it
+/// may stay exposed (s).
+pub(super) fn declare(
+    core: &mut FleetCore,
+    scan_by: Option<ScanSource>,
+    max_exposure_secs: Option<u64>,
+) {
+    let pallet = DeclaredPayload {
+        max_exposure_secs,
+        scan_by,
+        ..DeclaredPayload::default()
+    };
+    core.set_payload_facts(PayloadFacts {
+        declared: Some([("pallet".to_owned(), pallet)].into()),
+        ..PayloadFacts::default()
+    });
+}
+
+pub(super) fn run_of(on_mismatch: OnMismatch, waits: bool, payload_id: Option<&str>) -> Run {
     let steps = [(Pick, "P-SRC"), (Drop, "P-DST")];
     Run::naming(core_with(on_mismatch, waits), &steps, payload_id)
 }
 
-fn run() -> Run {
+pub(super) fn run() -> Run {
     run_of(OnMismatch::Wait, true, NAMED)
 }
 
-fn reading(task: Uuid, id: Option<&str>) -> ScanReport {
+pub(super) fn reading(task: Uuid, id: Option<&str>) -> ScanReport {
     ScanReport {
         task_id: task,
         attempt: 1,
@@ -58,7 +78,7 @@ fn reading(task: Uuid, id: Option<&str>) -> ScanReport {
 
 /// Runs to the pick and has it read `id` as it ends, both in one report. Returns what
 /// that tick decided.
-fn picks_and_reads(run: &mut Run, id: Option<&str>) -> TickDecision {
+pub(super) fn picks_and_reads(run: &mut Run, id: Option<&str>) -> TickDecision {
     run.until("pick", 1);
     let pick = run.on.as_ref().expect("on the pick").0;
     run.reads = Some(reading(pick, id));
@@ -67,14 +87,14 @@ fn picks_and_reads(run: &mut Run, id: Option<&str>) -> TickDecision {
 }
 
 /// Whether any drive that went out in `decision` goes to the destination.
-fn sets_out_for_the_destination(run: &Run, decision: &TickDecision) -> bool {
+pub(super) fn sets_out_for_the_destination(run: &Run, decision: &TickDecision) -> bool {
     decision
         .dispatches
         .iter()
         .any(|d| run.core.drive_target(run.robot, d.task_uuid).as_deref() == Some("B"))
 }
 
-fn standing(run: &Run, code: &str) -> Option<BTreeMap<String, String>> {
+pub(super) fn standing(run: &Run, code: &str) -> Option<BTreeMap<String, String>> {
     let order = run.core.orders()[0].order().id().to_string();
     let alarm = run.core.alarms.get(&AlarmCode::new(code), &order);
     alarm.map(|a| a.params.clone())
@@ -88,7 +108,7 @@ fn last(run: &Run) -> OrderStatusReport {
     clippy::unnecessary_wraps,
     reason = "compared with what a report may leave out"
 )]
-fn identity(
+pub(super) fn identity(
     expected: Option<&str>,
     scanned: Option<&str>,
     state: HostIdentityState,
@@ -100,11 +120,11 @@ fn identity(
     })
 }
 
-fn hold(run: &Run) -> &Hold {
+pub(super) fn hold(run: &Run) -> &Hold {
     run.core.held().values().next().expect("held")
 }
 
-fn sends_to(run: &mut Run, to: &str) -> Option<Uuid> {
+pub(super) fn sends_to(run: &mut Run, to: &str) -> Option<Uuid> {
     let inputs = [run.input()];
     let key = OrderKey::External {
         source: OrderSource::Mes,
@@ -112,6 +132,15 @@ fn sends_to(run: &mut Run, to: &str) -> Option<Uuid> {
     };
     let change = run.core.change_destination(&key, to, None, &inputs);
     change.expect("taken").went_on
+}
+
+/// A person sends the payload of the held mission on to `to`.
+pub(super) fn redirects(run: &mut Run, to: &str) -> Result<Uuid, HoldError> {
+    let mission = run.mission();
+    let says = run.says.clone();
+    let inputs = [run.input()];
+    run.says = says;
+    run.core.redirect_held(mission, to, Some("kim"), &inputs)
 }
 
 /// The pick's end and the reading come in one report: no drive to the destination goes
@@ -214,8 +243,7 @@ fn a_person_sends_a_wrong_payload_on_and_the_order_fails() {
         let mut run = run();
         picks_and_reads(&mut run, WRONG);
         run.stands_held_at_the_wait_node();
-        let mission = run.mission();
-        let sent = run.core.redirect_held(mission, to, Some("kim"));
+        let sent = redirects(&mut run, to);
         sent.expect("sent on");
         ends_as_a_mismatch(&mut run, to);
     }
@@ -290,7 +318,7 @@ fn with_no_wait_node_it_is_held_where_it_stands() {
     assert_eq!(hold(&run).outcome, HeldOutcome::PayloadMismatch);
 }
 
-fn unread(payload_id: Option<&str>) -> Run {
+pub(super) fn unread(payload_id: Option<&str>) -> Run {
     let mut run = run_of(OnMismatch::Wait, true, payload_id);
     let decision = picks_and_reads(&mut run, None);
     assert!(!sets_out_for_the_destination(&run, &decision));
@@ -507,8 +535,7 @@ fn a_person_sends_an_unread_payload_on() {
         ("P-DST", HostOrderState::Completed),
     ] {
         let mut run = unread(NAMED);
-        let mission = run.mission();
-        let sent = run.core.redirect_held(mission, to, Some("kim"));
+        let sent = redirects(&mut run, to);
         sent.expect("sent on");
         let end = run.runs_to_its_end();
         assert_eq!(end.state, state, "{to}");
@@ -528,7 +555,7 @@ fn a_wrong_payload_stopped_on_a_persons_way_is_held_as_wrong_still() {
     picks_and_reads(&mut run, WRONG);
     run.stands_held_at_the_wait_node();
     let mission = run.mission();
-    let sent = run.core.redirect_held(mission, "P-NEW", Some("kim"));
+    let sent = redirects(&mut run, "P-NEW");
     sent.expect("sent on");
     run.tick();
     let drive = run.on.take().expect("driving there").0;
@@ -542,7 +569,7 @@ fn a_wrong_payload_stopped_on_a_persons_way_is_held_as_wrong_still() {
     let drop = run.core.missions()[0].dag().tasks().iter();
     let drop = drop.filter(|t| t.task_type() == "drop").map(|t| t.target());
     assert_eq!(drop.collect::<Vec<_>>(), [Some("P-DST")]);
-    let sent = run.core.redirect_held(mission, "P-NEW", Some("kim"));
+    let sent = redirects(&mut run, "P-NEW");
     sent.expect("sent on again");
     ends_as_a_mismatch(&mut run, "P-NEW");
 }

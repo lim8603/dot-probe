@@ -1,6 +1,6 @@
 use super::super::tests::{
-    declare_pallet, fake_wall, handshake_report, line_world, link, loader, node, order_alarm_on,
-    order_state, set_wall, through_the_ledger, tick,
+    declare_pallet, fake_wall, handed_over, handshake_report, line_world, link, loader, node,
+    order_alarm_on, order_state, set_wall, through_the_ledger, tick, with_serial,
 };
 use super::super::{
     DispatchIntent, EndReason, ExceptionReport, FleetCore, HeldOutcome, HoldError, HostOrderState,
@@ -9,8 +9,9 @@ use super::super::{
 };
 use crate::host_queue::QueuedHost;
 use crate::order::{CancelRefusalReason, CancelRefused};
-use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+use probe_fleet_interface::handover::features;
+use probe_fleet_interface::{CONTRACT_VERSION, RobotTaskEvent, capability};
 use probe_host_interface::HostStepKind::{Drop, Move, Pick};
 use probe_host_interface::{
     HostCancelRefusal, HostCancelRefusalReason, HostEndReason, HostOrder, HostOrderStep,
@@ -38,6 +39,8 @@ pub(in crate::fleet_core) struct Run {
     heard: tokio::sync::broadcast::Receiver<crate::host_queue::Published>,
     /// The reading it repeats in every report, as a robot does until its next.
     pub(in crate::fleet_core) reads: Option<probe_fleet_interface::ScanReport>,
+    /// Whether it says that it reads payloads, and so is asked to.
+    pub(in crate::fleet_core) reads_labels: bool,
 }
 
 /// The line A(0) – M(10) – B(20), with W(10, 5) off M: a wait node where `waits`.
@@ -111,11 +114,19 @@ impl Run {
             on: None,
             says: Vec::new(),
             reads: None,
+            reads_labels: false,
         }
     }
 
     pub(in crate::fleet_core) fn input(&mut self) -> RobotInput {
         let on = self.on.as_ref().map(|(task, _)| *task);
+        let mut robot = with_serial(loader(self.robot, 0.0), "R-1");
+        if self.reads_labels {
+            let fitted = [capability::NAVIGATION, capability::LOAD_HANDLING];
+            robot = handed_over(robot, CONTRACT_VERSION, &fitted);
+            let announce = robot.handover.announce.as_mut().expect("announced");
+            announce.software_features = vec![features::PAYLOAD_SCAN.to_owned()];
+        }
         RobotInput {
             position: self.at,
             available: on.is_none(),
@@ -123,7 +134,7 @@ impl Run {
             reported_executing: on,
             task_events: std::mem::take(&mut self.says),
             last_scan: self.reads.clone(),
-            ..loader(self.robot, 0.0)
+            ..robot
         }
     }
 
@@ -630,7 +641,10 @@ fn an_order_a_person_sent_on_goes_on_when_asked_for_again() {
     run.until("navigate", 2);
     run.withdraw("m-1");
     let mission = run.mission();
-    assert_eq!(run.core.redirect_held(mission, "A", None), Ok(run.robot));
+    assert_eq!(
+        run.core.redirect_held(mission, "A", None, &[]),
+        Ok(run.robot)
+    );
     run.tick();
     let (decision, told) = run.withdraw("m-2");
     assert!(decision.interrupts.is_empty(), "{:?}", decision.interrupts);
@@ -905,7 +919,7 @@ fn a_refused_withdrawal_is_not_taken_once_a_persons_drive_fails() {
         run.withdraw("m-1");
         run.stands_held_at_the_wait_node();
         let mission = run.mission();
-        let sent = run.core.redirect_held(mission, "A", Some("op"));
+        let sent = run.core.redirect_held(mission, "A", Some("op"), &[]);
         assert_eq!(sent, Ok(run.robot));
         run.tick();
         run.tick();

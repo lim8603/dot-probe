@@ -1386,6 +1386,7 @@ async fn hold_on_a_laden_robot(pool: &PgPool, order_id: Uuid) -> (Uuid, Uuid) {
         resumable: false,
         withdrawn: false,
         place_given: false,
+        mismatched: false,
         word_to_come: false,
     };
     sqlx::query("UPDATE ledger.orders SET bindings = jsonb_set(bindings, '{holds}', $2) WHERE order_id = $1")
@@ -2635,4 +2636,155 @@ async fn a_fleet_booting_with_saved_settings_goes_by_them_from_its_first_tick() 
 #[tokio::test]
 async fn a_fleet_reaching_its_ledger_late_goes_by_the_saved_settings() {
     a_boot_goes_by_the_saved_claim_window_and_order_guard(true).await;
+}
+
+/// A hold for the upstream's cancel whose payload is another than the order's is that of a
+/// withdrawal refused, and answers none made since: read back after a restart, one no tick
+/// had judged is judged then. So it is where the payload was sent on from that hold.
+#[tokio::test]
+async fn a_withdrawal_since_one_was_refused_for_a_wrong_payload_is_asked_again() {
+    use probe_fleet_server::payload_hold::{EndReason, HeldOutcome, Hold};
+
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let left = fleet_a_goes_away(&pool, &ledger).await;
+    ledger
+        .record_withdrawal("simulator", &left.under_way, "m-1")
+        .await
+        .unwrap();
+    let (mission, _) = hold_on_a_laden_robot(&pool, left.under_way_id).await;
+    let bindings: serde_json::Value =
+        sqlx::query_scalar("SELECT bindings FROM ledger.orders WHERE order_id = $1")
+            .bind(left.under_way_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let mission = mission.to_string();
+    let mut hold: Hold = serde_json::from_value(bindings["holds"][&mission].clone()).unwrap();
+    assert_eq!(hold.cause, EndReason::UpstreamCancel);
+    hold.outcome = HeldOutcome::PayloadMismatch;
+    let as_held = serde_json::json!({ mission.clone(): hold });
+    let sent_on = serde_json::json!({
+        mission: { "hold": hold, "place": "A", "original": null }
+    });
+    let none = serde_json::json!({});
+    for (kind, holds, redirects, winding_up) in [
+        ("held", &as_held, &none, &none),
+        ("sent on by a person", &none, &sent_on, &none),
+        ("sent on by the upstream", &none, &none, &as_held),
+    ] {
+        let mut bindings = bindings.clone();
+        bindings["holds"] = holds.clone();
+        bindings["redirects"] = redirects.clone();
+        bindings["winding_up"] = winding_up.clone();
+        sqlx::query("UPDATE ledger.orders SET bindings = $2 WHERE order_id = $1")
+            .bind(left.under_way_id)
+            .bind(bindings)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
+        assert!(asks_again(&snapshot, &left.under_way), "{kind}");
+    }
+}
+
+/// Which payload a person found aboard is on record once, with who said it, and the fleet
+/// started next goes by it.
+#[tokio::test]
+async fn an_entered_payload_id_is_on_record_once_and_outlives_a_restart() {
+    use probe_fleet_server::payload_hold::{EndReason, HeldOutcome, Hold};
+    use probe_fleet_server::serve::{ActRecord, ServerCommand};
+
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let left = fleet_a_goes_away(&pool, &ledger).await;
+    let order_id = left.under_way_id;
+    let (mission, robot) = hold_on_a_laden_robot(&pool, order_id).await;
+
+    // As a fleet leaves it whose robot could not read what it picked up.
+    let (mut missions, mut bindings): (serde_json::Value, serde_json::Value) =
+        sqlx::query_as("SELECT missions, bindings FROM ledger.orders WHERE order_id = $1")
+            .bind(order_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let pick = &mut missions[0]["dag"]["tasks"][0];
+    pick["task_type"] = "pick".into();
+    pick["state"] = "Completed".into();
+    let pick = pick["id"].clone();
+    missions[0]["scans"] = serde_json::json!([
+        { "task_id": pick, "attempt": 1, "tries": 3, "robot_id": robot, "at_ms": 1 }
+    ]);
+    let row = &mut bindings["holds"][mission.to_string()];
+    let mut hold: Hold = serde_json::from_value(row.clone()).unwrap();
+    (hold.cause, hold.outcome) = (EndReason::PayloadUnread, HeldOutcome::MissionFailed);
+    hold.unread = true;
+    *row = serde_json::to_value(&hold).unwrap();
+    sqlx::query("UPDATE ledger.orders SET missions = $2, bindings = $3 WHERE order_id = $1")
+        .bind(order_id)
+        .bind(missions)
+        .bind(bindings)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for repeated in [false, true] {
+        let mut host = QueuedHost::new("order-sim", HostSystem::Simulator);
+        let (port, outbox) = ledger_outbox::spawn(&ledger, host.clone());
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION);
+        let mut rt = runtime_of(robot, 8.0, caps, 0.0);
+        rt.set_host(Box::new(port));
+        ledger_restore::restore_at_boot(&ledger, &mut rt, &mut host)
+            .await
+            .expect("restore");
+        let kept = rt.missions()[0].confirmed().map(|c| c.payload_id.clone());
+        assert_eq!(kept.as_deref(), repeated.then_some("C-OTHER"));
+        let hold = rt.held().values().next().expect("held");
+        let wrong = hold.outcome == HeldOutcome::PayloadMismatch;
+        assert_eq!((hold.unread, wrong), (!repeated, repeated));
+
+        let every = Duration::from_millis(50);
+        let fleet = spawn_fleet_loop(rt, every, None, None, None, Some(outbox));
+        let (reply, entered) = tokio::sync::oneshot::channel();
+        let (done, recorded) = tokio::sync::oneshot::channel();
+        let command = ServerCommand::EnterPayloadId {
+            mission_id: mission,
+            payload_id: "C-OTHER".to_owned(),
+            record: Some(ActRecord {
+                actor: Some(probe_fleet_server::ledger::Actor {
+                    sub: "person-1".to_owned(),
+                    role: "Operator".to_owned(),
+                }),
+                done,
+            }),
+            by: "person-1".to_owned(),
+            reply,
+        };
+        fleet.commands.send(command).await.unwrap();
+        let entered = entered.await.unwrap().expect("taken").result;
+        assert_eq!((entered.repeated, entered.went_on), (repeated, false));
+        if !repeated {
+            let recorded = tokio::time::timeout(WAIT, recorded).await;
+            recorded.expect("in time").expect("recorded");
+        }
+        drop(fleet);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let acts: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT actor_sub, body->>'payload_id' FROM ledger.order_events \
+              WHERE order_id = $1 AND kind = 'PayloadIdEntered'",
+        )
+        .bind(order_id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let by = Some("person-1".to_owned());
+        assert_eq!(acts, [(by, Some("C-OTHER".to_owned()))]);
+    }
 }

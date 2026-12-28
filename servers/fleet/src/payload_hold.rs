@@ -345,10 +345,16 @@ pub struct Hold {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub place_given: bool,
     /// The identifier of the payload aboard could not be read: the work goes on
-    /// by itself for nothing, until a person says which payload it is, sends it
-    /// elsewhere or settles it. See ADR-115.
+    /// for nothing, until a person says which payload it is, sends it elsewhere or
+    /// settles it. Where it goes, once said, stands for when that is known. See
+    /// ADR-115.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// The payload aboard is known to be another than the order names. Kept beside
+    /// [`outcome`](Self::outcome), as an order that was to end otherwise already still
+    /// does. Asked through [`is_wrong`](Self::is_wrong).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mismatched: bool,
     /// The robot was on the work, or not heard, as of the latest tick. How its step
     /// ended may come a tick behind the state that shows it off the work.
     #[serde(skip)]
@@ -370,7 +376,7 @@ impl Hold {
     #[must_use]
     pub fn clears_by_itself(&self) -> bool {
         matches!(self.outcome, HeldOutcome::MissionFailed)
-            && !self.unread
+            && !self.of_identity()
             && matches!(
                 self.cause,
                 EndReason::TaskFailed
@@ -392,16 +398,34 @@ impl Hold {
     }
 
     /// Whether the robot, its payload aboard, stands for a word of where that is
-    /// to go, or of which payload it is: it is to wait at a wait node.
+    /// to go, or of which payload it is.
     #[must_use]
     pub fn waits_for_word(&self) -> bool {
         self.waits_for_place() || self.waits_for_identity()
     }
 
+    /// Whether the robot waits for such a word at a wait node: only where that is what
+    /// stopped it. One stopped by a fault or an emergency stop moves for nobody but the
+    /// person who has the work go on.
+    #[must_use]
+    pub fn waits_at_a_wait_node(&self) -> bool {
+        let of_reading = matches!(
+            self.cause,
+            EndReason::PayloadMismatch | EndReason::PayloadUnread
+        );
+        self.waits_for_place() || of_reading && self.waits_for_identity()
+    }
+
+    /// Whether the payload aboard is known to be another than the order names.
+    #[must_use]
+    pub fn is_wrong(&self) -> bool {
+        self.mismatched || self.outcome == HeldOutcome::PayloadMismatch
+    }
+
     /// Whether what was read of its payload is part of what holds it.
     #[must_use]
     pub fn of_identity(&self) -> bool {
-        self.unread || self.outcome == HeldOutcome::PayloadMismatch
+        self.unread || self.is_wrong()
     }
 
     /// Whether it waits for such a word because of what was read of its payload.
@@ -431,7 +455,22 @@ impl Hold {
     /// payload of an order not wanted any more goes.
     #[must_use]
     pub fn may_go_on(&self) -> bool {
-        !self.unread && (self.outcome == HeldOutcome::MissionFailed || self.place_given)
+        let only_stopped = self.outcome == HeldOutcome::MissionFailed && !self.is_wrong();
+        !self.unread && (only_stopped || self.place_given)
+    }
+
+    /// What the order ends as with its payload anywhere but delivered. One whose
+    /// withdrawal was refused ends withdrawn, which is what the upstream asked for, and
+    /// not as failed.
+    #[must_use]
+    pub(crate) fn ends_as(&self) -> HeldOutcome {
+        if self.waits_for_place() && self.outcome == HeldOutcome::MissionFailed {
+            HeldOutcome::Cancelled {
+                stage: CancelKind::InFlight,
+            }
+        } else {
+            self.outcome
+        }
     }
 
     /// Why the order ended, once it does by what held it.
@@ -515,14 +554,23 @@ pub enum HoldError {
         "the robot and the equipment cannot finish this transfer from midway; clear the payload up first"
     )]
     NotMidway,
-    /// More than one drive is left (a pick or a drop), so there is no single
-    /// leg to send elsewhere; settle it instead.
+    /// More is left than one drive, or than one drive and its drop for a payload held
+    /// for what was read of it: there is no single place to send elsewhere.
     #[error("the work left is not a single drive; settle it instead")]
     NotRedirectable,
     /// The place is not in the world the fleet runs on, or a robot may not stand
     /// there: a node it only passes, or one kept for charging.
     #[error("the place is not one to stand on in the running world")]
     UnknownPlace,
+    /// Nobody knows the payload to be aboard, or it is being put down.
+    #[error(
+        "the payload is not known to be aboard, or is being put down; find where it is, then settle it"
+    )]
+    NotConfirmedAboard,
+    /// The payload cannot be put down there by the robot that has it, or no way
+    /// leads there, or that robot has not been heard to say.
+    #[error("the robot cannot put the payload down there, or has no way there")]
+    CannotPutDownThere,
 }
 
 /// A held mission a person sent on to another place. Its robot runs it again,

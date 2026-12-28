@@ -870,7 +870,7 @@ impl FleetCore {
         if let Some(hold) = self.winding_up.remove(&mission_id) {
             self.end_wound_up(mission_id, &hold, ok);
             // Carried where it was sent, the wrong payload is no delivery.
-            ok &= hold.outcome != crate::payload_hold::HeldOutcome::PayloadMismatch;
+            ok &= !hold.is_wrong();
         }
         let carrier = self.mission_robot.remove(&mission_id);
         self.kept_for_robot.remove(&mission_id);

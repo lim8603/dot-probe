@@ -8,9 +8,9 @@
 use super::interrupts::LetsGo;
 use super::scans::IdentityStop;
 use super::{
-    EndReason, ExceptionReport, FleetCore, HashSet, HeldOutcome, Hold, HostOrderState,
-    HostWithdrawal, Interrupt, InterruptIntent, Judged, LadenCancel, Located, MissionId, NAVIGATE,
-    OrderId, OrderIntent, OrderStatusReport, PayloadJudgement, RobotInput, Task, TaskState, Uuid,
+    EndReason, ExceptionReport, FleetCore, HashSet, HeldOutcome, HostOrderState, HostWithdrawal,
+    Interrupt, InterruptIntent, Judged, LadenCancel, Located, MissionId, NAVIGATE, OrderId,
+    OrderIntent, OrderStatusReport, PayloadJudgement, RobotInput, Task, TaskState, Uuid,
     WAIT_RETRY_MS,
 };
 use probe_host_interface::{HostCancelRefusal, HostCancelRefusalReason};
@@ -69,17 +69,47 @@ impl FleetCore {
         tracing::info!(%order_id, ?reason, ?place, "the upstream's withdrawal is refused: the payload is, or may be, aboard a robot");
         self.orders
             .note_cancel_refused(order_id, reason, (self.wall_clock)());
-        for request in requests {
-            self.report_cancel_refused(order_id, missions, request, reason, &payload.at);
-        }
         if on_cancel == LadenCancel::RefuseWait {
             let carry = missions.iter().copied();
             let carry = carry.filter(|m| self.payload_of(*m).is_some());
             // Where a person sent a payload on to is where it goes.
             let carry = carry.filter(|m| !self.redirects.contains_key(m));
-            let waits = |m: &MissionId| self.held.get(m).is_some_and(Hold::waits_for_word);
-            let to_wait: Vec<MissionId> = carry.filter(|m| !waits(m)).collect();
-            self.to_wait.extend(to_wait);
+            let carry: Vec<MissionId> = carry.collect();
+            for mission in carry {
+                self.wait_for_a_new_place(mission);
+            }
+        }
+        for request in requests {
+            self.report_cancel_refused(order_id, missions, request, reason, &payload.at);
+        }
+    }
+
+    /// Has the work of `mission`, which the upstream asked to withdraw and was refused,
+    /// wait for where its payload is to go now. A place given before is none, and which
+    /// payload it is says nothing of that: a hold that waits for its identifier waits for
+    /// both, whichever came first.
+    fn wait_for_a_new_place(&mut self, mission: MissionId) {
+        let done = self.missions.of_id(mission).is_some_and(Self::is_done);
+        let Some(hold) = self.held.get_mut(&mission) else {
+            self.to_wait.insert(mission);
+            return;
+        };
+        if hold.of_identity() {
+            // With nothing left to do the payload goes nowhere by this order.
+            if done {
+                return;
+            }
+            hold.place_given = false;
+        }
+        match hold.cause {
+            EndReason::PayloadUnread if hold.outcome == HeldOutcome::MissionFailed => {
+                hold.cause = EndReason::UpstreamCancel;
+            }
+            EndReason::PayloadUnread | EndReason::PayloadMismatch => {}
+            _ if hold.waits_for_place() => {}
+            _ => {
+                self.to_wait.insert(mission);
+            }
         }
     }
 
@@ -136,9 +166,14 @@ impl FleetCore {
         self.send_report(&report);
     }
 
-    /// Stops each mission that is to wait for its payload's new destination
-    /// ([`Self::to_wait`]) and holds it, once it can be stopped. Returns the cancels to
-    /// deliver.
+    /// Stops each mission that is to wait, for its payload's new destination
+    /// ([`Self::to_wait`]) or for what was read of that payload
+    /// ([`Self::to_stop_for_a_reading`]), and holds it, once it can be stopped. Returns
+    /// the cancels to deliver.
+    ///
+    /// The first are remembered, as nothing else says that the upstream asked. The others
+    /// are asked for anew each tick, so work goes on where the reason is gone: the payload
+    /// was read again and is the order's, or the site has a wrong one carried on.
     ///
     /// A pick or drop under way is left to end: stopped in the middle, the payload would lie
     /// between the robot and the equipment. A robot on a drive is let no further and lets go
@@ -146,8 +181,11 @@ impl FleetCore {
     /// to its route's end already is stopped on the way, but not where it could set off for
     /// no wait node. See ADR-085 and ADR-106.
     pub(super) fn hold_those_to_wait(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        self.take_up_readings();
         let mut interrupts = Vec::new();
-        for mission in self.to_wait.clone() {
+        let mut to_stop = self.to_wait.clone();
+        to_stop.extend(self.to_stop_for_a_reading());
+        for mission in to_stop {
             match self.turn_to_wait(mission, inputs) {
                 Turn::Over => {
                     self.to_wait.remove(&mission);
@@ -157,8 +195,8 @@ impl FleetCore {
                     self.calling_back.insert(robot, drive);
                 }
                 Turn::Now(drive) => {
-                    self.to_wait.remove(&mission);
                     interrupts.extend(self.hold_to_wait(mission, drive, inputs));
+                    self.to_wait.remove(&mission);
                 }
             }
         }
@@ -176,11 +214,14 @@ impl FleetCore {
         let Some((robot, Judged { judgement, .. })) = self.may_carry(mission) else {
             return Turn::Over;
         };
+        let aboard = judgement == PayloadJudgement::Present;
         let Some(step) = self.step_of(mission) else {
-            return Turn::NotYet;
+            // It ends with its payload aboard, for another order to put down. That one is
+            // to wait for which payload it is, and a refused withdrawal takes it nowhere.
+            let stops = aboard && self.identity_stop(mission).is_some();
+            return if stops { Turn::Now(None) } else { Turn::NotYet };
         };
         let task = step.id().as_uuid();
-        let aboard = judgement == PayloadJudgement::Present;
         if self.sent_unanswered(task).is_some() {
             return Turn::NotYet;
         }
@@ -230,10 +271,18 @@ impl FleetCore {
             self.note_course_change(input, Some(drive));
         }
         self.drive_there_again(mission);
-        let cause = self
-            .identity_stop(mission)
-            .map_or(EndReason::UpstreamCancel, IdentityStop::cause);
+        // Refused a withdrawal, the work waits for a new place whatever was read: the hold
+        // says beside this what the reading makes of it.
+        // One that is to end some other way already waits by the reading alone.
+        let withdrawn = self.to_wait.contains(&mission)
+            && self.step_of(mission).is_some()
+            && !self.winding_up.contains_key(&mission);
+        let stop = self.identity_stop(mission).filter(|_| !withdrawn);
+        let cause = stop.map_or(EndReason::UpstreamCancel, IdentityStop::cause);
         let held = self.try_hold(mission, cause, HeldOutcome::MissionFailed);
+        if self.site.exception_report != ExceptionReport::Notify {
+            self.tell_unread_with_no_reading(mission);
+        }
         let cancel = |(robot_id, task_id)| InterruptIntent {
             robot_id,
             interrupt: Interrupt::CancelTask { task_id },
@@ -254,8 +303,9 @@ impl FleetCore {
         if self.reserved_world.is_some() || self.stopping || self.awaiting_handover {
             return;
         }
-        let waits = self.held.values().filter(|hold| hold.waits_for_word());
-        let mut robots: Vec<Uuid> = waits.map(|hold| hold.robot).collect();
+        let waits = self.held.iter().filter(|(_, h)| h.waits_at_a_wait_node());
+        let waits: Vec<(Uuid, MissionId)> = waits.map(|(m, hold)| (hold.robot, *m)).collect();
+        let mut robots: Vec<Uuid> = waits.iter().map(|(robot, _)| *robot).collect();
         if robots.is_empty() {
             return;
         }
@@ -284,6 +334,13 @@ impl FleetCore {
             tracing::info!(%robot, %node, "sending a robot held with its payload to a wait node, to wait there for where the payload is to go");
             let wait = self.wait_move_keeping_off_ends(input, node);
             self.wait_moves.insert(robot, wait);
+            // It is not where it stopped any more: its next step is a drive away.
+            for (_, mission) in waits.iter().filter(|(of, _)| *of == robot) {
+                let aboard = self.held.get(mission).map(|hold| hold.judgement);
+                if aboard == Some(PayloadJudgement::Present) {
+                    self.drive_there_again(*mission);
+                }
+            }
         }
     }
 }

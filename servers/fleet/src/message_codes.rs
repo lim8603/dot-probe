@@ -46,6 +46,10 @@ pub const TRANSFER_NOT_MIDWAY: &str = "fleet.transfer_not_midway";
 pub const MISSION_NOT_REDIRECTABLE: &str = "fleet.mission_not_redirectable";
 /// The place is not one to stand on in the running world.
 pub const UNKNOWN_PLACE: &str = "fleet.unknown_place";
+/// The payload of the held work is not known to be aboard, or is being put down.
+pub const PAYLOAD_NOT_CONFIRMED_ABOARD: &str = "fleet.payload_not_confirmed_aboard";
+/// The robot cannot put the payload down at the place, or has no way there.
+pub const CANNOT_PUT_DOWN_THERE: &str = "fleet.cannot_put_down_there";
 /// This fleet holds no robot with that id.
 pub const UNKNOWN_ROBOT: &str = "fleet.unknown_robot";
 /// The robot's work is held: the hold is settled on the hold.
@@ -110,6 +114,8 @@ pub const ALL: &[&str] = &[
     TRANSFER_NOT_MIDWAY,
     MISSION_NOT_REDIRECTABLE,
     UNKNOWN_PLACE,
+    PAYLOAD_NOT_CONFIRMED_ABOARD,
+    CANNOT_PUT_DOWN_THERE,
     UNKNOWN_ROBOT,
     HELD,
     UNDER_WAY,

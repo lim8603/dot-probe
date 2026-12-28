@@ -2,17 +2,19 @@
 //! and settling it.
 
 use super::{
-    BTreeMap, BTreeSet, CancelKind, ENDED_TASK_GRACE_MS, EndReason, Ending, EvidenceGrade,
-    ExceptionReport, FleetCore, Grounds, HANDSHAKE_STOP_FALLBACK_MS, HANDSHAKE_STOP_MARGIN_MS,
-    HandshakeFailure, HashSet, HeldOutcome, Hold, HoldError, HostEndReason, HostOrderState,
-    Interrupt, InterruptIntent, Judged, Located, Mission, MissionId, NAVIGATE, OrderId,
-    OrderIntent, OrderStatusReport, PayloadEvidence, PayloadJudgement, PayloadPlace, ProbeEvent,
-    Redirect, RobotFaultState, RobotInput, RobotTaskEvent, Settlement, StepKind, Task, TaskId,
-    TaskState, TransferDirection, Uuid,
+    BTreeMap, BTreeSet, ENDED_TASK_GRACE_MS, EndReason, Ending, EvidenceGrade, ExceptionReport,
+    FleetCore, Grounds, HANDSHAKE_STOP_FALLBACK_MS, HANDSHAKE_STOP_MARGIN_MS, HandshakeFailure,
+    HashSet, HeldOutcome, Hold, HoldError, HostEndReason, HostOrderState, Interrupt,
+    InterruptIntent, Judged, Located, Mission, MissionId, NAVIGATE, OrderId, OrderIntent,
+    OrderStatusReport, PayloadEvidence, PayloadJudgement, PayloadPlace, ProbeEvent, Redirect,
+    RobotFaultState, RobotInput, RobotTaskEvent, Settlement, StepKind, Task, TaskId, TaskState,
+    TransferDirection, Uuid,
 };
 
+use super::DestinationRefusal;
+use super::destination::Delivery;
+use crate::order_manager::{action_at, drive_to};
 use crate::payload_hold::PayloadFound;
-use probe_host_interface::{HostOrderStep, HostStepKind};
 
 impl FleetCore {
     /// Has held `mission` be held for `cause` instead.
@@ -54,22 +56,31 @@ impl FleetCore {
         if let Some(redirect) = &redirect {
             self.turn_back(mission_id, redirect);
         }
+        let Some((robot, Judged { judgement, at })) = self.may_carry(mission_id) else {
+            // The payload put down where a person sent it, the order still ends the way the
+            // work was held for: the caller ends the mission, and that says how.
+            if let Some(Redirect { hold, .. }) = redirect {
+                let outcome = hold.ends_as();
+                self.winding_up.insert(mission_id, Hold { outcome, ..hold });
+            }
+            return None;
+        };
+        let sent_on = redirect.is_some();
         // Its order not wanted any more, one whose payload the upstream gave another
         // destination ends the way it was held for as well.
         let wound_up = self.winding_up.get(&mission_id).cloned();
-        let given = wound_up.is_some();
+        // A place given for a wrong payload read before the last one is none for that.
+        let given = wound_up
+            .as_ref()
+            .is_some_and(|hold| hold.place_given || !hold.is_wrong());
         let before = redirect.map(|r| r.hold).or(wound_up);
-        // A hold that goes on keeps what was made of the reading; a new one takes it up.
-        let stop = before
-            .is_none()
-            .then(|| self.identity_stop(mission_id))
-            .flatten();
         // Nor is it wanted any more for having been sent on, by the upstream or a person. One
         // whose withdrawal was refused is wanted still, whatever stops it.
         let withdrawn = before.as_ref().is_some_and(|hold| {
             hold.withdrawn || hold.cause == EndReason::UpstreamCancel && !hold.waits_for_place()
         });
         let unread = before.as_ref().is_some_and(|hold| hold.unread);
+        let mismatched = before.as_ref().is_some_and(Hold::is_wrong);
         // Where its payload goes is said for as long as nothing new takes the work away.
         let place_given = outcome == HeldOutcome::MissionFailed
             && (given || before.as_ref().is_some_and(|hold| hold.place_given));
@@ -81,7 +92,6 @@ impl FleetCore {
             }
             _ => (cause, outcome),
         };
-        let (robot, Judged { judgement, at }) = self.may_carry(mission_id)?;
         self.winding_up.remove(&mission_id);
         let record = self.orders.record_of_mission(mission_id)?;
         let order = (record.order().id(), record.external_id().to_owned());
@@ -105,13 +115,17 @@ impl FleetCore {
             withdrawn,
             place_given,
             unread,
+            mismatched,
             word_to_come: false,
         };
-        if let Some(stop) = stop {
+        // What was read since the hold before, if there was one, is taken up now.
+        if let Some(stop) = self.identity_stop(mission_id) {
             stop.stamp(&mut hold);
-            self.to_wait.remove(&mission_id);
         }
         self.held.insert(mission_id, hold);
+        if sent_on && judgement == PayloadJudgement::Present {
+            self.turn_home(mission_id);
+        }
         if self.to_turn.contains(&mission_id) && self.aim(mission_id) {
             // Nothing of it is out any more: it goes on to its new destination.
             self.to_turn.remove(&mission_id);
@@ -316,6 +330,7 @@ impl FleetCore {
                 withdrawn: false,
                 place_given: false,
                 unread: false,
+                mismatched: false,
                 word_to_come: false,
             };
             if let Some(stop) = stop.filter(|_| judgement != PayloadJudgement::Absent) {
@@ -385,8 +400,12 @@ impl FleetCore {
                     since_ms: hold.since_ms,
                     resumable: hold.resumable,
                     can_resume: hold.may_go_on(),
-                    can_redirect: self.redirect_leg(*mission, hold.of_identity()).is_some()
-                        || hold.of_identity() && self.only_a_drop_left(*mission),
+                    can_redirect: if hold.of_identity() {
+                        hold.judgement == PayloadJudgement::Present
+                            && self.what_puts_it_down(*mission).is_some()
+                    } else {
+                        self.redirect_leg(*mission).is_some()
+                    },
                     stopped_in: self
                         .missions
                         .of_id(*mission)
@@ -481,6 +500,14 @@ impl FleetCore {
             (None, Some(PayloadFound::AtEquipment)) => return Err(HoldError::PayloadNotAboard),
             _ => None,
         };
+        // A person had sent it on to put the payload down elsewhere than the order says.
+        // Put down there, it is no delivery; aboard, it goes where the order says.
+        if self.drops_elsewhere(id) && !midway {
+            if done.is_some() {
+                return Err(HoldError::PayloadNotAboard);
+            }
+            self.turn_home(id);
+        }
         if let Some(step) = done {
             if let Some(task) = self.find_task_mut(step) {
                 task.reconcile_state(TaskState::Completed);
@@ -571,9 +598,11 @@ impl FleetCore {
     pub(super) fn go_on_to_the_place_given(&mut self, missions: &[MissionId]) {
         for mission in missions {
             if let Some(hold) = self.held.get(mission)
-                && hold.outcome != HeldOutcome::MissionFailed
+                && (hold.outcome != HeldOutcome::MissionFailed || hold.is_wrong())
             {
-                self.winding_up.insert(*mission, hold.clone());
+                let mut hold = hold.clone();
+                hold.place_given = true;
+                self.winding_up.insert(*mission, hold);
             }
         }
         self.run_again(missions);
@@ -616,83 +645,165 @@ impl FleetCore {
     /// leg it was on, and on arrival the order ends as a settlement there would
     /// end it (see [`Redirect`]). Returns the robot, whose circuit breaker the
     /// caller clears. Any held mission can go on, a withdrawn or overdue one too:
-    /// taking the payload back somewhere is how that work is wound up.
+    /// taking the payload back somewhere is how that work is wound up. One held for what
+    /// was read of its payload puts it down there ([`Self::redirect_to_put_down`]).
     ///
     /// # Errors
     /// [`HoldError::NotHeld`] for a mission not held;
     /// [`HoldError::UnknownPlace`] for a place the running world does not have
     /// or no move may end on ([`WorldContext::place_node`]);
-    /// [`HoldError::NotRedirectable`] when more than one drive is left.
+    /// [`HoldError::NotRedirectable`] when more than one drive is left; and for a payload
+    /// to be put down [`HoldError::NotConfirmedAboard`] and
+    /// [`HoldError::CannotPutDownThere`]. Nothing is changed then.
     pub fn redirect_held(
         &mut self,
         mission: Uuid,
         place: &str,
         by: Option<&str>,
+        inputs: &[RobotInput],
     ) -> Result<Uuid, HoldError> {
         let missions = self.hold_scope(MissionId::from_uuid(mission));
         let Some(&first) = missions.first() else {
             return Err(HoldError::NotHeld);
         };
+        if self.held[&first].of_identity() {
+            return self.redirect_to_put_down(first, place, by, inputs);
+        }
         let node = self
             .world
             .as_ref()
             .and_then(|w| w.place_node(place))
             .map(str::to_owned)
             .ok_or(HoldError::UnknownPlace)?;
-        // A payload held for what was read of it is put down by the place's own
-        // handshake, so its drop goes there with the drive.
-        let through_drop = self.held[&first].of_identity();
-        let mut set_down = None;
-        if through_drop {
-            let world = self.world.as_ref().ok_or(HoldError::UnknownPlace)?;
-            let to = world
-                .canonical_place(place, self.site.order_targets)
-                .to_owned();
-            let step = HostOrderStep::new(HostStepKind::Drop, to.as_str());
-            Self::judge_direction(world, &step).map_err(|_| HoldError::UnknownPlace)?;
-            set_down = Some(to);
-            for mission_id in &missions {
-                if self.only_a_drop_left(*mission_id) {
-                    self.drive_there_again(*mission_id);
-                }
-            }
-        }
         let mut legs = Vec::new();
         for mission_id in &missions {
             let (leg, original) = self
-                .redirect_leg(*mission_id, through_drop)
+                .redirect_leg(*mission_id)
                 .ok_or(HoldError::NotRedirectable)?;
             legs.push((*mission_id, leg, original));
         }
-        let robot = self.held[&first].robot;
         for (mission_id, leg, original) in legs {
-            if let Some(task) = self
-                .missions
-                .of_id_mut(mission_id)
-                .and_then(|m| m.dag_mut().task_mut(leg))
-            {
-                task.retarget(node.clone());
-            }
-            if let Some(to) = &set_down {
-                self.retarget_drop(mission_id, to);
-            }
-            let hold = self.held[&mission_id].clone();
-            self.redirects.insert(
-                mission_id,
-                Redirect {
-                    hold,
-                    place: place.to_owned(),
-                    original,
-                    by: by.map(str::to_owned),
-                },
-            );
+            self.retarget(mission_id, leg, &node);
+            self.send_on(mission_id, place, original, by);
         }
-        self.run_again(&missions);
-        if let Some(order_id) = self.order_of_mission(mission).map(OrderId::from_uuid) {
+        Ok(self.run_sent_on(&missions, place))
+    }
+
+    /// Sends held `mission`, whose payload is another than its order's or one nobody could
+    /// read, on to `place`, to put the payload down there by the place's own handshake. A
+    /// mission that was to end with it aboard, for another order to put down, drives and
+    /// drops there too: that order is not to carry it.
+    ///
+    /// The robot and the way there are judged as for a destination the upstream changes
+    /// ([`Self::judge_destination`]).
+    fn redirect_to_put_down(
+        &mut self,
+        mission: MissionId,
+        place: &str,
+        by: Option<&str>,
+        inputs: &[RobotInput],
+    ) -> Result<Uuid, HoldError> {
+        let world = self.world.as_ref().ok_or(HoldError::UnknownPlace)?;
+        let to = world
+            .canonical_place(place, self.site.order_targets)
+            .to_owned();
+        let node = world.place_node(&to).ok_or(HoldError::UnknownPlace)?;
+        let node = node.to_owned();
+        if self.held[&mission].judgement != PayloadJudgement::Present {
+            return Err(HoldError::NotConfirmedAboard);
+        }
+        let left = self.what_puts_it_down(mission);
+        let left = left.ok_or(HoldError::NotRedirectable)?;
+        let delivery = if left.drop.is_some() {
+            let delivery = self.delivery_of(mission);
+            let delivery = delivery.ok_or(HoldError::NotRedirectable)?;
+            if self.is_put_down(mission, delivery, inputs) {
+                return Err(HoldError::NotConfirmedAboard);
+            }
+            delivery
+        } else {
+            left
+        };
+        self.judge_destination(mission, delivery, &to, inputs)
+            .map_err(|refusal| match refusal {
+                DestinationRefusal::Unavailable
+                | DestinationRefusal::NoRoute
+                | DestinationRefusal::NotTakenIn => HoldError::CannotPutDownThere,
+                _ => HoldError::NotRedirectable,
+            })?;
+
+        let mut original = None;
+        if left.drop.is_some() {
+            self.drive_there_again(mission);
+            let left = self.what_puts_it_down(mission).unwrap_or(left);
+            if let Some(drive) = left.drive {
+                let drives = self.find_task(drive.as_uuid());
+                original = drives.and_then(|t| t.target().map(str::to_owned));
+                self.retarget(mission, drive, &node);
+            }
+            if let Some(drop) = left.drop {
+                self.retarget(mission, drop, &to);
+            }
+        } else {
+            self.add_drop_at(mission, &node, &to);
+        }
+        self.send_on(mission, place, original, by);
+        Ok(self.run_sent_on(&[mission], place))
+    }
+
+    /// Has a mission that is done drive to `node` and put its payload down at `to`.
+    fn add_drop_at(&mut self, mission: MissionId, node: &str, to: &str) {
+        let record = self.orders.record_of_mission(mission);
+        let extra = record.and_then(|r| r.order().spec().extra_json.as_ref());
+        let drive = drive_to(node, extra);
+        let Some(drop) = action_at(StepKind::Drop, to, extra) else {
+            return;
+        };
+        let last = self.missions.of_id(mission).and_then(|m| {
+            let order = m.dag().topological_order().ok()?;
+            order.last().copied()
+        });
+        let Some(last) = last else {
+            return;
+        };
+        let driven = drive.id();
+        self.missions.change_tasks(mission, |dag| {
+            dag.append_after(last, drive);
+            dag.append_after(driven, drop);
+        });
+    }
+
+    /// Keeps that `by` sent the hold of `mission` on to `place`, its last drive having gone
+    /// to `original` before.
+    fn send_on(
+        &mut self,
+        mission: MissionId,
+        place: &str,
+        original: Option<String>,
+        by: Option<&str>,
+    ) {
+        let redirect = Redirect {
+            hold: self.held[&mission].clone(),
+            place: place.to_owned(),
+            original,
+            by: by.map(str::to_owned),
+        };
+        self.redirects.insert(mission, redirect);
+    }
+
+    /// Puts `missions`, sent on to `place`, back to work. Returns their robot.
+    fn run_sent_on(&mut self, missions: &[MissionId], place: &str) -> Uuid {
+        let mission = missions[0];
+        let robot = self.held[&mission].robot;
+        self.run_again(missions);
+        if let Some(order_id) = self
+            .order_of_mission(mission.as_uuid())
+            .map(OrderId::from_uuid)
+        {
             self.report_running_again(order_id);
         }
         tracing::info!(%mission, %robot, place, "held mission sent on elsewhere");
-        Ok(robot)
+        robot
     }
 
     /// Where `robot` is taking a held payload it was sent on with, and who
@@ -704,25 +815,33 @@ impl FleetCore {
 
     /// The drive a held mission would be sent on with, and where it drove to: the
     /// one task left, when it is a drive. A pick or a drop still to come has no
-    /// single leg to send elsewhere, but that `through_drop` takes the one drop
-    /// after the drive along.
-    fn redirect_leg(
-        &self,
-        mission: MissionId,
-        through_drop: bool,
-    ) -> Option<(TaskId, Option<String>)> {
-        let open = self.open_tasks(mission);
-        let leg = match open.as_slice() {
-            [leg] => leg,
-            [a, b] if through_drop && a.task_type() == "drop" => b,
-            [a, b] if through_drop && b.task_type() == "drop" => a,
-            _ => return None,
+    /// single leg to send elsewhere.
+    fn redirect_leg(&self, mission: MissionId) -> Option<(TaskId, Option<String>)> {
+        let [leg] = self.open_tasks(mission)[..] else {
+            return None;
         };
         (leg.task_type() == NAVIGATE).then(|| (leg.id(), leg.target().map(str::to_owned)))
     }
 
-    fn only_a_drop_left(&self, mission: MissionId) -> bool {
-        matches!(self.open_tasks(mission).as_slice(), [last] if last.task_type() == "drop")
+    /// What is left of `mission` to put its payload down somewhere: one drop, with the
+    /// drive to it where that is still to come, or nothing where the mission ends with the
+    /// payload aboard. `None` where more is left, or no payload it took on.
+    fn what_puts_it_down(&self, mission: MissionId) -> Option<Delivery> {
+        let open = self.open_tasks(mission);
+        let drops = |t: &Task| t.task_type() == "drop";
+        let drives = |t: &Task| t.task_type() == NAVIGATE;
+        let (drive, drop) = match open[..] {
+            [] if self.last_handover(mission) == Some(true) => (None, None),
+            [last] if drops(last) => (None, Some(last)),
+            [drive, drop] | [drop, drive] if drives(drive) && drops(drop) => {
+                (Some(drive), Some(drop))
+            }
+            _ => return None,
+        };
+        Some(Delivery {
+            drive: drive.map(Task::id),
+            drop: drop.map(Task::id),
+        })
     }
 
     fn open_tasks(&self, mission: MissionId) -> Vec<&Task> {
@@ -733,18 +852,9 @@ impl FleetCore {
             .collect()
     }
 
-    fn retarget_drop(&mut self, mission: MissionId, to: &str) {
-        let open = self.open_tasks(mission);
-        let drop = open
-            .iter()
-            .find(|t| t.task_type() == "drop")
-            .map(|t| t.id());
-        if let Some(drop) = drop
-            && let Some(task) = self
-                .missions
-                .of_id_mut(mission)
-                .and_then(|m| m.dag_mut().task_mut(drop))
-        {
+    fn retarget(&mut self, mission: MissionId, task: TaskId, to: &str) {
+        let mission = self.missions.of_id_mut(mission);
+        if let Some(task) = mission.and_then(|m| m.dag_mut().task_mut(task)) {
             task.retarget(to.to_owned());
         }
     }
@@ -752,21 +862,92 @@ impl FleetCore {
     /// Has the work of a mission sent on by `redirect` go to the order's own
     /// destination again: a resume drives there, and arriving at the place it was
     /// sent on to is no delivery.
+    ///
+    /// A drop that went out there keeps that place: until it is known how it ended, that is
+    /// where the payload may be ([`Self::turn_home`]).
     fn turn_back(&mut self, mission: MissionId, redirect: &Redirect) {
-        let through_drop = redirect.hold.of_identity();
-        if let Some(original) = redirect.original.clone()
-            && let Some((leg, _)) = self.redirect_leg(mission, through_drop)
-            && let Some(task) = self
-                .missions
-                .of_id_mut(mission)
-                .and_then(|m| m.dag_mut().task_mut(leg))
-        {
-            task.retarget(original);
+        let left = self.what_puts_it_down(mission);
+        let Some((drive, drop)) = left.and_then(|left| Some((left.drive, left.drop?))) else {
+            if let Some(original) = &redirect.original
+                && let Some((leg, _)) = self.redirect_leg(mission)
+            {
+                self.retarget(mission, leg, original);
+            }
+            return;
+        };
+        let untouched = self.find_task(drop.as_uuid()).is_some_and(|t| {
+            t.state() == TaskState::Pending && self.sent_unanswered(drop.as_uuid()).is_none()
+        });
+        if !untouched {
+            return;
         }
-        let goes = self.orders.record_of_mission(mission);
-        let goes = goes.and_then(|r| r.order().spec().destination().map(str::to_owned));
-        if let Some(goes) = goes.filter(|_| through_drop) {
-            self.retarget_drop(mission, &goes);
+        match (drive, &redirect.original, self.own_drop(mission)) {
+            (Some(drive), Some(original), Some(goes)) => {
+                self.retarget(mission, drive, original);
+                self.retarget(mission, drop, &goes);
+            }
+            _ => self.turn_home(mission),
+        }
+    }
+
+    /// Where the order of `mission` has its payload put down last, by its own steps.
+    fn own_drop(&self, mission: MissionId) -> Option<String> {
+        let spec = self.orders.record_of_mission(mission)?.order().spec();
+        let mut steps = spec.steps.iter().rev();
+        let last = steps.find(|step| step.kind == StepKind::Drop)?;
+        Some(last.target.clone())
+    }
+
+    /// Whether `mission` is still to put its payload down elsewhere than its order says, as
+    /// a person had it.
+    fn drops_elsewhere(&self, mission: MissionId) -> bool {
+        let record = self.orders.record_of_mission(mission);
+        let carries = record
+            .is_some_and(|r| matches!(r.order().spec().intent, OrderIntent::Transport { .. }));
+        let Some(dag) = self.missions.of_id(mission).map(Mission::dag) else {
+            return false;
+        };
+        let order = dag.topological_order().unwrap_or_default();
+        let mut steps = order.iter().rev().filter_map(|id| dag.task(*id));
+        let last = steps.find(|t| t.task_type() == "drop");
+        let last = last.filter(|t| t.state() != TaskState::Completed);
+        last.is_some_and(|drop| carries && drop.target() != self.own_drop(mission).as_deref())
+    }
+
+    /// Has held `mission`, its payload known to be aboard, put that down where its order says
+    /// again, a drive there first, or nowhere where its order has no drop. Nothing where that
+    /// is what it does.
+    fn turn_home(&mut self, mission: MissionId) {
+        if !self.drops_elsewhere(mission) {
+            return;
+        }
+        if self.own_drop(mission).is_some() {
+            self.aim(mission);
+            return;
+        }
+        let Some(dag) = self.missions.of_id(mission).map(Mission::dag) else {
+            return;
+        };
+        let tasks = dag.tasks().iter();
+        let Some(drop) = tasks.rev().find(|t| t.task_type() == "drop") else {
+            return;
+        };
+        let before = drop.dependencies().iter().filter_map(|id| dag.task(*id));
+        let added = before.chain([drop]).filter(|t| t.task_type() != "pick");
+        let added: Vec<(TaskId, bool)> = added
+            .map(|t| {
+                let out = Self::is_out(t) || self.sent_unanswered(t.id().as_uuid()).is_some();
+                (t.id(), out)
+            })
+            .collect();
+        if added.iter().any(|(_, out)| *out) {
+            return;
+        }
+        for (task, _) in added {
+            self.missions.change_tasks(mission, |dag| dag.remove(task));
+            self.forget_task_notes(task.as_uuid());
+            self.task_robot.remove(&task.as_uuid());
+            self.note_ended_tasks([task.as_uuid()]);
         }
     }
 
@@ -777,7 +958,8 @@ impl FleetCore {
             return;
         };
         let tasks = self.missions.of_id(mission_id).map(|m| m.dag().tasks());
-        let drop = tasks.and_then(|tasks| tasks.iter().find(|t| t.task_type() == "drop"));
+        let last = self.last_handover_step(mission_id);
+        let drop = last.filter(|t| t.task_type() == "drop");
         let delivered = if let Some(drop) = drop.filter(|_| redirect.hold.of_identity()) {
             let goes = self.orders.record_of_mission(mission_id);
             goes.and_then(|r| r.order().spec().destination()) == drop.target()
@@ -851,14 +1033,8 @@ impl FleetCore {
         let hold = &self.held[&missions[0]];
         let (robot, reason) = (hold.robot, hold.end_reason());
         // A wrong payload taken to the destination is not what the order asked for.
-        let delivered = delivered && hold.outcome != HeldOutcome::PayloadMismatch;
-        let outcome = if hold.waits_for_place() && hold.outcome == HeldOutcome::MissionFailed {
-            HeldOutcome::Cancelled {
-                stage: CancelKind::InFlight,
-            }
-        } else {
-            hold.outcome
-        };
+        let delivered = delivered && !hold.is_wrong();
+        let outcome = hold.ends_as();
         for mission in missions {
             self.held.remove(mission);
         }
@@ -1028,6 +1204,9 @@ impl FleetCore {
             return true;
         }
         self.relocate_hold(mission_id, Judged { judgement, at });
+        if judgement == PayloadJudgement::Present {
+            self.turn_home(mission_id);
+        }
         true
     }
 
@@ -1107,6 +1286,7 @@ impl FleetCore {
             let mut payload = Judged::aboard(robot, by_sensor);
             payload.at = payload.at.since(self.wall_ms());
             self.relocate_hold(mission, payload);
+            self.turn_home(mission);
         }
     }
 
@@ -1169,7 +1349,12 @@ impl FleetCore {
 
     /// Where a settlement puts the payload of `mission`.
     fn settled_place(&self, mission: MissionId, settlement: &Settlement) -> PayloadPlace {
-        let (origin, destination) = self.end_targets(mission);
+        let (origin, mut destination) = self.end_targets(mission);
+        if self.drops_elsewhere(mission) {
+            let record = self.orders.record_of_mission(mission);
+            let goes = record.and_then(|r| r.order().spec().destination());
+            destination = goes.map(str::to_owned).or(destination);
+        }
         match settlement {
             Settlement::Delivered => PayloadPlace::Destination {
                 target: destination,
@@ -1359,7 +1544,7 @@ impl FleetCore {
 fn why_not(hold: &Hold) -> HoldError {
     if hold.unread {
         HoldError::PayloadUnread
-    } else if hold.outcome == HeldOutcome::PayloadMismatch {
+    } else if hold.is_wrong() {
         HoldError::PayloadMismatched
     } else {
         HoldError::NotResumable

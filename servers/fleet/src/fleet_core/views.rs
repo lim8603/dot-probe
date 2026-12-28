@@ -435,7 +435,7 @@ impl FleetCore {
     }
 
     /// The payload type of the transport order `mission_id` serves, if it names one.
-    fn payload_type_of(&self, mission_id: MissionId) -> Option<String> {
+    pub(super) fn payload_type_of(&self, mission_id: MissionId) -> Option<String> {
         self.orders
             .record_of_mission(mission_id)
             .and_then(|r| match &r.order().spec().intent {

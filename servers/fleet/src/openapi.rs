@@ -701,7 +701,7 @@ fn robot_settings_doc() {}
         (status = 400, description = "No place, or one the running world does not have", body = ErrorBody),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 404, description = "The mission is not held", body = ErrorBody),
-        (status = 409, description = "More than one drive is left: settle it instead", body = ErrorBody),
+        (status = 409, description = "More is left than one place to go to, the payload is not known to be aboard, or the robot cannot put it down there", body = ErrorBody),
         (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]

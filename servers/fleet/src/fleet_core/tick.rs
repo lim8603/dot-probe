@@ -126,6 +126,7 @@ impl FleetCore {
             dispatch.spec.load = self.load_at_start(dispatch.robot_id, dispatch.task_uuid);
             dispatch.spec.payload = self.payload_handled_by(&dispatch.spec);
             dispatch.spec.scan = self.scan_asked(inputs, dispatch.robot_id, &dispatch.spec);
+            self.note_scan_asked(&dispatch.spec);
         }
         part.end(Phase::AfterRest);
         interrupts
@@ -311,6 +312,7 @@ impl FleetCore {
                 || self.withdrawn.contains_key(&mission.id()) && !Self::is_done(mission)
                 // It came where the payload was to go first, and goes on from there.
                 || self.to_turn.contains(&mission.id()) && mission.is_completable()
+                || self.ends_unjudged(mission)
             {
                 continue;
             }

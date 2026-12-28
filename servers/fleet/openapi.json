@@ -1268,7 +1268,7 @@
             }
           },
           "409": {
-            "description": "More than one drive is left: settle it instead",
+            "description": "More is left than one place to go to, the payload is not known to be aboard, or the robot cannot put it down there",
             "content": {
               "application/json": {
                 "schema": {
@@ -5321,6 +5321,8 @@
           "fleet.transfer_not_midway",
           "fleet.mission_not_redirectable",
           "fleet.unknown_place",
+          "fleet.payload_not_confirmed_aboard",
+          "fleet.cannot_put_down_there",
           "fleet.unknown_robot",
           "held",
           "under_way",

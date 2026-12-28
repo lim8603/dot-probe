@@ -79,13 +79,14 @@ impl From<OrderAbsent> for DestinationRefusal {
     }
 }
 
-/// The tasks of a mission that take its payload where it goes.
-#[derive(Debug, Clone, Copy)]
-struct Delivery {
+/// The tasks of a mission that take its payload where it goes. Neither is left of one that
+/// ends with its payload aboard.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Delivery {
     /// The drive there. `None` where the robot works there already.
-    drive: Option<TaskId>,
+    pub(super) drive: Option<TaskId>,
     /// The drop there. `None` where people take the payload off.
-    drop: Option<TaskId>,
+    pub(super) drop: Option<TaskId>,
 }
 
 impl FleetCore {
@@ -99,6 +100,10 @@ impl FleetCore {
     /// the order takes the change and stands until a person has it go on. Naming the
     /// destination the order has changes nothing, but that a robot which waits for a word of
     /// where the payload is to go has it by that and goes on.
+    ///
+    /// Once the payload is read to be another than the order's, the change says where that one
+    /// goes, whether its robot stopped for it by then or not. While nobody could read it the
+    /// robot goes there only when a person has said which it is.
     ///
     /// `request` names the request, if anything does. One carried out before is not carried
     /// out again: what changed since stands.
@@ -177,9 +182,14 @@ impl FleetCore {
         // To an order held for something else, the destination it has says nothing of that.
         let waits = hold.is_some_and(|hold| self.goes_by_the_upstream(hold));
         if !change.changed && !waits {
-            self.no_longer_to_wait(mission);
+            let delivery = self.delivery_of(mission);
+            if delivery.is_some_and(|d| !self.is_put_down(mission, d, inputs)) {
+                self.take_as_answer(mission);
+            }
+            self.to_wait.remove(&mission);
             if let Some(hold) = self.held.get_mut(&mission) {
-                hold.place_given |= hold.withdrawn;
+                let aboard = hold.judgement == PayloadJudgement::Present;
+                hold.place_given |= hold.withdrawn || aboard && hold.of_identity();
             }
             return Ok(change);
         }
@@ -207,7 +217,8 @@ impl FleetCore {
             }
         }
         change.to = to;
-        self.no_longer_to_wait(mission);
+        self.to_wait.remove(&mission);
+        self.take_as_answer(mission);
         self.end_overdue_if_it_is(order, mission, waits);
         change.went_on = self.goes_on_there(order, mission);
         if change.changed && !self.aim(mission) {
@@ -238,6 +249,9 @@ impl FleetCore {
         hold.outcome = HeldOutcome::DeadlineExceeded;
         if hold.waits_for_the_upstream() {
             hold.cause = EndReason::DeadlineExceeded;
+        } else if hold.cause == EndReason::UpstreamCancel {
+            // Where it goes is said by now: which payload it is, is what is left to wait for.
+            hold.cause = EndReason::PayloadUnread;
         }
         if goes_on {
             self.note_overdue(order, &external_id);
@@ -270,7 +284,7 @@ impl FleetCore {
     /// The tasks that take the payload of `mission` where it goes. `None` where what is left
     /// of the mission is not one payload to put down in the end: several drops, other work,
     /// steps after the drop, no payload, or where a person has said since where it goes.
-    fn delivery_of(&self, mission: MissionId) -> Option<Delivery> {
+    pub(super) fn delivery_of(&self, mission: MissionId) -> Option<Delivery> {
         if self.redirects.contains_key(&mission) {
             return None;
         }
@@ -304,7 +318,12 @@ impl FleetCore {
     /// Whether the payload of `mission` is put down where it was to go, or may be soon: the
     /// drop is done or went out to the robot, were it only sent and not answered. So may one
     /// that went out before and is to again, unless its robot let it go with none of it done.
-    fn is_put_down(&self, mission: MissionId, delivery: Delivery, inputs: &[RobotInput]) -> bool {
+    pub(super) fn is_put_down(
+        &self,
+        mission: MissionId,
+        delivery: Delivery,
+        inputs: &[RobotInput],
+    ) -> bool {
         let task = |id: TaskId| self.missions.of_id(mission)?.dag().task(id);
         let drive = delivery.drive.and_then(task);
         let arrived = drive.is_none_or(|t| !is_open(t));
@@ -324,7 +343,7 @@ impl FleetCore {
     /// Judges `to` as the place `mission`'s payload is put down at, by what judges the
     /// destination of a new order ([`Self::admit`]). The robot that has the work is the one
     /// that must be able to work there, and to get there.
-    fn judge_destination(
+    pub(super) fn judge_destination(
         &self,
         mission: MissionId,
         delivery: Delivery,
@@ -365,7 +384,7 @@ impl FleetCore {
     }
 
     /// The order of `mission`, its payload to be put down at `to`, as the upstream would
-    /// submit it.
+    /// submit it: with a drop there, where its own steps end with the payload aboard.
     fn order_to(&self, mission: MissionId, to: &str) -> Option<HostOrder> {
         let record = self.orders.record_of_mission(mission)?;
         let mut order = record.order().clone();
@@ -373,8 +392,12 @@ impl FleetCore {
         let spec = order.spec();
         let steps = spec.steps.iter();
         let steps = steps.map(|s| HostOrderStep::new(host_kind(s.kind), s.target.as_str()));
+        let mut steps: Vec<HostOrderStep> = steps.collect();
+        if !steps.is_empty() && order.spec().destination().is_none() {
+            steps.push(HostOrderStep::new(host_kind(StepKind::Drop), to));
+        }
         let named = HostOrder::from_intent(record.external_id(), spec.intent.clone());
-        Some(named.with_steps(steps.collect()))
+        Some(named.with_steps(steps))
     }
 
     /// Whether a way leads to `node` for the robot of `input` with `mission`'s payload: from
@@ -393,7 +416,9 @@ impl FleetCore {
         };
         let task = |id: TaskId| dag.task(id);
         let Some(first) = delivery.drive.or(delivery.drop).and_then(task) else {
-            return false;
+            // Nothing of the work is left: from where the robot stands.
+            let stands = input.filter(|input| input.place_now().is_some());
+            return stands.is_some_and(|input| world.start_toward(input, node).is_some());
         };
         let reach = input.map_or_else(Reach::any, Reach::of);
         let leads = |from: &str| from == node || world.route_for(from, node, &reach).is_ok();
@@ -640,8 +665,11 @@ impl FleetCore {
             at,
             equipment: noted.and_then(|e| e.equipment),
         };
-        // The order of a wrong payload fails as its last mission is released.
-        if hold.outcome == HeldOutcome::PayloadMismatch {
+        // The order fails as its last mission is released.
+        if matches!(
+            hold.outcome,
+            HeldOutcome::PayloadMismatch | HeldOutcome::MissionFailed
+        ) {
             self.endings.insert(order, ending);
             return;
         }

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use probe_fleet_interface::handover::features::PAYLOAD_SCAN;
-use probe_fleet_interface::{ScanRequest, TaskSpec};
+use probe_fleet_interface::{ScanReport, ScanRequest, TaskSpec};
 use probe_host_interface::{HostIdentityState, HostPayloadIdentity};
 
 use super::{
@@ -19,6 +19,7 @@ use crate::mission::{Mission, PayloadConfirmation, TaskScan};
 use crate::order::StepKind;
 use crate::payload_hold::{EndReason, HeldOutcome};
 use crate::site_policy::OnMismatch;
+use crate::task::TaskState;
 
 /// How many readings a robot makes of an identifier before it gives up.
 const SCAN_TRIES: u8 = 3;
@@ -48,18 +49,19 @@ impl IdentityStop {
         }
     }
 
-    /// Writes this on `hold`, whatever it is held for. Work that is not wanted any
-    /// more ends as that already says.
+    /// Writes this on `hold`, whatever it is held for, once. Work that is to end some
+    /// other way already still does, and waits for a word all the same.
     pub(super) fn stamp(self, hold: &mut Hold) {
-        if hold.outcome != HeldOutcome::MissionFailed || hold.withdrawn {
-            return;
-        }
         match self {
-            Self::Mismatch => {
-                hold.outcome = HeldOutcome::PayloadMismatch;
+            Self::Mismatch if !hold.is_wrong() => {
+                hold.mismatched = true;
+                if hold.outcome == HeldOutcome::MissionFailed && !hold.withdrawn {
+                    hold.outcome = HeldOutcome::PayloadMismatch;
+                }
                 // A word given before this was known is no answer to it.
                 hold.place_given = false;
             }
+            Self::Mismatch => {}
             Self::Unread => hold.unread = true,
         }
     }
@@ -76,17 +78,54 @@ pub struct IdEntered {
     pub went_on: bool,
 }
 
-/// The latest reading of `mission`'s payload, with the identifier a person gave it
-/// where one did, and whether one did.
-fn latest_reading(mission: &Mission) -> Option<(&TaskScan, Option<&str>, bool)> {
-    let scan = mission.scans().iter().max_by_key(|scan| scan.at_ms)?;
-    let said = mission
-        .confirmed()
-        .filter(|said| said.task_id == scan.report.task_id && said.attempt == scan.report.attempt);
-    Some(match said {
-        Some(said) => (scan, Some(said.payload_id.as_str()), true),
-        None => (scan, scan.report.id.as_deref(), false),
-    })
+/// What is known of which payload a pick took on.
+struct Reading<'a> {
+    /// The pick.
+    task: Uuid,
+    /// And its try.
+    attempt: u32,
+    /// The identifier; `None` where nobody could read it.
+    id: Option<&'a str>,
+    /// A person said it, not the robot.
+    said: bool,
+    /// Wall clock, Unix ms, the fleet learned it.
+    at_ms: u64,
+}
+
+/// What is known of the payload the last pick of `mission` that went out took on.
+///
+/// Only the last try of that pick speaks: one before it may have taken on another
+/// payload. A pick done that asked for a reading and brought none left its payload
+/// unread: the robot was stopped as it read, and a person found the payload aboard. One
+/// that asked for none says nothing.
+fn reading_of(mission: &Mission) -> Option<Reading<'_>> {
+    let dag = mission.dag();
+    let order = dag.topological_order().ok()?;
+    let mut steps = order.iter().rev().filter_map(|id| dag.task(*id));
+    let pick = steps.find(|t| {
+        Some(t.task_type()) == StepKind::Pick.action_task_type()
+            && (t.state() != TaskState::Pending || t.went_out_before())
+    })?;
+    let (task, attempt) = (pick.id().as_uuid(), pick.attempt());
+    let reading = |id, said, at_ms| Reading {
+        task,
+        attempt,
+        id,
+        said,
+        at_ms,
+    };
+    let said = mission.confirmed();
+    if let Some(said) = said.filter(|said| (said.task_id, said.attempt) == (task, attempt)) {
+        return Some(reading(Some(said.payload_id.as_str()), true, said.at_ms));
+    }
+    let mut scans = mission.scans().iter();
+    if let Some(scan) =
+        scans.find(|scan| (scan.report.task_id, scan.report.attempt) == (task, attempt))
+    {
+        return Some(reading(scan.report.id.as_deref(), false, scan.at_ms));
+    }
+    let unread = pick.state() == TaskState::Completed && pick.scan_asked();
+    unread.then(|| reading(None, false, pick.done_at_ms().unwrap_or_default()))
 }
 
 impl FleetCore {
@@ -109,6 +148,19 @@ impl FleetCore {
             sources: vec![source],
             tries: SCAN_TRIES,
         })
+    }
+
+    /// Keeps on the task whether the pick `spec` asks for a reading as it goes out: one
+    /// that ends without it has left its payload unread.
+    pub(super) fn note_scan_asked(&mut self, spec: &TaskSpec) {
+        let asked = spec.scan.is_some();
+        if self
+            .find_task(spec.task_id)
+            .is_some_and(|t| t.scan_asked() != asked)
+            && let Some(task) = self.find_task_mut(spec.task_id)
+        {
+            task.note_scan_asked(asked);
+        }
     }
 
     /// Keeps each reading the robots' reports carry on the mission of its task,
@@ -146,7 +198,7 @@ impl FleetCore {
             if let Some(mission) = self.missions.of_id_mut(mission) {
                 mission.keep_scan(scan);
             }
-            self.act_on_reading(mission);
+            self.outdate_answer(mission, report);
             let order = self.orders.record_of_mission(mission);
             if let Some(order) = order.map(|record| record.order().id()) {
                 self.report_scan(order);
@@ -154,51 +206,152 @@ impl FleetCore {
         }
     }
 
-    /// Has the work of `mission` stop for what was read of its payload, if it is to
-    /// and the payload is still with the robot: a hold takes it up at once, work
-    /// under way once it can be stopped ([`Self::hold_those_to_wait`]).
-    fn act_on_reading(&mut self, mission: MissionId) {
-        let Some(stop) = self.identity_stop(mission) else {
-            return;
-        };
-        let ended = self
-            .missions
-            .of_id(mission)
-            .is_none_or(|m| m.state().is_terminal());
-        if ended || self.withdrawn.contains_key(&mission) {
+    /// Has what was said of the payload of `mission` before the reading just kept say
+    /// nothing any more: where a wrong one was to go is no answer to another found since,
+    /// and work sent on for a wrong one is ordinary work again where it was that no more.
+    ///
+    /// `scan` is that reading: one of a try that is over changes nothing.
+    fn outdate_answer(&mut self, mission: MissionId, scan: &ScanReport) {
+        let now = self.missions.of_id(mission).and_then(reading_of);
+        if now.is_none_or(|now| (now.task, now.attempt) != (scan.task_id, scan.attempt)) {
             return;
         }
-        if let Some(hold) = self.held.get_mut(&mission) {
-            if hold.judgement != PayloadJudgement::Absent {
-                stop.stamp(hold);
-                self.to_wait.remove(&mission);
+        let wrong = self.reads_as(mission) == Some(IdentityStop::Mismatch);
+        if wrong {
+            let on = self.winding_up.get_mut(&mission);
+            let holds = on.into_iter().chain(self.held.get_mut(&mission));
+            for hold in holds.filter(|hold| hold.is_wrong()) {
+                hold.place_given = false;
             }
-        } else if let Some(redirect) = self.redirects.get_mut(&mission) {
-            stop.stamp(&mut redirect.hold);
-        } else if self.may_carry(mission).is_some() {
-            self.to_wait.insert(mission);
+        } else if let Some(hold) = self.winding_up.get_mut(&mission) {
+            hold.mismatched = false;
+            if hold.outcome == HeldOutcome::PayloadMismatch {
+                self.winding_up.remove(&mission);
+            }
         }
     }
 
-    /// Why the work of `mission` is not to take its payload where the order says, by
-    /// the latest reading and the site's word on a wrong one.
-    pub(super) fn identity_stop(&self, mission: MissionId) -> Option<IdentityStop> {
-        let (_, read, _) = latest_reading(self.missions.of_id(mission)?)?;
-        let Some(read) = read else {
+    /// Writes on each hold what was read of its payload, where that is still with the
+    /// robot and is to stop the work: a reading may come after the hold, and the site's
+    /// word on it after both. So it is on what a person sent on. Nothing here lets a hold
+    /// go: what stopped the work may have done so already.
+    pub(super) fn take_up_readings(&mut self) {
+        let sent_on = self.redirects.iter().map(|(m, r)| (m, &r.hold));
+        let holds = self.held.iter().chain(sent_on);
+        let new: Vec<(MissionId, IdentityStop)> = holds
+            .filter(|(_, hold)| hold.judgement != PayloadJudgement::Absent)
+            .filter_map(|(mission, hold)| {
+                let stop = self.identity_stop(*mission)?;
+                let known = match stop {
+                    IdentityStop::Mismatch => hold.is_wrong(),
+                    IdentityStop::Unread => hold.unread,
+                };
+                (!known).then_some((*mission, stop))
+            })
+            .collect();
+        for (mission, stop) in new {
+            let sent_on = self.redirects.get_mut(&mission).map(|r| &mut r.hold);
+            if let Some(hold) = self.held.get_mut(&mission).or(sent_on) {
+                stop.stamp(hold);
+            }
+            self.tell_unread_with_no_reading(mission);
+        }
+    }
+
+    /// The missions under way that are to stop for what was read of the payload aboard,
+    /// and have not been told since where it goes.
+    pub(super) fn to_stop_for_a_reading(&self) -> Vec<MissionId> {
+        let live = self.missions.iter().filter(|m| !m.state().is_terminal());
+        live.map(Mission::id)
+            .filter(|m| {
+                !self.held.contains_key(m)
+                    && !self.withdrawn.contains_key(m)
+                    && !self.redirects.contains_key(m)
+                    && self
+                        .identity_stop(*m)
+                        .is_some_and(|stop| stop == IdentityStop::Unread || !self.answered(*m))
+            })
+            .collect()
+    }
+
+    /// Whether it is said where the wrong payload of `mission`, which goes on, is to go.
+    fn answered(&self, mission: MissionId) -> bool {
+        let on = self.winding_up.get(&mission);
+        on.is_some_and(|hold| hold.is_wrong() && hold.place_given)
+    }
+
+    /// What the last reading of `mission`'s payload says against taking it where the
+    /// order says, whatever the site makes of it.
+    fn reads_as(&self, mission: MissionId) -> Option<IdentityStop> {
+        let Some(read) = reading_of(self.missions.of_id(mission)?)?.id else {
             return Some(IdentityStop::Unread);
         };
         let record = self.orders.record_of_mission(mission)?;
         let expected = record.order().spec().payload_id.as_deref()?;
-        let waits = expected != read && self.site.on_mismatch == OnMismatch::Wait;
-        waits.then_some(IdentityStop::Mismatch)
+        (expected != read).then_some(IdentityStop::Mismatch)
     }
 
-    /// Takes `mission` off those that are to stop and wait, now that it is said where
-    /// its payload goes, unless it has yet to stop for what was read of it.
-    pub(super) fn no_longer_to_wait(&mut self, mission: MissionId) {
-        if self.held.contains_key(&mission) || self.identity_stop(mission).is_none() {
-            self.to_wait.remove(&mission);
+    /// Whether the fleet reads payloads of the type `mission` carries. A robot may say what
+    /// it read all the same, by numbers of its own: that is kept and told, and stops
+    /// nothing.
+    fn reads_payload_of(&self, mission: MissionId) -> bool {
+        let payload = self.payload_type_of(mission);
+        payload.is_some_and(|payload| self.payload_facts.scan_by(&payload).is_some())
+    }
+
+    /// Why the work of `mission` is not to take its payload where the order says, by
+    /// the last reading and the site's word on a wrong one. Nothing is judged before the
+    /// handover: it brings that word and the types that are read.
+    pub(super) fn identity_stop(&self, mission: MissionId) -> Option<IdentityStop> {
+        let stop = self.reads_as(mission)?;
+        let carries_on =
+            stop == IdentityStop::Mismatch && self.site.on_mismatch != OnMismatch::Wait;
+        let read = self.missions.of_id(mission).and_then(reading_of);
+        let counts = read.is_some_and(|read| read.said) || self.reads_payload_of(mission);
+        (counts && !carries_on && !self.awaiting_handover).then_some(stop)
+    }
+
+    /// Whether `mission` comes to its end with a payload aboard that the handover may yet
+    /// have it stop for. Nothing more of its work goes out meanwhile, and ended it could
+    /// not be held.
+    pub(super) fn ends_unjudged(&self, mission: &Mission) -> bool {
+        self.awaiting_handover
+            && !mission.state().is_terminal()
+            && mission.is_completable()
+            && crate::payload_hold::ends_laden(mission)
+            && self.reads_as(mission.id()).is_some()
+    }
+
+    /// Takes the upstream's word of where the payload of `mission` goes for its answer to
+    /// a wrong one it was told of, where the work has yet to stop for that: it goes on
+    /// there, and its order ends as that of a wrong payload.
+    pub(super) fn take_as_answer(&mut self, mission: MissionId) {
+        if self.held.contains_key(&mission)
+            || self.identity_stop(mission) != Some(IdentityStop::Mismatch)
+        {
+            return;
         }
+        let Some((robot, judged)) = self.may_carry(mission) else {
+            return;
+        };
+        let since_ms = self.clock.sim_time_ms();
+        let on = self.winding_up.entry(mission).or_insert_with(|| Hold {
+            robot,
+            cause: EndReason::PayloadMismatch,
+            judgement: judged.judgement,
+            place: judged.at.place,
+            grounds: judged.at.grounds,
+            outcome: HeldOutcome::MissionFailed,
+            since_ms,
+            resumable: false,
+            withdrawn: false,
+            place_given: false,
+            unread: false,
+            mismatched: false,
+            word_to_come: false,
+        });
+        IdentityStop::Mismatch.stamp(on);
+        on.place_given = true;
     }
 
     /// A person says which payload the robot of held `mission` has, where reading it
@@ -216,9 +369,9 @@ impl FleetCore {
     ) -> Result<IdEntered, HoldError> {
         let id = MissionId::from_uuid(mission);
         let found = self.missions.of_id(id).ok_or(HoldError::NotHeld)?;
-        let reading = latest_reading(found).map(|(scan, read, said)| {
-            let same = said && read == Some(payload_id);
-            (scan.report.task_id, scan.report.attempt, same)
+        let reading = reading_of(found).map(|r| {
+            let same = r.said && r.id == Some(payload_id);
+            (r.task, r.attempt, same)
         });
         if let Some((.., true)) = reading {
             let held = self.held.get(&id).map(|hold| hold.robot);
@@ -244,33 +397,60 @@ impl FleetCore {
         if let Some(found) = self.missions.of_id_mut(id) {
             found.keep_confirmation(confirmation);
         }
-        let stop = self.identity_stop(id);
-        let hold = self.held.get_mut(&id).ok_or(HoldError::NotHeld)?;
-        hold.unread = false;
-        if let Some(stop) = stop {
-            stop.stamp(hold);
-        }
-        if hold.cause == EndReason::PayloadUnread {
-            match hold.outcome {
-                HeldOutcome::PayloadMismatch => hold.cause = EndReason::PayloadMismatch,
-                HeldOutcome::DeadlineExceeded => hold.cause = EndReason::DeadlineExceeded,
-                _ => {}
-            }
-        }
-        let goes = hold.cause == EndReason::PayloadUnread && hold.may_go_on();
-        let (cause, at) = (hold.cause, hold.located());
         tracing::info!(%mission, %robot, payload_id, "a person says which payload is aboard");
-        if goes {
-            self.go_on(mission, true)?;
-        } else if let Some(record) = self.orders.record_of_mission(id) {
-            let (order, external_id) = (record.order().id(), record.external_id().to_owned());
-            self.report_held(&external_id, order, cause, at);
+        // From here on the word is kept, and what stands against going on is the hold's to
+        // say.
+        let goes = self.is_identified(id);
+        let went_on = goes
+            && self
+                .go_on(mission, true)
+                .inspect_err(
+                    |e| tracing::warn!(%mission, "its payload is known, and it stays held: {e}"),
+                )
+                .is_ok();
+        // Going on, it was told already where the site has the upstream hear of holds.
+        let told = went_on && self.site.exception_report == ExceptionReport::Notify;
+        let order = self.orders.record_of_mission(id).map(|r| r.order().id());
+        if let Some(order) = order.filter(|_| !told) {
+            self.report_scan(order);
         }
         Ok(IdEntered {
             robot,
             repeated: false,
-            went_on: goes,
+            went_on,
         })
+    }
+
+    /// Lets the hold of `mission` wait no more for which payload is aboard, now that a
+    /// person has said, and says whether the work goes on by that: where nothing but that
+    /// held it, or where it waited for the upstream's word of where the payload goes too
+    /// and has that. Otherwise the hold says what it stands for.
+    fn is_identified(&mut self, mission: MissionId) -> bool {
+        let stop = self.identity_stop(mission);
+        let Some(hold) = self.held.get_mut(&mission) else {
+            return false;
+        };
+        hold.unread = false;
+        if let Some(stop) = stop {
+            stop.stamp(hold);
+        }
+        let goes = hold.judgement == PayloadJudgement::Present
+            && hold.may_go_on()
+            && match hold.cause {
+                EndReason::PayloadUnread => true,
+                EndReason::UpstreamCancel | EndReason::DeadlineExceeded => hold.place_given,
+                _ => false,
+            };
+        if !goes && hold.cause == EndReason::PayloadUnread {
+            hold.cause = match hold.outcome {
+                _ if hold.is_wrong() => EndReason::PayloadMismatch,
+                _ if hold.withdrawn => EndReason::UpstreamCancel,
+                HeldOutcome::DeadlineExceeded => EndReason::DeadlineExceeded,
+                HeldOutcome::Cancelled { .. } => EndReason::WorldSwap,
+                _ => hold.cause,
+            };
+        }
+        goes
     }
 
     /// Stands one alarm per order whose robot has a payload read to be another than
@@ -283,14 +463,14 @@ impl FleetCore {
                 continue;
             }
             for mission in record.missions() {
-                let read = self
-                    .missions
-                    .of_id(*mission)
-                    .filter(|m| !m.state().is_terminal() && !m.scans().is_empty());
-                if read.is_none() {
+                let live = self.missions.of_id(*mission);
+                let live = live.filter(|m| !m.state().is_terminal());
+                let hold = self.held.get(mission);
+                let judged = hold.is_some_and(Hold::of_identity) || self.reads_payload_of(*mission);
+                if !judged || live.and_then(reading_of).is_none() {
                     continue;
                 }
-                let robot = match self.held.get(mission) {
+                let robot = match hold {
                     Some(hold) => {
                         (hold.judgement != PayloadJudgement::Absent).then_some(hold.robot)
                     }
@@ -370,7 +550,26 @@ impl FleetCore {
         }
     }
 
-    /// Which payload `order_id` names and which one is aboard by the latest reading,
+    /// Tells the upstream that the payload of `mission` is unread where no reading said
+    /// so: the pick it asked one of ended without.
+    pub(super) fn tell_unread_with_no_reading(&mut self, mission: MissionId) {
+        let Some(found) = self.missions.of_id(mission) else {
+            return;
+        };
+        let read = reading_of(found);
+        let of_it = |r: &Reading<'_>| {
+            let mut scans = found.scans().iter();
+            r.id.is_none()
+                && !scans.any(|s| (s.report.task_id, s.report.attempt) == (r.task, r.attempt))
+        };
+        let order = self.orders.record_of_mission(mission);
+        let order = order.filter(|_| read.as_ref().is_some_and(of_it));
+        if let Some(order) = order.map(|record| record.order().id()) {
+            self.report_scan(order);
+        }
+    }
+
+    /// Which payload `order_id` names and which one is aboard by the last reading,
     /// or by the person who said where that failed; `None` for an order that names
     /// none and of which none was read.
     pub(super) fn payload_identity(&self, order_id: Uuid) -> Option<HostPayloadIdentity> {
@@ -380,9 +579,12 @@ impl FleetCore {
             .missions()
             .iter()
             .filter_map(|id| self.missions.of_id(*id))
-            .filter_map(latest_reading)
-            .max_by_key(|(scan, ..)| scan.at_ms);
-        let Some((_, scanned, said)) = read else {
+            .filter_map(reading_of)
+            .max_by_key(|read| read.at_ms);
+        let Some(Reading {
+            id: scanned, said, ..
+        }) = read
+        else {
             return expected.map(|expected| HostPayloadIdentity {
                 expected: Some(expected),
                 scanned: None,
@@ -411,3 +613,5 @@ impl FleetCore {
 mod stop_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod word_tests;
