@@ -184,6 +184,10 @@ pub struct Port {
     /// measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact_offset: Option<ContactOffset>,
+    /// Whether the equipment senses a payload at this port. The reading goes to the
+    /// upstream, not to the fleet (ADR-085). A fact of the unit; absent = it does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub senses_payload: bool,
     /// Workspace polygon around the port (optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<Polygon>,
@@ -672,6 +676,7 @@ mod tests {
                 y: -40,
                 z: 1250,
             }),
+            senses_payload: false,
         };
         let json = serde_json::to_string(&port).unwrap();
         let parsed: Port = serde_json::from_str(&json).unwrap();

@@ -632,6 +632,8 @@ pub enum PayloadEvidence {
     Person,
     /// Inferred from how far the work got.
     Progress,
+    /// The port has a payload sensor of its own, which the fleet does not read.
+    PortSensor,
 }
 
 /// How far an order had got when we withdrew it — the fleet's verdict

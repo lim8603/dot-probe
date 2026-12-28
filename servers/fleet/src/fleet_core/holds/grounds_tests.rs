@@ -2,9 +2,10 @@
 //! says it, since when, and the node its robot stands at.
 
 use super::super::tests::{
-    core_with_world, fail_handover, handshake_report, held_transport, held_transport_in, input,
-    labelled_port, line_world, loader, pinned, report, rf_loader, run_dispatches, steps_order,
-    through_the_ledger, transport_past_the_pickup_in, with_upstream, withdrawn_mid,
+    core_with_world, ends, fail_handover, handshake_report, held_transport, held_transport_in,
+    input, labelled_port, line_world, loader, pinned, report, rf_loader, run_dispatches,
+    steps_order, through_the_ledger, transport_past_the_pickup_in, with_upstream, withdrawn_mid,
+    withdrawn_mid_step,
 };
 use super::super::{
     Ending, ExceptionReport, FleetCore, HostOrderState, LadenCancel, ProtocolExecutor,
@@ -194,9 +195,18 @@ fn a_sensor_that_reads_the_payload_aboard_is_the_evidence() {
 
 /// An order that picks at M and drops at B. `signalled`: both ports trade signals.
 fn picking_at_m(signalled: bool) -> (FleetCore, QueuedHost, Uuid) {
+    picking(signalled, false)
+}
+
+/// The line world with a pick's port at M and a drop's port. `senses`: both ports have a
+/// payload sensor of their own.
+fn transfer_world(signalled: bool, senses: bool) -> WorldContext {
     let mut source = labelled_port("P-SRC", "Source");
     source.node_id = "M".to_owned();
     let mut ports = [source, labelled_port("P-DST", "Destination")];
+    for port in &mut ports {
+        port.senses_payload = senses;
+    }
     if signalled {
         for (port, equipment) in ports.iter_mut().zip(["EQ-1", "EQ-2"]) {
             port.equip_id = Some(equipment.to_owned());
@@ -210,10 +220,15 @@ fn picking_at_m(signalled: bool) -> (FleetCore, QueuedHost, Uuid) {
             });
         }
     }
-    let mut core = notifying();
     let (graph, zones) = line_world();
     let world = WorldContext::with_ports(graph, zones, &ports);
-    core.install_world(world.with_protocols(vec![pinned("p-1")]));
+    world.with_protocols(vec![pinned("p-1")])
+}
+
+/// [`picking_at_m`] with ports that sense payloads where `senses`.
+fn picking(signalled: bool, senses: bool) -> (FleetCore, QueuedHost, Uuid) {
+    let mut core = notifying();
+    core.install_world(transfer_world(signalled, senses));
     let host = steps_order(
         &mut core,
         "MES-H",
@@ -545,9 +560,330 @@ fn the_evidence_is_named_alike_inside_and_to_the_upstream() {
         (PayloadEvidence::Handshake, "handshake"),
         (PayloadEvidence::Person, "person"),
         (PayloadEvidence::Progress, "progress"),
+        (PayloadEvidence::PortSensor, "port_sensor"),
     ] {
         assert_eq!(serde_json::to_value(ours).unwrap(), name);
         let theirs = HostPayloadEvidence::from(ours);
         assert_eq!(serde_json::to_value(theirs).unwrap(), name);
+    }
+}
+
+/// Has `robot` do what it is sent. The frame that reports a step done reads the load sensor
+/// as `reads` says for the step's type; the first step of type `fails` fails. Returns once
+/// the work is held or nothing is left to send.
+fn carry_out(
+    core: &mut FleetCore,
+    robot: Uuid,
+    reads: impl Fn(&str) -> Option<bool>,
+    fails: Option<&str>,
+) {
+    let mut pending: Vec<RobotTaskEvent> = Vec::new();
+    let mut load = None;
+    for _ in 0..12 {
+        let mut tick = rf_loader(robot, 0.0);
+        tick.task_events = std::mem::take(&mut pending);
+        tick.reported_load = load.take();
+        let decision = core.begin_tick(&[tick]);
+        for dispatch in &decision.dispatches {
+            core.confirm_dispatch(dispatch.task_uuid, robot);
+        }
+        core.finish_tick();
+        if !core.held().is_empty() {
+            return;
+        }
+        for dispatch in &decision.dispatches {
+            let task_id = dispatch.task_uuid;
+            let kind = dispatch.spec.task_type.as_str();
+            pending.push(RobotTaskEvent::TaskStarted {
+                robot_id: robot,
+                task_id,
+            });
+            if fails == Some(kind) {
+                pending.push(RobotTaskEvent::TaskFailed {
+                    door: None,
+                    robot_id: robot,
+                    task_id,
+                    error: "failed".into(),
+                    handshake: None,
+                    attempt: 0,
+                });
+            } else {
+                load = reads(kind);
+                pending.push(RobotTaskEvent::TaskCompleted {
+                    robot_id: robot,
+                    task_id,
+                });
+            }
+        }
+    }
+}
+
+/// What the order says of the payload as it completes, its drop reported with the load
+/// sensor reading `read`.
+fn told_of_a_drop(signalled: bool, senses: bool, read: Option<bool>) -> HostPayloadEvidence {
+    let (mut core, host, robot) = picking(signalled, senses);
+    carry_out(
+        &mut core,
+        robot,
+        |kind| read.filter(|_| kind == "drop"),
+        None,
+    );
+    let last = host.status_of("MES-H").expect("a report");
+    assert_eq!(last.state, HostOrderState::Completed);
+    let grounds = last.payload_grounds.expect("said");
+    grounds.evidence.expect("evidence")
+}
+
+/// A drop rests on the signals where the equipment traded them; else on the robot's sensor
+/// where it reads empty as the drop is reported; else on the port's own sensor where it has
+/// one; else on the work alone.
+#[test]
+fn a_drop_says_the_first_thing_that_bears_it_out() {
+    use HostPayloadEvidence::{Handshake, PortSensor, Progress, RobotSensor};
+    for (signalled, senses, read, expected) in [
+        (true, true, Some(false), Handshake),
+        (false, true, Some(false), RobotSensor),
+        (false, false, Some(false), RobotSensor),
+        (false, true, Some(true), PortSensor),
+        (false, true, None, PortSensor),
+        (false, false, Some(true), Progress),
+        (false, false, None, Progress),
+    ] {
+        assert_eq!(
+            told_of_a_drop(signalled, senses, read),
+            expected,
+            "signalled {signalled}, senses {senses}, read {read:?}"
+        );
+    }
+}
+
+/// A pick is borne out by a sensor that reads the payload aboard as it is reported.
+#[test]
+fn a_pick_says_the_first_thing_that_bears_it_out() {
+    for (senses, read, expected) in [
+        (false, Some(true), "robot_sensor"),
+        (true, Some(true), "robot_sensor"),
+        (true, Some(false), "port_sensor"),
+        (true, None, "port_sensor"),
+        (false, Some(false), "progress"),
+    ] {
+        let (mut core, _host, robot) = picking(false, senses);
+        let mut picked = false;
+        run_until_held_reading(&mut core, robot, read, &mut picked);
+        assert_eq!(evidence(&core), by(expected, 1_000), "{senses} {read:?}");
+    }
+}
+
+/// Fails the drive after the pick, the pick reported with the load sensor reading `read`.
+fn run_until_held_reading(
+    core: &mut FleetCore,
+    robot: Uuid,
+    read: Option<bool>,
+    picked: &mut bool,
+) {
+    let mut pending: Vec<RobotTaskEvent> = Vec::new();
+    let mut load = None;
+    for _ in 0..12 {
+        let mut tick = rf_loader(robot, 0.0);
+        tick.task_events = std::mem::take(&mut pending);
+        tick.reported_load = load.take();
+        let decision = core.begin_tick(&[tick]);
+        for dispatch in &decision.dispatches {
+            core.confirm_dispatch(dispatch.task_uuid, robot);
+        }
+        core.finish_tick();
+        if !core.held().is_empty() {
+            return;
+        }
+        for dispatch in &decision.dispatches {
+            let task_id = dispatch.task_uuid;
+            pending.push(RobotTaskEvent::TaskStarted {
+                robot_id: robot,
+                task_id,
+            });
+            if *picked {
+                pending.push(RobotTaskEvent::TaskFailed {
+                    door: None,
+                    robot_id: robot,
+                    task_id,
+                    error: "failed".into(),
+                    handshake: None,
+                    attempt: 0,
+                });
+            } else {
+                *picked = dispatch.spec.task_type == "pick";
+                if *picked {
+                    load = read;
+                }
+                pending.push(RobotTaskEvent::TaskCompleted {
+                    robot_id: robot,
+                    task_id,
+                });
+            }
+        }
+    }
+    panic!("the work was never held");
+}
+
+/// A person who has the work go on without saying where the payload is vouches for nothing,
+/// and the port's sensor does not speak for a step the robot never reported done.
+#[test]
+fn a_step_taken_for_done_at_a_resume_does_not_rest_on_the_ports_sensor() {
+    let failed = handshake_report(TransferPhase::After, PayloadHolder::Robot);
+    let (mut core, _host, robot) = picking(false, true);
+    run_until_held(&mut core, robot, at_1000, |kind| {
+        (kind == "pick").then(|| Some(failed.clone()))
+    });
+    let mission = row(&core).mission_id.parse().unwrap();
+    core.resume_held(mission).unwrap();
+    run_until_held(&mut core, robot, at_2000, |_| Some(None));
+    assert_eq!(evidence(&core), by("progress", 1_000));
+
+    let (mut core, _host, robot) = picking(false, true);
+    run_until_held(&mut core, robot, at_1000, |kind| {
+        (kind == "pick").then(|| Some(failed.clone()))
+    });
+    core.set_wall_clock(at_2000);
+    let mission = row(&core).mission_id.parse().unwrap();
+    core.resume_from(mission, Some(PayloadFound::OnRobot))
+        .unwrap();
+    run_until_held(&mut core, robot, at_2000, |_| Some(None));
+    assert_eq!(evidence(&core), by("person", 2_000));
+}
+
+/// The port's fact is noted as the step goes out: a layout that changes under it does not
+/// change what its end rests on.
+#[test]
+fn a_port_that_changes_after_the_step_went_out_keeps_what_it_was() {
+    for (before, after, expected) in [(true, false, "port_sensor"), (false, true, "progress")] {
+        let (mut core, _host, robot) = picking(false, before);
+        let mut pending: Vec<RobotTaskEvent> = Vec::new();
+        let mut picked = false;
+        for _ in 0..12 {
+            let mut tick = rf_loader(robot, 0.0);
+            tick.task_events = std::mem::take(&mut pending);
+            let decision = core.begin_tick(&[tick]);
+            for dispatch in &decision.dispatches {
+                core.confirm_dispatch(dispatch.task_uuid, robot);
+            }
+            core.finish_tick();
+            if !core.held().is_empty() {
+                break;
+            }
+            for dispatch in &decision.dispatches {
+                let task_id = dispatch.task_uuid;
+                pending.push(RobotTaskEvent::TaskStarted {
+                    robot_id: robot,
+                    task_id,
+                });
+                pending.push(if picked {
+                    RobotTaskEvent::TaskFailed {
+                        door: None,
+                        robot_id: robot,
+                        task_id,
+                        error: "failed".into(),
+                        handshake: None,
+                        attempt: 0,
+                    }
+                } else {
+                    picked = dispatch.spec.task_type == "pick";
+                    if picked {
+                        core.install_world(transfer_world(false, after));
+                    }
+                    RobotTaskEvent::TaskCompleted {
+                        robot_id: robot,
+                        task_id,
+                    }
+                });
+            }
+        }
+        assert_eq!(
+            evidence(&core),
+            by(expected, 1_000),
+            "{before} then {after}"
+        );
+    }
+}
+
+/// What a step's end rests on is kept in the ledger, and a fleet started again reads it.
+#[test]
+fn what_a_step_rests_on_survives_a_restart() {
+    for (read, expected, keys) in [
+        (None, "port_sensor", vec!["port_senses"]),
+        (
+            Some(true),
+            "robot_sensor",
+            vec!["load_agreed", "port_senses"],
+        ),
+    ] {
+        let (mut core, _host, robot) = picking(false, true);
+        let mut picked = false;
+        run_until_held_reading(&mut core, robot, read, &mut picked);
+        let snapshot = through_the_ledger(&core, &[loader(robot, 0.0)]);
+        let mut next = core_with_world();
+        next.restore(snapshot);
+        assert_eq!(evidence(&next), by(expected, 1_000));
+        let mut tasks = next.missions().iter().flat_map(|m| m.dag().tasks());
+        let pick = tasks.find(|t| t.task_type() == "pick").expect("the pick");
+        let kept = serde_json::to_value(pick).unwrap();
+        for key in keys {
+            assert_eq!(kept[key], serde_json::json!(true), "{key}");
+        }
+    }
+    // A row from before reads as a port that senses nothing and a sensor that said nothing.
+    let old = serde_json::to_value(Task::new("pick")).unwrap();
+    assert!(old.get("port_senses").is_none() && old.get("load_agreed").is_none());
+}
+
+/// The upstream knows what the port's sensor says; the fleet does not, so a hold resting on
+/// it waits for a person as one resting on the work does.
+#[test]
+fn a_hold_resting_on_the_ports_sensor_does_not_go_on_by_itself() {
+    let (mut core, _host, robot) = picking(false, true);
+    let mut picked = false;
+    run_until_held_reading(&mut core, robot, None, &mut picked);
+    assert_eq!(evidence(&core), by("port_sensor", 1_000));
+    for _ in 0..5 {
+        core.begin_tick(&[rf_loader(robot, 0.0)]);
+        core.finish_tick();
+    }
+    assert_eq!(core.held().len(), 1);
+    assert!(row(&core).resumable, "the cause has cleared");
+}
+
+/// A pick the robot ends after the order was withdrawn: its own sensor's earlier word
+/// stands over the port's, and the port's stands over the work's.
+#[test]
+fn the_ports_sensor_does_not_replace_the_robots_word() {
+    use probe_host_interface::HostStepKind::{Drop, Pick};
+    for (read, expected) in [(Some(true), "robot_sensor"), (None, "port_sensor")] {
+        let mut core = notifying();
+        core.install_world(transfer_world(false, true));
+        let host = steps_order(&mut core, "MES-H", vec![(Pick, "P-SRC"), (Drop, "P-DST")]);
+        let robot = Uuid::new_v4();
+        let pick = withdrawn_mid_step(&mut core, &host, robot, loader, "pick");
+        if read.is_some() {
+            let mut stopped = loader(robot, 0.0);
+            stopped.task_events = vec![RobotTaskEvent::TaskFailed {
+                door: None,
+                robot_id: robot,
+                task_id: pick,
+                error: probe_fleet_interface::CANCELLED.into(),
+                handshake: None,
+                attempt: 0,
+            }];
+            stopped.reported_load = read;
+            core.begin_tick(&[stopped]);
+            core.finish_tick();
+        }
+        ends(
+            &mut core,
+            robot,
+            vec![RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: pick,
+            }],
+        );
+        assert_eq!(evidence(&core), by(expected, 1_000), "{read:?}");
     }
 }

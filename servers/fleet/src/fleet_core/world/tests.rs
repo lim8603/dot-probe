@@ -64,6 +64,7 @@ fn a_placement_out_of_service_takes_its_ports_with_it() {
         comm_id: None,
         workspace: None,
         contact_offset: None,
+        senses_payload: false,
     };
     let mut placement = equipment("EQ1");
     placement.enabled = false;
@@ -90,6 +91,7 @@ fn a_port_whose_contact_node_is_closed_is_unusable() {
         comm_id: None,
         workspace: None,
         contact_offset: None,
+        senses_payload: false,
     };
     let world = WorldContext::with_ports(graph, vec![], &[port]);
     assert_eq!(world.node_of("P1"), "P1", "nowhere to stand, so no port");
