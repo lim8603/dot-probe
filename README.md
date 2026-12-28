@@ -1,35 +1,50 @@
-# Probe
+# Probe (`dot-probe`) — Unified Robotics Operations
 
-Fleet control for mobile robots in factories, written in Rust: a fleet server, a
-site editor with a web console, the robot's own control server, and simulators
-to try all of it without a robot.
+> **One architecture. Different robots. Shared operations.**
+
+Probe is a simulation-first robotics framework built in Rust to bring different
+types of robots and automated equipment together under one operational system.
+
+It spans site modeling, task orchestration, traffic coordination, resource
+management, and operational monitoring — providing a common foundation for
+running multiple robotic systems together. The same core control and safety
+logic works with both simulated and physical devices, making it possible to
+develop and test complex multi-robot scenarios in simulation before deploying
+them in the real world.
+
+**Status:** Public pre-release (`v0.1.0`) · Active development · Simulation-first · Open source (`MIT` / `Apache-2.0`)
 
 ![The live map of a battery plant: robots drive along links between workstations, junctions turn orange when reserved and blue when a robot is in them, and robots with an alarm are ringed in amber](docs/images/fleet.gif)
 
 <sub>A generated battery plant with 50 virtual robots, half a minute at three times the speed.</sub>
 
-> **Pre-release (0.1.0).** Probe is under active development and is not meant
-> to run a real site. It carries no safety certification, its APIs and data
-> formats may change without notice, and its defaults are for development
-> only. See [Known limitations](#known-limitations) before running it anywhere
-> other people or machines can reach.
+> **Pre-release (0.1.0).** Probe is open source and under active development,
+> and is not meant to run a real site yet. It carries no safety certification,
+> its APIs and data formats may change without notice, and its defaults are for
+> development only. See [Known limitations](#known-limitations) before running
+> it anywhere other people or machines can reach.
 
 ## What it does
 
-- **Runs a fleet.** Takes orders from the system above, turns them into
-  missions, picks a robot for each, and keeps the robots out of each other's way
-  on a map of nodes and links. Orders are kept in a ledger, so a restarted fleet
-  server goes on with those under way.
-- **Prepares a site.** Draw the layout over a CAD background, place equipment and
-  chargers, and define robot models and jobs. A set of checks has to pass before
-  a layout goes live.
-- **Shows what happens, and what happened.** A live map with robots, orders and
-  alarms, and a rewind on the same map.
-- **Simulates first.** A virtual robot runs the robot server's own control and
-  safety code on virtual devices, and reaches the fleet over the same MQTT link
-  as a real one.
-- **Updates software.** Signed packages, installed by an agent on each host that
-  checks the signature again and rolls back when a health check fails.
+- **Site modeling and validation.** Draw a site layout over a CAD background,
+  place equipment, docks, and chargers, and define robot models and job
+  templates. Automated promotion checks have to pass before a layout goes live.
+- **Task orchestration and resource management.** Take orders from an upstream
+  system, break them into missions, and assign robots, chargers, and equipment.
+  Orders are stored in a ledger so a restarted fleet server resumes work already
+  under way.
+- **Traffic coordination.** Coordinate multiple robots — including Probe's own
+  and VDA 5050 robots — across a map of nodes, links, and junctions to keep them
+  out of each other's way.
+- **Operational monitoring and rewind.** Follow live robots, orders, and alarms
+  on the web console map, and rewind past operations on the same map to inspect
+  what happened.
+- **Simulation-first execution.** Virtual robots run the same control and safety
+  code as the robot server against virtual devices, and connect to the fleet
+  over the same MQTT link as physical robots.
+- **Fleet software updates.** Deliver signed packages through an agent on each
+  host that verifies signatures before installation and rolls back automatically
+  if health checks fail.
 
 | ![The live map following one robot, turned so that the robot drives up the screen: its planned route and the junctions ahead, with its destination, speed, battery and load along the bottom](docs/images/follow.png) | ![The same map rewound by three minutes, framed in orange and marked as not real-time, with the events up to that moment beside it](docs/images/rewind.png) |
 |---|---|
@@ -38,6 +53,9 @@ to try all of it without a robot.
 | **Layout editor.** Nodes, links, junctions and docks. | **Promotion checks.** What has to hold before a layout goes live. |
 
 ## How it fits together
+
+Simulated and physical components share the same server contracts and core
+logic, so scenarios built in simulation run against the same operational stack:
 
 ```mermaid
 flowchart TB
@@ -96,28 +114,42 @@ with TLS and drills, see [deploy/README.md](deploy/README.md).
 
 To report a security problem, see [SECURITY.md](SECURITY.md).
 
-## Robots of other makers (VDA 5050)
+## Robot integration
 
-The fleet server takes robots that speak VDA 5050 3.0.1 over its embedded MQTT
-broker, beside Probe's own. So far this has run against simulated robots only,
-never against a real one.
+Probe separates fleet operations from robot-specific links through adapter
+ports (`ports/`), so different robots can share the same map, traffic rules,
+and console:
 
-| Item | VDA 5050 | Probe |
+- **Native robots (`conduit`).** Probe's own robot server (and `robot-sim`)
+  speaks a Protocol Buffers protocol over mTLS MQTT on the fleet's embedded
+  broker. It supports full fleet integration: layout bundle sync, piece-by-piece
+  route release, curved links and speed caps, direct fleet emergency stop and
+  release, and PIO signal handshakes with equipment ports, chargers, and doors.
+- **Third-party robots (VDA 5050 3.0.1).** The fleet server also accepts robots
+  speaking VDA 5050 3.0.1 over the same embedded MQTT broker
+  (`/tenants/{robot id}/vda5050/{topic}`, per-robot client certificates),
+  running side by side with native robots. So far this has been tested against
+  simulated VDA 5050 robots only, and equipment-signaling ports/chargers/doors
+  are not assigned over VDA 5050.
+
+<details>
+<summary>VDA 5050 3.0.1 adapter coverage (details)</summary>
+
+| Item | VDA 5050 | Probe's VDA 5050 adapter |
 |---|---|---|
 | Orders released piece by piece (base and horizon) | Yes | Yes |
 | Curved edges (`trajectory`) | Yes | Yes, for a robot whose factsheet lists it |
 | `pick`, `drop`, `startCharging`, `stopCharging` | Yes | Yes |
-| `cancelOrder`, `startPause`, `stopPause` | Yes | Yes |
+| `cancelOrder`, `startPause`, `stopPause`, `initializePosition` | Yes | Yes |
 | State, errors, battery, safety state, connection, factsheet | Yes | Yes, shown and raised as alarms |
 | Map check (the robot must have the fleet's map enabled) | Yes | Yes |
-| Emergency stop from the fleet | No such command | Asks for a pause and says so |
-| Ports, chargers and doors where the robot exchanges signals with equipment | Not defined | No: the robot gets no such work |
+| Emergency stop from the fleet | No such command | Asks for a pause and raises an alarm (native conduit robots handle fleet e-stop directly) |
+| Ports, chargers and doors where the robot exchanges signals with equipment | Not defined | Not assigned over VDA 5050 (supported on Probe's native conduit robots) |
 | Zones (`zoneSet`, `responses`), corridors, map download, certificate update | Yes | Not yet |
 | `visualization` | Yes | Not read |
 | How often a robot sends its state | On events, at least every 30 s | Needs one within 10 s: a robot slower than that gets no work |
 
-Topics are `/tenants/{robot id}/vda5050/{topic}`, and a robot signs in with its own
-client certificate.
+</details>
 
 ## Repository
 
@@ -134,11 +166,17 @@ client certificate.
 | `docs/` | Safety, security, hardware and policy documents, mostly in Korean |
 | `.cowork/` | Design decisions, plans and reviews, in Korean |
 
-## Plans
+## How it's built & Plans
 
-`.cowork/` holds how Probe is designed and built, work not started included. Plans
-there may change or be dropped, and are not a promise. Development started in
-March 2026.
+Probe is developed alongside multiple AI coding agents, with a focus on system
+architecture and core development. Requirements, design decisions, and project
+context are kept consistent across sessions using the open-source
+[`dot-cowork`](https://github.com/lim8603/dot-cowork) framework inside
+[`.cowork/`](.cowork/).
+
+`.cowork/` holds how Probe is designed and built, work not started included.
+Plans there may change or be dropped, and are not a promise. Development started
+in March 2026.
 
 ## Contributing
 
