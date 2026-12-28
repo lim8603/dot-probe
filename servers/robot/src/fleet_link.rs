@@ -666,7 +666,8 @@ pub struct Link {
     attempt: u32,
     /// The number of the last take.
     takes: u64,
-    /// The take whose handshake with equipment is under way.
+    /// The take whose handshake with equipment is under way, or done and waiting for the
+    /// payload it took on to be read.
     handshake: Option<Run>,
     /// Set to stop the charge that handshake runs: the fleet's cancel of a charge
     /// winds it down instead of being refused.

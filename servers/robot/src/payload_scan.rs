@@ -67,6 +67,9 @@ pub async fn read(
     for made in 1..=tries {
         if made > 1 {
             tokio::time::sleep(RETRY_AFTER).await;
+            if !on_task() {
+                return None;
+            }
         }
         reader.start(sources);
         let until = tokio::time::Instant::now() + READ_LIMIT;
@@ -245,6 +248,30 @@ mod tests {
         let began = tokio::time::Instant::now();
         assert_eq!(read(Some(&mut reader), &asked(3), on_task).await, None);
         assert!(began.elapsed() < READ_LIMIT);
+    }
+
+    /// The robot leaves the task as it waits to read again: it asks for no other read.
+    #[tokio::test(start_paused = true)]
+    async fn a_robot_that_leaves_between_two_reads_starts_no_other() {
+        let (mut reader, mut device) = link(BARCODE);
+        let reads = std::sync::Arc::new(AtomicU32::new(0));
+        let made = std::sync::Arc::clone(&reads);
+        tokio::spawn(async move {
+            let mut stub = StubIdentification::new("reader", BARCODE);
+            loop {
+                device.cycle(&mut stub);
+                if stub.read_state() == ReadState::Reading {
+                    made.fetch_add(1, Ordering::Relaxed);
+                    stub.finish(None);
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        let left = tokio::time::Instant::now() + RETRY_AFTER / 2;
+        let on_task = || tokio::time::Instant::now() < left;
+        assert_eq!(read(Some(&mut reader), &asked(3), on_task).await, None);
+        tokio::time::sleep(READ_LIMIT).await;
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
     }
 
     #[tokio::test(start_paused = true)]
