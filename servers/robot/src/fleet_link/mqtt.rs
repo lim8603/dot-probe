@@ -319,10 +319,10 @@ pub struct PortTools {
     pub sensing: port_work::TransferSensing,
     /// The check after the latest charge; `None` before the first.
     pub after_charge: watch::Sender<Option<SelfCheck>>,
-    /// The contact node of the dock the robot's last pick or drop ended in, failed, and
-    /// what that work knew of the port; `None` once other work there has run or it leaves.
-    /// Work that could not begin moved nothing, and leaves it as it was.
-    pub in_dock: Mutex<Option<(String, LeftInDock)>>,
+    /// The dock the robot's last pick or drop ended in, failed, and what that work knew of
+    /// the port; `None` once other work there has run or the robot sets off. Work that
+    /// could not begin moved nothing, and leaves it as it was.
+    pub in_dock: Mutex<Option<LeftInDock>>,
     /// How many handshakes at a port have ended.
     pub ended: std::sync::atomic::AtomicU64,
 }
@@ -1177,15 +1177,19 @@ impl Seat {
         let duty = *self.feed.duty.borrow();
         let answer = {
             let stays = self.stays_in_dock(&msg);
+            let device = self.feed.transfer.as_ref().map(AttachmentEnds::mode);
             let mut link = self.link();
             let alarms = self.answered_alarms();
             link.sense_load(self.feed.load().reported());
             link.sense_pose(self.feed.motion.borrow().pose);
             link.sense_dock(stays);
+            link.sense_device(device == Some(RuntimeMode::Active));
             let answer = link.take_dispatch(&msg, &duty, &alarms);
             // The robot stands there with work it was given: it says why.
-            if let (Some(stays), Dispatch::Refuse(reason)) = (stays, &answer)
-                && *reason == stays.to_string()
+            if let Dispatch::Refuse(reason) = &answer
+                && let Some(stays) = StaysInDock::ALL
+                    .into_iter()
+                    .find(|stays| *reason == stays.to_string())
             {
                 self.feed.control.report_work_fault(match stays {
                     StaysInDock::DeviceMoves => WorkFault::HaltedInDock,
@@ -1216,7 +1220,7 @@ impl Seat {
         )
         .await;
         if let Dispatch::Take(job) = answer {
-            if job.undocks {
+            if job.drives() {
                 self.leave_dock();
             }
             // Drills read the mission off this line to tell which order a task is of.
@@ -1256,22 +1260,17 @@ impl Seat {
         }
     }
 
-    /// Why the robot may not drive out of the dock at the start of `msg`'s route, as it
-    /// stands there; `None` when it may, or stands in none. A robot started there since its
-    /// work ended knows only its transfer device.
+    /// Why the robot may not take up the drive `msg` asks for in the dock its last work
+    /// ended in; `None` when it may, or no longer stands there. A robot started since that
+    /// work ended does not know of it.
     fn stays_in_dock(&self, msg: &pb::DispatchRequest) -> Option<StaysInDock> {
         let port = self.feed.port.as_ref()?;
         let ends = self.feed.transfer.as_ref();
-        let device = ends.map(AttachmentEnds::mode);
         let left = lock(&port.in_dock);
-        let Some((_, left)) = left
-            .as_ref()
-            .filter(|(contact, _)| msg.route.first() == Some(contact))
-        else {
-            return (device == Some(RuntimeMode::Active)).then_some(StaysInDock::DeviceMoves);
-        };
+        let at = self.feed.motion.borrow().pose;
+        let left = left.as_ref().filter(|left| left.holds(at))?;
         left.stays(&AboutToLeave {
-            device,
+            device: ends.map(AttachmentEnds::mode),
             lift_mm: ends.and_then(|ends| ends.snapshot().lift_height_mm),
             own_load: self.feed.load().reported(),
             // Held by a handshake still under way, the module tells nothing here.
@@ -1285,8 +1284,8 @@ impl Seat {
         })
     }
 
-    /// The robot sets off out of the dock its last work ended in: nothing of the port is
-    /// listened to any more.
+    /// The robot sets off, out of the dock its last work ended in if it stood in one still:
+    /// nothing of the port is listened to any more.
     fn leave_dock(&self) {
         let Some(port) = &self.feed.port else {
             return;
@@ -1967,7 +1966,7 @@ impl Seat {
                 if let Some(left) = &left {
                     self.lower_after_reset(left.peer());
                 }
-                *lock(&port.in_dock) = left.map(|left| (step.contact_node.clone(), left));
+                *lock(&port.in_dock) = left;
                 if ended.moved_off {
                     tracing::warn!("charge: the robot was pulled off the charger while charging");
                 }

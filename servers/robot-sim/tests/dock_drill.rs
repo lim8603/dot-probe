@@ -264,6 +264,20 @@ impl Drill {
         });
     }
 
+    /// `robot` drives out of its dock with the payload aboard.
+    fn drives_out_laden(&mut self, robot: usize) {
+        let out = TaskSpec::new(Uuid::new_v4(), "navigate").with_route(
+            vec![contact(robot), entry(robot)],
+            self.seats[robot].layout.clone(),
+        );
+        let out = self.give(robot, &out);
+        let done = self.seats[robot]
+            .ended(&mut self.simulator, out, |_| {})
+            .expect("the robot drives out with the payload");
+        assert!(done.x.abs() < 0.05, "at the entry node: {}", done.x);
+        assert_eq!(done.load, Some(true));
+    }
+
     /// `robot`, both sensors seeing its payload, refuses to drive out of its dock and says
     /// why until a person resets it.
     fn stays_in_the_dock(&mut self, robot: usize) {
@@ -307,9 +321,10 @@ impl Drill {
 #[test]
 fn a_robot_whose_work_ended_in_the_dock_goes_on_from_there_after_a_reset() {
     // The payload is aboard as the first one's equipment raises its error; the second one's
-    // stops answering once the robot stands docked.
-    let mut drill = Drill::start(&["error:6", "stall:4"]);
-    let first: Vec<Uuid> = (0..2)
+    // stops answering once the robot stands docked; the third one's raises its error once
+    // the payload has arrived.
+    let mut drill = Drill::start(&["error:6", "stall:4", "error:7"]);
+    let first: Vec<Uuid> = (0..3)
         .map(|robot| {
             let task = pick(&drill.seats[robot], robot, &[entry(robot), contact(robot)]);
             drill.give(robot, &task)
@@ -321,14 +336,14 @@ fn a_robot_whose_work_ended_in_the_dock_goes_on_from_there_after_a_reset() {
     assert_eq!(error, HANDSHAKE);
     assert_eq!(failure.unwrap().phase, TransferPhase::During);
     drill.reset(0, "PIO_TRANSFER_FAULT");
-    let onward = TaskSpec::new(Uuid::new_v4(), "navigate")
-        .with_route(vec![contact(0), entry(0)], drill.seats[0].layout.clone());
-    let onward = drill.give(0, &onward);
-    let out = drill.seats[0]
-        .ended(&mut drill.simulator, onward, |_| {})
-        .expect("the robot drives out with the payload");
-    assert!(out.x.abs() < 0.05, "at the entry node: {}", out.x);
-    assert_eq!(out.load, Some(true));
+    drill.drives_out_laden(0);
+
+    // It says it stands there after the transfer too, and drives out with the reset.
+    let (error, failure) = drill.failed(2, first[2]);
+    assert_eq!(error, HANDSHAKE);
+    assert_eq!(failure.unwrap().phase, TransferPhase::After);
+    drill.reset(2, "PIO_HALTED_IN_DOCK");
+    drill.drives_out_laden(2);
 
     // Stopped by its fleet as it stands docked, the payload still at the port.
     let docked = |s: &RobotStateUpdated| s.x > DEPTH_M - 0.02;

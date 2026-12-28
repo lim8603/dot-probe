@@ -1020,8 +1020,10 @@ fn a_handshake_failing_before_the_payload_moves_keeps_the_load_named() {
 fn a_handshake_failing_once_the_payload_moved_drops_the_load_named() {
     use probe_fleet_interface::LimitSource;
 
-    let (phase, source) = named_pick_failing("error:7");
-    assert_ne!(phase, TransferPhase::Before);
+    // Back at the entry node: in the dock it would stop for a person, the stop's own limit
+    // hiding the load's.
+    let (phase, source) = named_pick_failing("stall:9");
+    assert_eq!(phase, TransferPhase::After);
     assert_ne!(
         source,
         Some(LimitSource::Pinned {

@@ -4218,7 +4218,9 @@ fn a_drive_out_of_a_dock_is_refused_while_the_robot_may_not_leave_it() {
     link.sense_dock(None);
     let out = take(&mut link, &navigate(&task(1), "m1", &["B", "A"], &on.0));
     assert!(link.completed(out));
-    link.sense_dock(Some(StaysInDock::DeviceMoves));
+    link.sense_device(true);
+    let refused = refusal(&mut link, &navigate(&task(2), "m1", &["B", "A"], &on.0));
+    assert_eq!(refused, StaysInDock::DeviceMoves.to_string());
     take(&mut link, &navigate(&task(2), "m1", &["A", "B"], &on.0));
 }
 
@@ -4316,4 +4318,44 @@ fn a_transfer_is_finished_from_midway_only_docked_and_where_the_protocol_takes_i
             );
         }
     }
+}
+
+/// While the robot may not leave the dock it stands in, every drive is refused: a rejoin, a
+/// route that starts through a door and one from another node as much as a drive out.
+#[test]
+fn no_drive_takes_the_robot_out_of_a_dock_it_may_not_leave() {
+    use crate::port_work::StaysInDock;
+    let on = docked("f1");
+    let mut link = curving_at(&on, Pose::new(1.4, 0.0, 0.0));
+    let on_the_link = pb::DispatchRequest {
+        starts_on_link: true,
+        ..navigate(&task(1), "m1", &["A", "B"], &on.0)
+    };
+    let through = through_doors(&["B", "A"], &[door("door-1", "B", "A", "RF")], &on.0);
+    for (drive, what) in [
+        (rejoin_onto_b(1, &on.0), "a rejoin"),
+        (through, "through a door"),
+        (on_the_link, "on the link"),
+    ] {
+        link.sense_dock(Some(StaysInDock::PayloadBetween));
+        let refused = refusal(&mut link, &drive);
+        assert_eq!(refused, StaysInDock::PayloadBetween.to_string(), "{what}");
+        link.sense_dock(None);
+        let taken = take(&mut link, &drive);
+        assert!(link.completed(taken), "{what}");
+    }
+}
+
+/// Work at a port offered to a robot that stands on the link into its dock is refused for
+/// where the robot stands, not for the shape of its route.
+#[test]
+fn work_offered_part_way_into_the_dock_is_refused_as_in_the_dock() {
+    let on = docked("f1");
+    let mut link = ready(&on);
+    link.sense_pose(Pose::new(1.0, 0.0, 0.0));
+    let work = pb::DispatchRequest {
+        starts_on_link: true,
+        ..pick(&task(1), Some(rf_protocol()), &on.0)
+    };
+    assert_eq!(refusal(&mut link, &work), crate::port_work::IN_THE_DOCK);
 }

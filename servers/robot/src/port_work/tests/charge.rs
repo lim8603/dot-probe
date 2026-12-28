@@ -604,6 +604,10 @@ fn a_robot_pulled_off_the_charger_ends_the_charge_at_once() {
         panic!("a pulled-off charge fails");
     };
     assert_eq!(failure.cause, Some(HandshakeCause::MovedOff));
+    assert!(
+        !robot.halted_in_dock,
+        "people have the robot, its lines down"
+    );
     assert_eq!(failure.phase, TransferPhase::During);
     assert!(run.work.moved_off());
     assert_eq!(robot.legs.len(), 1, "nothing drives after");
