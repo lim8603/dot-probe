@@ -140,6 +140,13 @@ client certificate.
 there may change or be dropped, and are not a promise. Development started in
 March 2026.
 
+## Contributing
+
+Probe is developed by one person for now and does not take outside pull requests
+yet. Bugs and design questions are welcome as issues; see
+[CONTRIBUTING.md](CONTRIBUTING.md). Security problems go through
+[SECURITY.md](SECURITY.md).
+
 ## License
 
 Licensed under either of
