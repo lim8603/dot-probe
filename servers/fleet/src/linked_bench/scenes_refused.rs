@@ -69,6 +69,9 @@ async fn loaded_with(
             robot.standing().0 > 2.0
         })
         .await;
+    if by_people {
+        robot.is_loaded_by_people();
+    }
     (bench, robot)
 }
 

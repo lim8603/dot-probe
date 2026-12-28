@@ -139,6 +139,17 @@ fn validate(body: &UpsertEquipmentType) -> ApiResult<()> {
     Ok(())
 }
 
+/// `kind` as the kinds are named where it is one of them, however it is cased: lists are
+/// filtered by the name as it is. A site's own kind stays as written.
+fn named_kind(kind: &str) -> String {
+    let kind = kind.trim();
+    super::equipment_kinds::definitions()
+        .into_iter()
+        .map(|known| known.kind)
+        .find(|known| known.eq_ignore_ascii_case(kind))
+        .unwrap_or_else(|| kind.to_owned())
+}
+
 /// The robot models a charger type's `spec` lists, each a model id written as
 /// the fleet is told it; `None` for another kind or a spec that lists none.
 fn charge_models(body: &UpsertEquipmentType) -> ApiResult<Option<Vec<Uuid>>> {
@@ -227,7 +238,7 @@ async fn create(
          RETURNING id",
     )
     .bind(&body.name)
-    .bind(body.kind.trim())
+    .bind(named_kind(&body.kind))
     .bind(body.manufacturer_id)
     .bind(&body.spec)
     .bind(&body.ports)
@@ -252,7 +263,7 @@ async fn update(
     // A system row keeps its kind — the seed row *is* the kind's generic type,
     // and instances registered under it rely on that meaning.
     let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
-    if current.is_system && current.kind != body.kind.trim() {
+    if current.is_system && current.kind != named_kind(&body.kind) {
         return Err(ApiError::coded(
             StatusCode::CONFLICT,
             codes::EQUIPMENT_TYPE_SYSTEM_KEEPS_KIND,
@@ -298,7 +309,7 @@ async fn update(
     )
     .bind(id)
     .bind(&body.name)
-    .bind(body.kind.trim())
+    .bind(named_kind(&body.kind))
     .bind(body.manufacturer_id)
     .bind(&body.spec)
     .bind(expected)

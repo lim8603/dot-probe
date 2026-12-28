@@ -1551,11 +1551,20 @@ pub(super) fn fail_handover(
     handshake: Option<&HandshakeFailure>,
 ) -> (FleetCore, crate::host_queue::QueuedHost) {
     use probe_host_interface::HostStepKind::{Drop, Pick};
+    fail_handover_of(vec![(Pick, "P-SRC"), (Drop, "P-DST")], kind, handshake)
+}
+
+/// [`fail_handover`] in an order of `steps`.
+pub(super) fn fail_handover_of(
+    steps: Vec<(probe_host_interface::HostStepKind, &str)>,
+    kind: &str,
+    handshake: Option<&HandshakeFailure>,
+) -> (FleetCore, crate::host_queue::QueuedHost) {
     let mut core = core_with_ports(&[
         labelled_port("P-SRC", "Source"),
         labelled_port("P-DST", "Destination"),
     ]);
-    let host = steps_order(&mut core, "MES-H", vec![(Pick, "P-SRC"), (Drop, "P-DST")]);
+    let host = steps_order(&mut core, "MES-H", steps);
     let robot = Uuid::new_v4();
     let mut pending: Vec<RobotTaskEvent> = Vec::new();
     let mut failed = false;

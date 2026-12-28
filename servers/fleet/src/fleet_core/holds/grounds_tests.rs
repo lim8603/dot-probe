@@ -437,6 +437,7 @@ fn a_step_a_person_says_is_done_rests_on_their_word() {
     let mission = row(&core).mission_id.parse().unwrap();
     core.resume_from(mission, Some(PayloadFound::AtEquipment))
         .unwrap();
+    core.finish_tick();
     assert_eq!(
         told(&host),
         Some(grounds(None, HostPayloadEvidence::Person, 2_000))
