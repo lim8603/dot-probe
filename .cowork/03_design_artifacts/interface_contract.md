@@ -557,7 +557,7 @@ message ChangeOrderDestinationResponse {
 
 | 키 | 값 | 기본 | 뜻 |
 |---|---|---|---|
-| `payload_hold.min_grade` | `L1` · `L2` · `L3` | `L2` | 운반물이 로봇 위에 그대로 있다고 사실로 인정할 최저 근거(ADR-035). `L3` 면 원인이 풀릴 때 스스로 재개 |
+| `payload_hold.min_grade` | `L1` · `L2` · `L3` | `L2` | 운반물이 로봇 위에 그대로 있다고 사실로 인정할 최저 근거(ADR-035 Am.6). 로봇 센서가 짐을 읽으면 값과 관계없이 원인이 풀릴 때 스스로 재개하고, 센서가 없으면 `L3` 만 스스로 재개한다. 짐을 모르거나 받기 · 놓기가 실패한 보류는 언제나 사람을 기다린다 |
 | `payload_hold.exception_report` | `silent` · `notify` | `silent` | `notify` = 예외 대기에 들 때 `ORDER_EXCEPTION`(사유 · 운반물 위치 동봉), 다시 돌 때 `ORDER_PROCESSING` |
 | `payload_hold.on_stop` | `inherit` · `wait` | `inherit` | 정상 정지가 예외 대기를 기다리는가. 즉시 정지는 늘 승계 |
 | `payload_hold.on_cancel` | `refuse_continue` · `refuse_wait` · `accept_hold` | `refuse_continue` | 짐이 실려 있거나 실렸을 수 있는 주문을 상위가 취소할 때(ADR-035 Am.5). `refuse_continue` = 거절하고 하던 일을 그대로 함 · `refuse_wait` = 거절하고 갈 수 있는 가까운 대기 노드에서 보류로 섬(없으면 멈춘 자리에 서고, 대기 노드가 비면 감 · 받기와 놓기는 끊지 않음) · `accept_hold` = 취소를 받고 멈춘 자리에서 보류 |

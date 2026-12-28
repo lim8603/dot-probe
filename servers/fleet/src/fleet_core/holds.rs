@@ -2,12 +2,13 @@
 //! and settling it.
 
 use super::{
-    BTreeMap, CancelKind, ENDED_TASK_GRACE_MS, EndReason, Ending, EvidenceGrade, ExceptionReport,
-    FleetCore, HANDSHAKE_STOP_FALLBACK_MS, HANDSHAKE_STOP_MARGIN_MS, HandshakeFailure, HashSet,
-    HeldOutcome, Hold, HoldError, HostEndReason, HostOrderState, Interrupt, InterruptIntent,
-    Mission, MissionId, NAVIGATE, OrderId, OrderIntent, OrderStatusReport, PayloadJudgement,
-    PayloadPlace, ProbeEvent, Redirect, RobotFaultState, RobotInput, RobotTaskEvent, Settlement,
-    StepKind, Task, TaskId, TaskState, TransferDirection, Uuid,
+    BTreeMap, BTreeSet, CancelKind, ENDED_TASK_GRACE_MS, EndReason, Ending, EvidenceGrade,
+    ExceptionReport, FleetCore, HANDSHAKE_STOP_FALLBACK_MS, HANDSHAKE_STOP_MARGIN_MS,
+    HandshakeFailure, HashSet, HeldOutcome, Hold, HoldError, HostEndReason, HostOrderState,
+    Interrupt, InterruptIntent, Mission, MissionId, NAVIGATE, OrderId, OrderIntent,
+    OrderStatusReport, PayloadJudgement, PayloadPlace, ProbeEvent, Redirect, RobotFaultState,
+    RobotInput, RobotTaskEvent, Settlement, StepKind, Task, TaskId, TaskState, TransferDirection,
+    Uuid,
 };
 
 impl FleetCore {
@@ -1047,38 +1048,68 @@ impl FleetCore {
         self.release_mission(mission_id, delivered);
     }
 
-    /// Mark the held missions whose cause cleared — the robot is back, healthy
-    /// and free — and resume them when the site accepts inference as evidence.
-    /// Returns the robots resumed, whose breakers the caller clears.
-    pub(super) fn watch_holds(&mut self, inputs: &[RobotInput]) -> Vec<Uuid> {
-        let cleared: Vec<(MissionId, bool)> = self
+    /// Marks the held missions whose cause cleared: the robot is back, healthy and free. One
+    /// goes on by itself where the payload is still aboard by evidence the site takes
+    /// ([`Self::still_aboard`]) and its next step is safe to start unseen
+    /// ([`goes_on_alone`](crate::payload_hold::goes_on_alone)); any other waits for a person.
+    ///
+    /// The robot's circuit breaker keeps its count: work that fails each time it goes on trips
+    /// it in the end, and a person is called.
+    pub(super) fn watch_holds(&mut self, inputs: &[RobotInput]) {
+        let cleared: Vec<(MissionId, bool, bool)> = self
             .held
             .iter()
             .filter(|(_, hold)| hold.clears_by_itself())
             .map(|(mission, hold)| {
-                let back = inputs.iter().any(|i| {
+                let back = inputs.iter().find(|i| {
                     i.robot_id == hold.robot
                         && i.available
                         && !i.tripped
                         && i.reported_fault == RobotFaultState::None
                         && self.takes_work(i.robot_id)
                 });
-                (*mission, back)
+                let aboard = back.is_some_and(|robot| self.still_aboard(hold, robot));
+                (*mission, back.is_some(), aboard)
             })
             .collect();
-        let mut ready: Vec<Uuid> = Vec::new();
-        for (mission, back) in cleared {
+        let mut alone: BTreeSet<MissionId> = BTreeSet::new();
+        for (mission, back, aboard) in cleared {
             if let Some(hold) = self.held.get_mut(&mission) {
                 hold.resumable = back;
             }
-            if back
-                && self.site.min_grade >= EvidenceGrade::L3
-                && let Ok(robot) = self.go_on(mission.as_uuid(), false)
-            {
-                ready.push(robot);
+            let next_is_safe = || {
+                let mission = self.missions.of_id(mission);
+                mission.is_some_and(crate::payload_hold::goes_on_alone)
+            };
+            if aboard && next_is_safe() {
+                alone.insert(mission);
             }
         }
-        ready
+        // A stop that does not wait for held work leaves it to the next solution.
+        if self.stopping && !self.stop_waits_on_held {
+            return;
+        }
+        for mission in &alone {
+            // Those that go together go on together, or none does.
+            let together = self.hold_scope(*mission);
+            if !together.is_empty() && together.iter().all(|m| alone.contains(m)) {
+                let _ = self.go_on(mission.as_uuid(), false);
+            }
+        }
+    }
+
+    /// Whether the payload `hold` is for is still aboard its `robot`, back from what stopped
+    /// it, by evidence the site takes.
+    ///
+    /// Its load sensor says so at every site, and one that reads empty says not at any:
+    /// somebody took the payload, or the sensor is wrong. Without one, what is known is from
+    /// before the stop, a pick the equipment confirmed too, and people do take a payload off
+    /// a robot that stands. So that is no more than inference (L3). See ADR-035.
+    fn still_aboard(&self, hold: &Hold, robot: &RobotInput) -> bool {
+        hold.judgement == PayloadJudgement::Present
+            && robot
+                .reported_load
+                .unwrap_or(self.site.min_grade >= EvidenceGrade::L3)
     }
 }
 

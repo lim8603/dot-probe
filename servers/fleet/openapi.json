@@ -4238,7 +4238,7 @@
       },
       "EvidenceGrade": {
         "type": "string",
-        "description": "The lowest evidence accepted that a held payload is still aboard (ADR-035).\nInference from the mission's progress is L3; with the default L2 a cleared\ncause waits for a person to confirm the resume.",
+        "description": "The lowest evidence accepted that a held payload is still aboard (ADR-035).\nA robot whose own load sensor reads it aboard goes on by itself once the cause\nclears. One without a sensor waits for a person to confirm, but for L3: what is\nknown of its payload is from before it stopped.",
         "enum": [
           "L1",
           "L2",

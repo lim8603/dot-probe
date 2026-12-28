@@ -252,7 +252,7 @@ enum Command {
     /// tick is queued once while the robot does not answer: see
     /// [`TrafficQueue`]. Carries the number the queue gave it.
     Traffic(u64, Interrupt),
-    /// Clear the circuit breaker: held work resumed on this robot.
+    /// Clear the circuit breaker: a person resumed or settled the work held on this robot.
     ResetBreaker,
     /// A person has seen to where the robot says it is: its place is taken again.
     TrustPlace,
@@ -4702,9 +4702,6 @@ impl FleetRuntime {
         lap.end(Phase::Core);
         self.settle_world_swap();
         self.tell_ways();
-        for robot in &decision.resumed {
-            self.reset_breaker(*robot).await;
-        }
         self.forget_again();
         for (robot, task) in &decision.released {
             self.forget_task(*robot, *task).await;
@@ -8352,6 +8349,31 @@ mod tests {
             .settle_held(mission, &crate::payload_hold::Settlement::Unknown)
             .expect("held");
         assert!(matches!(rx.try_recv(), Ok(Command::ResetBreaker)));
+    }
+
+    /// Held work that goes on by itself leaves the failures counted: cleared each time, a drive
+    /// that never succeeds would fail and go on without end, and nobody would be called.
+    #[tokio::test]
+    async fn work_that_goes_on_by_itself_leaves_the_robots_breaker() {
+        let (mut core, _host, carrier, _) = crate::fleet_core::tests::held_transport();
+        core.set_site_policy(crate::site_policy::SitePolicy {
+            min_grade: crate::payload_hold::EvidenceGrade::L3,
+            ..crate::site_policy::SitePolicy::default()
+        });
+        let mut runtime = runtime();
+        *runtime.core = core;
+        runtime.register_robot(RobotSession::new(Box::new(StubAdapter::new(
+            StubAdapterConfig::new(carrier, nav_caps(), 7),
+        ))));
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        let (tx, mut rx) = mpsc::channel(16);
+        runtime.handles[0].command_tx = tx;
+
+        runtime.tick().await;
+        assert!(runtime.core.held().is_empty(), "it goes on");
+        while let Ok(command) = rx.try_recv() {
+            assert!(!matches!(command, Command::ResetBreaker));
+        }
     }
 
     /// A tripped breaker is a person's to clear: a new destination has it stand, whatever its

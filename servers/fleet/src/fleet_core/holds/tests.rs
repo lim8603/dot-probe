@@ -13,7 +13,7 @@ use super::super::tests::{
 };
 use super::super::{
     AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeSet, CONTRACT_VERSION, CancelKind,
-    DEFAULT_TICK_DT_MS, ENDED_TASK_GRACE_MS, EndReason, ExceptionReport, FleetCore,
+    DEFAULT_TICK_DT_MS, ENDED_TASK_GRACE_MS, EndReason, EvidenceGrade, ExceptionReport, FleetCore,
     HANDSHAKE_STOP_FALLBACK_MS, HANDSHAKE_STOP_MARGIN_MS, HOLD_RESEND_EVERY_MS, HeldOnStop,
     HeldOutcome, HoldError, HostOrderState, Interrupt, LONG_WAIT_AFTER_MS, MissionId, OrderSource,
     OrderState, ParkMove, PayloadJudgement, PayloadPlace, ProbeEvent, ProtocolExecutor,
@@ -793,6 +793,115 @@ fn a_hold_waits_while_its_robot_is_faulted() {
     faulted.reported_fault = RobotFaultState::Fault;
     core.begin_tick(&[faulted]);
     assert!(core.held().values().all(|h| !h.resumable));
+}
+
+/// `carrier` back, healthy and free at x = 20, its load sensor reading `load`.
+fn back_reading(carrier: Uuid, load: Option<bool>) -> RobotInput {
+    let mut back = input(carrier, 20.0, 0.0, true);
+    back.reported_load = load;
+    back
+}
+
+fn accepting(core: &mut FleetCore, min_grade: EvidenceGrade) {
+    core.set_site_policy(SitePolicy {
+        min_grade,
+        ..SitePolicy::default()
+    });
+}
+
+const GRADES: [EvidenceGrade; 3] = [EvidenceGrade::L1, EvidenceGrade::L2, EvidenceGrade::L3];
+
+/// A stopped drive whose robot reads its payload aboard goes on by itself once the cause
+/// clears, whatever evidence the site asks for. One that reads empty waits for a person
+/// whatever the site takes: somebody took the payload, or the sensor is wrong.
+#[test]
+fn a_cleared_cause_resumes_by_what_the_robots_sensor_reads() {
+    for min_grade in GRADES {
+        for (load, resumes) in [(true, true), (false, false)] {
+            let (mut core, _host, carrier, _order) = held_transport();
+            accepting(&mut core, min_grade);
+            core.begin_tick(&[back_reading(carrier, Some(load))]);
+            assert_eq!(
+                core.held().is_empty(),
+                resumes,
+                "{min_grade:?} reads {load}"
+            );
+            assert!(core.held().values().all(|h| h.resumable), "a person may");
+        }
+    }
+}
+
+/// Where the payload is not known the work waits for a person, even at a site that takes
+/// the mission's progress for evidence: the progress does not say.
+#[test]
+fn a_payload_nobody_knows_of_waits_for_a_person_at_every_site() {
+    for min_grade in GRADES {
+        let (mut core, _host, carrier, delivery) = transport_past_the_pickup();
+        accepting(&mut core, min_grade);
+        report(
+            &mut core,
+            carrier,
+            vec![RobotTaskEvent::TaskFailed {
+                door: None,
+                robot_id: carrier,
+                task_id: delivery,
+                error: "refused".into(),
+                handshake: None,
+                attempt: 0,
+            }],
+        );
+        core.begin_tick(&[back_reading(carrier, None)]);
+        let hold = core.held().values().next().expect("still held");
+        assert_eq!(hold.judgement, PayloadJudgement::Unknown, "{min_grade:?}");
+        assert!(hold.resumable, "a person may");
+    }
+}
+
+/// A pick or a drop that failed is not run again by itself, though the payload is known to
+/// be aboard: a robot that carries it would go in for it once more, or drive off docked.
+#[test]
+fn a_failed_pick_or_drop_waits_for_a_person_at_every_site() {
+    use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+    for min_grade in GRADES {
+        for kind in ["pick", "drop"] {
+            let failed = handshake_report(TransferPhase::After, PayloadHolder::Robot);
+            let (mut core, _host) = fail_handover(kind, Some(&failed));
+            accepting(&mut core, min_grade);
+            let hold = core.held().values().next().expect("held");
+            assert_eq!(hold.judgement, PayloadJudgement::Present);
+            let mut back = loader(hold.robot, 0.0);
+            back.reported_load = Some(true);
+            core.begin_tick(&[back]);
+            assert_eq!(core.held().len(), 1, "a {kind} at {min_grade:?}");
+        }
+    }
+}
+
+/// A stopping fleet leaves what it holds to the next solution, though the cause has cleared
+/// and the robot reads the payload aboard: work that went on would only be stopped again.
+/// One whose stop waits for held work lets it go on, for that is what it waits for.
+#[test]
+fn a_stopping_fleet_resumes_held_work_only_where_the_stop_waits_for_it() {
+    for (on_stop, immediate, goes_on) in [
+        (HeldOnStop::Inherit, true, false),
+        (HeldOnStop::Inherit, false, false),
+        (HeldOnStop::Wait, true, false),
+        (HeldOnStop::Wait, false, true),
+    ] {
+        let (mut core, _host, carrier, _order) = held_transport();
+        core.set_site_policy(SitePolicy {
+            on_stop,
+            min_grade: EvidenceGrade::L3,
+            ..SitePolicy::default()
+        });
+        core.begin_stop(immediate);
+        core.begin_tick(&[back_reading(carrier, Some(true))]);
+        assert_eq!(
+            core.held().is_empty(),
+            goes_on,
+            "{on_stop:?}, at once: {immediate}"
+        );
+    }
 }
 
 /// A hold whose robot is back but given no new work, here on a contract

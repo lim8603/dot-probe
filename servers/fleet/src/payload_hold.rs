@@ -403,6 +403,20 @@ fn current_step<'a>(ordered: &[&'a Task]) -> Option<&'a Task> {
         .copied()
 }
 
+/// Whether a held `mission` may be run again with nobody looking, as far as its next step
+/// goes: a drive, or a drop that never went out. A pick or drop that went out would be done
+/// over as it was, by a robot that may carry the payload already or stand docked. See
+/// ADR-085.
+pub(crate) fn goes_on_alone(mission: &Mission) -> bool {
+    let ordered = in_order(mission);
+    let next = ordered.iter().find(|t| t.state() != TaskState::Completed);
+    next.is_some_and(|step| match step.task_type() {
+        "pick" => false,
+        "drop" => step.state() == TaskState::Pending && !step.went_out_before(),
+        _ => true,
+    })
+}
+
 /// The failed handshake `mission` stopped in, if its robot reported one: the
 /// step, a pick or a drop, and the report.
 pub fn reported_handshake<'a, R: BuildHasher>(

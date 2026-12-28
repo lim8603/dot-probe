@@ -953,8 +953,9 @@ export interface components {
         };
         /**
          * @description The lowest evidence accepted that a held payload is still aboard (ADR-035).
-         *     Inference from the mission's progress is L3; with the default L2 a cleared
-         *     cause waits for a person to confirm the resume.
+         *     A robot whose own load sensor reads it aboard goes on by itself once the cause
+         *     clears. One without a sensor waits for a person to confirm, but for L3: what is
+         *     known of its payload is from before it stopped.
          * @enum {string}
          */
         EvidenceGrade: "L1" | "L2" | "L3";

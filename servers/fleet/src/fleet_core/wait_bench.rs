@@ -414,7 +414,7 @@ fn print_parts(count: usize, core: &mut FleetCore, inputs: &[RobotInput]) {
     time("learn_load_of_holds", &mut |c| {
         c.learn_load_of_holds(inputs);
     });
-    time("watch_holds", &mut |c| drop(c.watch_holds(inputs)));
+    time("watch_holds", &mut |c| c.watch_holds(inputs));
     time("restore_routes", &mut |c| drop(c.restore_routes(inputs)));
     time("traffic", &mut |c| drop(c.traffic(inputs)));
     time("energy_tick", &mut |c| drop(c.energy_tick(inputs)));

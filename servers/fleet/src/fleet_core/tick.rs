@@ -93,7 +93,6 @@ impl FleetCore {
             dispatches: Vec::new(),
             interrupts: Vec::new(),
             signals: Vec::new(),
-            resumed: Vec::new(),
             released: Vec::new(),
             inits,
         }
@@ -216,7 +215,7 @@ impl FleetCore {
         self.fail_tripped_robots_work(inputs);
         let mut stop_interrupts = self.end_updates_on_stop();
         stop_interrupts.extend(self.settle_work_taken_away(inputs));
-        let resumed = self.watch_holds(inputs);
+        self.watch_holds(inputs);
         self.signal_order_holds();
         lap.end(Phase::CoreEvents);
 
@@ -289,7 +288,6 @@ impl FleetCore {
             dispatches,
             interrupts,
             signals,
-            resumed,
             released: std::mem::take(&mut self.forgotten),
             inits,
         }

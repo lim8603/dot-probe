@@ -15,7 +15,8 @@ use uuid::Uuid;
 use super::super::tests::{core_with_world, holds_when_withdrawn, sensing};
 use super::super::{CHARGE_HELD_LADEN_CODE, FleetCore, PAYLOAD_MISMATCH_CODE, RobotInput};
 use crate::host_queue::QueuedHost;
-use crate::payload_hold::{Hold, PayloadPlace};
+use crate::payload_hold::{EvidenceGrade, Hold, PayloadPlace};
+use crate::site_policy::SitePolicy;
 
 /// What an order asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +58,19 @@ enum Withdrawal {
     Stop,
 }
 
+/// A task the robot fails on its way, healthy again at once.
+#[derive(Debug, Clone, Copy)]
+struct Trouble {
+    /// It is the first pick or drop from `at` on, not the first drive.
+    handover: bool,
+    /// The tick from which on it comes.
+    at: u32,
+    /// Somebody takes the payload off the robot that stands, and tells nobody.
+    taken: bool,
+    /// What the site takes for evidence that the payload is still aboard.
+    min_grade: EvidenceGrade,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Case {
     asks: [Ask; 3],
@@ -72,6 +86,7 @@ struct Case {
     /// Told to stop, the robot ends the pick or drop it is in and says so when it is
     /// done, as one does that has begun a handover with equipment.
     ends_handover: bool,
+    trouble: Option<Trouble>,
 }
 
 impl Case {
@@ -120,6 +135,11 @@ struct Play {
     work: Option<Work>,
     /// What the robot says at its next report.
     events: Vec<RobotTaskEvent>,
+    /// Whether the trouble has come.
+    failed: bool,
+    /// The orders held as of the last tick.
+    held: BTreeSet<usize>,
+    ticks: u32,
     charge: f64,
     begun: BTreeSet<usize>,
     ended: BTreeSet<usize>,
@@ -132,6 +152,10 @@ struct Play {
 }
 
 const NOT_KEPT: &str = "a drop withdrawn with its payload aboard holds no robot";
+const GONE: &str = "work goes on by itself though its payload was taken off";
+const UNSEEN: &str = "work goes on by itself on what was known before it stopped";
+const DONE_OVER: &str = "a failed pick or drop goes out again by itself";
+const LEFT: &str = "work waits for a person though its robot reads the payload aboard";
 
 fn id(order: usize) -> String {
     format!("H-{order}")
@@ -182,6 +206,12 @@ impl Play {
             )))
             .with_energy_policy(0.3, 0.9);
         holds_when_withdrawn(&mut core);
+        if let Some(trouble) = case.trouble {
+            core.set_site_policy(SitePolicy {
+                min_grade: trouble.min_grade,
+                ..core.site
+            });
+        }
         let host = QueuedHost::new("order-sim", HostSystem::Simulator);
         core.set_host(Box::new(host.clone()));
         let robot = Uuid::new_v4();
@@ -204,6 +234,9 @@ impl Play {
             read: None,
             work: None,
             events: Vec::new(),
+            failed: false,
+            held: BTreeSet::new(),
+            ticks: 0,
             charge: if case.low { 0.2 } else { 0.85 },
             begun: BTreeSet::new(),
             ended: BTreeSet::new(),
@@ -245,6 +278,11 @@ impl Play {
         self.check_the_end();
         if self.case.blind() {
             self.broken.retain(|rule| rule == NOT_KEPT);
+        }
+        // What the fleet was not told of it cannot tell the upstream, nor plan by.
+        if self.case.trouble.is_some_and(|t| t.taken) {
+            let resumes = [GONE, UNSEEN, DONE_OVER, LEFT];
+            self.broken.retain(|rule| resumes.contains(&rule.as_str()));
         }
         self.broken
     }
@@ -321,7 +359,62 @@ impl Play {
         }
     }
 
+    /// The robot fails the task it is on, where the case has it do so by now.
+    fn meet_trouble(&mut self) {
+        let Some(trouble) = self.case.trouble.filter(|_| !self.failed) else {
+            return;
+        };
+        let hits = |work: &mut Work| {
+            matches!(work.kind.as_str(), "pick" | "drop") == trouble.handover
+                && work.order.is_some()
+        };
+        if self.ticks < trouble.at {
+            return;
+        }
+        if let Some(work) = self.work.take_if(hits) {
+            self.failed = true;
+            if trouble.taken {
+                self.aboard.clear();
+            }
+            self.events.push(RobotTaskEvent::TaskFailed {
+                robot_id: self.robot,
+                task_id: work.task,
+                error: "blocked".to_owned(),
+                handshake: None,
+                door: None,
+                attempt: 0,
+            });
+        }
+    }
+
+    /// Checks the work that goes on since the last tick with nobody having looked.
+    fn check_the_resumed(&mut self) {
+        let held: BTreeSet<usize> = self.held_orders().map(|(order, _)| order).collect();
+        let before = std::mem::replace(&mut self.held, held);
+        let Some(trouble) = self.case.trouble else {
+            return;
+        };
+        let resumed = before
+            .into_iter()
+            .any(|order| !self.held.contains(&order) && !self.is_over(order));
+        if !resumed {
+            return;
+        }
+        if trouble.handover {
+            self.broken.insert(DONE_OVER.to_owned());
+        }
+        if self.case.sensor == Sensor::None {
+            if trouble.min_grade < EvidenceGrade::L3 {
+                self.broken.insert(UNSEEN.to_owned());
+            }
+        } else if self.aboard.is_empty() {
+            self.broken.insert(GONE.to_owned());
+        }
+    }
+
     fn report(&mut self) -> RobotInput {
+        self.ticks += 1;
+        self.meet_trouble();
         let before = !self.aboard.is_empty();
         if let Some(work) = &mut self.work {
             work.left -= 1;
@@ -390,6 +483,7 @@ impl Play {
         }
         self.core.finish_tick();
         self.check_the_ended();
+        self.check_the_resumed();
         // Whatever ended or was withdrawn, and in which tick.
         let known = self.core.carrying_robots().contains(&self.robot);
         if self.remembered && !self.stacked && !known {
@@ -525,6 +619,10 @@ impl Play {
     /// Every order ended, or something says why not. A robot left with a payload and
     /// no drop to do waits for one: other robots do the transports.
     fn check_the_end(&mut self) {
+        let drive_failed = self.failed && self.case.trouble.is_some_and(|t| !t.handover);
+        if drive_failed && self.read == Some(true) && !self.core.held().is_empty() {
+            self.broken.insert(LEFT.to_owned());
+        }
         let left: Vec<usize> = (0..3).filter(|i| !self.ended.contains(i)).collect();
         let excused =
             !self.aboard.is_empty() && left.iter().all(|i| self.case.asks[*i] == Ask::Transport);
@@ -581,6 +679,7 @@ fn cases(ways: &Ways, withdrawals: &[(Withdrawal, u32)]) -> Vec<Case> {
                             withdrawal,
                             withdrawn_at,
                             ends_handover,
+                            trouble: None,
                         }));
                     }
                 }
@@ -673,4 +772,49 @@ fn whatever_is_withdrawn_in_the_middle_of_a_handover() {
     let mut withdrawals = WITHDRAWALS.to_vec();
     withdrawals.extend([(Withdrawal::All, 3), (Withdrawal::Stop, 4)]);
     play(&cases(&ways, &withdrawals));
+}
+
+/// `cases` with a drive, or a pick or drop, that fails early or late, with its payload left
+/// alone or taken off, at a site of each grade.
+fn troubled(cases: &[Case]) -> Vec<Case> {
+    let mut troubled = Vec::new();
+    for case in cases {
+        for handover in [false, true] {
+            for at in [1, 3, 6] {
+                for taken in [false, true] {
+                    for min_grade in [EvidenceGrade::L1, EvidenceGrade::L2, EvidenceGrade::L3] {
+                        let trouble = Trouble {
+                            handover,
+                            at,
+                            taken,
+                            min_grade,
+                        };
+                        troubled.push(Case {
+                            trouble: Some(trouble),
+                            ..*case
+                        });
+                    }
+                }
+            }
+        }
+    }
+    troubled
+}
+
+/// With none urgent, and the robot neither busy nor low.
+#[test]
+fn work_that_stopped_goes_on_by_itself_only_with_its_payload_seen_aboard() {
+    let mut cases = cases(&EVERYDAY, &[(Withdrawal::None, 0)]);
+    cases.retain(|c| !(c.urgent.contains(&true) || c.busy || c.low));
+    play(&troubled(&cases));
+}
+
+#[test]
+#[ignore = "every combination: a minute on every core, for a change of the rule"]
+fn work_that_stopped_goes_on_in_every_combination() {
+    let ways = Ways {
+        asks: &[Ask::Pick, Ask::Drop, Ask::Move, Ask::Transport, Ask::Carry],
+        ..EVERYDAY
+    };
+    play(&troubled(&cases(&ways, &[(Withdrawal::None, 0)])));
 }

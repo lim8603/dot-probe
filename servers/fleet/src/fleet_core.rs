@@ -1878,9 +1878,6 @@ pub struct TickDecision {
     /// Robots that parked for a software update and are ready — hand each to
     /// Solution. Empty on ticks with no fresh parking.
     pub signals: Vec<UpdateReadySignal>,
-    /// Robots whose held work resumed by itself this tick: clear their circuit
-    /// breakers.
-    pub resumed: Vec<Uuid>,
     /// Tasks a robot no longer holds that its session still remembers, as
     /// `(robot, task)`: work the fleet ended this tick, or a task that is not
     /// the robot's live work. The robot's session forgets each, or the robot
