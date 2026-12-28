@@ -10,7 +10,7 @@ use probe_runtime::config::ModelConfig;
 use super::*;
 use crate::causes::CauseBoard;
 use crate::factory::Fitted;
-use crate::port_work::{self, Ended, Robot};
+use crate::port_work::{self, AboutToLeave, Ended, LeftInDock, Robot, StaysInDock};
 
 /// A simulated robot with a conveyor and a panel, whose equipment behaves as `scenario`
 /// says.
@@ -52,6 +52,8 @@ struct Assembled {
     process: RobotProcess,
     fitted: Fitted,
     board: CauseBoard,
+    /// What its last work left it with in the dock.
+    in_dock: std::sync::Mutex<Option<LeftInDock>>,
 }
 
 impl Assembled {
@@ -78,6 +80,7 @@ impl Assembled {
             process,
             fitted,
             board,
+            in_dock: std::sync::Mutex::default(),
         };
         assert!(robot.until(|d| d.run == RobotRunState::Idle).await);
         robot
@@ -97,6 +100,7 @@ impl Assembled {
         let pio = self.fitted.pio.as_mut().map(|pio| &mut pio.handle);
         let mut robot = Robot::of(&self.process.async_handle, pio, Some(&ends));
         robot.senses_load = true;
+        robot.in_dock = Some(&self.in_dock);
         let docking = DockingModel::default();
         port_work::run(robot, step, &drawn_dock(), &docking)
             .await
@@ -131,4 +135,43 @@ async fn a_persons_reset_lets_a_robot_go_whose_transfer_failed_midway() {
     );
     let alarms = *robot.process.async_handle.alarms_rx.borrow();
     assert!(!alarms.contains(codes::PIO_TRANSFER_FAULT));
+}
+
+/// Work given again that ends before it began, the equipment gone, leaves the payload the
+/// work before stopped on its way where it may hang.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_payload_that_may_hang_does_so_still_after_work_that_never_began() {
+    let mut robot = Assembled::start("error:6").await;
+    let [mut transfer, _, _] = seeded_bodies();
+    // The robot waits as long as its way in may take for equipment that is not heard.
+    for stage in &mut transfer.stages {
+        if stage.action == Some(probe_world::protocol::StageAction::Dock) {
+            stage.timeout_s = 20;
+        }
+    }
+    let pick = step(&port(transfer, true), TransferDirection::Receive, 0);
+    let ended = robot.work(&pick).await;
+    assert_eq!(ended.result.unwrap_err().phase, TransferPhase::During);
+    assert!(
+        robot
+            .until(|d| d.fault == RobotFaultState::EmergencyStop)
+            .await
+    );
+    robot.board.reset().await.unwrap();
+    assert!(robot.until(|d| d.fault == RobotFaultState::None).await);
+
+    let silent = crate::causes::Cause::DeviceSilent("pio".into());
+    robot.board.put(silent, 0).unwrap();
+    let ended = robot.work(&pick).await;
+    assert_eq!(ended.result.unwrap_err().phase, TransferPhase::Before);
+
+    let unheard = AboutToLeave {
+        device: Some(RuntimeMode::Idle),
+        lift_mm: None,
+        own_load: Some(true),
+        pio: PioHeard::default(),
+        told: probe_fleet_interface::types::LoadAboard::Unknown,
+    };
+    let left = robot.in_dock.lock().unwrap().clone().expect("in the dock");
+    assert_eq!(left.stays(&unheard), Some(StaysInDock::PayloadBetween));
 }
