@@ -963,7 +963,10 @@ impl Seat {
                 on.map
             );
         }
-        let sent = *self.up.borrow()
+        // Read as held until the frame is queued, so the link does not read as down in
+        // between: see `drop_late_frames`.
+        let up = self.up.borrow();
+        let sent = *up
             && self
                 .client
                 .try_publish(
@@ -973,6 +976,7 @@ impl Seat {
                     frame.encode_to_vec(),
                 )
                 .is_ok();
+        drop(up);
         if sent {
             let now = Instant::now();
             let unsent = std::mem::replace(&mut held.unsent, ActiveAlarms::NONE);
@@ -2367,7 +2371,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
     let addrs = brokers.addrs;
     let receiving = Arc::clone(&seat);
     tokio::spawn(async move {
-        let topics = Topics::of(robot);
+        let (topics, state) = (Topics::of(robot), state_topic(robot));
         let received = |p: rumqttc::Publish| {
             receiving.stop_on_receipt(&topics, &p.topic, &p.payload);
             let _ = inbox.send(Inbound::Publish(p.topic, p.payload.to_vec()));
@@ -2390,6 +2394,12 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
                 Ok(_) => {}
                 Err(e) => {
                     tracing::debug!("fleet link: broker unreachable: {e}");
+                    // From here on no state frame is queued: a report queues its frame
+                    // with the link still read as up, or not at all.
+                    let dropped = up.send_replace(false);
+                    if dropped {
+                        drop_late_frames(&mut eventloop, &receiving.client, &state);
+                    }
                     // Ahead of the drop, as they came.
                     read_before_the_end(&mut eventloop)
                         .into_iter()
@@ -2397,7 +2407,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
                     receiving
                         .introduced
                         .store(false, std::sync::atomic::Ordering::Release);
-                    if up.send_replace(false) {
+                    if dropped {
                         let _ = inbox.send(Inbound::Dropped(Instant::now()));
                     }
                     if addrs.len() > 1 {
@@ -2413,6 +2423,24 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
         seat,
         leaving: left,
     })
+}
+
+/// Takes back out of the queue the frames on `state` that were queued as the connection
+/// of `eventloop` failed: after it gave up what was queued by then, and before the link
+/// read as down. The next connection would carry them ahead of its first frame, and what
+/// they say may be over: a robot given a task with the connection's end would first be
+/// heard without it. Anything else queued meanwhile is queued again.
+fn drop_late_frames(eventloop: &mut rumqttc::EventLoop, client: &AsyncClient, state: &str) {
+    let given_up = std::mem::take(&mut eventloop.pending);
+    eventloop.clean();
+    let late = std::mem::replace(&mut eventloop.pending, given_up);
+    for request in late {
+        if let rumqttc::Request::Publish(p) = request
+            && p.topic != state
+        {
+            let _ = client.try_publish(p.topic, p.qos, p.retain, p.payload);
+        }
+    }
 }
 
 /// Handles what the fleet sends, in order: on a task of its own, so the event loop
