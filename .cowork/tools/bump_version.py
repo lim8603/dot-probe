@@ -6,6 +6,9 @@
 `Cargo.toml` 과 `Cargo.lock` · 콘솔 `package.json` 과 lock · 커밋된 `openapi.json` 둘 ·
 README 와 SECURITY 의 판 이름. `vendor/` 와 다른 패키지의 같은 숫자는 건드리지 않는다.
 한 곳이라도 기대한 모양이 아니면 아무것도 쓰지 않고 멈춘다.
+
+올린 뒤 `client/` 에서 `npm run gen:wasm` 을 돌려 함께 커밋한다 — 콘솔의 지도 커널은 만든
+소스의 해시를 지니고, 그 소스에 크레이트 버전이 들어 있어 시험이 어긋남을 잡는다.
 """
 
 import json
@@ -80,7 +83,7 @@ def main():
     for path, text in out.items():
         with open(path, "wb") as f:
             f.write(text.encode("utf-8"))
-    print(f"{old} → {new} · 크레이트 {len(names)} · 파일 {len(out)}")
+    print(f"{old} → {new} · 크레이트 {len(names)} · 파일 {len(out)} · 이어서 client/ 에서 npm run gen:wasm")
 
 
 if __name__ == "__main__":
