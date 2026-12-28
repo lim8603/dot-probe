@@ -1,3 +1,4 @@
+// Modified from rumqttd 0.20.0 as published: see vendor/README.md.
 use std::fs::File;
 use tokio::net::TcpStream;
 
@@ -14,7 +15,9 @@ use tokio_rustls::rustls::{server::WebPkiClientVerifier, RootCertStore};
 use {
     rustls_pemfile::Item,
     std::{io::BufReader, sync::Arc},
-    tokio_rustls::rustls::{pki_types::PrivateKeyDer, Error as RustlsError, ServerConfig},
+    tokio_rustls::rustls::{
+        crypto::ring, pki_types::PrivateKeyDer, Error as RustlsError, ServerConfig,
+    },
     tracing::error,
 };
 
@@ -210,7 +213,10 @@ impl TLSAcceptor {
             (certs, key)
         };
 
-        let builder = ServerConfig::builder();
+        // Named rather than left to the process: it panics where two are compiled in.
+        let provider = Arc::new(ring::default_provider());
+        let builder = ServerConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()?;
 
         // client authentication with a CA. CA isn't required otherwise
         #[cfg(feature = "verify-client-cert")]
@@ -230,7 +236,7 @@ impl TLSAcceptor {
             // This will only return an error if no trust anchors are provided or invalid CRLs are
             // provided. We always provide a trust anchor, and don't provide any CRLs, so it is safe
             // to unwrap.
-            let verifier = WebPkiClientVerifier::builder(Arc::new(store))
+            let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(store), provider)
                 .build()
                 .unwrap();
             builder.with_client_cert_verifier(verifier)

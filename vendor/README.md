@@ -60,6 +60,14 @@ fixed by then. A modified file says so in its first line.
    system refuses a socket, the listener rests before it tries again: it used to
    spin, with the thread that serves every robot.
 
+7. **TLS on rustls 0.23, with ring** (`Cargo.toml`, `src/server/tls.rs`,
+   `src/link/bridge.rs`). As published it verifies clients with rustls 0.22 and
+   rustls-webpki 0.102, which get no more fixes. Its direct use of rustls-webpki,
+   an error nothing raised, is gone.
+
+The workspace builds it without its `websocket` feature, whose dependency lets a
+client overflow the stack (RUSTSEC-2026-0694).
+
 `Cargo.toml` also turns off the lints this source fails: cargo hides the warnings
 of a crate from crates.io, and not those of one built from a path.
 

@@ -22,37 +22,24 @@ ignore = [
     # MySQL becomes a supported backend; revisit then.
     "RUSTSEC-2023-0071",
 
-    # RUSTSEC-2026-0099 · -0098 · -0049 · -0104 — rustls-webpki 0.102.8.
+    # RUSTSEC-2026-0099 · -0098 · -0049 · -0104 · -0382 — rustls-webpki 0.102.8.
     #
-    # Verdict: **an unfixable transitive pin, on a path that does not hit the
-    # defect.** rumqttc 0.25.1 (latest published) and rumqttd 0.20.0 pull 0.102.8
-    # through rustls 0.22.4. The fix (>= 0.103.13) needs rustls 0.23, and no
-    # rumqtt release uses it, so we cannot bump. Our own mTLS (probe-tls
-    # WebPkiClientVerifier) uses the patched 0.103.13; the vulnerable copy is only
-    # on the conduit MQTT path, which does not check CRLs at runtime and uses no
-    # name constraints. Reasoning and void conditions: vulnerability_management.md
-    # §4.1.
+    # Verdict: **compiled, and verifies nothing.** Only rumqttc 0.25.1 (latest
+    # published) names it, for one error type. Every TLS connection, the embedded
+    # broker's included, is verified by the patched 0.103 through rustls 0.23.
+    # Reasoning and void conditions: vulnerability_management.md §4.1.
     "RUSTSEC-2026-0099",
     "RUSTSEC-2026-0098",
     "RUSTSEC-2026-0049",
     "RUSTSEC-2026-0104",
-
-    # RUSTSEC-2026-0382 — rustls-webpki 0.102.8, distrusted emSign intermediates.
-    #
-    # Verdict: **the same unfixable pin, and no path to the defect.** The copy
-    # only verifies robot certificates at the conduit MQTT broker, whose single
-    # trust anchor is the site's private CA; a chain through a public emSign
-    # intermediate cannot end there. Reasoning: vulnerability_management.md §4.1.
     "RUSTSEC-2026-0382",
 
-    # RUSTSEC-2026-0346 · -0349 — rustls 0.22.4, client session values.
+    # RUSTSEC-2026-0620 — curve25519-dalek 4.1.4, AVX-512 backend.
     #
-    # Verdict: **client-side defects in a copy that only serves.** rustls 0.22.4
-    # comes through tokio-rustls 0.25 from rumqttd alone, the broker's listener.
-    # Every TLS client in the workspace, rumqttc included, is on the patched
-    # 0.23 line. Reasoning: vulnerability_management.md §4.1.
-    "RUSTSEC-2026-0346",
-    "RUSTSEC-2026-0349",
+    # Verdict: **the backend is not compiled.** In 4.x it needs a nightly compiler,
+    # and rust-toolchain.toml pins a stable one. The fix comes with ed25519-dalek 3.
+    # Reasoning: vulnerability_management.md §4.1.
+    "RUSTSEC-2026-0620",
 
     # RUSTSEC-2026-0459 — libsqlite3-sys 0.30.1, bundled SQLite before 3.54.0.
     #

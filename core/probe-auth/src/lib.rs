@@ -280,6 +280,19 @@ mod tests {
         );
     }
 
+    /// An `exp` of the wrong type is no expiry at all, so it is refused like a missing
+    /// one. jsonwebtoken before 10.3 skips the check of such a claim unless it is
+    /// required, as `exp` is here (GHSA-h395-gr6q-cpjc).
+    #[test]
+    fn an_exp_that_is_not_a_number_is_refused() {
+        for exp in [json!("99999999999"), json!(null), json!(true), json!([1])] {
+            let mut payload = payload(now() + 300, Some(json!(now())));
+            payload["exp"] = exp.clone();
+            let refused = TokenVerifier::from_secret(SECRET).decode(&sign(&payload));
+            assert!(refused.is_err(), "exp {exp}");
+        }
+    }
+
     #[test]
     fn expiry_is_checked_past_the_leeway() {
         let verifier = TokenVerifier::from_secret(SECRET);
