@@ -64,6 +64,10 @@ GATES = [
       "--test", "test_support_gate", "--test", "world_packs", "--no-fail-fast"], ".", "cargo"),
     ("test-agent", "rust", ["cargo", "test", "-p", "probe-agent-server", *SERVE, "--no-fail-fast"], ".", "cargo"),
     ("test-fleet", "rust", ["cargo", "test", "-p", "probe-fleet-server", *SERVE, "--no-fail-fast"], ".", "cargo"),
+    # 틱 상한 시험은 벽시계를 재므로 다른 시험과 CPU 를 나누지 않게 따로 돌린다.
+    ("test-fleet-ticks", "rust",
+     ["cargo", "test", "-p", "probe-fleet-server", *SERVE, "--lib", "--",
+      "--ignored", "--test-threads", "1", "stays_under_its_ceiling"], ".", "cargo"),
     ("clippy-robot-no-default", "rust",
      ["cargo", "clippy", "-p", "probe-robot-server", "--no-default-features", "--all-targets", "--", "-D", "warnings"],
      ".", "exit"),

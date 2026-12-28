@@ -66,13 +66,11 @@ jobs:
     name: Rust (${{ matrix.os }})
     if: github.event.inputs.only == '' || github.event.inputs.only == 'all' || startsWith(github.event.inputs.only, 'rust-')
     runs-on: ${{ matrix.os }}
-    # A test that hangs would otherwise run to GitHub's 360-minute default, and
-    # the macOS leg bills 10x. Bounds sit above the slowest runs measured
-    # (Windows 44, Linux 26 minutes; macOS ran past 40 with the robot drills,
-    # which it no longer runs, see the Test step). A Windows run with no
-    # cache took longer than 60, and a cancelled run saves no cache, so every
-    # later one starts cold again: its bound leaves room for a cold build.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 40 || matrix.os == 'windows-latest' && 90 || 60 }}
+    # A test that hangs would otherwise run to GitHub's 360-minute default. A
+    # cancelled run saves no cache, so every later one starts cold again: the
+    # bound leaves room for a cold build, which took 68 minutes on Windows, 51
+    # on Linux and was cut at 40 on macOS with the server edges to go.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -152,6 +150,11 @@ jobs:
       # Windows legs run their suites.
       - name: Test
         run: cargo test --workspace --no-fail-fast ${{ matrix.os == 'macos-latest' && '--exclude probe-robot-server --exclude probe-robot-sim-server' || '' }}
+
+      # These time the wall clock, so nothing else may share the CPUs with them.
+      - name: Test (tick ceilings, alone)
+        if: ${{ !cancelled() }}
+        run: cargo test -p probe-fleet-server --lib -- --ignored --test-threads 1 --nocapture stays_under_its_ceiling
 
       - name: Test (server edges)
         # Runs after a failed `Test` too: one failing test must not hide what
