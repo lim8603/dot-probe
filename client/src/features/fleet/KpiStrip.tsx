@@ -68,7 +68,7 @@ export interface KpiStripProps {
   /** Opens the held list in the operations panel. */
   onOpenHeld?: () => void;
   /**
-   * Picks a robot a cell names (lowest battery, stalled) on the map. A cell that counts several
+   * Picks a robot a cell names (lowest battery, standing) on the map. A cell that counts several
    * passes them all; the caller moves on to the next one on each press.
    */
   onPickRobot?: (candidates: readonly string[]) => void;
@@ -371,11 +371,11 @@ function kpiCells(
       label: t('strip.stalled'),
       value: String(stalled),
       unit: t('strip.unitRobots'),
-      // Stall candidates: in-place work such as lifting or docking also counts.
+      // Loading, docking and waiting a turn count too, so it is a plain number without a warning's colour
+      // or mark: a robot that is really stuck has an alarm of its own.
       sub: stalled > 0 ? t('strip.stalledSub') : t('strip.noStall'),
-      color: stalled > 0 ? theme.palette.warning.dark : theme.palette.text.secondary,
+      color: stalled > 0 ? theme.palette.text.primary : theme.palette.text.secondary,
       bar: null,
-      icon: stalled > 0 ? <WarningIcon sx={{ fontSize: 13 }} /> : undefined,
       onClick: pick(kpi.stalled),
       tip: onPickRobot && stalled > 0 ? t(stalled > 1 ? 'strip.pickNextRobot' : 'strip.pickRobot') : undefined,
     },

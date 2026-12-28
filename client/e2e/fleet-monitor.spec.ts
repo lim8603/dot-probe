@@ -3038,8 +3038,10 @@ test('monitor header - the strip shows only metrics no other surface shows', asy
   const battery = strip.locator('[data-kpi="battery"]');
   await expect(battery).toContainText('31');
   await expect(battery).toContainText(FAULT_ROBOT.serial_number);
-  // Stall candidate: working with speed 0.
-  await expect(strip.locator('[data-kpi="stalled"]')).toContainText(ko.strip.stalledSub);
+  // Working with speed 0, which loading and waiting a turn are too: a plain count, with no warning mark.
+  const standing = strip.locator('[data-kpi="stalled"]');
+  await expect(standing).toContainText(ko.strip.stalledSub);
+  await expect(standing.locator('svg')).toHaveCount(0);
   // Throughput (completed today) = server-aggregated time-axis KPI, a different axis from instantaneous values.
   const throughput = strip.locator('[data-kpi="throughput"]');
   await expect(throughput).toContainText('12');
