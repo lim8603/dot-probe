@@ -443,10 +443,10 @@ fn work_that_cannot_begin_leaves_the_robot_knowing_of_the_payload_between() {
 /// its pick again it comes out of the dock only once the fleet says where the payload is.
 #[test]
 fn a_robot_that_senses_no_load_does_its_pick_over_on_the_fleets_word() {
-    // Slow enough a lift, from 10 mm up, to be stopped on its way.
+    // Slow enough a lift, 80 mm in 16 s, to be stopped on its way however busy the host.
     let model = FORK
         .replace("load_sensor = true", "load_sensor = false")
-        .replace("rate_m_s = 0.5", "rate_m_s = 0.01");
+        .replace("rate_m_s = 0.5", "rate_m_s = 0.005");
     let mut drill = Drill::start_as(&model, &["normal"]);
     let body = probe_world::protocol::seeded_body(SEED, "Probe standard signal-less transfer");
     let rack = PinnedProtocol::new("p-2".into(), 1, "NONE".into(), false, body.unwrap());
@@ -466,8 +466,10 @@ fn a_robot_that_senses_no_load_does_its_pick_over_on_the_fleets_word() {
 
     let first = pick(&drill.seats[0], &[entry(0), contact(0)], LoadAboard::Empty);
     let first = drill.give(0, &first);
-    drill.await_state(0, "docked", |s| s.x > DEPTH_M - 0.02);
-    std::thread::sleep(std::time::Duration::from_millis(2_500));
+    drill.await_state(0, "standing docked", |s| {
+        s.x > DEPTH_M - 0.02 && s.velocity.abs() < 0.001
+    });
+    std::thread::sleep(std::time::Duration::from_millis(3_500));
     let stopped = drill.seats[0].fleet.interrupt(&Interrupt::EmergencyStop);
     stopped.unwrap();
     assert_eq!(drill.failed(0, first).0, EMERGENCY_STOP);

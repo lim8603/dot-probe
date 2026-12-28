@@ -580,6 +580,8 @@ pub struct PortWork {
     said: bool,
     /// Where the payload was as the handshake failed; `None` until it does.
     failed_in: Option<Phase>,
+    /// The robot has a load sensor of its own. See [`DockingModel::senses_load`].
+    senses_load: bool,
     /// The robot, to come out of the dock first, was kept in it for its payload.
     kept_in: bool,
     /// What the robot's last work left hanging in the dock this work begins in, and what the
@@ -747,6 +749,7 @@ impl PortWork {
             moved_off_way: false,
             said: false,
             failed_in: None,
+            senses_load: model.senses_load,
             kept_in: false,
             hangs: None,
             drawn: dock.clone(),
@@ -1656,6 +1659,7 @@ impl PortWork {
                 .map(|fork| (fork.come_in_mm, fork.work_mm, fork.fork.tolerance_mm)),
             may_hang: self.failed_in.is_none_or(|phase| phase == Phase::During),
             unheard: false,
+            senses_load: self.senses_load,
             dock: self.drawn.clone(),
         })
     }
@@ -2128,6 +2132,8 @@ pub struct LeftInDock {
     /// The last work in the dock had the PIO module talk to other equipment: what it hears
     /// may no longer be this port's, and tells nothing.
     unheard: bool,
+    /// The robot has a load sensor of its own. See [`DockingModel::senses_load`].
+    senses_load: bool,
     dock: Dock,
 }
 
@@ -2199,7 +2205,8 @@ impl LeftInDock {
     /// What is not known holds it only after a transfer that failed on its way, when the
     /// payload may hang there: then the robot's load sensor must read, and so must the
     /// port's where it trades signals. At a port that trades none, the fleet's word stands
-    /// for a sensor the robot does not have. A payload neither sensor sees holds the robot
+    /// for a sensor the robot does not have, never for one it cannot read. A payload neither
+    /// sensor sees holds the robot
     /// only where the fleet says one is aboard: people may have carried it off.
     #[must_use]
     pub fn stays(&self, seen: &AboutToLeave) -> Option<StaysInDock> {
@@ -2247,7 +2254,7 @@ impl LeftInDock {
         let known = if port_tells {
             own.is_some() && at_port.is_some()
         } else {
-            own.or(aboard).is_some()
+            own.is_some() || (!self.senses_load && aboard.is_some())
         };
         disagree || (self.may_hang && !known)
     }
@@ -2270,10 +2277,13 @@ pub struct DockingModel {
     pub tuning: LegTuning,
     /// The fork on its lift, when it works ports with one rather than a conveyor.
     pub fork: Option<Fork>,
+    /// Its transfer device has a load sensor of its own: one that cannot be read is then
+    /// out of order, not missing.
+    pub senses_load: bool,
 }
 
 impl Default for DockingModel {
-    /// A differential robot with one conveyor at the front.
+    /// A differential robot with one conveyor at the front, which senses no load.
     fn default() -> Self {
         Self {
             sides: Vec::new(),
@@ -2282,6 +2292,7 @@ impl Default for DockingModel {
             kinematics: KinematicsModel::Differential,
             tuning: LegTuning::default(),
             fork: None,
+            senses_load: false,
         }
     }
 }

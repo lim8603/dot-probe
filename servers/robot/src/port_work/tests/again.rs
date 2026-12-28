@@ -430,6 +430,43 @@ fn work_given_again_stays_in_the_dock_until_it_is_known_where_its_payload_is() {
     assert_eq!(wrong, Vec::<String>::new());
 }
 
+/// A load sensor the robot has and cannot read is out of order: nobody's word on the load
+/// stands for it, neither for work given again nor for a drive, and the robot stays in the
+/// dock until a person drives it out.
+#[test]
+fn a_word_on_the_load_stands_for_no_sensor_that_cannot_be_read() {
+    use crate::port_work::{AboutToLeave, StaysInDock};
+    use TransferDirection::{Deliver, Receive};
+
+    for (direction, told) in [
+        (Receive, LoadAboard::Empty),
+        (Deliver, LoadAboard::Laden(Vec::new())),
+    ] {
+        let spec = rack(direction == Receive);
+        let mut robot = docked_at(&spec, direction == Deliver);
+        robot.senses_load = false;
+        robot.model.senses_load = true;
+        let left = robot.begin(&step(&spec, direction, 0), 0).left_in_dock();
+        let drive = left.unwrap().stays(&AboutToLeave {
+            device: Some(RuntimeMode::Idle),
+            lift_mm: None,
+            own_load: None,
+            pio: PioHeard::default(),
+            told: told.clone(),
+        });
+        let work = given_again(&mut robot, &spec, direction, told);
+        assert_eq!(
+            (drive, work.map_err(|failure| failure.cause)),
+            (
+                Some(StaysInDock::PayloadBetween),
+                Err(Some(HandshakeCause::LoadMismatch))
+            ),
+            "{direction:?}"
+        );
+        assert!(robot.paths.is_empty() && robot.load_mismatch);
+    }
+}
+
 /// At a port that trades signals the robot's load sensor and the port's both have to tell,
 /// whatever the fleet says, and what the module hears of another port tells nothing.
 #[test]
