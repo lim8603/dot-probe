@@ -593,6 +593,7 @@ class Tool(unittest.TestCase):
                 made.scene("x")
                 made.stop_fleet.assert_called_once_with("A")
                 self.assertLess(made.scenes[-1].both_to, float("inf"))
+                self.assertEqual(made.scenes[-1].ends_the_run(), [] if stops else [drill.APART])
 
     def test_only_two_that_drive_or_a_lost_order_end_the_run(self):
         for step, verdict, ends in ((drill.KEPT, drill.FAIL, True), (drill.NONE_LOST, drill.FAIL, True),

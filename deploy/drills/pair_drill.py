@@ -2221,10 +2221,13 @@ class Drill:
         s.judge(later[10], judge_never_said(SAYS_BOTH_DRIVE, reads))
 
     def one_drives_again(self, s: Scene) -> None:
-        """Stops the main, which ends the time the scene has both drive. The time ends even when
-        the main does not stop: it then counts as the fault it is, and no further scene is played."""
+        """Stops the main, which ends the time the scene has both drive. A main not seen to stop
+        ends the run, whether or not the watch saw both drive since."""
         try:
             self.stop_fleet("A")
+        except Exception as e:
+            s.judge(APART, (FAIL, f"the main was not seen to stop: {type(e).__name__}: {e}"))
+            raise
         finally:
             s.both_to = time.monotonic()
 
