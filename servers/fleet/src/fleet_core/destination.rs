@@ -15,8 +15,8 @@ use super::interrupts::LetsGo;
 use super::priority::{OrderAbsent, OrderKey};
 use super::{
     EndReason, Ending, FleetCore, HeldOutcome, Hold, HostOrder, Interrupt, InterruptIntent,
-    Mission, MissionId, NAVIGATE, OrderId, PayloadJudgement, PayloadPlace, Reach, RobotInput,
-    StepKind, Task, TaskDag, TaskId, TaskState, Uuid, WorldContext, drives_by_release,
+    Located, Mission, MissionId, NAVIGATE, OrderId, PayloadJudgement, PayloadPlace, Reach,
+    RobotInput, StepKind, Task, TaskDag, TaskId, TaskState, Uuid, WorldContext, drives_by_release,
 };
 use crate::order_manager::{drive_to, mission_spec};
 
@@ -629,16 +629,16 @@ impl FleetCore {
             return;
         };
         let noted = self.endings.remove(&order);
-        let place = if done {
+        let at = if done {
             let target = self.end_targets(mission).1;
-            PayloadPlace::Destination { target }
+            self.handed_to(mission, PayloadPlace::Destination { target })
         } else {
-            let place = noted.as_ref().map(|e| e.place.clone());
-            place.unwrap_or(PayloadPlace::Unknown)
+            let at = noted.as_ref().map(|e| e.at.clone());
+            at.unwrap_or_else(Located::unknown)
         };
         let ending = Ending {
             reason: Some(hold.end_reason()),
-            place,
+            at,
             equipment: noted.and_then(|e| e.equipment),
         };
         self.close_withdrawn_or_overdue(order, hold.outcome, Some(hold.robot), &ending);

@@ -56,7 +56,7 @@ impl FleetCore {
             {
                 note(
                     robot,
-                    crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0,
+                    crate::payload_hold::judge(mission, robot, &self.failed_unstarted).judgement,
                 );
             }
         }
@@ -238,7 +238,7 @@ impl FleetCore {
     pub(super) fn note_payload_left(&mut self, mission_id: MissionId, robot: Uuid) {
         if let Some(step) = self.last_handover_step(mission_id) {
             let aboard = step.task_type() == "pick";
-            let confirmed = self.handshake_confirms_drop(step);
+            let confirmed = !aboard && step.is_signalled();
             let order = self.order_of_mission(mission_id.as_uuid());
             self.remember_payload(robot, aboard, order, confirmed);
         }
@@ -317,7 +317,7 @@ impl FleetCore {
     }
 
     /// The last pick or drop `mission_id` finished.
-    fn last_handover_step(&self, mission_id: MissionId) -> Option<&Task> {
+    pub(super) fn last_handover_step(&self, mission_id: MissionId) -> Option<&Task> {
         let mission = self.missions.iter().find(|m| m.id() == mission_id)?;
         let dag = mission.dag();
         dag.topological_order()
@@ -331,21 +331,25 @@ impl FleetCore {
             })
     }
 
-    /// Whether `step` is a finished drop whose port had the robot run the
-    /// equipment's handshake: the equipment took the payload, which is evidence
-    /// the robot was emptied (ADR-035 L2). A drop at a floor spot, or at a port
-    /// whose protocol the world no longer has, is not.
-    fn handshake_confirms_drop(&self, step: &Task) -> bool {
-        step.task_type() == "drop"
-            && step.target().is_some_and(|place| {
-                self.world.as_ref().is_some_and(|world| {
-                    world
-                        .equipment_step(place, TransferDirection::Deliver)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|equipment| equipment.protocol.is_some())
-                })
-            })
+    /// Whether the robot trades signals with the equipment over the pick or drop `step`, as
+    /// the world has its port now. One the robot runs a protocol at without any is not
+    /// confirmed by the equipment. See ADR-085.
+    pub(super) fn trades_signals(&self, step: &Task) -> bool {
+        self.work_at_port(step).is_some_and(|w| w.trades_signals())
+    }
+
+    /// The work of the pick or drop `step` at its port, as the world has the port now.
+    pub(super) fn work_at_port(
+        &self,
+        step: &Task,
+    ) -> Option<probe_fleet_interface::equipment::EquipmentStep> {
+        let direction = match step.task_type() {
+            "pick" => TransferDirection::Receive,
+            "drop" => TransferDirection::Deliver,
+            _ => return None,
+        };
+        let (world, place) = self.world.as_ref().zip(step.target())?;
+        world.equipment_step(place, direction).ok()?
     }
 
     /// What the fleet knows to be aboard `robot` as `task` starts. See
@@ -404,10 +408,10 @@ impl FleetCore {
         }
         match self.last_handover_step(mission_id) {
             Some(step) if step.task_type() == "pick" => LoadAboard::Laden(named()),
-            Some(step) if self.handshake_confirms_drop(step) => LoadAboard::Empty,
+            Some(step) if step.is_signalled() => LoadAboard::Empty,
             Some(_) => LoadAboard::Unknown,
             None if people_loaded()
-                || crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
+                || crate::payload_hold::judge(mission, robot, &self.failed_unstarted).judgement
                     == PayloadJudgement::Present =>
             {
                 LoadAboard::Laden(named())

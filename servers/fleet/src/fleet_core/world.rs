@@ -33,6 +33,7 @@ impl WorldContext {
                 zones,
                 ports: Vec::new(),
                 equipment_enabled: HashMap::new(),
+                charge_models: HashMap::new(),
                 protocols: HashMap::new(),
                 layout: None,
             },
@@ -49,6 +50,7 @@ impl WorldContext {
                 zones,
                 ports: ports.to_vec(),
                 equipment_enabled: HashMap::new(),
+                charge_models: HashMap::new(),
                 protocols: HashMap::new(),
                 layout: None,
             },
@@ -73,6 +75,10 @@ impl WorldContext {
                 equipment_enabled: equipments
                     .iter()
                     .map(|e| (e.id.clone(), e.enabled))
+                    .collect(),
+                charge_models: equipments
+                    .iter()
+                    .filter_map(|e| Some((e.id.clone(), e.charge_models.clone()?)))
                     .collect(),
                 protocols: HashMap::new(),
                 layout: None,
@@ -1127,6 +1133,17 @@ impl WorldContext {
         self.step_at(port, Some(direction))
     }
 
+    /// Whether the charger placed as `charger` takes a robot of `model`: any
+    /// robot where its type lists none, else one whose model the list names. A
+    /// robot whose model is not known is not in any list.
+    #[must_use]
+    pub fn charger_takes(&self, charger: &str, model: Option<&str>) -> bool {
+        self.design
+            .charge_models
+            .get(charger)
+            .is_none_or(|listed| model.is_some_and(|model| listed.iter().any(|m| m == model)))
+    }
+
     /// What a robot needs to charge at `charger`, an equipment placement: the
     /// step at its first port where the robot runs a protocol, the same block a
     /// pick or drop carries with no payload direction. `Ok(None)` when no port of
@@ -1187,6 +1204,7 @@ impl WorldContext {
             comm_id: port.comm_id.clone(),
             retries: port.direct_comm.as_ref().map_or(0, |dc| dc.retries),
             slot: None,
+            midway: false,
         }))
     }
 

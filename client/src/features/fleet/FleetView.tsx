@@ -76,6 +76,7 @@ import {
   settleHeldMission,
   settleUnreadableOrder,
   type HeldMission,
+  type PayloadFound,
   type SettleOutcome,
   type UnreadableOrder,
 } from './heldApi';
@@ -1284,8 +1285,8 @@ export default function FleetView() {
   // Resume and settle go to Fleet, then the list is read again at once (or as soon as the open read
   // lands): the row must leave the moment the act lands, not up to 15 s later.
   const resumeHeld = useCallback(
-    async (missionId: string) => {
-      await resumeHeldMission(missionId, commandToken());
+    async (missionId: string, found: PayloadFound | null) => {
+      await resumeHeldMission(missionId, found, commandToken());
       refreshOpsSoon();
     },
     [commandToken, refreshOpsSoon],

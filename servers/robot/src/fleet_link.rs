@@ -95,7 +95,9 @@ use uuid::Uuid;
 use crate::boot::Boot;
 use crate::kept_settings::KeptSettings;
 use crate::layout_store::{Dock, LayoutStore, PathRefusal};
-use crate::port_work::{DockingModel, Fork, NOT_A_DOCK};
+use crate::port_work::{
+    DockingModel, Fork, IN_THE_DOCK, MIDWAY_NOT_DOCKED, NOT_A_DOCK, StaysInDock, inside,
+};
 
 /// Why the robot refuses to cancel a task in a handshake with equipment.
 pub const IN_HANDSHAKE: &str = "in a handshake with equipment, which ends on its own";
@@ -677,6 +679,9 @@ pub struct Link {
     /// Where the robot stood when work was last offered. See
     /// [`sense_pose`](Self::sense_pose).
     pose: Option<Pose>,
+    /// Why the robot may not drive out of the dock it stands in, as work was last offered.
+    /// See [`sense_dock`](Self::sense_dock).
+    stays: Option<StaysInDock>,
     /// How far along the route of the last take the robot has got.
     progress: Option<RouteProgress>,
     /// The route of the last dispatch taken; the robot holds it only while it is
@@ -743,6 +748,7 @@ impl Link {
             raised: ActiveAlarms::NONE,
             judged: None,
             pose: None,
+            stays: None,
             progress: None,
             route: None,
             door: None,
@@ -1299,7 +1305,15 @@ impl Link {
             admission::admit_work(duty.run, duty.mode, duty.fault, alarms, &self.table)
                 .map_err(refusal_reason)
         };
-        match self.job(msg).and_then(|job| admitted().map(|()| job)) {
+        let leaves = |job: Job| match self.stays.filter(|_| job.undocks) {
+            Some(stays) => Err(stays.to_string()),
+            None => Ok(job),
+        };
+        match self
+            .job(msg)
+            .and_then(|job| admitted().map(|()| job))
+            .and_then(leaves)
+        {
             Ok(mut job) => {
                 self.frontier
                     .take(msg.task_id.clone(), msg.mission_id.clone());
@@ -1357,8 +1371,67 @@ impl Link {
         if msg.rejoin {
             return self.rejoin_job(task_id, msg);
         }
-        let equipment = match msg.task_type.as_str() {
-            "navigate" => None,
+        let equipment = self.work_of(msg)?;
+        let layout = msg.layout.as_ref().map(|l| BundleRef {
+            kind: BUNDLE_KIND_LAYOUT.to_owned(),
+            map: l.map.clone(),
+            hash: l.hash.clone(),
+        });
+        let route = self.stopping_short(layout.as_ref(), msg, equipment.as_ref())?;
+        let doors = self.doors(msg, route)?;
+        check_dispatch_release(msg, &doors)?;
+        // A route that starts at the node before its first door has nothing to drive
+        // ahead of it: the first piece driven is through that door.
+        let at_door = doors.first().is_some_and(|(_, before, _)| *before == 0);
+        let head = doors
+            .first()
+            .map_or(route, |(_, before, _)| &route[..=*before]);
+        let (path, route_of, undocks, joins) = if at_door {
+            (Vec::new(), Vec::new(), false, false)
+        } else {
+            self.first_piece(layout.as_ref(), head, msg.starts_on_link)?
+        };
+        let legs = self.door_legs(layout.as_ref(), route, doors, at_door && msg.starts_on_link)?;
+        let dock = equipment
+            .as_ref()
+            .map(|step| self.dock(layout.as_ref(), step))
+            .transpose()?;
+        // Its path would set off with a turn in the equipment.
+        let starts_inside = |dock: &Dock| self.pose.is_some_and(|at| inside(dock, at));
+        if !path.is_empty() && !undocks && dock.as_ref().is_some_and(starts_inside) {
+            return Err(IN_THE_DOCK.to_owned());
+        }
+        if let (Some(step), Some(dock)) = (equipment.as_ref().filter(|s| s.midway), &dock) {
+            let stands = self.pose.filter(|_| path.is_empty() && legs.is_empty());
+            let at = stands.ok_or(MIDWAY_NOT_DOCKED)?;
+            self.identity.docking.judge_midway(step, dock, at)?;
+        }
+        Ok(Job {
+            task_id,
+            run: Run::untaken(task_id),
+            path_id: Uuid::new_v4(),
+            path,
+            equipment,
+            tuning: self.identity.docking.tuning,
+            deviation: self.deviation,
+            dock,
+            leaves: route.first().filter(|_| route.len() > 1).cloned(),
+            stays: msg.stay_docked && msg.task_type == "charge",
+            undocks,
+            joins,
+            route_of,
+            doors: legs,
+            released: msg.released_until,
+            last_node: u32::try_from(msg.route.len().saturating_sub(1)).unwrap_or(u32::MAX),
+            rejoin: false,
+        })
+    }
+
+    /// The equipment work `msg` asks for, `None` for a drive alone; refused when it does
+    /// not fit the task, the robot's load or what the robot can do.
+    fn work_of(&self, msg: &pb::DispatchRequest) -> Result<Option<EquipmentStep>, String> {
+        match msg.task_type.as_str() {
+            "navigate" => Ok(None),
             kind @ ("pick" | "drop" | "charge") => {
                 let step = msg
                     .equipment
@@ -1385,8 +1458,9 @@ impl Link {
                          names `{slot}`"
                     ));
                 }
-                // A pick onto a payload the robot carries would push two together.
-                match (kind, self.load) {
+                // A pick onto a payload the robot carries would push two together. One
+                // part way may read either way.
+                match (kind, self.load.filter(|_| !step.midway)) {
                     ("pick", Some(true)) => {
                         return Err("load: the robot already carries a payload".to_owned());
                     }
@@ -1396,57 +1470,12 @@ impl Link {
                     _ => {}
                 }
                 self.check_equipment(&step)?;
-                Some(step)
+                Ok(Some(step))
             }
-            other => {
-                return Err(format!(
-                    "task_type `{other}`: this robot does not carry it out"
-                ));
-            }
-        };
-        let layout = msg.layout.as_ref().map(|l| BundleRef {
-            kind: BUNDLE_KIND_LAYOUT.to_owned(),
-            map: l.map.clone(),
-            hash: l.hash.clone(),
-        });
-        let route = self.stopping_short(layout.as_ref(), msg, equipment.as_ref())?;
-        let doors = self.doors(msg, route)?;
-        check_dispatch_release(msg, &doors)?;
-        // A route that starts at the node before its first door has nothing to drive
-        // ahead of it: the first piece driven is through that door.
-        let at_door = doors.first().is_some_and(|(_, before, _)| *before == 0);
-        let head = doors
-            .first()
-            .map_or(route, |(_, before, _)| &route[..=*before]);
-        let (path, route_of, undocks, joins) = if at_door {
-            (Vec::new(), Vec::new(), false, false)
-        } else {
-            self.first_piece(layout.as_ref(), head, msg.starts_on_link)?
-        };
-        let legs = self.door_legs(layout.as_ref(), route, doors, at_door && msg.starts_on_link)?;
-        let dock = equipment
-            .as_ref()
-            .map(|step| self.dock(layout.as_ref(), step))
-            .transpose()?;
-        Ok(Job {
-            task_id,
-            run: Run::untaken(task_id),
-            path_id: Uuid::new_v4(),
-            path,
-            equipment,
-            tuning: self.identity.docking.tuning,
-            deviation: self.deviation,
-            dock,
-            leaves: route.first().filter(|_| route.len() > 1).cloned(),
-            stays: msg.stay_docked && msg.task_type == "charge",
-            undocks,
-            joins,
-            route_of,
-            doors: legs,
-            released: msg.released_until,
-            last_node: u32::try_from(msg.route.len().saturating_sub(1)).unwrap_or(u32::MAX),
-            rejoin: false,
-        })
+            other => Err(format!(
+                "task_type `{other}`: this robot does not carry it out"
+            )),
+        }
     }
 
     /// The job of a rejoin: a drive alone, from where the robot stands onto the one
@@ -2262,6 +2291,12 @@ impl Link {
     /// from here, as the fleet chose it from a report a moment old.
     pub fn sense_pose(&mut self, pose: Pose) {
         self.pose = Some(pose);
+    }
+
+    /// Why the robot may not drive out of the dock it stands in, `None` when it may: a
+    /// drive the fleet offers that starts out of it is refused so.
+    pub fn sense_dock(&mut self, stays: Option<StaysInDock>) {
+        self.stays = stays;
     }
 
     /// What the fleet's cancel sets to stop the charge the handshake under way runs.

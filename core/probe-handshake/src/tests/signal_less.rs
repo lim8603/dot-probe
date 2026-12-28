@@ -127,7 +127,7 @@ fn run(direction: TransferDirection, retries: u8, script: Script) -> Run {
             };
             let over = now.saturating_sub(since) >= TRANSFER_MS;
             let progress = match order.kind {
-                TransferCommand::Stop => Progress::Done,
+                TransferCommand::Stop | TransferCommand::Home => Progress::Done,
                 TransferCommand::Run if over => script.transfer,
                 TransferCommand::Run => Progress::Running,
             };

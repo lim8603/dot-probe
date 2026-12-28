@@ -151,6 +151,20 @@ pub struct Task {
     /// [`TaskDag::replace`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     instead_of: Vec<TaskId>,
+    /// Whether the equipment trades signals with the robot over this pick or drop, as it
+    /// went out last. Absent from older stored tasks, which read back as one it does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    signalled: bool,
+    /// Whether this pick or drop goes out to finish a payload stuck between the robot and
+    /// the equipment, as a person found it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    midway: bool,
+    /// Wall clock, Unix ms, the fleet learned that this pick or drop was done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    done_at_ms: Option<u64>,
+    /// Whether a person, not the robot's report, said that this pick or drop was done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    said_done: bool,
 }
 
 const fn first_attempt() -> u32 {
@@ -173,6 +187,10 @@ impl Task {
             route_sent: RouteSent::default(),
             attempt: first_attempt(),
             instead_of: Vec::new(),
+            signalled: false,
+            midway: false,
+            done_at_ms: None,
+            said_done: false,
         }
     }
 
@@ -188,6 +206,10 @@ impl Task {
             route_sent: RouteSent::default(),
             attempt: first_attempt(),
             instead_of: Vec::new(),
+            signalled: false,
+            midway: false,
+            done_at_ms: None,
+            said_done: false,
             ..self.clone()
         }
     }
@@ -357,6 +379,52 @@ impl Task {
     #[must_use]
     pub fn went_out_before(&self) -> bool {
         self.attempt > 1 || !self.instead_of.is_empty()
+    }
+
+    /// Whether the equipment confirms this pick or drop: it went out to a port that trades
+    /// signals over it, whatever that port runs since.
+    #[must_use]
+    pub(crate) fn is_signalled(&self) -> bool {
+        self.signalled
+    }
+
+    /// Notes whether the equipment trades signals over the pick or drop as it goes out.
+    pub(crate) fn note_signalled(&mut self, signalled: bool) {
+        self.signalled = signalled;
+    }
+
+    /// When the fleet learned that this pick or drop was done (wall clock, Unix ms).
+    #[must_use]
+    pub(crate) fn done_at_ms(&self) -> Option<u64> {
+        self.done_at_ms
+    }
+
+    /// Whether a person said that this pick or drop was done.
+    #[must_use]
+    pub(crate) fn is_said_done(&self) -> bool {
+        self.said_done
+    }
+
+    /// Notes that the fleet learned at `at_ms` that this pick or drop was done. The first
+    /// word of it stands.
+    pub(crate) fn note_done(&mut self, at_ms: u64) {
+        self.done_at_ms.get_or_insert(at_ms);
+    }
+
+    /// Notes that it is a person who says this pick or drop was done.
+    pub(crate) fn note_said_done(&mut self) {
+        self.said_done = true;
+    }
+
+    /// Whether the robot is to finish this pick or drop from midway.
+    #[must_use]
+    pub(crate) fn is_midway(&self) -> bool {
+        self.midway
+    }
+
+    /// Notes whether a person has the robot finish this pick or drop from midway.
+    pub(crate) fn note_midway(&mut self, midway: bool) {
+        self.midway = midway;
     }
 
     /// Put the task back to `Pending` to go out again. A task that had gone out

@@ -581,6 +581,35 @@ pub enum HostPayloadLocation {
     Unknown,
 }
 
+/// What says where a payload is. See ADR-035.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum HostPayloadEvidence {
+    /// The robot's payload sensor, or its own finding at equipment that trades no signals.
+    RobotSensor,
+    /// The equipment's material signal.
+    EquipmentSensor,
+    /// A pick or drop the equipment traded signals over ended well.
+    Handshake,
+    /// A person said so.
+    Person,
+    /// Inferred from how far the work got.
+    Progress,
+}
+
+/// What a report says of a payload's place beside the place itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostPayloadGrounds {
+    /// The route node nearest where the robot stands as the report is made, for a
+    /// payload aboard; `None` while that is not known.
+    pub node_id: Option<String>,
+    /// What says where the payload is; `None` where the report does not say.
+    pub evidence: Option<HostPayloadEvidence>,
+    /// Wall clock, Unix ms, the fleet learned it.
+    pub known_at_ms: Option<u64>,
+}
+
 /// Where an equipment handshake stood when it failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -678,6 +707,10 @@ pub struct OrderStatusReport {
     pub end_reason: Option<HostEndReason>,
     /// Where its payload is, once it has ended or a request to withdraw it is refused.
     pub payload_location: Option<HostPayloadLocation>,
+    /// How [`payload_location`](Self::payload_location) is known, and where the robot
+    /// that carries it stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_grounds: Option<HostPayloadGrounds>,
     /// The equipment handshake it ended on, when a failed one ended it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equipment_failure: Option<HostEquipmentFailure>,
@@ -706,6 +739,7 @@ impl OrderStatusReport {
             mission_ids: Vec::new(),
             end_reason: None,
             payload_location: None,
+            payload_grounds: None,
             equipment_failure: None,
             cancel_refusal: None,
         }
@@ -761,6 +795,13 @@ impl OrderStatusReport {
     ) -> Self {
         self.end_reason = reason;
         self.payload_location = location;
+        self
+    }
+
+    /// Say how the payload's place is known.
+    #[must_use]
+    pub fn with_payload_grounds(mut self, grounds: Option<HostPayloadGrounds>) -> Self {
+        self.payload_grounds = grounds;
         self
     }
 

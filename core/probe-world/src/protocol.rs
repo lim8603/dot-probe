@@ -237,6 +237,12 @@ pub struct ProtocolBody {
     /// is an error.
     #[serde(default, skip_serializing_if = "TakenOver::is_error")]
     pub taken_over: TakenOver,
+    /// Whether the equipment takes up a transfer that stopped with the payload between it
+    /// and the robot: the handshake runs again from its first stage with the robot docked
+    /// and the payload part way, and the transfer goes on from there. Left out, it does
+    /// not, and people clear such a payload up. See ADR-085.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub finish_midway: bool,
 }
 
 /// Which ways a run of a protocol can move a payload. See ADR-085.

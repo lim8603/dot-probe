@@ -93,7 +93,6 @@ impl FleetCore {
             dispatches: Vec::new(),
             interrupts: Vec::new(),
             signals: Vec::new(),
-            resumed: Vec::new(),
             released: Vec::new(),
             inits,
         }
@@ -140,6 +139,7 @@ impl FleetCore {
         let mut interrupts = self.settle_withdrawals(inputs);
         interrupts.extend(self.hold_work_of_robots_gone(inputs));
         self.learn_load_of_holds(inputs);
+        self.learn_who_finishes_midway(inputs);
         interrupts.extend(self.end_withdrawn_holds(inputs));
         interrupts.extend(self.hold_those_to_wait(inputs));
         interrupts.extend(self.turn_to_new_destinations(inputs));
@@ -158,6 +158,7 @@ impl FleetCore {
         self.witness_ledger(inputs);
         let lap = Lap::start(self.tick_times.as_ref());
         let part = Lap::start(self.tick_times.as_ref());
+        self.read_places_now(inputs);
         self.keep_unheard_ways(inputs);
         self.settle_own_moves_unheard(inputs);
         self.settle_unanswered(inputs);
@@ -216,7 +217,7 @@ impl FleetCore {
         self.fail_tripped_robots_work(inputs);
         let mut stop_interrupts = self.end_updates_on_stop();
         stop_interrupts.extend(self.settle_work_taken_away(inputs));
-        let resumed = self.watch_holds(inputs);
+        self.watch_holds(inputs);
         self.signal_order_holds();
         lap.end(Phase::CoreEvents);
 
@@ -289,7 +290,6 @@ impl FleetCore {
             dispatches,
             interrupts,
             signals,
-            resumed,
             released: std::mem::take(&mut self.forgotten),
             inits,
         }

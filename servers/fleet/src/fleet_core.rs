@@ -69,8 +69,8 @@ use crate::order_manager::{
 };
 use crate::payload_fit::{self, PayloadFacts};
 use crate::payload_hold::{
-    EndReason, EvidenceGrade, HeldOutcome, Hold, HoldError, PayloadJudgement, PayloadPlace,
-    Redirect, Settlement,
+    EndReason, EvidenceGrade, Grounds, HeldOutcome, Hold, HoldError, Judged, Located,
+    PayloadEvidence, PayloadJudgement, PayloadPlace, Redirect, Settlement,
 };
 use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
 use crate::place_check::PlaceDoubt;
@@ -377,6 +377,9 @@ struct WorldDesign {
     /// Equipment `enabled`, by placement id — a disabled placement takes all of
     /// its ports with it.
     equipment_enabled: HashMap<String, bool>,
+    /// The robot models each charger's type lists, by placement id; a placement
+    /// that lists none has no entry.
+    charge_models: HashMap<String, Vec<String>>,
     /// The protocol versions the solution pinned, by protocol id: the bodies a
     /// robot runs at the ports that name them. See ADR-085.
     protocols: HashMap<String, PinnedProtocol>,
@@ -1878,9 +1881,6 @@ pub struct TickDecision {
     /// Robots that parked for a software update and are ready — hand each to
     /// Solution. Empty on ticks with no fresh parking.
     pub signals: Vec<UpdateReadySignal>,
-    /// Robots whose held work resumed by itself this tick: clear their circuit
-    /// breakers.
-    pub resumed: Vec<Uuid>,
     /// Tasks a robot no longer holds that its session still remembers, as
     /// `(robot, task)`: work the fleet ended this tick, or a task that is not
     /// the robot's live work. The robot's session forgets each, or the robot
@@ -2290,7 +2290,8 @@ struct FieldAhead {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Ending {
     reason: Option<EndReason>,
-    place: PayloadPlace,
+    #[serde(flatten)]
+    at: Located,
     /// The failed equipment handshake it ended on, if one ended it.
     equipment: Option<HostEquipmentFailure>,
 }
@@ -2548,6 +2549,9 @@ pub struct FleetCore {
     /// Where each robot that is not believed, and is known elsewhere, says it is: it may be
     /// at either, and the next run is to keep the others from both.
     places_said: HashMap<Uuid, (f64, f64)>,
+    /// Where each robot says it stands as of this tick's reports: none for one not
+    /// localized, or not heard any more.
+    places_now: HashMap<Uuid, (f64, f64)>,
     /// See [`set_new_place_after`](Self::set_new_place_after).
     new_place_after: std::time::Duration,
     /// The robots heard driving along a way as the latest tick began: the way is kept for the
@@ -2609,6 +2613,9 @@ pub struct FleetCore {
     /// place and for the same reason the charge cycle pins its robot.
     /// Cleared when the mission reaches a terminal state.
     mission_robot: HashMap<MissionId, Uuid>,
+    /// Robots that finish a transfer from midway, as they announce it; see
+    /// [`features::TRANSFER_MIDWAY`](probe_fleet_interface::handover::features::TRANSFER_MIDWAY).
+    finish_midway: HashSet<Uuid>,
     /// Missions that stay their robot's though it let their work go, because a person took it
     /// over or moved it. One with nothing done yet reads as not begun, and any other robot
     /// may do such work after a restart; the ledger keeps the binding of these all the same.

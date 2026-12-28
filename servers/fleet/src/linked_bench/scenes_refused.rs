@@ -140,7 +140,7 @@ async fn a_robot_that_is_to_wait_does_at_the_wait_node() {
             bench.pass(Duration::from_secs(5)).await;
             assert_eq!(bench.held().len(), 1);
             let mission = held[0].mission_id.parse().expect("a mission's id");
-            let went_on = bench.fleet().resume_held(mission).await;
+            let went_on = bench.fleet().resume_held(mission, None).await;
             went_on.expect("it is held");
             bench
                 .until(PATIENCE, "it is done", |b| b.is_completed("T-1"))
@@ -182,7 +182,7 @@ async fn a_robot_that_came_there_unheard_and_waits_takes_the_payload_there_again
                 sent.expect("it waits for that");
             } else {
                 let mission = held[0].mission_id.parse().expect("a mission's id");
-                let went_on = bench.fleet().resume_held(mission).await;
+                let went_on = bench.fleet().resume_held(mission, None).await;
                 went_on.expect("it is held");
             }
             bench

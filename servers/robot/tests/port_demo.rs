@@ -96,6 +96,7 @@ fn at_surface(mut step: EquipmentStep) -> EquipmentStep {
 fn step(body: ProtocolBody, direction: TransferDirection) -> EquipmentStep {
     EquipmentStep {
         slot: None,
+        midway: false,
         equipment_id: "stocker-1".into(),
         port: "A1".into(),
         contact_node: "N1".into(),

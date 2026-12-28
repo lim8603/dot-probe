@@ -340,9 +340,8 @@ pub fn bundle(
             (1..=e.ports.len()).map(|k| format!("P{k}")).collect()
         };
         let type_name = format!("{name}-{base}-{w}x{d}-{}", keys.len());
-        types.entry(type_name.clone()).or_insert_with(|| Named {
-            name: type_name.clone(),
-            body: json!({
+        types.entry(type_name.clone()).or_insert_with(|| {
+            let mut body = json!({
                 "name": type_name,
                 "kind": kind,
                 "width_mm": w,
@@ -353,7 +352,17 @@ pub fn bundle(
                         .map(|(c, k)| json!({ "id": k, "row": 0, "col": c, "level": 0 }))
                         .collect::<Vec<_>>()
                 }
-            }),
+            });
+            // Every model of the site charges at its chargers, each named by its
+            // stand-in until the loader has its id.
+            if e.kind == PlacedKind::Charger {
+                let models: Vec<&str> = robot_models.iter().map(|m| m.stand_in.as_str()).collect();
+                body["spec"] = json!({ "charge_models": models });
+            }
+            Named {
+                name: type_name.clone(),
+                body,
+            }
         });
         equipment.push(Unit {
             name: e.id.clone(),

@@ -513,13 +513,15 @@ fn held_missions_doc() {}
 #[utoipa::path(
     post,
     path = "/missions/{id}/resume",
+    request_body = Option<wire::ResumeHeldMission>,
     params(("id" = String, Path, description = "Held mission id")),
     responses(
         (status = 200, description = "Resumed.", body = wire::HeldMissionResumed),
         (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does"),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 404, description = "The mission is not held", body = ErrorBody),
-        (status = 409, description = "Withdrawn or overdue, with no word of where its payload goes: settle it instead", body = ErrorBody),
+        (status = 400, description = "Not a place a payload can be found at", body = ErrorBody),
+        (status = 409, description = "Withdrawn or overdue, with no word of where its payload goes, or found off the robot by work that carries it: settle it instead", body = ErrorBody),
         (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]
@@ -1022,6 +1024,8 @@ fn submit_order_doc() {}
         wire::PayloadPlaceWire,
         wire::HeldMission,
         wire::SettleHeldMission,
+        wire::ResumeHeldMission,
+        crate::payload_hold::PayloadFound,
         wire::SettleRobotPayload,
         wire::RedirectHeldMission,
         wire::OrderEndingTally,

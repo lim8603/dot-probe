@@ -1076,6 +1076,34 @@ fn a_task_starts_with_the_load_the_robot_was_left_with() {
     assert_eq!(next[0].1, LoadAboard::Empty, "{next:?}");
 }
 
+/// What a robot is told it carries into the move after its drop at a port that runs
+/// `protocol`.
+fn load_after_a_drop(protocol: PinnedProtocol) -> LoadAboard {
+    use probe_host_interface::HostStepKind::{Drop, Move, Pick};
+    let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![protocol]);
+    let robot = Uuid::new_v4();
+    steps_order(
+        &mut core,
+        "MES-PD",
+        vec![(Pick, "M"), (Drop, "P-RACK"), (Move, "A")],
+    );
+    let loads = loads_sent(&run_dispatches(&mut core, &[rf_loader(robot, 0.0)]));
+    loads.last().expect("the last move").1.clone()
+}
+
+/// A drop is known to have emptied the robot where the equipment traded signals over it.
+/// Equipment that trades none has a protocol for its stages all the same, and confirms
+/// nothing.
+#[test]
+fn only_equipment_that_trades_signals_confirms_a_drop() {
+    assert_eq!(load_after_a_drop(pinned("p-1")), LoadAboard::Empty);
+    let silent = PinnedProtocol {
+        medium: "NONE".to_owned(),
+        ..pinned("p-1")
+    };
+    assert_eq!(load_after_a_drop(silent), LoadAboard::Unknown);
+}
+
 /// A restart brings back the robots the ledger last left carrying a payload:
 /// they take only work pinned to them, as before it.
 #[test]

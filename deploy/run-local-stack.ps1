@@ -67,7 +67,7 @@
 #
 # An equipment port end to end (ADR-085): -NoPatrol keeps DEMO_PATROL off the
 # robots, and -RobotEquipment picks how the simulated equipment at a port behaves
-# (normal, stall:N, error:N, silent, misplaced). deploy/seed-protocol-port.ps1 then prepares,
+# (normal, stall:N, error:N, silent, misplaced, midway). deploy/seed-protocol-port.ps1 then prepares,
 # promotes and starts the solution with the port.
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotEquipment error:4
@@ -153,7 +153,7 @@ param(
     [switch]$ResetLedger, # full start only: empty the local dev order ledger (probe_fleet on probe-timescale) instead of restoring the previous run's orders
     [switch]$Conduit,     # conduit MQTT robot mode: embedded broker + the drive simulator's two robots, no order-sim
     [switch]$NoPatrol,    # (with -Conduit) no DEMO_PATROL: the robots wait for orders
-    [string]$RobotEquipment = "", # (with -Conduit) the simulated equipment at every port: normal | stall:N | error:N | silent | misplaced; comma-separated, one per robot in roster order
+    [string]$RobotEquipment = "", # (with -Conduit) the simulated equipment at every port: normal | stall:N | error:N | silent | misplaced | midway; comma-separated, one per robot in roster order
     [switch]$Fork,        # (with -Conduit) the first robot is the fork model (deploy/robot-sim/dev-fork.toml)
     [string]$RobotModels = "", # (with -Conduit) a deploy/robot-sim model per robot in roster order, comma-separated
     [string]$RobotStarts = "", # (with -Conduit) where each robot starts in roster order, x:y in metres, comma-separated; an empty entry keeps the robot's own

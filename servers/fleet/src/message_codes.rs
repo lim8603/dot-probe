@@ -32,6 +32,10 @@ pub const ESTOP_UNREAD: &str = "fleet.estop_unread";
 pub const MISSION_NOT_HELD: &str = "fleet.mission_not_held";
 /// The held order is not wanted any more: it is settled, not resumed.
 pub const MISSION_NOT_RESUMABLE: &str = "fleet.mission_not_resumable";
+/// The held work carries on a payload a person found off the robot.
+pub const PAYLOAD_NOT_ABOARD: &str = "fleet.payload_not_aboard";
+/// The robot, or the protocol of the port, does not finish a transfer from midway.
+pub const TRANSFER_NOT_MIDWAY: &str = "fleet.transfer_not_midway";
 /// More than one drive is left, so there is no single leg to send elsewhere.
 pub const MISSION_NOT_REDIRECTABLE: &str = "fleet.mission_not_redirectable";
 /// The place is not one to stand on in the running world.
@@ -93,6 +97,8 @@ pub const ALL: &[&str] = &[
     ESTOP_UNREAD,
     MISSION_NOT_HELD,
     MISSION_NOT_RESUMABLE,
+    PAYLOAD_NOT_ABOARD,
+    TRANSFER_NOT_MIDWAY,
     MISSION_NOT_REDIRECTABLE,
     UNKNOWN_PLACE,
     UNKNOWN_ROBOT,

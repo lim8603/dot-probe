@@ -1623,6 +1623,9 @@ pub struct PayloadPlaceWire {
     pub robot_id: Option<String>,
     /// The place a person named, for `named`.
     pub place: Option<String>,
+    /// The route node nearest where the robot stands now, for `on_robot`; absent while
+    /// that is not known.
+    pub node_id: Option<String>,
 }
 
 impl From<&crate::payload_hold::PayloadPlace> for PayloadPlaceWire {
@@ -1633,6 +1636,7 @@ impl From<&crate::payload_hold::PayloadPlace> for PayloadPlaceWire {
             target: None,
             robot_id: None,
             place: None,
+            node_id: None,
         };
         match place {
             PayloadPlace::Origin { target } => Self {
@@ -1660,6 +1664,10 @@ impl From<&crate::payload_hold::PayloadPlace> for PayloadPlaceWire {
 /// payload. The robot takes no other work until it is resumed or settled.
 /// Its order counts as held while any of its missions is.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one thing the held mission may do or not, said apart from the others"
+)]
 pub struct HeldMission {
     /// The held mission — the id `/missions/{id}/resume` and `/settle` take.
     pub mission_id: String,
@@ -1680,6 +1688,11 @@ pub struct HeldMission {
     pub outcome: String,
     /// Where the payload is.
     pub place: PayloadPlaceWire,
+    /// What says so: `robot_sensor` · `equipment_sensor` · `handshake` · `person` ·
+    /// `progress`. Absent where the place is not known.
+    pub evidence: Option<String>,
+    /// Wall clock, Unix ms, the fleet learned it.
+    pub known_at_ms: Option<u64>,
     /// Fleet sim time (ms) it was held.
     pub since_ms: u64,
     /// The cause has cleared and a person may confirm the resume.
@@ -1691,6 +1704,25 @@ pub struct HeldMission {
     /// Whether it can be sent on to another place: a single drive is left
     /// (not a pick or a drop).
     pub can_redirect: bool,
+    /// The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.
+    /// Absent where it stopped on a drive, or before that step went out.
+    pub stopped_in: Option<String>,
+    /// Whether `/resume` takes `between`: the robot, and the protocol of the port it stopped
+    /// at, finish a transfer from midway.
+    pub can_finish_midway: bool,
+}
+
+/// `POST /missions/{id}/resume` body, which may be left out: where the person found the
+/// payload of a pick or drop that failed. With it aboard, a failed pick is done and the robot
+/// goes on to the destination, and a failed drop is run again; with it at the equipment, the
+/// pick is run again and the drop is done; with it stuck between the two, the robot finishes
+/// the transfer from there, where `can_finish_midway` says so. Left out, the fleet goes by
+/// what it knows, and runs the step again where it does not know.
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize, ToSchema)]
+pub struct ResumeHeldMission {
+    /// `on_robot`, `at_equipment` or `between`.
+    #[serde(default)]
+    pub payload: Option<crate::payload_hold::PayloadFound>,
 }
 
 /// `POST /missions/{id}/settle` body: how a person found the payload.

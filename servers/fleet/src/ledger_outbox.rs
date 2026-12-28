@@ -27,8 +27,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use probe_host_interface::{
-    HostInterfaceError, HostInterfacePort, HostOrder, HostPayloadLocation, HostSystem,
-    HostWithdrawal, OrderStatusReport,
+    HostInterfaceError, HostInterfacePort, HostOrder, HostPayloadGrounds, HostPayloadLocation,
+    HostSystem, HostWithdrawal, OrderStatusReport,
 };
 use sqlx::PgPool;
 use tokio::sync::{mpsc, watch};
@@ -56,7 +56,7 @@ const MAX_BACKOFF: Duration = Duration::from_secs(5);
 /// One thing for the writer to make durable.
 enum Message {
     /// A report the core made; published upstream after commit.
-    Report(OrderStatusReport),
+    Report(Box<OrderStatusReport>),
     /// An order's latest snapshot.
     Row(Box<OrderLedgerRow>),
     /// A person's act on an order.
@@ -211,7 +211,7 @@ impl HostInterfacePort for LedgerHost {
     fn report_status(&mut self, report: &OrderStatusReport) -> Result<(), HostInterfaceError> {
         self.backlog.fetch_add(1, Ordering::Relaxed);
         self.tx
-            .send(Message::Report(report.clone()))
+            .send(Message::Report(Box::new(report.clone())))
             .map_err(|_| HostInterfaceError::ReportFailed("order ledger writer stopped".into()))
     }
 
@@ -704,10 +704,11 @@ impl Batch {
                         patch.end_reason = Some(snake_name(&reason));
                     }
                     if let Some(location) = &report.payload_location {
-                        patch.payload_location = Some(location_json(location));
+                        let grounds = report.payload_grounds.as_ref();
+                        patch.payload_location = Some(location_json(location, grounds));
                     }
                 }
-                self.events.push(report);
+                self.events.push(*report);
             }
             Message::TickEnd(_) => {}
             Message::Act(act) => self.acts.push(*act),
@@ -896,8 +897,11 @@ impl Batch {
 }
 
 /// A payload location as the ledger column holds it: `kind` in snake case
-/// beside the one field that kind carries.
-fn location_json(location: &HostPayloadLocation) -> serde_json::Value {
+/// beside the one field that kind carries, and what is said of how it is known.
+fn location_json(
+    location: &HostPayloadLocation,
+    grounds: Option<&HostPayloadGrounds>,
+) -> serde_json::Value {
     let (kind, field) = match location {
         HostPayloadLocation::Origin { target } => ("origin", ("target", serde_json::json!(target))),
         HostPayloadLocation::OnRobot { robot_id } => {
@@ -909,7 +913,19 @@ fn location_json(location: &HostPayloadLocation) -> serde_json::Value {
         HostPayloadLocation::Named { place } => ("named", ("place", serde_json::json!(place))),
         _ => return serde_json::json!({ "kind": "unknown" }),
     };
-    serde_json::json!({ "kind": kind, field.0: field.1 })
+    let mut json = serde_json::json!({ "kind": kind, field.0: field.1 });
+    if let Some(grounds) = grounds {
+        if let Some(node_id) = &grounds.node_id {
+            json["node_id"] = serde_json::json!(node_id);
+        }
+        if let Some(evidence) = grounds.evidence {
+            json["evidence"] = serde_json::json!(evidence);
+        }
+        if let Some(known_at_ms) = grounds.known_at_ms {
+            json["known_at_ms"] = serde_json::json!(known_at_ms);
+        }
+    }
+    json
 }
 
 /// Commit `batch` in one transaction. Returns the event sequence numbers in
@@ -1235,12 +1251,12 @@ mod tests {
     use probe_host_interface::{HostEndReason, HostOrderState};
 
     fn report(state: HostOrderState) -> Message {
-        Message::Report(
+        Message::Report(Box::new(
             OrderStatusReport::new("MES-1", Uuid::nil(), state, 0).with_ending(
                 Some(HostEndReason::TaskFailed),
                 Some(HostPayloadLocation::Unknown),
             ),
-        )
+        ))
     }
 
     /// A held order's report does not end its row: the order is restored on a
@@ -1260,6 +1276,47 @@ mod tests {
         assert!(patch.terminal);
         assert_eq!(patch.end_reason.as_deref(), Some("task_failed"));
         assert!(patch.payload_location.is_some());
+    }
+
+    /// The ledger keeps what says where the payload ended up beside the place, and writes a
+    /// place with nothing said of it as before.
+    #[test]
+    fn a_payload_location_is_kept_with_its_grounds() {
+        use probe_host_interface::HostPayloadEvidence;
+
+        let robot_id = Uuid::nil();
+        let report = |grounds| {
+            let location = Some(HostPayloadLocation::OnRobot { robot_id });
+            Message::Report(Box::new(
+                OrderStatusReport::new("MES-1", Uuid::nil(), HostOrderState::Failed, 0)
+                    .with_ending(None, location)
+                    .with_payload_grounds(grounds),
+            ))
+        };
+        let kept = |message| {
+            let mut batch = Batch::default();
+            batch.push(message);
+            batch.rows[&Uuid::nil()].payload_location.clone()
+        };
+        assert_eq!(
+            kept(report(None)),
+            Some(serde_json::json!({ "kind": "on_robot", "robot_id": robot_id }))
+        );
+        let said = HostPayloadGrounds {
+            node_id: Some("B".to_owned()),
+            evidence: Some(HostPayloadEvidence::Handshake),
+            known_at_ms: Some(1_700),
+        };
+        assert_eq!(
+            kept(report(Some(said))),
+            Some(serde_json::json!({
+                "kind": "on_robot",
+                "robot_id": robot_id,
+                "node_id": "B",
+                "evidence": "handshake",
+                "known_at_ms": 1_700,
+            }))
+        );
     }
 
     /// A handle whose writer is the test: what it sends, and the marks to move.

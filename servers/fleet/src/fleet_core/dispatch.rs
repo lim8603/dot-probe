@@ -1274,6 +1274,9 @@ impl FleetCore {
         if called_off || self.find_task(task_uuid).is_none() {
             self.end_route(robot_id, task_uuid);
         }
+        let signalled = self
+            .find_task(task_uuid)
+            .is_some_and(|t| self.trades_signals(t));
         let Some(task) = self.find_task_mut(task_uuid) else {
             return;
         };
@@ -1282,6 +1285,7 @@ impl FleetCore {
         let assigned = !called_off && task.state() == TaskState::Pending && task.assign().is_ok();
         if assigned {
             let _ = task.dispatch();
+            task.note_signalled(signalled);
         }
         if let Some((route, sent)) = planned
             && (assigned || at_work)
@@ -1376,8 +1380,9 @@ impl FleetCore {
                     };
                     if let (Some(direction), Some(place), Some(world)) =
                         (direction, task.target(), self.world.as_ref())
-                        && let Some(step) = world.equipment_step(place, direction)?
+                        && let Some(mut step) = world.equipment_step(place, direction)?
                     {
+                        step.midway = task.is_midway();
                         spec = spec.with_equipment(step);
                     }
                     if task.task_type() == NAVIGATE

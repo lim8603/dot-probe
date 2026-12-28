@@ -1213,6 +1213,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ResumeHeldMission"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Resumed.",
@@ -1226,6 +1242,16 @@
           },
           "202": {
             "description": "Carried out, but the ledger has not recorded it yet; the record follows once it does"
+          },
+          "400": {
+            "description": "Not a place a payload can be found at",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Missing, invalid, or non-access bearer token",
@@ -1248,7 +1274,7 @@
             }
           },
           "409": {
-            "description": "Withdrawn or overdue, with no word of where its payload goes: settle it instead",
+            "description": "Withdrawn or overdue, with no word of where its payload goes, or found off the robot by work that carries it: settle it instead",
             "content": {
               "application/json": {
                 "schema": {
@@ -4238,7 +4264,7 @@
       },
       "EvidenceGrade": {
         "type": "string",
-        "description": "The lowest evidence accepted that a held payload is still aboard (ADR-035).\nInference from the mission's progress is L3; with the default L2 a cleared\ncause waits for a person to confirm the resume.",
+        "description": "The lowest evidence accepted that a held payload is still aboard (ADR-035).\nA robot whose own load sensor reads it aboard goes on by itself once the cause\nclears. One without a sensor waits for a person to confirm, but for L3: what is\nknown of its payload is from before it stopped.",
         "enum": [
           "L1",
           "L2",
@@ -4696,9 +4722,14 @@
           "since_ms",
           "resumable",
           "can_resume",
-          "can_redirect"
+          "can_redirect",
+          "can_finish_midway"
         ],
         "properties": {
+          "can_finish_midway": {
+            "type": "boolean",
+            "description": "Whether `/resume` takes `between`: the robot, and the protocol of the port it stopped\nat, finish a transfer from midway."
+          },
           "can_redirect": {
             "type": "boolean",
             "description": "Whether it can be sent on to another place: a single drive is left\n(not a pick or a drop)."
@@ -4711,6 +4742,13 @@
             "type": "string",
             "description": "What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·\n`upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·\n`solution_stop` · `operator_cancel` · `restart_suspect`."
           },
+          "evidence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What says so: `robot_sensor` · `equipment_sensor` · `handshake` · `person` ·\n`progress`. Absent where the place is not known."
+          },
           "external_id": {
             "type": "string",
             "description": "The upstream's id."
@@ -4718,6 +4756,15 @@
           "judgement": {
             "type": "string",
             "description": "`present` (aboard) or `unknown` (at the pickup, or mid pick or drop)."
+          },
+          "known_at_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Wall clock, Unix ms, the fleet learned it.",
+            "minimum": 0
           },
           "mission_id": {
             "type": "string",
@@ -4748,6 +4795,13 @@
             "format": "int64",
             "description": "Fleet sim time (ms) it was held.",
             "minimum": 0
+          },
+          "stopped_in": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.\nAbsent where it stopped on a drive, or before that step went out."
           }
         }
       },
@@ -5109,6 +5163,8 @@
           "fleet.estop_unread",
           "fleet.mission_not_held",
           "fleet.mission_not_resumable",
+          "fleet.payload_not_aboard",
+          "fleet.transfer_not_midway",
           "fleet.mission_not_redirectable",
           "fleet.unknown_place",
           "fleet.unknown_robot",
@@ -5721,6 +5777,15 @@
         },
         "additionalProperties": false
       },
+      "PayloadFound": {
+        "type": "string",
+        "description": "Where a person found the payload of work that stopped, as they have it go on.",
+        "enum": [
+          "on_robot",
+          "at_equipment",
+          "between"
+        ]
+      },
       "PayloadHold": {
         "type": "object",
         "description": "`payload_hold`: how the fleet treats an order whose payload may still be\naboard a robot that stopped. See ADR-035.",
@@ -5774,6 +5839,13 @@
           "kind": {
             "type": "string",
             "description": "`origin` · `on_robot` · `destination` · `named` · `unknown`."
+          },
+          "node_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The route node nearest where the robot stands now, for `on_robot`; absent while\nthat is not known."
           },
           "place": {
             "type": [
@@ -6180,6 +6252,23 @@
           }
         },
         "additionalProperties": false
+      },
+      "ResumeHeldMission": {
+        "type": "object",
+        "description": "`POST /missions/{id}/resume` body, which may be left out: where the person found the\npayload of a pick or drop that failed. With it aboard, a failed pick is done and the robot\ngoes on to the destination, and a failed drop is run again; with it at the equipment, the\npick is run again and the drop is done; with it stuck between the two, the robot finishes\nthe transfer from there, where `can_finish_midway` says so. Left out, the fleet goes by\nwhat it knows, and runs the step again where it does not know.",
+        "properties": {
+          "payload": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PayloadFound",
+                "description": "`on_robot`, `at_equipment` or `between`."
+              }
+            ]
+          }
+        }
       },
       "RetentionSettings": {
         "type": "object",

@@ -78,6 +78,7 @@ pub(crate) fn square_zone(id: &str, x0: f64, x1: f64) -> Zone {
 /// One equipment placement; these tests look only at `enabled`.
 pub(super) fn equipment(id: &str) -> probe_world::Equipment {
     probe_world::Equipment {
+        charge_models: None,
         enabled: true,
         id: id.to_string(),
         equipment_id: None,
@@ -901,7 +902,7 @@ pub(super) fn transport_past_the_pickup() -> (FleetCore, crate::host_queue::Queu
 
 /// [`transport_past_the_pickup`] in `core`'s world, which has the nodes A, M and B of
 /// the line.
-fn transport_past_the_pickup_in(
+pub(super) fn transport_past_the_pickup_in(
     mut core: FleetCore,
 ) -> (FleetCore, crate::host_queue::QueuedHost, Uuid, Uuid) {
     let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);

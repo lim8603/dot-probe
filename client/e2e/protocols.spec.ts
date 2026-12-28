@@ -297,7 +297,7 @@ test('protocol taken over by a person - wait is chosen where it can be, kept thr
   const transfer = templates.items.find((p) => p.template === 'transfer' && p.medium === 'RF')!;
   const id = await post(`/protocols/${transfer.id}/clone`, { name, organization_id, medium: 'RF' });
   const stored = async () =>
-    ((await (await request.get(`/api/v1/protocols/${id}`, auth)).json()) as { medium: string; body: { taken_over?: string; stages: { timeout_s: number }[] } });
+    ((await (await request.get(`/api/v1/protocols/${id}`, auth)).json()) as { medium: string; body: { taken_over?: string; finish_midway?: boolean; stages: { timeout_s: number }[] } });
 
   await page.goto('/master/protocols');
   await page.getByPlaceholder('이름으로 검색…').fill(name);
@@ -305,11 +305,14 @@ test('protocol taken over by a person - wait is chosen where it can be, kept thr
   const label = '이재 중 사람이 수동으로 돌리면';
   const cell = page.locator('[data-taken-over]');
   const choice = page.getByRole('combobox', { name: label });
+  const midwayCell = page.locator('[data-finish-midway]');
+  const midway = page.getByRole('combobox', { name: '이재가 중간에 멈추면' });
   const save = async () => {
     await page.getByTestId('edit-toggle-save').click();
     await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
   };
   await expect(cell).toHaveText('오류로 끝냄');
+  await expect(midwayCell).toHaveText('사람이 정리');
 
   // Each choice says what follows from it where it is chosen.
   await page.getByTestId('detail-edit').click();
@@ -317,18 +320,22 @@ test('protocol taken over by a person - wait is chosen where it can be, kept thr
   await expect(page.getByRole('option', { name: /^오류로 끝냄/ })).toContainText('리셋해야 합니다');
   await expect(page.getByRole('option', { name: /^기다림/ })).toContainText('손으로 다 옮기고');
   await page.getByRole('option', { name: /^기다림/ }).click();
+  await midway.click();
+  await expect(page.getByRole('option', { name: /^이어서 끝냄/ })).toContainText('받아들일 때만');
+  await page.getByRole('option', { name: /^이어서 끝냄/ }).click();
   await save();
+  await expect(midwayCell).toHaveText('이어서 끝냄');
   await expect(cell).toHaveText('기다림');
-  expect((await stored()).body.taken_over).toBe('wait');
+  expect((await stored()).body).toMatchObject({ taken_over: 'wait', finish_midway: true });
 
   // Another field edited afterwards leaves it as it was.
   await page.getByTestId('detail-edit').click();
   await page.locator('[data-protocol-editor="editable"] [data-protocol-stage="2"]').getByLabel('타임아웃').fill('240');
   await save();
-  expect((await stored()).body).toMatchObject({ taken_over: 'wait' });
+  expect((await stored()).body).toMatchObject({ taken_over: 'wait', finish_midway: true });
   expect((await stored()).body.stages[2].timeout_s).toBe(240);
 
-  // Without a stage that moves the payload there is nothing to wait in: not asked, and not sent.
+  // Without a stage that moves the payload there is no transfer to wait in or to finish: not asked, and not sent.
   await page.getByTestId('detail-edit').click();
   const actions = page.locator('[data-protocol-editor="editable"]').getByRole('combobox', { name: /^동작 / });
   for (const action of await actions.all()) {
@@ -338,9 +345,12 @@ test('protocol taken over by a person - wait is chosen where it can be, kept thr
     }
   }
   await expect(choice).toHaveCount(0);
+  await expect(midway).toHaveCount(0);
   await save();
   await expect(cell).toHaveCount(0);
+  await expect(midwayCell).toHaveCount(0);
   expect((await stored()).body.taken_over ?? 'error').toBe('error');
+  expect((await stored()).body.finish_midway ?? false).toBe(false);
 });
 
 /**

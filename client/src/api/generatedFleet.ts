@@ -1728,8 +1728,9 @@ export interface components {
         EventCategory: "Order" | "Mission" | "Robot" | "Alarm" | "System";
         /**
          * @description The lowest evidence accepted that a held payload is still aboard (ADR-035).
-         *     Inference from the mission's progress is L3; with the default L2 a cleared
-         *     cause waits for a person to confirm the resume.
+         *     A robot whose own load sensor reads it aboard goes on by itself once the cause
+         *     clears. One without a sensor waits for a person to confirm, but for L3: what is
+         *     known of its payload is from before it stopped.
          * @enum {string}
          */
         EvidenceGrade: "L1" | "L2" | "L3";
@@ -1979,6 +1980,11 @@ export interface components {
          */
         HeldMission: {
             /**
+             * @description Whether `/resume` takes `between`: the robot, and the protocol of the port it stopped
+             *     at, finish a transfer from midway.
+             */
+            can_finish_midway: boolean;
+            /**
              * @description Whether it can be sent on to another place: a single drive is left
              *     (not a pick or a drop).
              */
@@ -1995,10 +2001,20 @@ export interface components {
              *     `solution_stop` · `operator_cancel` · `restart_suspect`.
              */
             cause: string;
+            /**
+             * @description What says so: `robot_sensor` · `equipment_sensor` · `handshake` · `person` ·
+             *     `progress`. Absent where the place is not known.
+             */
+            evidence?: string | null;
             /** @description The upstream's id. */
             external_id: string;
             /** @description `present` (aboard) or `unknown` (at the pickup, or mid pick or drop). */
             judgement: string;
+            /**
+             * Format: int64
+             * @description Wall clock, Unix ms, the fleet learned it.
+             */
+            known_at_ms?: number | null;
             /** @description The held mission — the id `/missions/{id}/resume` and `/settle` take. */
             mission_id: string;
             /** @description Its Probe order. */
@@ -2019,6 +2035,11 @@ export interface components {
              * @description Fleet sim time (ms) it was held.
              */
             since_ms: number;
+            /**
+             * @description The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.
+             *     Absent where it stopped on a drive, or before that step went out.
+             */
+            stopped_in?: string | null;
         };
         /** @description `POST /missions/{id}/resume` and `/redirect` response. */
         HeldMissionResumed: {
@@ -2256,7 +2277,7 @@ export interface components {
          * @description The code of a message worded in the operator's language. See ADR-076.
          * @enum {string}
          */
-        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.mission_not_resumable" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.link_drop_gap_over_offline" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
+        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.mission_not_resumable" | "fleet.payload_not_aboard" | "fleet.transfer_not_midway" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.link_drop_gap_over_offline" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
         /** @description One active mission, as the console's mission lane lists it. */
         MissionLive: {
             /**
@@ -2578,6 +2599,11 @@ export interface components {
             long_press_ms: number | null;
         };
         /**
+         * @description Where a person found the payload of work that stopped, as they have it go on.
+         * @enum {string}
+         */
+        PayloadFound: "on_robot" | "at_equipment" | "between";
+        /**
          * @description `payload_hold`: how the fleet treats an order whose payload may still be
          *     aboard a robot that stopped. See ADR-035.
          */
@@ -2595,6 +2621,11 @@ export interface components {
         PayloadPlaceWire: {
             /** @description `origin` · `on_robot` · `destination` · `named` · `unknown`. */
             kind: string;
+            /**
+             * @description The route node nearest where the robot stands now, for `on_robot`; absent while
+             *     that is not known.
+             */
+            node_id?: string | null;
             /** @description The place a person named, for `named`. */
             place?: string | null;
             /** @description The robot, for `on_robot`. */
@@ -2824,6 +2855,17 @@ export interface components {
         Restart: {
             /** @default on */
             quarantine: components["schemas"]["Quarantine"];
+        };
+        /**
+         * @description `POST /missions/{id}/resume` body, which may be left out: where the person found the
+         *     payload of a pick or drop that failed. With it aboard, a failed pick is done and the robot
+         *     goes on to the destination, and a failed drop is run again; with it at the equipment, the
+         *     pick is run again and the drop is done; with it stuck between the two, the robot finishes
+         *     the transfer from there, where `can_finish_midway` says so. Left out, the fleet goes by
+         *     what it knows, and runs the step again where it does not know.
+         */
+        ResumeHeldMission: {
+            payload?: null | components["schemas"]["PayloadFound"];
         };
         /**
          * @description `GET /config/retention` response (also the body a successful `PUT` echoes) —
@@ -4961,7 +5003,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["ResumeHeldMission"];
+            };
+        };
         responses: {
             /** @description Resumed. */
             200: {
@@ -4978,6 +5024,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not a place a payload can be found at */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description Missing, invalid, or non-access bearer token */
             401: {
@@ -4997,7 +5052,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Withdrawn or overdue, with no word of where its payload goes: settle it instead */
+            /** @description Withdrawn or overdue, with no word of where its payload goes, or found off the robot by work that carries it: settle it instead */
             409: {
                 headers: {
                     [name: string]: unknown;

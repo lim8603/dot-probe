@@ -8,9 +8,9 @@
 use super::interrupts::LetsGo;
 use super::{
     EndReason, ExceptionReport, FleetCore, HashSet, HeldOutcome, Hold, HostOrderState,
-    HostWithdrawal, Interrupt, InterruptIntent, LadenCancel, MissionId, NAVIGATE, OrderId,
-    OrderIntent, OrderStatusReport, PayloadJudgement, PayloadPlace, RobotInput, Task, TaskState,
-    Uuid, WAIT_RETRY_MS,
+    HostWithdrawal, Interrupt, InterruptIntent, Judged, LadenCancel, Located, MissionId, NAVIGATE,
+    OrderId, OrderIntent, OrderStatusReport, PayloadJudgement, RobotInput, Task, TaskState, Uuid,
+    WAIT_RETRY_MS,
 };
 use probe_host_interface::{HostCancelRefusal, HostCancelRefusalReason};
 
@@ -56,9 +56,10 @@ impl FleetCore {
         order_id: OrderId,
         missions: &[MissionId],
         requests: &[HostWithdrawal],
-        (judgement, place): (PayloadJudgement, &PayloadPlace),
+        payload: &Judged,
         on_cancel: LadenCancel,
     ) {
+        let (judgement, place) = (payload.judgement, &payload.at.place);
         let reason = if judgement == PayloadJudgement::Present {
             HostCancelRefusalReason::PayloadAboard
         } else {
@@ -68,7 +69,7 @@ impl FleetCore {
         self.orders
             .note_cancel_refused(order_id, reason, (self.wall_clock)());
         for request in requests {
-            self.report_cancel_refused(order_id, missions, request, reason, place.clone());
+            self.report_cancel_refused(order_id, missions, request, reason, &payload.at);
         }
         if on_cancel == LadenCancel::RefuseWait {
             let carry = missions.iter().copied();
@@ -84,27 +85,26 @@ impl FleetCore {
     /// Whether a robot carries, or may carry, a payload of `missions`, and where that is.
     /// One known to be aboard speaks for the order before one that may be. `None` where no
     /// robot does.
-    pub(super) fn payload_kept_by(
-        &self,
-        missions: &[MissionId],
-    ) -> Option<(PayloadJudgement, PayloadPlace)> {
+    pub(super) fn payload_kept_by(&self, missions: &[MissionId]) -> Option<Judged> {
         let payloads = missions.iter().filter_map(|m| self.payload_of(*m));
-        payloads.min_by_key(|(judged, _)| *judged != PayloadJudgement::Present)
+        payloads.min_by_key(|p| p.judgement != PayloadJudgement::Present)
     }
 
     /// [`Self::payload_kept_by`] for one mission: as its hold has it, for one that is held.
     /// `None` for one taken away already, whose robot has yet to say what became of it: the
     /// order is ending.
-    fn payload_of(&self, mission: MissionId) -> Option<(PayloadJudgement, PayloadPlace)> {
+    fn payload_of(&self, mission: MissionId) -> Option<Judged> {
         if self.withdrawn.contains_key(&mission) {
             return None;
         }
         let Some(hold) = self.held.get(&mission) else {
-            let (_, judgement, place) = self.may_carry(mission)?;
-            return Some((judgement, place));
+            return Some(self.may_carry(mission)?.1);
         };
         let aboard = !hold.robot.is_nil() && hold.judgement != PayloadJudgement::Absent;
-        aboard.then(|| (hold.judgement, hold.place.clone()))
+        aboard.then(|| Judged {
+            judgement: hold.judgement,
+            at: hold.located(),
+        })
     }
 
     /// Tells the upstream that `request` is refused for `reason`, with the order as it
@@ -115,7 +115,7 @@ impl FleetCore {
         missions: &[MissionId],
         request: &HostWithdrawal,
         reason: HostCancelRefusalReason,
-        place: PayloadPlace,
+        at: &Located,
     ) {
         let refusal = HostCancelRefusal::new(request.message_id.clone(), reason);
         let external_id = request.external_id.as_str();
@@ -126,9 +126,11 @@ impl FleetCore {
             None => (HostOrderState::Processing, None),
         };
         let now = self.clock.sim_time_ms();
+        let (location, grounds) = self.host_payload(at);
         let report = OrderStatusReport::new(external_id, order_id.as_uuid(), state, now)
             .with_missions(missions.iter().map(MissionId::as_uuid).collect())
-            .with_ending(cause, Some(place.into()))
+            .with_ending(cause, Some(location))
+            .with_payload_grounds(grounds)
             .with_cancel_refusal(refusal);
         self.send_report(&report);
     }
@@ -170,7 +172,7 @@ impl FleetCore {
         if self.redirects.contains_key(&mission) || self.withdrawn.contains_key(&mission) {
             return Turn::Over;
         }
-        let Some((robot, judgement, _)) = self.may_carry(mission) else {
+        let Some((robot, Judged { judgement, .. })) = self.may_carry(mission) else {
             return Turn::Over;
         };
         let Some(step) = self.step_of(mission) else {

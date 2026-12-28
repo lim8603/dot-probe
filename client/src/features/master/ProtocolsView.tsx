@@ -51,6 +51,7 @@ import {
   TAKEN_OVER,
   bodyToSave,
   canWaitForPerson,
+  movesPayload,
   cloneBody,
   localStageNames,
   stageLabels,
@@ -378,32 +379,56 @@ export default function ProtocolsView() {
   };
 
   /** A choice about safety: each one says what follows from it in the list, and the one chosen under the field. */
-  const takenOverEditor = (edited: ProtocolBody) => {
-    const chosen = edited.taken_over ?? 'error';
+  const consequenceSelect = <V extends string>(
+    label: string,
+    chosen: V,
+    choices: ReadonlyArray<{ value: V; name: string; then: string }>,
+    choose: (value: V) => void,
+  ) => {
+    const now = choices.find((choice) => choice.value === chosen);
     return (
       <TextField
         select
         fullWidth
-        label={t('protocols.takenOver.label')}
+        label={label}
         value={chosen}
-        onChange={(e) => patchDraft({ body: { ...edited, taken_over: e.target.value as ProtocolBody['taken_over'] } })}
-        helperText={t(`protocols.takenOver.${chosen}.then`)}
-        slotProps={{
-          htmlInput: { 'aria-label': t('protocols.takenOver.label') },
-          select: { renderValue: () => t(`protocols.takenOver.${chosen}.name`) },
-        }}
+        onChange={(e) => choose(e.target.value as V)}
+        helperText={now?.then}
+        slotProps={{ htmlInput: { 'aria-label': label }, select: { renderValue: () => now?.name } }}
       >
-        {TAKEN_OVER.map((choice) => (
-          <MenuItem key={choice} value={choice} sx={{ whiteSpace: 'normal', maxWidth: 460 }}>
+        {choices.map((choice) => (
+          <MenuItem key={choice.value} value={choice.value} sx={{ whiteSpace: 'normal', maxWidth: 460 }}>
             <Box>
-              {t(`protocols.takenOver.${choice}.name`)}
-              <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{t(`protocols.takenOver.${choice}.then`)}</Typography>
+              {choice.name}
+              <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{choice.then}</Typography>
             </Box>
           </MenuItem>
         ))}
       </TextField>
     );
   };
+  const takenOverEditor = (edited: ProtocolBody) =>
+    consequenceSelect(
+      t('protocols.takenOver.label'),
+      edited.taken_over ?? 'error',
+      TAKEN_OVER.map((value) => ({
+        value,
+        name: t(`protocols.takenOver.${value}.name`),
+        then: t(`protocols.takenOver.${value}.then`),
+      })),
+      (taken_over) => patchDraft({ body: { ...edited, taken_over } }),
+    );
+  const midwayEditor = (edited: ProtocolBody) =>
+    consequenceSelect(
+      t('protocols.midway.label'),
+      edited.finish_midway ? 'yes' : 'no',
+      (['no', 'yes'] as const).map((value) => ({
+        value,
+        name: t(`protocols.midway.${value}.name`),
+        then: t(`protocols.midway.${value}.then`),
+      })),
+      (value) => patchDraft({ body: { ...edited, finish_midway: value === 'yes' } }),
+    );
 
   const columns: GridColDef[] = useMemo(
     () => [
@@ -633,6 +658,16 @@ export default function ProtocolsView() {
                               wide: true,
                               value: <span data-taken-over>{t(`protocols.takenOver.${selected.body.taken_over ?? 'error'}.name`)}</span>,
                               editor: editing ? takenOverEditor(current.body) : undefined,
+                            },
+                          ]
+                        : []),
+                      ...(movesPayload(current.body)
+                        ? [
+                            {
+                              label: t('protocols.midway.label'),
+                              wide: true,
+                              value: <span data-finish-midway>{t(`protocols.midway.${selected.body.finish_midway ? 'yes' : 'no'}.name`)}</span>,
+                              editor: editing ? midwayEditor(current.body) : undefined,
                             },
                           ]
                         : []),

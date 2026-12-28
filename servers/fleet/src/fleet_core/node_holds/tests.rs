@@ -693,12 +693,12 @@ fn no_world_means_no_gating_or_routing() {
 
 /// A cleared cause marks the hold resumable; with the default minimum grade
 /// (L2) the inference is not enough and a person confirms. At L3 it resumes
-/// by itself and the robot's breaker is cleared.
+/// by itself.
 #[test]
 fn a_cleared_cause_resumes_by_itself_only_when_inference_is_accepted() {
     let (mut core, _host, carrier, _order) = held_transport();
-    let decision = core.begin_tick(&[input(carrier, 20.0, 0.0, true)]);
-    assert!(decision.resumed.is_empty());
+    core.begin_tick(&[input(carrier, 20.0, 0.0, true)]);
+    assert_eq!(core.held().len(), 1);
     assert!(core.held().values().all(|h| h.resumable));
 
     core.set_site_policy(SitePolicy {
@@ -706,7 +706,7 @@ fn a_cleared_cause_resumes_by_itself_only_when_inference_is_accepted() {
         ..SitePolicy::default()
     });
     let decision = core.begin_tick(&[input(carrier, 20.0, 0.0, true)]);
-    assert_eq!(decision.resumed, vec![carrier]);
+    assert_eq!(decision.dispatches[0].robot_id, carrier);
     assert!(core.held().is_empty());
 }
 

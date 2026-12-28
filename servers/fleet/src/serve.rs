@@ -261,6 +261,8 @@ pub enum ServerCommand {
     ResumeHeld {
         /// Held mission id.
         mission_id: Uuid,
+        /// Where the person found the payload, if they say.
+        found: Option<crate::payload_hold::PayloadFound>,
         /// Who acts, when this fleet keeps a ledger.
         record: Option<ActRecord>,
         /// The robot carrying on and the mission's order, or why not.
@@ -1424,10 +1426,11 @@ async fn apply_hold_command(
         }
         ServerCommand::ResumeHeld {
             mission_id,
+            found,
             record,
             reply,
         } => {
-            let done = runtime.resume_held(mission_id).await;
+            let done = runtime.resume_held(mission_id, found).await;
             if let Ok(held) = &done {
                 hand_over_act(
                     outbox,
@@ -1435,7 +1438,8 @@ async fn apply_hold_command(
                     held.order,
                     crate::ledger::EVENT_PAYLOAD_RESUMED,
                     serde_json::json!({
-                        "mission_id": mission_id, "robot_id": held.result, "cause": held.cause
+                        "mission_id": mission_id, "robot_id": held.result, "cause": held.cause,
+                        "payload": found
                     }),
                 );
             }
@@ -2251,7 +2255,10 @@ fn proto_status(published: &crate::host_queue::Published) -> ProtoOrderStatus {
         rejection_reason: proto_rejection_reason(report.reason),
         cancel_kind: proto_cancel_kind(report.cancel_kind),
         end_reason: proto_end_reason(report.end_reason),
-        payload_location: report.payload_location.as_ref().map(proto_payload_location),
+        payload_location: report
+            .payload_location
+            .as_ref()
+            .map(|at| proto_payload_location(at, report.payload_grounds.as_ref())),
         equipment_failure: report
             .equipment_failure
             .as_ref()
@@ -3058,9 +3065,20 @@ fn proto_end_reason(reason: Option<probe_host_interface::HostEndReason>) -> i32 
 /// Map where a payload is onto the proto message.
 fn proto_payload_location(
     location: &probe_host_interface::HostPayloadLocation,
+    grounds: Option<&probe_host_interface::HostPayloadGrounds>,
 ) -> probe_proto::order::PayloadLocation {
+    use probe_host_interface::HostPayloadEvidence as E;
     use probe_host_interface::HostPayloadLocation as L;
+    use probe_proto::order::PayloadEvidence as PE;
     use probe_proto::order::PayloadPlace as P;
+    let evidence = match grounds.and_then(|g| g.evidence) {
+        Some(E::RobotSensor) => PE::RobotSensor,
+        Some(E::EquipmentSensor) => PE::EquipmentSensor,
+        Some(E::Handshake) => PE::Handshake,
+        Some(E::Person) => PE::Person,
+        Some(E::Progress) => PE::Progress,
+        _ => PE::Unspecified,
+    };
     let (kind, target, robot_id, place) = match location {
         L::Origin { target } => (P::Origin, target.clone(), None, None),
         L::OnRobot { robot_id } => (P::OnRobot, None, Some(robot_id.to_string()), None),
@@ -3073,6 +3091,12 @@ fn proto_payload_location(
         target: target.unwrap_or_default(),
         robot_id: robot_id.unwrap_or_default(),
         place: place.unwrap_or_default(),
+        node_id: grounds.and_then(|g| g.node_id.clone()).unwrap_or_default(),
+        evidence: evidence as i32,
+        known_at_ms: grounds
+            .and_then(|g| g.known_at_ms)
+            .and_then(|ms| i64::try_from(ms).ok())
+            .unwrap_or(0),
     }
 }
 
@@ -5270,6 +5294,8 @@ fn hold_refusal(error: crate::payload_hold::HoldError) -> AxumResponse {
     let (status, code) = match error {
         HoldError::NotHeld => (StatusCode::NOT_FOUND, codes::MISSION_NOT_HELD),
         HoldError::NotResumable => (StatusCode::CONFLICT, codes::MISSION_NOT_RESUMABLE),
+        HoldError::PayloadNotAboard => (StatusCode::CONFLICT, codes::PAYLOAD_NOT_ABOARD),
+        HoldError::NotMidway => (StatusCode::CONFLICT, codes::TRANSFER_NOT_MIDWAY),
         HoldError::NotRedirectable => (StatusCode::CONFLICT, codes::MISSION_NOT_REDIRECTABLE),
         HoldError::UnknownPlace => (StatusCode::BAD_REQUEST, codes::UNKNOWN_PLACE),
     };
@@ -5318,17 +5344,26 @@ async fn recorded_status(recorded: Option<oneshot::Receiver<()>>, id: Uuid) -> S
 }
 
 /// `POST /missions/{id}/resume` — the payload is still aboard: the same robot
-/// carries on from the leg that stopped, and its circuit breaker is cleared.
-/// Any access token.
+/// carries on from the leg that stopped, and its circuit breaker is cleared. The
+/// body, which may be left out, says where a person found the payload of a failed
+/// pick or drop. Any access token.
 async fn resume_held_handler(
     State(state): State<WsState>,
     axum::extract::Path(mission_id): axum::extract::Path<Uuid>,
     headers: HeaderMap,
+    body: axum::body::Bytes,
 ) -> AxumResponse {
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     let claims = match state.auth.authenticate_bearer(authorization) {
         Ok(claims) => claims,
         Err(e) => return token_refused(e),
+    };
+    // Read by hand: `Option<Json>` refuses an empty body sent with a content type.
+    let said = (!body.is_empty())
+        .then(|| serde_json::from_slice::<Option<crate::wire::ResumeHeldMission>>(&body));
+    let found = match said.transpose() {
+        Ok(said) => said.flatten().and_then(|said| said.payload),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string())),
     };
     let (record, recorded) = act_record(&state.intake, &claims);
     let (tx, rx) = oneshot::channel();
@@ -5336,6 +5371,7 @@ async fn resume_held_handler(
         .commands
         .send(ServerCommand::ResumeHeld {
             mission_id,
+            found,
             record,
             reply: tx,
         })
@@ -8279,6 +8315,51 @@ mod order_stream_tests {
             seq: None,
         });
         assert!(plain.equipment_failure.is_none());
+    }
+
+    /// What says where a payload is goes upstream in the place's own message, and a report
+    /// that says nothing of it leaves those fields unset.
+    #[test]
+    fn the_grounds_of_a_payloads_place_reach_the_upstream() {
+        use probe_host_interface::{
+            HostPayloadEvidence as E, HostPayloadGrounds, HostPayloadLocation,
+        };
+        use probe_proto::order::PayloadEvidence as Wire;
+
+        let aboard = report("MES-1", HostOrderState::Failed).with_ending(
+            None,
+            Some(HostPayloadLocation::OnRobot {
+                robot_id: uuid::Uuid::nil(),
+            }),
+        );
+        let wire = |report: OrderStatusReport| {
+            let published = crate::host_queue::Published { report, seq: None };
+            proto_status(&published).payload_location.expect("where")
+        };
+        let plain = wire(aboard.clone());
+        assert_eq!(plain.node_id, "");
+        assert_eq!(plain.evidence(), Wire::Unspecified);
+        assert_eq!(plain.known_at_ms, 0);
+        for (evidence, says) in [
+            (E::RobotSensor, Wire::RobotSensor),
+            (E::EquipmentSensor, Wire::EquipmentSensor),
+            (E::Handshake, Wire::Handshake),
+            (E::Person, Wire::Person),
+            (E::Progress, Wire::Progress),
+        ] {
+            let told = wire(
+                aboard
+                    .clone()
+                    .with_payload_grounds(Some(HostPayloadGrounds {
+                        node_id: Some("B".to_owned()),
+                        evidence: Some(evidence),
+                        known_at_ms: Some(1_700),
+                    })),
+            );
+            assert_eq!(told.node_id, "B");
+            assert_eq!(told.evidence(), says);
+            assert_eq!(told.known_at_ms, 1_700);
+        }
     }
 
     /// The refusal of a withdrawal reaches the upstream with the request it answers and the

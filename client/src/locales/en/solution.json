@@ -206,6 +206,15 @@
     "system": {
       "badge": "Generic"
     },
+    "chargeModels": {
+      "label": "Robot models it can charge",
+      "all": "Every model",
+      "none": "No robot can charge here yet",
+      "pick": "Pick models",
+      "allHelp": "It has no list, so it takes every model. Pick some and it takes only those",
+      "count": "{{count}} models",
+      "promote": "The fleet gets the robot models once the solution is promoted again"
+    },
     "instances": {
       "title": "Units",
       "columns": {
@@ -548,6 +557,11 @@
       "dims": "Size W × D × H",
       "maxPayload": "Max payload",
       "acceptedPayloads": "Accepted payloads",
+      "chargers": "Chargers it can use",
+      "chargerUnits": "{{name}} ({{units}})",
+      "chargersNone": "No charger takes this model.",
+      "chargersAdd": "Add it to an equipment type",
+      "chargersUnread": "The charger types could not be read",
       "carriesNone": "Carries none",
       "battery": "Battery",
       "comm": "Comms",
@@ -815,6 +829,17 @@
     "outdatedHint": "Fixed below the latest v{{latest}} — change it from the solution detail"
   },
   "protocols": {
+    "midway": {
+      "label": "When a transfer stops midway",
+      "no": {
+        "name": "People clear it up",
+        "then": "A person moves the payload to the robot or the equipment, then resumes."
+      },
+      "yes": {
+        "name": "Finish it from there",
+        "then": "Once a person clears the cause and resumes, the docked robot starts again from the first stage and moves the payload on from where it stopped. Choose this only if the equipment accepts such a restart."
+      }
+    },
     "takenOver": {
       "label": "When a person switches to manual during a transfer",
       "error": {
@@ -2072,7 +2097,7 @@
         "payload_hold": {
           "min_grade": {
             "label": "Proof a payload is aboard",
-            "hint": "The least evidence accepted that a payload is still on a robot that stopped. With the default (equipment confirmed), a person confirms the resume even once the cause clears",
+            "hint": "The least evidence that a payload is still on the robot. Once the cause clears, a robot whose load sensor has read the payload since the stop resumes by itself with any choice, one without a sensor only with “Inferred from the mission”. A failed pick or drop, or a payload whose place is not known, waits for a person",
             "values": {
               "L1": "Robot's load sensor",
               "L2": "Handover the equipment confirmed",
@@ -2245,6 +2270,7 @@
       "robots_assigned": "Robots assigned",
       "robots_fit_nodes": "Robots ≤ enabled nodes",
       "chargers_enough": "Charger count",
+      "chargers_take_models": "Every model has a charger",
       "payload_handling_covered": "Payload handling covered",
       "payload_weight_set": "Payload weights entered",
       "payload_tipping_computable": "Payload tipping inputs entered",
@@ -2306,6 +2332,9 @@
       },
       "chargers_enough": {
         "pass": "Chargers meet the configured ratio"
+      },
+      "chargers_take_models": {
+        "pass": "Every driving robot model has a charger that takes it"
       },
       "payload_handling_covered": {
         "pass": "Every declared payload has an assigned robot that carries it"
@@ -3637,7 +3666,11 @@
           },
           "s6": {
             "title": "Adding and editing",
-            "body": "Add takes only name, kind and manufacturer — the card then opens in edit mode for dimensions, port array and specs. Type specs are shared by every unit of the type; values in the equipment properties card belong to that one unit — leave one empty to follow the type. A unit owns its ports, so editing the type never touches registered units. Generic types cannot be edited."
+            "body": "Add takes only name, kind and manufacturer — the card then opens in edit mode for dimensions, port array and specs. Type specs are shared by every unit of the type; values in the equipment properties card belong to that one unit — leave one empty to follow the type. A unit owns its ports, so editing the type never touches registered units. Generic types cannot be edited, but for the robot models of the generic charger."
+          },
+          "s7": {
+            "title": "Chargers and robot models",
+            "body": "A robot goes only to a charger whose type lists its model under “Robot models it can charge”. An empty list takes no robot; an older type without a list takes every model. An edited list reaches the fleet once the solution is promoted again. The chargers each model can use are shown on its card in Robots."
           }
         }
       },
@@ -4241,6 +4274,8 @@
       "no_robots": "No robot is assigned — assign at least one on the robots tab to go live",
       "too_few_nodes": "{{robots}} assigned robot(s) > {{nodes}} enabled node(s) — every robot needs a node to stand on",
       "too_few_chargers": "{{chargers}} charger(s) < {{need}} needed ({{robots}} robot(s) × {{percent}}%) — change the ratio with the setting `gate.charger_ratio`",
+      "no_charger_placed": "no charger is placed",
+      "models_without_charger": "{{count}} robot model(s) no placed charger takes: {{names}} — add them to the robot models a charger type charges, in the equipment type master data",
       "no_driving_model": "No robot model that drives is assigned",
       "deviation_limits_missing": "{{count}} robot model(s) without deviation limits: {{names}} — enter the path deviation distance and heading error on the model, on the Robots page",
       "no_swap_station": "No battery swap station is placed — for a charging solution the charger count check covers it",

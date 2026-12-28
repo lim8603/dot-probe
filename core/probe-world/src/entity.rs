@@ -51,6 +51,11 @@ pub struct Equipment {
     /// Free-form properties as JSON value.
     #[serde(default)]
     pub properties: serde_json::Value,
+    /// For a charger, the robot models (Solution `robot_models.id`) it can
+    /// charge, from its equipment type. `None` = the type does not say and every
+    /// model is taken; an empty list takes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charge_models: Option<Vec<String>>,
     /// Design-time switch (ADR-066, ADR-068): `false` = drawn but not in use;
     /// the placement is out of service and so are all its ports. Absent on the wire means enabled; the live
     /// override layer (ADR-068) sits on top of this value, never inside it.
@@ -524,12 +529,35 @@ mod tests {
             equipment_type: "charger".into(),
             pose: Pose::new(10.0, 20.0, 1.57),
             properties: serde_json::json!({"power_kw": 7.5}),
+            charge_models: None,
             enabled: true,
         };
         let json = serde_json::to_string(&eq).unwrap();
         let parsed: Equipment = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.id, "charger-1");
         assert_eq!(parsed.properties["power_kw"], 7.5);
+    }
+
+    /// A charger that lists no robot model and one that does not say are two
+    /// things: the empty list travels, the missing one stays missing.
+    #[test]
+    fn a_chargers_empty_model_list_is_not_the_same_as_none() {
+        for list in [
+            None,
+            Some(serde_json::json!([])),
+            Some(serde_json::json!(["m"])),
+        ] {
+            let mut sent = serde_json::json!({
+                "id": "c", "equipment_type": "Charger",
+                "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 }
+            });
+            if let Some(list) = &list {
+                sent["charge_models"] = list.clone();
+            }
+            let eq: Equipment = serde_json::from_value(sent).unwrap();
+            let back = serde_json::to_value(&eq).unwrap();
+            assert_eq!(back.get("charge_models"), list.as_ref());
+        }
     }
 
     /// A port's protocol reference round-trips with its overrides keyed by

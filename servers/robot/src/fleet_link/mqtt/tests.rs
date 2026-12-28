@@ -1023,6 +1023,7 @@ fn a_handshake_counts_a_transfer_only_when_it_ends_well_with_a_payload_direction
     let book = CounterBook::default();
     let charge = probe_fleet_interface::equipment::EquipmentStep {
         slot: None,
+        midway: false,
         equipment_id: "charger-1".into(),
         port: "C1".into(),
         contact_node: "N1".into(),

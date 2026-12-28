@@ -111,6 +111,23 @@ pub struct EquipmentStep {
     /// robot uses its one slot. See ADR-114.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot: Option<String>,
+    /// A person found the payload stuck between the robot and the equipment, and has the
+    /// robot, docked there since, finish moving it from where it is. Set only at a port
+    /// whose protocol takes that up
+    /// ([`finish_midway`](probe_world::ProtocolBody::finish_midway)), for a robot that
+    /// says it can ([`TRANSFER_MIDWAY`](crate::handover::features::TRANSFER_MIDWAY)).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub midway: bool,
+}
+
+impl EquipmentStep {
+    /// Whether the robot and the equipment trade signals here, so a transfer that ended well
+    /// is one both agreed on. A port without them has a protocol for its stages all the same.
+    #[must_use]
+    pub fn trades_signals(&self) -> bool {
+        let protocol = self.protocol.as_ref();
+        protocol.is_some_and(|protocol| protocol.medium != "NONE")
+    }
 }
 
 /// Where a handshake stood when it failed, measured by the payload.
@@ -295,6 +312,7 @@ mod tests {
 
         let task = TaskSpec::new(id, "pick").with_equipment(EquipmentStep {
             slot: None,
+            midway: false,
             equipment_id: "eq-7".to_owned(),
             port: "out-1".to_owned(),
             contact_node: "n-12".to_owned(),

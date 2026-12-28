@@ -4423,6 +4423,7 @@ const HELD_ROWS = [
     resumable: false,
     can_resume: true,
     can_redirect: true,
+    can_finish_midway: false,
   },
   {
     mission_id: 'aaaaaaaa-0000-0000-0000-000000000002',
@@ -4437,6 +4438,7 @@ const HELD_ROWS = [
     resumable: true,
     can_resume: false,
     can_redirect: true,
+    can_finish_midway: false,
   },
   {
     mission_id: 'aaaaaaaa-0000-0000-0000-000000000003',
@@ -4451,6 +4453,7 @@ const HELD_ROWS = [
     resumable: false,
     can_resume: true,
     can_redirect: false,
+    can_finish_midway: false,
   },
 ];
 
@@ -4621,6 +4624,108 @@ test('held missions - an order whose destination the upstream changed says where
   await card(withdrawn).locator('[data-held-resume]').click();
   await expect(dialog).toContainText('이 주문의 목적지 P-9 (으)로 이어 갑니다');
   await expect(dialog.locator('[data-resume-ends]')).toContainText(ko.held.outcomes.cancelled);
+});
+
+/** The frame's order and mission of a held `row`: `left` of its four steps are still to do. */
+function heldOrderFrame(row: (typeof HELD_ROWS)[number], left: number) {
+  return frame({
+    missions: [{ mission_id: row.mission_id, state: 'Running', total_tasks: 4, completed_tasks: 4 - left, waiting_for_robot: false }],
+    orders: [
+      {
+        order_id: row.order_id,
+        external_id: row.external_id,
+        state: 'Processing',
+        origin: 'P-1',
+        destination: 'P-8',
+        source: 'WMS',
+        priority: 1,
+        mission_ids: [row.mission_id],
+      },
+    ],
+  });
+}
+
+test('held missions - a failed pick asks where its payload is before it resumes, and sends the answer', async ({ page }) => {
+  const row = { ...HELD_ROWS[0], cause: 'task_failed', judgement: 'unknown', resumable: true, stopped_in: 'pick' };
+  const acts = await mockHeld(page, [row]);
+  await mockFleetSocket(page, heldOrderFrame(row, 3));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+  await page.locator(`[data-held="${row.mission_id}"] [data-held-resume]`).click();
+
+  // Nobody knows where it is, so nothing is chosen and the button says what it waits for.
+  const dialog = page.getByRole('dialog');
+  const submit = dialog.getByRole('button', { name: ko.held.resume });
+  await expect(dialog.getByRole('radio')).toHaveCount(2);
+  await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(submit).toBeDisabled();
+  await submit.locator('..').hover();
+  await expect(page.getByRole('tooltip')).toHaveText(ko.held.pickWhere);
+
+  const aboard = dialog.locator('[data-resume-option="on_robot"]');
+  const atPort = dialog.locator('[data-resume-option="at_equipment"]');
+  await expect(aboard).toContainText(ko.held.next.destination.replace('{{destination}}', 'P-8'));
+  await expect(atPort).toContainText(ko.held.found.at_pick);
+  await expect(atPort).toContainText(ko.held.next.pick);
+  await aboard.click();
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  expect(acts).toEqual([{ path: `/missions/${row.mission_id}/resume`, body: { payload: 'on_robot' } }]);
+});
+
+test('held missions - a payload stuck between the robot and the equipment is moved on once its cause is said to be cleared', async ({
+  page,
+}) => {
+  const row = { ...HELD_ROWS[0], cause: 'task_failed', judgement: 'unknown', resumable: true, stopped_in: 'pick', can_finish_midway: true };
+  const acts = await mockHeld(page, [row]);
+  await mockFleetSocket(page, heldOrderFrame(row, 3));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+  await page.locator(`[data-held="${row.mission_id}"] [data-held-resume]`).click();
+
+  const dialog = page.getByRole('dialog');
+  const submit = dialog.getByRole('button', { name: ko.held.resume });
+  const cleared = dialog.locator('[data-resume-cleared]');
+  await expect(dialog.getByRole('radio')).toHaveCount(3);
+  await expect(cleared).toHaveCount(0);
+  const between = dialog.locator('[data-resume-option="between"]');
+  await expect(between).toContainText(ko.held.next.between);
+  await between.click();
+
+  // The robot moves the payload from where it failed, so the person says first that the cause is gone.
+  await expect(submit).toBeDisabled();
+  await submit.locator('..').hover();
+  await expect(page.getByRole('tooltip')).toHaveText(ko.held.clearedFirst);
+  await cleared.getByRole('checkbox').check();
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  expect(acts).toEqual([{ path: `/missions/${row.mission_id}/resume`, body: { payload: 'between' } }]);
+});
+
+test('held missions - a failed drop known to be aboard is chosen already, and one at the equipment completes the order', async ({
+  page,
+}) => {
+  // Withdrawn since, it would end as cancelled on arrival; put down already, it is completed.
+  const row = { ...HELD_ROWS[1], cause: 'task_failed', judgement: 'present', can_resume: true, stopped_in: 'drop' };
+  const acts = await mockHeld(page, [row]);
+  await mockFleetSocket(page, heldOrderFrame(row, 1));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+  await page.locator(`[data-held="${row.mission_id}"] [data-held-resume]`).click();
+
+  const dialog = page.getByRole('dialog');
+  const aboard = dialog.locator('[data-resume-option="on_robot"]');
+  const atPort = dialog.locator('[data-resume-option="at_equipment"]');
+  await expect(aboard.getByRole('radio')).toBeChecked();
+  await expect(aboard).toContainText(ko.held.next.drop);
+  await expect(dialog.locator('[data-resume-ends]')).toContainText(ko.held.outcomes.cancelled);
+  await expect(atPort).toContainText(ko.held.found.at_drop);
+  await expect(atPort).toContainText(ko.held.next.completes);
+  await atPort.click();
+  await expect(dialog.locator('[data-resume-ends]')).toHaveCount(0);
+  await dialog.getByRole('button', { name: ko.held.resume }).click();
+  await expect(dialog).toBeHidden();
+  expect(acts).toEqual([{ path: `/missions/${row.mission_id}/resume`, body: { payload: 'at_equipment' } }]);
 });
 
 test('held missions - sending a payload elsewhere takes a place the layout has and says what arrival reports', async ({

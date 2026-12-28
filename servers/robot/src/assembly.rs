@@ -697,7 +697,7 @@ struct FleetStart {
     senses_load: bool,
     /// How the robot works at equipment, when it has a PIO module or a transfer
     /// device.
-    port: Option<PortTools>,
+    port: Option<std::sync::Arc<PortTools>>,
     /// The dock marker, when the robot has a data directory.
     dock_marker: Option<DockMarker>,
     /// The lifetime counters, when the robot keeps them.
@@ -782,13 +782,17 @@ impl FleetStart {
             link,
             brokers,
             senses_load,
-            port: (pio.is_some() || config.attachment.is_some()).then(|| PortTools {
-                pio: tokio::sync::Mutex::new(pio.map(|p| p.handle)),
-                set_up,
-                set_up_door,
-                charge,
-                sensing,
-                after_charge: tokio::sync::watch::Sender::new(None),
+            port: (pio.is_some() || config.attachment.is_some()).then(|| {
+                std::sync::Arc::new(PortTools {
+                    pio: tokio::sync::Mutex::new(pio.map(|p| p.handle)),
+                    set_up,
+                    set_up_door,
+                    charge,
+                    sensing,
+                    after_charge: tokio::sync::watch::Sender::new(None),
+                    in_dock: std::sync::Mutex::default(),
+                    ended: std::sync::atomic::AtomicU64::new(0),
+                })
             }),
             dock_marker,
             counters,

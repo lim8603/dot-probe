@@ -512,6 +512,9 @@ pub enum Outcome {
         /// Where its payload is, once it has ended.
         #[serde(skip_serializing_if = "Option::is_none")]
         payload_location: Option<PayloadLocation>,
+        /// How that place is known, as the fleet reports it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        payload_grounds: Option<PayloadGrounds>,
         /// Why the fleet last refused to withdraw it. The order goes on.
         #[serde(skip_serializing_if = "Option::is_none")]
         cancel_refusal: Option<CancelRefusalReason>,
@@ -535,6 +538,7 @@ impl Outcome {
             mission_ids: Vec::new(),
             end_reason: None,
             payload_location: None,
+            payload_grounds: None,
             cancel_refusal: None,
             diverted_to: None,
         }
@@ -600,6 +604,36 @@ pub enum PayloadLocation {
     Unknown,
 }
 
+/// What the fleet says of where a payload is, beside the place itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PayloadGrounds {
+    /// The route node the robot carrying it stands nearest, when the fleet names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    /// What says the payload is there, when the fleet says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<PayloadEvidence>,
+    /// Wall clock, Unix ms, the fleet learned it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub known_at_ms: Option<i64>,
+}
+
+/// What the fleet knows a payload's place from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PayloadEvidence {
+    /// The robot's payload sensor, or its own finding.
+    RobotSensor,
+    /// The equipment's material signal.
+    EquipmentSensor,
+    /// A pick or drop the equipment traded signals over ended well.
+    Handshake,
+    /// A person at the site said so.
+    Person,
+    /// Inferred from how far the work got.
+    Progress,
+}
+
 /// How far an order had got when we withdrew it — the fleet's verdict
 /// (ADR-034). We cannot compute it: we do not know what happened between our
 /// send and their tick.
@@ -634,6 +668,8 @@ pub struct StatusUpdate {
     pub end_reason: Option<EndReason>,
     /// Where its payload is, once it has ended.
     pub payload_location: Option<PayloadLocation>,
+    /// How that place is known.
+    pub payload_grounds: Option<PayloadGrounds>,
     /// The last withdrawal of it the fleet refused, whatever state it is in since.
     pub cancel_refusal: Option<CancelRefusal>,
 }
@@ -649,6 +685,7 @@ impl StatusUpdate {
             mission_ids: Vec::new(),
             end_reason: None,
             payload_location: None,
+            payload_grounds: None,
             cancel_refusal: None,
         }
     }
@@ -980,6 +1017,7 @@ impl Journal {
             mission_ids,
             end_reason,
             payload_location,
+            payload_grounds,
             cancel_refusal,
         } = update;
         let Some(index) = self.pending.iter().position(|o| o.order_id == order_id) else {
@@ -998,6 +1036,7 @@ impl Journal {
             mission_ids: current_missions,
             end_reason: current_end,
             payload_location: current_place,
+            payload_grounds: current_grounds,
             cancel_refusal: current_refusal,
             ..
         } = &mut entry.outcome
@@ -1009,6 +1048,7 @@ impl Journal {
             *current_kind = cancel_kind;
             *current_end = end_reason;
             *current_place = payload_location;
+            *current_grounds = payload_grounds;
             // An empty list does not overwrite what we were told before: a
             // refusal report carries none, and a terminal report arriving after
             // the legs were named must not erase them.
@@ -1732,6 +1772,7 @@ mod tests {
             mission_ids: Vec::new(),
             end_reason: None,
             payload_location: None,
+            payload_grounds: None,
             cancel_refusal: None,
         }
     }
@@ -1937,6 +1978,7 @@ mod tests {
                 mission_ids: vec!["m1".to_string()],
                 end_reason: None,
                 payload_location: None,
+                payload_grounds: None,
                 cancel_refusal: None,
             },
         );

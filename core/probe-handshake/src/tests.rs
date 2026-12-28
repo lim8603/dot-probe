@@ -292,7 +292,7 @@ impl World {
                         progress: Progress::Running,
                     });
                 }
-                TransferCommand::Stop => {
+                TransferCommand::Stop | TransferCommand::Home => {
                     self.moving = None;
                     self.transfer_report = Some(Report {
                         id: order.id,
@@ -1962,6 +1962,7 @@ fn a_protocol_that_cannot_run_is_refused_before_the_handshake() {
 fn equipment_step(protocol: Option<PinnedProtocol>, direction: TransferDirection) -> EquipmentStep {
     EquipmentStep {
         slot: None,
+        midway: false,
         equipment_id: "eq-7".into(),
         port: "p-1".into(),
         contact_node: "n-12".into(),
@@ -2222,6 +2223,7 @@ fn an_equipment_scenario_reads_from_its_spec() {
     assert_eq!("stall:3".parse(), Ok(Scenario::StallAt(3)));
     assert_eq!("error:4".parse(), Ok(Scenario::ErrorAt(4)));
     assert_eq!("misplaced".parse(), Ok(Scenario::Misplaced));
+    assert_eq!("midway".parse(), Ok(Scenario::Midway));
     for bad in [
         "error",
         "error:x",
@@ -2265,7 +2267,9 @@ fn simulated_equipment_catches_up_with_a_robot_that_passed_a_step_unseen() {
     );
 }
 
+mod begun_in_the_dock;
 mod charge;
 mod door;
+mod midway;
 mod signal_less;
 mod taken_over;

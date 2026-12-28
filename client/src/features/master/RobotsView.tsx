@@ -1,12 +1,14 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { Link as RouterLink } from 'react-router-dom';
 import { z } from 'zod';
 import {
   Autocomplete,
   Box,
   Chip,
   FormControlLabel,
+  Link,
   MenuItem,
   Stack,
   Switch,
@@ -43,6 +45,8 @@ import RobotSettingsPanel from './RobotSettingsPanel';
 import { draftOf as settingsDraftOf, refusedFields, settingsToSave, type RobotSettingsDraft, type SettingProblems } from './robotSettingsForm';
 import { alarmsSet, type AlarmSet } from './alarmSettings';
 import type { NamedRefusal } from './robotSettingsTypes';
+import { chargersOf } from './chargeModels';
+import { useChargerTypes } from './useChargerTypes';
 import { useRobotAlarmCatalog } from './useRobotAlarmCatalog';
 import { useRobotModelSettings, type SettingsVersion } from './useRobotModelSettings';
 import { useSettingWords } from './useSettingWords';
@@ -196,6 +200,36 @@ function AcceptedPayloads({ slots, payloads }: { slots: CellArray; payloads: rea
         ? t('robots.detail.carriesNone')
         : ids.map((id) => payloads.find((p) => p.id === id)?.name ?? id.slice(0, 8)).join(' · ');
   return <span data-testid="robot-accepted-payloads">{text}</span>;
+}
+
+/**
+ * The charger types that charge a model, worked out from the lists the types carry: nothing is set
+ * here, and each name leads to the type that says so. The units of a type tell one that is there from
+ * one only in the catalogue.
+ */
+function ChargersOfModel({ modelId, chargers }: { modelId: string; chargers: ReturnType<typeof useChargerTypes> }) {
+  const { t } = useTranslation('solution');
+  if (!chargers.types) return chargers.failed ? <span data-model-chargers="unread">{t('robots.detail.chargersUnread')}</span> : null;
+  const takers = chargersOf(modelId, chargers.types);
+  if (takers.length === 0) {
+    return (
+      <Box component="span" data-model-chargers="none" sx={{ color: 'probe.warningText' }}>
+        {t('robots.detail.chargersNone')}{' '}
+        <Link component={RouterLink} to="/master/equipments">
+          {t('robots.detail.chargersAdd')}
+        </Link>
+      </Box>
+    );
+  }
+  return (
+    <Stack component="span" direction="row" data-model-chargers="listed" sx={{ flexWrap: 'wrap', columnGap: 1.5, rowGap: 0.25 }}>
+      {takers.map((type) => (
+        <Link key={type.id} component={RouterLink} to={`/master/equipments?type=${type.id}`}>
+          {t('robots.detail.chargerUnits', { name: systemName(t, type.name, type.is_system), units: type.instance_count })}
+        </Link>
+      ))}
+    </Stack>
+  );
 }
 
 /**
@@ -1032,6 +1066,7 @@ export default function RobotsView() {
     </>
   );
 
+  const chargers = useChargerTypes();
   const selectedSlots = useMemo(
     () => (selectedModel ? parseCellArray(selectedModel.payload_slots) : EMPTY_CELL_ARRAY),
     [selectedModel],
@@ -1248,6 +1283,16 @@ export default function RobotsView() {
                       </Stack>
                     ) : null,
                 },
+                // An arm does not drive to a charger.
+                ...(isFixedKind(robotKindOf(selectedModel.robot_kind))
+                  ? []
+                  : [
+                      {
+                        label: t('robots.detail.chargers'),
+                        wide: true,
+                        value: <ChargersOfModel modelId={selectedModel.id} chargers={chargers} />,
+                      },
+                    ]),
                 {
                   label: t('robots.columns.createdAt'),
                   advanced: true,

@@ -1,7 +1,7 @@
 //! What the fleet asks of a robot, as VDA 5050 actions.
 
+use probe_fleet_interface::AdapterError;
 use probe_fleet_interface::types::{HOST_EXTRA_KEY, Interrupt, TaskSpec};
-use probe_fleet_interface::{AdapterError, EquipmentStep};
 
 use crate::messages::{Action, ActionParameter, BlockingType};
 
@@ -29,8 +29,8 @@ pub const CHARGE: &str = "charge";
 /// # Errors
 ///
 /// [`AdapterError::UnsupportedCapability`] for what an order has no place for: a
-/// payload slot by its name, a door the robot would have to signal, and equipment that is
-/// to let the robot in first (ADR-094 D5).
+/// payload slot by its name, a transfer to finish from midway, a door the robot would have
+/// to signal, and equipment that is to let the robot in first (ADR-094 D5).
 pub fn task_actions(
     task: &TaskSpec,
     names_load: impl Fn(&str) -> bool,
@@ -40,7 +40,13 @@ pub fn task_actions(
             "a VDA5050 order cannot name payload slot `{slot}`"
         )));
     }
-    if let Some(step) = task.equipment.as_ref().filter(|step| lets_in_first(step)) {
+    if let Some(step) = task.equipment.as_ref().filter(|step| step.midway) {
+        return Err(AdapterError::UnsupportedCapability(format!(
+            "a VDA5050 order cannot have the robot finish a transfer from midway at `{}`",
+            step.equipment_id
+        )));
+    }
+    if let Some(step) = task.equipment.as_ref().filter(|step| step.trades_signals()) {
         return Err(AdapterError::UnsupportedCapability(format!(
             "a VDA5050 order cannot have the robot wait for equipment `{}` to let it in",
             step.equipment_id
@@ -80,13 +86,6 @@ pub fn task_actions(
         blocking_type: BlockingType::Hard,
         action_parameters: parameters,
     }])
-}
-
-/// Whether the equipment is to let the robot in before it drives there: one whose protocol
-/// trades no signals gives no leave.
-fn lets_in_first(step: &EquipmentStep) -> bool {
-    let protocol = step.protocol.as_ref();
-    protocol.is_some_and(|protocol| protocol.medium != "NONE")
 }
 
 /// `action`, with nothing else done beside it.
@@ -167,6 +166,7 @@ mod tests {
             comm_id: None,
             retries: 0,
             slot: slot.map(str::to_owned),
+            midway: false,
         }
     }
 
@@ -204,6 +204,19 @@ mod tests {
         assert!(matches!(
             task_actions(&task, |_| false),
             Err(AdapterError::UnsupportedCapability(why)) if why.contains("A2")
+        ));
+    }
+
+    /// Nor for finishing a transfer from midway: sent without it, the robot would start the
+    /// transfer over.
+    #[test]
+    fn a_transfer_to_finish_from_midway_is_refused() {
+        let mut step = step(None);
+        step.midway = true;
+        let task = TaskSpec::new(Uuid::new_v4(), "pick").with_equipment(step);
+        assert!(matches!(
+            task_actions(&task, |_| false),
+            Err(AdapterError::UnsupportedCapability(why)) if why.contains("midway")
         ));
     }
 

@@ -2,7 +2,7 @@ use super::super::charging::failed_charge_reason;
 use super::super::tests::{
     RefusingCharger, announcing, carrier, charge_core, charge_input, charging_core,
     core_at_dock_with, core_at_port, core_on_line, core_with_world, crossing, dispatched_to,
-    dock_status, en_route_to_dock, ending_of, equipment_port, event_names, fitted_input,
+    dock_status, en_route_to_dock, ending_of, equipment, equipment_port, event_names, fitted_input,
     handed_over, held_transport, holds_when_withdrawn, input, late_reporting, line_world,
     nav_mission_to, node, on_boot, order_state, pinned, refusal, report, sent_to, square_zone,
     standing, stop_sent, task_mismatch, through_the_ledger, tick, transport_order,
@@ -5023,4 +5023,107 @@ fn a_robot_that_may_not_be_sent_to_charge_stands_no_charge_waiting() {
         let stands = standing(&core, CHARGE_WAITING_CODE, robot).is_some();
         assert_eq!(stands, why == "nothing", "{why}");
     }
+}
+
+/// Writes charger `id`'s list of robot models into the core's world.
+fn list_models(core: &mut FleetCore, id: &str, models: &[&str]) {
+    let world = core.world.as_mut().expect("a world");
+    world.design.charge_models.insert(
+        id.to_owned(),
+        models.iter().map(|m| (*m).to_owned()).collect(),
+    );
+}
+
+/// `input` as a robot of `model`.
+fn of_model(mut input: RobotInput, model: &str) -> RobotInput {
+    input.model_id = Some(model.to_owned());
+    input
+}
+
+/// A charger whose type lists robot models takes only those, the fleet's own
+/// command as much as a protocol the robot runs: no other model, none when the
+/// list is empty, and no robot whose model the fleet does not know. The alarm
+/// says it is the list, whatever else the robot lacks.
+#[test]
+fn a_charger_takes_only_the_models_its_type_lists() {
+    let commanded = |models: &[&str]| {
+        let mut core = charge_core();
+        list_models(&mut core, "dock", models);
+        core
+    };
+    let by_protocol = |models: &[&str]| {
+        let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
+        list_models(&mut core, "EQ-1", models);
+        core
+    };
+    let robot = Uuid::new_v4();
+    let plain = charge_input(robot, 0.0, 0.0, true, 0.2, vec![]);
+    let fitted = fitted_input(robot, 0.0, 0.0, true, 0.2, vec![]);
+    for (list, model) in [
+        (&["lift"][..], Some("roll")),
+        (&["lift"][..], None),
+        (&[][..], Some("lift")),
+    ] {
+        for (mut core, input) in [
+            (Box::new(commanded(list)), &plain),
+            (Box::new(by_protocol(list)), &fitted),
+            // Unfitted too: refitting it would change nothing.
+            (Box::new(by_protocol(list)), &plain),
+        ] {
+            let mut input = input.clone();
+            input.model_id = model.map(str::to_owned);
+            let d = core.begin_tick(std::slice::from_ref(&input));
+            assert!(
+                d.dispatches.is_empty(),
+                "{list:?} {model:?}: {:?}",
+                d.dispatches
+            );
+            assert!(core.charging_robots().is_empty(), "{list:?} {model:?}");
+            let alarm = standing(&core, CHARGE_HELD_UNFIT_CODE, robot).expect("raised");
+            assert_eq!(alarm.params["variant"], "model", "{list:?} {model:?}");
+        }
+    }
+    for (mut core, input) in [
+        (Box::new(commanded(&["roll", "lift"])), plain),
+        (Box::new(by_protocol(&["lift"])), fitted),
+    ] {
+        let d = core.begin_tick(&[of_model(input, "lift")]);
+        assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+        assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_none());
+    }
+    // A listed model that lacks what the protocol asks is told that, not the list.
+    let mut core = by_protocol(&["lift"]);
+    core.begin_tick(&[of_model(
+        charge_input(robot, 0.0, 0.0, true, 0.2, vec![]),
+        "lift",
+    )]);
+    let alarm = standing(&core, CHARGE_HELD_UNFIT_CODE, robot).expect("raised");
+    assert!(!alarm.params.contains_key("variant"), "{:?}", alarm.params);
+}
+
+/// The nearer charger is passed over when it does not take the robot's model.
+#[test]
+fn a_robot_goes_past_a_charger_that_does_not_take_its_model() {
+    let mut core =
+        charge_core().with_charger(Box::new(StubCharger::new("near", (0.0, 0.0), 7_000.0)));
+    list_models(&mut core, "near", &["roll"]);
+    let robot = Uuid::new_v4();
+    core.begin_tick(&[of_model(
+        charge_input(robot, 0.0, 0.0, true, 0.2, vec![]),
+        "lift",
+    )]);
+    assert_eq!(core.charge_assignments[&robot].charger.as_str(), "dock");
+}
+
+/// The list reaches the judgement from the placement an installed world carries.
+#[test]
+fn an_installed_world_keeps_each_chargers_list() {
+    let (graph, zones) = line_world();
+    let mut placed = equipment("dock");
+    placed.charge_models = Some(vec!["lift".to_owned()]);
+    let world = WorldContext::with_ports_and_equipment(graph, zones, &[], &[placed]);
+    assert!(world.charger_takes("dock", Some("lift")));
+    assert!(!world.charger_takes("dock", Some("roll")));
+    assert!(!world.charger_takes("dock", None));
+    assert!(world.charger_takes("another", None));
 }

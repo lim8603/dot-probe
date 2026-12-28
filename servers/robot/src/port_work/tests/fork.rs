@@ -643,3 +643,30 @@ fn a_lift_found_short_on_the_cycle_the_drive_in_is_ordered_never_starts_its_path
         assert_eq!(robot.pose, CONTACT, "{name}: still on the entry node");
     }
 }
+
+/// Given its pick again in the dock, a fork goes back to the height it comes in at before
+/// the robot drives, and one that stops short of it keeps the robot there under its own
+/// alarm.
+#[test]
+fn a_fork_given_its_pick_again_goes_back_to_its_height_before_it_drives_out() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    for stalls_at in [None, Some(UNDER + 40)] {
+        let mut robot = forked(&spec, false, FORK, 10);
+        robot.pose.x = DOCK.0;
+        let lift = robot.lift.as_mut().unwrap();
+        (lift.mm, lift.target, lift.stalls_at) = (OVER, OVER, stalls_at);
+
+        let (result, _) = robot.run(&fork_step(&spec, TransferDirection::Receive));
+
+        assert_eq!(robot.lift_orders[0], UNDER, "back first");
+        if stalls_at.is_none() {
+            assert_eq!(result, Ok(()));
+            assert_eq!(robot.paths.len(), 3, "out, in, out");
+        } else {
+            assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::LiftHeight));
+            assert!(robot.lift_short);
+            assert!(robot.paths.is_empty(), "it does not drive");
+        }
+    }
+}

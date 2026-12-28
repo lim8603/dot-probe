@@ -755,7 +755,7 @@ impl FleetCore {
                 return None;
             }
             drop_first |= !self.drops_later(mission)
-                && crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
+                && crate::payload_hold::judge(mission, robot, &self.failed_unstarted).judgement
                     == PayloadJudgement::Present;
         }
         if self.laden.contains(&robot) {
