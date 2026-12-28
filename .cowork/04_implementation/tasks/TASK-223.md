@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#689)** — S0 – S4 끝(충전기 타입의 모델 목록 · 계약 · 관제 판정 · 승격 검사) · 다음 = S5(Lux) · S6 |
+| 상태 | **In Progress (#689)** — S0 – S4 끝(충전기 타입의 모델 목록 · 계약 · 관제 판정 · 승격 검사) · S6 은 이미 있었음 · 다음 = S5(Lux) |
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-005 · MS-007 |
 | Intent | INT-002 · INT-006 |
@@ -34,7 +34,7 @@
 | S3 (끝 #689) | 관제 — `charger_fits` 에 모델 판정 · `robot_charge_held_unfit` 의 까닭 「이 모델을 받는 충전기가 없음」(지금 문구는 「컨택터를 장착하라」로 잘못 안내) | 메인 | 관제 시험 · 변이 |
 | S4 (끝 #689) | 승격 게이트 — 「배정된 모델마다 맞는 충전기 1 대 이상」(막음 · ADR-075 목록) | 메인 | 게이트 시험 |
 | S5 | 화면 — 충전기 타입에 모델 고르기 · 로봇 모델 화면에 「충전할 수 있는 충전기」 계산 목록 · 알람 문구 셋 | Lux | vitest · e2e |
-| S6 | 관제 — **충전기 0 대일 때 알람이 서지 않는 빈틈**(`unfit_for_chargers` `!steps.is_empty()` — 배터리 교체식 솔루션과 가르는 판단 함께) | 메인 | 관제 시험 |
+| S6 (이미 있음 · #689 확인) | 관제 — 충전기가 한 대도 없으면 `robot_charge_waiting` 이 까닭 `no_charger` 로 선다(#545 · 시험 `a_robot_needing_charge_where_there_is_no_charger_says_so`). `robot_charge_held_unfit` 은 충전기가 있는데 맞지 않을 때의 알람이라 겹치지 않는다 | 메인 | 관제 시험 |
 
 ### 구현된 모양 (#689)
 
