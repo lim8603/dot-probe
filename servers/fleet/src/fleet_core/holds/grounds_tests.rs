@@ -12,7 +12,7 @@ use super::super::{
     RobotTaskEvent, Settlement, SitePolicy, Uuid, WorldContext,
 };
 use crate::host_queue::QueuedHost;
-use crate::payload_hold::{Hold, PayloadEvidence, PayloadFound};
+use crate::payload_hold::{Hold, PayloadEvidence, PayloadFound, judge_handshake};
 use crate::task::Task;
 use crate::wire::HeldMission;
 use probe_fleet_interface::equipment::{
@@ -137,15 +137,15 @@ fn a_place_nobody_knows_has_no_evidence_time_or_node() {
     assert_eq!(last.payload_grounds, None);
 }
 
-/// What a failed transfer's report says is on the word of the sensor it names. A robot's
-/// own finding at equipment that trades no signals is the robot's.
+/// What a failed transfer's report says is on the word of the sensor it names. What a robot
+/// finds at the port, looking from outside it, is no reading of the payload on the robot.
 #[test]
 fn a_failed_transfers_report_says_which_sensor() {
     use HandshakeCause::{EquipmentDelay, PayloadAbsent, PlaceOccupied};
     use PayloadHolder::{Equipment, Robot, Unknown};
     use TransferPhase::{After, Before};
     for (kind, phase, cause, holder, expected) in [
-        ("pick", After, EquipmentDelay, Robot, "robot_sensor"),
+        ("pick", After, EquipmentDelay, Robot, "progress"),
         ("drop", Before, EquipmentDelay, Robot, "robot_sensor"),
         (
             "pick",
@@ -154,10 +154,11 @@ fn a_failed_transfers_report_says_which_sensor() {
             Equipment,
             "equipment_sensor",
         ),
-        ("drop", After, EquipmentDelay, Equipment, "equipment_sensor"),
-        ("pick", Before, PayloadAbsent, Unknown, "robot_sensor"),
-        ("drop", Before, PlaceOccupied, Unknown, "robot_sensor"),
-        ("drop", Before, PlaceOccupied, Equipment, "robot_sensor"),
+        ("drop", After, EquipmentDelay, Equipment, "progress"),
+        ("pick", Before, PayloadAbsent, Unknown, "progress"),
+        ("drop", Before, PlaceOccupied, Unknown, "progress"),
+        ("drop", Before, PlaceOccupied, Equipment, "progress"),
+        ("drop", Before, PlaceOccupied, Robot, "robot_sensor"),
     ] {
         let mut failed = handshake_report(phase, holder);
         failed.cause = Some(cause);
@@ -171,6 +172,52 @@ fn a_failed_transfers_report_says_which_sensor() {
             row(&core).evidence.map(serde_json::Value::from)
         };
         assert_eq!(got, Some(serde_json::json!(expected)), "{case}");
+    }
+}
+
+/// A transfer that failed once the payload had landed says where the transfer took it, read by
+/// a sensor or not: only what a sensor of the robot or the equipment told rests on it.
+#[test]
+fn a_payload_that_landed_rests_on_a_sensor_only_where_one_read_it() {
+    use HandshakeCause::{EquipmentDelay, NoSignal};
+    use PayloadEvidence::{EquipmentSensor, Progress, RobotSensor};
+    use PayloadHolder::{Equipment, Robot};
+    let evidence = |kind: &str, signalled: bool, cause, holder, own_load| {
+        let mut step = Task::new(kind).with_target("P-1");
+        step.note_signalled(signalled);
+        let mut failed = handshake_report(TransferPhase::After, holder);
+        failed.cause = Some(cause);
+        let judged = judge_handshake(&step, &failed, Uuid::new_v4(), own_load);
+        judged.at.grounds.expect("known").evidence
+    };
+    for (kind, signalled, cause, holder, own_load, expected) in [
+        ("pick", true, EquipmentDelay, Robot, Some(true), RobotSensor),
+        ("pick", true, EquipmentDelay, Robot, None, Progress),
+        (
+            "drop",
+            true,
+            EquipmentDelay,
+            Equipment,
+            None,
+            EquipmentSensor,
+        ),
+        ("drop", true, NoSignal, Equipment, None, Progress),
+        ("drop", true, NoSignal, Equipment, Some(false), RobotSensor),
+        ("drop", false, EquipmentDelay, Equipment, None, Progress),
+        (
+            "drop",
+            false,
+            EquipmentDelay,
+            Equipment,
+            Some(false),
+            RobotSensor,
+        ),
+    ] {
+        assert_eq!(
+            evidence(kind, signalled, cause, holder, own_load),
+            expected,
+            "{kind}, signals {signalled}, {cause:?}, reads {own_load:?}"
+        );
     }
 }
 
@@ -246,7 +293,7 @@ fn a_resume_that_names_no_place_is_not_a_persons_word() {
     run_until_held(&mut core, robot, at_1000, |kind| {
         (kind == "pick").then(|| Some(failed.clone()))
     });
-    assert_eq!(evidence(&core), by("robot_sensor", 1_000));
+    assert_eq!(evidence(&core), by("progress", 1_000));
     let mission = row(&core).mission_id.parse().unwrap();
     core.resume_held(mission).unwrap();
     run_until_held(&mut core, robot, at_2000, |_| Some(None));

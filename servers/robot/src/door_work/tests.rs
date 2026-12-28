@@ -597,7 +597,9 @@ fn a_path_the_runtime_gives_up_halts_the_robot_in_the_door() {
     let failure = end.finished.unwrap().unwrap_err();
     assert_eq!(failure.place, DoorPlace::Inside);
     assert!(end.halted_in_door);
-    assert_eq!(end.pio.lines, VALID | HOLD);
+    let plan = probe_handshake::dispatch::door_plan(&door()).unwrap();
+    let error = plan.to_lines(plan.roles.robot_error);
+    assert_eq!(end.pio.lines, VALID | HOLD | error);
 }
 
 #[test]

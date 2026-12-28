@@ -636,7 +636,7 @@ pub struct PayloadGrounds {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PayloadEvidence {
-    /// The robot's payload sensor, or its own finding.
+    /// The load sensor that reads the payload on the robot.
     RobotSensor,
     /// The equipment's material signal.
     EquipmentSensor,

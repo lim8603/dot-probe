@@ -136,7 +136,8 @@ impl From<PayloadPlace> for probe_host_interface::HostPayloadLocation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PayloadEvidence {
-    /// The robot's payload sensor, or its own finding at equipment that trades no signals.
+    /// The load sensor that reads the payload on the robot. What a sensor that looks at the
+    /// port finds there is none of it.
     RobotSensor,
     /// The equipment's material signal.
     EquipmentSensor,
@@ -606,10 +607,7 @@ pub fn judge<S: BuildHasher>(
     let Some(current) = current_step(&ordered) else {
         let mut finished = ordered.iter().rev();
         let last = finished.find(|t| HANDOVER_STEPS.contains(&t.task_type()));
-        let picked = last.filter(|t| t.task_type() == "pick");
-        return picked.map_or(aboard, |step| {
-            Judged::aboard(robot, Grounds::of_handover(step))
-        });
+        return last.map_or(aboard, |step| handed_over(step, robot));
     };
     if HANDOVER_STEPS.contains(&current.task_type()) {
         return Judged::unknown();
@@ -620,13 +618,7 @@ pub fn judge<S: BuildHasher>(
         .filter(|t| t.state() == TaskState::Completed && HANDOVER_STEPS.contains(&t.task_type()))
         .last();
     if let Some(step) = handed {
-        let grounds = Grounds::of_handover(step);
-        return if step.task_type() == "pick" {
-            Judged::aboard(robot, grounds)
-        } else {
-            let target = step.target().map(str::to_owned);
-            Judged::off(PayloadPlace::Destination { target }, grounds)
-        };
+        return handed_over(step, robot);
     }
     if starts_laden {
         return aboard;
@@ -637,6 +629,16 @@ pub fn judge<S: BuildHasher>(
         _ => true,
     };
     if moved { aboard } else { Judged::unknown() }
+}
+
+/// Where the finished pick or drop `step` of `robot` leaves the payload.
+fn handed_over(step: &Task, robot: Uuid) -> Judged {
+    let grounds = Grounds::of_handover(step);
+    if step.task_type() == "pick" {
+        return Judged::aboard(robot, grounds);
+    }
+    let target = step.target().map(str::to_owned);
+    Judged::off(PayloadPlace::Destination { target }, grounds)
 }
 
 /// The mission's tasks in the order they run.
@@ -741,11 +743,12 @@ pub fn judge_reported<S: BuildHasher, R: BuildHasher>(
     robot: Uuid,
     never_started: &HashSet<Uuid, S>,
     reports: &HashMap<Uuid, HandshakeFailure, R>,
+    own_load: Option<bool>,
 ) -> Judged {
     let Some((step, report)) = reported_handshake(mission, reports) else {
         return judge(mission, robot, never_started);
     };
-    judge_handshake(step, report, robot)
+    judge_handshake(step, report, robot, own_load)
 }
 
 /// Where the payload is after the failed handshake `report` of `step`, a pick
@@ -755,25 +758,39 @@ pub fn judge_reported<S: BuildHasher, R: BuildHasher>(
 /// Where the equipment trades no signals, the robot's own finding stands in for
 /// the material signal: no payload to pick leaves nothing aboard, a drop place
 /// found taken leaves the payload aboard, and a sensor that disagrees after the
-/// transfer leaves it not known. What is known rests on the sensor that told it,
-/// the robot's for its own finding.
+/// transfer leaves it not known. What is known rests on the sensor that told it.
+/// A robot finds the port empty or taken with a sensor that looks at the port, not
+/// the one that reads the payload on it: that nothing has moved is then inferred.
+///
+/// Once the payload has landed the report says where the transfer took it also where no
+/// sensor read it. `own_load`, what the robot's load sensor reads now, and the signals the
+/// equipment trades tell whether one did.
 #[must_use]
-pub fn judge_handshake(step: &Task, report: &HandshakeFailure, robot: Uuid) -> Judged {
+pub fn judge_handshake(
+    step: &Task,
+    report: &HandshakeFailure,
+    robot: Uuid,
+    own_load: Option<bool>,
+) -> Judged {
     let by_robot = Grounds::now(PayloadEvidence::RobotSensor);
     let by_equipment = Grounds::now(PayloadEvidence::EquipmentSensor);
+    let inferred = Grounds::now(PayloadEvidence::Progress);
     let target = step.target().map(str::to_owned);
     let pick = step.task_type() == "pick";
     match (report.phase, report.cause, report.payload) {
         (TransferPhase::During, ..) | (_, Some(HandshakeCause::LoadMismatch), _) => {
             Judged::unknown()
         }
+        (TransferPhase::After, _, PayloadHolder::Robot) if own_load != Some(true) => {
+            Judged::aboard(robot, inferred)
+        }
         (_, _, PayloadHolder::Robot) => Judged::aboard(robot, by_robot),
-        (_, Some(HandshakeCause::PlaceOccupied), _) if !pick => Judged::aboard(robot, by_robot),
+        (_, Some(HandshakeCause::PlaceOccupied), _) if !pick => Judged::aboard(robot, inferred),
         (_, Some(HandshakeCause::PayloadAbsent), holder) if pick => {
             let grounds = if holder == PayloadHolder::Equipment {
                 by_equipment
             } else {
-                by_robot
+                inferred
             };
             Judged::off(PayloadPlace::Origin { target }, grounds)
         }
@@ -781,8 +798,15 @@ pub fn judge_handshake(step: &Task, report: &HandshakeFailure, robot: Uuid) -> J
             Judged::off(PayloadPlace::Origin { target }, by_equipment)
         }
         (_, _, PayloadHolder::Unknown) => Judged::unknown(),
-        (_, _, PayloadHolder::Equipment) => {
-            Judged::off(PayloadPlace::Destination { target }, by_equipment)
+        (_, cause, PayloadHolder::Equipment) => {
+            let grounds = if step.is_signalled() && cause != Some(HandshakeCause::NoSignal) {
+                by_equipment
+            } else if own_load == Some(false) {
+                by_robot
+            } else {
+                inferred
+            };
+            Judged::off(PayloadPlace::Destination { target }, grounds)
         }
     }
 }

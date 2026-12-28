@@ -134,6 +134,19 @@ fn standing_fleet() -> FleetRuntime {
     rt
 }
 
+/// Waits until every robot has said where it is: the first tick takes the orders, and
+/// refuses them where no robot has.
+async fn all_heard(rt: &FleetRuntime) {
+    let heard = || rt.robot_snapshots().iter().filter(|r| r.localized).count();
+    for _ in 0..1_000 {
+        if heard() == ROBOTS {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{} of {ROBOTS} robots were heard", heard());
+}
+
 /// Fails when the lowest of the last third of `samples` stands more than `allowance`
 /// bytes above the lowest of the first third.
 ///
@@ -187,8 +200,7 @@ async fn pass(rt: &mut FleetRuntime) {
 async fn standing_robots_hold_the_runtime_heap_steady() {
     let _alone = ALONE.lock().await;
     let mut rt = standing_fleet();
-    // The robots are heard before the first tick takes the orders.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    all_heard(&rt).await;
     for _ in 0..200 {
         pass(&mut rt).await;
     }
@@ -231,7 +243,7 @@ async fn standing_robots_hold_the_serve_loop_heap_steady() {
     .expect("index");
 
     let rt = standing_fleet();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    all_heard(&rt).await;
     let handle = probe_fleet_server::serve::spawn_fleet_loop(
         rt,
         Duration::from_millis(20),

@@ -1406,7 +1406,7 @@ fn a_failure_while_docking_halts_with_the_lines_held_when_the_way_back_fails() {
     ));
     let halted = ex.step(&input, &mut events);
     assert!(ex.is_over());
-    assert_eq!(halted.lines, VALID | TR_REQ);
+    assert_eq!(halted.lines, VALID | TR_REQ | R_ERROR);
     assert!(halted.peer.is_some());
 }
 
@@ -1426,7 +1426,7 @@ fn a_lift_short_of_its_height_halts_where_it_stands() {
         halted.drive.is_none_or(|d| d.kind != DriveTo::EntryNode),
         "no drive back out"
     );
-    assert_eq!(halted.lines, VALID | TR_REQ);
+    assert_eq!(halted.lines, VALID | TR_REQ | R_ERROR);
     assert!(events.iter().any(|e| matches!(
         e,
         Event::Finished(Err(f)) if f.cause == Cause::LiftHeight
