@@ -2128,6 +2128,14 @@
               "refuse_wait": "Refuse and stand until a new destination comes",
               "accept_hold": "Accept and hold until a place is chosen"
             }
+          },
+          "on_mismatch": {
+            "label": "When the robot takes on another payload",
+            "hint": "What happens when the identifier read is not the one the order names. An identifier that cannot be read waits for a person whatever this says",
+            "values": {
+              "wait": "Wait at a wait node to be told where it goes",
+              "carry_on": "Carry it to the order destination"
+            }
           }
         }
       },

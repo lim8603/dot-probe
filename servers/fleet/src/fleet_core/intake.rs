@@ -919,7 +919,7 @@ impl FleetCore {
                 sim_time_ms,
             )
             .with_missions(mission_uuids)
-            .with_ending(Some(cause.into()), Some(location))
+            .with_ending(cause.told(), Some(location))
             .with_payload_grounds(grounds),
         );
         interrupts

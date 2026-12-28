@@ -1630,6 +1630,12 @@ export interface components {
             reason: components["schemas"]["SettingRefusalReason"];
         };
         /**
+         * @description What becomes of a payload read to be another than the one its order names.
+         *     See ADR-115.
+         * @enum {string}
+         */
+        OnMismatch: "wait" | "carry_on";
+        /**
          * @description Where the console reaches a solution's order simulator
          *     (`GET /solutions/{id}/order-sim-console`).
          */
@@ -1908,7 +1914,7 @@ export interface components {
         };
         /**
          * @description `payload_hold`: how the fleet treats an order whose payload may still be
-         *     aboard a robot that stopped. See ADR-035.
+         *     aboard a robot that stopped, or is not the one the order names. See ADR-035.
          */
         PayloadHold: {
             /** @default silent */
@@ -1917,6 +1923,8 @@ export interface components {
             min_grade: components["schemas"]["EvidenceGrade"];
             /** @default refuse_continue */
             on_cancel: components["schemas"]["LadenCancel"];
+            /** @default wait */
+            on_mismatch: components["schemas"]["OnMismatch"];
             /** @default inherit */
             on_stop: components["schemas"]["HeldOnStop"];
         };
@@ -2020,6 +2028,7 @@ export interface components {
              *       "exception_report": "silent",
              *       "min_grade": "L2",
              *       "on_cancel": "refuse_continue",
+             *       "on_mismatch": "wait",
              *       "on_stop": "inherit"
              *     }
              */

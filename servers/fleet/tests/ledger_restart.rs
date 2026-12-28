@@ -1373,6 +1373,7 @@ async fn hold_on_a_laden_robot(pool: &PgPool, order_id: Uuid) -> (Uuid, Uuid) {
         Uuid::from_str(&robot).unwrap(),
     );
     let hold = Hold {
+        unread: false,
         robot,
         cause: EndReason::UpstreamCancel,
         judgement: PayloadJudgement::Present,

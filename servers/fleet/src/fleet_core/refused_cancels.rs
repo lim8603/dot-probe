@@ -6,6 +6,7 @@
 //! ([`LadenCancel`]). See ADR-035.
 
 use super::interrupts::LetsGo;
+use super::scans::IdentityStop;
 use super::{
     EndReason, ExceptionReport, FleetCore, HashSet, HeldOutcome, Hold, HostOrderState,
     HostWithdrawal, Interrupt, InterruptIntent, Judged, LadenCancel, Located, MissionId, NAVIGATE,
@@ -76,7 +77,7 @@ impl FleetCore {
             let carry = carry.filter(|m| self.payload_of(*m).is_some());
             // Where a person sent a payload on to is where it goes.
             let carry = carry.filter(|m| !self.redirects.contains_key(m));
-            let waits = |m: &MissionId| self.held.get(m).is_some_and(Hold::waits_for_place);
+            let waits = |m: &MissionId| self.held.get(m).is_some_and(Hold::waits_for_word);
             let to_wait: Vec<MissionId> = carry.filter(|m| !waits(m)).collect();
             self.to_wait.extend(to_wait);
         }
@@ -122,7 +123,7 @@ impl FleetCore {
         let hold = missions.iter().find_map(|m| self.held.get(m));
         let told = hold.filter(|_| self.site.exception_report == ExceptionReport::Notify);
         let (state, cause) = match told {
-            Some(hold) => (HostOrderState::Exception, Some(hold.cause.into())),
+            Some(hold) => (HostOrderState::Exception, hold.cause.told()),
             None => (HostOrderState::Processing, None),
         };
         let now = self.clock.sim_time_ms();
@@ -229,11 +230,10 @@ impl FleetCore {
             self.note_course_change(input, Some(drive));
         }
         self.drive_there_again(mission);
-        let held = self.try_hold(
-            mission,
-            EndReason::UpstreamCancel,
-            HeldOutcome::MissionFailed,
-        );
+        let cause = self
+            .identity_stop(mission)
+            .map_or(EndReason::UpstreamCancel, IdentityStop::cause);
+        let held = self.try_hold(mission, cause, HeldOutcome::MissionFailed);
         let cancel = |(robot_id, task_id)| InterruptIntent {
             robot_id,
             interrupt: Interrupt::CancelTask { task_id },
@@ -254,7 +254,7 @@ impl FleetCore {
         if self.reserved_world.is_some() || self.stopping || self.awaiting_handover {
             return;
         }
-        let waits = self.held.values().filter(|hold| hold.waits_for_place());
+        let waits = self.held.values().filter(|hold| hold.waits_for_word());
         let mut robots: Vec<Uuid> = waits.map(|hold| hold.robot).collect();
         if robots.is_empty() {
             return;

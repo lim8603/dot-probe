@@ -177,7 +177,7 @@ impl FleetCore {
         // To an order held for something else, the destination it has says nothing of that.
         let waits = hold.is_some_and(|hold| self.goes_by_the_upstream(hold));
         if !change.changed && !waits {
-            self.to_wait.remove(&mission);
+            self.no_longer_to_wait(mission);
             if let Some(hold) = self.held.get_mut(&mission) {
                 hold.place_given |= hold.withdrawn;
             }
@@ -207,7 +207,7 @@ impl FleetCore {
             }
         }
         change.to = to;
-        self.to_wait.remove(&mission);
+        self.no_longer_to_wait(mission);
         self.end_overdue_if_it_is(order, mission, waits);
         change.went_on = self.goes_on_there(order, mission);
         if change.changed && !self.aim(mission) {
@@ -641,6 +641,11 @@ impl FleetCore {
             at,
             equipment: noted.and_then(|e| e.equipment),
         };
+        // The order of a wrong payload fails as its last mission is released.
+        if hold.outcome == HeldOutcome::PayloadMismatch {
+            self.endings.insert(order, ending);
+            return;
+        }
         self.close_withdrawn_or_overdue(order, hold.outcome, Some(hold.robot), &ending);
     }
 }

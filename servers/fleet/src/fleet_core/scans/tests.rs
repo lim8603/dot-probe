@@ -23,6 +23,7 @@ use crate::host_queue::QueuedHost;
 use crate::mission::Mission;
 use crate::order::OrderState;
 use crate::payload_fit::{DeclaredPayload, PayloadFacts};
+use crate::site_policy::OnMismatch;
 
 /// Facts declaring `pallet`, read by `scan_by`.
 fn facts(scan_by: Option<ScanSource>) -> PayloadFacts {
@@ -299,6 +300,10 @@ fn a_reading_of_a_task_the_fleet_does_not_hold_is_dropped() {
 #[test]
 fn the_report_that_ends_an_order_says_what_was_read() {
     let (mut core, host) = reading();
+    core.set_site_policy(SitePolicy {
+        on_mismatch: OnMismatch::CarryOn,
+        ..SitePolicy::default()
+    });
     submit(&host, Some("C-1"));
     let carrier = Uuid::new_v4();
     let pick = pick_sent(&mut core, carrier, &[PAYLOAD_SCAN]);
@@ -321,7 +326,7 @@ fn the_report_that_ends_an_order_says_what_was_read() {
             Some("C-2"),
             Some(HostIdentityState::Mismatch)
         )),
-        "a mismatch changes nothing of how the order goes on"
+        "carried on as the site says, the wrong payload completes its order"
     );
     assert_eq!(core.orders()[0].order().state(), OrderState::Completed);
 }

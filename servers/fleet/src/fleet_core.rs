@@ -3108,6 +3108,7 @@ mod rejoin;
 mod restart_state;
 mod scans;
 pub use restart_state::SENT_RECORDS;
+pub use scans::{IdEntered, PAYLOAD_ID_MISMATCH_CODE, PAYLOAD_ID_UNREAD_CODE};
 mod route_word;
 mod speed_cap;
 mod sw_update;

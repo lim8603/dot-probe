@@ -411,6 +411,8 @@
       "robot_payload_mismatch": "机器人的载货传感器与管控所知的货物不一致 — 两者一致之前不再分配新任务",
       "robot_payload_mismatch_unexpected": "机器人的载货传感器检测到管控不知道的货物 — 不再分配新任务。请卸下货物，或发送指定该机器人的放货订单",
       "robot_payload_mismatch_missing": "管控认为机器人上载有货物，但载货传感器显示为空 — 即使是指定该机器人的放货订单也不会下发。请确认货物去向；传感器检测到货物后自动解除",
+      "order_payload_id_mismatch": "订单 {{order}} 的机器人载上了其他搬运物（订单 {{expected}} · 读取 {{read}}）— 请指定送往处或进行处理",
+      "order_payload_id_unread": "无法读取订单 {{order}} 的搬运物 ID — 请确认后输入 ID、指定送往处或进行处理",
       "fleet_ledger_stalled": "无法写入管控数据库 — 不接收新订单，未写入订单的机器人指令暂缓；数据库恢复响应后自动解除",
       "fleet_counters_untaken": "{{robots}} 台机器人的累计记录行正在管控数据库中堆积（最多的一台 {{most}} 行）— Solution 服务器未取走这些行。超过每台上限后从最旧的行开始删除（当前达到上限 {{at_cap}} 台；机器人仍保有完整记录）。请检查 Solution 服务器连接。Solution 服务器取走行、所有机器人的堆积行降到报警阈值以下后自动解除",
       "fleet_counters_untaken_stale": "管控当前无法统计其数据库中的行数，本报警的数值可能不完整或已过时，是否解除也按这些数值判断。也请检查管控数据库。{{robots}} 台机器人的累计记录行正在管控数据库中堆积（最多的一台 {{most}} 行）— Solution 服务器未取走这些行。超过每台上限后从最旧的行开始删除（当前达到上限 {{at_cap}} 台；机器人仍保有完整记录）。请检查 Solution 服务器连接。Solution 服务器取走行、所有机器人的堆积行降到报警阈值以下后自动解除",
@@ -692,6 +694,8 @@
       "solution_stop": "解决方案立即停止",
       "operator_cancel": "操作员取消",
       "restart_suspect": "管控连续重启",
+      "payload_mismatch": "搬运物不符",
+      "payload_unread": "搬运物 ID 读取失败",
       "unreadable_record": "管控无法读取的记录",
       "world_swap": "世界替换"
     },
@@ -723,7 +727,8 @@
       "completed": "完成",
       "mission_failed": "失败",
       "cancelled": "取消",
-      "deadline_exceeded": "超过期限"
+      "deadline_exceeded": "超过期限",
+      "payload_mismatch": "失败 · 搬运物不符"
     },
     "settleQuestion": "搬运物现在所在位置",
     "settleOptions": {
@@ -1735,6 +1740,9 @@
       "estop_unread": "管控尚未读取已保存的急停 — 请稍后再按",
       "mission_not_held": "该任务不在异常等待中 — 已经处理完毕。请重新查看列表",
       "mission_not_resumable": "该订单已不再需要，无法恢复 — 请指明搬运物位置进行处理",
+      "payload_mismatched": "搬运物与订单不符，无法恢复 — 请指定送往处或进行处理",
+      "payload_id_unread": "尚未读取搬运物 ID — 请输入 ID、指定送往处或进行处理",
+      "no_payload_id_awaited": "该任务未在等待搬运物 ID",
       "payload_not_aboard": "剩余工作需要载着搬运物行驶，但搬运物不在机器人上 — 请指明搬运物位置进行处理",
       "transfer_not_midway": "该机器人或设备协议无法从中途继续完成移载 — 请将搬运物移到机器人或设备上后重新选择",
       "mission_not_redirectable": "剩余工作不是单一行程，无法改送 — 请改为处理",

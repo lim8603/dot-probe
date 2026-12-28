@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099), `/robots/{id}/settings` what it makes of the settings its model sets (ADR-088) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/robots/{id}/estop` stops one robot, `/estop/release` releases an emergency stop and `/estop/resume` lets the robots go on (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them, `/missions/{id}/payload-id` says which payload one of them has and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099), `/robots/{id}/settings` what it makes of the settings its model sets (ADR-088) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/robots/{id}/estop` stops one robot, `/estop/release` releases an emergency stop and `/estop/resume` lets the robots go on (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
     "license": {
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
@@ -1083,6 +1083,99 @@
           },
           "401": {
             "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/missions/{id}/payload-id": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /missions/{id}/payload-id` — which payload a person found aboard, where\nreading it failed. Any access token.",
+        "operationId": "enter_payload_id_doc",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Held mission id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnterPayloadId"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Taken: the order's own identifier has the work go on, another holds it as a mismatch. The same entered again answers the same.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeldMissionResumed"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Carried out, but the ledger has not recorded it yet; the record follows once it does"
+          },
+          "400": {
+            "description": "No identifier, or one an order could not name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The mission is not held",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The mission awaits no identifier",
             "content": {
               "application/json": {
                 "schema": {
@@ -4058,6 +4151,19 @@
           }
         }
       },
+      "EnterPayloadId": {
+        "type": "object",
+        "description": "`POST /missions/{id}/payload-id` body: which payload a person found aboard.",
+        "required": [
+          "payload_id"
+        ],
+        "properties": {
+          "payload_id": {
+            "type": "string",
+            "description": "The identifier on the payload, under the rule of an order's `payload_id`."
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "description": "The body of every error a REST surface answers.",
@@ -4740,7 +4846,7 @@
           },
           "cause": {
             "type": "string",
-            "description": "What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·\n`upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·\n`solution_stop` · `operator_cancel` · `restart_suspect`."
+            "description": "What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·\n`upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·\n`solution_stop` · `operator_cancel` · `restart_suspect` · `payload_mismatch` ·\n`payload_unread`."
           },
           "evidence": {
             "type": [
@@ -4776,7 +4882,18 @@
           },
           "outcome": {
             "type": "string",
-            "description": "What its order ends as unless it resumes or is delivered:\n`mission_failed` · `cancelled` · `deadline_exceeded`."
+            "description": "What its order ends as unless it resumes or is delivered:\n`mission_failed` · `cancelled` · `deadline_exceeded` · `payload_mismatch`."
+          },
+          "payload_identity": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HeldPayloadIdentity",
+                "description": "Which payload the order names and which one is aboard. Absent for an order that names\nnone and of which none was read."
+              }
+            ]
           },
           "place": {
             "$ref": "#/components/schemas/PayloadPlaceWire",
@@ -4802,6 +4919,13 @@
               "null"
             ],
             "description": "The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.\nAbsent where it stopped on a drive, or before that step went out."
+          },
+          "waits_for": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the robot stands for a word of: `destination` (where the payload is to go) or\n`payload_id` (which payload it is, given to `/payload-id`). Absent where it is held\nfor neither."
           }
         }
       },
@@ -4838,6 +4962,33 @@
           "inherit",
           "wait"
         ]
+      },
+      "HeldPayloadIdentity": {
+        "type": "object",
+        "description": "Which payload an order names and which one its robot has.",
+        "properties": {
+          "expected": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The identifier the order names."
+          },
+          "scanned": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The one read, or the one a person entered."
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`not_scanned`, `match`, `mismatch`, `unreadable` or `person_confirmed`. Absent where\nthere is nothing to compare what was read with."
+          }
+        }
       },
       "IntakeLive": {
         "type": "object",
@@ -5163,6 +5314,9 @@
           "fleet.estop_unread",
           "fleet.mission_not_held",
           "fleet.mission_not_resumable",
+          "fleet.payload_mismatched",
+          "fleet.payload_id_unread",
+          "fleet.no_payload_id_awaited",
           "fleet.payload_not_aboard",
           "fleet.transfer_not_midway",
           "fleet.mission_not_redirectable",
@@ -5521,6 +5675,14 @@
           }
         }
       },
+      "OnMismatch": {
+        "type": "string",
+        "description": "What becomes of a payload read to be another than the one its order names.\nSee ADR-115.",
+        "enum": [
+          "wait",
+          "carry_on"
+        ]
+      },
       "OrderEndingCount": {
         "type": "object",
         "description": "Orders that ended alike.",
@@ -5795,7 +5957,7 @@
       },
       "PayloadHold": {
         "type": "object",
-        "description": "`payload_hold`: how the fleet treats an order whose payload may still be\naboard a robot that stopped. See ADR-035.",
+        "description": "`payload_hold`: how the fleet treats an order whose payload may still be\naboard a robot that stopped, or is not the one the order names. See ADR-035.",
         "properties": {
           "exception_report": {
             "oneOf": [
@@ -5823,6 +5985,15 @@
               }
             ],
             "default": "refuse_continue"
+          },
+          "on_mismatch": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OnMismatch",
+                "description": "See [`OnMismatch`]."
+              }
+            ],
+            "default": "wait"
           },
           "on_stop": {
             "oneOf": [
@@ -5929,6 +6100,7 @@
               "exception_report": "silent",
               "min_grade": "L2",
               "on_cancel": "refuse_continue",
+              "on_mismatch": "wait",
               "on_stop": "inherit"
             }
           },

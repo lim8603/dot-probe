@@ -858,6 +858,10 @@ const ANSWERED: &str = "EXISTS (SELECT 1 FROM ledger.order_events s \
 /// A person resumed a held order (TASK-169): the event carries who.
 pub const EVENT_PAYLOAD_RESUMED: &str = "PayloadResumed";
 
+/// A person said which payload a robot has, where reading it failed: the event
+/// carries who and which.
+pub const EVENT_PAYLOAD_ID_ENTERED: &str = "PayloadIdEntered";
+
 /// A person settled a held order (TASK-169): the event carries who and how.
 pub const EVENT_PAYLOAD_SETTLED: &str = "PayloadSettled";
 

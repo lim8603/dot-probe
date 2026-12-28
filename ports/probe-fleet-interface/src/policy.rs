@@ -239,8 +239,22 @@ pub enum Quarantine {
     Off,
 }
 
+/// What becomes of a payload read to be another than the one its order names.
+/// See ADR-115.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum OnMismatch {
+    /// The robot takes it to a wait node and is held with it until it is said
+    /// where it goes; the order fails once it is put down.
+    #[default]
+    Wait,
+    /// The robot takes it where the order says, and the order ends as any other.
+    CarryOn,
+}
+
 /// `payload_hold`: how the fleet treats an order whose payload may still be
-/// aboard a robot that stopped. See ADR-035.
+/// aboard a robot that stopped, or is not the one the order names. See ADR-035.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -253,6 +267,8 @@ pub struct PayloadHold {
     pub on_stop: HeldOnStop,
     /// See [`LadenCancel`].
     pub on_cancel: LadenCancel,
+    /// See [`OnMismatch`].
+    pub on_mismatch: OnMismatch,
 }
 
 /// `charge`: when robots charge and what they do once charged.
@@ -448,7 +464,13 @@ pub struct PolicyDocument {
 const KNOWN_KEYS: &[(&str, &[&str])] = &[
     (
         "payload_hold",
-        &["min_grade", "exception_report", "on_stop", "on_cancel"],
+        &[
+            "min_grade",
+            "exception_report",
+            "on_stop",
+            "on_cancel",
+            "on_mismatch",
+        ],
     ),
     ("order_targets", &[]),
     (
@@ -642,7 +664,7 @@ mod tests {
 
     const EVERY_KEY: &str = r#"{
         "payload_hold": {"min_grade": "L3", "exception_report": "notify", "on_stop": "wait",
-                         "on_cancel": "refuse_wait"},
+                         "on_cancel": "refuse_wait", "on_mismatch": "carry_on"},
         "order_targets": "id",
         "charge": {"when_done": "stay", "low_soc": 0.2, "target_soc": 0.95, "release_for_work_soc": 0.7,
                    "release_for_urgent": "high", "release_for_urgent_soc": 0.4},
@@ -701,6 +723,7 @@ mod tests {
                     exception_report: ExceptionReport::Notify,
                     on_stop: HeldOnStop::Wait,
                     on_cancel: LadenCancel::RefuseWait,
+                    on_mismatch: OnMismatch::CarryOn,
                 },
                 order_targets: TargetNaming::Id,
                 charge: Charge {

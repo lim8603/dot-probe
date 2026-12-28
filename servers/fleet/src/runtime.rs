@@ -2536,6 +2536,38 @@ impl FleetRuntime {
         })
     }
 
+    /// Take a person's word of which payload the robot of a held mission has, and
+    /// clear that robot's circuit breaker where the work goes on by it. See
+    /// [`FleetCore::confirm_payload_id`].
+    ///
+    /// # Errors
+    /// See [`FleetCore::confirm_payload_id`].
+    pub async fn confirm_payload_id(
+        &mut self,
+        mission: Uuid,
+        payload_id: &str,
+        by: Option<&str>,
+    ) -> Result<HeldAct<crate::fleet_core::IdEntered>, crate::payload_hold::HoldError> {
+        // Entered again, the mission may be held no longer.
+        let held = self.held_order(mission);
+        let entered = self.core.confirm_payload_id(mission, payload_id, by)?;
+        if entered.went_on {
+            self.reset_breaker(entered.robot).await;
+        }
+        let (order, cause) = match held {
+            Ok(held) => held,
+            Err(e) => (
+                self.core.order_of_mission(mission).ok_or(e)?,
+                crate::payload_hold::EndReason::PayloadUnread,
+            ),
+        };
+        Ok(HeldAct {
+            result: entered,
+            order,
+            cause,
+        })
+    }
+
     /// The order of held `mission` and what held it.
     fn held_order(
         &self,

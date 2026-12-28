@@ -49,23 +49,33 @@ pub enum EndReason {
     SettledByPerson,
     /// The fleet runs before this one kept dying while the order was under way.
     RestartSuspect,
+    /// The payload the robot took on is not the one the order names.
+    PayloadMismatch,
+    /// The identifier of the payload the robot took on could not be read.
+    PayloadUnread,
 }
 
-impl From<EndReason> for probe_host_interface::HostEndReason {
-    fn from(reason: EndReason) -> Self {
-        match reason {
-            EndReason::UpstreamCancel => Self::UpstreamCancel,
-            EndReason::DeadlineExceeded => Self::DeadlineExceeded,
-            EndReason::OperatorCancel => Self::OperatorCancel,
-            EndReason::TaskFailed => Self::TaskFailed,
-            EndReason::EmergencyStop => Self::EmergencyStop,
-            EndReason::CircuitBreaker => Self::CircuitBreaker,
-            EndReason::RestoredUnclaimed => Self::RestoredUnclaimed,
-            EndReason::SolutionStop => Self::SolutionStop,
-            EndReason::WorldSwap => Self::WorldSwap,
-            EndReason::SettledByPerson => Self::SettledByPerson,
-            EndReason::RestartSuspect => Self::RestartSuspect,
-        }
+impl EndReason {
+    /// The reason as the upstream hears it. It hears none for an identifier not
+    /// read: the report's payload identity says that.
+    #[must_use]
+    pub const fn told(self) -> Option<probe_host_interface::HostEndReason> {
+        use probe_host_interface::HostEndReason as Told;
+        Some(match self {
+            Self::UpstreamCancel => Told::UpstreamCancel,
+            Self::DeadlineExceeded => Told::DeadlineExceeded,
+            Self::OperatorCancel => Told::OperatorCancel,
+            Self::TaskFailed => Told::TaskFailed,
+            Self::EmergencyStop => Told::EmergencyStop,
+            Self::CircuitBreaker => Told::CircuitBreaker,
+            Self::RestoredUnclaimed => Told::RestoredUnclaimed,
+            Self::SolutionStop => Told::SolutionStop,
+            Self::WorldSwap => Told::WorldSwap,
+            Self::SettledByPerson => Told::SettledByPerson,
+            Self::RestartSuspect => Told::RestartSuspect,
+            Self::PayloadMismatch => Told::PayloadMismatch,
+            Self::PayloadUnread => return None,
+        })
     }
 }
 
@@ -289,6 +299,9 @@ pub enum HeldOutcome {
     },
     /// The order outstayed its payload's exposure limit.
     DeadlineExceeded,
+    /// The payload aboard is not the one the order names: the order fails once
+    /// it is put down, wherever that is. See ADR-115.
+    PayloadMismatch,
 }
 
 /// A held mission.
@@ -330,6 +343,11 @@ pub struct Hold {
     /// by [`outcome`](Self::outcome).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub place_given: bool,
+    /// The identifier of the payload aboard could not be read: the work goes on
+    /// by itself for nothing, until a person says which payload it is, sends it
+    /// elsewhere or settles it. See ADR-115.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
     /// The robot was on the work, or not heard, as of the latest tick. How its step
     /// ended may come a tick behind the state that shows it off the work.
     #[serde(skip)]
@@ -351,6 +369,7 @@ impl Hold {
     #[must_use]
     pub fn clears_by_itself(&self) -> bool {
         matches!(self.outcome, HeldOutcome::MissionFailed)
+            && !self.unread
             && matches!(
                 self.cause,
                 EndReason::TaskFailed
@@ -364,7 +383,32 @@ impl Hold {
     /// where the payload is to go: the upstream withdrew the order and was refused.
     #[must_use]
     pub fn waits_for_place(&self) -> bool {
-        self.cause == EndReason::UpstreamCancel && self.outcome == HeldOutcome::MissionFailed
+        self.cause == EndReason::UpstreamCancel
+            && matches!(
+                self.outcome,
+                HeldOutcome::MissionFailed | HeldOutcome::PayloadMismatch
+            )
+    }
+
+    /// Whether the robot, its payload aboard, stands for a word of where that is
+    /// to go, or of which payload it is: it is to wait at a wait node.
+    #[must_use]
+    pub fn waits_for_word(&self) -> bool {
+        self.waits_for_place() || self.waits_for_identity()
+    }
+
+    /// Whether what was read of its payload is part of what holds it.
+    #[must_use]
+    pub fn of_identity(&self) -> bool {
+        self.unread || self.outcome == HeldOutcome::PayloadMismatch
+    }
+
+    /// Whether it waits for such a word because of what was read of its payload.
+    #[must_use]
+    pub fn waits_for_identity(&self) -> bool {
+        self.judgement == PayloadJudgement::Present
+            && self.of_identity()
+            && (self.unread || !self.place_given)
     }
 
     /// Whether it stands for the upstream alone: that withdrew the order, or the payload
@@ -373,17 +417,20 @@ impl Hold {
     /// clear, whatever the upstream says. See ADR-035.
     #[must_use]
     pub const fn waits_for_the_upstream(&self) -> bool {
-        matches!(
-            self.cause,
-            EndReason::UpstreamCancel | EndReason::DeadlineExceeded
-        )
+        !self.unread
+            && matches!(
+                self.cause,
+                EndReason::UpstreamCancel
+                    | EndReason::DeadlineExceeded
+                    | EndReason::PayloadMismatch
+            )
     }
 
     /// Whether a person may have the work go on: it only stopped, or it is known where the
     /// payload of an order not wanted any more goes.
     #[must_use]
     pub fn may_go_on(&self) -> bool {
-        self.outcome == HeldOutcome::MissionFailed || self.place_given
+        !self.unread && (self.outcome == HeldOutcome::MissionFailed || self.place_given)
     }
 
     /// Why the order ended, once it does by what held it.
@@ -393,6 +440,8 @@ impl Hold {
             EndReason::UpstreamCancel
         } else if matches!(self.outcome, HeldOutcome::DeadlineExceeded) {
             EndReason::DeadlineExceeded
+        } else if matches!(self.outcome, HeldOutcome::PayloadMismatch) {
+            EndReason::PayloadMismatch
         } else {
             self.cause
         }
@@ -441,6 +490,21 @@ pub enum HoldError {
     /// said since where its payload goes, so it is settled, not resumed.
     #[error("the order is not wanted any more; settle it instead")]
     NotResumable,
+    /// A plain resume would take a payload that is not the order's to the
+    /// order's destination.
+    #[error(
+        "the payload aboard is not the one the order names; send it where it is to go, or settle it"
+    )]
+    PayloadMismatched,
+    /// A plain resume would carry a payload nobody has identified.
+    #[error(
+        "the identifier of the payload aboard has not been read; enter it, send the payload elsewhere or settle it"
+    )]
+    PayloadUnread,
+    /// No identifier is awaited for this mission, or another one was entered
+    /// already.
+    #[error("no payload identifier is awaited")]
+    NoIdAwaited,
     /// The work left carries on a payload a person found off the robot.
     #[error("the payload is not aboard for the work that is left; settle it instead")]
     PayloadNotAboard,

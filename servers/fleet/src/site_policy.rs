@@ -11,8 +11,8 @@ use serde_json::Value;
 
 pub use probe_fleet_interface::policy::{
     Charge, ChargeDone, EvidenceGrade, ExceptionReport, GiveWayTo, HeldOnStop, LadenCancel,
-    LadenYield, PolicyDocument, Quarantine, SpeedCapMode, TargetNaming, UnstartedOnStop,
-    WaitingOrders, WorkDone,
+    LadenYield, OnMismatch, PolicyDocument, Quarantine, SpeedCapMode, TargetNaming,
+    UnstartedOnStop, WaitingOrders, WorkDone,
 };
 
 /// The site's options the fleet core acts on at every tick, read out of the
@@ -27,6 +27,8 @@ pub struct SitePolicy {
     pub on_stop: HeldOnStop,
     /// See [`LadenCancel`].
     pub on_cancel: LadenCancel,
+    /// See [`OnMismatch`].
+    pub on_mismatch: OnMismatch,
     /// See [`TargetNaming`].
     pub order_targets: TargetNaming,
     /// See [`ChargeDone`]. `when_done` of the document's `charge` object.
@@ -69,6 +71,7 @@ impl From<&PolicyDocument> for SitePolicy {
             exception_report: doc.payload_hold.exception_report,
             on_stop: doc.payload_hold.on_stop,
             on_cancel: doc.payload_hold.on_cancel,
+            on_mismatch: doc.payload_hold.on_mismatch,
             order_targets: doc.order_targets,
             charge_done: doc.charge.when_done,
             work_done: doc.work.when_done,
@@ -150,6 +153,7 @@ mod tests {
             exception_report: ExceptionReport::Silent,
             on_stop: HeldOnStop::Inherit,
             on_cancel: LadenCancel::RefuseContinue,
+            on_mismatch: OnMismatch::Wait,
             order_targets: TargetNaming::Auto,
             charge_done: ChargeDone::WaitNode,
             work_done: WorkDone::WaitNode,
@@ -193,6 +197,7 @@ mod tests {
                     "exception_report": "notify",
                     "on_stop": "wait",
                     "on_cancel": "accept_hold",
+                    "on_mismatch": "carry_on",
                     "later": true
                 }
             }"#,
@@ -205,6 +210,7 @@ mod tests {
                 exception_report: ExceptionReport::Notify,
                 on_stop: HeldOnStop::Wait,
                 on_cancel: LadenCancel::AcceptHold,
+                on_mismatch: OnMismatch::CarryOn,
                 order_targets: TargetNaming::Id,
                 charge_done: ChargeDone::Stay,
                 work_done: WorkDone::Stay,

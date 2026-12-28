@@ -298,6 +298,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/missions/{id}/payload-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /missions/{id}/payload-id` — which payload a person found aboard, where
+         *     reading it failed. Any access token.
+         */
+        post: operations["enter_payload_id_doc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/missions/{id}/redirect": {
         parameters: {
             query?: never;
@@ -1639,6 +1659,11 @@ export interface components {
              */
             turn_ms_per_rad: number;
         };
+        /** @description `POST /missions/{id}/payload-id` body: which payload a person found aboard. */
+        EnterPayloadId: {
+            /** @description The identifier on the payload, under the rule of an order's `payload_id`. */
+            payload_id: string;
+        };
         /** @description The body of every error a REST surface answers. */
         ErrorBody: {
             /**
@@ -1998,7 +2023,8 @@ export interface components {
             /**
              * @description What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·
              *     `upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·
-             *     `solution_stop` · `operator_cancel` · `restart_suspect`.
+             *     `solution_stop` · `operator_cancel` · `restart_suspect` · `payload_mismatch` ·
+             *     `payload_unread`.
              */
             cause: string;
             /**
@@ -2022,9 +2048,10 @@ export interface components {
             order_id: string;
             /**
              * @description What its order ends as unless it resumes or is delivered:
-             *     `mission_failed` · `cancelled` · `deadline_exceeded`.
+             *     `mission_failed` · `cancelled` · `deadline_exceeded` · `payload_mismatch`.
              */
             outcome: string;
+            payload_identity?: null | components["schemas"]["HeldPayloadIdentity"];
             /** @description Where the payload is. */
             place: components["schemas"]["PayloadPlaceWire"];
             /** @description The cause has cleared and a person may confirm the resume. */
@@ -2041,6 +2068,12 @@ export interface components {
              *     Absent where it stopped on a drive, or before that step went out.
              */
             stopped_in?: string | null;
+            /**
+             * @description What the robot stands for a word of: `destination` (where the payload is to go) or
+             *     `payload_id` (which payload it is, given to `/payload-id`). Absent where it is held
+             *     for neither.
+             */
+            waits_for?: string | null;
         };
         /** @description `POST /missions/{id}/resume` and `/redirect` response. */
         HeldMissionResumed: {
@@ -2057,6 +2090,18 @@ export interface components {
          * @enum {string}
          */
         HeldOnStop: "inherit" | "wait";
+        /** @description Which payload an order names and which one its robot has. */
+        HeldPayloadIdentity: {
+            /** @description The identifier the order names. */
+            expected?: string | null;
+            /** @description The one read, or the one a person entered. */
+            scanned?: string | null;
+            /**
+             * @description `not_scanned`, `match`, `mismatch`, `unreadable` or `person_confirmed`. Absent where
+             *     there is nothing to compare what was read with.
+             */
+            state?: string | null;
+        };
         /** @description What keeps new work from a robot, as the fleet judges its intake. */
         IntakeLive: {
             /**
@@ -2278,7 +2323,7 @@ export interface components {
          * @description The code of a message worded in the operator's language. See ADR-076.
          * @enum {string}
          */
-        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.mission_not_resumable" | "fleet.payload_not_aboard" | "fleet.transfer_not_midway" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.link_drop_gap_over_offline" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
+        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.mission_not_resumable" | "fleet.payload_mismatched" | "fleet.payload_id_unread" | "fleet.no_payload_id_awaited" | "fleet.payload_not_aboard" | "fleet.transfer_not_midway" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.link_drop_gap_over_offline" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
         /** @description One active mission, as the console's mission lane lists it. */
         MissionLive: {
             /**
@@ -2445,6 +2490,12 @@ export interface components {
              */
             world_swap_park_limit_m?: number | null;
         };
+        /**
+         * @description What becomes of a payload read to be another than the one its order names.
+         *     See ADR-115.
+         * @enum {string}
+         */
+        OnMismatch: "wait" | "carry_on";
         /** @description Orders that ended alike. */
         OrderEndingCount: {
             /** @description `before_start` · `in_flight`, for a cancelled order. */
@@ -2608,7 +2659,7 @@ export interface components {
         PayloadFound: "on_robot" | "at_equipment" | "between";
         /**
          * @description `payload_hold`: how the fleet treats an order whose payload may still be
-         *     aboard a robot that stopped. See ADR-035.
+         *     aboard a robot that stopped, or is not the one the order names. See ADR-035.
          */
         PayloadHold: {
             /** @default silent */
@@ -2617,6 +2668,8 @@ export interface components {
             min_grade: components["schemas"]["EvidenceGrade"];
             /** @default refuse_continue */
             on_cancel: components["schemas"]["LadenCancel"];
+            /** @default wait */
+            on_mismatch: components["schemas"]["OnMismatch"];
             /** @default inherit */
             on_stop: components["schemas"]["HeldOnStop"];
         };
@@ -2663,6 +2716,7 @@ export interface components {
              *       "exception_report": "silent",
              *       "min_grade": "L2",
              *       "on_cancel": "refuse_continue",
+             *       "on_mismatch": "wait",
              *       "on_stop": "inherit"
              *     }
              */
@@ -4905,6 +4959,85 @@ export interface operations {
             };
             /** @description Missing, invalid, or non-access bearer token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The fleet loop is not running */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    enter_payload_id_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Held mission id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnterPayloadId"];
+            };
+        };
+        responses: {
+            /** @description Taken: the order's own identifier has the work go on, another holds it as a mismatch. The same entered again answers the same. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldMissionResumed"];
+                };
+            };
+            /** @description Carried out, but the ledger has not recorded it yet; the record follows once it does */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No identifier, or one an order could not name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The mission is not held */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The mission awaits no identifier */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

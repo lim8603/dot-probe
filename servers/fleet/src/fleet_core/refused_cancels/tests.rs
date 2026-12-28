@@ -36,6 +36,8 @@ pub(in crate::fleet_core) struct Run {
     /// What it says with its next report.
     pub(in crate::fleet_core) says: Vec<RobotTaskEvent>,
     heard: tokio::sync::broadcast::Receiver<crate::host_queue::Published>,
+    /// The reading it repeats in every report, as a robot does until its next.
+    pub(in crate::fleet_core) reads: Option<probe_fleet_interface::ScanReport>,
 }
 
 /// The line A(0) – M(10) – B(20), with W(10, 5) off M: a wait node where `waits`.
@@ -81,13 +83,24 @@ impl Run {
         )
     }
 
-    pub(in crate::fleet_core) fn of(mut core: FleetCore, steps: &[(HostStepKind, &str)]) -> Self {
+    pub(in crate::fleet_core) fn of(core: FleetCore, steps: &[(HostStepKind, &str)]) -> Self {
+        Self::naming(core, steps, None)
+    }
+
+    /// [`Self::of`] with an order that names `payload_id`.
+    pub(in crate::fleet_core) fn naming(
+        mut core: FleetCore,
+        steps: &[(HostStepKind, &str)],
+        payload_id: Option<&str>,
+    ) -> Self {
         let host = QueuedHost::new("mes", HostSystem::Mes);
         core.set_host(Box::new(host.clone()));
         let steps = steps
             .iter()
             .map(|(kind, at)| HostOrderStep::new(*kind, *at));
-        let order = HostOrder::new(ORDER, "P-SRC", "P-DST", "pallet").with_steps(steps.collect());
+        let order = HostOrder::new(ORDER, "P-SRC", "P-DST", "pallet")
+            .with_payload_id(payload_id.map(str::to_owned))
+            .with_steps(steps.collect());
         host.submit(order);
         Self {
             core,
@@ -97,6 +110,7 @@ impl Run {
             at: (0.0, 0.0),
             on: None,
             says: Vec::new(),
+            reads: None,
         }
     }
 
@@ -108,6 +122,7 @@ impl Run {
             reported_task: on,
             reported_executing: on,
             task_events: std::mem::take(&mut self.says),
+            last_scan: self.reads.clone(),
             ..loader(self.robot, 0.0)
         }
     }
