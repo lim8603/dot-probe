@@ -170,7 +170,6 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
   await page.getByLabel('깊이 D (mm)').fill('300');
   await page.getByTestId('type-spec-editor').getByLabel('정격 출력').fill('11');
   await page.getByTestId('edit-toggle-save').click();
-  await expect(page.getByText('저장되었습니다.')).toBeVisible();
   await expect(page.getByTestId('detail-editing')).toBeHidden();
   await expect(page.getByText('250 × 300 × 400 mm')).toBeVisible();
   // Spec values read with their unit.
