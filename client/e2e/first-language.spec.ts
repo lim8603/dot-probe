@@ -92,6 +92,49 @@ test('a language whose texts do not load leaves the page in Korean and says so',
   });
 });
 
+/** Holds every answer for the texts of `lang` until the returned function is called. */
+async function heldTexts(page: Page, lang: string) {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`**/locales/${lang}/**`, async (route) => {
+    await released;
+    await route.continue();
+  });
+  return release;
+}
+
+/** Past the console's own wait for a language, short of two of them. */
+const ONE_WAIT = { timeout: 7_000 };
+
+test('a language whose texts do not answer keeps no one from the sign-in page, and turns on when they come', async ({
+  browser,
+}) => {
+  await inBrowserOf(browser, 'en-US', async (page) => {
+    const release = await heldTexts(page, 'en');
+    await page.goto('/login', { waitUntil: 'commit' });
+    await expect(page.getByRole('heading', { name: TITLE.ko, exact: true })).toBeVisible(ONE_WAIT);
+    await page.locator('form input').nth(0).fill('someone');
+    release();
+    await expectSignInIn(page, 'en');
+    await expect(page.locator('form input').nth(0)).toHaveValue('someone');
+  });
+});
+
+test('a language picked while another does not answer stays when the other comes', async ({ browser }) => {
+  await inBrowserOf(browser, 'en-US', async (page) => {
+    const release = await heldTexts(page, 'en');
+    await page.goto('/login', { waitUntil: 'commit' });
+    await expect(switcher(page)).toBeVisible(ONE_WAIT);
+    await pick(page, '中文');
+    await expectSignInIn(page, 'zh');
+    const came = page.waitForResponse((r) => /\/locales\/en\/.*fleet/.test(r.url()));
+    release();
+    await came;
+    await page.waitForTimeout(500);
+    await expectSignInIn(page, 'zh');
+  });
+});
+
 test('a language picked before signing in stays with the browser, and what was typed stays too', async ({ browser }) => {
   await inBrowserOf(browser, 'ko-KR', async (page) => {
     await page.goto('/login');
@@ -177,6 +220,36 @@ test('signing out of a restored session shows no word of the sign-in page in the
     await expectSignInIn(page, 'zh');
     expect(await page.evaluate(() => (window as unknown as { __titles: string[] }).__titles)).toEqual([TITLE.zh]);
     await expect(page.locator('form input').first()).toBeFocused();
+  });
+});
+
+test('signing out while the browser’s language does not answer still brings the sign-in page', async ({
+  browser,
+  request,
+  cleanup,
+}) => {
+  const username = 'e2e-first-language-held';
+  cleanup.track('users', username);
+  await cleanup.reclaim();
+  await createOperator(request, username);
+
+  await inBrowserOf(browser, 'zh-CN', async (page) => {
+    await page.goto('/login');
+    await signIn(page, username);
+    await page.waitForURL('**/fleet');
+    const saved = page.waitForResponse((r) => r.url().endsWith('/auth/me/language') && r.status() === 204);
+    await pick(page, '한국어');
+    await saved;
+    const release = await heldTexts(page, 'zh');
+    await page.reload();
+    await expect(switcher(page)).toHaveText('KO');
+
+    await page.getByRole('button', { name: username }).click();
+    await page.getByRole('menuitem', { name: '로그아웃' }).click();
+    await page.waitForURL('**/login');
+    await expect(page.getByRole('heading', { name: TITLE.ko, exact: true })).toBeVisible(ONE_WAIT);
+    release();
+    await expectSignInIn(page, 'zh');
   });
 });
 

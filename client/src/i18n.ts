@@ -101,4 +101,34 @@ function followLanguage(lng: string) {
 followLanguage(i18n.language);
 i18n.on('languageChanged', followLanguage);
 
+/**
+ * How long a screen stays empty for a language that is being fetched, ms: longer than a slow answer
+ * takes, so that no other language shows first, and short enough that the page does not read as dead.
+ */
+export const LANGUAGE_WAIT_MS = 4_000;
+
+/** The languages the wait ran out for and that have not come since. */
+const overdue = new Set<SupportedLanguage>();
+
+/**
+ * Turns the console to `language`. Settles once it is on, or after {@link LANGUAGE_WAIT_MS} when its
+ * texts do not answer: the caller then shows its screen in the language that is on, and `language`
+ * turns on when it comes, unless another was picked meanwhile. One that is overdue is not waited for
+ * again, so that a screen after the first does not start a wait of its own.
+ */
+export async function languageTurned(language: SupportedLanguage): Promise<void> {
+  const on = i18n.changeLanguage(language).then(() => void overdue.delete(language));
+  if (overdue.has(language)) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wait = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      console.error(`the ${language} texts have not answered`);
+      overdue.add(language);
+      resolve();
+    }, LANGUAGE_WAIT_MS);
+  });
+  await Promise.race([on, wait]);
+  clearTimeout(timer);
+}
+
 export default i18n;

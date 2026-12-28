@@ -4,7 +4,7 @@ import { alpha } from '@mui/material/styles';
 import { common } from '@mui/material/colors';
 import { useTranslation } from 'react-i18next';
 import LanguageSwitcher from '../../components/LanguageSwitcher';
-import { signedOutLanguage } from '../../i18n';
+import { languageTurned, signedOutLanguage } from '../../i18n';
 import { color, fs } from '../../theme/tokens';
 
 /**
@@ -23,14 +23,15 @@ const PULSE_DOTS = [
  * in. One frame, so moving between them changes the form alone.
  *
  * It opens in the language of a console nobody is signed in to and stays empty until that is on: a
- * person who signs out leaves theirs on, and the browser's may still have to be fetched.
+ * person who signs out leaves theirs on, and the browser's may still have to be fetched. One that
+ * does not answer in time does not keep the form away: it shows in the language that is on.
  */
 export default function AuthScreen({ children }: { children: ReactNode }) {
   const { t, i18n } = useTranslation('auth');
   const [ready, setReady] = useState(() => i18n.language === signedOutLanguage());
   useEffect(() => {
-    if (!ready) void i18n.changeLanguage(signedOutLanguage()).then(() => setReady(true));
-  }, [ready, i18n]);
+    if (!ready) void languageTurned(signedOutLanguage()).then(() => setReady(true));
+  }, [ready]);
   // The product name comes from `common:app` alone, the same source as the AppBar. A
   // namespace-prefixed key is not in the typed key union and fails `tsc -b`, hence a second hook.
   const { t: tCommon } = useTranslation('common');
