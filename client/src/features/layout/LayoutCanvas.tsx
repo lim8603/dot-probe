@@ -3193,9 +3193,12 @@ export default function LayoutCanvas({
         },
         // Collapse toggle. Expanded, it overlaps the minimap's bottom-left corner (ol.css makes it
         // `position: absolute`); collapsed, only the button remains. Flush against the corner it would cut
-        // into the rounding and break the frame, so it is inset with its own shadow.
+        // into the rounding and break the frame, so it is inset with its own shadow. The layer that
+        // lifts popups lifts the minimap's viewport box as well, which over the whole site covers this corner,
+        // so the button goes above it.
         '& .ol-overviewmap button': {
           display: 'block',
+          zIndex: 3,
           width: 22,
           height: 22,
           m: '6px',
