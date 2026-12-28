@@ -1689,7 +1689,8 @@ pub struct HeldMission {
     /// Where the payload is.
     pub place: PayloadPlaceWire,
     /// What says so: `robot_sensor` · `equipment_sensor` · `handshake` · `person` ·
-    /// `progress`. Absent where the place is not known.
+    /// `progress` · `port_sensor` (the port has a payload sensor of its own, which the fleet
+    /// does not read). Absent where the place is not known.
     pub evidence: Option<String>,
     /// Wall clock, Unix ms, the fleet learned it.
     pub known_at_ms: Option<u64>,

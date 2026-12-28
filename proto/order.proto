@@ -211,6 +211,9 @@ enum PayloadEvidence {
   PAYLOAD_EVIDENCE_PERSON = 4;
   // Inferred from how far the work got.
   PAYLOAD_EVIDENCE_PROGRESS = 5;
+  // The port has a payload sensor of its own. The fleet does not read it: the
+  // upstream knows what it says.
+  PAYLOAD_EVIDENCE_PORT_SENSOR = 6;
 }
 
 // ── Messages ────────────────────────────────────────────────────────

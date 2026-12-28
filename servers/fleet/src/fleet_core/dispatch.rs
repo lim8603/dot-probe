@@ -1277,6 +1277,9 @@ impl FleetCore {
         let signalled = self
             .find_task(task_uuid)
             .is_some_and(|t| self.trades_signals(t));
+        let port_senses = self
+            .find_task(task_uuid)
+            .is_some_and(|t| self.port_senses(t));
         let Some(task) = self.find_task_mut(task_uuid) else {
             return;
         };
@@ -1286,6 +1289,7 @@ impl FleetCore {
         if assigned {
             let _ = task.dispatch();
             task.note_signalled(signalled);
+            task.note_port_senses(port_senses);
         }
         if let Some((route, sent)) = planned
             && (assigned || at_work)

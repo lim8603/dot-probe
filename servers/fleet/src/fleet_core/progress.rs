@@ -1104,7 +1104,12 @@ impl FleetCore {
             .find_task(task_uuid)
             .is_some_and(|task| crate::payload_hold::HANDOVER_STEPS.contains(&task.task_type()));
         let now = self.wall_ms();
+        let reads = self.loads_read.get(&robot).copied();
         if hands_over && let Some(task) = self.find_task_mut(task_uuid) {
+            // Read with the first word of the end only: a later frame says nothing of it.
+            if task.done_at_ms().is_none() {
+                task.note_load_agreed(reads == Some(task.task_type() == "pick"));
+            }
             task.note_done(now);
         }
         let envelope = self.envelope();

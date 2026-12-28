@@ -189,7 +189,9 @@ const LINK_KEYS: [&str; 8] = [
 /// The overlay's top-level key for the network's node arrival radius (metres),
 /// carried to the world's navigation layer under the same name.
 pub(crate) const NODE_ARRIVAL_RADIUS: &str = "node_arrival_radius";
-const PORT_KEYS: [&str; 11] = [
+/// The key of a port's own payload sensor, the same in the overlay and the World IR.
+const SENSES_PAYLOAD: &str = "senses_payload";
+const PORT_KEYS: [&str; 12] = [
     "id",
     "label",
     "node_id",
@@ -197,6 +199,7 @@ const PORT_KEYS: [&str; 11] = [
     "direction",
     "equip_id",
     "comm_id",
+    SENSES_PAYLOAD,
     // The protocol reference and the offset travel on the port; they come from
     // the enriched overlay. See ADR-063, ADR-066 and ADR-094.
     "direct_comm",
@@ -505,14 +508,21 @@ fn ir_port(p: &Value) -> Map<String, Value> {
 /// `enabled`), while an enriched overlay carries today's. The IR's port keys are the
 /// overlay's own names, so the IR ports stand in as they are. Nodes, links and
 /// zones are left as stored: a retired overlay cannot be edited, so they are the
-/// pack's. See ADR-020.
+/// pack's. A port whose payload sensor the pack is silent on takes today's: the unit
+/// has the sensor whichever pack runs, and older packs did not carry it. See ADR-020.
 pub(crate) fn as_ran_overlay(today: &Value, pack_ir: &Value) -> Value {
     let mut out = today.clone();
     if let Some(obj) = out.as_object_mut() {
-        let ports = pack_ir
+        let mut ports = pack_ir
             .pointer("/semantic/ports")
             .cloned()
             .unwrap_or_else(|| json!([]));
+        for port in ports.as_array_mut().into_iter().flatten() {
+            let senses = port.get(SENSES_PAYLOAD).is_none() && senses_today(today, port);
+            if let Some(port) = port.as_object_mut().filter(|_| senses) {
+                port.insert(SENSES_PAYLOAD.into(), Value::Bool(true));
+            }
+        }
         obj.insert("ports".into(), ports);
     }
     let ran = pack_ir
@@ -535,6 +545,15 @@ pub(crate) fn as_ran_overlay(today: &Value, pack_ir: &Value) -> Value {
     out
 }
 
+/// Whether `port`'s unit has a payload sensor there in `today`'s enriched overlay.
+fn senses_today(today: &Value, port: &Value) -> bool {
+    let ports = today.as_object().map_or(&[][..], |obj| items(obj, "ports"));
+    ports
+        .iter()
+        .filter(|now| now.get("id") == port.get("id"))
+        .any(|now| now.get(SENSES_PAYLOAD).and_then(Value::as_bool) == Some(true))
+}
+
 /// Ports of the recorded pack whose runtime facts differ from `today`'s enriched
 /// overlay, each named with the keys that differ (`removed` when the unit no longer
 /// has the port), in pack order.
@@ -542,7 +561,8 @@ pub(crate) fn as_ran_overlay(today: &Value, pack_ir: &Value) -> Value {
 /// A rollback runs the pack regardless; the list tells the operator which ports
 /// the site has changed since, in case a change was physical. Compared through
 /// [`ir_port`], the very encoding the pack was assembled with, so a key the IR does
-/// not carry never reads as a difference.
+/// not carry never reads as a difference. Nor does a payload sensor the pack is
+/// silent on: packs assembled before they carried it say nothing either way.
 pub(crate) fn port_drift(pack_ir: &Value, today: &Value) -> Vec<Item> {
     let recorded = pack_ir
         .pointer("/semantic/ports")
@@ -573,6 +593,7 @@ pub(crate) fn port_drift(pack_ir: &Value, today: &Value) -> Vec<Item> {
         let differs: Vec<&str> = PORT_KEYS
             .iter()
             .filter(|key| **key != "id" && ran.get(**key) != now.get(**key))
+            .filter(|key| **key != SENSES_PAYLOAD || ran.get(**key).is_some())
             .copied()
             .collect();
         if !differs.is_empty() {
@@ -1013,6 +1034,56 @@ mod tests {
         assert_eq!(judged["ports"][0]["label"], "inbound");
         assert_eq!(judged["ports"].as_array().unwrap().len(), 2);
         assert_eq!(judged["nodes"], today["nodes"]);
+    }
+
+    /// The pack carries a port's payload sensor, so the fleet knows of it and a rollback is
+    /// judged with it. One that has none writes nothing.
+    #[test]
+    fn a_ports_payload_sensor_travels_in_the_pack() {
+        let mut ran = overlay();
+        ran["ports"] = json!([
+            { "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1", "senses_payload": true },
+            { "id": "pl-1-A2", "node_id": "N1", "equip_id": "pl-1" }
+        ]);
+        let ir = assemble(&background(), &ran, &[unit()], &[])
+            .unwrap()
+            .world_ir;
+        let ports = &ir["semantic"]["ports"];
+        assert_eq!(ports[0]["senses_payload"], true);
+        assert!(ports[1].get("senses_payload").is_none());
+        let port: probe_world::Port = serde_json::from_value(ports[0].clone()).unwrap();
+        assert!(port.senses_payload);
+        assert_eq!(
+            as_ran_overlay(&ran, &ir)["ports"][0]["senses_payload"],
+            true
+        );
+
+        // A sensor the unit no longer has is a change since the pack.
+        let mut today = ran.clone();
+        today["ports"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("senses_payload");
+        assert_eq!(
+            port_drift(&ir, &today),
+            vec![Item::from("pl-1-A1 (senses_payload)")]
+        );
+    }
+
+    /// A pack that says nothing of a port's sensor may have been assembled before packs
+    /// carried it, so a unit that senses today reads as no change and is judged as sensing.
+    #[test]
+    fn a_pack_without_the_sensor_does_not_read_as_drifted() {
+        let mut ran = overlay();
+        let ir = assemble(&background(), &ran, &[unit()], &[])
+            .unwrap()
+            .world_ir;
+        let judged = as_ran_overlay(&ran, &ir);
+        assert!(judged["ports"][0].get("senses_payload").is_none());
+        ran["ports"][0]["senses_payload"] = json!(true);
+        assert!(port_drift(&ir, &ran).is_empty());
+        let judged = as_ran_overlay(&ran, &ir);
+        assert_eq!(judged["ports"][0]["senses_payload"], true);
     }
 
     /// A rollback runs the chargers with the models the pack lists: a list its type took

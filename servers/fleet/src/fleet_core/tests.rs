@@ -1065,6 +1065,7 @@ pub(super) fn labelled_port(id: &str, label: &str) -> probe_world::Port {
         comm_id: None,
         workspace: None,
         contact_offset: None,
+        senses_payload: false,
     }
 }
 
