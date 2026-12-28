@@ -220,7 +220,7 @@ impl FleetCore {
             step.is_ok_and(|step| {
                 let (node, xy) = self.charger_stand(charger.id(), step.as_ref());
                 self.stands_on(input, node.as_deref(), xy)
-                    && self.charger_fits(other, step.as_ref())
+                    && self.charger_fits(other, charger.id(), step.as_ref())
                     && self.charger_open(charger.id(), step.as_ref())
             })
         })
@@ -845,7 +845,7 @@ impl FleetCore {
                 }) || node.as_deref().is_some_and(beside_taken);
                 let here = self.stands_on(input, node.as_deref(), xy);
                 (!taken
-                    && self.charger_fits(input, step.as_ref())
+                    && self.charger_fits(input, c.id(), step.as_ref())
                     && self.charger_open(c.id(), step.as_ref()))
                 .then_some((c, step, here, node, xy))
             })
@@ -975,11 +975,27 @@ impl FleetCore {
                 .any(|(taker, (held, _))| *taker != robot && held == charger)
     }
 
-    /// Whether `input`'s robot can charge at a charger whose port has it run
-    /// `step`: it is [fitted](Self::charger_equipped) for it and its model can
+    /// Whether `input`'s robot can charge at `charger`, whose port has it run
+    /// `step`: the charger [takes](Self::charger_takes) its model, it is
+    /// [fitted](Self::charger_equipped) for it and its model can
     /// [drive into](Self::charger_drivable) the port's dock.
-    pub(super) fn charger_fits(&self, input: &RobotInput, step: Option<&EquipmentStep>) -> bool {
-        self.charger_equipped(input, step) && self.charger_drivable(input, step)
+    pub(super) fn charger_fits(
+        &self,
+        input: &RobotInput,
+        charger: &ChargerId,
+        step: Option<&EquipmentStep>,
+    ) -> bool {
+        self.charger_takes(input, charger)
+            && self.charger_equipped(input, step)
+            && self.charger_drivable(input, step)
+    }
+
+    /// Whether `charger`'s type lists `input`'s robot's model, or lists none.
+    /// It holds for a charger the fleet commands as for one the robot works.
+    pub(super) fn charger_takes(&self, input: &RobotInput, charger: &ChargerId) -> bool {
+        self.world
+            .as_ref()
+            .is_none_or(|w| w.charger_takes(charger.as_str(), input.model_id.as_deref()))
     }
 
     /// Whether `input`'s robot carries what a charger whose port has it run `step`
@@ -1118,7 +1134,7 @@ impl FleetCore {
                 **robot != taker.robot_id
                     && matches!(cycle.stage, ChargeStage::Dispatching | ChargeStage::EnRoute)
                     && !matches!(cycle.trip.late, Some((TripLate::Short, ..)))
-                    && self.charger_fits(taker, cycle.step.as_ref())
+                    && self.charger_fits(taker, &cycle.charger, cycle.step.as_ref())
                     && inputs.iter().any(|other| {
                         other.robot_id == **robot
                             && other.battery.is_finite()

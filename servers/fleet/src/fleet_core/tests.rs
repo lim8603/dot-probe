@@ -78,6 +78,7 @@ pub(crate) fn square_zone(id: &str, x0: f64, x1: f64) -> Zone {
 /// One equipment placement; these tests look only at `enabled`.
 pub(super) fn equipment(id: &str) -> probe_world::Equipment {
     probe_world::Equipment {
+        charge_models: None,
         enabled: true,
         id: id.to_string(),
         equipment_id: None,

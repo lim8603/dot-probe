@@ -2256,6 +2256,7 @@
       "robots_assigned": "Robots assigned",
       "robots_fit_nodes": "Robots ≤ enabled nodes",
       "chargers_enough": "Charger count",
+      "chargers_take_models": "Every model has a charger",
       "payload_handling_covered": "Payload handling covered",
       "payload_weight_set": "Payload weights entered",
       "payload_tipping_computable": "Payload tipping inputs entered",
@@ -2317,6 +2318,9 @@
       },
       "chargers_enough": {
         "pass": "Chargers meet the configured ratio"
+      },
+      "chargers_take_models": {
+        "pass": "Every driving robot model has a charger that takes it"
       },
       "payload_handling_covered": {
         "pass": "Every declared payload has an assigned robot that carries it"
@@ -4252,6 +4256,8 @@
       "no_robots": "No robot is assigned — assign at least one on the robots tab to go live",
       "too_few_nodes": "{{robots}} assigned robot(s) > {{nodes}} enabled node(s) — every robot needs a node to stand on",
       "too_few_chargers": "{{chargers}} charger(s) < {{need}} needed ({{robots}} robot(s) × {{percent}}%) — change the ratio with the setting `gate.charger_ratio`",
+      "no_charger_placed": "no charger is placed",
+      "models_without_charger": "{{count}} robot model(s) no placed charger takes: {{names}} — add them to the robot models a charger type charges, in the equipment type master data",
       "no_driving_model": "No robot model that drives is assigned",
       "deviation_limits_missing": "{{count}} robot model(s) without deviation limits: {{names}} — enter the path deviation distance and heading error on the model, on the Robots page",
       "no_swap_station": "No battery swap station is placed — for a charging solution the charger count check covers it",

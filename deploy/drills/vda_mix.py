@@ -129,6 +129,10 @@ def mixed(bundle: dict, overlay: dict, taken: int, seed: int) -> list[str]:
     for item in overlay.get("nodes", []) + overlay.get("zones", []):
         if "wait_models" in item:
             item["wait_models"] += [stand_ins[m] for m in item["wait_models"] if m in stand_ins]
+    for kind in bundle.get("equipment_types", []):
+        listed = kind["body"].get("spec", {}).get("charge_models")
+        if listed is not None:
+            listed += [stand_ins[m] for m in listed if m in stand_ins]
 
     # A model none of whose robots is left would stand on the solution unused.
     left = {r["model"] for r in bundle["robots"]}

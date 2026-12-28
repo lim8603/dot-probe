@@ -2256,6 +2256,7 @@
       "robots_assigned": "机器人分配",
       "robots_fit_nodes": "机器人数 ≤ 启用节点数",
       "chargers_enough": "充电器数量",
+      "chargers_take_models": "每个型号都有充电桩",
       "payload_handling_covered": "载荷搬运方式覆盖",
       "payload_weight_set": "载荷重量已填写",
       "payload_tipping_computable": "载荷倾覆计算数据已填写",
@@ -2317,6 +2318,9 @@
       },
       "chargers_enough": {
         "pass": "充电器数量满足设定比例"
+      },
+      "chargers_take_models": {
+        "pass": "每个行驶的机器人型号都有接收它的充电桩"
       },
       "payload_handling_covered": {
         "pass": "每个已声明的载荷都有可搬运它的机器人"
@@ -4252,6 +4256,8 @@
       "no_robots": "没有分配机器人 — 请在机器人页签中至少分配一台，才能进入实机运行",
       "too_few_nodes": "分配机器人 {{robots}} 台 > 启用节点 {{nodes}} 个 — 每台机器人都需要一个可停靠的节点",
       "too_few_chargers": "充电桩 {{chargers}} 台 < 需要 {{need}} 台（机器人 {{robots}} 台 × {{percent}}%）— 比例可在设置 `gate.charger_ratio` 中更改",
+      "no_charger_placed": "未放置任何充电桩",
+      "models_without_charger": "没有任何已放置充电桩接收的机器人型号 {{count}} 个：{{names}} — 请在设备类型基础数据中，将其加入充电桩类型的「可充电机器人型号」",
       "no_driving_model": "未分配可行驶的机器人型号",
       "deviation_limits_missing": "没有偏离限值的机器人型号 {{count}} 个：{{names}} — 请在「机器人」页面的型号中填写路径偏离距离和航向误差",
       "no_swap_station": "未放置换电站 — 若为充电方式的解决方案，由充电桩数量检查代替",

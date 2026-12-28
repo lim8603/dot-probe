@@ -5,9 +5,9 @@ use super::{
     Alarm, AlarmCode, AlarmGrade, BTreeMap, CHARGE_FAILED_CODE, CHARGE_HELD_DANGER_SOC,
     CHARGE_HELD_LADEN_CODE, CHARGE_HELD_UNFIT_CODE, CHARGE_NOT_RISING_MS, CHARGE_SOC_JUMP_CODE,
     CHARGE_STOPPED_CODE, CHARGE_TRIP_LATE_CODE, CHARGE_WAITING_AFTER_MS, CHARGE_WAITING_CODE,
-    ChargeCommand, ChargeStage, DRAIN_READ_AFTER_MS, DrainReading, EquipmentStep, FleetCore,
-    HashMap, HashSet, Interrupt, InterruptIntent, Reach, ReportedAlarm, RobotInput, SOC_FELL_CODE,
-    SOC_JUMP, SOC_JUMP_WINDOW_MS, SOC_UNKNOWN_AFTER_MS, SOC_UNKNOWN_CODE, SocJump,
+    ChargeCommand, ChargeStage, ChargerId, DRAIN_READ_AFTER_MS, DrainReading, EquipmentStep,
+    FleetCore, HashMap, HashSet, Interrupt, InterruptIntent, Reach, ReportedAlarm, RobotInput,
+    SOC_FELL_CODE, SOC_JUMP, SOC_JUMP_WINDOW_MS, SOC_UNKNOWN_AFTER_MS, SOC_UNKNOWN_CODE, SocJump,
     TRIP_ARRIVE_CLEAR_SOC, TRIP_ARRIVE_FLOOR_SOC, TRIP_CHECK_MS, TRIP_STALL_MS, TripLate, Uuid,
     alarm_params, arrival_soc, clearly_sooner, fell_faster_than_drains, may_be_sent,
 };
@@ -112,7 +112,7 @@ impl FleetCore {
     /// no longer holds. A silent robot's stand as they are.
     pub(super) fn signal_charge_trouble(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
-        let stands: Vec<(Option<EquipmentStep>, bool)> = self
+        let stands: Vec<(ChargerId, Option<EquipmentStep>, bool)> = self
             .chargers
             .iter()
             .filter_map(|c| {
@@ -122,7 +122,7 @@ impl FleetCore {
                     .map_or(Ok(None), |w| w.charger_step(c.id().as_str()))
                     .ok()?;
                 let open = self.charger_open(c.id(), step.as_ref());
-                Some((step, open))
+                Some((c.id().clone(), step, open))
             })
             .collect();
         let carrying = self.carrying_robots();
@@ -433,9 +433,10 @@ impl FleetCore {
     }
 
     /// The [`CHARGE_HELD_UNFIT_CODE`] alarm for `input`'s robot when it needs
-    /// charging and no charger of `stands` — each charger's step and whether its
-    /// stand is [open](Self::charger_open) — can take it. A robot fitted for a
-    /// charger yet kept from every one is barred either by the docks or, when
+    /// charging and no charger of `stands` — each charger, its step and whether
+    /// its stand is [open](Self::charger_open) — can take it. Where none
+    /// [takes](Self::charger_takes) its model, that is what is said; of those
+    /// that do, a robot fitted for a charger yet kept from every one is barred either by the docks or, when
     /// every charger it fits stands where no robot may be sent, by where they
     /// stand; the alarm says which rather than send someone to refit it. One that
     /// just booted is not judged until it has had the time to say what it has
@@ -443,7 +444,7 @@ impl FleetCore {
     fn unfit_for_chargers(
         &self,
         input: &RobotInput,
-        stands: &[(Option<EquipmentStep>, bool)],
+        stands: &[(ChargerId, Option<EquipmentStep>, bool)],
         now: u64,
     ) -> Option<Alarm> {
         let robot = input.robot_id;
@@ -458,19 +459,28 @@ impl FleetCore {
         }
         let fitting: Vec<bool> = stands
             .iter()
-            .filter(|(step, _)| self.charger_fits(input, step.as_ref()))
-            .map(|(_, open)| *open)
+            .filter(|(id, step, _)| self.charger_fits(input, id, step.as_ref()))
+            .map(|(.., open)| *open)
             .collect();
         if fitting.contains(&true) {
             return None;
         }
-        let docks_bar = stands
+        let mut taking = stands
             .iter()
-            .any(|(step, _)| self.charger_equipped(input, step.as_ref()));
+            .filter(|(id, ..)| self.charger_takes(input, id))
+            .peekable();
+        let none_takes = taking.peek().is_none();
+        let docks_bar = taking.any(|(_, step, _)| self.charger_equipped(input, step.as_ref()));
         let source = robot.to_string();
         let grade = self.held_charge_grade(CHARGE_HELD_UNFIT_CODE, &source, input.battery);
         let mut params = alarm_params([("battery", format!("{:.0}", input.battery * 100.0))]);
-        let message = if !fitting.is_empty() {
+        let message = if none_takes {
+            params.insert("variant".to_owned(), "model".to_owned());
+            "the robot needs charging and no charger takes its model — add the model to the \
+             robot models a charger type charges, in the equipment type master data, and \
+             promote the solution again; a robot whose model the fleet does not know is taken \
+             by no listing charger, so register it in the solution's roster"
+        } else if !fitting.is_empty() {
             params.insert("variant".to_owned(), "closed".to_owned());
             "the robot needs charging and no charger can take it — every charger it fits \
              stands on a node switched off, drawn no-stop or inside a safety zone; switch the \

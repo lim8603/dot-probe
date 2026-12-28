@@ -13,7 +13,7 @@
 //! cannot be deleted and cannot change kind; a type with instances cannot be
 //! deleted either — both are 409, not FK noise.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -35,6 +35,10 @@ use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
     stale_or_missing,
 };
+
+/// The key of a charger type's `spec` that lists the robot models it can charge.
+/// No key asks nothing; an empty list charges no robot.
+pub(crate) const CHARGE_MODELS: &str = "charge_models";
 
 /// Reads go through the view so the master list can show how many instances
 /// point at each type without a second query per row.
@@ -135,6 +139,55 @@ fn validate(body: &UpsertEquipmentType) -> ApiResult<()> {
     Ok(())
 }
 
+/// The robot models a charger type's `spec` lists, each a model id written as
+/// the fleet is told it; `None` for another kind or a spec that lists none.
+fn charge_models(body: &UpsertEquipmentType) -> ApiResult<Option<Vec<Uuid>>> {
+    if !body.kind.trim().eq_ignore_ascii_case("charger") {
+        return Ok(None);
+    }
+    let Some(listed) = body.spec.get(CHARGE_MODELS) else {
+        return Ok(None);
+    };
+    let refused = || {
+        ApiError::Validation(format!(
+            "spec.{CHARGE_MODELS} must be a list of distinct robot model ids"
+        ))
+    };
+    let mut seen = HashSet::new();
+    listed
+        .as_array()
+        .ok_or_else(refused)?
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .and_then(|text| {
+                    Uuid::parse_str(text)
+                        .ok()
+                        .filter(|id| id.to_string() == text)
+                })
+                .filter(|id| seen.insert(*id))
+                .ok_or_else(refused)
+        })
+        .collect::<ApiResult<Vec<_>>>()
+        .map(Some)
+}
+
+/// Holds the listed models in place until the save commits, so none is deleted
+/// between being found and being written into a list.
+async fn hold_models(tx: &mut sqlx::PgConnection, listed: &[Uuid]) -> ApiResult<()> {
+    let found: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM robot_models WHERE id = ANY($1) FOR KEY SHARE")
+            .bind(listed)
+            .fetch_all(tx)
+            .await?;
+    match listed.iter().find(|id| !found.contains(id)) {
+        Some(missing) => Err(ApiError::Validation(format!(
+            "spec.{CHARGE_MODELS}: `{missing}` is not a robot model"
+        ))),
+        None => Ok(()),
+    }
+}
+
 async fn fetch(state: &AppState, id: Uuid) -> ApiResult<Option<EquipmentType>> {
     Ok(
         sqlx::query_as::<_, EquipmentType>("SELECT * FROM equipment_type_rows WHERE id = $1")
@@ -162,6 +215,11 @@ async fn create(
     Json(body): Json<UpsertEquipmentType>,
 ) -> ApiResult<(StatusCode, Json<EquipmentType>)> {
     validate(&body)?;
+    let listed = charge_models(&body)?;
+    let mut tx = state.pool.begin().await?;
+    if let Some(listed) = &listed {
+        hold_models(&mut tx, listed).await?;
+    }
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO equipment_types
             (name, kind, manufacturer_id, spec, ports, width_mm, depth_mm, height_mm)
@@ -176,8 +234,9 @@ async fn create(
     .bind(body.width_mm)
     .bind(body.depth_mm)
     .bind(body.height_mm)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(row)))
 }
@@ -204,7 +263,11 @@ async fn update(
     // The cells are the units' ports (ADR-066): one transaction changes the
     // type and fits every unit of it. A cell that a layout wires to a node is
     // not cut silently — the save is refused with 409 naming the wiring.
+    let listed = charge_models(&body)?;
     let mut tx = state.pool.begin().await?;
+    if let Some(listed) = &listed {
+        hold_models(&mut tx, listed).await?;
+    }
     let units: Vec<(Uuid, Value, Value)> = sqlx::query_as(
         "SELECT id, ports, capabilities FROM equipments WHERE type_id = $1 FOR UPDATE",
     )

@@ -477,6 +477,7 @@ if ($ChargeDrill) {
     if (-not $charging) { Die "no standard IR charger protocol - the seed migrations did not run" }
     $chargerType = Ensure "/equipment-types" "name" "$name-charger-type" @{
         name = "$name-charger-type"; kind = "Charger"
+        spec = @{ charge_models = @($model.id) }
         ports = @{ rows = 1; cols = 1; levels = 1; cells = @(@{ id = "C1"; row = 0; col = 0; level = 0 }) }
     }
     # The charge contacts 0.3 m past the contact node, at floor level.

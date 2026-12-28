@@ -152,7 +152,8 @@ def units(api: Api, seed: dict) -> dict:
     standard = protocols(api)
     types = {}
     for t in seed["equipment_types"]:
-        types[t["name"]] = api.ensure("/equipment-types", "name", t["name"], t["body"])
+        row = api.ensure("/equipment-types", "name", t["name"], t["body"])
+        types[t["name"]] = take_models(api, row, t["body"])
     made = {}
     for unit in seed["equipment"]:
         type_row = types[unit["equipment_type"]]
@@ -233,13 +234,33 @@ def payloads(api: Api, seed: dict, update_shared: bool = False) -> dict:
 
 
 def swap_model_stand_ins(overlay: dict, seed: dict) -> None:
-    """Names each model in the wait spots' and wait zones' model lists by the id
-    Solution gave it, in place of the stand-in the generator wrote (ADR-104). A
-    bundle from before the lists carries no stand-ins and is left as it is."""
+    """Names each model in the wait spots', wait zones' and charger types' model
+    lists by the id Solution gave it, in place of the stand-in the generator wrote
+    (ADR-104). A bundle from before the lists carries no stand-ins and is left as it
+    is. A charger's list takes registered models alone, so a stand-in no model of the
+    bundle carries leaves it."""
     ids = {m["stand_in"]: m["id"] for m in seed["robot_models"] if "stand_in" in m}
     for item in overlay.get("nodes", []) + overlay.get("zones", []):
         if "wait_models" in item:
             item["wait_models"] = [ids.get(model, model) for model in item["wait_models"]]
+    for kind in seed.get("equipment_types", []):
+        spec = kind["body"].get("spec", {})
+        if "charge_models" in spec:
+            spec["charge_models"] = [ids[model] for model in spec["charge_models"] if model in ids]
+
+
+def take_models(api: Api, row: dict, body: dict) -> dict:
+    """Adds this seed's robot models to the list of a charger type made before, beside
+    those it holds: a type the seed finds is left as it is otherwise, and a model its
+    list leaves out would never charge there."""
+    ours = body.get("spec", {}).get("charge_models", [])
+    held = (row.get("spec") or {}).get("charge_models")
+    missing = [model for model in ours if model not in (held or [])]
+    if not missing:
+        return row
+    print(f"  adding this seed's robot models to /equipment-types {row['name']}")
+    return api.call("PUT", f"/equipment-types/{row['id']}",
+                    over(row, {"spec": {"charge_models": (held or []) + missing}}))
 
 
 def robots(api: Api, seed: dict, payload_ids: dict, updated: list,
@@ -546,14 +567,15 @@ def main() -> int:
     fleet_url = args.fleet or f"{urllib.parse.urlsplit(args.solution).scheme}://127.0.0.1:21061"
     install = fleet_install(api, seed, fleet_url, args.signing_key)
     map_row = background(api, seed, args.folder)
+    payload_ids = payloads(api, seed, args.update_shared)
+    updated: list = []
+    assignments = robots(api, seed, payload_ids, updated, args.update_shared)
+    # The charger types list the models, so the models come first.
+    swap_model_stand_ins(overlay, seed)
     made = units(api, seed)
     stand_ins = {u["stand_in"]: made[u["placement"]]["id"] for u in seed["equipment"]}
     for placement in overlay["equipments"]:
         placement["equipment_id"] = stand_ins[placement["equipment_id"]]
-    payload_ids = payloads(api, seed, args.update_shared)
-    updated: list = []
-    assignments = robots(api, seed, payload_ids, updated, args.update_shared)
-    swap_model_stand_ins(overlay, seed)
     roster(seed, args.folder)
     sol = solution(api, seed, map_row, overlay, assignments, install,
                    list(payload_ids.values()), models_changed=bool(updated))

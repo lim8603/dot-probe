@@ -227,7 +227,7 @@ impl FleetCore {
                         .as_ref()
                         .map_or(Ok(None), |w| w.charger_step(charger.id().as_str()));
                     step.is_ok_and(|step| {
-                        self.charger_fits(input, step.as_ref())
+                        self.charger_fits(input, charger.id(), step.as_ref())
                             && self.charger_open(charger.id(), step.as_ref())
                             && self.reaches_charger(input, charger.id(), step.as_ref())
                     })
