@@ -15,10 +15,11 @@ mod entrance;
 use std::fmt::Write as _;
 
 use probe_fleet_interface::equipment::{
-    ContactOffset, EquipmentStep, HandshakeFailure, TransferDirection, TransferPhase,
+    ContactOffset, EquipmentStep, HandshakeCause, HandshakeFailure, TransferDirection,
+    TransferPhase,
 };
 use probe_fleet_interface::handover::{BundleNotice, features};
-use probe_fleet_interface::types::{AdapterAck, Interrupt, TaskSpec};
+use probe_fleet_interface::types::{AdapterAck, Interrupt, LoadAboard, TaskSpec};
 use probe_fleet_interface::{
     EMERGENCY_STOP, FleetInterfacePort, HANDSHAKE, RobotModeState, RobotStateUpdated,
     RobotTaskEvent, ScanMoment, ScanReport, ScanRequest, ScanSource,
@@ -436,6 +437,59 @@ fn work_that_cannot_begin_leaves_the_robot_knowing_of_the_payload_between() {
         .ended(&mut drill.simulator, finish, |_| {})
         .expect("finished from midway");
     assert_eq!(done.load, Some(true));
+}
+
+/// A fork that senses no load, stopped as it lifted at a rack that trades no signals: given
+/// its pick again it comes out of the dock only once the fleet says where the payload is.
+#[test]
+fn a_robot_that_senses_no_load_does_its_pick_over_on_the_fleets_word() {
+    // Slow enough a lift, from 10 mm up, to be stopped on its way.
+    let model = FORK
+        .replace("load_sensor = true", "load_sensor = false")
+        .replace("rate_m_s = 0.5", "rate_m_s = 0.01");
+    let mut drill = Drill::start_as(&model, &["normal"]);
+    let body = probe_world::protocol::seeded_body(SEED, "Probe standard signal-less transfer");
+    let rack = PinnedProtocol::new("p-2".into(), 1, "NONE".into(), false, body.unwrap());
+    let pick = |seat: &Seat, route: &[String], load: LoadAboard| {
+        let mut work = pick(seat, 0, route);
+        let step = work.equipment.as_mut().unwrap();
+        step.protocol = Some(rack.clone());
+        step.comm_id = None;
+        step.contact_offset = Some(ContactOffset {
+            x_mm: 0,
+            y_mm: 0,
+            z_mm: 120,
+        });
+        work.load = load;
+        work
+    };
+
+    let first = pick(&drill.seats[0], &[entry(0), contact(0)], LoadAboard::Empty);
+    let first = drill.give(0, &first);
+    drill.await_state(0, "docked", |s| s.x > DEPTH_M - 0.02);
+    std::thread::sleep(std::time::Duration::from_millis(2_500));
+    let stopped = drill.seats[0].fleet.interrupt(&Interrupt::EmergencyStop);
+    stopped.unwrap();
+    assert_eq!(drill.failed(0, first).0, EMERGENCY_STOP);
+    drill.reset(0, "TRANSFER_LOAD_MISMATCH");
+
+    let unsaid = pick(&drill.seats[0], &[contact(0)], LoadAboard::Unknown);
+    let unsaid = drill.give(0, &unsaid);
+    let (error, failure) = drill.failed(0, unsaid);
+    assert_eq!(error, HANDSHAKE);
+    let failure = failure.unwrap();
+    assert_eq!(failure.phase, TransferPhase::During);
+    assert_eq!(failure.cause, Some(HandshakeCause::LoadMismatch));
+    let stands = drill.await_state(0, "off its task", |s| s.executing_task.is_none());
+    assert!(stands.x > DEPTH_M - 0.02, "in the dock: {}", stands.x);
+    drill.reset(0, "TRANSFER_LOAD_MISMATCH");
+
+    let said = pick(&drill.seats[0], &[contact(0)], LoadAboard::Empty);
+    let said = drill.give(0, &said);
+    let done = drill.seats[0]
+        .ended(&mut drill.simulator, said, |_| {})
+        .expect("done over");
+    assert!(done.x.abs() < 0.05, "at the entry node: {}", done.x);
 }
 
 /// A pick at `robot`'s port, its second try, that asks for the payload's bar code to be
