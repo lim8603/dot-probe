@@ -79,7 +79,6 @@ with TLS and drills, see [deploy/README.md](deploy/README.md).
   hold or generate development passwords, tokens and keys. Do not reuse them.
 - **No login throttling yet.** Failed sign-ins are not rate limited, so keep
   the servers off untrusted networks.
-- **No single sign-on yet.** The button on the sign-in page does nothing.
 - **No stable API.** REST, gRPC and message formats may change in any 0.x
   release.
 

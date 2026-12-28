@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Box, Button, Divider, Link, TextField, Typography } from '@mui/material';
+import { Box, Button, Link, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
@@ -7,7 +7,6 @@ import { problemText } from '../../api/problemText';
 import AuthScreen from './AuthScreen';
 import PasswordField from './PasswordField';
 import { login, loginErrorCleared } from './authSlice';
-import { fs } from '../../theme/tokens';
 
 interface LocationState {
   from?: { pathname: string };
@@ -78,22 +77,6 @@ export default function LoginPage() {
           sx={{ mt: 3, py: 1.25, fontWeight: 600 }}
         >
           {t('submit')}
-        </Button>
-
-        <Divider sx={{ my: 3, color: 'probe.textFaint', fontSize: fs.caption }}>{t('or')}</Divider>
-
-        {/*
-         * Not wired yet on purpose: SSO will become a solution-wide option later. Do not remove
-         * it as a dead button.
-         */}
-        <Button
-          fullWidth
-          variant="outlined"
-          color="inherit"
-          sx={{ py: 1.1 }}
-          startIcon={<Box sx={{ width: 16, height: 16, borderRadius: 1, border: '2px solid', borderColor: 'secondary.main' }} />}
-        >
-          {t('sso')}
         </Button>
 
         <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', mt: 3.5 }}>
