@@ -33,6 +33,7 @@
 | INT-006 | SW Agent & OTA Deployment (안전 기반 업데이트 실행) | Approved | Should | Build | MS-008 | `intents/INT-006.md` | INT-001 의존 |
 | INT-007 | Host Simulation (상위 시스템 시뮬레이터) | Approved | **Must (#290 · Could → Must)** | Build | MS-008, MS-006 | `intents/INT-007.md` | INT-004 의존 · **#290 ADR-093** — 현장 시뮬레이션의 주문 원천 · 합격 기준 A(물동량) · G(상위 오동작)의 주체(Master 「하는 김에 이것도 올리자」) |
 | INT-008 | Algorithm Ecosystem & Fidelity Progression (고급 로컬라이제이션, 센서 시뮬레이션, 알고리즘 SDK) | Approved | Could | Build | MS-012, MS-013 | `intents/INT-008.md` | INT-003 의존, Probe 고도화 |
+| INT-009 | LLM 활용 (경로 · 배치 생성, 운영 보조, 소스 자기개선과 자동 업데이트, dot-nexus 연동) | Draft | Could | Define | 없음 | `intents/INT-009.md` | #681 Master 「LLM관련 모든 일들 … 모두 새 INT」 · 이월 B126 · B176 을 받음 · 0.1.0 공개 뒤에 나눔 |
 
 - `상태`: `Draft` / `Approved` / `Superseded` / `Split` / `Closed`
 - `우선순위`: `Must` / `Should` / `Could`
@@ -42,9 +43,9 @@
 
 ## 활성 Intent 요약
 
-- 현재 활성 Intent: **INT-001 ~ INT-008 전부 Approved** (Build Phase)
-- 다음 승인 대상: 없음 — 신규 Intent 발생 시에만
-- Human 확인 필요 사항: 없음
+- 현재 활성 Intent: **INT-001 ~ INT-008 Approved** (Build Phase) · INT-009 Draft(#681)
+- 다음 승인 대상: INT-009 본문
+- Human 확인 필요 사항: INT-009 본문의 확인(급하지 않음 · 공개 뒤에 나눔)
 
 > **#136 정정** — 이 요약이 *"INT-001, INT-002 (Draft) / 승인 대기"* 로 오래 멈춰 있었다(표는 8건 전부 Approved, `project_state.md` 도 동일). 아울러 위 표의 **「관련 Milestone」 열이 실제와 어긋나 있던 것**을 `milestone_registry.md` 기준으로 정정했다 — INT-005 는 MS-006 이 아니라 **MS-007**(Solution Client), INT-006·INT-007 은 MS-007 이 아니라 **MS-008**(Agent·OTA·Host Sim)이다. 세 항목이 한 칸씩 밀려 있었다.
 
