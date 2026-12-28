@@ -13,8 +13,8 @@ import { languageChosen } from '../features/auth/authSlice';
  * UI at once; the MUI component locale follows through the theme App builds for the current
  * language.
  *
- * One app bar slot: a globe and the current language code, opening a menu of the three
- * languages.
+ * One slot, the same in the app bar and on the screens open before signing in: a globe and the
+ * current language code, opening a menu of the three languages.
  */
 export default function LanguageSwitcher() {
   const { i18n, t } = useTranslation();
@@ -23,7 +23,10 @@ export default function LanguageSwitcher() {
   const dispatch = useAppDispatch();
   const signedIn = useAppSelector((state) => state.auth.token !== null);
 
-  /** Switches the screen now and keeps the pick on the person's record for the next sign-in. */
+  /**
+   * Switches the screen now and keeps the pick: on the person's record for the next sign-in, or in
+   * this browser when nobody is signed in.
+   */
   function choose(lng: SupportedLanguage) {
     void i18n.changeLanguage(lng);
     dispatch(languageChosen(lng));

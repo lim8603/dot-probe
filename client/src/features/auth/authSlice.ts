@@ -1,6 +1,6 @@
 import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import { apiClient } from '../../api/client';
-import { ApiError } from '../../api/types';
+import { ApiError, type ProblemDetail } from '../../api/types';
 import { forgetUserNames } from './userNames';
 import { isSupportedLanguage, type SupportedLanguage } from '../../i18n';
 import {
@@ -31,17 +31,22 @@ interface AuthState {
 /**
  * Why a login failed, or another request made before signing in.
  *
- * - `refused`: the server gave the reason a code (a wrong password, a locked or disabled account),
- *   so `message` is a whole sentence in the console's language.
+ * - `refused`: the server gave the reason a code (a wrong password, a locked or disabled account).
+ *   The `problem` is kept to be worded where it is shown, as the language can be switched there;
+ *   `message` is what to say of a code the console has no words for.
  * - `failed`: any other answer; `message` is what is known of it.
  * - `noAnswer`: nothing answered.
  */
-export type LoginError = { kind: 'refused' | 'failed'; message: string } | { kind: 'noAnswer' };
+export type LoginError =
+  | { kind: 'refused'; message: string; problem: ProblemDetail }
+  | { kind: 'failed'; message: string }
+  | { kind: 'noAnswer' };
 
 /** Sorts the failure of a request made before signing in. */
 export function loginErrorOf(error: unknown): LoginError {
   if (!(error instanceof ApiError)) return { kind: 'noAnswer' };
-  return { kind: error.problem?.reason_code ? 'refused' : 'failed', message: error.message };
+  const { message, problem } = error;
+  return problem?.reason_code ? { kind: 'refused', message, problem } : { kind: 'failed', message };
 }
 
 function restore(): Pick<AuthState, 'token' | 'refreshToken' | 'fleetToken' | 'user'> {

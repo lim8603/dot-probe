@@ -56,10 +56,14 @@ describe('auth slice', () => {
     };
     const locked = await attempt(new ApiError(423, 'the account is locked', { reason_code: 'account.locked' }));
     expect(locked.status).toBe('error');
-    expect(locked.error).toEqual({ kind: 'refused', message: 'the account is locked' });
+    expect(locked.error).toEqual({
+      kind: 'refused',
+      message: 'the account is locked',
+      problem: { reason_code: 'account.locked' },
+    });
     // A disabled account is a 401 too, and is not a wrong password.
     const disabled = await attempt(new ApiError(401, 'the account is off', { reason_code: 'auth.account_disabled' }));
-    expect(disabled.error).toEqual({ kind: 'refused', message: 'the account is off' });
+    expect(disabled.error).toMatchObject({ kind: 'refused', message: 'the account is off' });
     expect((await attempt(new ApiError(502, '502 Bad Gateway'))).error).toEqual({
       kind: 'failed',
       message: '502 Bad Gateway',

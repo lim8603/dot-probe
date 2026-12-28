@@ -3,6 +3,7 @@ import { Box, Button, Divider, Link, TextField, Typography } from '@mui/material
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
+import { problemText } from '../../api/problemText';
 import AuthScreen from './AuthScreen';
 import PasswordField from './PasswordField';
 import { login, loginErrorCleared } from './authSlice';
@@ -20,6 +21,7 @@ interface LocationState {
  */
 export default function LoginPage() {
   const { t } = useTranslation('auth');
+  const { t: ts } = useTranslation('solution');
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const location = useLocation();
@@ -61,7 +63,7 @@ export default function LoginPage() {
         {status === 'error' && authError && (
           <Typography role="alert" variant="caption" color="error" sx={{ display: 'block', mt: 2, mb: 1 }}>
             {authError.kind === 'refused'
-              ? authError.message
+              ? (problemText(ts, authError.problem) ?? authError.message)
               : authError.kind === 'failed'
                 ? t('failed', { detail: authError.message })
                 : t('error')}

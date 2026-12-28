@@ -42,6 +42,8 @@ export default defineConfig({
     ...devices['Desktop Chrome'],
     baseURL: process.env.BENCH_BASE_URL ?? 'http://localhost:4173',
     viewport: { width: 1920, height: 1080 },
+    // The sign-in helper reads Korean, and the console opens in the browser's language.
+    locale: 'ko-KR',
     // Without precise memory info Chromium rounds and caches `performance.memory`, so every heap
     // reading of a run came back the same.
     launchOptions: { args: ['--js-flags=--expose-gc', '--enable-precise-memory-info'] },

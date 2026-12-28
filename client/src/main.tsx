@@ -6,7 +6,7 @@ import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
 import './i18n' // Must run before App renders.
 import App from './App.tsx'
 import { fetchLaterScreens } from './app/laterScreens'
-import { savedLanguageShown } from './app/store'
+import { firstLanguageShown } from './app/store'
 import { loadCurveKernel } from './features/layout/linkCurves'
 import { startDevMeasureSweep } from './features/perf/devMeasureSweep'
 import { startFramePerf } from './features/perf/framePerf'
@@ -19,7 +19,7 @@ else fetchLaterScreens()
 // failed load is logged and the app renders anyway: curves then draw straight (`linkCurves`).
 Promise.allSettled([
   loadCurveKernel().catch((error: unknown) => console.error('curve kernel did not load', error)),
-  savedLanguageShown,
+  firstLanguageShown,
 ]).then(() =>
   createRoot(document.getElementById('root')!).render(
     <StrictMode>

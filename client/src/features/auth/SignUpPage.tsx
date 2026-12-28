@@ -3,7 +3,8 @@ import { Box, Button, Link, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink, Navigate } from 'react-router-dom';
 import { apiClient } from '../../api/client';
-import { ApiError, type components } from '../../api/types';
+import { problemText } from '../../api/problemText';
+import { ApiError, type ProblemDetail, type components } from '../../api/types';
 import { useAppSelector } from '../../app/hooks';
 import AuthScreen from './AuthScreen';
 import PasswordField from './PasswordField';
@@ -46,7 +47,7 @@ export default function SignUpPage() {
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   /** The username the server refused, with why: said until another one is typed. */
-  const [refused, setRefused] = useState<{ username: string; message: string } | null>(null);
+  const [refused, setRefused] = useState<{ username: string; message: string; problem?: ProblemDetail } | null>(null);
   const [failure, setFailure] = useState<LoginError | null>(null);
   const [asked, setAsked] = useState<string | null>(null);
 
@@ -69,7 +70,7 @@ export default function SignUpPage() {
       setAsked((await apiClient.post<SignedUp>('/auth/signup', body)).username);
     } catch (error) {
       if (error instanceof ApiError && USERNAME_CODES.includes(error.problem?.reason_code)) {
-        setRefused({ username: name, message: error.message });
+        setRefused({ username: name, message: error.message, problem: error.problem });
       } else {
         setFailure(loginErrorOf(error));
       }
@@ -100,7 +101,7 @@ export default function SignUpPage() {
     tried && nameProblem
       ? usernameWords(ts, nameProblem)
       : refused?.username === name
-        ? refused.message
+        ? (problemText(ts, refused.problem) ?? refused.message)
         : undefined;
 
   return (
@@ -152,7 +153,7 @@ export default function SignUpPage() {
         {failure && (
           <Typography role="alert" variant="caption" color="error" sx={{ display: 'block', mt: 2, mb: 1 }}>
             {failure.kind === 'refused'
-              ? failure.message
+              ? (problemText(ts, failure.problem) ?? failure.message)
               : failure.kind === 'failed'
                 ? t('signup.failed', { detail: failure.message })
                 : t('error')}

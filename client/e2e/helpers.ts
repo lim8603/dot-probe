@@ -6,7 +6,7 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test';
  *
  * Assumes the Solution server runs with PostgreSQL (the bootstrap admin/admin account is
  * seeded on start) and vite dev (E2E_BASE_URL) proxies /api to it; see playwright.config.ts.
- * UI text is matched in the default language (ko).
+ * UI text is matched in Korean, the language the configs set the browser to.
  */
 
 /**
