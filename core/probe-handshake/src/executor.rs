@@ -75,6 +75,10 @@
 //! - **A switch that cannot be read** ([`Mode::Unknown`]) is nobody's hand on the
 //!   robot: the transfer goes on to its end.
 //!
+//! Once the payload has arrived they may still move it while the robot stands docked: a
+//! drive out ordered before they took it over is let go, and back on automatic the robot
+//! stays, as with a payload astray, where a load sensor sees the payload gone back.
+//!
 //! A charge ends on people's hands as [`Executor::stop_charge_for_people`] says. See
 //! ADR-018 and ADR-085.
 //!
@@ -645,6 +649,9 @@ pub struct Executor {
     departure_held: bool,
     /// See [`Executor::hold_in_dock`].
     held_in_dock: bool,
+    /// The robot was taken over as it was told out of the dock, its transfer done, and has
+    /// yet to look at its payload again.
+    looks_again: bool,
     /// What the robot's own wait has done to the step in progress.
     held: HeldStep,
     /// Only [`hold_departure`](Self::hold_departure) kept the run from driving out or
@@ -715,6 +722,7 @@ impl Executor {
             release: Release::DriveOut,
             departure_held: false,
             held_in_dock: false,
+            looks_again: false,
             held: HeldStep::default(),
             departing: false,
             by_hand: ByHand::No,
@@ -1233,6 +1241,17 @@ impl Executor {
         self.by_hand = ByHand::Moving;
     }
 
+    /// Whether a load sensor sees the payload of a transfer that is done elsewhere than the
+    /// transfer took it. A port that reads empty after a drop does not: its equipment may
+    /// have taken the payload on.
+    fn went_back(&self, inputs: &Inputs, seen: Seen) -> bool {
+        let at_port = self.plan.signalled() && seen.bits & self.plan.roles.material != 0;
+        self.plan.direction.is_some_and(|direction| {
+            inputs.own_load == Some(direction.loaded_before())
+                || (direction.material_before() && at_port)
+        })
+    }
+
     /// Whether the payload and the robot's device are where the transfer was to leave
     /// them, by the robot's own sensors. One it cannot read tells nothing.
     fn moved_all_the_way(&self, inputs: &Inputs) -> bool {
@@ -1602,7 +1621,30 @@ impl Executor {
             self.branch = fork;
             return self.fail(inputs, seen, index, Cause::DirectionMismatch, events);
         }
+        // The equipment let the robot go already, and may have taken the payload on since:
+        // its answer is not asked for anew.
+        if self.looks_again && self.may_drive(inputs) {
+            self.looks_again = false;
+            if self.went_back(inputs, seen) {
+                return self.stay_astray(inputs, seen, events);
+            }
+            self.order_drive(DriveTo::EntryNode);
+            acted = true;
+        }
         match step.action {
+            // One that still stands docked has not set off: its drive is let go, and it
+            // looks at its payload before the next.
+            Some(StepAction::Undock)
+                if acted
+                    && inputs.docked
+                    && self.plan.direction.is_some()
+                    && !self.may_drive(inputs) =>
+            {
+                self.drive = None;
+                self.looks_again = true;
+                (ready, acted) = (false, false);
+            }
+            Some(StepAction::Undock) if self.looks_again => ready = false,
             Some(action @ (StepAction::Dock | StepAction::Undock)) => {
                 if acted {
                     match self.drive_progress(inputs) {

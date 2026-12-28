@@ -544,6 +544,8 @@ fn a_robot_taken_over_as_it_sets_off_looks_at_its_payload_again() {
             let ordered = now;
             while now < ordered + 3_000 {
                 assert!(robot.cycle(&mut work, now, &mut faulted).is_none());
+                let stage = robot.stages.last().copied().flatten();
+                assert_eq!(stage, Some(WorkStage::Undocking), "{case}: its fields");
                 robot.pose = docked_at(&spec, false).pose;
                 now += CYCLE_MS;
             }
@@ -565,6 +567,73 @@ fn a_robot_taken_over_as_it_sets_off_looks_at_its_payload_again() {
             }
             assert!(docked, "{case}: it stood docked as they had it");
         }
+    }
+}
+
+/// People take the robot over as it is told out of the dock, its transfer done, and give it
+/// back where it docked: it goes on only with the payload still where the transfer took it.
+/// A port the equipment has emptied since a drop is as good as one that holds it.
+#[test]
+fn a_robot_taken_over_after_its_transfer_looks_before_it_goes() {
+    let [transfer, load, _] = seeded_bodies();
+    let pick = TransferDirection::Receive;
+    let drop = TransferDirection::Deliver;
+    // What the robot's sensor and the port's read as it is given back.
+    for (direction, own, at_port, goes) in [
+        (pick, true, false, true),
+        (pick, false, false, false),
+        (pick, false, true, false),
+        (pick, true, true, false),
+        (drop, false, true, true),
+        (drop, false, false, true),
+        (drop, true, false, false),
+        (drop, true, true, false),
+    ] {
+        let case = format!("{direction:?}, robot {own}, port {at_port}");
+        let body = if direction == pick { &transfer } else { &load };
+        let spec = port(body.clone(), direction == pick);
+        let mut robot = SimRobot::new(&spec, direction == drop);
+        robot.path_cycles = 40;
+        robot.glides = true;
+        let mut work = robot.begin(&step(&spec, direction, 0), 0);
+        let (mut now, mut faulted) = (0, false);
+        while robot.paths.len() < 2 {
+            assert!(now < GIVE_UP_MS);
+            assert!(robot.cycle(&mut work, now, &mut faulted).is_none());
+            now += CYCLE_MS;
+        }
+        assert_eq!(ends(&robot), [DOCK.0, CONTACT.x], "{case}");
+        robot.duty.mode = probe_robot::RobotModeState::Manual;
+        robot.loaded = own;
+        robot.material.store(at_port, Ordering::Release);
+        let ordered = now;
+        while now < ordered + 3_000 {
+            robot.pose = docked_at(&spec, false).pose;
+            assert!(robot.cycle(&mut work, now, &mut faulted).is_none());
+            now += CYCLE_MS;
+        }
+        robot.pose = docked_at(&spec, false).pose;
+        robot.duty.mode = probe_robot::RobotModeState::Automatic;
+        let mut result = None;
+        while result.is_none() {
+            assert!(now < GIVE_UP_MS);
+            result = robot.cycle(&mut work, now, &mut faulted);
+            now += CYCLE_MS;
+        }
+        if goes {
+            // Out, whatever the protocol makes of the port's signals from there.
+            assert_eq!(robot.pose, CONTACT, "{case}");
+            assert!(!robot.load_mismatch, "{case}");
+            continue;
+        }
+        let failure = result.unwrap().expect_err(&case);
+        assert_eq!(
+            (failure.cause, failure.payload),
+            (Some(HandshakeCause::LoadMismatch), PayloadHolder::Unknown),
+            "{case}"
+        );
+        assert!((robot.pose.x - DOCK.0).abs() < 0.01, "{case}: it stays");
+        assert!(work.left_in_dock().is_some(), "{case}");
     }
 }
 
