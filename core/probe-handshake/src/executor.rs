@@ -551,8 +551,8 @@ enum Ask {
     CallOff,
     /// The robot stands in the door's way before its pass.
     InTheDoor,
-    /// The robot has left the work, its payload part way.
-    LeftMidway,
+    /// The robot has left the work.
+    Leave,
 }
 
 /// Whether a charge is ending early, and how it ends.
@@ -738,12 +738,13 @@ impl Executor {
         }
     }
 
-    /// Fails a run whose payload is moving, on the next cycle, as one the robot has left:
-    /// no step is entered after, or its lines would have the equipment go on with the
-    /// payload. Changes nothing before the payload moves or once it has arrived.
-    pub fn leave_midway(&mut self) {
-        if self.carry == Carry::Moving {
-            self.asked = Some(Ask::LeftMidway);
+    /// Fails the step of a pick or drop under way, on the next cycle, as the robot's own
+    /// action, for a robot that has left the work: no step is entered after, or its lines
+    /// would have the equipment go on with the payload. Changes nothing in a run that is
+    /// ending already or that moves no payload.
+    pub fn leave(&mut self) {
+        if self.plan.direction.is_some() {
+            self.asked = Some(Ask::Leave);
         }
     }
 
@@ -853,6 +854,12 @@ impl Executor {
         matches!(self.state, State::Finished | State::Halted)
     }
 
+    /// Whether the handshake halted for people, its lines left as they are.
+    #[must_use]
+    pub fn is_halted(&self) -> bool {
+        self.state == State::Halted
+    }
+
     /// Runs one cycle and pushes what happened to `events`.
     pub fn step(&mut self, inputs: &Inputs, events: &mut Vec<Event>) -> Outputs {
         if inputs.pio_current {
@@ -934,12 +941,13 @@ impl Executor {
                 self.take_in_door(inputs, seen, events);
                 false
             }
-            Some(Ask::LeftMidway) => {
-                if !self.is_over() {
-                    let index = match self.state {
-                        State::Run { index, .. } => index,
-                        _ => 0,
-                    };
+            Some(Ask::Leave) => {
+                let index = match self.state {
+                    State::Run { index, .. } => Some(index),
+                    State::Connect { .. } if self.carry == Carry::Moving => Some(0),
+                    _ => None,
+                };
+                if let Some(index) = index {
                     self.fail(inputs, seen, index, Cause::RobotAction, events);
                 }
                 false

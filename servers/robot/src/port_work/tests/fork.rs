@@ -84,6 +84,49 @@ fn a_pick_comes_in_under_the_load_surface_and_lifts_the_payload_over_it() {
     assert!(!robot.lift_short);
 }
 
+/// A fork left in the dock drives out only with its lift known to stand at a height it
+/// drives there with.
+#[test]
+fn a_fork_left_in_the_dock_stays_with_its_lift_between_or_unread() {
+    use crate::port_work::{AboutToLeave, StaysInDock};
+    use probe_fleet_interface::types::LoadAboard;
+    use probe_runtime::control_runtime::RuntimeMode;
+
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = forked(&spec, false, FORK, 2_000);
+    robot.pose.x = DOCK.0;
+    let left = robot
+        .begin(&fork_step(&spec, TransferDirection::Receive), 0)
+        .left_in_dock()
+        .expect("in the dock");
+    let material = left.plan.to_lines(left.plan.roles.material);
+    let stays = |lift_mm: Option<i32>| {
+        left.stays(&AboutToLeave {
+            device: Some(RuntimeMode::Holding),
+            lift_mm,
+            own_load: Some(false),
+            pio: probe_runtime::pio_binding::PioHeard {
+                sample: Some(probe_device::PioSample {
+                    inputs: material,
+                    link: probe_device::PioLink::Connected,
+                }),
+                ..Default::default()
+            },
+            told: LoadAboard::Empty,
+        })
+    };
+    assert_eq!(stays(Some(UNDER)), None);
+    assert_eq!(stays(Some(OVER)), None);
+    for lift_mm in [Some(i32::midpoint(UNDER, OVER)), None] {
+        assert_eq!(
+            stays(lift_mm),
+            Some(StaysInDock::LiftBetween),
+            "{lift_mm:?}"
+        );
+    }
+}
+
 /// A payload a person took aboard by hand counts only with the lift where a pick leaves
 /// it: a fork left lower would drive out with the payload against the load surface.
 #[test]

@@ -65,9 +65,14 @@
 //!   the robot stands docked ([`Executor::finish_midway`]): it neither drives in nor sends
 //!   the fork's lift to the height it comes in at, and no payload sensor is asked where the
 //!   payload starts from. One not docked within the tolerance is refused ([`MIDWAY_NOT_DOCKED`]).
-//!   An emergency stop that takes the robot off its task ends it at once. Where a conveyor
-//!   works a port that trades no signals, a load sensor that reads the end before it runs
-//!   leaves nothing to tell the end by: the robot stands under `TRANSFER_LOAD_MISMATCH`.
+//!   Where a conveyor works a port that trades no signals, a load sensor that reads the
+//!   end before it runs leaves nothing to tell the end by: the robot stands under
+//!   `TRANSFER_LOAD_MISMATCH`.
+//! - **An emergency stop that takes a docked robot off its pick or drop** ends the work at
+//!   once ([`Executor::leave`]): after the reset its lines would have the equipment go on
+//!   with the payload.
+//! - **A failure that leaves the robot in the dock** always stops it for a person, under
+//!   `PIO_HALTED_IN_DOCK` where nothing else says why.
 //! - **Equipment that trades no signals** leaves the robot's own payload sensors,
 //!   where it has them, to check what the upstream says, each at its layer
 //!   ([`TransferSensing`]): from the entry node before the drive in, and once the
@@ -102,8 +107,8 @@ use probe_fleet_interface::equipment::{
 use probe_fleet_interface::types::LoadAboard;
 use probe_fleet_interface::{AnnouncedDrive, Kinematics};
 use probe_handshake::{
-    ActionFailure, DriveTo, Event, Executor, Inputs, Mode, Plan, Progress, Report, StepAction,
-    TransferCommand, dispatch,
+    ActionFailure, DriveTo, Event, Executor, Inputs, Mode, Phase, Plan, Progress, Report,
+    StepAction, TransferCommand, dispatch,
 };
 use probe_math::angle::delta_theta;
 use probe_robot::alarm::PioRun;
@@ -565,6 +570,12 @@ pub struct PortWork {
     /// The drive under way ended with the robot moved off it, not yet reported for
     /// the alarm.
     moved_off_way: bool,
+    /// An alarm of this handshake has stopped the robot for a person.
+    said: bool,
+    /// Where the payload was as the handshake failed; `None` until it does.
+    failed_in: Option<Phase>,
+    /// The dock, as the layout draws it.
+    drawn: Dock,
     /// Where the robot stood as this work began, `(x, y)`, in front of the dock or in
     /// it, or the entry node once it has driven out to it.
     began: (f64, f64),
@@ -721,6 +732,9 @@ impl PortWork {
             departing: false,
             timed_out: false,
             moved_off_way: false,
+            said: false,
+            failed_in: None,
+            drawn: dock.clone(),
             began: (at.x, at.y),
             turned_back: false,
             fork,
@@ -1010,11 +1024,11 @@ impl PortWork {
     }
 
     /// Tells the executor what this robot's own part asks of the run this cycle: to wait on
-    /// the charger for a check, or to end a transfer from midway whose task the robot left.
+    /// the charger for a check, or to end a transfer whose task the docked robot left.
     fn tell_executor(&mut self, sensed: &Sensed<'_>) {
         self.executor.hold_departure(self.holds_departure());
-        if self.midway && sensed.left {
-            self.executor.leave_midway();
+        if self.docked && sensed.left {
+            self.executor.leave();
         }
     }
 
@@ -1163,7 +1177,13 @@ impl PortWork {
         // A pick that found no payload settles its alarm as a timed-out step does, by
         // ending the handshake at the entry node; a step may time out this very cycle.
         let absent = self.unsignalled.is_some_and(|c| c.absent_unsettled);
+        self.said |= commands.load_mismatch
+            || commands.moved_off_way
+            || self.fork.is_some_and(|fork| fork.short.is_some());
         for event in &self.events {
+            if matches!(event, Event::TransferFault(_) | Event::PayloadAstray) {
+                self.said = true;
+            }
             match event {
                 // Without signals there is no link for a moving payload to lose, but
                 // a run that fails while it moves leaves it where no one knows.
@@ -1196,7 +1216,10 @@ impl PortWork {
                         transfer.command == TransferCommand::Home
                             && transfer.progress == Progress::Failed(ActionFailure::Blocked)
                     });
-                    commands.halted_in_dock = self.on_dock && (self.timed_out || stuck);
+                    // Nor any other that halted there, its lines still up.
+                    let unsaid = self.executor.is_halted() && !self.said;
+                    commands.halted_in_dock = self.on_dock && (self.timed_out || stuck || unsaid);
+                    self.failed_in = result.err().map(|failure| failure.phase);
                 }
                 Event::StepEntered(_) => {}
             }
@@ -1561,6 +1584,8 @@ impl PortWork {
             lift: self
                 .fork
                 .map(|fork| (fork.come_in_mm, fork.work_mm, fork.fork.tolerance_mm)),
+            may_hang: self.failed_in.is_none_or(|phase| phase == Phase::During),
+            dock: self.drawn.clone(),
         })
     }
 
@@ -2026,6 +2051,10 @@ pub struct LeftInDock {
     plan: Plan,
     /// The lift heights the fork came in at and worked to, and how close counts, in mm.
     lift: Option<(i32, i32, i32)>,
+    /// The work ended with the payload on its way: it may hang between the two until the
+    /// sensors say otherwise. One that ended before or after left it at either end.
+    may_hang: bool,
+    dock: Dock,
 }
 
 /// Why a robot may not drive out of the dock it stands in.
@@ -2035,17 +2064,23 @@ pub enum StaysInDock {
     #[error("equipment: the transfer device is not at rest, so the robot stays in the dock")]
     DeviceMoves,
     /// The fork stands between the heights it comes in at and works to, where it may touch
-    /// the payload or the port.
+    /// the payload or the port, or its height cannot be read.
     #[error(
-        "equipment: the fork stands between its heights at the port, so the robot stays in the dock"
+        "equipment: the fork is not known to stand at one of its heights at the port, so the robot stays in the dock until a person drives it out"
     )]
     LiftBetween,
     /// Its load sensor, the equipment's and the fleet's word do not agree on where the
-    /// payload is: it may hang between the robot and the equipment.
+    /// payload is, or after a transfer that failed on its way one of the sensors cannot be
+    /// read: the payload may hang between the robot and the equipment.
     #[error(
-        "equipment: the payload may hang between the robot and the port, so the robot stays in the dock"
+        "equipment: the payload may hang between the robot and the port, as their sensors do not both say where it is, so the robot stays in the dock until a person drives it out"
     )]
     PayloadBetween,
+}
+
+impl StaysInDock {
+    /// Every reason.
+    pub const ALL: [Self; 3] = [Self::DeviceMoves, Self::LiftBetween, Self::PayloadBetween];
 }
 
 /// What a robot about to drive out of a dock reads of itself and the port.
@@ -2070,9 +2105,28 @@ impl LeftInDock {
         self.plan.peer
     }
 
-    /// Why the robot may not drive out of the dock as `seen`; `None` when it may. A
-    /// payload neither sensor sees holds it only where the fleet says one is aboard: people
-    /// may have carried it off.
+    /// Whether a robot at `at` still stands in the dock, nearer its contact node than one
+    /// that has reached the entry node: people may have driven it out.
+    #[must_use]
+    pub fn holds(&self, at: Pose) -> bool {
+        let (into, (x, y)) = (&self.dock.into, self.dock.entry);
+        let entered = self
+            .dock
+            .out
+            .arrival_m
+            .unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M);
+        let contact = into.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M);
+        let depth = (into.x - x).hypot(into.y - y) - entered;
+        (at.x - into.x).hypot(at.y - into.y) < depth.max(contact)
+    }
+
+    /// Why the robot may not drive out of the dock as `seen`; `None` when it may.
+    ///
+    /// What is not known holds it only after a transfer that failed on its way, when the
+    /// payload may hang there: then the robot's load sensor must read, and so must the
+    /// port's where it trades signals. At a port that trades none, the fleet's word stands
+    /// for a sensor the robot does not have. A payload neither sensor sees holds the robot
+    /// only where the fleet says one is aboard: people may have carried it off.
     #[must_use]
     pub fn stays(&self, seen: &AboutToLeave) -> Option<StaysInDock> {
         self.plan.direction?;
@@ -2080,27 +2134,37 @@ impl LeftInDock {
         if matches!(seen.device, Some(RuntimeMode::Active | RuntimeMode::Error)) {
             return Some(StaysInDock::DeviceMoves);
         }
-        if let (Some((come_in, work, close)), Some(mm)) = (self.lift, seen.lift_mm)
-            && mm > come_in.min(work) + close
-            && mm < come_in.max(work) - close
-        {
+        let between = |(come_in, work, close): (i32, i32, i32)| {
+            seen.lift_mm
+                .is_none_or(|mm| mm > come_in.min(work) + close && mm < come_in.max(work) - close)
+        };
+        if self.lift.is_some_and(between) {
             return Some(StaysInDock::LiftBetween);
         }
-        let own = seen.own_load?;
+        let own = seen.own_load;
         let material = self.plan.roles.material;
+        let port_tells = self.plan.signalled() && material != 0;
         // The material signal answers no line of the robot's: one heard before the lines
         // went down, a moment ago, still tells.
         let at_port = seen
             .pio
             .sample
-            .filter(|sample| material != 0 && sample.link == probe_device::PioLink::Connected)
-            .is_some_and(|sample| self.plan.from_lines(sample.inputs) & material != 0);
-        let told_otherwise = match &seen.told {
-            LoadAboard::Empty => own,
-            LoadAboard::Unknown => false,
-            LoadAboard::Laden(_) => !own,
+            .filter(|sample| port_tells && sample.link == probe_device::PioLink::Connected)
+            .map(|sample| self.plan.from_lines(sample.inputs) & material != 0);
+        let aboard = match &seen.told {
+            LoadAboard::Empty => Some(false),
+            LoadAboard::Unknown => None,
+            LoadAboard::Laden(_) => Some(true),
         };
-        ((own && at_port) || told_otherwise).then_some(StaysInDock::PayloadBetween)
+        let own_told_otherwise = own.zip(aboard).is_some_and(|(own, aboard)| own != aboard);
+        let disagree =
+            own_told_otherwise || (at_port == Some(true) && own.or(aboard) == Some(true));
+        let known = if port_tells {
+            own.is_some() && at_port.is_some()
+        } else {
+            own.or(aboard).is_some()
+        };
+        (disagree || (self.may_hang && !known)).then_some(StaysInDock::PayloadBetween)
     }
 }
 
