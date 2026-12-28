@@ -85,12 +85,26 @@ function isConfirmed(row: HeldMission): boolean {
   return CONFIRMING.some((known) => known === row.evidence);
 }
 
+/** Where the payload may be said to be as the work resumes, and the answer chosen already. */
+export interface ResumeChoices {
+  places: PayloadFound[];
+  chosen: PayloadFound | null;
+}
+
 /**
- * Whether the payload is known to be aboard, so that a person need not say so. One only reasoned to
- * be there is theirs to look for: the fleet keeps their answer as a person's word.
+ * The places the fleet takes for `row`'s payload as its work resumes. One nobody could identify is not
+ * offered as aboard: there it waits for its id. One stuck between the two is offered only where the
+ * robot and the port's protocol can finish the transfer from there.
+ *
+ * Aboard is chosen already only where the robot's load sensor reads it. The fleet keeps the answer as
+ * a person's word, so one only reasoned to be aboard is theirs to look for. So is one a person said
+ * was aboard: a robot that does not come out of the dock on that word puts it in doubt.
  */
-export function knownAboard(row: HeldMission): boolean {
-  return row.judgement === 'present' && isConfirmed(row);
+export function resumeChoices(row: HeldMission): ResumeChoices {
+  const places: PayloadFound[] = row.waits_for === 'payload_id' ? ['at_equipment'] : ['on_robot', 'at_equipment'];
+  if (row.can_finish_midway) places.push('between');
+  const aboard = row.judgement === 'present' && row.evidence === 'robot_sensor';
+  return { places, chosen: aboard && places.includes('on_robot') ? 'on_robot' : null };
 }
 
 /** How long ago `atMs` was, in its largest whole unit; both on the fleet's wall clock. */

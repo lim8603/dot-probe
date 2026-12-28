@@ -740,6 +740,7 @@
     },
     "reportedAs": "Reported as {{outcome}}",
     "placeHint": "Pick a port or type a location",
+    "aboardNeedsId": "With the payload on the robot, it cannot resume here — its ID has to be confirmed first",
     "pickWhere": "Pick where the payload is",
     "enterPlace": "Enter the location",
     "found": {

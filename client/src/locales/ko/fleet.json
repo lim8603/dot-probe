@@ -740,6 +740,7 @@
     },
     "reportedAs": "상위 보고 · {{outcome}}",
     "placeHint": "포트를 고르거나 위치를 적습니다",
+    "aboardNeedsId": "운반물이 로봇에 있으면 여기서 재개할 수 없습니다 — 운반물 ID 확인이 먼저입니다",
     "pickWhere": "운반물이 있는 곳을 고르세요",
     "enterPlace": "위치를 적으세요",
     "found": {

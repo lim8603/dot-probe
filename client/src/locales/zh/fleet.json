@@ -740,6 +740,7 @@
     },
     "reportedAs": "上报为 {{outcome}}",
     "placeHint": "选择端口或填写位置",
+    "aboardNeedsId": "如果搬运物在机器人上，则无法在此恢复 — 需先确认搬运物 ID",
     "pickWhere": "请选择搬运物所在位置",
     "enterPlace": "请填写位置",
     "found": {
