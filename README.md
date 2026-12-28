@@ -53,7 +53,7 @@ flowchart TB
 ## Quick start
 
 One command builds everything and runs a generated battery plant with 50 virtual
-robots on your machine. Tried on Windows 11 and Ubuntu 24.04.
+robots on your machine. Tried on Windows 11, Ubuntu 24.04 and 26.04.
 
 You need [Rust](https://rustup.rs), `protoc`, Node.js 24 or later, Python 3.11 or
 later, and Docker running.
