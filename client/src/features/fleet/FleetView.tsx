@@ -1752,6 +1752,7 @@ export default function FleetView() {
             rewindAt={playClock}
             hiddenAhead={hiddenAhead}
             toWall={toWall}
+            wallNowMs={wallTimeMs}
             held={liveHeld}
             onResumeHeld={resumeHeld}
             onSettleHeld={settleHeld}

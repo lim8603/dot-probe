@@ -631,6 +631,9 @@ pub enum HostPayloadEvidence {
     Person,
     /// Inferred from how far the work got.
     Progress,
+    /// The port has a payload sensor of its own, which the fleet does not read: the
+    /// upstream knows what it says.
+    PortSensor,
 }
 
 /// What a report says of a payload's place beside the place itself.

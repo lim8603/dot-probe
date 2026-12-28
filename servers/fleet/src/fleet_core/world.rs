@@ -1143,6 +1143,13 @@ impl WorldContext {
         })
     }
 
+    /// Whether `place` is a port with a payload sensor of its own.
+    #[must_use]
+    pub(super) fn senses_payload(&self, place: &str) -> bool {
+        let mut ports = self.design.ports.iter();
+        ports.any(|p| p.id == place && p.senses_payload)
+    }
+
     /// What a robot needs to charge at `charger`, an equipment placement: the
     /// step at its first port where the robot runs a protocol, the same block a
     /// pick or drop carries with no payload direction. `Ok(None)` when no port of

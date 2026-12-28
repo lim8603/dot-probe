@@ -136,6 +136,9 @@ pub enum PayloadEvidence {
     Person,
     /// Inferred from how far the work got.
     Progress,
+    /// The port has a payload sensor of its own, which the fleet does not read: the
+    /// upstream knows what it says.
+    PortSensor,
 }
 
 impl From<PayloadEvidence> for probe_host_interface::HostPayloadEvidence {
@@ -146,6 +149,7 @@ impl From<PayloadEvidence> for probe_host_interface::HostPayloadEvidence {
             PayloadEvidence::Handshake => Self::Handshake,
             PayloadEvidence::Person => Self::Person,
             PayloadEvidence::Progress => Self::Progress,
+            PayloadEvidence::PortSensor => Self::PortSensor,
         }
     }
 }
@@ -171,14 +175,19 @@ impl Grounds {
         }
     }
 
-    /// What the finished pick or drop `step` says, since it ended. A step a person found done
-    /// rests on their word, one the equipment traded signals over on the handshake, and any
-    /// other on the robot's progress through the work alone.
+    /// What the finished pick or drop `step` says, since it ended. The first of these that
+    /// holds: a person found it done; the equipment traded signals over it; the robot's load
+    /// sensor bore it out; the port has a payload sensor of its own; the robot's progress
+    /// through the work.
     pub(crate) fn of_handover(step: &Task) -> Self {
         let evidence = if step.is_said_done() {
             PayloadEvidence::Person
         } else if step.is_signalled() {
             PayloadEvidence::Handshake
+        } else if step.load_agreed() {
+            PayloadEvidence::RobotSensor
+        } else if step.port_senses() {
+            PayloadEvidence::PortSensor
         } else {
             PayloadEvidence::Progress
         };

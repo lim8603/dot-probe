@@ -4747,7 +4747,7 @@
               "string",
               "null"
             ],
-            "description": "What says so: `robot_sensor` · `equipment_sensor` · `handshake` · `person` ·\n`progress`. Absent where the place is not known."
+            "description": "What says so: `robot_sensor` · `equipment_sensor` · `handshake` · `person` ·\n`progress` · `port_sensor` (the port has a payload sensor of its own, which the fleet\ndoes not read). Absent where the place is not known."
           },
           "external_id": {
             "type": "string",
