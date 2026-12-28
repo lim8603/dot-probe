@@ -3,13 +3,13 @@
 //! has them.
 //!
 //! Five tests hold a whole tick under a ceiling on a 300-robot scene kept in
-//! `tests/data`, three times what that scene's tick took when set, so a step that
+//! `tests/data`, five times what that scene's tick took when set, so a step that
 //! comes to sweep every link for each robot, every robot against every other, or
 //! every mission for each waiting task fails them: with the drive shadow reading
 //! every link for each robot it could not place along its route, the busy scene's
 //! tick took 189 ms against 35, and with each task looked up mission by mission, a
 //! backlog of 5,000 waiting missions took it to 353 ms against 55. A sweep that
-//! costs less than two ticks of its scene stays under the ceiling.
+//! costs less than four ticks of its scene stays under the ceiling.
 //!
 //! They time the wall clock, which other tests on the same CPUs stretch as much as
 //! eightfold, so they are ignored by default and run alone:
@@ -814,8 +814,8 @@ fn steps(times: &crate::tick_times::TickTimes) -> String {
 }
 
 /// How many times what it took when set, in a debug build, a scene's median tick may
-/// take: room for a slower machine.
-const CEILING_FACTOR: f64 = 3.0;
+/// take: room for a slower machine. CI's took up to 3.2 times as long.
+const CEILING_FACTOR: f64 = 5.0;
 
 /// Fails when the median of `count` ticks of `inputs` on `core` is over
 /// [`CEILING_FACTOR`] times `set_ms`.
