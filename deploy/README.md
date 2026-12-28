@@ -33,6 +33,10 @@ docker compose up -d
 docker compose ps           # wait for all services (healthy)
 ```
 
+These ports are open on every interface of the machine, as other hosts of a development setup
+use them, and the default passwords are public: change them in `.env`, or keep the machine off
+untrusted networks. Redis has no password at all.
+
 Defaults (from `.env.example`):
 
 - PostgreSQL — `postgresql://probe:probe@localhost:5432/probe_solution`
@@ -44,9 +48,10 @@ Defaults (from `.env.example`):
 ## Demo
 
 [`demo.py`](./demo.py) runs a whole reference site with one command: data tier, servers, virtual
-robots, orders and console, without TLS, on databases of its own (`probe_demo_*`). It is what the
-repository's quick start uses, and the stack below is what development uses. They share their
-ports, so stop one before starting the other.
+robots, orders and console, without TLS, on databases of its own
+([`docker-compose.demo.yml`](./docker-compose.demo.yml), bound to this machine alone, gone with
+`--stop`). It is what the repository's quick start uses, and the stack below is what development
+uses. Their servers share their ports, so stop one before starting the other.
 
 ## Local 3-process stack
 

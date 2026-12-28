@@ -365,9 +365,9 @@ def upload_release(api: Api, package: dict, key: Path) -> dict:
                             capture_output=True, text=True, check=True).stdout
     signature = next(line.split(":", 1)[1].strip() for line in signed.splitlines()
                      if line.startswith("signature:"))
-    print(f"  uploading release 0.0.0-dev of {package['name']}")
+    print(f"  uploading release 0.1.0 of {package['name']}")
     body, content_type = multipart("file", stand_in.name, stand_in.read_bytes(), {
-        "package_id": package["id"], "version": "0.0.0-dev", "os": "windows",
+        "package_id": package["id"], "version": "0.1.0", "os": "windows",
         "signature": signature})
     api.call("POST", "/sw-releases", raw=body, content_type=content_type)
     return next(iter(api.items("/sw-releases", package_id=package["id"])))

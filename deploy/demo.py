@@ -7,10 +7,10 @@ Builds the servers and the simulators, puts a generated factory site (`data/refe
 into the Solution server, promotes it as a person would from the console, and starts the
 fleet, the site's virtual robots and the order simulator on it.
 
-Every start is a new run: the databases `probe_demo_solution` and `probe_demo_fleet`, Redis
-database 1 and `storages/demo` belong to the demo alone and are emptied. The development
-stack's databases are not touched, but its ports are the same, so only one of the two runs at
-a time.
+Every start is a new run. The databases are containers of the demo's own
+(`docker-compose.demo.yml`), named after this checkout, and they and `storages/demo` go with
+each stop. The development stack's containers are not touched, but its servers use the same
+ports, so only one of the two runs at a time.
 
 Everything listens on this machine only, without TLS and with development passwords.
 
@@ -18,6 +18,8 @@ Needs Rust (rustup), protoc, Node.js 24 or later, Docker and Python 3.11 or late
 """
 
 import argparse
+import ctypes
+import hashlib
 import json
 import os
 import re
@@ -37,16 +39,17 @@ RUN = ROOT / "storages" / "demo"
 PIDS = RUN / "pids.json"
 WINDOWS = os.name == "nt"
 
-SOLUTION_DB, FLEET_DB = "probe_demo_solution", "probe_demo_fleet"
-REDIS_DB = 1
-CONTAINERS = {"postgres": "probe-postgres", "timescale": "probe-timescale", "redis": "probe-redis"}
+# The data tier's own project, one per checkout: what is taken down is what this checkout put up.
+COMPOSE = ["docker", "compose", "-f", ROOT / "deploy" / "docker-compose.demo.yml",
+           "-p", f"probe-demo-{hashlib.sha256(str(ROOT).encode()).hexdigest()[:8]}"]
 CONSOLE = "http://127.0.0.1:5173"
-# Every port the programs below bind, by who binds it.
+# Every port the demo binds, by who binds it. The data tier's are the compose file's.
 PORTS = {
     8080: "Solution", 27420: "Solution", 27421: "Solution",
     8081: "fleet", 21061: "fleet", 1883: "fleet", 8443: "fleet",
     21111: "robot-sim", 21071: "order-sim", 21081: "order-sim", 21091: "order-sim",
     5173: "console",
+    25432: "PostgreSQL", 25433: "TimescaleDB", 26379: "Redis",
 }
 BINARIES = {
     "probe-solution-server": ["solution-serve", "solution-seed", "solution-sign-package"],
@@ -134,33 +137,21 @@ def build():
 
 # --- data tier ---------------------------------------------------------------------------
 
-def health(container: str) -> str:
-    asked = subprocess.run(["docker", "inspect", "-f", "{{.State.Health.Status}}", container],
-                           capture_output=True, text=True)
-    return asked.stdout.strip()
-
-
 def start_data_tier():
-    # Asked first, so containers another checkout brought up are used as they are.
-    wanting = [s for s, container in CONTAINERS.items() if health(container) != "healthy"]
-    if wanting:
-        say(f"starting {', '.join(wanting)}")
-        run("docker", "compose", "-f", ROOT / "deploy" / "docker-compose.yml", "up", "-d", *wanting)
-    deadline = time.monotonic() + 120
-    while any(health(c) != "healthy" for c in CONTAINERS.values()):
-        if time.monotonic() > deadline:
-            sys.exit("[demo] the data tier is not healthy after two minutes: docker compose "
-                     "-f deploy/docker-compose.yml ps")
-        time.sleep(1)
+    say("starting the databases")
+    run(*COMPOSE, "up", "--detach", "--wait", "--wait-timeout", 180)
 
 
-def empty_databases():
-    for container, admin, name in ((CONTAINERS["postgres"], "postgres", SOLUTION_DB),
-                                   (CONTAINERS["timescale"], "postgres", FLEET_DB)):
-        for statement in (f"DROP DATABASE IF EXISTS {name} WITH (FORCE)", f"CREATE DATABASE {name}"):
-            output("docker", "exec", container, "psql", "-U", "probe", "-d", admin,
-                   "-v", "ON_ERROR_STOP=1", "-qc", statement)
-    output("docker", "exec", CONTAINERS["redis"], "redis-cli", "-n", REDIS_DB, "FLUSHDB")
+def stop_data_tier() -> bool:
+    """Removes the demo's containers with their data; whether there were any."""
+    if not shutil.which("docker"):
+        return False
+    listed = subprocess.run([*COMPOSE, "ps", "--all", "--quiet"], capture_output=True, text=True)
+    if not listed.stdout.strip():
+        return False
+    run(*COMPOSE, "down", "--volumes", capture_output=True, text=True, encoding="utf-8")
+    say("removed the databases")
+    return True
 
 
 # --- programs ----------------------------------------------------------------------------
@@ -170,6 +161,7 @@ class Programs:
 
     def __init__(self):
         self.started: list[tuple[str, subprocess.Popen, Path]] = []
+        self.kept: list[dict] = []
 
     def start(self, name: str, command: list, env: dict, cwd: Path = ROOT):
         log = RUN / f"{name}.log"
@@ -180,8 +172,8 @@ class Programs:
                                        stdout=out, stderr=subprocess.STDOUT,
                                        env=os.environ | {k: str(v) for k, v in env.items()}, **apart)
         self.started.append((name, process, log))
-        PIDS.write_text(json.dumps([{"name": n, "pid": p.pid, "program": p.args[0]}
-                                    for n, p, _ in self.started]), encoding="utf-8")
+        self.kept.append({"name": name, "pid": process.pid, "began": began(process.pid)})
+        PIDS.write_text(json.dumps(self.kept), encoding="utf-8")
 
     def check(self):
         for name, process, log in self.started:
@@ -215,35 +207,90 @@ def listens(port: int) -> bool:
         return probe.connect_ex(("127.0.0.1", port)) == 0
 
 
-def runs(pid: int, program: str) -> bool:
-    """Whether the process `pid` runs `program`: an id is given again once its process has ended."""
+def began(pid: int) -> str | None:
+    """When the process `pid` started, which tells it from a later one given the same id; `None`
+    when it has ended."""
     if WINDOWS:
-        listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-                                capture_output=True, text=True, errors="replace").stdout
-        return listed.strip().lower().startswith(f'"{Path(program).name.lower()}"')
-    # The command line, not the name: Node gives its process a name of its own.
-    listed = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True)
-    return listed.stdout.startswith(program)
+        return began_on_windows(pid)
+    stat = Path(f"/proc/{pid}/stat")
+    if Path("/proc/self/stat").exists():
+        try:
+            # What follows the program's name, which may hold spaces: the state, and as the
+            # twentieth the start in clock ticks since boot.
+            fields = stat.read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()
+            boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+        return None if fields[0] in "ZX" else f"{boot} {fields[19]}"
+    listed = subprocess.run(["ps", "-o", "stat=,lstart=", "-p", str(pid)], capture_output=True,
+                            text=True, env=os.environ | {"LC_ALL": "C"}).stdout.split()
+    return None if not listed or listed[0].startswith("Z") else " ".join(listed[1:])
+
+
+def began_on_windows(pid: int) -> str | None:
+    from ctypes import wintypes
+
+    query_limited_information, synchronize, signaled = 0x1000, 0x100000, 0
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    process = kernel.OpenProcess(query_limited_information | synchronize, False, pid)
+    if not process:
+        return None
+    try:
+        # An ended process keeps its id while anyone, this script included, holds a handle to it.
+        if kernel.WaitForSingleObject(process, 0) == signaled:
+            return None
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel.GetProcessTimes(process, *(ctypes.byref(t) for t in times)):
+            return None
+        return str(times[0].dwHighDateTime << 32 | times[0].dwLowDateTime)
+    finally:
+        kernel.CloseHandle(process)
+
+
+def end(pid: int):
+    if WINDOWS:
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+    else:
+        os.killpg(pid, signal.SIGTERM)
+
+
+def stop_programs() -> bool:
+    """Stops the programs on record that still run; whether there was a record. One that does not
+    stop stays on it, and ends this script."""
+    if not PIDS.exists():
+        return False
+    left = []
+    for one in reversed(json.loads(PIDS.read_text(encoding="utf-8"))):
+        def runs(one=one) -> bool:
+            return one["began"] is not None and began(one["pid"]) == one["began"]
+        if not runs():
+            continue
+        end(one["pid"])
+        # Its ports are free only once it is gone.
+        deadline = time.monotonic() + 15
+        while runs() and time.monotonic() < deadline:
+            time.sleep(0.2)
+        if runs():
+            left.insert(0, one)
+        else:
+            say(f"stopped {one['name']}")
+    if left:
+        PIDS.write_text(json.dumps(left), encoding="utf-8")
+        sys.exit("[demo] still running: " + ", ".join(f"{o['name']} (pid {o['pid']})" for o in left)
+                 + "; end them, then run --stop again")
+    PIDS.unlink()
+    return True
 
 
 def stop() -> bool:
-    if not PIDS.exists():
-        return False
-    for one in reversed(json.loads(PIDS.read_text(encoding="utf-8"))):
-        pid, program = one["pid"], one["program"]
-        if not runs(pid, program):
-            continue
-        if WINDOWS:
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
-        else:
-            os.killpg(pid, signal.SIGTERM)
-        # Its ports are free only once it is gone.
-        deadline = time.monotonic() + 15
-        while runs(pid, program) and time.monotonic() < deadline:
-            time.sleep(0.2)
-        say(f"{one['name']} (pid {pid}) does not stop" if runs(pid, program) else f"stopped {one['name']}")
-    PIDS.unlink()
-    return True
+    """Takes the last run down; whether there was anything of it."""
+    programs = stop_programs()
+    return stop_data_tier() or programs
 
 
 # --- the site ----------------------------------------------------------------------------
@@ -275,7 +322,7 @@ def start(site_name: str):
 
     say("starting the Solution server")
     programs.start("solution", [binary("solution-serve")], token | {
-        "DATABASE_URL": f"postgresql://probe:probe@localhost:5432/{SOLUTION_DB}",
+        "DATABASE_URL": "postgresql://probe:probe@127.0.0.1:25432/probe_demo_solution",
         "BIND_ADDR": "127.0.0.1:8080",
         "SOLUTION_AGENT_GRPC_ADDR": "127.0.0.1:27420",
         "SOLUTION_FLEET_GRPC_ADDR": "127.0.0.1:27421",
@@ -292,8 +339,8 @@ def start(site_name: str):
 
     say("starting the fleet server")
     programs.start("fleet", [binary("fleet-serve")], token | {
-        "FLEET_LEDGER_DATABASE_URL": f"postgresql://probe:probe@localhost:5433/{FLEET_DB}",
-        "REDIS_URL": f"redis://localhost:6379/{REDIS_DB}",
+        "FLEET_LEDGER_DATABASE_URL": "postgresql://probe:probe@127.0.0.1:25433/probe_demo_fleet",
+        "REDIS_URL": "redis://127.0.0.1:26379",
         "REWIND_DIR": RUN / "rewind",
         "FLEET_GRPC_ADDR": "127.0.0.1:21061",
         "FLEET_HTTP_ADDR": "127.0.0.1:8081",
@@ -344,16 +391,15 @@ def main():
         if not stop():
             say("nothing to stop")
         return
-    began = time.monotonic()
+    started = time.monotonic()
     check_tools()
     stop()
     check_ports()
     if not args.no_build:
         build()
     start_data_tier()
-    empty_databases()
     start(args.site)
-    say(f"ready after {round(time.monotonic() - began)} s")
+    say(f"ready after {round(time.monotonic() - started)} s")
     print(f"\n  {CONSOLE}    sign in as admin / admin\n\n"
           f"  logs   {RUN}\n  stop   python deploy/demo.py --stop\n")
 
