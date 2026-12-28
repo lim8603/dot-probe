@@ -220,12 +220,13 @@ prost-types = "0.13"
 # from gRPC's fleet->robot to robot->broker, so a roaming robot on a shifting IP stays
 # reachable. `rumqttc` is the client both the fleet adapter and a robot speak;
 # `rumqttd` is the broker the Fleet server embeds when `CONDUIT_MQTT_LISTEN` is set
-# (`serve` feature). `use-rustls-no-provider` gives the
+# (`serve` feature), without its WebSocket listener: no robot connects that way.
+# `use-rustls-no-provider` gives the
 # rustls TLS integration WITHOUT forcing a crypto backend, so the ring provider
 # baked into a `probe-tls` config is what runs — the workspace keeps one crypto
 # backend (ADR-041 / rustls comment above), not aws-lc alongside ring.
 rumqttc = { version = "0.25", default-features = false, features = ["use-rustls-no-provider"] }
-rumqttd = "0.20"
+rumqttd = { version = "0.20", default-features = false, features = ["use-rustls"] }
 
 # WASM
 wasm-bindgen = "0.2"

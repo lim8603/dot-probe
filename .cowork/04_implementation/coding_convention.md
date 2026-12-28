@@ -80,7 +80,7 @@ feature/<좌석>-<주제> · release/x.y.z · hotfix/x.y.z
 | release · hotfix → main | Quality Gate 와 CI 통과 + Master 승인 → `--no-ff` · 태그 → 같은 변경을 `develop` 에도 합친다 |
 | 합친 뒤 | 작업 브랜치는 지운다. `main` · `develop` 의 강제 푸시와 삭제는 막혀 있다 |
 
-> CI 는 `main` · `develop` 푸시에만 저절로 돈다. `release/*` · `hotfix/*` 는 합치기 전에 `gh workflow run ci.yml --ref <브랜치>` 로 돌린다.
+> CI 는 `main` · `develop` 푸시에만 저절로 돈다. `release/*` · `hotfix/*` 는 합치기 전에 `gh workflow run ci.yml --ref <브랜치>` 와 `gh workflow run ci-macos.yml --ref <브랜치>` 로 돌린다.
 
 **커밋 분리 원칙**
 
@@ -156,11 +156,11 @@ feature/<좌석>-<주제> · release/x.y.z · hotfix/x.y.z
 # GitHub Actions 기본 매트릭스
 strategy:
   matrix:
-    os: [ubuntu-latest, windows-latest, macos-latest]
+    os: [ubuntu-latest, windows-latest] # macOS = ci-macos.yml
     rust: [stable]
 ```
 
-- 모든 PR에서 3개 OS 빌드 + 테스트 통과 필수
+- 푸시 · PR = Linux · Windows 빌드와 시험 통과 필수. macOS = 매일 밤과 릴리즈 · 핫픽스를 `main` 에 합치기 전(`ci-macos.yml`)
 - WASM 빌드는 Linux runner에서만 실행 (wasm-pack)
 
 ---

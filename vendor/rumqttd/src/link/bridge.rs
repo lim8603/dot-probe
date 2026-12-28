@@ -1,3 +1,4 @@
+// Modified from rumqttd 0.20.0 as published: see vendor/README.md.
 use flume::Sender;
 
 #[cfg(feature = "use-rustls")]
@@ -301,9 +302,6 @@ pub enum BridgeError {
     Io(#[from] io::Error),
     #[error("Network - {0}")]
     Network(#[from] network::Error),
-    #[error("Web Pki - {0}")]
-    #[cfg(feature = "use-rustls")]
-    WebPki(#[from] webpki::Error),
     #[error("DNS name - {0}")]
     #[cfg(feature = "use-rustls")]
     DNSName(#[from] InvalidDnsNameError),

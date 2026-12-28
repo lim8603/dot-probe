@@ -14,7 +14,8 @@ name: CI
 # would have triggered, Security included, and a marker written in the body
 # counts too. It is meant for pushes whose result means nothing.
 #
-# The macOS leg is the longest by wall clock and queues when runners are busy.
+# macOS runs apart, nightly and before a release: see ci-macos.yml, which calls
+# this workflow for its one leg.
 #
 # `workflow_dispatch` is the way to verify something without pushing to do it.
 on:
@@ -25,14 +26,17 @@ on:
       - '.cowork/**'
   pull_request:
     branches: [main, develop]
-  # A manual run can ask for a single leg. That matters when the included
-  # minutes are nearly gone and one job has to be re-verified against a new
+  # A manual run can ask for a single leg, to verify one job against a new
   # commit: `gh run rerun --job` replays the *old* commit, so it cannot check a
-  # fix, and a full run costs ~288 billed minutes (measured 2026-09-20).
+  # fix.
   #
-  # Only `push`/`pull_request` legs are affected by the default: outside a
-  # dispatch `github.event.inputs.only` is empty, which every guard below reads
-  # as "run everything".
+  # On a push or a pull request `inputs.only` is empty, which every guard below
+  # reads as "all": everything but macOS.
+  workflow_call:
+    inputs:
+      only:
+        type: string
+        default: all
   workflow_dispatch:
     inputs:
       only:
@@ -64,21 +68,18 @@ jobs:
   # ── Rust ────────���──────────────────────���────────────────────────��───
   rust:
     name: Rust (${{ matrix.os }})
-    if: github.event.inputs.only == '' || github.event.inputs.only == 'all' || startsWith(github.event.inputs.only, 'rust-')
+    if: inputs.only == '' || inputs.only == 'all' || startsWith(inputs.only, 'rust-')
     runs-on: ${{ matrix.os }}
-    # A test that hangs would otherwise run to GitHub's 360-minute default, and
-    # the macOS leg bills 10x. Bounds sit above the slowest runs measured
-    # (Windows 44, Linux 26 minutes; macOS ran past 40 with the robot drills,
-    # which it no longer runs, see the Test step). A Windows run with no
-    # cache took longer than 60, and a cancelled run saves no cache, so every
-    # later one starts cold again: its bound leaves room for a cold build.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 40 || matrix.os == 'windows-latest' && 90 || 60 }}
+    # A test that hangs would otherwise run to GitHub's 360-minute default. A
+    # cancelled run saves no cache, so every later one starts cold again: the
+    # bound leaves room for a cold build, which took 68 minutes on Windows, 51
+    # on Linux and was cut at 40 on macOS with the server edges to go.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        # One `rust-*` choice runs that leg alone: Linux bills 1x, Windows 2x
-        # and macOS 10x, which is where a full run's cost actually sits.
-        os: ${{ fromJSON(github.event.inputs.only == 'rust-linux' && '["ubuntu-latest"]' || github.event.inputs.only == 'rust-windows' && '["windows-latest"]' || github.event.inputs.only == 'rust-macos' && '["macos-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        # One `rust-*` choice runs that leg alone, and macOS runs only so.
+        os: ${{ fromJSON(inputs.only == 'rust-linux' && '["ubuntu-latest"]' || inputs.only == 'rust-windows' && '["windows-latest"]' || inputs.only == 'rust-macos' && '["macos-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
         rust: [stable]
 
     steps:
@@ -153,6 +154,11 @@ jobs:
       - name: Test
         run: cargo test --workspace --no-fail-fast ${{ matrix.os == 'macos-latest' && '--exclude probe-robot-server --exclude probe-robot-sim-server' || '' }}
 
+      # These time the wall clock, so nothing else may share the CPUs with them.
+      - name: Test (tick ceilings, alone)
+        if: ${{ !cancelled() }}
+        run: cargo test -p probe-fleet-server --lib -- --ignored --test-threads 1 --nocapture stays_under_its_ceiling
+
       - name: Test (server edges)
         # Runs after a failed `Test` too: one failing test must not hide what
         # the edges would have found.
@@ -188,7 +194,7 @@ jobs:
   # panics instead.
   solution-db:
     name: Solution integration (postgres)
-    if: github.event.inputs.only == '' || github.event.inputs.only == 'all' || github.event.inputs.only == 'solution-db'
+    if: inputs.only == '' || inputs.only == 'all' || inputs.only == 'solution-db'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -278,7 +284,7 @@ jobs:
   # ── WASM ──────��────────────────────────────────────────────────────
   wasm:
     name: WASM (wasm-pack)
-    if: github.event.inputs.only == '' || github.event.inputs.only == 'all' || github.event.inputs.only == 'wasm'
+    if: inputs.only == '' || inputs.only == 'all' || inputs.only == 'wasm'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -313,7 +319,7 @@ jobs:
   # ── Client (Node.js) ��────���─────────────────────────────────────────
   client:
     name: Client (lint + build)
-    if: github.event.inputs.only == '' || github.event.inputs.only == 'all' || github.event.inputs.only == 'client'
+    if: inputs.only == '' || inputs.only == 'all' || inputs.only == 'client'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -326,7 +332,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: client/package-lock.json
 

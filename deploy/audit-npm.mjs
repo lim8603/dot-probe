@@ -30,21 +30,10 @@ const FAIL_AT = ['high', 'critical'];
 
 /**
  * Adjudication list: GHSA ID → rationale.
- * `review` is the re-review deadline. An exemption that becomes permanent is not a
+ * Each value is `{ advisory, verdict, reason, review }`; `review` is the re-review deadline. An exemption that becomes permanent is not a
  * judgement but forgetting.
  */
-const ADJUDICATED = {
-  'GHSA-qwww-vcr4-c8h2': {
-    advisory: 'React Router: RSC Mode CSRF Bypass Allows Action Execution Before 400 Response',
-    verdict: '영향 없음 — 우리는 RSC 모드를 쓰지 않는다',
-    reason:
-      '이 권고는 React Router 의 React Server Components 모드에서만 성립한다. Probe 클라이언트는 ' +
-      'Vite SPA 다 — 진입점(client/src/main.tsx)이 createRoot 한 벌이고 라우팅은 BrowserRouter + ' +
-      'Routes(client/src/App.tsx)라, 서버 렌더링도 서버 액션도 경로 자체가 없다. ' +
-      '수정본은 7.11.0 으로의 하향뿐이라, 성립하지 않는 이유로 라우터를 되돌리는 셈이 된다.',
-    review: '2026-11-01',
-  },
-};
+const ADJUDICATED = {};
 
 function npmAudit() {
   // npm audit exits non-zero when it finds vulnerabilities; that is normal, so the exit
