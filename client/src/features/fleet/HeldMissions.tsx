@@ -23,7 +23,7 @@ import { fontFamily, fs } from '../../theme/tokens';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { endsAtDestination, plannedNode, standPlaces } from './fleetPlaces';
 import { localShort } from './fleetRewind';
-import type { HeldMission, SettleOutcome, UnreadableOrder } from './heldApi';
+import type { HeldMission, PayloadFound, SettleOutcome, UnreadableOrder } from './heldApi';
 import {
   hasRobot,
   heldBecause,
@@ -33,6 +33,9 @@ import {
   heldMinutes,
   heldOutcome,
   heldPlace,
+  resumeCompletes,
+  resumeNext,
+  stoppedStep,
   waitsForPlace,
   type FleetT,
 } from './heldText';
@@ -48,6 +51,8 @@ import { useSolutionOverrides } from './useSolutionOverrides';
  * settling them, so mixed in with held rows their empty robot and payload would read as missing.
  */
 
+const PAYLOAD_FOUND: PayloadFound[] = ['on_robot', 'at_equipment'];
+
 const SETTLE_OUTCOMES: SettleOutcome[] = ['delivered', 'returned_to_origin', 'elsewhere', 'unknown'];
 
 /** Ports offered as the typed "elsewhere" narrows them. */
@@ -59,7 +64,7 @@ export interface HeldListProps {
   robotName: (robotId: string) => string | null;
   selectedRobotId: string | null;
   onSelectRobot: (robotId: string | null) => void;
-  onResume: (missionId: string) => Promise<void>;
+  onResume: (missionId: string, found: PayloadFound | null) => Promise<void>;
   onSettle: (missionId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
   /** Sends the payload still aboard to another place on the same robot. */
   onRedirect: (missionId: string, place: string) => Promise<void>;
@@ -67,6 +72,8 @@ export interface HeldListProps {
   destinationOf: (orderId: string) => string | null;
   /** The same where the upstream changed it since the order was given; null otherwise. */
   changedDestinationOf: (orderId: string) => string | null;
+  /** The steps a mission has left, the one it stopped in included; null when the live frame has it no more. */
+  stepsLeftOf: (missionId: string) => number | null;
   /** Orders this fleet version cannot read; they count as held and are settled the same way. */
   unreadable: UnreadableOrder[];
   onSettleUnreadable: (orderId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
@@ -89,6 +96,7 @@ export function HeldList({
   onRedirect,
   destinationOf,
   changedDestinationOf,
+  stepsLeftOf,
   unreadable,
   onSettleUnreadable,
   solutionId,
@@ -252,6 +260,7 @@ export function HeldList({
           robot={hasRobot(dialog.row) ? robotOf(dialog.row) : null}
           destination={destinationOf(dialog.row.order_id)}
           changed={changedDestinationOf(dialog.row.order_id) !== null}
+          stepsLeft={stepsLeftOf(dialog.row.mission_id)}
           onClose={() => setDialog(null)}
           onResume={onResume}
         />
@@ -385,11 +394,18 @@ function heldSubtitle(t: FleetT, row: HeldMission, robot: string): string {
   return [row.external_id, robot, heldBecause(t, row)].join(' · ');
 }
 
+/**
+ * Resuming on the same robot. Work that stopped in a pick or a drop asks where the payload is, since
+ * that decides whether the step is done or runs again, and each choice says what follows it. A payload
+ * known to be aboard is chosen already. Otherwise nothing is, and the button stays off: the fleet
+ * takes no answer as leave to run the step again.
+ */
 function ResumeHeldDialog({
   row,
   robot,
   destination,
   changed,
+  stepsLeft,
   onClose,
   onResume,
 }: {
@@ -400,25 +416,33 @@ function ResumeHeldDialog({
   destination: string | null;
   /** The upstream changed the destination, so the order does not go on to where it was going. */
   changed: boolean;
+  /** The steps left, the one it stopped in included; null when the frame has the mission no more. */
+  stepsLeft: number | null;
   onClose: () => void;
-  onResume: (missionId: string) => Promise<void>;
+  onResume: (missionId: string, found: PayloadFound | null) => Promise<void>;
 }) {
   const { t } = useTranslation('fleet');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const step = stoppedStep(row);
+  const [found, setFound] = useState<PayloadFound | null>(row.judgement === 'present' ? 'on_robot' : null);
+  const unanswered = step !== null && found === null;
   // Withdrawn or overdue, it resumes only to a place the upstream has named since, and ends as that says.
   const ends = row.outcome !== 'mission_failed';
+  // An order the resume itself completes has no arrival left to report.
+  const arrives = step === null || (found !== null && !resumeCompletes(step, found, stepsLeft));
   return (
     <FormDialogFrame
       open
-      narrow
+      narrow={step === null}
       title={t('held.resume')}
       subtitle={heldSubtitle(t, row, robot ?? t('held.noRobot'))}
       onSubmit={(e) => {
         e.preventDefault();
+        if (unanswered) return;
         setBusy(true);
         setError(null);
-        onResume(row.mission_id)
+        onResume(row.mission_id, step && found)
           .then(onClose)
           .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
           .finally(() => setBusy(false));
@@ -429,18 +453,33 @@ function ResumeHeldDialog({
       // ahead only as a deliberate override.
       submitColor={row.resumable ? 'primary' : 'warning'}
       submitLabel={row.resumable ? t('held.resume') : t('held.resumeAnyway')}
+      submitDisabled={unanswered}
+      submitWhy={unanswered ? t('held.pickWhere') : undefined}
       banner={error ? <Alert severity="error" sx={{ mb: 2 }}>{t('held.failed', { reason: error })}</Alert> : undefined}
     >
-      <Typography sx={{ fontSize: fs.body }}>
-        {robot
-          ? !waitsForPlace(row) && !changed && !ends
-            ? t('held.resumeLine', { robot })
-            : destination
-              ? t('held.resumeLineTo', { robot, destination })
-              : t('held.resumeLineWaiting', { robot })
-          : t('held.resumeLineNoRobot')}
-      </Typography>
-      {ends && (
+      {step ? (
+        <WhereChoice
+          mark="data-resume-option"
+          value={found}
+          onChange={setFound}
+          options={PAYLOAD_FOUND.map((value) => ({
+            value,
+            label: t(value === 'on_robot' ? 'held.found.on_robot' : `held.found.at_${step}`),
+            note: resumeNext(t, step, value, stepsLeft, destination),
+          }))}
+        />
+      ) : (
+        <Typography sx={{ fontSize: fs.body }}>
+          {robot
+            ? !waitsForPlace(row) && !changed && !ends
+              ? t('held.resumeLine', { robot })
+              : destination
+                ? t('held.resumeLineTo', { robot, destination })
+                : t('held.resumeLineWaiting', { robot })
+            : t('held.resumeLineNoRobot')}
+        </Typography>
+      )}
+      {ends && arrives && (
         <Typography data-resume-ends sx={{ fontSize: fs.body, color: 'text.secondary' }}>
           {t('held.redirect.reportedOnArrival', { outcome: heldEndsAs(t, row) })}
         </Typography>
@@ -588,6 +627,77 @@ function RedirectHeldDialog({
 }
 
 /**
+ * Asks where the payload is now: a few choices, each with what follows from it at the row's end.
+ * `mark` is the data attribute that carries a row's value.
+ */
+function WhereChoice<V extends string>({
+  mark,
+  value,
+  onChange,
+  options,
+}: {
+  mark: `data-${string}`;
+  value: V | null;
+  onChange: (value: V) => void;
+  options: Array<{ value: V; label: string; note: string }>;
+}) {
+  const { t } = useTranslation('fleet');
+  const theme = useTheme();
+  return (
+    <>
+      <Typography sx={{ fontSize: fs.label, fontWeight: 700 }}>{t('held.settleQuestion')}</Typography>
+      <RadioGroup
+        aria-label={t('held.settleQuestion')}
+        value={value ?? ''}
+        onChange={(e) => onChange(e.target.value as V)}
+        sx={{ gap: 0.75 }}
+      >
+        {options.map((option) => {
+          const chosen = value === option.value;
+          return (
+            <FormControlLabel
+              key={option.value}
+              value={option.value}
+              {...{ [mark]: option.value }}
+              control={<Radio size="small" />}
+              label={
+                <Stack direction="row" alignItems="center" spacing={1.25} sx={{ width: '100%' }}>
+                  <Typography sx={{ flex: 'none', fontSize: fs.body, fontWeight: chosen ? 700 : 500 }}>
+                    {option.label}
+                  </Typography>
+                  {/* It may name a place, whose id can be long. */}
+                  <Typography
+                    sx={{
+                      flex: 1,
+                      minWidth: 0,
+                      textAlign: 'right',
+                      fontSize: fs.help,
+                      color: 'text.secondary',
+                      overflowWrap: 'anywhere',
+                    }}
+                  >
+                    {option.note}
+                  </Typography>
+                </Stack>
+              }
+              slotProps={{ typography: { component: 'div', sx: { flex: 1, minWidth: 0 } } }}
+              sx={{
+                m: 0,
+                pr: 1.5,
+                borderRadius: 1.5,
+                border: '1px solid',
+                borderColor: chosen ? 'primary.main' : 'divider',
+                bgcolor: chosen ? alpha(theme.palette.primary.main, 0.08) : 'transparent',
+              }}
+            />
+          );
+        })}
+      </RadioGroup>
+    </>
+  );
+}
+
+/**
  * Settling: a person says where they found the payload and the order ends that way. The same four
  * choices serve a held mission and an unreadable order; only what each choice is reported as differs.
  *
@@ -616,7 +726,6 @@ function SettleDialog({
   onSettle: (outcome: SettleOutcome, place: string | null) => Promise<void>;
 }) {
   const { t } = useTranslation('fleet');
-  const theme = useTheme();
   const [choice, setChoice] = useState<SettleOutcome | null>(null);
   const [place, setPlace] = useState('');
   const [confirmed, setConfirmed] = useState(false);
@@ -668,45 +777,16 @@ function SettleDialog({
           {notice}
         </Alert>
       )}
-      <Typography sx={{ fontSize: fs.label, fontWeight: 700 }}>{t('held.settleQuestion')}</Typography>
-      <RadioGroup
-        aria-label={t('held.settleQuestion')}
-        value={choice ?? ''}
-        onChange={(e) => setChoice(e.target.value as SettleOutcome)}
-        sx={{ gap: 0.75 }}
-      >
-        {SETTLE_OUTCOMES.map((outcome) => {
-          const chosen = choice === outcome;
-          const reported = reportedAs(outcome);
-          return (
-            <FormControlLabel
-              key={outcome}
-              value={outcome}
-              data-settle-option={outcome}
-              control={<Radio size="small" />}
-              label={
-                <Stack direction="row" alignItems="center" spacing={1.25} sx={{ width: '100%' }}>
-                  <Typography sx={{ fontSize: fs.body, fontWeight: chosen ? 700 : 500 }}>
-                    {t(`held.settleOptions.${outcome}`)}
-                  </Typography>
-                  <Typography sx={{ ml: 'auto', fontSize: fs.help, color: 'text.secondary', whiteSpace: 'nowrap' }}>
-                    {t('held.reportedAs', { outcome: reported })}
-                  </Typography>
-                </Stack>
-              }
-              slotProps={{ typography: { component: 'div', sx: { flex: 1 } } }}
-              sx={{
-                m: 0,
-                pr: 1.5,
-                borderRadius: 1.5,
-                border: '1px solid',
-                borderColor: chosen ? 'primary.main' : 'divider',
-                bgcolor: chosen ? alpha(theme.palette.primary.main, 0.08) : 'transparent',
-              }}
-            />
-          );
-        })}
-      </RadioGroup>
+      <WhereChoice
+        mark="data-settle-option"
+        value={choice}
+        onChange={setChoice}
+        options={SETTLE_OUTCOMES.map((outcome) => ({
+          value: outcome,
+          label: t(`held.settleOptions.${outcome}`),
+          note: t('held.reportedAs', { outcome: reportedAs(outcome) }),
+        }))}
+      />
       {choice === 'elsewhere' && (
         <Stack spacing={1}>
           <TextField

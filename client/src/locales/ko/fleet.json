@@ -717,6 +717,18 @@
     "placeHint": "포트를 고르거나 위치를 적습니다",
     "pickWhere": "운반물이 있는 곳을 고르세요",
     "enterPlace": "위치를 적으세요",
+    "found": {
+      "on_robot": "로봇에 있음",
+      "at_pick": "받으려던 설비에 있음",
+      "at_drop": "놓으려던 설비에 있음"
+    },
+    "next": {
+      "pick": "받기를 다시 함",
+      "drop": "놓기를 다시 함",
+      "destination": "목적지 {{destination}} (으)로 감",
+      "step": "다음 단계로 이어 감",
+      "completes": "주문 완료"
+    },
     "resumeLine": "{{robot}} 이 멈춘 구간부터 이어 갑니다.",
     "resumeLineWaiting": "{{robot}} 이 주문의 목적지로 이어 갑니다.",
     "resumeLineTo": "{{robot}} 이 주문의 목적지 {{destination}} (으)로 이어 갑니다.",

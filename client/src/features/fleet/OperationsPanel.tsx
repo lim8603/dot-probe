@@ -60,7 +60,7 @@ import OrderList from './OrderList';
 import { heldCause } from './heldText';
 import { cancelRefusedWhy, cancelWaitsRobots } from './orderRow';
 import { inAssignmentOrder, priorityLevel, type PriorityLevel } from './orderPriority';
-import { UNREADABLE_ORDERS_CODE, type HeldMission, type SettleOutcome, type UnreadableOrder } from './heldApi';
+import { UNREADABLE_ORDERS_CODE, type HeldMission, type PayloadFound, type SettleOutcome, type UnreadableOrder } from './heldApi';
 import PayloadChip from './PayloadChip';
 import { payloadMark, robotPayload } from './payloadMemory';
 import RosterChip from './RosterChip';
@@ -181,7 +181,7 @@ export interface OperationsPanelProps {
    * tab's "held" filter. `null` hides it: during rewind, where the list is not recorded.
    */
   held?: HeldMission[] | null;
-  onResumeHeld?: (missionId: string) => Promise<void>;
+  onResumeHeld?: (missionId: string, found: PayloadFound | null) => Promise<void>;
   onSettleHeld?: (missionId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
   onRedirectHeld?: (missionId: string, place: string) => Promise<void>;
   /**
@@ -295,6 +295,12 @@ export default function OperationsPanel({
     const byOrder = new Map(changed.map((o) => [o.order_id, o.destination]));
     return (orderId: string) => byOrder.get(orderId) ?? null;
   }, [orders]);
+
+  // The steps a held mission has left, the one it stopped in included: whether that one ends the order.
+  const stepsLeftOf = useMemo(() => {
+    const byMission = new Map(missions.map((m) => [m.mission_id, m.total_tasks - m.completed_tasks]));
+    return (missionId: string) => byMission.get(missionId) ?? null;
+  }, [missions]);
 
   // Material for one-line timeline messages: "who" resolves through the roster's serial.
   const robotName = useMemo(() => {
@@ -734,6 +740,7 @@ export default function OperationsPanel({
             onRedirect={onRedirectHeld ?? (() => Promise.resolve())}
             destinationOf={destinationOf}
             changedDestinationOf={changedDestinationOf}
+            stepsLeftOf={stepsLeftOf}
             unreadable={unreadable ?? []}
             onSettleUnreadable={onSettleUnreadable ?? (() => Promise.resolve())}
             solutionId={solutionId}

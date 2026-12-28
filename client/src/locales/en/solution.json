@@ -2072,7 +2072,7 @@
         "payload_hold": {
           "min_grade": {
             "label": "Proof a payload is aboard",
-            "hint": "The least evidence accepted that a payload is still on a robot that stopped. With the default (equipment confirmed), a person confirms the resume even once the cause clears",
+            "hint": "The least evidence that a payload is still on the robot. Once the cause clears, a robot whose load sensor has read the payload since the stop resumes by itself with any choice, one without a sensor only with “Inferred from the mission”. A failed pick or drop, or a payload whose place is not known, waits for a person",
             "values": {
               "L1": "Robot's load sensor",
               "L2": "Handover the equipment confirmed",

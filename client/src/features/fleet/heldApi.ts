@@ -14,6 +14,9 @@ export type HeldMission = components['schemas']['HeldMission'];
 /** How a person found the payload (`POST /missions/{id}/settle` `outcome`). */
 export type SettleOutcome = 'delivered' | 'returned_to_origin' | 'elsewhere' | 'unknown';
 
+/** Where a person found the payload of a failed pick or drop (`POST /missions/{id}/resume` `payload`). */
+export type PayloadFound = components['schemas']['PayloadFound'];
+
 /** A held mission with no robot bound: held across a restart before any robot took it. */
 export const NIL_ROBOT = '00000000-0000-0000-0000-000000000000';
 
@@ -23,13 +26,21 @@ export async function fetchHeldMissions(token: string, init: SessionRequestInit 
 }
 
 /**
- * The payload is still aboard: the same robot carries on from the leg that stopped.
+ * The same robot carries on from the leg that stopped. For work that stopped in a pick or a drop,
+ * `found` says where its payload is, and with that whether the step is done or runs again. Null
+ * sends no body: the fleet then goes by what it knows, and runs the step again where it does not.
  *
  * @throws `Error` with the server's reason: 409 for a mission of a withdrawn or overdue order
  *   (settle it instead), 404 once it is no longer held.
  */
-export async function resumeHeldMission(missionId: string, token: string): Promise<void> {
-  await send(`/missions/${encodeURIComponent(missionId)}/resume`, token, { method: 'POST' });
+export async function resumeHeldMission(missionId: string, found: PayloadFound | null, token: string): Promise<void> {
+  await send(`/missions/${encodeURIComponent(missionId)}/resume`, token, {
+    method: 'POST',
+    ...(found && {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ payload: found }),
+    }),
+  });
 }
 
 /**

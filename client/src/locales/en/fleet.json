@@ -717,6 +717,18 @@
     "placeHint": "Pick a port or type a location",
     "pickWhere": "Pick where the payload is",
     "enterPlace": "Enter the location",
+    "found": {
+      "on_robot": "On the robot",
+      "at_pick": "At the equipment it was picking from",
+      "at_drop": "At the equipment it was dropping to"
+    },
+    "next": {
+      "pick": "Runs the pick again",
+      "drop": "Runs the drop again",
+      "destination": "Goes to the destination, {{destination}}",
+      "step": "Goes on to the next step",
+      "completes": "Completes the order"
+    },
     "resumeLine": "{{robot}} continues from where it stopped.",
     "resumeLineWaiting": "{{robot}} goes on to the order's destination.",
     "resumeLineTo": "{{robot}} goes on to the order's destination, {{destination}}.",

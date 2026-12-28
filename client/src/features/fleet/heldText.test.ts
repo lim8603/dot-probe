@@ -3,12 +3,24 @@ import type { TFunction } from 'i18next';
 
 import ko from '../../locales/ko/fleet.json';
 import { NIL_ROBOT, type HeldMission } from './heldApi';
-import { hasRobot, heldBecause, heldEndsAs, heldNoResume, heldPlace, oldestHeldMinutes } from './heldText';
+import {
+  hasRobot,
+  heldBecause,
+  heldEndsAs,
+  heldNoResume,
+  heldPlace,
+  oldestHeldMinutes,
+  resumeCompletes,
+  resumeNext,
+  stoppedStep,
+} from './heldText';
 
 /** A `t` over the Korean fleet bundle, enough for these words. */
-const t = ((key: string, opts?: { defaultValue?: string }) => {
+const t = ((key: string, opts?: { defaultValue?: string; destination?: string }) => {
   const value = key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown>)?.[part], ko);
-  return typeof value === 'string' ? value : (opts?.defaultValue ?? key);
+  return typeof value === 'string'
+    ? value.replace('{{destination}}', opts?.destination ?? '')
+    : (opts?.defaultValue ?? key);
 }) as unknown as TFunction<'fleet'>;
 
 const row = (over: Partial<HeldMission>): HeldMission => ({
@@ -52,6 +64,43 @@ describe('held mission words', () => {
     expect(heldNoResume(t, stopped('deadline_exceeded'))).toBe('기한 초과');
     expect(heldNoResume(t, stopped('mission_failed'))).toBe('비상정지');
     expect(heldNoResume(t, row({ cause: 'operator_cancel', outcome: 'cancelled', can_resume: false }))).toBe('운영자 취소');
+  });
+
+  it('asks where the payload is only of work that stopped in a pick or a drop', () => {
+    expect(['pick', 'drop', 'navigate', null, undefined].map((stopped_in) => stoppedStep(row({ stopped_in })))).toEqual([
+      'pick',
+      'drop',
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  it('says what resuming does by where the payload is', () => {
+    // One payload to one place: the pick, the drive and the drop are left, or the drop alone.
+    expect(resumeNext(t, 'pick', 'on_robot', 3, 'P-9')).toBe('목적지 P-9 (으)로 감');
+    expect(resumeNext(t, 'pick', 'at_equipment', 3, 'P-9')).toBe('받기를 다시 함');
+    expect(resumeNext(t, 'drop', 'on_robot', 1, 'P-9')).toBe('놓기를 다시 함');
+    expect(resumeNext(t, 'drop', 'at_equipment', 1, 'P-9')).toBe('주문 완료');
+  });
+
+  it('does not promise the destination or an end where the order has more to do first', () => {
+    // Another pick before the drive, or an order with no destination of its own.
+    expect(resumeNext(t, 'pick', 'on_robot', 4, 'P-9')).toBe('다음 단계로 이어 감');
+    expect(resumeNext(t, 'pick', 'on_robot', 3, '')).toBe('다음 단계로 이어 감');
+    // More work after the drop.
+    expect(resumeNext(t, 'drop', 'at_equipment', 2, 'P-9')).toBe('다음 단계로 이어 감');
+    // An order that only picks ends with its pick.
+    expect(resumeNext(t, 'pick', 'on_robot', 1, null)).toBe('주문 완료');
+  });
+
+  it('completes the order at once only where the last step is done', () => {
+    expect(resumeCompletes('drop', 'at_equipment', 1)).toBe(true);
+    expect(resumeCompletes('drop', 'at_equipment', 2)).toBe(false);
+    expect(resumeCompletes('drop', 'on_robot', 1)).toBe(false);
+    expect(resumeCompletes('pick', 'at_equipment', 1)).toBe(false);
+    // Without the mission in the frame, a drop is the last step and a pick is not.
+    expect([resumeCompletes('drop', 'at_equipment', null), resumeCompletes('pick', 'on_robot', null)]).toEqual([true, false]);
   });
 
   it('knows a row without a robot', () => {

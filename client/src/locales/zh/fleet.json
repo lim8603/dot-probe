@@ -717,6 +717,18 @@
     "placeHint": "选择端口或填写位置",
     "pickWhere": "请选择搬运物所在位置",
     "enterPlace": "请填写位置",
+    "found": {
+      "on_robot": "在机器人上",
+      "at_pick": "在取货的设备上",
+      "at_drop": "在放货的设备上"
+    },
+    "next": {
+      "pick": "重新取货",
+      "drop": "重新放货",
+      "destination": "前往目的地 {{destination}}",
+      "step": "继续下一步",
+      "completes": "订单完成"
+    },
     "resumeLine": "{{robot}} 从停止的区段继续。",
     "resumeLineWaiting": "{{robot}} 继续前往订单的目的地。",
     "resumeLineTo": "{{robot}} 继续前往订单的目的地 {{destination}}。",

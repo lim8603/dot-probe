@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 
-import { NIL_ROBOT, type HeldMission } from './heldApi';
+import { NIL_ROBOT, type HeldMission, type PayloadFound } from './heldApi';
 
 /** Words and times for held missions (TASK-169), shared by the panel list, its dialogs and the KPI strip. */
 
@@ -58,6 +58,48 @@ export function heldPlace(t: FleetT, row: HeldMission): string {
   return row.judgement === 'unknown' && kind !== 'unknown'
     ? `${where} · ${t('held.unconfirmed')}`
     : where;
+}
+
+/** A step that hands a payload over: failed, it may have moved the payload or not. */
+export type HandoverStep = 'pick' | 'drop';
+
+/** The pick or drop a row stopped in; null where it stopped on a drive or before that step went out. */
+export function stoppedStep(row: HeldMission): HandoverStep | null {
+  return row.stopped_in === 'pick' || row.stopped_in === 'drop' ? row.stopped_in : null;
+}
+
+/** Whether a payload `found` there means the step is done, rather than to be run again. */
+function stepIsDone(step: HandoverStep, found: PayloadFound): boolean {
+  return found === (step === 'pick' ? 'on_robot' : 'at_equipment');
+}
+
+/**
+ * Whether resuming with the payload `found` there completes the order at once: the step is done and
+ * nothing follows it. `stepsLeft` counts that step too; where it is null, a drop is taken for the last.
+ */
+export function resumeCompletes(step: HandoverStep, found: PayloadFound, stepsLeft: number | null): boolean {
+  return stepIsDone(step, found) && (stepsLeft === null ? step === 'drop' : stepsLeft <= 1);
+}
+
+/** The steps left at the pick of an order for one payload: the pick, the drive and the drop. */
+const ONE_DELIVERY = 3;
+
+/**
+ * What the robot does once resumed with the payload `found` there. The destination is named only
+ * where the robot goes there next: an order may have more to pick first.
+ */
+export function resumeNext(
+  t: FleetT,
+  step: HandoverStep,
+  found: PayloadFound,
+  stepsLeft: number | null,
+  destination: string | null,
+): string {
+  if (!stepIsDone(step, found)) return t(`held.next.${step}`);
+  if (resumeCompletes(step, found, stepsLeft)) return t('held.next.completes');
+  return step === 'pick' && destination && (stepsLeft ?? ONE_DELIVERY) <= ONE_DELIVERY
+    ? t('held.next.destination', { destination })
+    : t('held.next.step');
 }
 
 /** Whole minutes since the mission was held, on the Fleet sim clock. */
