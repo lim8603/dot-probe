@@ -309,6 +309,44 @@ fn a_dispatch_read_with_the_connections_end_is_in_the_first_frame_of_the_next() 
     runtime.block_on(process.shutdown()).unwrap();
 }
 
+/// A state frame queued as the connection failed, after it gave up its queue and before the
+/// link read as down, never reaches the next connection; an ending queued then does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_frame_queued_as_the_connection_failed_does_not_reach_the_next() {
+    let robot = Uuid::new_v4();
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (heard, hearing) = mpsc::channel();
+    std::thread::spawn(move || accept_robot(listener.accept().unwrap().0, &heard));
+    let options = rumqttc::MqttOptions::new(robot.to_string(), "127.0.0.1", port);
+    let (client, mut eventloop) = rumqttc::AsyncClient::new(options, 32);
+    let (state, ending) = (state_topic(robot), event_topic(robot));
+    for topic in [&state, &ending, &state] {
+        client
+            .try_publish(topic, QoS::AtLeastOnce, false, "")
+            .unwrap();
+    }
+
+    crate::fleet_link::mqtt::drop_late_frames(&mut eventloop, &client, &state);
+    // The last the robot says, so nothing is left to come once it is heard.
+    let last = "last";
+    client
+        .publish(last, QoS::AtLeastOnce, false, "")
+        .await
+        .unwrap();
+
+    let said = tokio::spawn(async move { while eventloop.poll().await.is_ok() {} });
+    let mut topics = Vec::new();
+    while topics.last().is_none_or(|topic| topic != last) {
+        let packet = hearing.recv_timeout(PATIENCE).expect("the robot speaks");
+        if let Packet::Publish(p) = packet {
+            topics.push(p.topic);
+        }
+    }
+    said.abort();
+    assert_eq!(topics, [ending.as_str(), last]);
+}
+
 /// A task's ending the robot made after it found its link down waits for the broker
 /// and goes out first on the next connection, before the robot announces itself. What
 /// the fleet sent meanwhile is lost: the robot never answers that dispatch.
