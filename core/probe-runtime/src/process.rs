@@ -1818,23 +1818,24 @@ mod tests {
             .await
             .unwrap();
 
-        // Wait for event
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-
-        // Should have received state change event
-        let mut found = false;
-        while let Ok(evt) = event_rx.try_recv() {
-            if matches!(
-                evt,
-                probe_robot::runtime::RuntimeEvent::StateChanged {
-                    to: probe_robot::RobotRunState::Idle,
-                    ..
+        let idle = async {
+            loop {
+                let event = event_rx.recv().await.expect("the bridge runs");
+                if matches!(
+                    event,
+                    probe_robot::runtime::RuntimeEvent::StateChanged {
+                        to: probe_robot::RobotRunState::Idle,
+                        ..
+                    }
+                ) {
+                    break;
                 }
-            ) {
-                found = true;
             }
-        }
-        assert!(found, "should have received Idle state change");
+        };
+        // The wall clock only gives up on a process that has stopped.
+        tokio::time::timeout(STALLED_WAIT, idle)
+            .await
+            .expect("should have received Idle state change");
 
         process.shutdown().await.unwrap();
     }
@@ -1912,13 +1913,12 @@ mod tests {
             },
         );
 
-        // Let everything warm up
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
-        // Device should be running
-        let states = process.device_manager().device_states();
-        assert_eq!(states.len(), 1);
-        assert_eq!(states[0].1, DeviceState::Running);
+        assert_eq!(process.device_manager().device_states().len(), 1);
+        let since = std::time::Instant::now();
+        while process.device_manager().device_states()[0].1 != DeviceState::Running {
+            assert!(since.elapsed() < STALLED_WAIT, "the device runs");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
 
         // Shutdown should clean up everything
         process.shutdown().await.unwrap();
@@ -1959,11 +1959,11 @@ mod tests {
             },
         );
 
-        // Let the joystick thread connect and publish.
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
         let command = process.joystick_command().expect("joystick attached");
-        assert!(command.is_active(), "expected active manual command");
+        assert!(
+            robot_until(&process, || command.is_active()).await,
+            "expected active manual command"
+        );
         assert_eq!(command.state().left_stick.x, 0.5);
 
         // Shutdown joins the joystick thread and leaves a neutral command.
@@ -2008,12 +2008,10 @@ mod tests {
             .send(AttachmentCommand::Action(AttachmentAction::LiftUp))
             .unwrap();
 
-        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
-
         let handle = &process.attachment_handles()[0];
         assert_eq!(handle.attachment_id(), "fork-1");
-        assert_eq!(handle.mode(), RuntimeMode::Active);
-        assert!(handle.heartbeat().count() > 0);
+        let active = || handle.mode() == RuntimeMode::Active && handle.heartbeat().count() > 0;
+        assert!(robot_until(&process, active).await, "the lift is driven");
 
         // Shutdown joins the attachment task (actuator brought to safe rest).
         process.shutdown().await.unwrap();
@@ -2304,6 +2302,19 @@ mod tests {
         }
     }
 
+    /// Lets the control loop run `ms` of the robot's time, however long the host takes.
+    async fn robot_runs(process: &RobotProcess, ms: u64) {
+        let started = std::time::Instant::now();
+        let (from, period) = control_ticks(process);
+        let ticks = std::time::Duration::from_millis(ms)
+            .as_micros()
+            .div_ceil(period.as_micros().max(1));
+        while u128::from(control_ticks(process).0 - from) < ticks {
+            assert!(started.elapsed() < STALLED_WAIT, "the control loop stalled");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
     /// Waits up to [`ROBOT_WAIT`] for the raised alarms to satisfy `check`.
     async fn alarms_until(
         process: &RobotProcess,
@@ -2484,26 +2495,30 @@ mod tests {
         TestButton::set(&button.pressed, false);
     }
 
-    /// The next system-reset event within two seconds.
+    /// The next system-reset event within [`ROBOT_WAIT`].
     async fn system_reset_event(
+        process: &RobotProcess,
         events: &mut tokio::sync::broadcast::Receiver<RuntimeEvent>,
     ) -> Option<RuntimeEvent> {
-        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        use tokio::sync::broadcast::error::TryRecvError;
+        let mut found = None;
+        robot_until(process, || {
             loop {
-                match events.recv().await {
+                match events.try_recv() {
                     Ok(
                         event @ (RuntimeEvent::SystemResetRequested
                         | RuntimeEvent::SystemResetRefused { .. }),
-                    ) => return event,
-                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                        std::future::pending::<()>().await;
+                    ) => {
+                        found = Some(event);
+                        return true;
                     }
+                    Ok(_) | Err(TryRecvError::Lagged(_)) => {}
+                    Err(TryRecvError::Empty | TryRecvError::Closed) => return false,
                 }
             }
         })
-        .await
-        .ok()
+        .await;
+        found
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -2517,7 +2532,7 @@ mod tests {
         let (from, _) = control_ticks(&process);
         assert!(robot_until(&process, || control_ticks(&process).0 >= from + 2).await);
         press(&button, 400).await;
-        assert!(system_reset_event(&mut events).await.is_some());
+        assert!(system_reset_event(&process, &mut events).await.is_some());
         process.shutdown().await.unwrap();
     }
 
@@ -2577,7 +2592,7 @@ mod tests {
         let (process, button, mut events) = with_panel(true, 300).await;
         press(&button, 500).await;
         assert!(matches!(
-            system_reset_event(&mut events).await,
+            system_reset_event(&process, &mut events).await,
             Some(RuntimeEvent::SystemResetRefused {
                 reason: SystemResetRefusal::AutomaticWithNothingToRecover
             })
@@ -2594,7 +2609,7 @@ mod tests {
         );
         press(&button, 500).await;
         assert!(matches!(
-            system_reset_event(&mut events).await,
+            system_reset_event(&process, &mut events).await,
             Some(RuntimeEvent::SystemResetRequested)
         ));
         assert_eq!(
@@ -2626,7 +2641,7 @@ mod tests {
         TestButton::set(&button.pressed, false);
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         TestButton::set(&button.failing, false);
-        assert!(system_reset_event(&mut events).await.is_none());
+        assert!(system_reset_event(&process, &mut events).await.is_none());
         assert_eq!(
             process.async_handle.duty_rx.borrow().fault,
             probe_robot::RobotFaultState::EmergencyStop,
@@ -2635,7 +2650,7 @@ mod tests {
 
         press(&button, 500).await;
         assert!(matches!(
-            system_reset_event(&mut events).await,
+            system_reset_event(&process, &mut events).await,
             Some(RuntimeEvent::SystemResetRequested)
         ));
         process.shutdown().await.unwrap();
@@ -2652,7 +2667,7 @@ mod tests {
             .unwrap();
         press(&button, 500).await;
         assert!(matches!(
-            system_reset_event(&mut events).await,
+            system_reset_event(&process, &mut events).await,
             Some(RuntimeEvent::SystemResetRefused {
                 reason: SystemResetRefusal::NoAgent
             })
@@ -2710,7 +2725,15 @@ mod tests {
             bms.charging = charging;
             process.attach_bms(bms, bms_task()).unwrap();
             let tally = std::sync::Arc::clone(&process.async_handle.tally);
-            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            if charging {
+                let counted = || tally.charges() == 1 && tally.charge_ah() > 0.0;
+                assert!(
+                    robot_until(&process, counted).await,
+                    "the charge is counted"
+                );
+            } else {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            }
             process.shutdown().await.unwrap();
             if charging {
                 assert_eq!(tally.charges(), 1);
@@ -2803,7 +2826,7 @@ mod tests {
         process.set_device_boot(
             "bms",
             DeviceBoot {
-                first_answer: Some(std::time::Duration::from_millis(600)),
+                first_answer: Some(std::time::Duration::from_secs(2)),
                 rail: PowerRail::Control,
                 self_test: None,
             },
@@ -2815,7 +2838,15 @@ mod tests {
             .unwrap();
 
         // Waited for, not lost: no communication loss while its time runs.
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let watched = || {
+            let check = process.async_handle.self_check_rx.borrow();
+            check.step(probe_robot::CheckItem::DevicesAnswer).is_some()
+        };
+        assert!(
+            robot_until(&process, watched).await,
+            "the device is waited for"
+        );
+        robot_runs(&process, 300).await;
         assert!(
             !process
                 .async_handle
@@ -2840,7 +2871,7 @@ mod tests {
         assert!(!finished);
         assert_eq!(step.state, probe_robot::StepState::Running);
         assert_eq!(step.waiting_for, probe_robot::DeviceSet::NONE.with(0));
-        assert_eq!(step.limit_ms, Some(600), "the BMS's time");
+        assert_eq!(step.limit_ms, Some(2_000), "the BMS's time");
 
         assert!(alarms_until(&process, |a| a.contains(codes::BMS_NO_REPORT_AT_BOOT)).await);
         assert!(
@@ -2848,9 +2879,11 @@ mod tests {
                 && d.fault == probe_robot::RobotFaultState::Fault)
             .await
         );
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        let (finished, step) = answers(&process);
-        assert!(finished, "start-up is over, failed");
+        assert!(
+            robot_until(&process, || answers(&process).0).await,
+            "start-up is over, failed"
+        );
+        let (_, step) = answers(&process);
         assert_eq!(step.state, probe_robot::StepState::Failed);
         assert_eq!(step.code, Some(codes::BMS_NO_REPORT_AT_BOOT));
 
@@ -3167,14 +3200,7 @@ mod tests {
             .await
             .unwrap();
         // Start-up lasts until the first pose; a start before it is refused.
-        let mut duty = process.async_handle.duty_rx.clone();
-        tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            duty.wait_for(|d| d.run == probe_robot::RobotRunState::Idle),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        assert!(duty_until(&process, |d| d.run == probe_robot::RobotRunState::Idle).await);
         process
             .send_command(ControlCommand::StartNavigation {
                 task_id: uuid::Uuid::new_v4(),
@@ -3500,8 +3526,9 @@ mod tests {
             shutdown.clone(),
             |_| {},
         );
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while sent.lock().unwrap().len() < 5 && std::time::Instant::now() < deadline {
+        // No control loop runs here; the wall clock only gives up on a task that has stopped.
+        let started = std::time::Instant::now();
+        while sent.lock().unwrap().len() < 5 && started.elapsed() < STALLED_WAIT {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         shutdown.trigger();
@@ -3744,12 +3771,12 @@ mod tests {
         );
 
         assert!(
-            until(|| state.load(Relaxed) == ENGAGED).await,
+            robot_until(&process, || state.load(Relaxed) == ENGAGED).await,
             "standing, the brake is held"
         );
         start_driving(&process).await;
         assert!(
-            until(|| state.load(Relaxed) == RELEASED).await,
+            robot_until(&process, || state.load(Relaxed) == RELEASED).await,
             "released to drive"
         );
         assert!(
@@ -3762,12 +3789,12 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            until(|| state.load(Relaxed) == ENGAGED).await,
+            robot_until(&process, || state.load(Relaxed) == ENGAGED).await,
             "the E-Stop reaches the brake"
         );
         let tally = std::sync::Arc::clone(&process.async_handle.tally);
         assert!(
-            until(|| tally.brake_engagements() == Some(("bms", 1))).await,
+            robot_until(&process, || tally.brake_engagements() == Some(("bms", 1))).await,
             "the hold after driving counts once, the one before it none: {:?}",
             tally.brake_engagements()
         );
@@ -3803,7 +3830,7 @@ mod tests {
         process.attach_brake(brake, bms_task()).unwrap();
         start_driving(&process).await;
         assert!(
-            until(|| state.load(Relaxed) == RELEASED).await,
+            robot_until(&process, || state.load(Relaxed) == RELEASED).await,
             "released to drive"
         );
 
@@ -3863,7 +3890,7 @@ mod tests {
         let state = brake.state.clone();
         process.attach_brake(brake, bms_task()).unwrap();
         start_driving(&process).await;
-        assert!(until(|| state.load(Relaxed) == RELEASED).await);
+        assert!(robot_until(&process, || state.load(Relaxed) == RELEASED).await);
 
         // A clean shutdown still sends the hold before the controller disconnects.
         process.shutdown().await.unwrap();
@@ -3908,7 +3935,7 @@ mod tests {
         process.attach_brake(brake, bms_task()).unwrap();
         start_driving(&process).await;
         assert!(
-            until(|| state.load(Relaxed) == RELEASED).await,
+            robot_until(&process, || state.load(Relaxed) == RELEASED).await,
             "the release is sent"
         );
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -3943,7 +3970,7 @@ mod tests {
 
         // The robot's own E-Stop button is pressed: held.
         breach.estop.store(true, Relaxed);
-        assert!(until(|| state.load(Relaxed) == ENGAGED).await);
+        assert!(robot_until(&process, || state.load(Relaxed) == ENGAGED).await);
 
         // Reset while the button is still pressed, and a new path to drive: the cause is
         // read again at once, so the brake is never released, not even for one cycle.
@@ -4004,7 +4031,10 @@ mod tests {
             ..scanner_task()
         };
         process.attach_safety_scanner(scanner, task).unwrap();
-        let cycles = || tokio::time::sleep(std::time::Duration::from_millis(80));
+        let named = |a: &probe_robot::ActiveAlarms| a.contains(codes::INTERLOCK_ESTOP_INPUT);
+        let stands = |d: &crate::control_thread::DutySample| {
+            (d.fault, d.stopped_by) == (RobotFaultState::EmergencyStop, Some(StopCause::EstopInput))
+        };
         for round in 0..30 {
             // The release comes at once in one round of three, in the very tick it may be.
             let (software, at_once) = (round % 3 != 0, round % 3 == 2);
@@ -4023,24 +4053,20 @@ mod tests {
             }
             breach.estop.store(false, Relaxed);
             if !at_once {
-                let named =
-                    |a: &probe_robot::ActiveAlarms| a.contains(codes::INTERLOCK_ESTOP_INPUT);
                 assert!(alarms_until(&process, named).await, "round {round}: unsaid");
-                cycles().await;
+                robot_runs(&process, 80).await;
             }
             if software {
                 let release = ControlCommand::ReleaseStop { through: None };
                 process.send_command(release).await.unwrap();
-                cycles().await;
             }
-            assert!(
-                process
-                    .async_handle
-                    .alarms_rx
-                    .borrow()
-                    .contains(codes::INTERLOCK_ESTOP_INPUT),
-                "round {round}: still says why"
-            );
+            // The alarm of a cause the control loop saw goes half a second after it, so
+            // it is waited for, not looked for once a stalled host has let that pass.
+            if at_once {
+                assert!(alarms_until(&process, named).await, "round {round}: unsaid");
+            }
+            assert!(duty_until(&process, stands).await, "round {round}: stands");
+            robot_runs(&process, 80).await;
             let duty = *process.async_handle.duty_rx.borrow();
             assert_eq!(
                 (duty.fault, duty.stopped_by),
@@ -4218,7 +4244,7 @@ mod tests {
         // the open contactor is raised.
         breach.estop.store(true, Relaxed);
         assert!(
-            until(|| !closed.load(Relaxed)).await,
+            robot_until(&process, || !closed.load(Relaxed)).await,
             "the cut reaches the PLC"
         );
         assert!(alarms_until(&process, |a| a.contains(codes::CONTACTOR_MAIN_OPEN)).await);
@@ -4252,7 +4278,10 @@ mod tests {
             .send_command(ControlCommand::ClearEmergencyStop { through: None })
             .await
             .unwrap();
-        assert!(until(|| closed.load(Relaxed)).await, "closed again");
+        assert!(
+            robot_until(&process, || closed.load(Relaxed)).await,
+            "closed again"
+        );
         assert!(alarms_until(&process, |a| !a.contains(codes::CONTACTOR_MAIN_OPEN)).await);
 
         // With nothing standing, a reset cuts nothing.
@@ -4391,12 +4420,12 @@ mod tests {
         // The first start after power-up: warned, standing still, then under way.
         start_driving(&process).await;
         assert!(
-            until(|| showing(IndicatorMode::StartWarning)).await,
+            robot_until(&process, || showing(IndicatorMode::StartWarning)).await,
             "the start warning"
         );
         assert!(process.async_handle.motion_rx.borrow().speed < 1e-9);
         assert!(speed_until(&process, |v| v > 0.1).await, "starts after it");
-        assert!(until(|| showing(IndicatorMode::Active)).await);
+        assert!(robot_until(&process, || showing(IndicatorMode::Active)).await);
 
         // Indicators that fall silent: the robot cannot warn, so it stops.
         silent.store(true, Relaxed);
@@ -4546,7 +4575,7 @@ mod tests {
             lines: 0b0000_0110,
         });
         assert!(
-            until(|| wired.load(Relaxed) == 0b0000_0110).await,
+            robot_until(&process, || wired.load(Relaxed) == 0b0000_0110).await,
             "lines wired"
         );
         let mut heard = handle.heard();
@@ -4749,18 +4778,6 @@ mod tests {
         )
     }
 
-    /// Waits up to five seconds for `check`.
-    async fn until(check: impl Fn() -> bool) -> bool {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < deadline {
-            if check() {
-                return true;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        false
-    }
-
     #[tokio::test(flavor = "multi_thread")]
     async fn a_fieldbus_serves_each_slave_and_a_slave_that_drops_out_is_raised_alone() {
         use probe_robot::RobotModeState;
@@ -4777,18 +4794,26 @@ mod tests {
 
         // The switch's input byte is the robot's mode.
         handle.set_inputs(0, &[2]);
-        assert!(until(|| inputs.operating_mode() == RobotModeState::Manual).await);
         assert!(
-            until(|| handle.outputs(1) == [1]).await,
+            robot_until(&process, || inputs.operating_mode()
+                == RobotModeState::Manual)
+            .await
+        );
+        assert!(
+            robot_until(&process, || handle.outputs(1) == [1]).await,
             "standing, the hold is on the bus"
         );
 
         // On automatic with a path, the release goes out on the bus.
         handle.set_inputs(0, &[1]);
-        assert!(until(|| inputs.operating_mode() == RobotModeState::Automatic).await);
+        assert!(
+            robot_until(&process, || inputs.operating_mode()
+                == RobotModeState::Automatic)
+            .await
+        );
         start_driving(&process).await;
         assert!(
-            until(|| handle.outputs(1) == [0]).await,
+            robot_until(&process, || handle.outputs(1) == [0]).await,
             "the release reaches the bus"
         );
 
@@ -4798,7 +4823,7 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            until(|| handle.outputs(1) == [1]).await,
+            robot_until(&process, || handle.outputs(1) == [1]).await,
             "the hold reaches the bus"
         );
 
@@ -4844,10 +4869,13 @@ mod tests {
         process
             .attach_fieldbus(bus, bms_task(), vec![brake])
             .unwrap();
-        assert!(until(|| handle.exchanges() > 3).await, "the bus cycles");
+        assert!(
+            robot_until(&process, || handle.exchanges() > 3).await,
+            "the bus cycles"
+        );
         start_driving(&process).await;
         assert!(
-            until(|| handle.outputs(0) == [0]).await,
+            robot_until(&process, || handle.outputs(0) == [0]).await,
             "released to drive"
         );
         process.shutdown().await.unwrap();
@@ -5269,16 +5297,7 @@ mod tests {
             .unwrap();
         let read_until = |wanted: Option<bool>| {
             let reading = reading.clone();
-            async move {
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-                while std::time::Instant::now() < deadline {
-                    if reading.payload() == wanted {
-                        return true;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                }
-                false
-            }
+            robot_until(&process, move || reading.payload() == wanted)
         };
         assert!(read_until(Some(true)).await);
         set.lock().unwrap().0 = Some(false);
@@ -5441,18 +5460,10 @@ mod tests {
             .unwrap();
         let seen_until = |wanted: fn(Option<u64>, Option<probe_device::SensorStatus>) -> bool| {
             let seen = std::sync::Arc::clone(&seen);
-            async move {
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-                while std::time::Instant::now() < deadline {
-                    if let Some((stamp, status)) = *seen.lock().unwrap()
-                        && wanted(stamp, status)
-                    {
-                        return true;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                }
-                false
-            }
+            robot_until(&process, move || {
+                let seen = *seen.lock().unwrap();
+                seen.is_some_and(|(stamp, status)| wanted(stamp, status))
+            })
         };
         let reading = |stamp: Option<u64>, status| {
             stamp.is_some() && status == Some(probe_device::SensorStatus::Ok)

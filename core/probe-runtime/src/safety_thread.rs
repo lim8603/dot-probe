@@ -5036,7 +5036,7 @@ mod tests {
         let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
 
         // Let it run a few cycles
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        wait_for_ticks(&handle, 5);
 
         // Should have heartbeats
         assert!(handle.heartbeat.count() > 0);
@@ -5068,7 +5068,7 @@ mod tests {
         feeds.set_battery(0.03);
 
         // Wait for safety thread to detect
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        wait_for_ticks(&handle, 5);
 
         assert_eq!(
             handle.safety_grade(),
@@ -5087,7 +5087,7 @@ mod tests {
         let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
 
         handle.inputs.request_estop();
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        wait_for_ticks(&handle, 5);
 
         assert_eq!(
             handle.safety_grade(),
@@ -5095,7 +5095,7 @@ mod tests {
         );
 
         handle.inputs.clear_estop();
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        wait_for_ticks(&handle, 5);
 
         assert_eq!(handle.safety_grade(), None);
 
@@ -5118,7 +5118,7 @@ mod tests {
             ..ContactorBankStatus::UNKNOWN
         };
         feeds.set_contactor_status(bank);
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        wait_for_ticks(&handle, 5);
 
         assert_eq!(
             handle.safety_grade(),
@@ -5133,7 +5133,7 @@ mod tests {
     fn a_robot_held_at_a_charger_stands_still_without_an_alarm_until_let_go() {
         let shutdown = ShutdownSignal::new();
         let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
-        let cycles = || std::thread::sleep(std::time::Duration::from_millis(50));
+        let cycles = || wait_for_ticks(&handle, 5);
         cycles();
         let free = handle.motion_envelope();
         assert_ne!(free, MotionEnvelope::FULL_STOP);
@@ -5161,7 +5161,7 @@ mod tests {
             charge_state: Some(ContactorState::Closed),
             ..ContactorBankStatus::UNKNOWN
         };
-        let cycles = || std::thread::sleep(std::time::Duration::from_millis(50));
+        let cycles = || wait_for_ticks(&handle, 5);
 
         handle.inputs.want_charge(true);
         cycles();
@@ -5186,6 +5186,7 @@ mod tests {
         );
         // Still conducting past it: the contactor did not open.
         std::thread::sleep(std::time::Duration::from_millis(CHARGE_RELEASE_GRACE_MS));
+        cycles();
         assert!(
             handle
                 .health_snapshot()
@@ -5222,7 +5223,7 @@ mod tests {
 
         feeds.set_battery(0.12); // BATTERY_SOC_WARNING, Critical for this model
         handle.inputs().request_estop(); // ESTOP_REQUESTED, Emergency
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        wait_for_ticks(&handle, 5);
 
         let snapshot = handle.health_snapshot();
         assert!(snapshot.alarms.contains(codes::BATTERY_SOC_WARNING));
@@ -5247,7 +5248,7 @@ mod tests {
             ..BatteryStatus::UNKNOWN
         };
         feeds.set_battery_status(battery);
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        wait_for_ticks(&handle, 5);
 
         assert_eq!(handle.safety_grade(), None);
         assert_eq!(handle.health_demand().thermal, ThermalDemand::Monitor);
@@ -5289,7 +5290,7 @@ mod tests {
                     max_cell_temp_c: temp,
                     ..BatteryStatus::UNKNOWN
                 });
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                wait_for_ticks(&handle, 5);
             };
 
             feed(57.0);
@@ -5484,7 +5485,7 @@ mod tests {
             ..BatteryStatus::UNKNOWN
         };
         feeds.set_battery_status(battery);
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        wait_for_ticks(&handle, 5);
 
         assert_eq!(handle.safety_grade(), Some(AlarmGrade::Critical));
         assert_eq!(handle.health_demand().thermal, ThermalDemand::Evacuate);
