@@ -175,3 +175,31 @@ async fn a_payload_that_may_hang_does_so_still_after_work_that_never_began() {
     let left = robot.in_dock.lock().unwrap().clone().expect("in the dock");
     assert_eq!(left.stays(&unheard), Some(StaysInDock::PayloadBetween));
 }
+
+/// The equipment sees the error of a robot that fails with the payload on its way: the
+/// lines its work ends with go out, though nothing works them any more.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_equipment_sees_the_error_the_robots_work_ended_with() {
+    let mut robot = Assembled::start("stall:6").await;
+    let [mut transfer, _, _] = seeded_bodies();
+    for stage in &mut transfer.stages {
+        if stage.action.is_none() {
+            stage.timeout_s = 5;
+        }
+    }
+    let pick = step(&port(transfer, true), TransferDirection::Receive, 0);
+    let plan = probe_handshake::dispatch::plan_for(&pick).unwrap().unwrap();
+    let error = plan.to_lines(plan.roles.robot_error);
+    let seen = std::sync::Arc::clone(&robot.fitted.sim.as_ref().unwrap().robot_lines);
+
+    let ended = robot.work(&pick).await;
+
+    assert_eq!(ended.result.unwrap_err().phase, TransferPhase::During);
+    let until = tokio::time::Instant::now() + Duration::from_secs(5);
+    let lines = || seen.load(std::sync::atomic::Ordering::Acquire);
+    while lines() & error == 0 && tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_ne!(lines() & error, 0, "no error on {:#010b}", lines());
+    assert_ne!(lines() & !error, 0, "its other lines stay up");
+}
