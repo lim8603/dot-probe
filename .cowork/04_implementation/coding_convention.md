@@ -54,33 +54,33 @@
 
 **Branch Naming**
 ```
-<type>/<short-description>
-예: feat/motion-planner-refactor, fix/velocity-overflow
+feature/<좌석>-<주제> · release/x.y.z · hotfix/x.y.z
+예: feature/lux-standby, release/0.2.0, hotfix/0.1.1
 ```
 
-### Git Workflow (팀 프로젝트)
+### Git Workflow (Gitflow)
 
-> 아래는 기본 템플릿이다. 프로젝트 초기에 AI가 팀 규모와 프로젝트 성격을 분석하여 적절한 전략을 제안하고, Human 승인 후 확정한다.
+> 결정 = [ADR-044](../03_design_artifacts/adrs/ADR-044.md) Amendment 1. 버전은 SemVer 이고, 릴리즈할지와 버전 이름은 Master 가 정한다.
 
 **브랜치 전략**
 
-| 브랜치 | 역할 | 머지 대상 |
+| 브랜치 | 역할 | 갈라지는 곳 → 돌아가는 곳 |
 |---------|------|----------|
-| `main` | 안정 릴리즈 | ← `develop` (Quality Gate 통과 후) |
-| `develop` | 통합 개발 | ← `feature/*`, `fix/*`, `docs/*` |
-| `feature/<설명>` | 기능 개발 | → `develop` |
-| `fix/<설명>` | 버그 수정 | → `develop` |
-| `docs/<설명>` | 문서 변경 (`.cowork/` 포함) | → `develop` |
-
-> 1인 프로젝트나 소규모 팀에서는 `main` + `feature/*` 단순 구조로 충분하다.
+| `main` | 릴리즈만 · 릴리즈마다 태그 `vX.Y.Z` | `release/*` · `hotfix/*` 만 받는다 |
+| `develop` | 통합 개발 · 기본 브랜치 | `feature/*` · `release/*` · `hotfix/*` 를 받는다 |
+| `feature/<좌석>-<주제>` | 기능 · 버그 수정 | `develop` → `develop` |
+| `release/x.y.z` | 릴리즈 준비(버전 · 릴리즈 노트 · 릴리즈를 막는 결함만) | `develop` → `main` + `develop` |
+| `hotfix/x.y.z` | 내놓은 판의 긴급 수정 | `main` → `main` + `develop` |
 
 **머지 규칙**
 
 | 대상 | 규칙 |
 |------|------|
-| feature → develop | PR 필수, 최소 1인 리뷰 (팀 2인 이상 시) |
-| develop → main | Quality Gate 통과 + Master 승인 |
-| 긴급 수정 (hotfix) | main에서 분기 → main + develop 동시 머지 |
+| feature → develop | 로컬 게이트 통과 뒤 Forge 가 `--no-ff` 로 합친다. 기록 문서(`.cowork/`)만 바꾸는 커밋은 `develop` 에 바로 한다 |
+| release · hotfix → main | Quality Gate 와 CI 통과 + Master 승인 → `--no-ff` · 태그 → 같은 변경을 `develop` 에도 합친다 |
+| 합친 뒤 | 작업 브랜치는 지운다. `main` · `develop` 의 강제 푸시와 삭제는 막혀 있다 |
+
+> CI 는 `main` · `develop` 푸시에만 저절로 돈다. `release/*` · `hotfix/*` 는 합치기 전에 `gh workflow run ci.yml --ref <브랜치>` 로 돌린다.
 
 **커밋 분리 원칙**
 
