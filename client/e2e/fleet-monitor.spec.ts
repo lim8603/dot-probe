@@ -3042,6 +3042,17 @@ test('monitor header - the strip shows only metrics no other surface shows', asy
   const standing = strip.locator('[data-kpi="stalled"]');
   await expect(standing).toContainText(ko.strip.stalledSub);
   await expect(standing.locator('svg')).toHaveCount(0);
+  // What a cell holds fits its height, the track included, and the names stand on one line. Measured
+  // within each cell, as a narrow strip wraps the last ones out of sight.
+  const names: number[] = [];
+  for (const cell of await strip.locator('[data-kpi]').all()) {
+    const parts = await cell.locator('> *').all();
+    const [own, name, last] = await Promise.all([cell, parts[0], parts[parts.length - 1]].map(async (l) => (await l.boundingBox())!));
+    names.push(Math.round(name.y - own.y));
+    expect(name.y).toBeGreaterThanOrEqual(own.y);
+    expect(last.y + last.height).toBeLessThanOrEqual(own.y + own.height);
+  }
+  expect(new Set(names).size).toBe(1);
   // Throughput (completed today) = server-aggregated time-axis KPI, a different axis from instantaneous values.
   const throughput = strip.locator('[data-kpi="throughput"]');
   await expect(throughput).toContainText('12');

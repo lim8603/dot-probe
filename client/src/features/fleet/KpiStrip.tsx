@@ -491,7 +491,7 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
           : undefined
       }
       sx={{
-        gap: 0.5,
+        gap: 0.25,
         px: 1.9,
         flex: 'none',
         height: '100%',
@@ -509,7 +509,7 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
           : {}),
       }}
     >
-      <Typography sx={{ fontSize: fs.micro, fontWeight: 700, letterSpacing: '.02em', color: 'probe.textFaint' }}>
+      <Typography sx={{ fontSize: fs.micro, fontWeight: 700, lineHeight: 1.2, letterSpacing: '.02em', color: 'probe.textFaint' }}>
         {cell.label}
       </Typography>
       <Stack direction="row" alignItems="baseline" spacing={0.5}>
@@ -527,20 +527,21 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
         >
           {cell.value}
         </Typography>
-        <Typography sx={{ fontSize: fs.badge, fontWeight: 700, color: cell.color, opacity: 0.75 }}>
+        <Typography sx={{ fontSize: fs.badge, fontWeight: 700, lineHeight: 1.2, color: cell.color, opacity: 0.75 }}>
           {cell.unit}
         </Typography>
         {/* A robot name can be long; it ends in an ellipsis and the full text is in the tooltip. */}
         <Typography
           noWrap
           title={cell.sub}
-          sx={{ fontSize: fs.micro, color: 'text.secondary', ml: 0.4, maxWidth: 160 }}
+          sx={{ fontSize: fs.micro, lineHeight: 1.3, color: 'text.secondary', ml: 0.4, maxWidth: 160 }}
         >
           {cell.sub}
         </Typography>
       </Stack>
-      {cell.bar !== null && (
-        <Box sx={{ height: 3, borderRadius: '2px', bgcolor: 'action.hover' }}>
+      {/* A cell without a ratio keeps the track's place empty, so that the names stand on one line. */}
+      <Box sx={{ height: 3, borderRadius: '2px', bgcolor: cell.bar === null ? 'transparent' : 'action.hover' }}>
+        {cell.bar !== null && (
           <Box
             sx={{
               height: '100%',
@@ -549,8 +550,8 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
               bgcolor: cell.color,
             }}
           />
-        </Box>
-      )}
+        )}
+      </Box>
     </Stack>
   );
   return cell.tip ? <Tooltip title={cell.tip}>{body}</Tooltip> : body;
