@@ -1062,9 +1062,9 @@ impl Link {
             }),
             map_id: None,
             z: None,
+            last_scan: self.last_scan.clone(),
             // At a dock or a door the robot's own work decides, not a new route. And no
             // route starts where the robot does not know it is, or while a person has it.
-            last_scan: self.last_scan.clone(),
             awaits_route: Some(
                 !self.frontier.task.is_empty()
                     && seen.duty.localized
