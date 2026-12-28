@@ -428,6 +428,7 @@ impl RobotSnapshot {
         self.held_route.clone_from(&state.held_route);
         self.speed_cap = state.speed_cap;
         self.load = state.load;
+        self.last_scan.clone_from(&state.last_scan);
         self.self_check.clone_from(&state.self_check);
         self.drive_limits.clone_from(&state.drive_limits);
         self.field_stand_reach_m = state.field_stand_reach_m;
@@ -903,6 +904,28 @@ mod tests {
         assert_eq!(snap.link.as_ref().and_then(|l| l.signal_dbm), Some(-71));
         snap.apply_state(&state(RobotRunState::Idle, 0.9));
         assert_eq!(snap.link, None);
+    }
+
+    /// A reading stands for as long as the robot's reports carry it, and is gone with the
+    /// first that does not.
+    #[test]
+    fn each_report_replaces_the_reading_of_the_payload() {
+        let read = probe_fleet_interface::ScanReport {
+            task_id: Uuid::new_v4(),
+            attempt: 1,
+            slot: None,
+            id: Some("C-1".into()),
+            source: None,
+            tries: 1,
+            moment: probe_fleet_interface::ScanMoment::Seated,
+        };
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        let mut with_reading = state(RobotRunState::Idle, 0.9);
+        with_reading.last_scan = Some(read.clone());
+        snap.apply_state(&with_reading);
+        assert_eq!(snap.last_scan, Some(read));
+        snap.apply_state(&state(RobotRunState::Idle, 0.9));
+        assert_eq!(snap.last_scan, None);
     }
 
     /// What we hold of a silent robot is only the last thing it said, so it takes
