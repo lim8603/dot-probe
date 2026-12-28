@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#693)** — S0 끝 = ADR-115(Accepted #693) · S1 계약 끝 · S2(뒤바뀐 짐 · 읽기 실패의 처리 · Forge)와 S3(로봇의 스캔 · Pulse)은 하는 중 · 이월 B26 재논의 5 · Master 「요구가 상당히 많아 꼭 해야 해」 |
+| 상태 | **In Progress (#697)** — S0 끝 = ADR-115(Accepted #693) · S1 계약 끝 · S3 로봇의 스캔 끝(§6 · #697 develop) · S2(뒤바뀐 짐 · 읽기 실패의 처리)는 구현 뒤 교차 검토의 지적을 고치는 중(develop 에 없음) · 이월 B26 재논의 5 · Master 「요구가 상당히 많아 꼭 해야 해」 |
 | 담당 | Forge + Lux + Sage · 로봇 스캐너 = Pulse |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-003 · INT-007 |
