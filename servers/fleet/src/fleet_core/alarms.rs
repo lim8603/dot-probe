@@ -189,6 +189,7 @@ impl FleetCore {
                     alarm_code: alarm.code.to_string(),
                     message: alarm.message,
                     params: alarm.params,
+                    grade: Some(alarm.grade.to_string()),
                 });
             }
         }

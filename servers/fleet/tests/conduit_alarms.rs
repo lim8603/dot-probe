@@ -207,7 +207,7 @@ fn a_conduit_robot_alarm_raises_then_clears_through_the_fleet() {
         let events = fleet.event_log().events().iter();
         let mut frames = events.map(FleetEvent::from_event);
         let frame = frames.find(|f| f.kind == kind).expect(kind);
-        (frame.code, frame.params, frame.detail)
+        (frame.code, frame.params, frame.detail, frame.severity)
     };
     assert_eq!(
         told("AlarmCleared"),

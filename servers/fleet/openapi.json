@@ -4359,7 +4359,7 @@
               "string",
               "null"
             ],
-            "description": "Alarm severity, for `Alarm` events that carry one."
+            "description": "Alarm severity, for `Alarm` events that carry one: of an `AlarmCleared` frame the one\nthe alarm last stood at."
           },
           "sim_time_ms": {
             "type": "integer",

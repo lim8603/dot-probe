@@ -837,7 +837,8 @@ pub struct FleetEvent {
     pub mission_id: Option<String>,
     /// Subject order, when the variant names one.
     pub order_id: Option<String>,
-    /// Alarm severity, for `Alarm` events that carry one.
+    /// Alarm severity, for `Alarm` events that carry one: of an `AlarmCleared` frame the one
+    /// the alarm last stood at.
     pub severity: Option<String>,
     /// Which layer authored an alarm (ADR-055) — `Robot` or `Control` — for
     /// `AlarmRaised` frames. `None` for non-alarm events. Preserves the origin
@@ -1016,9 +1017,11 @@ impl FleetEvent {
                 alarm_code,
                 message,
                 params,
+                grade,
                 ..
             } => {
                 frame.category = EventCategory::Alarm;
+                frame.severity.clone_from(grade);
                 frame.robot_id = Some(source.clone());
                 frame.detail = Some(if message.is_empty() {
                     alarm_code.clone()

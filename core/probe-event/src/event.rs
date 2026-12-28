@@ -167,6 +167,9 @@ pub enum ProbeEvent {
         message: String,
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         params: std::collections::BTreeMap<String, String>,
+        /// The grade it last stood at, by which some alarms are worded; absent likewise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grade: Option<String>,
     },
     /// An emergency stop was set from the fleet, on all its robots or on one. See ADR-088.
     EstopEngaged {
@@ -520,6 +523,7 @@ mod tests {
                 params: [("level".to_owned(), "12".to_owned())]
                     .into_iter()
                     .collect(),
+                grade: Some("Warning".into()),
             },
             ProbeEvent::EstopEngaged {
                 envelope: env(),
@@ -696,6 +700,7 @@ mod tests {
                 alarm_code: "a".into(),
                 message: String::new(),
                 params: std::collections::BTreeMap::new(),
+                grade: None,
             },
             ProbeEvent::EstopEngaged {
                 envelope: env(),

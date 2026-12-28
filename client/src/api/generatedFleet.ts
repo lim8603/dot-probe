@@ -1791,7 +1791,10 @@ export interface components {
             } | null;
             /** @description Subject robot, when the variant names one. */
             robot_id?: string | null;
-            /** @description Alarm severity, for `Alarm` events that carry one. */
+            /**
+             * @description Alarm severity, for `Alarm` events that carry one: of an `AlarmCleared` frame the one
+             *     the alarm last stood at.
+             */
             severity?: string | null;
             /**
              * Format: int64
