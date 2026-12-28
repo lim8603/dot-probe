@@ -1000,7 +1000,11 @@ fn the_robot_reports_what_it_refuses_of_the_fleets_settings() {
             robot_settings_generation: 1,
         })
         .unwrap();
-    let report = next();
+    // What it said before may come twice: it tells it as it connects and again as it
+    // introduces itself.
+    let report = std::iter::repeat_with(next)
+        .find(|report| *report != first)
+        .expect("reports without end");
     assert_eq!(report.hash, settings.hash());
     assert_eq!(
         report.refused,
