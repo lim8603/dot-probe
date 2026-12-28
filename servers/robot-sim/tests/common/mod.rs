@@ -212,6 +212,7 @@ impl Seat {
         wanted: impl Fn(&RobotStateUpdated) -> bool,
     ) -> RobotStateUpdated {
         let started = Instant::now();
+        let mut last = String::from("no state at all");
         loop {
             assert!(
                 simulator.child.try_wait().expect("child").is_none(),
@@ -219,7 +220,7 @@ impl Seat {
             );
             assert!(
                 started.elapsed() <= self.pace.stretch(Duration::from_secs(30)),
-                "robot {}: no state {what} arrived",
+                "robot {}: no state {what} arrived, but {last}",
                 self.id
             );
             if let Ok(state) = self.states.recv_timeout(Duration::from_millis(200)) {
@@ -227,6 +228,8 @@ impl Seat {
                 if wanted(&state) {
                     return state;
                 }
+                let alarms: Vec<&str> = state.alarms.iter().map(|a| a.code.as_str()).collect();
+                last = format!("one at {:.2}, {:.2} with {alarms:?}", state.x, state.y);
             }
         }
     }
