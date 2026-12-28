@@ -2220,6 +2220,39 @@ class Drill:
         s.judge(later[9], judge_nothing_lost(yes, held()))
         s.judge(later[10], judge_never_said(SAYS_BOTH_DRIVE, reads))
 
+    def one_drives_again(self, s: Scene) -> None:
+        """Stops the main, which ends the time the scene has both drive. The time ends even when
+        the main does not stop: it then counts as the fault it is, and no further scene is played."""
+        try:
+            self.stop_fleet("A")
+        finally:
+            s.both_to = time.monotonic()
+
+    def both_drive(self, s: Scene, says: str, killed: str, returned: str) -> bool | None:
+        """The backup started beside the main; whether its alarm was up throughout, `None` when
+        it did not drive again after its process died."""
+        self.note("both are to drive from here: the person who says that A is stopped is wrong")
+        try:
+            self.went(s, "on a person's word it starts", self.control("B", "Start", "A"))
+            both = self.wait(lambda: self.watch.now() == {"A": "active", "B": "active"}, 90)
+        finally:
+            self.answers("A", True)
+        if not both:
+            raise NotReached(f"the two do not both drive: {self.watch.now()} · {self.last_word('B')}")
+        heard = s.judge(says, self.says("B", SAYS_BOTH_DRIVE, 90))
+        if not s.judge(killed, self.drives_again("B", self.killed("B"))):
+            s.skip("the backup did not drive again", returned)
+            return None
+        s.judge("and says so again", self.says("B", SAYS_BOTH_DRIVE, 90))
+        run = self.watch.run_of("B")
+        self.h.stop("solution")
+        self.note("Solution is gone")
+        time.sleep(OUTLASTS_LEASE)
+        self.launch_solution()
+        again = s.judge(returned, self.drives_again("B", run))
+        up = self.says("B", SAYS_BOTH_DRIVE, 90)[0] == PASS
+        return heard and again and up
+
     def driven_by_both(self, s: Scene) -> None:
         says = "the backup says that both drive"
         killed = "the backup drives again after its process died, the main heard to run"
@@ -2235,29 +2268,18 @@ class Drill:
             if self.watch.now()["A"] != "active":
                 raise NotReached(f"the main is {self.watch.now()['A']}, and was to drive on")
             s.both_from = time.monotonic()
-            self.note("both are to drive from here: the person who says that A is stopped is wrong")
-            self.went(s, "on a person's word it starts", self.control("B", "Start", "A"))
-            both = self.wait(lambda: self.watch.now() == {"A": "active", "B": "active"}, 90)
+            try:
+                came = self.both_drive(s, says, killed, returned)
+            finally:
+                # However it went: past here nothing but a fault has both drive.
+                self.one_drives_again(s)
         finally:
             self.answers("A", True)
-        if not both:
-            raise NotReached(f"the two do not both drive: {self.watch.now()} · {self.last_word('B')}")
-        heard = s.judge(says, self.says("B", SAYS_BOTH_DRIVE, 90))
-        if not s.judge(killed, self.drives_again("B", self.killed("B"))):
-            s.skip("the backup did not drive again", returned, gone, on)
+        if came is None:
+            s.skip("the backup did not drive again", gone, on)
             return
-        s.judge("and says so again", self.says("B", SAYS_BOTH_DRIVE, 90))
-        run = self.watch.run_of("B")
-        self.h.stop("solution")
-        self.note("Solution is gone")
-        time.sleep(OUTLASTS_LEASE)
-        self.launch_solution()
-        again = s.judge(returned, self.drives_again("B", run))
-        up = self.says("B", SAYS_BOTH_DRIVE, 90)[0] == PASS
-        self.stop_fleet("A")
-        s.both_to = time.monotonic()
         self.wait(lambda: judge_lowered(SAYS_BOTH_DRIVE, True, self.alarms("B"))[0] == PASS, 60, 1)
-        s.judge(gone, judge_lowered(SAYS_BOTH_DRIVE, heard and again and up, self.alarms("B")))
+        s.judge(gone, judge_lowered(SAYS_BOTH_DRIVE, came, self.alarms("B")))
         s.expect(on, self.watch.now() == {"A": "absent", "B": "active"}, str(self.watch.now()))
 
     # A person at the screens

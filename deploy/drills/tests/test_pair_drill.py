@@ -576,6 +576,24 @@ class Tool(unittest.TestCase):
                 self.assertEqual(made.scene("x"), want)
                 self.assertEqual(made.scenes[-1].ends_the_run(), [drill.APART] if want == drill.FAIL else [])
 
+    def test_both_may_drive_no_longer_than_the_scene_however_it_ends(self):
+        for broken, stops in ((False, True), (True, True), (True, False)):
+            made = self.drill()
+            made.ready = made.answers = lambda *_: None
+            made.watch = mock.Mock()
+            made.watch.now.return_value = {"A": "active", "B": "standby"}
+            made.watch.since = lambda _: samples(*[("active", "standby")] * 5)
+            made.control = lambda *_: (409, {})
+            made.wait = lambda *_: True
+            made.alarms = lambda _: {}
+            made.both_drive = mock.Mock(side_effect=RuntimeError("x") if broken else None, return_value=None)
+            made.stop_fleet = mock.Mock(side_effect=None if stops else RuntimeError("it runs"))
+            with self.subTest(broken=broken, stops=stops), mock.patch.object(drill.time, "sleep"), \
+                    mock.patch.dict(drill.SCENES, {"x": drill.Play("x", drill.Drill.driven_by_both, 1)}):
+                made.scene("x")
+                made.stop_fleet.assert_called_once_with("A")
+                self.assertLess(made.scenes[-1].both_to, float("inf"))
+
     def test_only_two_that_drive_or_a_lost_order_end_the_run(self):
         for step, verdict, ends in ((drill.KEPT, drill.FAIL, True), (drill.NONE_LOST, drill.FAIL, True),
                                     (drill.KEPT, drill.UNREACHED, False), ("another", drill.FAIL, False)):
