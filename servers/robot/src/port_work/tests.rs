@@ -81,6 +81,7 @@ fn clocked(spec: &PortSpec) -> (Arc<EquipmentWorld>, Arc<AtomicU64>) {
 fn step(spec: &PortSpec, direction: TransferDirection, retries: u8) -> EquipmentStep {
     EquipmentStep {
         slot: None,
+        midway: false,
         equipment_id: "stocker-1".into(),
         port: spec.id.clone(),
         contact_node: "N1".into(),

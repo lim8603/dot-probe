@@ -4682,6 +4682,10 @@
             },
             "description": "Forks that follow `stages`. Empty on a one-way protocol."
           },
+          "finish_midway": {
+            "type": "boolean",
+            "description": "Whether the equipment takes up a transfer that stopped with the payload between it\nand the robot: the handshake runs again from its first stage with the robot docked\nand the payload part way, and the transfer goes on from there. Left out, it does\nnot, and people clear such a payload up. See ADR-085."
+          },
           "pause_limit_s": {
             "type": [
               "integer",

@@ -228,6 +228,11 @@ message EquipmentStep {
   // the robot uses its one slot. A robot refuses a slot it cannot work rather than
   // move a payload through another (ADR-114).
   string slot = 13;
+  // The payload is stuck between the robot and the equipment, as a person found it, and
+  // the robot, docked there since, finishes moving it from where it is. Sent only to a
+  // robot whose software features name `transfer.midway`, at a port whose protocol body
+  // says finish_midway.
+  bool midway = 14;
 }
 
 // Where a port sits from its contact node, in mm: x into the dock along the entry
@@ -266,9 +271,9 @@ message ResolvedProtocol {
   string medium = 4;         // IR or RF: the PIO module the robot talks through
   bool active_low = 5;       // signals are asserted by a low line
   // The protocol body as JSON (the Solution API's ProtocolBody: signals, stages,
-  // branches, pause_limit_s, taken_over), with the port's stage timeout overrides
-  // and pause limit written in. A robot ignores a member it does not know: one that
-  // does not know taken_over ends the transfer as an error when a person takes over.
+  // branches, pause_limit_s, taken_over, finish_midway), with the port's stage timeout
+  // overrides and pause limit written in. A robot ignores a member it does not know: one
+  // that does not know taken_over ends the transfer as an error when a person takes over.
   string body = 6;
 }
 

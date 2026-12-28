@@ -367,6 +367,7 @@ impl FleetCore {
                         .of_id(*mission)
                         .and_then(crate::payload_hold::stopped_handover)
                         .map(|step| step.task_type().to_owned()),
+                    can_finish_midway: self.finishes_midway(*mission, hold.robot),
                 })
             })
             .collect()
@@ -419,12 +420,13 @@ impl FleetCore {
     ///
     /// A pick whose payload is aboard is done, and so is a drop whose payload is at the
     /// equipment; either would otherwise be done over. With nothing left after such a drop the
-    /// order is delivered. Where nobody says and it is not known, the step runs again. See
-    /// ADR-085.
+    /// order is delivered. Stuck between the two, the robot finishes the transfer from there.
+    /// Where nobody says and it is not known, the step runs again. See ADR-085.
     ///
     /// # Errors
-    /// As [`Self::resume_held`], and [`HoldError::PayloadNotAboard`] for a payload found at
-    /// equipment by work that stopped on its way.
+    /// As [`Self::resume_held`], [`HoldError::PayloadNotAboard`] for a payload found at
+    /// equipment by work that stopped on its way, and [`HoldError::NotMidway`] for one found
+    /// between where [`Self::finishes_midway`] says no.
     pub fn resume_from(
         &mut self,
         mission: Uuid,
@@ -437,6 +439,10 @@ impl FleetCore {
         }
         let (robot, known) = (hold.robot, hold.judgement == PayloadJudgement::Present);
         let found = found.or(known.then_some(PayloadFound::OnRobot));
+        let midway = found == Some(PayloadFound::Between);
+        if midway && !self.finishes_midway(id, robot) {
+            return Err(HoldError::NotMidway);
+        }
         let stopped = self
             .missions
             .of_id(id)
@@ -465,7 +471,31 @@ impl FleetCore {
                 return Ok(robot);
             }
         }
-        self.resume_as_it_is(mission)
+        self.resume_as_it_is(mission)?;
+        if let Some(task) = stopped.and_then(|(step, _)| self.find_task_mut(step)) {
+            task.note_midway(midway);
+        }
+        Ok(robot)
+    }
+
+    /// Whether `robot` can finish the pick or drop `mission` stopped in with the payload
+    /// between it and the equipment: it says it can, and the port's protocol takes that up.
+    fn finishes_midway(&self, mission: MissionId, robot: Uuid) -> bool {
+        let step = self.missions.of_id(mission);
+        let step = step.and_then(crate::payload_hold::stopped_handover);
+        let work = step.and_then(|step| self.work_at_port(step));
+        self.finish_midway.contains(&robot)
+            && work.is_some_and(|work| work.protocol.is_some_and(|p| p.body.finish_midway))
+    }
+
+    /// Notes which robots finish a transfer from midway, as each announces it.
+    pub(super) fn learn_who_finishes_midway(&mut self, inputs: &[RobotInput]) {
+        use probe_fleet_interface::handover::features::TRANSFER_MIDWAY;
+        self.finish_midway.clear();
+        self.finish_midway.extend(inputs.iter().filter_map(|robot| {
+            let announce = robot.handover.announce.as_ref()?;
+            announce.carries(TRANSFER_MIDWAY).then_some(robot.robot_id)
+        }));
     }
 
     /// Has a held mission go on for a person, its steps as they stand.

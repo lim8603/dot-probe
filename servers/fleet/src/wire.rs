@@ -1660,6 +1660,10 @@ impl From<&crate::payload_hold::PayloadPlace> for PayloadPlaceWire {
 /// payload. The robot takes no other work until it is resumed or settled.
 /// Its order counts as held while any of its missions is.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one thing the held mission may do or not, said apart from the others"
+)]
 pub struct HeldMission {
     /// The held mission — the id `/missions/{id}/resume` and `/settle` take.
     pub mission_id: String,
@@ -1694,16 +1698,20 @@ pub struct HeldMission {
     /// The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.
     /// Absent where it stopped on a drive, or before that step went out.
     pub stopped_in: Option<String>,
+    /// Whether `/resume` takes `between`: the robot, and the protocol of the port it stopped
+    /// at, finish a transfer from midway.
+    pub can_finish_midway: bool,
 }
 
 /// `POST /missions/{id}/resume` body, which may be left out: where the person found the
 /// payload of a pick or drop that failed. With it aboard, a failed pick is done and the robot
 /// goes on to the destination, and a failed drop is run again; with it at the equipment, the
-/// pick is run again and the drop is done. Left out, the fleet goes by what it knows, and
-/// runs the step again where it does not know.
+/// pick is run again and the drop is done; with it stuck between the two, the robot finishes
+/// the transfer from there, where `can_finish_midway` says so. Left out, the fleet goes by
+/// what it knows, and runs the step again where it does not know.
 #[derive(Clone, Copy, Debug, Default, serde::Deserialize, ToSchema)]
 pub struct ResumeHeldMission {
-    /// `on_robot` or `at_equipment`.
+    /// `on_robot`, `at_equipment` or `between`.
     #[serde(default)]
     pub payload: Option<crate::payload_hold::PayloadFound>,
 }

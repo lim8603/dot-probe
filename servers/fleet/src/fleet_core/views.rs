@@ -335,14 +335,21 @@ impl FleetCore {
     /// the world has its port now. One the robot runs a protocol at without any is not
     /// confirmed by the equipment. See ADR-085.
     pub(super) fn trades_signals(&self, step: &Task) -> bool {
+        self.work_at_port(step).is_some_and(|w| w.trades_signals())
+    }
+
+    /// The work of the pick or drop `step` at its port, as the world has the port now.
+    pub(super) fn work_at_port(
+        &self,
+        step: &Task,
+    ) -> Option<probe_fleet_interface::equipment::EquipmentStep> {
         let direction = match step.task_type() {
             "pick" => TransferDirection::Receive,
             "drop" => TransferDirection::Deliver,
-            _ => return false,
+            _ => return None,
         };
-        let world = self.world.as_ref().zip(step.target());
-        let work = world.and_then(|(world, place)| world.equipment_step(place, direction).ok()?);
-        work.is_some_and(|work| work.trades_signals())
+        let (world, place) = self.world.as_ref().zip(step.target())?;
+        world.equipment_step(place, direction).ok()?
     }
 
     /// What the fleet knows to be aboard `robot` as `task` starts. See

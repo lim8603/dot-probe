@@ -342,6 +342,7 @@ fn contact(node: &str) -> EquipmentStep {
         comm_id: None,
         retries: 0,
         slot: None,
+        midway: false,
     }
 }
 
