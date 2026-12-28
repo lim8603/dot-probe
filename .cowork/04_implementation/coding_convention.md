@@ -60,7 +60,7 @@ feature/<좌석>-<주제> · release/x.y.z · hotfix/x.y.z
 
 ### Git Workflow (Gitflow)
 
-> 결정 = [ADR-044](../03_design_artifacts/adrs/ADR-044.md) Amendment 1. 버전은 SemVer 이고, 릴리즈할지와 버전 이름은 Master 가 정한다.
+> 결정 = [ADR-044](../03_design_artifacts/adrs/ADR-044.md) Amendment 1. 버전은 SemVer 다. 패치 판(`z`)은 AI 가 알아서 내고 보고하며, `y` 를 올리는 판과 1.0.0 은 Master 가 정한다. 버전은 `python .cowork/tools/bump_version.py x.y.z` 로 한 번에 올린다.
 
 **브랜치 전략**
 
@@ -77,7 +77,7 @@ feature/<좌석>-<주제> · release/x.y.z · hotfix/x.y.z
 | 대상 | 규칙 |
 |------|------|
 | feature → develop | 로컬 게이트 통과 뒤 Forge 가 `--no-ff` 로 합친다. 기록 문서(`.cowork/`)만 바꾸는 커밋은 `develop` 에 바로 한다 |
-| release · hotfix → main | Quality Gate 와 CI 통과 + Master 승인 → `--no-ff` · 태그 → 같은 변경을 `develop` 에도 합친다 |
+| release · hotfix → main | Quality Gate 와 CI 통과(`y` 이상의 판은 Master 승인도) → `--no-ff` · 태그 → 같은 변경을 `develop` 에도 합친다 |
 | 합친 뒤 | 작업 브랜치는 지운다. `main` · `develop` 의 강제 푸시와 삭제는 막혀 있다 |
 
 > CI 는 `main` · `develop` 푸시에만 저절로 돈다. `release/*` · `hotfix/*` 는 합치기 전에 `gh workflow run ci.yml --ref <브랜치>` 와 `gh workflow run ci-macos.yml --ref <브랜치>` 로 돌린다.

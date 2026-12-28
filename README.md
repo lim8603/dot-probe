@@ -12,13 +12,13 @@ logic works with both simulated and physical devices, making it possible to
 develop and test complex multi-robot scenarios in simulation before deploying
 them in the real world.
 
-**Status:** Public pre-release (`v0.1.0`) · Active development · Simulation-first · Open source (`MIT` / `Apache-2.0`)
+**Status:** Public pre-release (`v0.1.1`) · Active development · Simulation-first · Open source (`MIT` / `Apache-2.0`)
 
 ![The live map of a battery plant: robots drive along links between workstations, junctions turn orange when reserved and blue when a robot is in them, and robots with an alarm are ringed in amber](docs/images/fleet.gif)
 
 <sub>A generated battery plant with 50 virtual robots, half a minute at three times the speed.</sub>
 
-> **Pre-release (0.1.0).** Probe is open source and under active development,
+> **Pre-release (0.1.1).** Probe is open source and under active development,
 > and is not meant to run a real site yet. It carries no safety certification,
 > its APIs and data formats may change without notice, and its defaults are for
 > development only. See [Known limitations](#known-limitations) before running

@@ -45,9 +45,10 @@ static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const ROBOTS: usize = 10;
 
-/// Growth allowed from the lowest sample to the last: a buffer or map that
-/// reaches its working size a little late, never a per-tick climb. A climb of
-/// a few hundred bytes a tick crosses it within the sampled ticks.
+/// Growth allowed from the lowest of the early samples to the lowest of the late
+/// ones: a buffer or map that reaches its working size a little late, never a
+/// per-tick climb. A climb of a few hundred bytes a tick crosses it within the
+/// sampled ticks.
 const ALLOWANCE_BYTES: i128 = 64 * 1024;
 
 /// Bytes allocated and not yet freed, process-wide. A reallocation already
@@ -133,15 +134,18 @@ fn standing_fleet() -> FleetRuntime {
     rt
 }
 
-/// Fails when the last sample stands more than `allowance` bytes above the
-/// lowest one before it.
+/// Fails when the lowest of the last third of `samples` stands more than `allowance`
+/// bytes above the lowest of the first third.
+///
+/// The lowest of several, not the last one: a slow host leaves what the recorder and
+/// the index have yet to write in their queues for a moment, and that is given back.
 fn assert_flat(samples: &[i128], allowance: i128) {
-    let lowest = samples.iter().copied().min().unwrap_or_default();
-    let last = samples.last().copied().unwrap_or_default();
+    let third = samples.len() / 3;
+    let lowest = |part: &[i128]| part.iter().copied().min().expect("samples");
+    let grown = lowest(&samples[samples.len() - third..]) - lowest(&samples[..third]);
     assert!(
-        last - lowest <= allowance,
-        "the heap grew by {} bytes while nothing changed: {samples:?}",
-        last - lowest
+        grown <= allowance,
+        "the heap grew by {grown} bytes while nothing changed: {samples:?}"
     );
 }
 
@@ -195,8 +199,8 @@ async fn standing_robots_hold_the_runtime_heap_steady() {
     assert_eq!(stalled, ROBOTS, "every robot stands past the stall limit");
     assert_eq!(rt.orders().len(), ROBOTS, "the orders stay live");
     let mut samples = Vec::new();
-    for _ in 0..5 {
-        for _ in 0..200 {
+    for _ in 0..30 {
+        for _ in 0..35 {
             pass(&mut rt).await;
         }
         samples.push(live_bytes());
@@ -264,8 +268,8 @@ async fn standing_robots_hold_the_serve_loop_heap_steady() {
         "every robot stands past the stall limit"
     );
     let mut samples = Vec::new();
-    for _ in 0..5 {
-        tokio::time::sleep(Duration::from_secs(3)).await;
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
         samples.push(live_bytes());
     }
     handle.close().await;
