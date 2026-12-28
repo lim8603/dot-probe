@@ -31,9 +31,9 @@ to try all of it without a robot.
 - **Updates software.** Signed packages, installed by an agent on each host that
   checks the signature again and rolls back when a health check fails.
 
-| ![A robot picked on the live map: its speed, battery, load, destination and planned route, with buttons to follow it, send it a position or stop it, beside the list of missions](docs/images/robot.png) | ![The same map rewound by three minutes, framed in orange and marked as not real-time, with the events up to that moment beside it](docs/images/rewind.png) |
+| ![The live map following one robot, turned so that the robot drives up the screen: its planned route and the junctions ahead, with its destination, speed, battery and load along the bottom](docs/images/follow.png) | ![The same map rewound by three minutes, framed in orange and marked as not real-time, with the events up to that moment beside it](docs/images/rewind.png) |
 |---|---|
-| **Live map.** One robot's speed, load and route. | **Rewind.** The same map as it was three minutes ago. |
+| **Following a robot.** The map turns with it, so the way ahead is up. | **Rewind.** The same map as it was three minutes ago. |
 | ![The layout editor: nodes, one-way links, junctions and docks around the equipment, and the position and ports of the buffer rack picked](docs/images/layout-editor.png) | ![The list of checks a site was promoted on, each marked as passed or not run, with what it looked at](docs/images/promotion-checks.png) |
 | **Layout editor.** Nodes, links, junctions and docks. | **Promotion checks.** What has to hold before a layout goes live. |
 
