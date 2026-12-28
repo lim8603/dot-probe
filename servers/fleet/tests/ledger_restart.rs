@@ -1365,6 +1365,7 @@ async fn hold_on_a_laden_robot(pool: &PgPool, order_id: Uuid) -> (Uuid, Uuid) {
         cause: EndReason::UpstreamCancel,
         judgement: PayloadJudgement::Present,
         place: PayloadPlace::OnRobot { robot },
+        grounds: None,
         outcome: HeldOutcome::Cancelled {
             stage: CancelKind::InFlight,
         },

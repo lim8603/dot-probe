@@ -69,8 +69,8 @@ use crate::order_manager::{
 };
 use crate::payload_fit::{self, PayloadFacts};
 use crate::payload_hold::{
-    EndReason, EvidenceGrade, HeldOutcome, Hold, HoldError, PayloadJudgement, PayloadPlace,
-    Redirect, Settlement,
+    EndReason, EvidenceGrade, Grounds, HeldOutcome, Hold, HoldError, Judged, Located,
+    PayloadEvidence, PayloadJudgement, PayloadPlace, Redirect, Settlement,
 };
 use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
 use crate::place_check::PlaceDoubt;
@@ -2287,7 +2287,8 @@ struct FieldAhead {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Ending {
     reason: Option<EndReason>,
-    place: PayloadPlace,
+    #[serde(flatten)]
+    at: Located,
     /// The failed equipment handshake it ended on, if one ended it.
     equipment: Option<HostEquipmentFailure>,
 }
@@ -2545,6 +2546,9 @@ pub struct FleetCore {
     /// Where each robot that is not believed, and is known elsewhere, says it is: it may be
     /// at either, and the next run is to keep the others from both.
     places_said: HashMap<Uuid, (f64, f64)>,
+    /// Where each robot says it stands as of this tick's reports: none for one not
+    /// localized, or not heard any more.
+    places_now: HashMap<Uuid, (f64, f64)>,
     /// See [`set_new_place_after`](Self::set_new_place_after).
     new_place_after: std::time::Duration,
     /// The robots heard driving along a way as the latest tick began: the way is kept for the

@@ -4742,6 +4742,13 @@
             "type": "string",
             "description": "What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·\n`upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·\n`solution_stop` · `operator_cancel` · `restart_suspect`."
           },
+          "evidence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What says so: `robot_sensor` · `equipment_sensor` · `handshake` · `person` ·\n`progress`. Absent where the place is not known."
+          },
           "external_id": {
             "type": "string",
             "description": "The upstream's id."
@@ -4749,6 +4756,15 @@
           "judgement": {
             "type": "string",
             "description": "`present` (aboard) or `unknown` (at the pickup, or mid pick or drop)."
+          },
+          "known_at_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Wall clock, Unix ms, the fleet learned it.",
+            "minimum": 0
           },
           "mission_id": {
             "type": "string",
@@ -5821,6 +5837,13 @@
           "kind": {
             "type": "string",
             "description": "`origin` · `on_robot` · `destination` · `named` · `unknown`."
+          },
+          "node_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The route node nearest where the robot stands now, for `on_robot`; absent while\nthat is not known."
           },
           "place": {
             "type": [

@@ -1100,6 +1100,13 @@ impl FleetCore {
     /// Notes that `robot` completed task `task_uuid`, as a robot's task event
     /// would: for a robot whose progress the fleet reads off its state report.
     pub(super) fn note_task_completed(&mut self, task_uuid: Uuid, robot: Uuid) {
+        let hands_over = self
+            .find_task(task_uuid)
+            .is_some_and(|task| crate::payload_hold::HANDOVER_STEPS.contains(&task.task_type()));
+        let now = self.wall_ms();
+        if hands_over && let Some(task) = self.find_task_mut(task_uuid) {
+            task.note_done(now);
+        }
         let envelope = self.envelope();
         self.append(ProbeEvent::TaskCompleted {
             envelope,

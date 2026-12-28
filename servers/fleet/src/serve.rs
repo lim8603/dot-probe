@@ -2255,7 +2255,10 @@ fn proto_status(published: &crate::host_queue::Published) -> ProtoOrderStatus {
         rejection_reason: proto_rejection_reason(report.reason),
         cancel_kind: proto_cancel_kind(report.cancel_kind),
         end_reason: proto_end_reason(report.end_reason),
-        payload_location: report.payload_location.as_ref().map(proto_payload_location),
+        payload_location: report
+            .payload_location
+            .as_ref()
+            .map(|at| proto_payload_location(at, report.payload_grounds.as_ref())),
         equipment_failure: report
             .equipment_failure
             .as_ref()
@@ -3062,9 +3065,20 @@ fn proto_end_reason(reason: Option<probe_host_interface::HostEndReason>) -> i32 
 /// Map where a payload is onto the proto message.
 fn proto_payload_location(
     location: &probe_host_interface::HostPayloadLocation,
+    grounds: Option<&probe_host_interface::HostPayloadGrounds>,
 ) -> probe_proto::order::PayloadLocation {
+    use probe_host_interface::HostPayloadEvidence as E;
     use probe_host_interface::HostPayloadLocation as L;
+    use probe_proto::order::PayloadEvidence as PE;
     use probe_proto::order::PayloadPlace as P;
+    let evidence = match grounds.and_then(|g| g.evidence) {
+        Some(E::RobotSensor) => PE::RobotSensor,
+        Some(E::EquipmentSensor) => PE::EquipmentSensor,
+        Some(E::Handshake) => PE::Handshake,
+        Some(E::Person) => PE::Person,
+        Some(E::Progress) => PE::Progress,
+        _ => PE::Unspecified,
+    };
     let (kind, target, robot_id, place) = match location {
         L::Origin { target } => (P::Origin, target.clone(), None, None),
         L::OnRobot { robot_id } => (P::OnRobot, None, Some(robot_id.to_string()), None),
@@ -3077,6 +3091,12 @@ fn proto_payload_location(
         target: target.unwrap_or_default(),
         robot_id: robot_id.unwrap_or_default(),
         place: place.unwrap_or_default(),
+        node_id: grounds.and_then(|g| g.node_id.clone()).unwrap_or_default(),
+        evidence: evidence as i32,
+        known_at_ms: grounds
+            .and_then(|g| g.known_at_ms)
+            .and_then(|ms| i64::try_from(ms).ok())
+            .unwrap_or(0),
     }
 }
 
@@ -8295,6 +8315,51 @@ mod order_stream_tests {
             seq: None,
         });
         assert!(plain.equipment_failure.is_none());
+    }
+
+    /// What says where a payload is goes upstream in the place's own message, and a report
+    /// that says nothing of it leaves those fields unset.
+    #[test]
+    fn the_grounds_of_a_payloads_place_reach_the_upstream() {
+        use probe_host_interface::{
+            HostPayloadEvidence as E, HostPayloadGrounds, HostPayloadLocation,
+        };
+        use probe_proto::order::PayloadEvidence as Wire;
+
+        let aboard = report("MES-1", HostOrderState::Failed).with_ending(
+            None,
+            Some(HostPayloadLocation::OnRobot {
+                robot_id: uuid::Uuid::nil(),
+            }),
+        );
+        let wire = |report: OrderStatusReport| {
+            let published = crate::host_queue::Published { report, seq: None };
+            proto_status(&published).payload_location.expect("where")
+        };
+        let plain = wire(aboard.clone());
+        assert_eq!(plain.node_id, "");
+        assert_eq!(plain.evidence(), Wire::Unspecified);
+        assert_eq!(plain.known_at_ms, 0);
+        for (evidence, says) in [
+            (E::RobotSensor, Wire::RobotSensor),
+            (E::EquipmentSensor, Wire::EquipmentSensor),
+            (E::Handshake, Wire::Handshake),
+            (E::Person, Wire::Person),
+            (E::Progress, Wire::Progress),
+        ] {
+            let told = wire(
+                aboard
+                    .clone()
+                    .with_payload_grounds(Some(HostPayloadGrounds {
+                        node_id: Some("B".to_owned()),
+                        evidence: Some(evidence),
+                        known_at_ms: Some(1_700),
+                    })),
+            );
+            assert_eq!(told.node_id, "B");
+            assert_eq!(told.evidence(), says);
+            assert_eq!(told.known_at_ms, 1_700);
+        }
     }
 
     /// The refusal of a withdrawal reaches the upstream with the request it answers and the

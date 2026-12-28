@@ -1623,6 +1623,9 @@ pub struct PayloadPlaceWire {
     pub robot_id: Option<String>,
     /// The place a person named, for `named`.
     pub place: Option<String>,
+    /// The route node nearest where the robot stands now, for `on_robot`; absent while
+    /// that is not known.
+    pub node_id: Option<String>,
 }
 
 impl From<&crate::payload_hold::PayloadPlace> for PayloadPlaceWire {
@@ -1633,6 +1636,7 @@ impl From<&crate::payload_hold::PayloadPlace> for PayloadPlaceWire {
             target: None,
             robot_id: None,
             place: None,
+            node_id: None,
         };
         match place {
             PayloadPlace::Origin { target } => Self {
@@ -1684,6 +1688,11 @@ pub struct HeldMission {
     pub outcome: String,
     /// Where the payload is.
     pub place: PayloadPlaceWire,
+    /// What says so: `robot_sensor` · `equipment_sensor` · `handshake` · `person` ·
+    /// `progress`. Absent where the place is not known.
+    pub evidence: Option<String>,
+    /// Wall clock, Unix ms, the fleet learned it.
+    pub known_at_ms: Option<u64>,
     /// Fleet sim time (ms) it was held.
     pub since_ms: u64,
     /// The cause has cleared and a person may confirm the resume.

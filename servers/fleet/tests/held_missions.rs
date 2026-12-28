@@ -95,6 +95,8 @@ async fn stand_in_tick(
                     judgement: "present".to_owned(),
                     outcome: "mission_failed".to_owned(),
                     place: (&PayloadPlace::OnRobot { robot }).into(),
+                    evidence: None,
+                    known_at_ms: None,
                     since_ms: 1_000,
                     resumable: true,
                     can_resume: true,
@@ -475,6 +477,7 @@ async fn settling_names_where_the_payload_went() {
         target: None,
         robot_id: None,
         place: Some("P-7".to_owned()),
+        node_id: None,
     };
     assert_eq!(json["place"]["kind"], expected.kind);
     assert_eq!(json["place"]["place"], "P-7");

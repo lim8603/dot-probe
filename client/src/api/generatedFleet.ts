@@ -2001,10 +2001,20 @@ export interface components {
              *     `solution_stop` · `operator_cancel` · `restart_suspect`.
              */
             cause: string;
+            /**
+             * @description What says so: `robot_sensor` · `equipment_sensor` · `handshake` · `person` ·
+             *     `progress`. Absent where the place is not known.
+             */
+            evidence?: string | null;
             /** @description The upstream's id. */
             external_id: string;
             /** @description `present` (aboard) or `unknown` (at the pickup, or mid pick or drop). */
             judgement: string;
+            /**
+             * Format: int64
+             * @description Wall clock, Unix ms, the fleet learned it.
+             */
+            known_at_ms?: number | null;
             /** @description The held mission — the id `/missions/{id}/resume` and `/settle` take. */
             mission_id: string;
             /** @description Its Probe order. */
@@ -2611,6 +2621,11 @@ export interface components {
         PayloadPlaceWire: {
             /** @description `origin` · `on_robot` · `destination` · `named` · `unknown`. */
             kind: string;
+            /**
+             * @description The route node nearest where the robot stands now, for `on_robot`; absent while
+             *     that is not known.
+             */
+            node_id?: string | null;
             /** @description The place a person named, for `named`. */
             place?: string | null;
             /** @description The robot, for `on_robot`. */

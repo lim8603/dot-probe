@@ -56,7 +56,7 @@ impl FleetCore {
             {
                 note(
                     robot,
-                    crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0,
+                    crate::payload_hold::judge(mission, robot, &self.failed_unstarted).judgement,
                 );
             }
         }
@@ -317,7 +317,7 @@ impl FleetCore {
     }
 
     /// The last pick or drop `mission_id` finished.
-    fn last_handover_step(&self, mission_id: MissionId) -> Option<&Task> {
+    pub(super) fn last_handover_step(&self, mission_id: MissionId) -> Option<&Task> {
         let mission = self.missions.iter().find(|m| m.id() == mission_id)?;
         let dag = mission.dag();
         dag.topological_order()
@@ -411,7 +411,7 @@ impl FleetCore {
             Some(step) if step.is_signalled() => LoadAboard::Empty,
             Some(_) => LoadAboard::Unknown,
             None if people_loaded()
-                || crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
+                || crate::payload_hold::judge(mission, robot, &self.failed_unstarted).judgement
                     == PayloadJudgement::Present =>
             {
                 LoadAboard::Laden(named())

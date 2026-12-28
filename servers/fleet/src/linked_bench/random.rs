@@ -785,10 +785,18 @@ fn order(dice: &mut Dice, number: usize, serials: &[&'static str], places: &[Str
 /// in every run then reads alike in two that went alike.
 fn without_ids(text: &str) -> String {
     const LONG: usize = 36;
+    const DATED: &str = "known_at_ms: Some(";
     let mut names: HashMap<&str, usize> = HashMap::new();
     let mut out = String::new();
     let mut from = 0;
     while from < text.len() {
+        // When the fleet learned where a payload is, by the wall: each run has its own.
+        if text[from..].starts_with(DATED) {
+            out.push_str(DATED);
+            from += DATED.len();
+            from += text[from..].bytes().take_while(u8::is_ascii_digit).count();
+            continue;
+        }
         let id = text
             .get(from..from + LONG)
             .filter(|id| Uuid::try_parse(id).is_ok());

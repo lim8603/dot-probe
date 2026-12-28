@@ -11,6 +11,8 @@ use super::{
     PayloadPlace, ProbeEvent, ProcessOutcome, Redirect, Retirement, RobotInput, SOFTWARE_UPDATE,
     TERMINAL_ORDER_RETENTION, Uuid, alarm_params, order_alarm,
 };
+use super::{Grounds, Located, PayloadEvidence};
+use probe_host_interface::{HostPayloadGrounds, HostPayloadLocation};
 
 /// An order's bindings as its ledger row keeps them: the robot of each mission
 /// and task for the robots that cannot recover a binding on their own, the
@@ -510,16 +512,58 @@ impl FleetCore {
             .iter()
             .map(MissionId::as_uuid)
             .collect();
-        let (reason, place, equipment) = ending.map_or((None, None, None), |e| {
-            (e.reason.map(Into::into), Some(e.place.into()), e.equipment)
-        });
         let mut report =
             OrderStatusReport::new(external_id, order_id.as_uuid(), state, sim_time_ms)
-                .with_missions(mission_ids)
-                .with_ending(reason, place)
-                .with_equipment_failure(equipment);
+                .with_missions(mission_ids);
+        if let Some(ending) = ending {
+            report = self.with_ending_of(report, ending);
+        }
         report.detail = detail;
         self.send_report(&report);
+    }
+
+    /// `report` saying why its order ended, where its payload is and how that is known,
+    /// and the handshake it ended on.
+    fn with_ending_of(&self, report: OrderStatusReport, ending: Ending) -> OrderStatusReport {
+        let (location, grounds) = self.host_payload(&ending.at);
+        report
+            .with_ending(ending.reason.map(Into::into), Some(location))
+            .with_payload_grounds(grounds)
+            .with_equipment_failure(ending.equipment)
+    }
+
+    /// `at` as the upstream hears it. For a payload aboard, the node is the one its robot
+    /// stands at now, wherever it stood when the payload was found there.
+    pub(super) fn host_payload(
+        &self,
+        at: &Located,
+    ) -> (HostPayloadLocation, Option<HostPayloadGrounds>) {
+        let node_id = match at.place {
+            PayloadPlace::OnRobot { robot } => self.stands_at(robot),
+            _ => None,
+        };
+        let grounds = (node_id.is_some() || at.grounds.is_some()).then(|| HostPayloadGrounds {
+            node_id,
+            evidence: at.grounds.map(|g| g.evidence.into()),
+            known_at_ms: at.grounds.and_then(|g| g.known_at_ms),
+        });
+        (at.place.clone().into(), grounds)
+    }
+
+    /// The route node nearest where `robot` stands now; `None` while that is not known or
+    /// no world is in.
+    pub(super) fn stands_at(&self, robot: Uuid) -> Option<String> {
+        let &(x, y) = self.places_now.get(&robot)?;
+        let node = self.world.as_ref()?.nearest_node_id(x, y)?;
+        Some(node.to_owned())
+    }
+
+    /// Notes where each robot in `inputs` says it stands now.
+    pub(super) fn read_places_now(&mut self, inputs: &[RobotInput]) {
+        self.places_now.clear();
+        let heard = inputs.iter().filter(|i| !i.silent);
+        self.places_now
+            .extend(heard.filter_map(|i| Some((i.robot_id, i.place_now()?))));
     }
 
     /// Note why the order of `mission_id` is ending and where its payload is,
@@ -536,7 +580,7 @@ impl FleetCore {
         if self.endings.contains_key(&order_id) {
             return;
         }
-        let place = self.ending_place(mission_id);
+        let at = self.ending_place(mission_id);
         let equipment = self
             .missions
             .iter()
@@ -547,7 +591,7 @@ impl FleetCore {
             order_id,
             Ending {
                 reason: Some(reason),
-                place,
+                at,
                 equipment,
             },
         );
@@ -555,36 +599,40 @@ impl FleetCore {
 
     /// Where the payload of `mission_id` is as it ends without being held:
     /// the progress judgement, or the pickup when no robot took it.
-    fn ending_place(&self, mission_id: MissionId) -> PayloadPlace {
+    fn ending_place(&self, mission_id: MissionId) -> Located {
         let Some(mission) = self.missions.iter().find(|m| m.id() == mission_id) else {
-            return PayloadPlace::Unknown;
+            return Located::unknown();
         };
         if self.drop_not_aboard(mission) {
-            return PayloadPlace::Unknown;
+            return Located::unknown();
         }
         let robot = self.mission_robot.get(&mission_id).copied();
-        let (_, place) = crate::payload_hold::judge_reported(
+        let judged = crate::payload_hold::judge_reported(
             mission,
             robot.unwrap_or_else(Uuid::nil),
             &self.failed_unstarted,
             &self.handshake_failures,
         );
-        match place {
-            PayloadPlace::OnRobot { .. } if robot.is_none() => PayloadPlace::Unknown,
-            place => place,
+        match judged.at.place {
+            PayloadPlace::OnRobot { .. } if robot.is_none() => Located::unknown(),
+            _ => judged.at.since(self.wall_ms()),
         }
     }
 
     /// Where an order's payload is as the order ends without being held: that
     /// of its mission a robot took, else of its first.
-    pub(super) fn order_place(&self, missions: &[MissionId]) -> PayloadPlace {
-        missions
+    pub(super) fn order_place(&self, missions: &[MissionId]) -> Located {
+        let mission = missions
             .iter()
             .find(|m| self.mission_robot.contains_key(m))
-            .or_else(|| missions.first())
-            .map_or(PayloadPlace::Origin { target: None }, |m| {
-                self.ending_place(*m)
-            })
+            .or_else(|| missions.first());
+        mission.map_or_else(
+            || {
+                let place = PayloadPlace::Origin { target: None };
+                Located::by(place, Grounds::now(PayloadEvidence::Progress)).since(self.wall_ms())
+            },
+            |m| self.ending_place(*m),
+        )
     }
 
     /// The first and last targets of `mission`: its pickup and destination.
@@ -671,20 +719,17 @@ impl FleetCore {
                 .iter()
                 .map(MissionId::as_uuid)
                 .collect();
-            let (reason, place, equipment) = ending.map_or((None, None, None), |e| {
-                (e.reason.map(Into::into), Some(e.place.into()), e.equipment)
-            });
-            self.send_report(
-                &OrderStatusReport::cancelled(
-                    &outcome.external_id,
-                    outcome.order_id.as_uuid(),
-                    kind.into(),
-                    sim_time_ms,
-                )
-                .with_missions(mission_ids)
-                .with_ending(reason, place)
-                .with_equipment_failure(equipment),
-            );
+            let mut report = OrderStatusReport::cancelled(
+                &outcome.external_id,
+                outcome.order_id.as_uuid(),
+                kind.into(),
+                sim_time_ms,
+            )
+            .with_missions(mission_ids);
+            if let Some(ending) = ending {
+                report = self.with_ending_of(report, ending);
+            }
+            self.send_report(&report);
             return;
         }
         let order_id = outcome.order_id.to_string();
@@ -767,11 +812,29 @@ impl FleetCore {
         };
         ending
             .filter(|e| e.reason == Some(EndReason::SettledByPerson))
-            .or(Some(Ending {
-                reason: None,
-                place,
-                equipment: None,
-            }))
+            .or_else(|| {
+                Some(Ending {
+                    reason: None,
+                    at: self.handed_to(mission_id, place),
+                    equipment: None,
+                })
+            })
+    }
+
+    /// `place` as the last pick or drop of `mission_id` bears it out: a pick for a payload
+    /// aboard, a drop for one delivered. Where that step says otherwise, or there is none,
+    /// the place rests on the work having run its course.
+    pub(super) fn handed_to(&self, mission_id: MissionId, place: PayloadPlace) -> Located {
+        let kind = match place {
+            PayloadPlace::OnRobot { .. } => "pick",
+            _ => "drop",
+        };
+        let step = self.last_handover_step(mission_id);
+        let grounds = step.filter(|t| t.task_type() == kind).map_or_else(
+            || Grounds::now(PayloadEvidence::Progress),
+            Grounds::of_handover,
+        );
+        Located::by(place, grounds).since(self.wall_ms())
     }
 }
 

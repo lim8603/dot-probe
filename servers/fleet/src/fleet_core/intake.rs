@@ -3,9 +3,9 @@
 
 use super::{
     BTreeMap, Dock, EndReason, Ending, FleetAlarmText, FleetCore, HeldOutcome, HostOrder,
-    HostOrderState, HostWithdrawal, Interrupt, InterruptIntent, LadenCancel, Mission, MissionId,
-    Order, OrderId, OrderIntent, OrderRecord, OrderSource, OrderSpec, OrderStatusReport, OrderStep,
-    PayloadPlace, PortMap, ProbeEvent, ProcessOutcome, RejectionReason, RobotInput, StepKind,
+    HostOrderState, HostWithdrawal, Interrupt, InterruptIntent, LadenCancel, Located, Mission,
+    MissionId, Order, OrderId, OrderIntent, OrderRecord, OrderSource, OrderSpec, OrderStatusReport,
+    OrderStep, PortMap, ProbeEvent, ProcessOutcome, RejectionReason, RobotInput, StepKind,
     TemplateError, UNREADABLE_ORDERS_CODE, Uuid, WorldContext, alarm_params, capability,
     order_alarm, plan_missions,
 };
@@ -715,7 +715,7 @@ impl FleetCore {
                 continue;
             };
             let payload = self.payload_kept_by(&missions);
-            if let Some((judgement, place)) = payload {
+            if let Some(judged) = payload {
                 if self.awaiting_handover {
                     // Whether it is refused is for its payload's type or the site to say,
                     // and the handover brings both.
@@ -724,8 +724,7 @@ impl FleetCore {
                 }
                 let on_cancel = self.on_cancel_of(order_id);
                 if on_cancel != LadenCancel::AcceptHold {
-                    let payload = (judgement, &place);
-                    self.refuse_withdrawal(order_id, &missions, &requests, payload, on_cancel);
+                    self.refuse_withdrawal(order_id, &missions, &requests, &judged, on_cancel);
                     continue;
                 }
             }
@@ -859,7 +858,7 @@ impl FleetCore {
         external_id: &str,
         missions: Vec<MissionId>,
         cause: EndReason,
-        place: Option<PayloadPlace>,
+        place: Option<Located>,
     ) -> Vec<InterruptIntent> {
         let mut interrupts = Vec::new();
         // Only the fleet knows whether a robot took the work: `mission_robot`
@@ -908,6 +907,7 @@ impl FleetCore {
 
         self.endings.remove(&order_id);
         let sim_time_ms = self.clock.sim_time_ms();
+        let (location, grounds) = self.host_payload(&place);
         self.send_report(
             &OrderStatusReport::cancelled(
                 external_id,
@@ -916,7 +916,8 @@ impl FleetCore {
                 sim_time_ms,
             )
             .with_missions(mission_uuids)
-            .with_ending(Some(cause.into()), Some(place.into())),
+            .with_ending(Some(cause.into()), Some(location))
+            .with_payload_grounds(grounds),
         );
         interrupts
     }
@@ -994,7 +995,7 @@ impl FleetCore {
         order_id: OrderId,
         external_id: &str,
         missions: Vec<MissionId>,
-        place: Option<PayloadPlace>,
+        place: Option<Located>,
     ) -> Vec<InterruptIntent> {
         let mut interrupts = Vec::new();
         if self.orders.expire(order_id).is_err() {
@@ -1033,7 +1034,7 @@ impl FleetCore {
             Some("deadline exceeded".to_string()),
             Some(Ending {
                 reason: Some(EndReason::DeadlineExceeded),
-                place,
+                at: place,
                 equipment: None,
             }),
         );
