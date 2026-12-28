@@ -33,9 +33,9 @@ them in the real world.
   system, break them into missions, and assign robots, chargers, and equipment.
   Orders are stored in a ledger so a restarted fleet server resumes work already
   under way.
-- **Traffic coordination.** Coordinate multiple robots — including Probe's own
-  and VDA 5050 robots — across a map of nodes, links, and junctions to keep them
-  out of each other's way.
+- **Traffic coordination.** Coordinate multiple robots across a map of nodes,
+  links, and junctions to keep them out of each other's way. Robots connect over
+  Conduit, Probe's own protocol; others can join through an adapter.
 - **Operational monitoring and rewind.** Follow live robots, orders, and alarms
   on the web console map, and rewind past operations on the same map to inspect
   what happened.
@@ -63,10 +63,14 @@ flowchart TB
   console -->|WebSocket| fleet["Fleet server<br/>orders, missions, traffic, alarms"]
   solution <-->|gRPC| fleet
   host["Upstream system<br/>or order-sim"] -->|gRPC| fleet
-  robots["Robot servers<br/>or robot-sim"] -->|MQTT| fleet
-  vda["VDA 5050 robots<br/>or vda-robot"] -->|MQTT| fleet
+  robots["Robot server, one per robot<br/>or robot-sim"] <-->|"Conduit"| fleet
+  others["Other robots"] <-.->|"adapter (VDA 5050)"| fleet
   agent["Agent, one per host"] <-->|gRPC| solution
 ```
+
+**Conduit** is the protocol between the fleet server and a robot: Protocol
+Buffers messages over MQTT, with a certificate per robot. See
+[Robot integration](#robot-integration).
 
 ## Quick start
 
@@ -116,40 +120,33 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## Robot integration
 
-Probe separates fleet operations from robot-specific links through adapter
-ports (`ports/`), so different robots can share the same map, traffic rules,
-and console:
+### Conduit, Probe's own protocol
 
-- **Native robots (`conduit`).** Probe's own robot server (and `robot-sim`)
-  speaks a Protocol Buffers protocol over mTLS MQTT on the fleet's embedded
-  broker. It supports full fleet integration: layout bundle sync, piece-by-piece
-  route release, curved links and speed caps, direct fleet emergency stop and
-  release, and PIO signal handshakes with equipment ports, chargers, and doors.
-- **Third-party robots (VDA 5050 3.0.1).** The fleet server also accepts robots
-  speaking VDA 5050 3.0.1 over the same embedded MQTT broker
-  (`/tenants/{robot id}/vda5050/{topic}`, per-robot client certificates),
-  running side by side with native robots. So far this has been tested against
-  simulated VDA 5050 robots only, and equipment-signaling ports/chargers/doors
-  are not assigned over VDA 5050.
+Probe's robot server and `robot-sim` speak Conduit. A fleet and a robot that
+share one design can tell each other more than a common standard has room for:
 
-<details>
-<summary>VDA 5050 3.0.1 adapter coverage (details)</summary>
+| | What goes over Conduit |
+|---|---|
+| **Work** | A task with the mission it belongs to, the port or charger it works at, and the signal exchange (PIO) to run there |
+| **Route** | Curved links, released piece by piece, with speed caps while driving |
+| **Stopping** | The fleet's emergency stop and its release, holds and resumes |
+| **Site and settings** | Which layout to fetch and switch on, and the robot settings kept for its model, as it connects and again when they change |
+| **State** | The task it is on, its load, operating mode, alarms, start-up checks, drive limits, and lifetime counters |
+| **Recovery** | What a robot holds and has finished, so a restarted fleet server goes on from there |
 
-| Item | VDA 5050 | Probe's VDA 5050 adapter |
-|---|---|---|
-| Orders released piece by piece (base and horizon) | Yes | Yes |
-| Curved edges (`trajectory`) | Yes | Yes, for a robot whose factsheet lists it |
-| `pick`, `drop`, `startCharging`, `stopCharging` | Yes | Yes |
-| `cancelOrder`, `startPause`, `stopPause`, `initializePosition` | Yes | Yes |
-| State, errors, battery, safety state, connection, factsheet | Yes | Yes, shown and raised as alarms |
-| Map check (the robot must have the fleet's map enabled) | Yes | Yes |
-| Emergency stop from the fleet | No such command | Asks for a pause and raises an alarm (native conduit robots handle fleet e-stop directly) |
-| Ports, chargers and doors where the robot exchanges signals with equipment | Not defined | Not assigned over VDA 5050 (supported on Probe's native conduit robots) |
-| Zones (`zoneSet`, `responses`), corridors, map download, certificate update | Yes | Not yet |
-| `visualization` | Yes | Not read |
-| How often a robot sends its state | On events, at least every 30 s | Needs one within 10 s: a robot slower than that gets no work |
+The messages are defined in
+[`conduit.proto`](plugins/adapters/interfaces/probe-fleet-interface-conduit/proto/conduit.proto).
+They travel over the MQTT broker inside the fleet server, on topics each robot's
+certificate confines it to.
 
-</details>
+### Other robots
+
+A robot that does not speak Conduit joins through an adapter behind the same port
+(`ports/`), and shares the map, the traffic rules and the console. There is one
+today, for VDA 5050 3.0.1. It carries what that standard defines, so such a robot
+is not sent to ports, chargers or doors that exchange signals with it. It has run
+against simulated robots only so far.
+[What it covers](plugins/adapters/interfaces/probe-fleet-interface-vda5050/README.md).
 
 ## Repository
 
