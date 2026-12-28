@@ -4774,6 +4774,13 @@
             "format": "int64",
             "description": "Fleet sim time (ms) it was held.",
             "minimum": 0
+          },
+          "stopped_in": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.\nAbsent where it stopped on a drive, or before that step went out."
           }
         }
       },

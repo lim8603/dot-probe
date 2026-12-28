@@ -2037,6 +2037,7 @@ async fn a_person_has_it_go_on(fleet: &probe_fleet_server::serve::FleetServerHan
     let (reply, resumed) = tokio::sync::oneshot::channel();
     let ask = ServerCommand::ResumeHeld {
         mission_id: held[0].mission_id.parse().unwrap(),
+        found: None,
         record: None,
         reply,
     };

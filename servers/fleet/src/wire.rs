@@ -1691,6 +1691,9 @@ pub struct HeldMission {
     /// Whether it can be sent on to another place: a single drive is left
     /// (not a pick or a drop).
     pub can_redirect: bool,
+    /// The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.
+    /// Absent where it stopped on a drive, or before that step went out.
+    pub stopped_in: Option<String>,
 }
 
 /// `POST /missions/{id}/resume` body, which may be left out: where the person found the

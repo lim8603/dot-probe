@@ -14,7 +14,9 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use probe_fleet_server::fleet_core::PayloadBusy;
-use probe_fleet_server::payload_hold::{EndReason, HoldError, PayloadPlace, Settlement};
+use probe_fleet_server::payload_hold::{
+    EndReason, HoldError, PayloadFound, PayloadPlace, Settlement,
+};
 use probe_fleet_server::runtime::{
     HeldAct, ReleaseBreakerError, Released, SendPoseError, SettlePayloadError,
 };
@@ -72,7 +74,7 @@ async fn serve_with(intake: probe_fleet_server::ledger::Intake, confirm: bool) -
 }
 
 /// The tick task's stand-in: `failed` is held and resumable, `withdrawn` held
-/// but not; `robot` carries both. With `confirm`, its ledger confirms every
+/// but not, and a payload found at equipment is refused; `robot` carries both. With `confirm`, its ledger confirms every
 /// resume at once; without, it holds each and never confirms.
 async fn stand_in_tick(
     mut rx: tokio::sync::mpsc::Receiver<ServerCommand>,
@@ -97,10 +99,12 @@ async fn stand_in_tick(
                     resumable: true,
                     can_resume: true,
                     can_redirect: true,
+                    stopped_in: Some("pick".to_owned()),
                 }]);
             }
             ServerCommand::ResumeHeld {
                 mission_id,
+                found,
                 record,
                 reply,
             } => {
@@ -112,17 +116,12 @@ async fn stand_in_tick(
                     (false, Some(record)) => unconfirmed.push(record),
                     (_, None) => {}
                 }
-                let _ = reply.send(if mission_id == failed {
-                    Ok(HeldAct {
-                        result: robot,
-                        order,
-                        cause: EndReason::TaskFailed,
-                    })
-                } else if mission_id == withdrawn {
-                    Err(HoldError::NotResumable)
-                } else {
-                    Err(HoldError::NotHeld)
-                });
+                let answer = resume_answer(mission_id, found, (failed, withdrawn));
+                let _ = reply.send(answer.map(|()| HeldAct {
+                    result: robot,
+                    order,
+                    cause: EndReason::TaskFailed,
+                }));
             }
             ServerCommand::RedirectHeld {
                 mission_id,
@@ -176,6 +175,24 @@ async fn stand_in_tick(
             }
             other => answer_robot_act(other, failed, robot),
         }
+    }
+}
+
+/// Whether the stand-in resumes a mission: `failed` goes on, unless its payload was found at
+/// equipment, and `withdrawn` does not.
+fn resume_answer(
+    mission: Uuid,
+    found: Option<PayloadFound>,
+    (failed, withdrawn): (Uuid, Uuid),
+) -> Result<(), HoldError> {
+    if mission == withdrawn {
+        Err(HoldError::NotResumable)
+    } else if mission != failed {
+        Err(HoldError::NotHeld)
+    } else if found == Some(PayloadFound::AtEquipment) {
+        Err(HoldError::PayloadNotAboard)
+    } else {
+        Ok(())
     }
 }
 
@@ -352,6 +369,29 @@ async fn the_console_lists_held_missions() {
     assert_eq!(json[0]["cause"], "task_failed");
     assert_eq!(json[0]["place"]["kind"], "on_robot");
     assert_eq!(json[0]["place"]["robot_id"], known.robot.to_string());
+    assert_eq!(json[0]["stopped_in"], "pick");
+}
+
+/// Where the person found the payload reaches the fleet, and a body saying nothing of it, or
+/// none at all, resumes as the fleet knows it.
+#[tokio::test]
+async fn resuming_may_say_where_the_payload_is() {
+    let (port, known) = serve().await;
+    let token = token_as("Operator");
+    let path = format!("/missions/{}/resume", known.failed);
+    for (body, expected) in [
+        ("", 200),
+        ("null", 200),
+        ("{}", 200),
+        (r#"{"payload":null}"#, 200),
+        (r#"{"payload":"on_robot"}"#, 200),
+        (r#"{"payload":"at_equipment"}"#, 409),
+        (r#"{"payload":"somewhere"}"#, 400),
+        ("{", 400),
+    ] {
+        let (status, answer) = call(port, "POST", &path, body, Some(&token)).await;
+        assert_eq!(status, expected, "{body}: {answer}");
+    }
 }
 
 #[tokio::test]

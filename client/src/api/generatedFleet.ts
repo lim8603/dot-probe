@@ -2020,6 +2020,11 @@ export interface components {
              * @description Fleet sim time (ms) it was held.
              */
             since_ms: number;
+            /**
+             * @description The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.
+             *     Absent where it stopped on a drive, or before that step went out.
+             */
+            stopped_in?: string | null;
         };
         /** @description `POST /missions/{id}/resume` and `/redirect` response. */
         HeldMissionResumed: {

@@ -888,6 +888,7 @@ fn a_failed_pick_or_drop_goes_on_from_where_the_payload_is() {
         let (mut core, _host) = fail_handover(kind, Some(&failed));
         let (mission, hold) = core.held().iter().next().expect("held");
         let (mission, robot) = (mission.as_uuid(), hold.robot);
+        assert_eq!(core.held_missions()[0].stopped_in.as_deref(), Some(kind));
         assert_eq!(core.resume_from(mission, found), Ok(robot));
         assert!(core.held().is_empty());
         let sent = run_dispatches(&mut core, &[loader(robot, 0.0)]);
@@ -923,6 +924,7 @@ fn a_failed_pick_known_to_be_aboard_is_not_done_over() {
 fn a_drive_does_not_go_on_with_its_payload_off_the_robot() {
     use crate::payload_hold::PayloadFound;
     let (mut core, _host, _carrier, mission) = held_transport();
+    assert_eq!(core.held_missions()[0].stopped_in, None);
     let found = core.resume_from(mission, Some(PayloadFound::AtEquipment));
     assert_eq!(found, Err(HoldError::PayloadNotAboard));
     assert_eq!(core.held().len(), 1);

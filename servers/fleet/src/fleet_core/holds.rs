@@ -362,6 +362,11 @@ impl FleetCore {
                     resumable: hold.resumable,
                     can_resume: hold.may_go_on(),
                     can_redirect: self.redirect_leg(*mission).is_some(),
+                    stopped_in: self
+                        .missions
+                        .of_id(*mission)
+                        .and_then(crate::payload_hold::stopped_handover)
+                        .map(|step| step.task_type().to_owned()),
                 })
             })
             .collect()

@@ -5331,19 +5331,19 @@ async fn resume_held_handler(
     State(state): State<WsState>,
     axum::extract::Path(mission_id): axum::extract::Path<Uuid>,
     headers: HeaderMap,
-    body: Result<
-        Option<axum::Json<crate::wire::ResumeHeldMission>>,
-        axum::extract::rejection::JsonRejection,
-    >,
+    body: axum::body::Bytes,
 ) -> AxumResponse {
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     let claims = match state.auth.authenticate_bearer(authorization) {
         Ok(claims) => claims,
         Err(e) => return token_refused(e),
     };
-    let found = match body {
-        Ok(body) => body.and_then(|axum::Json(body)| body.payload),
-        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
+    // Read by hand: `Option<Json>` refuses an empty body sent with a content type.
+    let said = (!body.is_empty())
+        .then(|| serde_json::from_slice::<Option<crate::wire::ResumeHeldMission>>(&body));
+    let found = match said.transpose() {
+        Ok(said) => said.flatten().and_then(|said| said.payload),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string())),
     };
     let (record, recorded) = act_record(&state.intake, &claims);
     let (tx, rx) = oneshot::channel();
