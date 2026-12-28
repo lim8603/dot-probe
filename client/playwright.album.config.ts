@@ -40,6 +40,8 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   use: {
     baseURL: E2E_BASE_URL,
+    // The album finds things by their Korean texts, and the console opens in the browser's language.
+    locale: 'ko-KR',
     // The width the review measured the screens at (side nav, list, detail and aside together).
     viewport: { width: 1440, height: 900 },
   },

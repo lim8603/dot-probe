@@ -21,7 +21,7 @@ import authReducer, {
   login,
   refreshSession,
 } from '../features/auth/authSlice';
-import i18n from '../i18n';
+import i18n, { LANGUAGE_STORAGE_KEY, signedOutLanguage } from '../i18n';
 
 /**
  * Redux store.
@@ -141,15 +141,30 @@ listenerMiddleware.startListening({
 });
 
 // The console speaks the signed-in person's language: a sign-in switches to it, and a saved
-// session opens in it. Someone who never chose one reads Korean.
+// session opens in it. Someone who never chose one goes on in the language they signed in with.
 listenerMiddleware.startListening({
   actionCreator: login.fulfilled,
   effect: (action) => {
-    void i18n.changeLanguage(action.payload.user.language ?? 'ko');
+    const { language } = action.payload.user;
+    if (language) void i18n.changeLanguage(language);
   },
 });
-const savedLanguage = store.getState().auth.user?.language;
-/** Settles once a saved session's language is on: the first render waits for it rather than flash Korean. */
-export const savedLanguageShown: Promise<unknown> = savedLanguage
-  ? i18n.changeLanguage(savedLanguage)
-  : Promise.resolve();
+// It leaves with them, so the next person at this browser finds the sign-in page as it was.
+listenerMiddleware.startListening({
+  actionCreator: loggedOut,
+  effect: () => {
+    void i18n.changeLanguage(signedOutLanguage());
+  },
+});
+// A language picked before signing in is this browser's; one picked after is the account's alone.
+listenerMiddleware.startListening({
+  actionCreator: languageChosen,
+  effect: (action, api) => {
+    if ((api.getState() as RootState).auth.token !== null || typeof localStorage === 'undefined') return;
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, action.payload);
+  },
+});
+/** Settles once the console's language is on: the first render waits for it rather than flash Korean. */
+export const firstLanguageShown: Promise<unknown> = i18n.changeLanguage(
+  store.getState().auth.user?.language ?? signedOutLanguage(),
+);

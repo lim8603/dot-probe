@@ -3,6 +3,7 @@ import { Box, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import { common } from '@mui/material/colors';
 import { useTranslation } from 'react-i18next';
+import LanguageSwitcher from '../../components/LanguageSwitcher';
 import { color, fs } from '../../theme/tokens';
 
 /**
@@ -17,7 +18,8 @@ const PULSE_DOTS = [
 
 /**
  * Frame of the screens open before signing in: a brand panel on the left, hidden on small screens,
- * and the screen's own form on the right. One frame, so moving between them changes the form alone.
+ * and the screen's own form on the right, with the language switcher in the corner the app bar has it
+ * in. One frame, so moving between them changes the form alone.
  */
 export default function AuthScreen({ children }: { children: ReactNode }) {
   const { t } = useTranslation('auth');
@@ -84,7 +86,21 @@ export default function AuthScreen({ children }: { children: ReactNode }) {
       </Box>
 
       {/* Right: the form. */}
-      <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', p: 5, bgcolor: 'background.default' }}>
+      <Box
+        sx={{
+          position: 'relative',
+          flex: 1,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          p: 5,
+          bgcolor: 'background.default',
+        }}
+      >
+        {/* Within the padding, so that it never covers a form taller than the window. */}
+        <Box sx={{ position: 'absolute', top: 4, right: 16 }}>
+          <LanguageSwitcher />
+        </Box>
         <Box sx={{ width: '100%', maxWidth: 360 }}>{children}</Box>
       </Box>
     </Box>

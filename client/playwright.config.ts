@@ -77,6 +77,8 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   use: {
     baseURL: E2E_BASE_URL,
+    // The specs find things by their Korean texts, and the console opens in the browser's language.
+    locale: 'ko-KR',
     // Kept of a failure only. A spec that fails once in many runs leaves nothing else to tell a
     // request that was not answered from a press that did not land.
     trace: { mode: 'retain-on-failure', screenshots: false },

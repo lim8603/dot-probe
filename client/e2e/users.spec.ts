@@ -325,7 +325,7 @@ test('a person’s language opens with them: after a reload and on the next sign
     await expect(page.getByRole('button', { name: /^Language/ })).toHaveText('EN');
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 
-    // A new device: no saved session, so the sign-in page is Korean until the account says otherwise.
+    // A new device: no saved session, so the sign-in page is in the browser's language until the account says otherwise.
     await page.evaluate(() => localStorage.clear());
     await loginAs(page, username, 'e2e-password');
     await expect(page.getByRole('button', { name: /^Language/ })).toHaveText('EN');
