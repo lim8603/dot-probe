@@ -866,8 +866,11 @@ impl FleetCore {
     /// A mission reached a terminal state: drop its robot binding and, if it
     /// belonged to an order, resolve that order when it was the last one.
     pub(super) fn release_mission(&mut self, mission_id: MissionId, ok: bool) {
+        let mut ok = ok;
         if let Some(hold) = self.winding_up.remove(&mission_id) {
             self.end_wound_up(mission_id, &hold, ok);
+            // Carried where it was sent, the wrong payload is no delivery.
+            ok &= !hold.is_wrong();
         }
         let carrier = self.mission_robot.remove(&mission_id);
         self.kept_for_robot.remove(&mission_id);

@@ -32,6 +32,12 @@ pub const ESTOP_UNREAD: &str = "fleet.estop_unread";
 pub const MISSION_NOT_HELD: &str = "fleet.mission_not_held";
 /// The held order is not wanted any more: it is settled, not resumed.
 pub const MISSION_NOT_RESUMABLE: &str = "fleet.mission_not_resumable";
+/// The payload aboard is not the one the order names: it is sent elsewhere or settled.
+pub const PAYLOAD_MISMATCHED: &str = "fleet.payload_mismatched";
+/// The identifier of the payload aboard has not been read.
+pub const PAYLOAD_ID_UNREAD: &str = "fleet.payload_id_unread";
+/// The mission awaits no payload identifier.
+pub const NO_PAYLOAD_ID_AWAITED: &str = "fleet.no_payload_id_awaited";
 /// The held work carries on a payload a person found off the robot.
 pub const PAYLOAD_NOT_ABOARD: &str = "fleet.payload_not_aboard";
 /// The robot, or the protocol of the port, does not finish a transfer from midway.
@@ -40,6 +46,10 @@ pub const TRANSFER_NOT_MIDWAY: &str = "fleet.transfer_not_midway";
 pub const MISSION_NOT_REDIRECTABLE: &str = "fleet.mission_not_redirectable";
 /// The place is not one to stand on in the running world.
 pub const UNKNOWN_PLACE: &str = "fleet.unknown_place";
+/// The payload of the held work is not known to be aboard, or is being put down.
+pub const PAYLOAD_NOT_CONFIRMED_ABOARD: &str = "fleet.payload_not_confirmed_aboard";
+/// The robot cannot put the payload down at the place, or has no way there.
+pub const CANNOT_PUT_DOWN_THERE: &str = "fleet.cannot_put_down_there";
 /// This fleet holds no robot with that id.
 pub const UNKNOWN_ROBOT: &str = "fleet.unknown_robot";
 /// The robot's work is held: the hold is settled on the hold.
@@ -97,10 +107,15 @@ pub const ALL: &[&str] = &[
     ESTOP_UNREAD,
     MISSION_NOT_HELD,
     MISSION_NOT_RESUMABLE,
+    PAYLOAD_MISMATCHED,
+    PAYLOAD_ID_UNREAD,
+    NO_PAYLOAD_ID_AWAITED,
     PAYLOAD_NOT_ABOARD,
     TRANSFER_NOT_MIDWAY,
     MISSION_NOT_REDIRECTABLE,
     UNKNOWN_PLACE,
+    PAYLOAD_NOT_CONFIRMED_ABOARD,
+    CANNOT_PUT_DOWN_THERE,
     UNKNOWN_ROBOT,
     HELD,
     UNDER_WAY,

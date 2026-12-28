@@ -583,8 +583,7 @@ pub enum HostEndReason {
     /// The fleet could not read its record after a restart (another fleet
     /// version wrote it), so nobody drove it, and a person settled it by hand.
     UnreadableRecord,
-    /// The payload the robot took on is not the one the order names. No order
-    /// ends so yet. See ADR-115.
+    /// The payload the robot took on is not the one the order names. See ADR-115.
     PayloadMismatch,
 }
 

@@ -3611,6 +3611,14 @@
           }
         }
       },
+      "OnMismatch": {
+        "type": "string",
+        "description": "What becomes of a payload read to be another than the one its order names.\nSee ADR-115.",
+        "enum": [
+          "wait",
+          "carry_on"
+        ]
+      },
       "OrderSimConsole": {
         "type": "object",
         "description": "Where the console reaches a solution's order simulator\n(`GET /solutions/{id}/order-sim-console`).",
@@ -4065,7 +4073,7 @@
       },
       "PayloadHold": {
         "type": "object",
-        "description": "`payload_hold`: how the fleet treats an order whose payload may still be\naboard a robot that stopped. See ADR-035.",
+        "description": "`payload_hold`: how the fleet treats an order whose payload may still be\naboard a robot that stopped, or is not the one the order names. See ADR-035.",
         "properties": {
           "exception_report": {
             "oneOf": [
@@ -4093,6 +4101,15 @@
               }
             ],
             "default": "refuse_continue"
+          },
+          "on_mismatch": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OnMismatch",
+                "description": "See [`OnMismatch`]."
+              }
+            ],
+            "default": "wait"
           },
           "on_stop": {
             "oneOf": [
@@ -4318,6 +4335,7 @@
               "exception_report": "silent",
               "min_grade": "L2",
               "on_cancel": "refuse_continue",
+              "on_mismatch": "wait",
               "on_stop": "inherit"
             }
           },

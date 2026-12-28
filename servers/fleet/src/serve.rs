@@ -268,6 +268,21 @@ pub enum ServerCommand {
         /// The robot carrying on and the mission's order, or why not.
         reply: oneshot::Sender<Result<HeldAct<Uuid>, crate::payload_hold::HoldError>>,
     },
+    /// A person says which payload the robot of a held mission has.
+    EnterPayloadId {
+        /// Held mission id.
+        mission_id: Uuid,
+        /// The identifier on the payload.
+        payload_id: String,
+        /// Who acts, when this fleet keeps a ledger.
+        record: Option<ActRecord>,
+        /// Who entered it: the access token's subject.
+        by: String,
+        /// What it did and the mission's order, or why not.
+        reply: oneshot::Sender<
+            Result<HeldAct<crate::fleet_core::IdEntered>, crate::payload_hold::HoldError>,
+        >,
+    },
     /// Send a held mission on to another place with the same robot.
     RedirectHeld {
         /// Held mission id.
@@ -1446,6 +1461,33 @@ async fn apply_hold_command(
             }
             let _ = reply.send(done);
         }
+        ServerCommand::EnterPayloadId {
+            mission_id,
+            payload_id,
+            record,
+            by,
+            reply,
+        } => {
+            let done = runtime
+                .confirm_payload_id(mission_id, &payload_id, Some(&by))
+                .await;
+            // Entered twice, it is on record once.
+            if let Ok(held) = &done
+                && !held.result.repeated
+            {
+                hand_over_act(
+                    outbox,
+                    record,
+                    held.order,
+                    crate::ledger::EVENT_PAYLOAD_ID_ENTERED,
+                    serde_json::json!({
+                        "mission_id": mission_id, "robot_id": held.result.robot,
+                        "cause": held.cause, "payload_id": payload_id
+                    }),
+                );
+            }
+            let _ = reply.send(done);
+        }
         ServerCommand::RedirectHeld {
             mission_id,
             place,
@@ -1808,6 +1850,7 @@ async fn apply_command(
         | ServerCommand::WithdrawWorld { .. }) => apply_world_command(runtime, command),
         command @ (ServerCommand::HeldMissions { .. }
         | ServerCommand::ResumeHeld { .. }
+        | ServerCommand::EnterPayloadId { .. }
         | ServerCommand::RedirectHeld { .. }
         | ServerCommand::SetSitePolicy { .. }
         | ServerCommand::PolicyApplied { .. }) => {
@@ -4989,6 +5032,10 @@ pub fn ws_router(
             post(resume_held_handler).options(world_preflight),
         )
         .route(
+            "/missions/{id}/payload-id",
+            post(enter_payload_id_handler).options(world_preflight),
+        )
+        .route(
             "/missions/{id}/settle",
             post(settle_held_handler).options(orders_preflight),
         )
@@ -5324,10 +5371,17 @@ fn hold_refusal(error: crate::payload_hold::HoldError) -> AxumResponse {
     let (status, code) = match error {
         HoldError::NotHeld => (StatusCode::NOT_FOUND, codes::MISSION_NOT_HELD),
         HoldError::NotResumable => (StatusCode::CONFLICT, codes::MISSION_NOT_RESUMABLE),
+        HoldError::PayloadMismatched => (StatusCode::CONFLICT, codes::PAYLOAD_MISMATCHED),
+        HoldError::PayloadUnread => (StatusCode::CONFLICT, codes::PAYLOAD_ID_UNREAD),
+        HoldError::NoIdAwaited => (StatusCode::CONFLICT, codes::NO_PAYLOAD_ID_AWAITED),
         HoldError::PayloadNotAboard => (StatusCode::CONFLICT, codes::PAYLOAD_NOT_ABOARD),
         HoldError::NotMidway => (StatusCode::CONFLICT, codes::TRANSFER_NOT_MIDWAY),
         HoldError::NotRedirectable => (StatusCode::CONFLICT, codes::MISSION_NOT_REDIRECTABLE),
         HoldError::UnknownPlace => (StatusCode::BAD_REQUEST, codes::UNKNOWN_PLACE),
+        HoldError::NotConfirmedAboard => {
+            (StatusCode::CONFLICT, codes::PAYLOAD_NOT_CONFIRMED_ABOARD)
+        }
+        HoldError::CannotPutDownThere => (StatusCode::CONFLICT, codes::CANNOT_PUT_DOWN_THERE),
     };
     refuse(status, ErrorBody::coded(code, error.to_string()))
 }
@@ -5420,6 +5474,67 @@ async fn resume_held_handler(
             )
                 .into_response(),
         ),
+        Ok(Err(e)) => hold_refusal(e),
+        Err(_) => not_answering("fleet loop is not running"),
+    }
+}
+
+/// `POST /missions/{id}/payload-id` — which payload a person found aboard, where
+/// reading it failed. The order's own, or any where it names none, has the work go
+/// on; another is a mismatch. The same entered again does nothing more. Any access
+/// token.
+async fn enter_payload_id_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(mission_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+    body: Result<axum::Json<crate::wire::EnterPayloadId>, axum::extract::rejection::JsonRejection>,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => return token_refused(e),
+    };
+    let axum::Json(body) = match body {
+        Ok(body) => body,
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
+    };
+    if body.payload_id.is_empty() {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            ErrorBody::new("enter the identifier"),
+        );
+    }
+    if let Err(e) = probe_host_interface::check_payload_id(&body.payload_id) {
+        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e));
+    }
+    let (record, recorded) = act_record(&state.intake, &claims);
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::EnterPayloadId {
+            mission_id,
+            payload_id: body.payload_id,
+            record,
+            by: claims.sub.to_string(),
+            reply: tx,
+        })
+        .await
+        .is_err()
+    {
+        return not_answering("fleet loop is not running");
+    }
+    match rx.await {
+        Ok(Ok(HeldAct { result, .. })) => {
+            let status = if result.repeated {
+                StatusCode::OK
+            } else {
+                recorded_status(recorded, mission_id).await
+            };
+            let body = crate::wire::HeldMissionResumed {
+                robot_id: result.robot.to_string(),
+            };
+            with_cors((status, axum::Json(body)).into_response())
+        }
         Ok(Err(e)) => hold_refusal(e),
         Err(_) => not_answering("fleet loop is not running"),
     }

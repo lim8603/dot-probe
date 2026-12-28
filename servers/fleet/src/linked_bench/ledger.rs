@@ -367,7 +367,9 @@ impl MemoryLedger {
         !answered
             && !holds.any(|hold| {
                 let ends_as = &hold["outcome"]["kind"];
-                hold["cause"] == "upstream_cancel" && ends_as != "mission_failed"
+                hold["cause"] == "upstream_cancel"
+                    && ends_as != "mission_failed"
+                    && ends_as != "payload_mismatch"
                     || ends_as == "cancelled"
             })
     }

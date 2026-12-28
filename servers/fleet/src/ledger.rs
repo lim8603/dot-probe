@@ -826,11 +826,12 @@ pub const EVENT_CANCEL_REQUESTED: &str = "CancelRequested";
 /// held it. Read by its cause alone, that withdrawal would be asked again
 /// after a restart and end the new hold without a person.
 ///
-/// A hold for the upstream's cancel that ends the order otherwise is that of a
-/// withdrawal refused ([`crate::payload_hold::Hold::waits_for_place`]). It
+/// A hold for the upstream's cancel that ends the order as failed, or as that of a
+/// payload not its own, is that of a withdrawal refused
+/// ([`crate::payload_hold::Hold::waits_for_place`]), and so is one sent on from it. It
 /// answers no request: the refusal's own status does, and one made since is
 /// still to be judged.
-const HELD_FOR_WITHDRAWAL: &str = r#"$ ? (exists (@.holds.* ? (@.cause == "upstream_cancel" && @.outcome.kind != "mission_failed" || @.outcome.kind == "cancelled")) || exists (@.redirects.*.hold ? (@.cause == "upstream_cancel" && @.outcome.kind != "mission_failed" || @.outcome.kind == "cancelled")) || exists (@.winding_up.* ? (@.cause == "upstream_cancel" || @.withdrawn == true || @.outcome.kind == "cancelled")))"#;
+const HELD_FOR_WITHDRAWAL: &str = r#"$ ? (exists (@.holds.* ? (@.cause == "upstream_cancel" && @.outcome.kind != "mission_failed" && @.outcome.kind != "payload_mismatch" || @.outcome.kind == "cancelled")) || exists (@.redirects.*.hold ? (@.cause == "upstream_cancel" && @.outcome.kind != "mission_failed" && @.outcome.kind != "payload_mismatch" || @.outcome.kind == "cancelled")) || exists (@.winding_up.* ? (@.cause == "upstream_cancel" && @.outcome.kind != "payload_mismatch" || @.withdrawn == true || @.outcome.kind == "cancelled")))"#;
 
 /// SQL: whether a tick has judged the withdrawal request `c`, a
 /// [`EVENT_CANCEL_REQUESTED`] event of the order `o`. `$1` is
@@ -857,6 +858,10 @@ const ANSWERED: &str = "EXISTS (SELECT 1 FROM ledger.order_events s \
 
 /// A person resumed a held order (TASK-169): the event carries who.
 pub const EVENT_PAYLOAD_RESUMED: &str = "PayloadResumed";
+
+/// A person said which payload a robot has, where reading it failed: the event
+/// carries who and which.
+pub const EVENT_PAYLOAD_ID_ENTERED: &str = "PayloadIdEntered";
 
 /// A person settled a held order (TASK-169): the event carries who and how.
 pub const EVENT_PAYLOAD_SETTLED: &str = "PayloadSettled";

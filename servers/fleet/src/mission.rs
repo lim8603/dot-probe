@@ -113,6 +113,25 @@ pub struct Mission {
     /// task, in the order they were taken. See ADR-115.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     scans: Vec<TaskScan>,
+    /// Which payload a person said is aboard, where reading it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    confirmed: Option<PayloadConfirmation>,
+}
+
+/// Which payload a person said is aboard, where reading it failed. See ADR-115.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PayloadConfirmation {
+    /// The pick that took the payload on without its identifier being read.
+    pub task_id: Uuid,
+    /// And its try.
+    pub attempt: u32,
+    /// The identifier the person entered.
+    pub payload_id: String,
+    /// Who: the access token's subject. `None` where that is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// Wall clock, Unix ms, the fleet took it.
+    pub at_ms: u64,
 }
 
 /// One reading of a payload's identifier, as the fleet keeps it.
@@ -137,6 +156,7 @@ impl Mission {
             dag,
             state: MissionState::Created,
             scans: Vec::new(),
+            confirmed: None,
         }
     }
 
@@ -152,6 +172,17 @@ impl Mission {
         self.scans.iter().any(|kept| {
             kept.report.task_id == report.task_id && kept.report.attempt >= report.attempt
         })
+    }
+
+    /// Which payload a person said is aboard, if anyone did.
+    #[must_use]
+    pub const fn confirmed(&self) -> Option<&PayloadConfirmation> {
+        self.confirmed.as_ref()
+    }
+
+    /// Keeps a person's word of which payload is aboard.
+    pub(crate) fn keep_confirmation(&mut self, confirmation: PayloadConfirmation) {
+        self.confirmed = Some(confirmation);
     }
 
     /// Keeps `scan` in place of what was read on an earlier try of its task.

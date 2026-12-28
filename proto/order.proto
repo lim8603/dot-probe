@@ -184,8 +184,9 @@ enum EndReason {
   END_REASON_UNREADABLE_RECORD = 12;
   // The payload the robot took on is not the one the order names
   // (`SubmitOrderRequest.payload_id`). A reader that does not know this value takes
-  // it as UNSPECIFIED and knows the order as failed only. The fleet does not end an
-  // order so yet.
+  // it as UNSPECIFIED and knows the order as failed only. The robot's payload is put
+  // down where the upstream or a person says; where the payload the order looked for
+  // is, the fleet does not know.
   END_REASON_PAYLOAD_MISMATCH = 13;
 }
 
@@ -444,7 +445,9 @@ message OrderStatus {
   // Set once the order has ended, except on a plain completion or a refusal.
   EndReason end_reason = 10;
   // Where the payload is, once the order has ended (a refused order excepted), and
-  // on the status that answers a withdrawal the fleet refused.
+  // on the status that answers a withdrawal the fleet refused. It is the payload the
+  // robot actually took on: under `payload_identity` MISMATCH that is not the one
+  // the order looked for, whose place the fleet does not know.
   PayloadLocation payload_location = 11;
   // Set when a failed equipment handshake ended the order.
   EquipmentFailure equipment_failure = 12;

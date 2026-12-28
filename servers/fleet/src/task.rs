@@ -167,10 +167,17 @@ pub struct Task {
     /// aboard after a pick, empty after a drop.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     load_agreed: bool,
+    /// Whether this pick, as it went out last, asked the robot to read the payload.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    scan_asked: bool,
     /// Whether this pick or drop goes out to finish a payload stuck between the robot and
     /// the equipment, as a person found it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     midway: bool,
+    /// Whether the payload of this pick or drop is aboard as it goes out again, by the word
+    /// it was resumed on. `None` = nobody could tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aboard_again: Option<bool>,
     /// Wall clock, Unix ms, the fleet learned that this pick or drop was done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     done_at_ms: Option<u64>,
@@ -202,7 +209,9 @@ impl Task {
             signalled: false,
             port_senses: false,
             load_agreed: false,
+            scan_asked: false,
             midway: false,
+            aboard_again: None,
             done_at_ms: None,
             said_done: false,
         }
@@ -223,7 +232,9 @@ impl Task {
             signalled: false,
             port_senses: false,
             load_agreed: false,
+            scan_asked: false,
             midway: false,
+            aboard_again: None,
             done_at_ms: None,
             said_done: false,
             ..self.clone()
@@ -433,6 +444,17 @@ impl Task {
         self.load_agreed = agreed;
     }
 
+    /// Whether this pick, as it went out last, asked the robot to read the payload.
+    #[must_use]
+    pub(crate) fn scan_asked(&self) -> bool {
+        self.scan_asked
+    }
+
+    /// Notes whether this pick asks the robot to read the payload as it goes out.
+    pub(crate) fn note_scan_asked(&mut self, asked: bool) {
+        self.scan_asked = asked;
+    }
+
     /// When the fleet learned that this pick or drop was done (wall clock, Unix ms).
     #[must_use]
     pub(crate) fn done_at_ms(&self) -> Option<u64> {
@@ -465,6 +487,18 @@ impl Task {
     /// Notes whether a person has the robot finish this pick or drop from midway.
     pub(crate) fn note_midway(&mut self, midway: bool) {
         self.midway = midway;
+    }
+
+    /// Whether the payload of this pick or drop is aboard as it goes out again, where that
+    /// is known.
+    #[must_use]
+    pub(crate) const fn aboard_again(&self) -> Option<bool> {
+        self.aboard_again
+    }
+
+    /// Notes whether the payload of this pick or drop is aboard as it goes out again.
+    pub(crate) const fn note_aboard_again(&mut self, aboard: Option<bool>) {
+        self.aboard_again = aboard;
     }
 
     /// Put the task back to `Pending` to go out again. A task that had gone out
@@ -710,6 +744,20 @@ impl TaskDag {
         new.depends_on = std::mem::replace(waits, vec![new.id]);
         self.tasks.insert(place, new);
         true
+    }
+
+    /// Takes `task` out: what waited for it waits for what it waited for.
+    pub(crate) fn remove(&mut self, task: TaskId) {
+        let Some(place) = self.tasks.iter().position(|t| t.id == task) else {
+            return;
+        };
+        let gone = self.tasks.remove(place);
+        for waiting in &mut self.tasks {
+            if let Some(at) = waiting.depends_on.iter().position(|id| *id == task) {
+                let waits = gone.depends_on.iter().copied();
+                waiting.depends_on.splice(at..=at, waits);
+            }
+        }
     }
 
     /// Adds `new`, to be done after `after`.

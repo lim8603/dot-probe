@@ -340,7 +340,7 @@ fn a_held_mission_sent_elsewhere_ends_its_order_there() {
     let (mut core, host, carrier, mission) = held_transport();
     assert!(core.held_missions()[0].can_redirect);
     assert_eq!(
-        core.redirect_held(mission, "A", Some("user-7")),
+        core.redirect_held(mission, "A", Some("user-7"), &[]),
         Ok(carrier)
     );
     assert!(core.held().is_empty(), "under way again");
@@ -476,7 +476,7 @@ fn a_route_planned_anew_for_an_own_move_is_not_kept_for_the_next_restart() {
 #[test]
 fn a_cancelled_redirect_is_held_again() {
     let (mut core, _host, carrier, mission) = held_transport();
-    assert_eq!(core.redirect_held(mission, "A", None), Ok(carrier));
+    assert_eq!(core.redirect_held(mission, "A", None, &[]), Ok(carrier));
     assert!(core.held().is_empty(), "under way again");
 
     assert!(core.cancel_mission(mission).is_ok());
@@ -505,7 +505,7 @@ fn a_cancelled_redirect_is_held_again() {
 #[test]
 fn a_held_mission_sent_to_its_own_destination_completes_the_order() {
     let (mut core, host, carrier, mission) = held_transport();
-    assert_eq!(core.redirect_held(mission, "B", None), Ok(carrier));
+    assert_eq!(core.redirect_held(mission, "B", None, &[]), Ok(carrier));
     drive_redirect(&mut core, carrier, "B");
     assert_eq!(order_state(&core, "MES-H"), OrderState::Completed);
     let (state, _, place) = ending_of(&host);
@@ -536,7 +536,7 @@ fn a_withdrawn_held_order_can_be_sent_back() {
     report(&mut core, carrier, Vec::new());
     let mission = core.held().keys().next().expect("held").as_uuid();
 
-    assert_eq!(core.redirect_held(mission, "M", None), Ok(carrier));
+    assert_eq!(core.redirect_held(mission, "M", None, &[]), Ok(carrier));
     drive_redirect(&mut core, carrier, "M");
     assert_eq!(order_state(&core, "MES-H"), OrderState::Cancelled);
     assert_eq!(
@@ -603,7 +603,7 @@ fn a_held_mission_with_a_drop_left_cannot_be_sent_elsewhere() {
     assert!(!row.can_redirect);
     let mission = Uuid::parse_str(&row.mission_id).unwrap();
     assert_eq!(
-        core.redirect_held(mission, "A", None),
+        core.redirect_held(mission, "A", None, &[]),
         Err(HoldError::NotRedirectable)
     );
     assert_eq!(core.held().len(), 1, "still held");
@@ -615,12 +615,12 @@ fn a_held_mission_with_a_drop_left_cannot_be_sent_elsewhere() {
 fn a_redirect_is_refused_for_an_unknown_place_or_a_mission_not_held() {
     let (mut core, _host, _carrier, mission) = held_transport();
     assert_eq!(
-        core.redirect_held(mission, "NOWHERE", None),
+        core.redirect_held(mission, "NOWHERE", None, &[]),
         Err(HoldError::UnknownPlace)
     );
     assert_eq!(core.held().len(), 1, "still held");
     assert_eq!(
-        core.redirect_held(Uuid::new_v4(), "A", None),
+        core.redirect_held(Uuid::new_v4(), "A", None, &[]),
         Err(HoldError::NotHeld)
     );
 }
@@ -630,14 +630,14 @@ fn a_redirect_is_refused_for_an_unknown_place_or_a_mission_not_held() {
 #[test]
 fn a_redirect_survives_a_restart_and_a_second_stop() {
     let (mut core1, _host, carrier, mission) = held_transport();
-    core1.redirect_held(mission, "A", None).unwrap();
+    core1.redirect_held(mission, "A", None, &[]).unwrap();
     let mut core2 = core_with_world();
     core2.restore(through_the_ledger(&core1, &[]));
     assert_eq!(core2.redirects, core1.redirects);
 
     let (mut core, _host, carrier2, mission) = held_transport();
     let _ = carrier;
-    core.redirect_held(mission, "A", None).unwrap();
+    core.redirect_held(mission, "A", None, &[]).unwrap();
     let decision = core.begin_tick(&[input(carrier2, 10.0, 0.0, true)]);
     let task_id = decision.dispatches[0].task_uuid;
     core.confirm_dispatch(task_id, carrier2);
@@ -1418,7 +1418,7 @@ fn a_cancel_answered_after_its_drive_was_held_does_not_outlive_the_hold() {
         }],
     );
     let mission = core.held().keys().next().expect("held").as_uuid();
-    assert_eq!(core.redirect_held(mission, "A", None), Ok(carrier));
+    assert_eq!(core.redirect_held(mission, "A", None, &[]), Ok(carrier));
     assert!(
         !core.cancel_out(delivery),
         "no cancel out on the task sent on: reroute {} take back {} switched off {}",
@@ -2776,7 +2776,7 @@ fn a_withdrawn_hold_sent_elsewhere_is_withdrawn_still_once_that_drive_fails() {
             report(&mut core, carrier, vec![failed(delivery, 0)]);
         }
         assert_eq!(
-            core.redirect_held(mission.as_uuid(), "A", None),
+            core.redirect_held(mission.as_uuid(), "A", None, &[]),
             Ok(carrier)
         );
         let sent = core.begin_tick(&[input(carrier, 10.0, 0.0, true)]);

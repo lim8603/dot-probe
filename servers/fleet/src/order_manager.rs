@@ -25,7 +25,7 @@ use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec};
 use crate::order::{
     CancelKind, CancelRefused, Order, OrderIntent, OrderPriority, OrderState, PrioritySetBy,
-    RejectionReason,
+    RejectionReason, StepKind,
 };
 use crate::stamped::Stamped;
 use crate::task::{Task, TaskDag};
@@ -111,15 +111,10 @@ pub fn plan_missions(order: &Order, ports: &PortMap) -> Result<Vec<Mission>, Fle
             tasks.push(nav);
         }
 
-        if let Some(task_type) = step.kind.action_task_type() {
-            let mut action = Task::new(task_type).with_target(&step.target);
-            if let Some(cap) = step.kind.action_capability() {
-                action = action.with_capability(cap);
-            }
+        if let Some(mut action) = action_at(step.kind, &step.target, extra) {
             if let Some(dep) = previous {
                 action = action.with_dependency(dep);
             }
-            let action = with_host_extra(action, extra);
             previous = Some(action.id());
             tasks.push(action);
         }
@@ -135,6 +130,20 @@ pub(crate) fn drive_to(node: &str, extra: Option<&serde_json::Value>) -> Task {
         .with_target(node)
         .with_capability(capability::NAVIGATION);
     with_host_extra(nav, extra)
+}
+
+/// The work of a step of `kind` at `target`, with the order's `extra`; `None` for a step
+/// that is only the drive there.
+pub(crate) fn action_at(
+    kind: StepKind,
+    target: &str,
+    extra: Option<&serde_json::Value>,
+) -> Option<Task> {
+    let mut action = Task::new(kind.action_task_type()?).with_target(target);
+    if let Some(cap) = kind.action_capability() {
+        action = action.with_capability(cap);
+    }
+    Some(with_host_extra(action, extra))
 }
 
 /// What the mission that carries `order` out is named by, and the order it serves.

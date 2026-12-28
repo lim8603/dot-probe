@@ -838,7 +838,10 @@ fn a_payload_a_person_sent_on_is_left_to_them() {
     run.until(NAVIGATE, 2);
     run.withdraw("m-1");
     let mission = run.mission();
-    assert_eq!(run.core.redirect_held(mission, "A", None), Ok(run.robot));
+    assert_eq!(
+        run.core.redirect_held(mission, "A", None, &[]),
+        Ok(run.robot)
+    );
     run.tick();
     assert_eq!(refused(&mut run, "P-ALT"), DestinationRefusal::NotOneDrop);
     let end = run.runs_to_its_end();
@@ -1029,7 +1032,9 @@ impl GoesOn {
                 "B"
             }
             Self::SentOnByAPerson => {
-                run.core.redirect_held(mission, "A", None).expect("goes");
+                run.core
+                    .redirect_held(mission, "A", None, &[])
+                    .expect("goes");
                 "A"
             }
             Self::ToAnother => {

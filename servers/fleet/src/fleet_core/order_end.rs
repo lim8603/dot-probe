@@ -481,6 +481,7 @@ impl FleetCore {
             let alarm = overdue_alarm(&external_id, &source, now);
             self.stand_alarm(order_alarm::DEADLINE_CODE, &source, Some(alarm));
         }
+        self.signal_payload_identities();
     }
 
     /// Report an order's state to the upstream system (best effort).
@@ -528,7 +529,7 @@ impl FleetCore {
     fn with_ending_of(&self, report: OrderStatusReport, ending: Ending) -> OrderStatusReport {
         let (location, grounds) = self.host_payload(&ending.at);
         report
-            .with_ending(ending.reason.map(Into::into), Some(location))
+            .with_ending(ending.reason.and_then(EndReason::told), Some(location))
             .with_payload_grounds(grounds)
             .with_equipment_failure(ending.equipment)
     }

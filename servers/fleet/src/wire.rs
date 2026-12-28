@@ -1682,12 +1682,13 @@ pub struct HeldMission {
     pub robot_id: String,
     /// What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·
     /// `upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·
-    /// `solution_stop` · `operator_cancel` · `restart_suspect`.
+    /// `solution_stop` · `operator_cancel` · `restart_suspect` · `payload_mismatch` ·
+    /// `payload_unread`.
     pub cause: String,
     /// `present` (aboard) or `unknown` (at the pickup, or mid pick or drop).
     pub judgement: String,
     /// What its order ends as unless it resumes or is delivered:
-    /// `mission_failed` · `cancelled` · `deadline_exceeded`.
+    /// `mission_failed` · `cancelled` · `deadline_exceeded` · `payload_mismatch`.
     pub outcome: String,
     /// Where the payload is.
     pub place: PayloadPlaceWire,
@@ -1714,6 +1715,43 @@ pub struct HeldMission {
     /// Whether `/resume` takes `between`: the robot, and the protocol of the port it stopped
     /// at, finish a transfer from midway.
     pub can_finish_midway: bool,
+    /// What the robot stands for a word of: `destination` (where the payload is to go) or
+    /// `payload_id` (which payload it is, given to `/payload-id`). Absent where it is held
+    /// for neither.
+    pub waits_for: Option<String>,
+    /// Which payload the order names and which one is aboard. Absent for an order that names
+    /// none and of which none was read.
+    pub payload_identity: Option<HeldPayloadIdentity>,
+}
+
+/// Which payload an order names and which one its robot has.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct HeldPayloadIdentity {
+    /// The identifier the order names.
+    pub expected: Option<String>,
+    /// The one read, or the one a person entered.
+    pub scanned: Option<String>,
+    /// `not_scanned`, `match`, `mismatch`, `unreadable` or `person_confirmed`. Absent where
+    /// there is nothing to compare what was read with.
+    pub state: Option<String>,
+}
+
+impl From<probe_host_interface::HostPayloadIdentity> for HeldPayloadIdentity {
+    fn from(identity: probe_host_interface::HostPayloadIdentity) -> Self {
+        let state = serde_json::to_value(identity.state).ok();
+        Self {
+            expected: identity.expected,
+            scanned: identity.scanned,
+            state: state.and_then(|v| v.as_str().map(str::to_owned)),
+        }
+    }
+}
+
+/// `POST /missions/{id}/payload-id` body: which payload a person found aboard.
+#[derive(Clone, Debug, serde::Deserialize, ToSchema)]
+pub struct EnterPayloadId {
+    /// The identifier on the payload, under the rule of an order's `payload_id`.
+    pub payload_id: String,
 }
 
 /// `POST /missions/{id}/resume` body, which may be left out: where the person found the

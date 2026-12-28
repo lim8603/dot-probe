@@ -31,7 +31,8 @@ export type PolicyKey =
   | 'payload_hold.min_grade'
   | 'payload_hold.exception_report'
   | 'payload_hold.on_stop'
-  | 'payload_hold.on_cancel';
+  | 'payload_hold.on_cancel'
+  | 'payload_hold.on_mismatch';
 
 /**
  * How an option is entered: one of a closed set of words, a state of charge (stored 0 – 1, shown
@@ -111,6 +112,7 @@ export const POLICY_GROUPS: readonly { group: PolicyGroup; options: readonly Pol
         input: choice('refuse_continue', 'refuse_wait', 'accept_hold'),
         def: 'refuse_continue',
       },
+      { key: 'payload_hold.on_mismatch', input: choice('wait', 'carry_on'), def: 'wait' },
     ],
   },
 ];

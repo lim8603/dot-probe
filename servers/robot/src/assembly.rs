@@ -409,6 +409,7 @@ pub fn docking_model(config: &ModelConfig) -> Result<DockingModel, Box<dyn std::
         kinematics: config.kinematics()?.0,
         tuning: config.leg_tuning()?,
         fork: fork.as_ref().map(Fork::from),
+        senses_load: config.attachment.as_ref().is_some_and(factory::senses_load),
     })
 }
 
@@ -1432,6 +1433,7 @@ after_charge = [\"contactor\"]
             senses_payload(&no_load_sensor, true),
             "a sensor checking the port is enough"
         );
+        assert!(!docking_model(&no_load_sensor).unwrap().senses_load);
 
         let load_sensor =
             ModelConfig::from_toml_str(include_str!("../../../deploy/robot-sim/dev-fork.toml"))
@@ -1440,6 +1442,7 @@ after_charge = [\"contactor\"]
             senses_payload(&load_sensor, false),
             "the load sensor is enough"
         );
+        assert!(docking_model(&load_sensor).unwrap().senses_load);
     }
 
     #[test]

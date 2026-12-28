@@ -321,6 +321,8 @@ pub struct Job {
     /// The dock the handshake works the port through, as the layout draws it;
     /// `None` without a handshake.
     pub dock: Option<Dock>,
+    /// What the fleet says is aboard as the robot takes the task.
+    pub told: LoadAboard,
     /// What a pick is to read of the payload it takes on; `None` for nothing.
     pub scan: Option<ScanRequest>,
     /// The node the path leaves by a link out of it, when it has one.
@@ -1331,10 +1333,11 @@ impl Link {
         };
         let leaves = |job: Job| {
             let moving = || self.device_moves && self.starts_at_a_dock(msg);
-            let stays = self
-                .stays
-                .or_else(|| moving().then_some(StaysInDock::DeviceMoves));
-            match stays.filter(|_| job.drives()) {
+            // A charge where the robot stands ends with the drive out of the dock, and looks
+            // at no payload before it.
+            let charges = (job.equipment.as_ref()).is_some_and(|step| step.direction.is_none());
+            let stays = self.stays.filter(|_| job.drives() || charges);
+            match stays.or_else(|| (job.drives() && moving()).then_some(StaysInDock::DeviceMoves)) {
                 Some(stays) => Err(stays.to_string()),
                 None => Ok(job),
             }
@@ -1471,6 +1474,7 @@ impl Link {
             tuning: self.identity.docking.tuning,
             deviation: self.deviation,
             dock,
+            told: load_aboard_from_pb(msg.load.as_ref()),
             scan: msg
                 .scan
                 .as_ref()
@@ -1583,6 +1587,7 @@ impl Link {
             tuning: self.identity.docking.tuning,
             deviation: self.deviation,
             dock: None,
+            told: load_aboard_from_pb(msg.load.as_ref()),
             scan: None,
             leaves: None,
             stays: false,

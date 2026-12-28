@@ -13,7 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use probe_fleet_server::fleet_core::PayloadBusy;
+use probe_fleet_server::fleet_core::{IdEntered, PayloadBusy};
 use probe_fleet_server::payload_hold::{
     EndReason, HoldError, PayloadFound, PayloadPlace, Settlement,
 };
@@ -76,6 +76,7 @@ async fn serve_with(intake: probe_fleet_server::ledger::Intake, confirm: bool) -
 /// The tick task's stand-in: `failed` is held and resumable, `withdrawn` held
 /// but not, and a payload found at equipment is refused; `robot` carries both. With `confirm`, its ledger confirms every
 /// resume at once; without, it holds each and never confirms.
+#[expect(clippy::too_many_lines, reason = "one arm for each command it answers")]
 async fn stand_in_tick(
     mut rx: tokio::sync::mpsc::Receiver<ServerCommand>,
     (failed, withdrawn, robot): (Uuid, Uuid, Uuid),
@@ -84,9 +85,15 @@ async fn stand_in_tick(
     let order = Uuid::new_v4();
     let mut unconfirmed = Vec::new();
     while let Some(command) = rx.recv().await {
+        let ids = (failed, withdrawn, robot, order);
+        let Some(command) = answer_entered(command, ids) else {
+            continue;
+        };
         match command {
             ServerCommand::HeldMissions { reply } => {
                 let _ = reply.send(vec![HeldMission {
+                    waits_for: None,
+                    payload_identity: None,
                     mission_id: failed.to_string(),
                     order_id: order.to_string(),
                     external_id: "MES-1".to_owned(),
@@ -199,6 +206,43 @@ fn resume_answer(
     } else {
         Ok(())
     }
+}
+
+/// The stand-in's answer to an entered identifier: `failed` awaits one, `withdrawn` does
+/// not. Any other command is handed back.
+fn answer_entered(
+    command: ServerCommand,
+    (failed, withdrawn, robot, order): (Uuid, Uuid, Uuid, Uuid),
+) -> Option<ServerCommand> {
+    let ServerCommand::EnterPayloadId {
+        mission_id,
+        payload_id,
+        record,
+        reply,
+        ..
+    } = command
+    else {
+        return Some(command);
+    };
+    if let Some(record) = record {
+        let _ = record.done.send(());
+    }
+    let _ = reply.send(if mission_id == withdrawn {
+        Err(HoldError::NoIdAwaited)
+    } else if mission_id != failed {
+        Err(HoldError::NotHeld)
+    } else {
+        Ok(HeldAct {
+            result: IdEntered {
+                robot,
+                repeated: payload_id == "AGAIN",
+                went_on: true,
+            },
+            order,
+            cause: EndReason::PayloadUnread,
+        })
+    });
+    None
 }
 
 /// The stand-in's answer to a payload settlement: `robot` takes one, `failed`
@@ -692,4 +736,37 @@ async fn the_endings_tally_needs_a_token_and_the_ledger() {
     )
     .await;
     assert_eq!(status, 503, "{body}");
+}
+
+#[tokio::test]
+async fn an_entered_identifier_is_checked_and_answered() {
+    let (port, known) = serve().await;
+    let token = token_as("Operator");
+    let path = |mission: Uuid| format!("/missions/{mission}/payload-id");
+    let held = path(known.failed);
+    let (status, _) = call(port, "POST", &held, r#"{"payload_id":"C-1"}"#, None).await;
+    assert_eq!(status, 401);
+    for (to, body, expected, says) in [
+        (&held, r#"{"payload_id":"C-1"}"#, 200, "robot_id"),
+        (&held, r#"{"payload_id":"AGAIN"}"#, 200, "robot_id"),
+        (&held, r#"{"payload_id":""}"#, 400, "identifier"),
+        (&held, r#"{"payload_id":"C\n1"}"#, 400, "payload_id"),
+        (&held, "{}", 400, "payload_id"),
+        (
+            &path(known.withdrawn),
+            r#"{"payload_id":"C-1"}"#,
+            409,
+            "fleet.no_payload_id_awaited",
+        ),
+        (
+            &path(Uuid::new_v4()),
+            r#"{"payload_id":"C-1"}"#,
+            404,
+            "fleet.mission_not_held",
+        ),
+    ] {
+        let (status, answer) = call(port, "POST", to, body, Some(&token)).await;
+        assert_eq!(status, expected, "{body}: {answer}");
+        assert!(answer.contains(says), "{body}: {answer}");
+    }
 }

@@ -321,8 +321,11 @@ struct Linked {
     fleet: MqttConduitAdapter,
     states: mpsc::Receiver<RobotStateUpdated>,
     events: mpsc::Receiver<RobotTaskEvent>,
-    /// What the robot announces after its first word of this boot.
+    /// What the robot announces, its first word of this boot taken off already: see
+    /// [`Linked::told_anew`].
     introductions: mpsc::Receiver<RobotAnnounce>,
+    /// When it announced that first word, by its own clock.
+    first_told_ms: i64,
     /// The handover it took.
     init: InitRobot,
     capabilities: Vec<String>,
@@ -335,6 +338,20 @@ struct Linked {
 }
 
 impl Linked {
+    /// What the robot announces within `wait` beyond its first word of this boot. The broker
+    /// may bring that word twice: a subscription made as it is published is handed both the
+    /// message retained and the one published.
+    fn told_anew(&self, wait: Duration) -> Option<RobotAnnounce> {
+        let until = Instant::now() + wait;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            let told = self.introductions.recv_timeout(left).ok()?;
+            if told.announced_at_ms != self.first_told_ms {
+                return Some(told);
+            }
+        }
+    }
+
     /// The robot's dock marker stands in its data directory.
     fn stands_docked(&self) -> bool {
         self.robot.data.join("docked").exists()
@@ -452,6 +469,7 @@ impl Linked {
             states,
             events,
             introductions,
+            first_told_ms: announced.announced_at_ms,
             init,
             capabilities: announced.capabilities,
             follows_curves: announced.drive.is_some_and(|d| d.follows_curves),
@@ -760,18 +778,11 @@ fn a_robot_at_work_changes_its_faces_and_tells_them_once_it_stands_empty() {
         1,
     );
     linked.await_state("docked", |s| s.x > 0.55);
-    assert!(
-        linked.introductions.try_recv().is_err(),
-        "told of nothing while at work"
-    );
+    let told = linked.told_anew(Duration::ZERO);
+    assert_eq!(told, None, "told of nothing while at work");
     linked.done(pick);
-    assert!(
-        linked
-            .introductions
-            .recv_timeout(Duration::from_millis(500))
-            .is_err(),
-        "nor with the payload aboard"
-    );
+    let told = linked.told_anew(Duration::from_millis(500));
+    assert_eq!(told, None, "nor with the payload aboard");
     let drop = linked.work("drop", step(load, TransferDirection::Deliver));
     assert_eq!(linked.done(drop).load, Some(false), "set down");
     assert_eq!(told_faces(&linked), [0, 1_571]);
@@ -780,8 +791,7 @@ fn a_robot_at_work_changes_its_faces_and_tells_them_once_it_stands_empty() {
 /// The faces the robot tells its fleet of as it announces itself anew.
 fn told_faces(linked: &Linked) -> Vec<i32> {
     let told = linked
-        .introductions
-        .recv_timeout(Duration::from_secs(30))
+        .told_anew(Duration::from_secs(30))
         .expect("announced again");
     assert_eq!(told.boot_id, linked.init.boot_id, "the same boot");
     told.drive.expect("how it drives").transfer_sides_mrad

@@ -528,6 +528,26 @@ fn held_missions_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn resume_held_doc() {}
 
+/// `POST /missions/{id}/payload-id` — which payload a person found aboard, where
+/// reading it failed. Any access token.
+#[utoipa::path(
+    post,
+    path = "/missions/{id}/payload-id",
+    params(("id" = String, Path, description = "Held mission id")),
+    request_body = wire::EnterPayloadId,
+    responses(
+        (status = 200, description = "Taken: the order's own identifier has the work go on, another holds it as a mismatch. The same entered again answers the same.", body = wire::HeldMissionResumed),
+        (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does"),
+        (status = 400, description = "No identifier, or one an order could not name", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 404, description = "The mission is not held", body = ErrorBody),
+        (status = 409, description = "The mission awaits no identifier", body = ErrorBody),
+        (status = 503, description = "The fleet loop is not running", body = ErrorBody)
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn enter_payload_id_doc() {}
+
 /// `POST /missions/{id}/settle` — a person says where the payload went; the order
 /// ends and the robot is free (TASK-169). Any access token.
 #[utoipa::path(
@@ -681,7 +701,7 @@ fn robot_settings_doc() {}
         (status = 400, description = "No place, or one the running world does not have", body = ErrorBody),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 404, description = "The mission is not held", body = ErrorBody),
-        (status = 409, description = "More than one drive is left: settle it instead", body = ErrorBody),
+        (status = 409, description = "More is left than one place to go to, the payload is not known to be aboard, or the robot cannot put it down there", body = ErrorBody),
         (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]
@@ -854,7 +874,7 @@ fn submit_order_doc() {}
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099), `/robots/{id}/settings` what it makes of the settings its model sets (ADR-088) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/robots/{id}/estop` stops one robot, `/estop/release` releases an emergency stop and `/estop/resume` lets the robots go on (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them, `/missions/{id}/payload-id` says which payload one of them has and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099), `/robots/{id}/settings` what it makes of the settings its model sets (ADR-088) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/robots/{id}/estop` stops one robot, `/estop/release` releases an emergency stop and `/estop/resume` lets the robots go on (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
         version = env!("CARGO_PKG_VERSION")
     ),
     paths(
@@ -885,6 +905,7 @@ fn submit_order_doc() {}
         world_withdraw_doc,
         held_missions_doc,
         resume_held_doc,
+        enter_payload_id_doc,
         settle_held_doc,
         settle_payload_doc,
         confirm_door_closed_doc,
@@ -1025,6 +1046,8 @@ fn submit_order_doc() {}
         wire::HeldMission,
         wire::SettleHeldMission,
         wire::ResumeHeldMission,
+        wire::EnterPayloadId,
+        wire::HeldPayloadIdentity,
         crate::payload_hold::PayloadFound,
         wire::SettleRobotPayload,
         wire::RedirectHeldMission,
@@ -1188,6 +1211,7 @@ mod tests {
             "/world/withdraw",
             "/missions/held",
             "/missions/{id}/resume",
+            "/missions/{id}/payload-id",
             "/missions/{id}/settle",
             "/robots/{id}/payload",
             "/robots/{id}/drive-limits",
