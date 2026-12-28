@@ -42,6 +42,7 @@ import reducer, {
   TIMELINE_LIMIT,
   TRAIL_LIMIT,
   type FleetState,
+  severityOf,
 } from './fleetSlice';
 import type { FleetEvent, FleetUpdate, OrderLive } from './fleetTypes';
 import { loggedOut } from '../auth/authSlice';
@@ -356,7 +357,9 @@ describe('fleet slice — unified timeline', () => {
   it('the alarm badge does not count AlarmCleared (a raise plus its clear is one unread alarm)', () => {
     const state = reducer(
       initialState(),
-      fleetUpdateReceived(frameWith([event('AlarmRaised', 'Alarm'), event('AlarmCleared', 'Alarm')])),
+      fleetUpdateReceived(
+        frameWith([event('AlarmRaised', 'Alarm'), { ...event('AlarmCleared', 'Alarm'), severity: 'Danger' }]),
+      ),
     );
     expect(state.unreadAlarms).toBe(1);
     // The clear stays in the timeline as history.
@@ -550,13 +553,23 @@ describe('fleet slice — secondary filter (stat cells)', () => {
   });
 
   // The severity chips count raised alarms only, so the list a chip opens leaves clears out too.
-  it('keeps AlarmCleared in the alarm lane but out of every severity narrowing', () => {
+  it.each([
+    [null, 'info'],
+    ['Danger', 'critical'],
+  ] as const)('keeps AlarmCleared of grade %s in the alarm lane but out of every severity narrowing', (severity, chip) => {
     const lane: FleetEvent[] = [
-      { ...event('AlarmRaised', 'Alarm'), severity: null },
-      { ...event('AlarmCleared', 'Alarm'), severity: null },
+      { ...event('AlarmRaised', 'Alarm'), severity },
+      { ...event('AlarmCleared', 'Alarm'), severity },
     ];
     expect(filterTimeline(lane, 'alarm')).toHaveLength(2);
-    expect(filterTimeline(lane, 'alarm', 'info').map((e) => e.kind)).toEqual(['AlarmRaised']);
+    expect(filterTimeline(lane, 'alarm', chip).map((e) => e.kind)).toEqual(['AlarmRaised']);
+  });
+
+  it('tells the end of an alarm as information, whatever grade the alarm stood at', () => {
+    for (const severity of ['Critical', 'Danger', 'Warning', null]) {
+      expect(severityOf({ ...event('AlarmCleared', 'Alarm'), severity })).toBe('info');
+    }
+    expect(severityOf({ ...event('AlarmRaised', 'Alarm'), severity: 'Danger' })).toBe('critical');
   });
 });
 

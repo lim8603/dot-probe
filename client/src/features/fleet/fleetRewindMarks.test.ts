@@ -57,6 +57,7 @@ describe('markLevel', () => {
   it('draws a raised alarm as one, a cleared alarm and anything else not', () => {
     expect(markLevel(ev('AlarmRaised', 'Alarm', 0, 'Warning'))).toBe('alarm');
     expect(markLevel(ev('AlarmCleared', 'Alarm', 0))).toBe('info');
+    expect(markLevel({ ...ev('AlarmCleared', 'Alarm', 0), severity: 'Danger' })).toBe('info');
     expect(markLevel(ev('TaskCompleted', 'Mission', 0))).toBe('done');
     expect(markLevel(ev('TaskStarted', 'Mission', 0))).toBe('info');
   });

@@ -1344,6 +1344,7 @@
     "asOf": "as of {{time}}",
     "utilization": "Utilization",
     "utilizationSub": "{{count}}/{{total}} working",
+    "utilizationOff": "{{count}}/{{total}} · {{off}} off",
     "offDuty": "{{count}} out of service",
     "lowestBattery": "Lowest battery",
     "stalled": "Standing at work",

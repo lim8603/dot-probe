@@ -1344,6 +1344,7 @@
     "asOf": "{{time}} 기준",
     "utilization": "가동률",
     "utilizationSub": "{{count}}/{{total}}대 작업중",
+    "utilizationOff": "{{count}}/{{total}}대 · 제외 {{off}}",
     "offDuty": "사용 안 함 {{count}}",
     "lowestBattery": "최저 배터리",
     "stalled": "작업 중 정지",

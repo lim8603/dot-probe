@@ -139,6 +139,47 @@ test('why a sign-in or a request was refused turns over with the page', async ({
   });
 });
 
+test('signing out of a restored session shows no word of the sign-in page in the language of who left', async ({
+  browser,
+  request,
+  cleanup,
+}) => {
+  const username = 'e2e-first-language-left';
+  cleanup.track('users', username);
+  await cleanup.reclaim();
+  await createOperator(request, username);
+
+  await inBrowserOf(browser, 'zh-CN', async (page) => {
+    await page.goto('/login');
+    await signIn(page, username);
+    await page.waitForURL('**/fleet');
+    const saved = page.waitForResponse((r) => r.url().endsWith('/auth/me/language') && r.status() === 204);
+    await pick(page, '한국어');
+    await saved;
+    // Opened again the page has fetched the account's language alone, and the browser's comes late.
+    await page.route('**/locales/zh/**', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await route.continue();
+    });
+    await page.addInitScript(() => {
+      const seen: string[] = [];
+      Object.assign(window, { __titles: seen });
+      new MutationObserver(() => {
+        const title = location.pathname === '/login' ? document.querySelector('h5')?.textContent : null;
+        if (title && seen.at(-1) !== title) seen.push(title);
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+    });
+    await page.reload();
+    await expect(switcher(page)).toHaveText('KO');
+
+    await page.getByRole('button', { name: username }).click();
+    await page.getByRole('menuitem', { name: '로그아웃' }).click();
+    await expectSignInIn(page, 'zh');
+    expect(await page.evaluate(() => (window as unknown as { __titles: string[] }).__titles)).toEqual([TITLE.zh]);
+    await expect(page.locator('form input').first()).toBeFocused();
+  });
+});
+
 test('an account without a language keeps the one it signed in with', async ({ browser, request, cleanup }) => {
   const username = 'e2e-first-language-none';
   cleanup.track('users', username);

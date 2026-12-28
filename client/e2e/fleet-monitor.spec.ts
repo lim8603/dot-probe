@@ -3197,6 +3197,17 @@ test('monitor header - the cells keep their place and width whatever they count'
   await expect(value('battery')).toContainText('AMR-0000-A');
   expect(await places()).toEqual(before);
 
+  // With robots out of service, what the share is of can still be read, in full in the tooltip.
+  robots = large.map((robot, i) => (i < 100 ? { ...robot, enabled: false } : robot));
+  say(frame({ robots, events: [] }));
+  const share = value('utilization').locator('[title]');
+  await expect(share).toHaveText(
+    ko.strip.utilizationOff.replace('{{count}}', '200').replace('{{total}}', '200').replace('{{off}}', '100'),
+  );
+  await expect(share).toHaveAttribute('title', new RegExp(ko.strip.offDuty.replace('{{count}}', '100')));
+  expect(await share.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  expect(await places()).toEqual(before);
+
   // The counts the fleet adds up, from none to a large site's.
   counts = { received: 12_345, completed: 23_456, missions: 23_456, tasks: 98_765 };
   held = Array.from({ length: 12 }, (_, i) => ({ ...HELD_ROWS[0], mission_id: `held-${i}`, since_ms: 4200 - 999 * 60_000 }));

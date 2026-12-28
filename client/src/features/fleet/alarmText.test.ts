@@ -437,6 +437,10 @@ describe('alarmSentence', () => {
       // The timeline's row of the same alarm reads as the alarm does.
       const event = { kind: 'AlarmRaised', code: 'robot_position_implausible', params: { ...params, variant: 'jumped' }, severity: 'Danger' };
       expect(eventDetail(t, event), lng).toBe(lasting);
+      // So does the row of its end, which carries the grade it stood at; one from before it did still reads.
+      const cleared = { ...event, kind: 'AlarmCleared' };
+      expect(eventDetail(t, cleared), lng).toBe(t('alarm.cleared', { sentence: lasting }));
+      expect(eventDetail(t, { ...cleared, severity: null }), lng).toBe(t('alarm.cleared', { sentence: at('Warning', 'jumped') }));
       // A cause the console does not know yet still says what the fleet does about it.
       expect(at('Warning', 'new'), lng).not.toBe('server words');
     }
