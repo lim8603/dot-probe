@@ -94,8 +94,8 @@ impl PioHandle {
         self.inputs.set_transferring(transferring);
     }
 
-    /// Reports a handshake that failed while its payload moved: an emergency stop. It
-    /// stands until the payload is marked no longer moving, then a person resets.
+    /// Reports a handshake that failed while its payload moved: an emergency stop until
+    /// a person resets.
     pub fn report_transfer_fault(&self) {
         self.inputs.report_transfer_fault();
     }
