@@ -5,6 +5,10 @@ use probe_fleet_interface::types::{HOST_EXTRA_KEY, Interrupt, TaskSpec};
 
 use crate::messages::{Action, ActionParameter, BlockingType};
 
+/// The action that ends the order the robot has.
+pub const CANCEL_ORDER: &str = "cancelOrder";
+/// The parameter by which it says which order that is.
+pub const ORDER_ID: &str = "orderId";
 /// The action that has a robot charge. It is done once charging has begun.
 pub const START_CHARGING: &str = "startCharging";
 /// The action that ends it.
@@ -13,14 +17,17 @@ pub const STOP_CHARGING: &str = "stopCharging";
 pub const PICK: &str = "pick";
 /// The parameter by which a `pick` or a `drop` names the type of its load.
 pub const LOAD_TYPE: &str = "loadType";
+/// The parameter by which a `pick` or a `drop` names the port it is at.
+pub const STATION: &str = "stationName";
 /// The fleet's task of charging, which lasts until the fleet calls it off.
 pub const CHARGE: &str = "charge";
 
 /// The actions a robot does on the last node of `task`'s route: none for a task
 /// that only drives. The order gives them their ids.
 ///
-/// `names_load` says whether the robot is to be told the payload type of the work.
-/// What the upstream itself gives as the load type stands.
+/// `takes` says whether the robot lists a parameter with the task's action, and
+/// `names_load` whether it is to be told the payload type of the work. What the upstream
+/// itself gives as the station or the load type stands.
 ///
 /// The standard names the common ones (`pick`, `drop`, `startCharging`), and has
 /// the robot itself talk to the station while they run. A task of another type
@@ -30,9 +37,11 @@ pub const CHARGE: &str = "charge";
 ///
 /// [`AdapterError::UnsupportedCapability`] for what an order has no place for: a
 /// payload slot by its name, a transfer to finish from midway, a door the robot would have
-/// to signal, and equipment that is to let the robot in first (ADR-094 D5).
+/// to signal, equipment that is to let the robot in first (ADR-094 D5), and one port of
+/// several at its node for a robot that takes no station.
 pub fn task_actions(
     task: &TaskSpec,
+    takes: impl Fn(&str) -> bool,
     names_load: impl Fn(&str) -> bool,
 ) -> Result<Vec<Action>, AdapterError> {
     if let Some(slot) = task.equipment.as_ref().and_then(|e| e.slot.as_ref()) {
@@ -64,14 +73,26 @@ pub fn task_actions(
         // The standard gives it no parameter: the robot charges where it stands.
         return Ok(vec![hard(instant(START_CHARGING, String::new()))]);
     }
+    let extra = host_extra(task);
     let mut parameters = Vec::new();
     if let Some(step) = &task.equipment {
-        parameters.push(ActionParameter {
-            key: "stationName".to_owned(),
-            value: step.port.clone().into(),
-        });
+        if takes(STATION) {
+            if !extra.iter().any(|p| p.key == STATION) {
+                parameters.push(ActionParameter {
+                    key: STATION.to_owned(),
+                    value: step.port.clone().into(),
+                });
+            }
+        } else if step.level.is_some() {
+            // Left out, the robot would work whichever port of the node it took for it.
+            return Err(AdapterError::UnsupportedCapability(format!(
+                "port `{}` is one of several at node `{}`, and the robot's factsheet lists no \
+                 `{STATION}` with `{}` to tell it which",
+                step.port, step.contact_node, task.task_type
+            )));
+        }
     }
-    parameters.extend(host_extra(task));
+    parameters.extend(extra);
     if let Some(kind) = task.payload.as_deref().filter(|kind| names_load(kind))
         && !parameters.iter().any(|p| p.key == LOAD_TYPE)
     {
@@ -173,7 +194,8 @@ mod tests {
     #[test]
     fn a_task_that_only_drives_has_no_action() {
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
-        assert_eq!(task_actions(&task, |_| false).unwrap(), Vec::new());
+        let actions = task_actions(&task, |_| true, |_| false);
+        assert_eq!(actions.unwrap(), Vec::new());
     }
 
     #[test]
@@ -184,7 +206,7 @@ mod tests {
                 HOST_EXTRA_KEY,
                 serde_json::json!({"recipe": "R-77", "height_mm": 350}),
             );
-        let actions = task_actions(&task, |_| false).unwrap();
+        let actions = task_actions(&task, |_| true, |_| false).unwrap();
         assert_eq!(actions.len(), 1);
         assert_eq!(actions[0].action_type, "pick");
         assert_eq!(actions[0].blocking_type, BlockingType::Hard);
@@ -202,7 +224,7 @@ mod tests {
     fn a_task_that_names_a_slot_is_refused() {
         let task = TaskSpec::new(Uuid::new_v4(), "pick").with_equipment(step(Some("A2")));
         assert!(matches!(
-            task_actions(&task, |_| false),
+            task_actions(&task, |_| true, |_| false),
             Err(AdapterError::UnsupportedCapability(why)) if why.contains("A2")
         ));
     }
@@ -215,7 +237,7 @@ mod tests {
         step.midway = true;
         let task = TaskSpec::new(Uuid::new_v4(), "pick").with_equipment(step);
         assert!(matches!(
-            task_actions(&task, |_| false),
+            task_actions(&task, |_| true, |_| false),
             Err(AdapterError::UnsupportedCapability(why)) if why.contains("midway")
         ));
     }

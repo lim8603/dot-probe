@@ -219,6 +219,9 @@ struct Play {
     leaves_slowly: bool,
     /// It lets go of an order before it lists the cancel as finished.
     lists_late: bool,
+    /// Its cancelOrder takes no order id, and an order may overtake a cancel on its way to it:
+    /// MQTT keeps the order of one topic alone.
+    unnamed_cancels: bool,
     /// When it lists each cancel it is through with as finished.
     listed_from: BTreeMap<String, f64>,
     /// The most nodes of an order it says it takes, in one message and in all.
@@ -306,6 +309,7 @@ impl Play {
             refuses: [0, 5, 2][dice.below(3)],
             leaves_slowly: dice.once_in(2),
             lists_late: dice.once_in(2),
+            unnamed_cancels: seed.is_multiple_of(3),
             listed_from: BTreeMap::new(),
             most_nodes: [None, Some(3), Some(4)][dice.below(3)],
             refused: Vec::new(),
@@ -638,8 +642,17 @@ impl Play {
     }
 
     fn send_down(&mut self, topic: &'static str, payload: Vec<u8>) {
-        let at = self.arrives(self.down.back().map(|(.., at)| *at));
-        self.down.push_back((topic, payload, at));
+        if !self.unnamed_cancels {
+            let at = self.arrives(self.down.back().map(|(.., at)| *at));
+            self.down.push_back((topic, payload, at));
+            return;
+        }
+        let mut before = self.down.iter().rev();
+        let before = before.find(|(on, ..)| topic != "order" || *on == topic);
+        let before = before.map(|(.., at)| *at);
+        let at = self.arrives(before);
+        let place = self.down.partition_point(|(.., other)| *other <= at);
+        self.down.insert(place, (topic, payload, at));
     }
 
     fn come_online(&mut self) {
@@ -653,6 +666,13 @@ impl Play {
     fn say_facts(&mut self) {
         let header = self.header();
         let mut sheet = factsheet(&header, self.robot.config());
+        if self.unnamed_cancels {
+            let actions = &mut sheet["protocolFeatures"]["mobileRobotActions"];
+            let actions = actions.as_array_mut().unwrap().iter_mut();
+            for action in actions.filter(|a| a["actionType"] == json!("cancelOrder")) {
+                action["actionParameters"] = json!([]);
+            }
+        }
         if let Some(most) = self.most_nodes {
             let limits = &mut sheet["protocolLimits"]["maximumArrayLengths"];
             limits["order.nodes"] = json!(most);
@@ -894,6 +914,23 @@ impl Play {
             }
         }
         let events = self.robot.events();
+        if kind == "cancelOrder" && self.unnamed_cancels {
+            let message: Value = serde_json::from_slice(payload).unwrap();
+            // Left out where there is none.
+            if !message["actions"][0]["actionParameters"].is_null() {
+                self.fail("a cancel names an order to a robot that does not take that");
+            }
+            let over = |a: &ActionState| {
+                matches!(
+                    a.action_status,
+                    ActionStatus::Finished | ActionStatus::Failed
+                )
+            };
+            let on_order = !events.node_states.is_empty() || !events.action_states.iter().all(over);
+            if on_order && !id.starts_with(&format!("{}.", events.order_id)) {
+                self.fail("a cancel of one order ends another");
+            }
+        }
         let mut listed = events.instant_action_states.iter();
         let at_it = self.leaving.as_ref();
         if listed.any(|a| a.action_id == id) || at_it.is_some_and(|(p, _)| action_of(p).0 == id) {
