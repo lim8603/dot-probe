@@ -80,6 +80,14 @@
 //! safety thread, which watches the PIO link at its own rate, stops the robot when
 //! the link drops in that window.
 //!
+//! # The robot's error signal
+//!
+//! The robot shows its error, over the lines it holds, while it is in an emergency stop
+//! and once its run halts for people: standing in the dock or a door it cannot leave by
+//! itself, or with the payload moved. A run that backs out, waits to tell whether the
+//! payload moved, or ends at the entry node shows none, as the robot sees to that by
+//! itself. See ADR-085.
+//!
 //! # Answers
 //!
 //! Equipment answers late: right after the robot's lines change, it still shows
@@ -145,7 +153,7 @@
 
 use probe_device::{PioLink, PioPeer, PioSample};
 
-use crate::plan::{Plan, PlanError, Step, StepAction};
+use crate::plan::{Direction, Plan, PlanError, Step, StepAction};
 
 /// Where the handshake stood when it failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -638,9 +646,6 @@ pub struct Executor {
     /// Only [`hold_departure`](Self::hold_departure) kept the run from driving out or
     /// ending on this cycle.
     departing: bool,
-    /// People took the robot over with the payload changing hands: its error signal
-    /// stays up.
-    taken_over: bool,
     by_hand: ByHand,
     /// What the caller asked for and the next cycle takes up.
     asked: Option<Ask>,
@@ -707,7 +712,6 @@ impl Executor {
             departure_held: false,
             held: HeldStep::default(),
             departing: false,
-            taken_over: false,
             by_hand: ByHand::No,
             asked: None,
             door: DoorSeen::default(),
@@ -740,7 +744,8 @@ impl Executor {
 
     /// Fails the step of a pick or drop under way, on the next cycle, as the robot's own
     /// action, for a robot that has left the work: no step is entered after, or its lines
-    /// would have the equipment go on with the payload. Changes nothing in a run that is
+    /// would have the equipment go on with the payload. One yet to come out of the dock it
+    /// began in ends where it stands. Changes nothing in a run that is
     /// ending already or that moves no payload.
     pub fn leave(&mut self) {
         if self.plan.direction.is_some() {
@@ -907,7 +912,9 @@ impl Executor {
         if self.driving(inputs) {
             bits &= !self.plan.roles.robot_mirror;
         }
-        if (inputs.full_stop || self.taken_over) && self.peer.is_some() {
+        // Halted, the run waits for people with its lines up, and on the cycle it ends no
+        // stop stands yet: whoever drives the run shows these lines on, and no later ones.
+        if (inputs.full_stop || self.state == State::Halted) && self.peer.is_some() {
             bits |= self.plan.roles.robot_error;
         }
         let lines = if self.peer.is_some() {
@@ -948,13 +955,19 @@ impl Executor {
                 false
             }
             Some(Ask::Leave) => {
-                let index = match self.state {
-                    State::Run { index, .. } => Some(index),
-                    State::Connect { .. } if self.carry == Carry::Moving => Some(0),
-                    _ => None,
-                };
-                if let Some(index) = index {
-                    self.fail(inputs, seen, index, Cause::RobotAction, events);
+                match self.state {
+                    State::Run { index, .. } => {
+                        self.fail(inputs, seen, index, Cause::RobotAction, events);
+                    }
+                    State::Connect { .. } if self.carry == Carry::Moving => {
+                        self.fail(inputs, seen, 0, Cause::RobotAction, events);
+                    }
+                    // Yet to come out of the dock: it stays where it stands.
+                    State::Connect { .. } | State::ComeOut { .. } if self.out_first => {
+                        let failure = self.failure(inputs, seen, 0, Cause::RobotAction);
+                        self.halt(failure, events);
+                    }
+                    _ => {}
                 }
                 false
             }
@@ -1134,10 +1147,19 @@ impl Executor {
         }
     }
 
+    /// Where the payload is as the run ends: where a sensor sees it, and once it has landed
+    /// where the transfer took it, unless a sensor read now says it is not there. A port
+    /// that trades no signals, names no material signal or is out of reach reads nothing.
     fn payload(&self, inputs: &Inputs, seen: Seen) -> Payload {
-        match inputs.own_load {
-            Some(true) => Payload::Robot,
-            Some(false) if seen.link_up && seen.bits & self.plan.roles.material != 0 => {
+        let material = self.plan.roles.material;
+        let at_port = (self.plan.signalled() && material != 0 && seen.link_up)
+            .then_some(seen.bits & material != 0);
+        let landed = self.plan.direction.filter(|_| self.landed());
+        match (inputs.own_load, at_port, landed) {
+            (Some(true), ..) | (None, None | Some(false), Some(Direction::Receive)) => {
+                Payload::Robot
+            }
+            (Some(false), Some(true), _) | (_, None | Some(true), Some(Direction::Deliver)) => {
                 Payload::Equipment
             }
             _ => Payload::Unknown,
@@ -1231,7 +1253,6 @@ impl Executor {
         events: &mut Vec<Event>,
     ) {
         self.stop_transfer();
-        self.taken_over = true;
         self.carry = Carry::Moving;
         let failure = self.failure(inputs, seen, index, Cause::RobotAction);
         events.push(Event::TransferFault(failure.cause));

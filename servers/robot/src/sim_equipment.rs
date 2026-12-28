@@ -26,7 +26,7 @@
 //! by whoever sets up the next one, off the device thread. The battery takes up
 //! a newly wired charger the same way.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use probe_device::{
@@ -77,6 +77,8 @@ struct Station {
 #[derive(Debug, Clone)]
 pub struct SimulatedEquipment {
     station: Arc<Mutex<Station>>,
+    /// The robot's lines as the equipment last saw them.
+    robot_lines: Arc<AtomicU8>,
     scenario: Scenario,
     /// How long a port's equipment takes to show each change of its lines, in ms.
     response_ms: u64,
@@ -93,6 +95,7 @@ impl SimulatedEquipment {
     pub fn new(scenario: Scenario) -> Self {
         Self {
             station: Arc::new(Mutex::new(Station::default())),
+            robot_lines: Arc::default(),
             scenario,
             response_ms: probe_handshake::sim::RESPONSE_MS,
             circuit: None,
@@ -131,8 +134,15 @@ impl SimulatedEquipment {
     pub fn responder(&self) -> StationPio {
         StationPio {
             station: Arc::clone(&self.station),
+            robot_lines: Arc::clone(&self.robot_lines),
             current: None,
         }
+    }
+
+    /// The robot's lines as the equipment last saw them.
+    #[must_use]
+    pub fn robot_lines(&self) -> Arc<AtomicU8> {
+        Arc::clone(&self.robot_lines)
     }
 
     /// Where the robot's virtual transfer device moves its payload: the port it
@@ -338,11 +348,13 @@ impl PayloadSensorPort for VirtualPayloadSensor {
 #[derive(Debug)]
 pub struct StationPio {
     station: Arc<Mutex<Station>>,
+    robot_lines: Arc<AtomicU8>,
     current: Option<WorldPio>,
 }
 
 impl PioResponder for StationPio {
     fn respond(&mut self, peer: &PioPeer, outputs: u8) -> PioResponse {
+        self.robot_lines.store(outputs, Ordering::Release);
         if let Ok(mut station) = self.station.try_lock()
             && station.fresh
         {

@@ -297,7 +297,7 @@ fn a_door_closing_on_the_robot_stops_it_and_its_lines_stay_up() {
     );
     assert!(bench.events.contains(&Event::TimedOut(PASS)));
     assert!(executor.is_over());
-    assert_eq!(out.lines, VALID | HOLD);
+    assert_eq!(out.lines, VALID | HOLD | R_ERROR);
     assert_eq!(out.drive, None, "the drive through is withdrawn");
 }
 
@@ -312,7 +312,7 @@ fn a_pass_the_robot_cannot_drive_halts_it_in_the_door() {
     let failure = bench.finished().unwrap_err();
     assert_eq!(failure.phase, Phase::During);
     assert_eq!(failure.cause, Cause::RobotAction);
-    assert_eq!(out.lines, VALID | HOLD);
+    assert_eq!(out.lines, VALID | HOLD | R_ERROR);
     assert_eq!(out.drive, None);
 }
 

@@ -554,6 +554,7 @@ impl Seat {
             link.sense_load(load);
             link.sense_alarms(&raised);
         }
+        self.forget_dock_left_by_hand();
         // A payload taken aboard or set down since, and what that let the robot dock by.
         self.keep_settings();
         self.judge_by_model();
@@ -1285,10 +1286,7 @@ impl Seat {
     fn stays_in_dock(&self, msg: &pb::DispatchRequest) -> Option<StaysInDock> {
         let port = self.feed.port.as_ref()?;
         let ends = self.feed.transfer.as_ref();
-        let left = lock(&port.in_dock);
-        let at = self.feed.motion.borrow().pose;
-        let left = left.as_ref().filter(|left| left.holds(at))?;
-        left.stays(&AboutToLeave {
+        self.left_in_this_dock(port)?.stays(&AboutToLeave {
             device: ends.map(AttachmentEnds::mode),
             lift_mm: ends.and_then(|ends| ends.snapshot().lift_height_mm),
             own_load: self.feed.load().reported(),
@@ -1301,6 +1299,33 @@ impl Seat {
                 .unwrap_or_default(),
             told: load_aboard_from_pb(msg.load.as_ref()),
         })
+    }
+
+    /// What the robot's last work at `port` left it with in the dock it stands in; `None`
+    /// when it stands in none that work ended in.
+    fn left_in_this_dock(&self, port: &PortTools) -> Option<LeftInDock> {
+        let at = self.feed.motion.borrow().pose;
+        lock(&port.in_dock)
+            .as_ref()
+            .filter(|left| left.holds(at))
+            .cloned()
+    }
+
+    /// Forgets the dock the robot's last work ended in once people have driven it out, as
+    /// what hung there is theirs to have seen to: they may drive it on by another dock as
+    /// near.
+    fn forget_dock_left_by_hand(&self) {
+        let duty = *self.feed.duty.borrow();
+        let Some(port) = self.feed.port.as_ref() else {
+            return;
+        };
+        if duty.mode.is_taken_over()
+            && duty.localized
+            && lock(&port.in_dock).is_some()
+            && self.left_in_this_dock(port).is_none()
+        {
+            self.leave_dock();
+        }
     }
 
     /// The robot sets off, out of the dock its last work ended in if it stood in one still:
@@ -1815,7 +1840,8 @@ impl Seat {
     /// meanwhile is let finish first.
     ///
     /// In a dock the module goes on listening to `peer`: the equipment tells whether it
-    /// still sees the payload before the robot drives out.
+    /// still sees the payload before the robot drives out. One people have driven out by
+    /// then listens to nobody.
     fn lower_after_reset(&self, peer: Option<PioPeer>) {
         let Some(port) = self.feed.port.clone() else {
             return;
@@ -1835,6 +1861,7 @@ impl Seat {
                 return;
             }
             if let Some(pio) = pio.as_mut() {
+                let peer = peer.filter(|_| lock(&port.in_dock).is_some());
                 pio.command(PioCommand { peer, lines: 0 });
                 pio.set_transferring(false);
             }
@@ -2035,6 +2062,7 @@ impl Seat {
             docked,
             payload_moves: Some(payload_moves),
             payload_landed: Some(payload_landed),
+            in_dock: Some(&port.in_dock),
             on_task: Some(on_task),
         };
         let ended = port_work::run(robot, step, dock, &docking).await;
@@ -2042,13 +2070,9 @@ impl Seat {
         match ended {
             // A charge stopped early, by the fleet or by people, ends as cancelled.
             Ok(Some(ended)) => {
-                let left = ended
-                    .in_dock
-                    .filter(|_| ended.result.is_err() && step.direction.is_some());
-                if let Some(left) = &left {
+                if let Some(left) = ended.in_dock.as_ref().filter(|_| step.direction.is_some()) {
                     self.lower_after_reset(left.peer());
                 }
-                *lock(&port.in_dock) = left;
                 if ended.moved_off {
                     tracing::warn!("charge: the robot was pulled off the charger while charging");
                 }

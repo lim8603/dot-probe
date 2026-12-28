@@ -82,7 +82,7 @@ fn a_payload_astray_keeps_the_robot_in_the_dock() {
                 "{direction:?}, both sensors reading {seen}"
             );
             assert!(world.events.contains(&Event::PayloadAstray));
-            assert_eq!(out.unwrap().lines, 0);
+            assert_eq!(out.unwrap().lines, R_ERROR);
         }
     }
 }

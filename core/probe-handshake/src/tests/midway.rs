@@ -139,7 +139,8 @@ fn a_failure_holds_the_robot_there_and_is_not_retried() {
             [.., Event::TransferFault(_), Event::Finished(_)]
         ));
         let last = outputs.last().unwrap();
-        assert_eq!((last.lines, last.drive), (VALID, None), "{direction:?}");
+        let held = (VALID | R_ERROR, None);
+        assert_eq!((last.lines, last.drive), held, "{direction:?}");
         assert!(last.transferring);
     }
 }

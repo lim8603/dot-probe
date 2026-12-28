@@ -20,8 +20,8 @@ use probe_fleet_interface::equipment::{
 use probe_fleet_interface::handover::{BundleNotice, features};
 use probe_fleet_interface::types::{AdapterAck, Interrupt, TaskSpec};
 use probe_fleet_interface::{
-    EMERGENCY_STOP, FleetInterfacePort, HANDSHAKE, RobotStateUpdated, RobotTaskEvent, ScanMoment,
-    ScanReport, ScanRequest, ScanSource,
+    EMERGENCY_STOP, FleetInterfacePort, HANDSHAKE, RobotModeState, RobotStateUpdated,
+    RobotTaskEvent, ScanMoment, ScanReport, ScanRequest, ScanSource,
 };
 use probe_world::protocol::{PinnedProtocol, ProtocolBody, StageAction};
 use probe_world::{
@@ -579,4 +579,44 @@ fn nothing_is_read_unasked() {
     let drill = Drill::start(&["normal"]);
     let announced = &drill.seats[0].features;
     assert!(!announced.iter().any(|f| f == features::PAYLOAD_SCAN));
+}
+
+/// A person drives a robot whose payload may hang between it and the port out of the dock:
+/// what hung there is theirs to have seen to, and the robot drives on from wherever they
+/// leave it, be it as near the port as the next dock of a row.
+#[test]
+fn a_robot_a_person_drove_out_of_the_dock_drives_on_from_where_they_leave_it() {
+    let model = MODEL.replace(
+        "[attachment]",
+        "[[devices]]\nid = \"key\"\ntype = \"virtual_operating_switch\"\n\n[attachment]",
+    );
+    let mut drill = Drill::start_as(&model, &["midway"]);
+    let work = pick(&drill.seats[0], 0, &[entry(0), contact(0)]);
+    let work = drill.give(0, &work);
+    assert_eq!(drill.failed(0, work).0, HANDSHAKE);
+    drill.reset(0, "PIO_TRANSFER_FAULT");
+    drill.stays_in_the_dock(0);
+
+    let robot = format!("/robots/{}", drill.seats[0].id);
+    let call = |drill: &Drill, method: &str, path: &str, body: &str| {
+        let path = format!("{robot}/{path}");
+        let (status, body) = drill.entrance.call(method, &path, body).unwrap();
+        assert!((200..300).contains(&status), "{path}: {status} {body}");
+    };
+    let key = "causes/switch_position";
+    call(&drill, "PUT", key, r#"{"position":"manual"}"#);
+    let manual = |s: &RobotStateUpdated| s.mode == RobotModeState::Manual;
+    drill.await_state(0, "on manual", manual);
+    call(
+        &drill,
+        "POST",
+        "drive_by_hand",
+        r#"{"x":0.0,"y":0.0,"theta":0.0}"#,
+    );
+    let back = format!(r#"{{"x":{DEPTH_M},"y":0.0,"theta":0.0}}"#);
+    call(&drill, "POST", "drive_by_hand", &back);
+    call(&drill, "DELETE", key, "");
+    drill.await_state(0, "on automatic", |s| !manual(s));
+
+    drill.drives_out_laden(0);
 }

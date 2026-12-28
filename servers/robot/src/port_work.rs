@@ -99,6 +99,8 @@
 
 use crate::dock_marker::DockMarker;
 use crate::layout_store::Dock;
+use std::sync::PoisonError;
+
 use probe_device::PioSample;
 use probe_fleet_interface::equipment::dock_refusal::{CANNOT_DRIVE_ENTRY, TRANSFER_SIDE_AWAY};
 use probe_fleet_interface::equipment::{
@@ -551,6 +553,8 @@ pub struct PortWork {
     docked: bool,
     /// See [`PortWork::on_dock`].
     on_dock: bool,
+    /// The robot has stood in the dock since this work began.
+    stayed: bool,
     /// People had the robot, or it did not know its place, since it last set off by
     /// itself: it may stand elsewhere in the dock than its drives left it, or out of it.
     handled: bool,
@@ -723,6 +727,7 @@ impl PortWork {
             transfer: None,
             docked: in_dock,
             on_dock: in_dock,
+            stayed: in_dock,
             handled: false,
             reads: (0, now_ms),
             events: Vec::new(),
@@ -1034,6 +1039,7 @@ impl PortWork {
 
     /// What the executor hears this cycle, from what the robot senses.
     fn inputs(&mut self, sensed: &Sensed<'_>) -> Inputs {
+        self.stayed &= self.on_dock;
         self.handled |= self.on_dock && mode_of(&sensed.duty) != Mode::Automatic;
         Inputs {
             now_ms: sensed.now_ms,
@@ -1581,8 +1587,29 @@ impl PortWork {
         };
     }
 
-    /// What the robot stands in the dock with, its work there ended on it; `None` once it
-    /// is out.
+    /// What the robot stands in the dock with, this work ended, where it stood there with
+    /// `before` as it began; `None` for a robot out of the dock, or one done with nothing
+    /// left to tell.
+    ///
+    /// Work that never came out of the dock and moved no payload has found nothing out of
+    /// one that may hang there: `before` stands.
+    #[must_use]
+    pub fn stands_with(&self, before: Option<&LeftInDock>) -> Option<LeftInDock> {
+        let moved_nothing = self.charge.is_some() || self.failed_in == Some(Phase::Before);
+        let as_found = self.on_dock && self.stayed && moved_nothing;
+        before
+            .filter(|before| before.may_hang && as_found)
+            .map(|before| LeftInDock {
+                unheard: before.unheard || before.plan.peer != self.plan.peer,
+                ..before.clone()
+            })
+            .or_else(|| {
+                self.left_in_dock()
+                    .filter(|_| self.failed_in.is_some() && self.charge.is_none())
+            })
+    }
+
+    /// What the robot stands in the dock with, by this work alone; `None` once it is out.
     #[must_use]
     pub fn left_in_dock(&self) -> Option<LeftInDock> {
         self.on_dock.then(|| LeftInDock {
@@ -1591,6 +1618,7 @@ impl PortWork {
                 .fork
                 .map(|fork| (fork.come_in_mm, fork.work_mm, fork.fork.tolerance_mm)),
             may_hang: self.failed_in.is_none_or(|phase| phase == Phase::During),
+            unheard: false,
             dock: self.drawn.clone(),
         })
     }
@@ -2060,6 +2088,9 @@ pub struct LeftInDock {
     /// The work ended with the payload on its way: it may hang between the two until the
     /// sensors say otherwise. One that ended before or after left it at either end.
     may_hang: bool,
+    /// Later work in the dock had the PIO module talk to other equipment: what it hears
+    /// may no longer be this port's, and tells nothing.
+    unheard: bool,
     dock: Dock,
 }
 
@@ -2155,7 +2186,8 @@ impl LeftInDock {
         let at_port = seen
             .pio
             .sample
-            .filter(|sample| port_tells && sample.link == probe_device::PioLink::Connected)
+            .filter(|_| port_tells && !self.unheard)
+            .filter(|sample| sample.link == probe_device::PioLink::Connected)
             .map(|sample| self.plan.from_lines(sample.inputs) & material != 0);
         let aboard = match &seen.told {
             LoadAboard::Empty => Some(false),
@@ -2677,6 +2709,9 @@ pub struct Robot<'a> {
     /// Told once, as the payload has landed, the robot still in the dock. Dropped
     /// untold, the handshake ended before it did.
     pub payload_landed: Option<tokio::sync::oneshot::Sender<()>>,
+    /// What the robot's last work left it with in the dock that ended in: read as this
+    /// work ends, and written over by what it leaves. See [`PortWork::stands_with`].
+    pub in_dock: Option<&'a std::sync::Mutex<Option<LeftInDock>>>,
     /// Whether the robot's link still holds the task the handshake is for; `None`
     /// for a handshake no link runs, which always does.
     pub on_task: Option<&'a (dyn Fn() -> bool + Send + Sync)>,
@@ -2694,7 +2729,7 @@ pub struct Ended {
     /// A person moved the robot from in front of the dock before it drove in: the
     /// handshake ended there, failed, with nothing done.
     pub turned_back: bool,
-    /// The robot stands in the dock its work ended in.
+    /// The robot stands in the dock its work ended in. See [`PortWork::stands_with`].
     pub in_dock: Option<LeftInDock>,
 }
 
@@ -2727,6 +2762,7 @@ impl<'a> Robot<'a> {
             docked: None,
             payload_moves: None,
             payload_landed: None,
+            in_dock: None,
             on_task: None,
         }
     }
@@ -3103,6 +3139,20 @@ async fn taken_over(mut duty: watch::Receiver<DutySample>) {
     let _ = duty.wait_for(|d| d.mode.is_taken_over()).await;
 }
 
+/// Writes what `work`, ended, leaves the robot standing in the dock with over what its
+/// work before did, and returns it.
+fn leave_in_dock(robot: &Robot<'_>, work: &PortWork) -> Option<LeftInDock> {
+    let Some(kept) = robot.in_dock else {
+        return work.stands_with(None);
+    };
+    let at = robot.motion.borrow().pose;
+    let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = kept.take().filter(|before| before.holds(at));
+    let left = work.stands_with(before.as_ref());
+    kept.clone_from(&left);
+    left
+}
+
 /// Shows what `work`'s last cycle did, `now` ms into the handshake: the steps it
 /// entered in the log, and the check after the charge on `shown`.
 fn show_cycle(shown: Option<&watch::Sender<Option<SelfCheck>>>, work: &PortWork, now: u64) {
@@ -3239,7 +3289,7 @@ pub async fn run(
                 stopped: work.stopped(),
                 moved_off: work.moved_off(),
                 turned_back: work.turned_back(),
-                in_dock: work.left_in_dock(),
+                in_dock: leave_in_dock(&robot, &work),
             }));
         }
     }
