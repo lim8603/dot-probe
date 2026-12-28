@@ -6,16 +6,11 @@ politely.
 
 ## Reporting a vulnerability
 
-**Today**, this repository is private. If you can read this file you already have
-access to it, so open an issue here and put `[SECURITY]` at the front of the
-title. An issue in a private repository is visible only to collaborators, which
-is the confidentiality we need at this stage. Do not discuss the details in a
-public channel elsewhere.
-
-**At first release**, GitHub's private vulnerability reporting becomes available
-(it is a public-repository feature and cannot be switched on while this
-repository is private) and takes over as the reporting channel. This section will
-name it, along with a product security contact, before any release ships.
+Report it privately through GitHub: open the **Security** tab of this repository
+and choose **Report a vulnerability**. The report is visible only to you and the
+maintainer, and we can talk it through there and publish an advisory when a fix
+ships. This is the only reporting channel; please do not open a public issue or
+discuss the details in a public channel elsewhere.
 
 Helpful things to include, to whatever extent you have them:
 
@@ -58,13 +53,13 @@ vulnerable, that is in scope — tell us.
 
 ## Supported versions
 
-**Probe has not been released yet.** There is no supported release line, and no
-version of Probe should be treated as production-ready today. This policy
-describes how reports are handled now and how they will be handled at release.
+**Probe 0.1.0 is a pre-release.** There is no supported release line, and no
+version of Probe should be treated as production-ready today. Reports are handled
+against the latest `develop`.
 
 A published support period — how long a given release receives security updates —
 is a product commitment that has not been made yet. It will appear here before
-the first release.
+the first release meant for production use.
 
 ## Software Bill of Materials
 
