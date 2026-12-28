@@ -706,9 +706,9 @@ function ProtectedRoute({ requiredRole, children }): JSX.Element;
 | 항목 | 값 |
 |------|-----|
 | 지원 언어 | 한국어 (ko), 영어 (en), 중국어 (zh) |
-| 기본 언어 | 한국어 |
+| 첫 언어 | 로그인 앞 = 이 브라우저에서 고른 언어 → 브라우저 언어 → 영어 · 로그인 뒤 = 계정의 언어, 없으면 보던 언어(TASK-275) |
 | namespace | `common`, `solution`, `fleet`, `robot`, `analysis`, `layout` |
-| 전환 | AppBar 언어 선택기 → `i18n.changeLanguage()` + MUI locale 동시 전환 |
+| 전환 | AppBar 와 로그인 · 계정 신청 화면의 언어 선택기 → `i18n.changeLanguage()` + MUI locale 동시 전환 |
 
 ```
 client/src/locales/
