@@ -311,7 +311,7 @@ mod tests {
 
         equipment.set_up(&step(TransferDirection::Receive)).unwrap();
         assert_eq!(read_once(&mut reader), None, "it stands at its port still");
-        let port = (equipment.transfer_peer())().unwrap();
+        let port = (equipment.transfer_peer().port)().unwrap();
         port.material.store(false, Ordering::Release);
         let found = read_once(&mut reader).unwrap();
         assert_eq!(

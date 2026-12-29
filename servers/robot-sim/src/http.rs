@@ -3,7 +3,8 @@
 //!
 //! Causes in the world the robots share go in by the world's own path: a door's
 //! faults by the door's placement id, on the process's door world
-//! ([`probe_robot_server::sim_doors`]), which every robot here passes. See ADR-102.
+//! ([`probe_robot_server::sim_doors`]), which every robot here passes (ADR-102), and how
+//! the equipment of a port behaves by the port's id ([`PortScenarios`]).
 //!
 //! It lives in this process, never in `robot-serve`: a robot on site carries no way
 //! to fake a fault. Each cause goes in as a virtual device's input
@@ -27,6 +28,7 @@ use axum::routing::{get, post, put};
 use probe_auth::TokenType;
 use probe_robot_server::causes::{CAUSE_NAMES, Cause, CauseBoard, CauseError};
 use probe_robot_server::sim_doors::{DOOR_FAULT_NAMES, DoorFault, DoorFaultError, DoorWorld};
+use probe_robot_server::sim_equipment::{MovedTo, PortScenarios};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -120,6 +122,7 @@ impl TokenVerifier {
 struct AppState {
     robots: Arc<Vec<SimRobot>>,
     doors: Arc<DoorWorld>,
+    ports: Arc<PortScenarios>,
     collisions: Collisions,
     verifier: Arc<TokenVerifier>,
 }
@@ -133,14 +136,17 @@ impl AppState {
 
 /// The router: `GET /robots`, `GET /robots/{robot_id}/causes`,
 /// `PUT` and `DELETE /robots/{robot_id}/causes/{cause}`, `POST /robots/{robot_id}/reset` (`?held_s=`),
-/// `POST /robots/{robot_id}/drive_by_hand`,
+/// `POST /robots/{robot_id}/drive_by_hand`, `POST /robots/{robot_id}/move_payload`,
 /// for the doors of `doors`, `GET /world/doors` and `PUT` and
-/// `DELETE /world/doors/{equipment_id}/causes/{cause}`, and `GET /world/collisions`.
+/// `DELETE /world/doors/{equipment_id}/causes/{cause}`, for the ports of `ports`,
+/// `GET /world/ports` and `PUT` and `DELETE /world/ports/{port}/scenario`, and
+/// `GET /world/collisions`.
 ///
 /// `verifier` is required, not optional, so no path serves this unauthenticated.
 pub fn router(
     robots: Arc<Vec<SimRobot>>,
     doors: Arc<DoorWorld>,
+    ports: Arc<PortScenarios>,
     collisions: Collisions,
     verifier: Arc<TokenVerifier>,
 ) -> Router {
@@ -159,6 +165,10 @@ pub fn router(
             "/robots/{robot_id}/drive_by_hand",
             post(drive_by_hand).options(preflight),
         )
+        .route(
+            "/robots/{robot_id}/move_payload",
+            post(move_payload).options(preflight),
+        )
         .route("/world/doors", get(list_doors).options(preflight))
         .route(
             "/world/doors/{equipment_id}/causes/{cause}",
@@ -166,10 +176,16 @@ pub fn router(
                 .delete(fix_door_fault)
                 .options(preflight),
         )
+        .route("/world/ports", get(list_ports).options(preflight))
+        .route(
+            "/world/ports/{port}/scenario",
+            put(put_scenario).delete(clear_scenario).options(preflight),
+        )
         .route("/world/collisions", get(list_collisions).options(preflight))
         .with_state(AppState {
             robots,
             doors,
+            ports,
             collisions,
             verifier,
         })
@@ -401,6 +417,102 @@ async fn drive_by_hand(
     })
 }
 
+/// Where a person puts the payload.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MovePayload {
+    to: PutOn,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PutOn {
+    Robot,
+    Port,
+    Away,
+}
+
+/// A person moving the payload by hand, off the robot, the port it faces or from between
+/// the two: onto the robot, onto that port (409 without one), or away from both.
+async fn move_payload(
+    State(state): State<AppState>,
+    Path(robot_id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Err(denial) = state.verifier.authorize(&headers) {
+        return with_cors(denial.response());
+    }
+    let Some(robot) = state.robot(&robot_id) else {
+        return with_cors(no_robot());
+    };
+    let to = match serde_json::from_slice(&body) {
+        Ok(MovePayload { to: PutOn::Robot }) => MovedTo::Robot,
+        Ok(MovePayload { to: PutOn::Port }) => MovedTo::Port,
+        Ok(MovePayload { to: PutOn::Away }) => MovedTo::Away,
+        Err(e) => {
+            return with_cors((StatusCode::UNPROCESSABLE_ENTITY, e.to_string()).into_response());
+        }
+    };
+    with_cors(match robot.board.move_payload(to) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => refused(&e),
+    })
+}
+
+/// How the equipment of a port behaves.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Behaves {
+    scenario: String,
+}
+
+/// The ports told to behave another way than the robots' own models say.
+async fn list_ports(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(denial) = state.verifier.authorize(&headers) {
+        return with_cors(denial.response());
+    }
+    let ports = state.ports.standing().into_iter();
+    let ports: Vec<Value> = ports
+        .map(|(port, scenario)| json!({ "port": port, "scenario": scenario }))
+        .collect();
+    with_cors(axum::Json(json!({ "ports": ports })).into_response())
+}
+
+/// Has the equipment of the port behave as `scenario` says (`normal`, `stall:N`, `error:N`,
+/// `silent`, `misplaced`, `midway`), from the next work there on. No port is refused for
+/// its id: the simulator learns of one only as a robot comes to work at it.
+async fn put_scenario(
+    State(state): State<AppState>,
+    Path(port): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Err(denial) = state.verifier.authorize(&headers) {
+        return with_cors(denial.response());
+    }
+    let put = serde_json::from_slice(&body)
+        .map_err(|e| e.to_string())
+        .and_then(|Behaves { scenario }| state.ports.put(&port, &scenario));
+    with_cors(match put {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(why) => (StatusCode::UNPROCESSABLE_ENTITY, why).into_response(),
+    })
+}
+
+/// Has the port behave as the robots' own models say again.
+async fn clear_scenario(
+    State(state): State<AppState>,
+    Path(port): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(denial) = state.verifier.authorize(&headers) {
+        return with_cors(denial.response());
+    }
+    state.ports.clear(&port);
+    with_cors(StatusCode::NO_CONTENT.into_response())
+}
+
 /// Every door a robot here has met or a fault stands on: whether it stands open,
 /// `null` until a robot meets it, and its faults; with the faults a door takes.
 async fn list_doors(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -571,7 +683,13 @@ mod tests {
         let verifier = Arc::new(TokenVerifier::from_secret(SECRET));
         let doors = Arc::new(DoorWorld::default());
         (
-            router(Arc::new(robots), doors, Collisions::default(), verifier),
+            router(
+                Arc::new(robots),
+                doors,
+                Arc::default(),
+                Collisions::default(),
+                verifier,
+            ),
             id,
             process,
         )
@@ -598,6 +716,40 @@ mod tests {
         (status, String::from_utf8_lossy(&bytes).into_owned())
     }
 
+    /// A port behaves another way from the word of a scenario on until it is taken back, and
+    /// a payload is moved by hand on a robot that senses one only.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_port_is_told_how_to_behave_and_a_payload_moved_by_hand() {
+        let (app, id, _process) = app();
+        let admin = token("Administrator", "fleet_access");
+        let call = |method, uri: &'static str, body| call(&app, method, uri, Some(&admin), body);
+        let scenario = "/world/ports/pl-1-A1/scenario";
+
+        let (status, _) = call("PUT", scenario, r#"{"scenario":"error:6"}"#).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, ports) = call("GET", "/world/ports", "").await;
+        assert_eq!(
+            ports,
+            r#"{"ports":[{"port":"pl-1-A1","scenario":"error:6"}]}"#
+        );
+        let (status, _) = call("PUT", scenario, r#"{"scenario":"sideways"}"#).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let (status, _) = call("DELETE", scenario, "").await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, ports) = call("GET", "/world/ports", "").await;
+        assert_eq!(ports, r#"{"ports":[]}"#);
+
+        let by_hand = format!("/robots/{id}/move_payload");
+        for (body, expected) in [
+            (r#"{"to":"robot"}"#, StatusCode::CONFLICT),
+            (r#"{"to":"roof"}"#, StatusCode::UNPROCESSABLE_ENTITY),
+        ] {
+            let (status, why) =
+                super::tests::call(&app, "POST", &by_hand, Some(&admin), body).await;
+            assert_eq!(status, expected, "{body}: {why}");
+        }
+    }
+
     #[tokio::test]
     async fn every_route_wants_a_fleet_token_from_a_simulation_role() {
         let (app, id, _robot) = app();
@@ -607,6 +759,10 @@ mod tests {
             ("PUT", format!("/robots/{id}/causes/estop_pressed")),
             ("DELETE", format!("/robots/{id}/causes/estop_pressed")),
             ("POST", format!("/robots/{id}/reset")),
+            ("POST", format!("/robots/{id}/move_payload")),
+            ("GET", "/world/ports".to_owned()),
+            ("PUT", "/world/ports/A1/scenario".to_owned()),
+            ("DELETE", "/world/ports/A1/scenario".to_owned()),
             ("GET", "/world/doors".to_owned()),
             ("PUT", "/world/doors/door-1/causes/stuck_closed".to_owned()),
             (

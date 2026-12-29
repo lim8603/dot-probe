@@ -13,6 +13,10 @@
 //! world whose ports outlast tasks and robots, so a payload one robot leaves is
 //! there for the next, belongs to the simulator. See ADR-085.
 //!
+//! A simulation has a port behave another way while it runs ([`PortScenarios`]), as
+//! equipment that fails and is mended, and has a person move the payload by hand
+//! ([`SimulatedEquipment::move_payload`]). See ADR-101.
+//!
 //! A charger a charging step sets up is wired to the robot's battery through its
 //! charge contactor ([`ChargeCircuit`]): the pack charges while the charger's
 //! output is on and the contactor closed, and a full pack ends the charge.
@@ -26,8 +30,9 @@
 //! by whoever sets up the next one, off the device thread. The battery takes up
 //! a newly wired charger the same way.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use probe_device::{
     Connectable, DeviceDriver, DeviceError, DeviceInfo, IdentificationCapability,
@@ -73,6 +78,66 @@ struct Station {
     label: Option<String>,
 }
 
+/// How ports behave where a simulation says so, by port id, in place of the scenario of
+/// the robot that works there: from the next work at the port on.
+#[derive(Debug, Default)]
+pub struct PortScenarios(Mutex<BTreeMap<String, (String, Scenario)>>);
+
+/// The process's ports.
+static PORTS: LazyLock<Arc<PortScenarios>> = LazyLock::new(Arc::default);
+
+impl PortScenarios {
+    /// The ports every simulated robot of this process works at.
+    #[must_use]
+    pub fn process() -> Arc<Self> {
+        Arc::clone(&PORTS)
+    }
+
+    /// Has `port` behave as `scenario` says, as [`Scenario`] is written.
+    ///
+    /// # Errors
+    /// No such scenario; the port behaves as before then.
+    pub fn put(&self, port: &str, scenario: &str) -> Result<(), String> {
+        let parsed = scenario.parse()?;
+        let said = (scenario.trim().to_owned(), parsed);
+        self.lock().insert(port.to_owned(), said);
+        Ok(())
+    }
+
+    /// Has `port` behave as each robot's own scenario says again.
+    pub fn clear(&self, port: &str) {
+        self.lock().remove(port);
+    }
+
+    /// The ports a scenario stands on, each with the scenario as it was written.
+    #[must_use]
+    pub fn standing(&self) -> Vec<(String, String)> {
+        let ports = self.lock();
+        let said = ports.iter().map(|(port, (said, _))| (port, said));
+        said.map(|(port, said)| (port.clone(), said.clone()))
+            .collect()
+    }
+
+    fn of(&self, port: &str) -> Option<Scenario> {
+        self.lock().get(port).map(|(_, scenario)| *scenario)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<String, (String, Scenario)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Where a person puts a payload they move by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MovedTo {
+    /// Onto the robot.
+    Robot,
+    /// Onto the port the robot faces.
+    Port,
+    /// Off both.
+    Away,
+}
+
 /// Sets up the ports a simulated robot works at. See the module documentation.
 #[derive(Debug, Clone)]
 pub struct SimulatedEquipment {
@@ -86,6 +151,10 @@ pub struct SimulatedEquipment {
     circuit: Option<ChargeCircuit>,
     /// The doors on its routes.
     doors: Arc<DoorWorld>,
+    /// The ports that behave otherwise than `scenario`.
+    ports: Arc<PortScenarios>,
+    /// Whether the robot carries a payload, as its load sensor reads.
+    carried: Arc<AtomicBool>,
 }
 
 impl SimulatedEquipment {
@@ -100,6 +169,8 @@ impl SimulatedEquipment {
             response_ms: probe_handshake::sim::RESPONSE_MS,
             circuit: None,
             doors: DoorWorld::process(),
+            ports: PortScenarios::process(),
+            carried: Arc::default(),
         }
     }
 
@@ -118,6 +189,13 @@ impl SimulatedEquipment {
     #[must_use]
     pub fn with_doors(mut self, doors: Arc<DoorWorld>) -> Self {
         self.doors = doors;
+        self
+    }
+
+    /// Works at the ports of `ports` in place of the process's.
+    #[must_use]
+    pub fn with_ports(mut self, ports: Arc<PortScenarios>) -> Self {
+        self.ports = ports;
         self
     }
 
@@ -150,15 +228,37 @@ impl SimulatedEquipment {
     #[must_use]
     pub fn transfer_peer(&self) -> TransferPeer {
         let station = Arc::clone(&self.station);
-        Box::new(move || {
-            let station = lock(&station);
-            let material = station.facing.as_ref().and_then(Facing::material)?;
-            let material = station.part_way.clone().unwrap_or(material);
-            Some(PortSide {
-                material,
-                surface_mm: station.surface_mm,
-            })
-        })
+        TransferPeer {
+            port: Box::new(move || {
+                let station = lock(&station);
+                let material = station.facing.as_ref().and_then(Facing::material)?;
+                let material = station.part_way.clone().unwrap_or(material);
+                Some(PortSide {
+                    material,
+                    surface_mm: station.surface_mm,
+                })
+            }),
+            carried: Arc::clone(&self.carried),
+        }
+    }
+
+    /// A person moves the payload by hand, from wherever it is to `to`: the robot's load
+    /// sensor and the port read it there from then on.
+    ///
+    /// # Errors
+    /// The robot faces no port to put it on.
+    pub fn move_payload(&self, to: MovedTo) -> Result<(), String> {
+        let mut station = lock(&self.station);
+        let port = station.facing.as_ref().and_then(Facing::material);
+        if to == MovedTo::Port && port.is_none() {
+            return Err("the robot faces no port".into());
+        }
+        if let Some(port) = port {
+            port.store(to == MovedTo::Port, Ordering::Release);
+        }
+        station.part_way = None;
+        self.carried.store(to == MovedTo::Robot, Ordering::Release);
+        Ok(())
     }
 
     /// A payload sensor `id` of the robot's, reading whether the port it faces
@@ -185,13 +285,14 @@ impl SimulatedEquipment {
         VirtualIdentifierReader::new(id.into(), Arc::clone(&self.station), capabilities)
     }
 
-    /// Puts the robot in front of the port of `step`, behaving as the equipment's
-    /// scenario says.
+    /// Puts the robot in front of the port of `step`, behaving as its own scenario says
+    /// ([`PortScenarios`]), and without one as the equipment's.
     ///
     /// # Errors
     /// The step runs no handshake, or its port cannot be built.
     pub fn set_up(&self, step: &EquipmentStep) -> Result<(), String> {
-        self.set_up_as(step, self.scenario)
+        let own = self.ports.of(&step.port);
+        self.set_up_as(step, own.unwrap_or(self.scenario))
     }
 
     /// [`SimulatedEquipment::set_up`] with the port behaving as `scenario` says.
@@ -754,12 +855,12 @@ mod tests {
             let peer = equipment.transfer_peer();
             let work = step("A1", transfer_body(), Some(direction));
             equipment.set_up(&work).unwrap();
-            let faced = peer().unwrap().material;
+            let faced = (peer.port)().unwrap().material;
             assert_eq!(faced.swap(!before, Ordering::AcqRel), before);
             sensor.read().unwrap();
             assert_eq!(sensor.payload(), Some(before), "{direction:?}: part way");
             assert_eq!(
-                peer().unwrap().material.load(Ordering::Acquire),
+                (peer.port)().unwrap().material.load(Ordering::Acquire),
                 !before,
                 "the device moved it once"
             );
@@ -769,7 +870,10 @@ mod tests {
                 ..work
             };
             equipment.set_up(&finish).unwrap();
-            peer().unwrap().material.store(!before, Ordering::Release);
+            (peer.port)()
+                .unwrap()
+                .material
+                .store(!before, Ordering::Release);
             sensor.read().unwrap();
             assert_eq!(
                 sensor.payload(),
@@ -777,6 +881,60 @@ mod tests {
                 "{direction:?}: the port's own"
             );
         }
+    }
+
+    /// A payload that stopped part way reads wherever a person puts it, on both sides.
+    #[test]
+    fn a_payload_moved_by_hand_reads_where_it_was_put() {
+        let equipment = SimulatedEquipment::new(Scenario::Midway);
+        assert!(equipment.move_payload(MovedTo::Port).is_err(), "no port");
+        let mut sensor = equipment.payload_sensor("scan");
+        sensor.connect(Duration::ZERO).unwrap();
+        let peer = equipment.transfer_peer();
+        let pick = step("A1", transfer_body(), Some(TransferDirection::Receive));
+        for (to, aboard, on_port) in [
+            (MovedTo::Robot, true, false),
+            (MovedTo::Port, false, true),
+            (MovedTo::Away, false, false),
+        ] {
+            equipment.set_up(&pick).unwrap();
+            (peer.port)()
+                .unwrap()
+                .material
+                .store(false, Ordering::Release);
+            peer.carried.store(true, Ordering::Release);
+
+            equipment.move_payload(to).unwrap();
+
+            sensor.read().unwrap();
+            assert_eq!(sensor.payload(), Some(on_port), "{to:?}: the port");
+            assert_eq!(peer.carried.load(Ordering::Acquire), aboard, "{to:?}");
+            assert_eq!(
+                (peer.port)().unwrap().material.load(Ordering::Acquire),
+                on_port,
+                "{to:?}: the robot's device moves it from there"
+            );
+        }
+    }
+
+    /// A port behaves as it was told to, for every robot, until it is told no more.
+    #[test]
+    fn a_port_behaves_as_a_simulation_says_until_it_is_mended() {
+        let ports = Arc::new(PortScenarios::default());
+        let equipment = SimulatedEquipment::new(Scenario::Normal).with_ports(Arc::clone(&ports));
+        let part_way = |port: &str| {
+            let pick = step(port, transfer_body(), Some(TransferDirection::Receive));
+            equipment.set_up(&pick).unwrap();
+            lock(&equipment.station).part_way.is_some()
+        };
+        assert!(ports.put("A1", "sideways").is_err());
+        assert!(!part_way("A1"));
+        ports.put("A1", "midway").unwrap();
+        assert_eq!(ports.standing(), [("A1".into(), "midway".into())]);
+        assert!(part_way("A1"));
+        assert!(!part_way("A2"), "another port");
+        ports.clear("A1");
+        assert!(!part_way("A1"));
     }
 
     #[test]

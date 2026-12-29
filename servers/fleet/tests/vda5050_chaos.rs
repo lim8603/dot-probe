@@ -937,6 +937,9 @@ impl Play {
             return;
         }
         if kind == "stopCharging" {
+            if events.charging && !id.starts_with(&format!("{}.", events.order_id)) {
+                self.fail("the end of one charge ends another");
+            }
             self.take_pause(payload);
             return;
         }
