@@ -1,5 +1,6 @@
 import { expect, test } from './fixtures';
 import { apiToken, rowByName } from './helpers';
+import { SEED } from './seed-data';
 
 /**
  * Payload pattern B live-server e2e. Assumptions and helpers: ./helpers.ts.
@@ -242,7 +243,7 @@ test('payload unit - its place and uses are listed, and a person corrects each a
   await page.getByRole('option', { name: '포트', exact: true }).click();
   await expect(submit).toBeDisabled();
   await dialog.locator('[data-place-solution]').click();
-  await page.getByRole('option').filter({ hasText: 'BATT-50' }).first().click();
+  await page.getByRole('option').filter({ hasText: SEED.solution }).first().click();
   await dialog.locator('[data-place-id]').click();
   const port = page.getByRole('option').first();
   const label = (await port.innerText()).split(' · ')[0];
@@ -250,7 +251,7 @@ test('payload unit - its place and uses are listed, and a person corrects each a
   await submit.click();
   await expect(dialog).toBeHidden();
   await expect(row).toContainText(`포트 ${label}`);
-  await expect(row.getByTitle(new RegExp(`^포트 ${label} · .*BATT-50`))).toBeVisible();
+  await expect(row.getByTitle(new RegExp(`^포트 ${label} · .*${SEED.solution}`))).toBeVisible();
   expect(await unit()).toMatchObject({ usage_count: 1, place_kind: 'port', place_id: label });
 
   // Used and moved while the dialog is open: neither is written over, and the dialog shows them.
