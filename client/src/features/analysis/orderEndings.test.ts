@@ -35,15 +35,15 @@ describe('actRows', () => {
       ],
     });
     expect(actRows(current, wide)).toEqual([
-      { key: 'task_failed', counts: { held: 0, resumed: 4, settled: 5, redirected: 1 }, total: 10, previous: 7 },
-      { key: 'emergency_stop', counts: { held: 0, resumed: 7, settled: 0, redirected: 0 }, total: 7, previous: 2 },
-      { key: 'operator_cancel', counts: { held: 2, resumed: 0, settled: 0, redirected: 0 }, total: 2, previous: 0 },
+      { key: 'task_failed', counts: { held: 0, resumed: 4, settled: 5, redirected: 1 }, other: 0, total: 10, previous: 7 },
+      { key: 'emergency_stop', counts: { held: 0, resumed: 7, settled: 0, redirected: 0 }, other: 0, total: 7, previous: 2 },
+      { key: 'operator_cancel', counts: { held: 2, resumed: 0, settled: 0, redirected: 0 }, other: 0, total: 2, previous: 0 },
       // Seen only in the period before: kept, so a cause that went away shows it.
-      { key: 'circuit_breaker', counts: { held: 0, resumed: 0, settled: 0, redirected: 0 }, total: 0, previous: 3 },
+      { key: 'circuit_breaker', counts: { held: 0, resumed: 0, settled: 0, redirected: 0 }, other: 0, total: 0, previous: 3 },
     ]);
   });
 
-  it('keeps acts recorded before their cause as a row of its own, and counts an act it does not know in the total', () => {
+  it('keeps acts recorded before their cause as a row of its own, and counts an act it does not know as other', () => {
     const rows = actRows(
       tally({
         acts: [
@@ -53,7 +53,7 @@ describe('actRows', () => {
       }),
       null,
     );
-    expect(rows).toEqual([{ key: null, counts: { held: 0, resumed: 2, settled: 0, redirected: 0 }, total: 3, previous: null }]);
+    expect(rows).toEqual([{ key: null, counts: { held: 0, resumed: 2, settled: 0, redirected: 0 }, other: 1, total: 3, previous: null }]);
   });
 });
 
@@ -78,9 +78,9 @@ describe('payloadRows', () => {
       ],
     });
     expect(payloadRows(current, wide)).toEqual([
-      { key: 'on_robot', counts: { failed: 6, partially_completed: 0, cancelled: 2, deadline_exceeded: 0 }, total: 8, previous: 4 },
-      { key: 'unknown', counts: { failed: 3, partially_completed: 0, cancelled: 0, deadline_exceeded: 0 }, total: 3, previous: 0 },
-      { key: null, counts: { failed: 0, partially_completed: 0, cancelled: 0, deadline_exceeded: 1 }, total: 1, previous: 0 },
+      { key: 'on_robot', counts: { failed: 6, partially_completed: 0, cancelled: 2, deadline_exceeded: 0 }, other: 0, total: 8, previous: 4 },
+      { key: 'unknown', counts: { failed: 3, partially_completed: 0, cancelled: 0, deadline_exceeded: 0 }, other: 0, total: 3, previous: 0 },
+      { key: null, counts: { failed: 0, partially_completed: 0, cancelled: 0, deadline_exceeded: 1 }, other: 0, total: 1, previous: 0 },
     ]);
   });
 });
@@ -100,17 +100,56 @@ describe('unfinishedRows', () => {
       {
         key: 'task_failed',
         counts: { failed: 11, partially_completed: 3, cancelled: 0, deadline_exceeded: 0 },
+        other: 0,
         total: 14,
         previous: null,
       },
       {
         key: 'operator_cancel',
         counts: { failed: 0, partially_completed: 0, cancelled: 5, deadline_exceeded: 0 },
+        other: 0,
         total: 5,
         previous: null,
       },
     ]);
-    expect(endingTotals(current)).toEqual({ completed: 120, unfinished: 19 });
+    expect(endingTotals(current)).toEqual({ completed: 120, unfinished: 19, rejected: 0 });
+  });
+
+  it('counts an order refused at intake apart from the unfinished ones, in the period before too', () => {
+    const current = tally({
+      endings: [
+        { state: 'completed', orders: 42 },
+        { state: 'failed', orders: 2 },
+        { state: 'rejected', orders: 1 },
+      ],
+    });
+    const wide = tally({
+      days: 14,
+      endings: [
+        { state: 'failed', orders: 3 },
+        { state: 'rejected', orders: 9 },
+      ],
+    });
+    const row = {
+      key: null,
+      counts: { failed: 2, partially_completed: 0, cancelled: 0, deadline_exceeded: 0 },
+      other: 0,
+      total: 2,
+      previous: 1,
+    };
+    expect(unfinishedRows(current, wide)).toEqual([row]);
+    expect(payloadRows(current, wide)).toEqual([row]);
+    expect(endingTotals(current)).toEqual({ completed: 42, unfinished: 2, rejected: 1 });
+  });
+
+  it('counts a state it does not know as other, so the columns add up to the total', () => {
+    const current = tally({
+      endings: [
+        { state: 'failed', end_reason: 'task_failed', orders: 2 },
+        { state: 'superseded', end_reason: 'task_failed', orders: 3 },
+      ],
+    });
+    expect(unfinishedRows(current, null)).toMatchObject([{ counts: { failed: 2 }, other: 3, total: 5 }]);
   });
 });
 

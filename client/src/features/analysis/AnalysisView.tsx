@@ -161,6 +161,8 @@ function CountCard<C extends string>({
   cardId: string;
 }) {
   const { t } = useTranslation('fleet');
+  // Shown only where the server counted under a word this console has no column for.
+  const hasOther = rows.some((row) => row.other > 0);
   return (
     <Paper variant="outlined" data-analysis-card={cardId} sx={{ borderRadius: 2.5, overflow: 'hidden', minWidth: 0 }}>
       {loading ? <LinearProgress sx={{ height: 2 }} /> : <Box sx={{ height: 2 }} />}
@@ -187,6 +189,7 @@ function CountCard<C extends string>({
                     {columnLabel(column)}
                   </TableCell>
                 ))}
+                {hasOther && <TableCell sx={{ ...NUM_SX, fontSize: fs.tableHead }}>{t('analysis.other')}</TableCell>}
                 <TableCell sx={{ ...NUM_SX, fontSize: fs.tableHead }}>{t('analysis.thisPeriod', { count: days })}</TableCell>
                 <Tooltip title={t('analysis.previousTip')} describeChild>
                   <TableCell sx={{ ...NUM_SX, fontSize: fs.tableHead }}>
@@ -206,6 +209,11 @@ function CountCard<C extends string>({
                       {row.counts[column]}
                     </TableCell>
                   ))}
+                  {hasOther && (
+                    <TableCell data-analysis-other sx={{ ...NUM_SX, fontSize: fs.body, color: row.other ? 'text.primary' : 'text.secondary' }}>
+                      {row.other}
+                    </TableCell>
+                  )}
                   <TableCell sx={{ ...NUM_SX, fontSize: fs.body, fontWeight: 700 }}>{row.total}</TableCell>
                   <TableCell sx={{ ...NUM_SX, fontSize: fs.body, color: 'text.secondary' }}>{row.previous ?? '—'}</TableCell>
                   <TableCell sx={{ ...NUM_SX, fontSize: fs.body }} data-analysis-change>
@@ -325,6 +333,7 @@ export default function AnalysisView() {
               totals && (
                 <Typography data-analysis-totals sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
                   {t('analysis.unfinished.totals', totals)}
+                  {totals.rejected > 0 && ` · ${t('analysis.unfinished.rejected', { rejected: totals.rejected })}`}
                 </Typography>
               )
             }
