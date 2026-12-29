@@ -1,4 +1,4 @@
-//! The signal map over REST: the graded cells, the dead zones and the link drops of the layout
+//! The signal map over REST: the graded cells, the dead zones and the link drops of the map
 //! the fleet runs on.
 //!
 //! None of it waits for the fleet loop, and the cells are read from the database at most once
@@ -55,7 +55,7 @@ struct Reading {
     ledger: Ledger,
     map: Arc<SignalMap>,
     days: u32,
-    /// `None` while the fleet has no layout: there is no map to show.
+    /// `None` while the fleet has no layout, and so no map to show.
     asked: Option<Asked>,
 }
 
@@ -78,8 +78,8 @@ impl Reading {
             .unwrap_or(crate::signal_map::keeper::JUDGED_DAYS)
             .clamp(1, map.settings.keep_days);
         let asked = map
-            .layout()
-            .map(|layout| SignalMap::last_days(layout, days, clock::wall_ms()));
+            .map_id()
+            .map(|map| SignalMap::last_days(map, days, clock::wall_ms()));
         Ok(Self {
             ledger,
             map,
@@ -129,8 +129,7 @@ impl Reading {
             from_ms: asked.map_or(0, |asked| unsigned(day_start_ms(asked.from_day))),
             observed_since_ms: since.map(unsigned),
             last_ms: cells.iter().map(|cell| cell.last_ms).max().map(unsigned),
-            map_id: asked.map(|asked| asked.layout.map.clone()),
-            layout_hash: asked.map(|asked| asked.layout.hash.clone()),
+            map_id: asked.map(|asked| asked.map.to_string()),
             cell_m: self.cell_m(),
             every_secs: self.map.settings.every.as_secs(),
         }

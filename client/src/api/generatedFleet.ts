@@ -3802,7 +3802,7 @@ export interface components {
             to_y: number;
         };
         /**
-         * @description `GET /signal/drops` response: where robots' reports broke off, on the layout the fleet runs
+         * @description `GET /signal/drops` response: where robots' reports broke off, on the map the fleet runs
          *     on. The gap of a robot that was started anew is not among them: it was off.
          */
         SignalDrops: {
@@ -3859,16 +3859,14 @@ export interface components {
              */
             last_ms?: number | null;
             /**
-             * @description The layout the fleet runs on. Only what was gathered on it is told: another one starts
-             *     a map of its own, and has this one's again when it is put back.
+             * @description The map of the layout the fleet runs on; `null` while it has none. Only what was
+             *     gathered on this map is told, whichever of its layouts the fleet ran on then.
              */
-            layout_hash?: string | null;
-            /** @description The map the layout is drawn on; `null` while the fleet has no layout. */
             map_id?: string | null;
             /**
              * Format: int64
              * @description The first sample or link drop within them; `null` where there is none. Later than
-             *     `from_ms` on a layout newer than the days asked for.
+             *     `from_ms` on a map newer than the days asked for.
              */
             observed_since_ms?: number | null;
         };

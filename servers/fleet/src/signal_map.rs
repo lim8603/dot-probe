@@ -15,7 +15,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use probe_fleet_interface::{LinkMedium, LinkSample};
-use probe_world::BundleRef;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -129,8 +128,8 @@ pub struct SignalNote {
     pub robot_id: Uuid,
     /// When, Unix ms: the report came, or the robot was last heard before a drop.
     pub wall_ms: i64,
-    /// The layout the fleet ran on then.
-    pub layout: Arc<BundleRef>,
+    /// The map the fleet ran on then.
+    pub map: Arc<str>,
     /// Where the robot stood, map metres.
     pub at: (f64, f64),
     pub medium: SignalMedium,
@@ -151,7 +150,7 @@ pub enum SignalSaid {
 
 impl SignalNote {
     /// The note of `drop`; `None` for one that marks no spot: of a fleet with no
-    /// layout, or of a robot that was off.
+    /// map yet, or of a robot that was off.
     #[must_use]
     pub fn of_drop(drop: &LinkDrop) -> Option<Self> {
         if drop.rebooted {
@@ -160,7 +159,7 @@ impl SignalNote {
         Some(Self {
             robot_id: drop.robot_id,
             wall_ms: drop.started_wall_ms,
-            layout: Arc::clone(drop.layout.as_ref()?),
+            map: Arc::clone(drop.map.as_ref()?),
             at: drop.from,
             medium: SignalMedium::of(drop.link_before.as_ref()),
             said: SignalSaid::Dropped {
@@ -238,7 +237,7 @@ fn as_f64(count: u64) -> f64 {
 /// Which row a note is added to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RowKey {
-    pub layout: Arc<BundleRef>,
+    pub map: Arc<str>,
     /// The UTC day, in days since 1970.
     pub day: i32,
     pub medium: SignalMedium,
@@ -325,7 +324,7 @@ impl Gathered {
             return;
         };
         let key = RowKey {
-            layout: Arc::clone(&note.layout),
+            map: Arc::clone(&note.map),
             day: day_of(note.wall_ms),
             medium: note.medium,
             cell,
@@ -526,23 +525,23 @@ impl ZoneShape {
     }
 }
 
-/// The zones seen so far on the layout the fleet runs on, to tell which are new.
+/// The zones seen so far on the map the fleet runs on, to tell which are new.
 #[derive(Debug, Default)]
 pub struct SeenZones {
-    layout: Option<Arc<BundleRef>>,
+    map: Option<Arc<str>>,
     cells: HashSet<(SignalMedium, (i32, i32))>,
 }
 
 impl SeenZones {
-    /// Whether the zones there were on `layout` are known.
+    /// Whether the zones there were on `map` are known.
     #[must_use]
-    pub fn knows(&self, layout: &BundleRef) -> bool {
-        self.layout.as_deref() == Some(layout)
+    pub fn knows(&self, map: &str) -> bool {
+        self.map.as_deref() == Some(map)
     }
 
-    /// The fleet runs on `layout`, which has `zones` already.
-    pub fn start(&mut self, layout: Arc<BundleRef>, zones: &[Zone]) {
-        self.layout = Some(layout);
+    /// The fleet runs on `map`, which has `zones` already.
+    pub fn start(&mut self, map: Arc<str>, zones: &[Zone]) {
+        self.map = Some(map);
         self.cells.clear();
         self.note(zones);
     }

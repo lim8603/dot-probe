@@ -1,9 +1,9 @@
 //! The signal map from the robots' reports to the ledger and out over REST (ADR-110): every
-//! note counts once whatever the writes are cut by, a layout has a map of its own, and what is
-//! past its keep goes.
+//! note counts once whatever the writes are cut by, a layout redrawn on its map goes on with it,
+//! another map is kept apart, and what is past its keep goes.
 //!
 //! Gated like `ledger_schema.rs`: `TEST_FLEET_DATABASE_URL` (a `_test` database) or skip, and
-//! `PROBE_REQUIRE_DB` turns a skip into a failure. Each test writes under a layout of its own.
+//! `PROBE_REQUIRE_DB` turns a skip into a failure. Each test writes under a map of its own.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
@@ -29,7 +29,6 @@ use probe_fleet_server::signal_map::{
 };
 use probe_fleet_server::ws_auth::WsAuth;
 use probe_router_astar::AstarRouter;
-use probe_world::BundleRef;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{broadcast, mpsc, watch};
 use uuid::Uuid;
@@ -47,13 +46,9 @@ async fn ledger() -> Option<Ledger> {
     Some(Ledger::connect(&url).await.expect("connect + migrate"))
 }
 
-/// A layout no other test writes under.
-fn layout() -> Arc<BundleRef> {
-    Arc::new(BundleRef {
-        kind: "layout".to_owned(),
-        map: "floor".to_owned(),
-        hash: format!("t-signal-{}", Uuid::new_v4()),
-    })
+/// A map no other test writes under.
+fn floor() -> Arc<str> {
+    format!("t-signal-{}", Uuid::new_v4()).into()
 }
 
 fn now_ms() -> i64 {
@@ -61,11 +56,11 @@ fn now_ms() -> i64 {
     i64::try_from(now.as_millis()).unwrap()
 }
 
-fn heard(layout: &Arc<BundleRef>, wall_ms: i64, x: f64, signal_dbm: Option<i32>) -> SignalNote {
+fn heard(map: &Arc<str>, wall_ms: i64, x: f64, signal_dbm: Option<i32>) -> SignalNote {
     SignalNote {
         robot_id: Uuid::new_v4(),
         wall_ms,
-        layout: Arc::clone(layout),
+        map: Arc::clone(map),
         at: (x, 1.0),
         medium: SignalMedium::Wifi,
         said: SignalSaid::Heard {
@@ -83,10 +78,10 @@ fn batch(notes: &[SignalNote]) -> SignalBatch {
     SignalBatch::new(gathered.take())
 }
 
-/// Everything the ledger holds of `layout`, in the order of the cells.
-async fn held(ledger: &Ledger, layout: &Arc<BundleRef>) -> Vec<CellSum> {
+/// Everything the ledger holds of `map`, in the order of the cells.
+async fn held(ledger: &Ledger, map: &Arc<str>) -> Vec<CellSum> {
     let asked = Asked {
-        layout: Arc::clone(layout),
+        map: Arc::clone(map),
         from_day: 0,
     };
     let mut cells = ledger.signal_cells(&asked, CELL_MM).await.unwrap();
@@ -94,9 +89,9 @@ async fn held(ledger: &Ledger, layout: &Arc<BundleRef>) -> Vec<CellSum> {
     cells
 }
 
-async fn rows_of(ledger: &Ledger, layout: &BundleRef) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM ledger.signal_cells WHERE layout_hash = $1")
-        .bind(&layout.hash)
+async fn rows_of(ledger: &Ledger, map: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM ledger.signal_cells WHERE map_id = $1")
+        .bind(map)
         .fetch_one(ledger.pool())
         .await
         .unwrap()
@@ -106,22 +101,22 @@ async fn rows_of(ledger: &Ledger, layout: &BundleRef) -> i64 {
 #[tokio::test]
 async fn two_writes_of_a_day_are_added_up_in_one_row() {
     let Some(ledger) = ledger().await else { return };
-    let layout = layout();
+    let map = floor();
     let now = now_ms();
     let before = batch(&[
-        heard(&layout, now, 1.0, Some(-61)),
-        heard(&layout, now, 1.0, Some(-88)),
+        heard(&map, now, 1.0, Some(-61)),
+        heard(&map, now, 1.0, Some(-88)),
     ]);
     ledger.add_signal(&before, CELL_MM).await.unwrap();
 
     let again = Ledger::from_pool(ledger.pool().clone());
-    let mut drop = heard(&layout, now + 5, 1.0, None);
+    let mut drop = heard(&map, now + 5, 1.0, None);
     drop.said = SignalSaid::Dropped { ms: 4_000 };
-    let after = batch(&[heard(&layout, now + 5, 1.0, Some(-61)), drop]);
+    let after = batch(&[heard(&map, now + 5, 1.0, Some(-61)), drop]);
     again.add_signal(&after, CELL_MM).await.unwrap();
 
-    assert_eq!(rows_of(&ledger, &layout).await, 1);
-    let cells = held(&ledger, &layout).await;
+    assert_eq!(rows_of(&ledger, &map).await, 1);
+    let cells = held(&ledger, &map).await;
     assert_eq!(cells.len(), 1);
     let cell = &cells[0];
     assert_eq!((cell.samples, cell.drops, cell.drop_ms), (3, 1, 4_000));
@@ -134,10 +129,10 @@ async fn two_writes_of_a_day_are_added_up_in_one_row() {
 #[tokio::test]
 async fn a_write_sent_again_counts_once() {
     let Some(ledger) = ledger().await else { return };
-    let layout = layout();
+    let map = floor();
     let batch = batch(&[
-        heard(&layout, now_ms(), 1.0, Some(-61)),
-        heard(&layout, now_ms(), 5.0, Some(-61)),
+        heard(&map, now_ms(), 1.0, Some(-61)),
+        heard(&map, now_ms(), 5.0, Some(-61)),
     ]);
     // As where only part of it was taken.
     let mut part = batch.clone();
@@ -146,7 +141,7 @@ async fn a_write_sent_again_counts_once() {
     for _ in 0..2 {
         ledger.add_signal(&batch, CELL_MM).await.unwrap();
     }
-    let samples: Vec<u64> = held(&ledger, &layout)
+    let samples: Vec<u64> = held(&ledger, &map)
         .await
         .iter()
         .map(|cell| cell.samples)
@@ -159,10 +154,10 @@ async fn a_write_sent_again_counts_once() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_fleets_that_write_the_same_cells_both_count() {
     let Some(ledger) = ledger().await else { return };
-    let layout = layout();
+    let map = floor();
     let now = now_ms();
     let notes: Vec<SignalNote> = (0..300)
-        .map(|cell| heard(&layout, now, f64::from(cell) * 2.0, Some(-61)))
+        .map(|cell| heard(&map, now, f64::from(cell) * 2.0, Some(-61)))
         .collect();
     let mut writes = Vec::new();
     for _ in 0..2 {
@@ -177,8 +172,8 @@ async fn two_fleets_that_write_the_same_cells_both_count() {
     for write in writes {
         write.await.unwrap();
     }
-    assert_eq!(rows_of(&ledger, &layout).await, 300);
-    let cells = held(&ledger, &layout).await;
+    assert_eq!(rows_of(&ledger, &map).await, 300);
+    let cells = held(&ledger, &map).await;
     let short: Vec<u64> = cells
         .iter()
         .map(|cell| cell.samples)
@@ -187,12 +182,12 @@ async fn two_fleets_that_write_the_same_cells_both_count() {
     assert_eq!(short, [0_u64; 0], "each of 10 writes of 2 fleets");
 }
 
-/// A cell of the new layout holds nothing of what was heard there on the old one, and the old
-/// one has its own again when it is put back.
+/// A cell of one map holds nothing of what was heard at the same coordinates of another, and
+/// each has its own again when the fleet is back on it.
 #[tokio::test]
-async fn a_layout_has_a_map_of_its_own() {
+async fn what_was_heard_on_another_map_is_kept_apart() {
     let Some(ledger) = ledger().await else { return };
-    let (old, new) = (layout(), layout());
+    let (old, new) = (floor(), floor());
     let now = now_ms();
     // One write holds both sides of the swap.
     let write = batch(&[
@@ -206,14 +201,14 @@ async fn a_layout_has_a_map_of_its_own() {
     assert_eq!(of(held(&ledger, &old).await), (1, 1, 1));
     // Cells of another size are not laid over these.
     let asked = Asked {
-        layout: new,
+        map: new,
         from_day: 0,
     };
     let coarser = ledger.signal_cells(&asked, 5_000).await.unwrap();
     assert_eq!(coarser, []);
 }
 
-fn drop_at(layout: &Arc<BundleRef>, started_wall_ms: i64) -> LinkDrop {
+fn drop_at(map: &Arc<str>, started_wall_ms: i64) -> LinkDrop {
     LinkDrop {
         robot_id: Uuid::new_v4(),
         started_wall_ms,
@@ -225,7 +220,7 @@ fn drop_at(layout: &Arc<BundleRef>, started_wall_ms: i64) -> LinkDrop {
             signal_dbm: Some(-86),
             ..LinkSample::default()
         }),
-        layout: Some(Arc::clone(layout)),
+        map: Some(Arc::clone(map)),
         rebooted: false,
     }
 }
@@ -235,22 +230,19 @@ fn drop_at(layout: &Arc<BundleRef>, started_wall_ms: i64) -> LinkDrop {
 async fn what_is_past_its_keep_is_deleted() {
     const DAY_MS: i64 = 86_400_000;
     let Some(ledger) = ledger().await else { return };
-    let layout = layout();
+    let map = floor();
     let now = now_ms();
     for days in [0, 89, 91, 400] {
         let at = now - days * DAY_MS;
-        let write = batch(&[heard(&layout, at, 1.0, Some(-61))]);
+        let write = batch(&[heard(&map, at, 1.0, Some(-61))]);
         ledger.add_signal(&write, CELL_MM).await.unwrap();
-        let drop = drop_at(&layout, at);
+        let drop = drop_at(&map, at);
         ledger.record_link_drop(&drop).await.unwrap();
     }
     // How many it deleted is not told by: the keepers of the other tests sweep as well.
     ledger.prune_signal(90).await.unwrap();
-    assert_eq!(rows_of(&ledger, &layout).await, 2);
-    let asked = Asked {
-        layout,
-        from_day: 0,
-    };
+    assert_eq!(rows_of(&ledger, &map).await, 2);
+    let asked = Asked { map, from_day: 0 };
     let kept = ledger.signal_drops(&asked, None, 10).await.unwrap();
     let ages: Vec<i64> = kept
         .iter()
@@ -267,8 +259,8 @@ struct Kept {
     task: tokio::task::JoinHandle<()>,
 }
 
-/// Keeps the map of `layout` in `ledger`, adding to it every `every`.
-fn keep(ledger: Option<Ledger>, layout: &Arc<BundleRef>, every: Duration) -> Kept {
+/// Keeps the signal map of `map` in `ledger`, adding to it every `every`.
+fn keep(ledger: Option<Ledger>, map: &Arc<str>, every: Duration) -> Kept {
     let (notes, notes_rx) = mpsc::channel(1_024);
     let (ledger, reached) = watch::channel(ledger);
     let (commands_tx, commands) = mpsc::channel(16);
@@ -276,7 +268,7 @@ fn keep(ledger: Option<Ledger>, layout: &Arc<BundleRef>, every: Duration) -> Kep
         every,
         ..SignalSettings::default()
     };
-    let (_, on) = watch::channel(Some(Arc::clone(layout)));
+    let (_, on) = watch::channel(Some(map.to_string()));
     let task = keeper::spawn(
         SignalFeed {
             notes: notes_rx,
@@ -297,8 +289,8 @@ fn keep(ledger: Option<Ledger>, layout: &Arc<BundleRef>, every: Duration) -> Kep
     }
 }
 
-async fn samples(ledger: &Ledger, layout: &Arc<BundleRef>) -> u64 {
-    held(ledger, layout)
+async fn samples(ledger: &Ledger, map: &Arc<str>) -> u64 {
+    held(ledger, map)
         .await
         .iter()
         .map(|cell| cell.samples)
@@ -310,12 +302,12 @@ async fn samples(ledger: &Ledger, layout: &Arc<BundleRef>) -> u64 {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn notes_go_on_being_taken_while_the_database_is_gone() {
     let Some(ledger) = ledger().await else { return };
-    let layout = layout();
-    let mut kept = keep(None, &layout, Duration::from_millis(50));
+    let map = floor();
+    let mut kept = keep(None, &map, Duration::from_millis(50));
     let mut sent = 0_u64;
     let mut say = async |kept: &mut Kept, notes: u32| {
         for _ in 0..notes {
-            let note = heard(&layout, now_ms(), 1.0, Some(-61));
+            let note = heard(&map, now_ms(), 1.0, Some(-61));
             let given = tokio::time::timeout(Duration::from_millis(500), kept.notes.send(note));
             given.await.expect("taken at once").unwrap();
             sent += 1;
@@ -341,28 +333,28 @@ async fn notes_go_on_being_taken_while_the_database_is_gone() {
     kept.ledger.send_replace(Some(ledger.clone()));
     let sent = say(&mut kept, 10).await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    while samples(&ledger, &layout).await < sent && tokio::time::Instant::now() < deadline {
+    while samples(&ledger, &map).await < sent && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(samples(&ledger, &layout).await, sent);
-    assert_eq!(rows_of(&ledger, &layout).await, 1);
+    assert_eq!(samples(&ledger, &map).await, sent);
+    assert_eq!(rows_of(&ledger, &map).await, 1);
 }
 
 /// The fleet stops between two writes: what was gathered since the last goes in as it ends.
 #[tokio::test]
 async fn what_was_gathered_last_is_written_as_the_fleet_stops() {
     let Some(ledger) = ledger().await else { return };
-    let layout = layout();
-    let kept = keep(Some(ledger.clone()), &layout, Duration::from_hours(1));
+    let map = floor();
+    let kept = keep(Some(ledger.clone()), &map, Duration::from_hours(1));
     for _ in 0..3 {
-        let note = heard(&layout, now_ms(), 1.0, Some(-61));
+        let note = heard(&map, now_ms(), 1.0, Some(-61));
         kept.notes.send(note).await.unwrap();
     }
     drop(kept.notes);
     let ended = tokio::time::timeout(Duration::from_secs(10), kept.task).await;
     ended.expect("it ends with its robots").unwrap();
-    assert_eq!(samples(&ledger, &layout).await, 3);
+    assert_eq!(samples(&ledger, &map).await, 3);
 }
 
 /// A dead zone that is there as the fleet starts is not told of; one that comes to be is, once,
@@ -370,13 +362,13 @@ async fn what_was_gathered_last_is_written_as_the_fleet_stops() {
 #[tokio::test]
 async fn a_new_dead_zone_is_told_of_once() {
     let Some(ledger) = ledger().await else { return };
-    let layout = layout();
-    let there = batch(&[heard(&layout, now_ms(), 1.0, Some(-110))]);
+    let map = floor();
+    let there = batch(&[heard(&map, now_ms(), 1.0, Some(-110))]);
     ledger.add_signal(&there, CELL_MM).await.unwrap();
 
-    let mut kept = keep(Some(ledger.clone()), &layout, Duration::from_millis(50));
+    let mut kept = keep(Some(ledger.clone()), &map, Duration::from_millis(50));
     for (x, signal_dbm) in [(1.0, -110), (41.0, -110), (81.0, -60), (43.0, -110)] {
-        let note = heard(&layout, now_ms(), x, Some(signal_dbm));
+        let note = heard(&map, now_ms(), x, Some(signal_dbm));
         kept.notes.send(note).await.unwrap();
         tokio::time::sleep(Duration::from_millis(400)).await;
     }
@@ -393,15 +385,16 @@ async fn a_new_dead_zone_is_told_of_once() {
     assert_eq!(told, [new]);
 }
 
-/// From a robot's reports to the ledger: over the layout the fleet runs on, before and after it
-/// is replaced, and with no word to the robot about it.
+/// From a robot's reports to the ledger. A layout redrawn on the same map goes on with what was
+/// gathered there: a cell is a place on the map, wherever the nodes are. One on another map has
+/// a signal map of its own, though the robot says it stands at the same coordinates.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_robots_reports_reach_the_map_of_the_layout_in_force() {
+async fn a_redrawn_layout_goes_on_with_its_map_and_another_map_has_its_own() {
     let Some(ledger) = ledger().await else { return };
     let mut rt = branch_runtime();
     let (notes, lost) = rt.take_signal_notes_rx().expect("not taken yet");
     assert!(rt.take_signal_notes_rx().is_none(), "taken once");
-    let map = Arc::new(SignalMap::new(SignalSettings::default(), rt.layout_told()));
+    let map = Arc::new(SignalMap::new(SignalSettings::default(), rt.map_told()));
     let (commands, _commands) = mpsc::channel(4);
     let (_reached, reached) = watch::channel(Some(ledger.clone()));
     let task = keeper::spawn(
@@ -426,12 +419,16 @@ async fn a_robots_reports_reach_the_map_of_the_layout_in_force() {
         signal_dbm: Some(-97),
         ..LinkSample::default()
     };
-    let mut layouts = Vec::new();
-    // A map no other run of this test drew on.
-    let floor = format!("t-signal-{}", Uuid::new_v4());
-    for name in ["one", "two"] {
+    // Maps no other run of this test drew on.
+    let [floor, upper] = [(); 2].map(|()| format!("t-signal-{}", Uuid::new_v4()));
+    let mut hashes = Vec::new();
+    for (name, redrawn, map) in [
+        ("one", false, &floor),
+        ("two", true, &floor),
+        ("three", true, &upper),
+    ] {
         let (mut graph, zones) = line_world();
-        if name == "two" {
+        if redrawn {
             graph = branch_graph();
         }
         rt.install_world(WorldInstall {
@@ -443,28 +440,38 @@ async fn a_robots_reports_reach_the_map_of_the_layout_in_force() {
                 ports: Vec::new(),
                 equipments: Vec::new(),
                 protocols: Vec::new(),
-                map: floor.clone(),
+                map: map.clone(),
                 chargers: Vec::new(),
             },
         });
-        layouts.push(map.layout().expect("a layout"));
+        hashes.push(rt.layout().expect("a layout").hash.clone());
         drive_until(&mut rt, Duration::from_millis(1_500), |_| {
             handles.state_over(robot, 1.0, 1.0, link.clone());
             false
         })
         .await;
     }
-    assert_ne!(layouts[0], layouts[1]);
+    assert_ne!(hashes[0], hashes[1], "the same map, drawn anew");
     assert!(handles.interrupts.lock().unwrap().is_empty());
     rt.shutdown().await;
     task.await.unwrap();
     assert_eq!(lost.load(Ordering::Relaxed), 0);
-    for layout in &layouts {
-        let cells = held(&ledger, layout).await;
-        assert_eq!(cells.len(), 1, "{layout:?}: {cells:?}");
-        assert_eq!(cells[0].medium, SignalMedium::Cellular);
-        assert_eq!(cells[0].signal[8], cells[0].samples);
-        assert!((1..=3).contains(&cells[0].samples), "a sample a second");
+    for (map, at_least, at_most) in [(&floor, 2, 6), (&upper, 1, 3)] {
+        let rows: Vec<(String, i32, i32, i32)> = sqlx::query_as(
+            "SELECT medium, cx, samples, signal[9] FROM ledger.signal_cells WHERE map_id = $1",
+        )
+        .bind(map)
+        .fetch_all(ledger.pool())
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 1, "one row of the cell: {rows:?}");
+        let (medium, cx, samples, at_97) = &rows[0];
+        assert_eq!((medium.as_str(), *cx), ("cellular", 0));
+        assert_eq!(samples, at_97);
+        assert!(
+            (at_least..=at_most).contains(samples),
+            "a sample a second: {samples}"
+        );
     }
 }
 
@@ -477,13 +484,13 @@ fn branch_graph() -> probe_world::RouteGraph {
     )
 }
 
-/// Serves the REST surface over `intake` for the map of `layout`.
-async fn serve(intake: Intake, layout: Option<Arc<BundleRef>>, notes: LinkNotes) -> u16 {
+/// Serves the REST surface over `intake` for the signal map of `map`.
+async fn serve(intake: Intake, map: Option<Arc<str>>, notes: LinkNotes) -> u16 {
     let (frames, _) = broadcast::channel(4);
     let (commands, _commands) = mpsc::channel(4);
     let comms = Arc::new(CommsConfig::default());
     comms.apply_link_notes(notes).unwrap();
-    let on = watch::channel(layout).1;
+    let on = watch::channel(map.map(|map| map.to_string())).1;
     let app = ws_router(
         frames,
         Arc::new(WsAuth::from_secret(SECRET)),
@@ -525,17 +532,17 @@ async fn get(port: u16, path: &str) -> (u16, serde_json::Value) {
 async fn the_map_is_read_by_medium_and_days() {
     const DAY_MS: i64 = 86_400_000;
     let Some(ledger) = ledger().await else { return };
-    let layout = layout();
+    let map = floor();
     let now = now_ms();
     let mut notes = vec![
-        heard(&layout, now, 1.0, Some(-61)),
-        heard(&layout, now, 3.0, None),
-        heard(&layout, now - 3 * DAY_MS, 21.0, Some(-61)),
-        heard(&layout, now - 20 * DAY_MS, 31.0, Some(-61)),
+        heard(&map, now, 1.0, Some(-61)),
+        heard(&map, now, 3.0, None),
+        heard(&map, now - 3 * DAY_MS, 21.0, Some(-61)),
+        heard(&map, now - 20 * DAY_MS, 31.0, Some(-61)),
     ];
     notes.push(SignalNote {
         medium: SignalMedium::Cellular,
-        ..heard(&layout, now, 1.0, Some(-112))
+        ..heard(&map, now, 1.0, Some(-112))
     });
     for n in 0..4 {
         let drop = LinkDrop {
@@ -543,7 +550,7 @@ async fn the_map_is_read_by_medium_and_days() {
             robot_id: Uuid::from_u128(n % 2),
             rebooted: n == 3,
             from: (11.0, 1.0),
-            ..drop_at(&layout, now - i64::try_from(n).unwrap())
+            ..drop_at(&map, now - i64::try_from(n).unwrap())
         };
         ledger.record_link_drop(&drop).await.unwrap();
         notes.extend(SignalNote::of_drop(&drop));
@@ -552,7 +559,7 @@ async fn the_map_is_read_by_medium_and_days() {
 
     let port = serve(
         Intake::Ledger(ledger),
-        Some(Arc::clone(&layout)),
+        Some(Arc::clone(&map)),
         LinkNotes::default(),
     )
     .await;
@@ -584,7 +591,7 @@ async fn the_map_is_read_by_medium_and_days() {
 
     let (_, body) = get(port, "/signal/cells?days=9999").await;
     assert_eq!(body["window"]["days"], 90);
-    assert_eq!(body["window"]["layout_hash"], layout.hash);
+    assert_eq!(body["window"]["map_id"], *map);
     assert_eq!(body["window"]["cell_m"], 2.0);
     let (_, body) = get(port, "/signal/cells").await;
     let unknown = &body["cells"][2];
@@ -620,30 +627,30 @@ async fn the_map_is_read_by_medium_and_days() {
 #[tokio::test]
 async fn an_answer_holds_no_more_cells_than_its_limit() {
     let Some(ledger) = ledger().await else { return };
-    let layout = layout();
+    let map = floor();
     let now = now_ms();
     let mut signal = [0_i32; 24];
     signal[16] = 1;
     sqlx::query(
         "INSERT INTO ledger.signal_cells \
-         (layout_hash, cell_mm, day, medium, cx, cy, map_id, signal, quality, samples, drops, \
+         (map_id, cell_mm, day, medium, cx, cy, signal, quality, samples, drops, \
           drop_ms, first_at, last_at, last_batch) \
-         SELECT $1, $2, DATE '1970-01-01' + $3, 'wifi', n, 0, 'floor', $4, \
+         SELECT $1, $2, DATE '1970-01-01' + $3, 'wifi', n, 0, $4, \
                 array_fill(0, ARRAY[16]), 1, 0, 0, now(), now(), gen_random_uuid() \
            FROM generate_series(1, 20005) AS n",
     )
-    .bind(&layout.hash)
+    .bind(&*map)
     .bind(CELL_MM)
     .bind(day_of(now))
     .bind(signal)
     .execute(ledger.pool())
     .await
     .unwrap();
-    let weak = batch(&[heard(&layout, now, -1.0, Some(-79))]);
+    let weak = batch(&[heard(&map, now, -1.0, Some(-79))]);
     ledger.add_signal(&weak, CELL_MM).await.unwrap();
     let port = serve(
         Intake::Ledger(ledger.clone()),
-        Some(layout.clone()),
+        Some(map.clone()),
         LinkNotes::default(),
     )
     .await;
@@ -651,8 +658,8 @@ async fn an_answer_holds_no_more_cells_than_its_limit() {
     assert_eq!(body["total_cells"], 20_006);
     assert_eq!(body["cells"].as_array().unwrap().len(), 20_000);
     assert_eq!(body["cells"][0]["grade"], "weak");
-    sqlx::query("DELETE FROM ledger.signal_cells WHERE layout_hash = $1")
-        .bind(&layout.hash)
+    sqlx::query("DELETE FROM ledger.signal_cells WHERE map_id = $1")
+        .bind(&*map)
         .execute(ledger.pool())
         .await
         .unwrap();
@@ -661,7 +668,7 @@ async fn an_answer_holds_no_more_cells_than_its_limit() {
 /// No ledger is an error to try again; no layout yet is an empty map.
 #[tokio::test]
 async fn a_fleet_with_no_ledger_or_no_layout_says_so() {
-    let port = serve(Intake::Volatile, Some(layout()), LinkNotes::default()).await;
+    let port = serve(Intake::Volatile, Some(floor()), LinkNotes::default()).await;
     for path in ["/signal/cells", "/signal/zones", "/signal/drops"] {
         let (status, body) = get(port, path).await;
         assert_eq!(status, 503, "{path}");

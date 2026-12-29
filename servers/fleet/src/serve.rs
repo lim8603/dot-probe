@@ -561,7 +561,7 @@ pub struct FleetServerHandle {
     /// How far the order-event stream is behind the ledger, when the run
     /// copies one: `/status` shows it. See [`Self::with_stream_lag`].
     pub stream_lag: Option<Arc<crate::ledger_stream::StreamLag>>,
-    /// The signal map of the layout the loop runs on, which the REST surface reads: by the
+    /// The signal map of the map the loop runs on, which the REST surface reads: by the
     /// default settings unless another is put here before it serves.
     pub signal_map: Arc<crate::signal_map::store::SignalMap>,
 }
@@ -744,7 +744,7 @@ pub fn spawn_fleet_loop(
     let order_retention = runtime.order_retention_config();
     let signal_map = Arc::new(crate::signal_map::store::SignalMap::new(
         crate::signal_map::store::SignalSettings::default(),
-        runtime.layout_told(),
+        runtime.map_told(),
     ));
     let estop_latch = runtime.estop_latch();
     let publish_status = move |runtime: &FleetRuntime| {
