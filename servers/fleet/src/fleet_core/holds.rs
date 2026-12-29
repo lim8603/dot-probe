@@ -896,7 +896,11 @@ impl FleetCore {
         let found = found.or(known.then_some(PayloadFound::OnRobot));
         let midway = found == Some(PayloadFound::Between);
         let put_down = live.and_then(crate::payload_hold::put_down_last);
-        let stopped = self.stopped_step(id, robot).or(put_down).map(|step| {
+        let stopped_in = self.stopped_step(id, robot);
+        // Done by the robot's word, which the hold has in doubt, with nobody to say otherwise.
+        let doubted = stopped_in.filter(|step| step.state() == TaskState::Completed);
+        let doubted = doubted.filter(|_| found.is_none()).map(Task::id);
+        let stopped = stopped_in.or(put_down).map(|step| {
             let pick = step.task_type() == "pick";
             let is_done = found.map(|found| found == PayloadFound::where_done(pick));
             (
@@ -959,6 +963,11 @@ impl FleetCore {
             if let Some(task) = self.find_task_mut(step) {
                 task.note_load_agreed(false);
             }
+        }
+        // Its signals do not bear out what is in doubt all the same: the robot leaves with a
+        // load that is not known, and is not remembered as empty.
+        if let Some(task) = doubted.and_then(|step| self.find_task_mut(step.as_uuid())) {
+            task.note_signalled(false);
         }
         let was_read = picks_again && self.is_read(id);
         if picks_again && let Some(hold) = self.held.get_mut(&id) {
@@ -1678,7 +1687,7 @@ impl FleetCore {
         let by = Grounds::now(PayloadEvidence::Person);
         let place = self.settle_by(mission, settlement, by, SETTLED)?;
         if let Some((payload, robot)) = payload {
-            self.note_settlement(id, payload, robot, settlement);
+            self.note_settlement(id, payload, robot, place.clone());
         }
         Ok(place)
     }

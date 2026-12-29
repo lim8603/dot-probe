@@ -266,6 +266,36 @@ fn a_drop_the_robot_finished_is_in_doubt_once_its_payload_may_hang() {
     }
 }
 
+/// The equipment confirmed that drop, and the robot said since that its payload may hang. Gone on
+/// with nobody saying where it is, the robot is not told that it is empty; a person's word that it
+/// is at the equipment bears the signals out.
+#[test]
+fn a_confirmed_drop_in_doubt_does_not_have_the_robot_leave_as_empty_unsaid() {
+    for (found, load) in [
+        (None, LoadAboard::Unknown),
+        (Some(AtEquipment), LoadAboard::Empty),
+    ] {
+        let mut run = Run::of(core(), &AND_AWAY);
+        run.until("drop", 1);
+        let (drop, _) = run.on.clone().expect("on it");
+        run.does_it();
+        assert_eq!(refuses(&mut run, PAYLOAD_BETWEEN, WELL), 1);
+        let task = run.core.find_task_mut(drop).expect("the drop");
+        task.note_signalled(true);
+        refuses(&mut run, PAYLOAD_BETWEEN, STOPPED);
+        assert_eq!(stopped_in(&run).as_deref(), Some("drop"));
+        let mission = run.mission();
+        let input = run.input();
+        let resumed = run.core.resume_from(mission, found, &[input]);
+        assert_eq!(resumed, Ok(run.robot));
+        let sent = next(&mut run).spec;
+        assert_eq!(sent.task_type, "navigate");
+        assert_eq!(sent.load, load, "{found:?}");
+        completes(&mut run);
+        assert_eq!(run.core.is_known_empty(run.robot), found.is_some());
+    }
+}
+
 /// Once a person has it go on, the robot's word stands again: a stop in the dock after that
 /// goes on by itself, as any other does.
 #[test]

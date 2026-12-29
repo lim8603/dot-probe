@@ -7,7 +7,7 @@ use probe_host_interface::HostStepKind::{self, Drop, Move, Pick};
 use probe_host_interface::{HostOrder, HostOrderState, HostOrderStep};
 
 use super::super::refused_cancels::tests::{Run, floor, port};
-use super::super::tests::{equipment_port, handshake_report, pinned};
+use super::super::tests::{equipment_port, handshake_report, pinned, pinned_steps_order};
 use super::super::{ProtocolExecutor, Settlement, Uuid, WorldContext};
 use super::stop_tests::{
     NAMED, WRONG, core_with, declare, picks_and_reads, reading, redirects, restarted, run, run_of,
@@ -316,6 +316,28 @@ fn a_payload_put_down_by_another_order_is_used() {
         // The next payload it puts down is another, of which nothing is known.
         assert!(!run.core.aboard_ids.contains_key(&run.robot));
     }
+}
+
+/// An order that names no payload and a robot to put down what is aboard has its payload where
+/// its drop is too, once a person says that it was taken there.
+#[test]
+fn a_payload_settled_as_delivered_is_at_the_drop_of_whatever_order_had_it() {
+    let mut run = running(&[(Pick, "P-SRC")]);
+    picks_and_reads(&mut run, NAMED);
+    for _ in 0..3 {
+        run.tick();
+    }
+    assert!(run.core.remembers_payload(run.robot), "the pick is over");
+    let steps = vec![(Drop, "P-DST")];
+    run.host = pinned_steps_order(&mut run.core, "MES-DROP", "R-1", steps);
+    run.until("drop", 1);
+    stops(&mut run);
+    let held = run.core.held().keys().next();
+    let mission = held.expect("the drop is held").as_uuid();
+    let settled = run.core.settle_held(mission, &Settlement::Delivered);
+    settled.expect("it is held");
+    let last = told(&run).pop();
+    assert_eq!(last.as_deref(), Some("settled C-1 port:P-DST"));
 }
 
 /// People put the payload of a drop that stopped back on the robot, and one of them says that it
