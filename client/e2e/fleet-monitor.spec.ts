@@ -4742,6 +4742,46 @@ test('held missions - a word on where the payload is may be taken back while the
   ]);
 });
 
+test('held missions - a robot that refuses to leave the dock says why, and its payload is placed before its reset', async ({ page }) => {
+  const row = {
+    ...HELD_ROWS[0],
+    cause: 'task_failed',
+    stopped_in: 'pick',
+    stopped_step_done: true,
+    evidence: 'robot_sensor',
+    refused_reason:
+      'equipment: the payload may hang between the robot and the port, as their sensors do not both say where it is, so the robot stays in the dock until a person drives it out',
+  };
+  const other = { ...HELD_ROWS[1], cause: 'task_failed', outcome: 'mission_failed', can_resume: true, refused_reason: 'battery: too low' };
+  const acts = await mockHeld(page, [row, other]);
+  await mockFleetSocket(page, heldOrderFrame(row, 2));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+  const card = page.locator(`[data-held="${row.mission_id}"]`);
+  const said = ko.held.refused;
+  await expect(card).toContainText(said.cause);
+  await expect(card.locator('[data-held-refused]')).toHaveText(said.why.payload_between);
+  await expect(card.locator('[data-held-place-first]')).toHaveText(said.placeFirst);
+  // Nothing sends the person to the robot's reset first.
+  await expect(card.locator('[data-held-resolved]')).toHaveCount(0);
+  // Words the console does not know are the robot's own.
+  await expect(page.locator(`[data-held="${other.mission_id}"] [data-held-refused]`)).toHaveText('battery: too low');
+  await expect(page.locator(`[data-held="${other.mission_id}"] [data-held-place-first]`)).toHaveCount(0);
+
+  await card.locator('[data-held-resume]').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('[data-resume-refused]')).toContainText(said.why.payload_between);
+  await expect(dialog.locator('[data-resume-place-first]')).toHaveText(said.placeFirstWhy);
+  await expect(dialog.locator('[data-held-cause-active]')).toHaveCount(0);
+  // Its sensor reads the payload, which may hang there all the same: the person places it.
+  await expect(dialog.locator('[data-held-grounds="check"]')).toContainText(ko.held.grounds.by.robot_sensor);
+  await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
+  await dialog.locator('[data-resume-option="at_equipment"]').click();
+  await dialog.getByRole('button', { name: ko.held.resume, exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(acts).toEqual([{ path: `/missions/${row.mission_id}/resume`, body: { payload: 'at_equipment' } }]);
+});
+
 test('held missions - a drop done on a word that is in doubt does not end an order with a drive left', async ({ page }) => {
   const row = {
     ...HELD_ROWS[0],

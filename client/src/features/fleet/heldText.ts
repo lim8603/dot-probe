@@ -23,9 +23,13 @@ export function waitsForPlace(row: HeldMission): boolean {
   return row.cause === 'upstream_cancel' && row.outcome === 'mission_failed';
 }
 
-/** Why a row is held, a withdrawal the fleet refused told apart from one it took. */
+/**
+ * Why a row is held: a withdrawal the fleet refused told apart from one it took, and work a robot
+ * refused from work that failed under way.
+ */
 export function heldBecause(t: FleetT, row: HeldMission): string {
-  return waitsForPlace(row) ? t('held.waitsForPlace') : heldCause(t, row.cause);
+  if (waitsForPlace(row)) return t('held.waitsForPlace');
+  return row.cause === 'task_failed' && row.refused_reason ? t('held.refused.cause') : heldCause(t, row.cause);
 }
 
 /**
@@ -91,12 +95,12 @@ export interface HeldGrounds {
 /**
  * Whether the place of `row`'s payload was read or told, and still holds. A handshake does not count
  * for a payload aboard: it says that the payload was taken on, not that it stayed, and people do take
- * one off a robot that stands. Nor does a person's word that the robot does not leave the dock on, nor
- * grounds this console has no words for.
+ * one off a robot that stands. Nor does anything said of a step taken for done, a sensor's reading
+ * included, while its robot does not leave the dock on it, nor grounds this console has no words for.
  */
 function isConfirmed(row: HeldMission): boolean {
   if (row.evidence === 'handshake' && row.place.kind === 'on_robot') return false;
-  if (row.evidence === 'person' && row.stopped_step_done) return false;
+  if (row.stopped_step_done) return false;
   return CONFIRMING.some((known) => known === row.evidence);
 }
 
@@ -113,12 +117,13 @@ export interface ResumeChoices {
  *
  * Aboard is chosen already only where the robot's load sensor reads it. The fleet keeps the answer as
  * a person's word, so one only reasoned to be aboard is theirs to look for. So is one a person said
- * was aboard: a robot that does not come out of the dock on that word puts it in doubt.
+ * was aboard, and any whose step was taken for done: a robot that does not come out of the dock on it
+ * puts it in doubt, and its payload may hang there though its sensor reads it.
  */
 export function resumeChoices(row: HeldMission): ResumeChoices {
   const places: PayloadFound[] = awaitsPayloadId(row) ? ['at_equipment'] : ['on_robot', 'at_equipment'];
   if (row.can_finish_midway) places.push('between');
-  const aboard = row.judgement === 'present' && row.evidence === 'robot_sensor';
+  const aboard = row.judgement === 'present' && row.evidence === 'robot_sensor' && !row.stopped_step_done;
   return { places, chosen: aboard && places.includes('on_robot') ? 'on_robot' : null };
 }
 
