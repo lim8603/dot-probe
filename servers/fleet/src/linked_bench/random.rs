@@ -926,11 +926,12 @@ fn whatever_comes_together_the_work_ends_with_a_ledger_that_writes_late() {
     play_all(1_002..1_014, Duration::from_millis(700));
 }
 
-/// In each a person brings a robot elsewhere while it is out of reach, and the fleet sends
-/// another there before it hears of the first again.
+/// In the first two a person brings a robot elsewhere while it is out of reach, and the fleet
+/// sends another there before it hears of the first again. In the others the fleet last hears
+/// of a robot in a person's hands, who brings it on to where another was let drive before.
 #[test]
 fn a_crash_nothing_told_the_fleet_of_is_counted_apart() {
-    for seed in [1_745, 1_805] {
+    for seed in [1_745, 1_805, 1_739, 2_680] {
         let played = judged(seed, Duration::ZERO);
         assert!(
             matches!(played, Played::Unforeseen(_)),
