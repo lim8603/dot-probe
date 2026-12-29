@@ -45,11 +45,16 @@ static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const ROBOTS: usize = 10;
 
-/// Growth allowed from the lowest of the early samples to the lowest of the late
-/// ones: a buffer or map that reaches its working size a little late, never a
-/// per-tick climb. A climb of a few hundred bytes a tick crosses it within the
-/// sampled ticks.
+/// How far over its lowest the heap still counts as back at it: a buffer or map that
+/// reaches its working size a little late, never a per-tick climb. A climb of a few
+/// hundred bytes a tick crosses it within [`APART`].
 const ALLOWANCE_BYTES: i128 = 64 * 1024;
+
+/// How many samples apart the heap must be found at its lowest.
+const APART: usize = 20;
+
+/// How many samples a slow host is given for that.
+const MOST_SAMPLES: usize = 120;
 
 /// Bytes allocated and not yet freed, process-wide. A reallocation already
 /// moves the allocated or deallocated total by its difference.
@@ -149,9 +154,6 @@ async fn all_heard(rt: &FleetRuntime) {
 
 /// Fails when the lowest of the last third of `samples` stands more than `allowance`
 /// bytes above the lowest of the first third.
-///
-/// The lowest of several, not the last one: a slow host leaves what the recorder and
-/// the index have yet to write in their queues for a moment, and that is given back.
 fn assert_flat(samples: &[i128], allowance: i128) {
     let third = samples.len() / 3;
     let lowest = |part: &[i128]| part.iter().copied().min().expect("samples");
@@ -160,6 +162,57 @@ fn assert_flat(samples: &[i128], allowance: i128) {
         grown <= allowance,
         "the heap grew by {grown} bytes while nothing changed: {samples:?}"
     );
+}
+
+/// Whether the heap was at its lowest twice, [`APART`] samples or more from each other.
+///
+/// What the sinks have yet to take stands in their queues, all of them bounded, and counts
+/// until it is taken: megabytes, on a host whose sinks fall behind. The heap comes back down
+/// from that and not from a climb.
+fn comes_back(samples: &[i128]) -> bool {
+    let Some(lowest) = samples.iter().min() else {
+        return false;
+    };
+    let low = |bytes: &i128| *bytes <= lowest + ALLOWANCE_BYTES;
+    let first = samples.iter().position(low);
+    let last = samples.iter().rposition(low);
+    first
+        .zip(last)
+        .is_some_and(|(first, last)| last - first >= APART)
+}
+
+/// Samples the heap after each `pass` until it [`comes_back`].
+async fn assert_steady(mut pass: impl AsyncFnMut()) {
+    let mut samples = Vec::new();
+    while !comes_back(&samples) {
+        assert!(
+            samples.len() < MOST_SAMPLES,
+            "the heap does not come back down while nothing changes: {samples:?}"
+        );
+        pass().await;
+        samples.push(live_bytes());
+    }
+}
+
+/// Queues that fill and drain are no growth; a climb is one, under such queues too.
+#[test]
+fn a_climb_is_told_from_queues_that_fill_and_drain() {
+    const BASE: i128 = 1_360_000;
+    let samples = |heap: fn(i128) -> i128| (0..120).map(heap).collect::<Vec<i128>>();
+    let queued = |at: i128| (at % 8) * 400_000;
+
+    assert!(comes_back(&samples(|_| BASE)));
+    let fills: Vec<i128> = (0..120).map(|at| BASE + queued(at)).collect();
+    assert!(comes_back(&fills));
+    // Full from the start, and drained late.
+    assert!(comes_back(&samples(|at| {
+        BASE + if at < 60 { 2_500_000 } else { 0 }
+    })));
+
+    // 200 bytes a tick, 25 ticks a sample.
+    assert!(!comes_back(&samples(|at| BASE + at * 5_000)));
+    let climbs: Vec<i128> = (0..120).map(|at| BASE + at * 5_000 + queued(at)).collect();
+    assert!(!comes_back(&climbs));
 }
 
 /// A Redis stream stand-in that keeps nothing.
@@ -210,15 +263,13 @@ async fn standing_robots_hold_the_runtime_heap_steady() {
         .count();
     assert_eq!(stalled, ROBOTS, "every robot stands past the stall limit");
     assert_eq!(rt.orders().len(), ROBOTS, "the orders stay live");
-    let mut samples = Vec::new();
-    for _ in 0..30 {
+    assert_steady(async || {
         for _ in 0..35 {
             pass(&mut rt).await;
         }
-        samples.push(live_bytes());
-    }
+    })
+    .await;
     rt.shutdown().await;
-    assert_flat(&samples, ALLOWANCE_BYTES);
 }
 
 /// The serve loop with every sink it feeds outside the ledger: the event
@@ -279,16 +330,11 @@ async fn standing_robots_hold_the_serve_loop_heap_steady() {
         ROBOTS,
         "every robot stands past the stall limit"
     );
-    let mut samples = Vec::new();
-    for _ in 0..30 {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        samples.push(live_bytes());
-    }
+    assert_steady(async || tokio::time::sleep(Duration::from_millis(500)).await).await;
     handle.close().await;
     drop(handle);
     let _ = console.await;
     let _ = std::fs::remove_dir_all(&dir);
-    assert_flat(&samples, ALLOWANCE_BYTES);
 }
 
 /// The fleet's embedded broker, as `fleet-serve` sets it up, holds a bounded

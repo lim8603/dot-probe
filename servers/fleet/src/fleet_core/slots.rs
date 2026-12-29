@@ -543,10 +543,11 @@ impl FleetCore {
         marks
     }
 
-    /// Whether the fleet remembers a payload aboard `robot` between orders, in whichever slot.
+    /// Whether the fleet remembers a payload aboard `robot`, which works by slots, and nobody
+    /// has said in which.
     #[must_use]
-    pub fn has_payload_left(&self, robot: Uuid) -> bool {
-        self.remembers_payload(robot)
+    pub fn remembers_in_no_slot(&self, robot: Uuid) -> bool {
+        self.unnamed_mark(robot).is_some_and(|mark| mark.aboard)
     }
 
     /// Whether `robot` works by slots and has one called `slot`.

@@ -190,6 +190,10 @@ pub struct RobotLive {
     /// ADR-115.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deck: Vec<SlotLive>,
+    /// The fleet remembers a payload aboard and nobody has said in which slot of
+    /// [`deck`](Self::deck), beside those it names there. Left out where there is none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub payload_in_no_slot: bool,
     /// Where the robot is taking a held payload it was sent on with, by a person
     /// (`POST /missions/{id}/redirect`) or by the site's policy, and who sent it;
     /// `None` for a robot carrying out no redirect, and on rewind frames recorded
@@ -618,6 +622,7 @@ impl RobotLive {
             payload_aboard: None,
             carrying: None,
             deck: Vec::new(),
+            payload_in_no_slot: false,
             redirect: None,
             load: snapshot.load,
             self_check: snapshot.self_check.as_ref().map(SelfCheckLive::from_check),
@@ -758,11 +763,13 @@ impl RobotLive {
         self
     }
 
-    /// Attach what each slot of the robot holds. Builder form for the reason
-    /// [`with_payload_aboard`](Self::with_payload_aboard) is one.
+    /// Attach what each slot of the robot holds, and whether there is one `in_no_slot` anyone
+    /// knows. Builder form for the reason [`with_payload_aboard`](Self::with_payload_aboard)
+    /// is one.
     #[must_use]
-    pub fn with_deck(mut self, deck: Vec<crate::fleet_core::SlotAboard>) -> Self {
+    pub fn with_deck(mut self, deck: Vec<crate::fleet_core::SlotAboard>, in_no_slot: bool) -> Self {
         self.deck = deck.into_iter().map(SlotLive::from).collect();
+        self.payload_in_no_slot = in_no_slot;
         self
     }
 }
@@ -3489,7 +3496,11 @@ mod tests {
             payload_type: Some("pallet".to_owned()),
             payload_id: None,
         };
-        let json = serde_json::to_value(bare.with_deck(vec![slot])).expect("serializes");
+        let one = bare.clone().with_deck(vec![slot.clone()], false);
+        let json = serde_json::to_value(one).expect("serializes");
+        assert!(json.get("payload_in_no_slot").is_none(), "{json}");
+        let json = serde_json::to_value(bare.with_deck(vec![slot], true)).expect("serializes");
+        assert_eq!(json["payload_in_no_slot"], true);
         assert_eq!(
             json["deck"],
             serde_json::json!([{

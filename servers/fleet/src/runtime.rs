@@ -2798,7 +2798,7 @@ impl FleetRuntime {
             None => self.core.settle_payload(robot, aboard),
         };
         let slots = done.map_err(SettlePayloadError::Busy)?;
-        let aboard = self.core.has_payload_left(robot);
+        let aboard = self.core.remembers_payload(robot);
         Ok(PayloadSettled { aboard, slots })
     }
 
@@ -4337,6 +4337,13 @@ impl FleetRuntime {
     #[must_use]
     pub fn remembers_payload(&self, robot: Uuid) -> bool {
         self.core.remembers_payload(robot)
+    }
+
+    /// Whether one of the payloads `robot` carries is in no slot anyone knows, for the console.
+    /// See [`FleetCore::remembers_in_no_slot`].
+    #[must_use]
+    pub fn remembers_in_no_slot(&self, robot: Uuid) -> bool {
+        self.core.remembers_in_no_slot(robot)
     }
 
     /// The fleet's judgement of what a robot reports, for the console. See

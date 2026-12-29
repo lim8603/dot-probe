@@ -256,7 +256,7 @@ async fn a_word_on_one_slot_is_no_word_on_the_whole_robot() {
         let slots = site.core.settle_slot(site.robot, "A2", false);
         outbox.payload(PayloadRow {
             robot_id: site.robot,
-            aboard: site.core.has_payload_left(site.robot),
+            aboard: site.core.remembers_payload(site.robot),
             slots: slots.expect("no work there"),
             order_id: None,
             actor: Some(Actor {

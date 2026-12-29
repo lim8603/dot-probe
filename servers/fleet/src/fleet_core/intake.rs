@@ -210,10 +210,12 @@ impl FleetCore {
             return;
         }
         // Accepted before a restart, so taken in before anything newer, and only
-        // once the fleet can judge it: `FleetNotReady` would be the restart's
-        // timing, not the order's fault. A console order has no upstream to
-        // report to, the same as when it was entered.
-        let restored = if self.ready_to_judge(inputs) {
+        // once the fleet can judge it: `FleetNotReady`, or `PositionUnknown` of
+        // robots yet to report, would be the restart's timing, not the order's
+        // fault. A console order has no upstream to report to, the same as when
+        // it was entered.
+        let placed = Self::any_says_its_place(inputs) || inputs.iter().all(|robot| robot.heard);
+        let restored = if self.ready_to_judge(inputs) && placed {
             std::mem::take(&mut self.restored_intake)
         } else {
             Vec::new()
@@ -578,14 +580,17 @@ impl FleetCore {
         }
         // Not "the robot for this order" — allocation has not happened yet.
         // If nobody knows where they are, nobody can be routed from anywhere.
-        // One whose place is still checked says where it is, and is sent nowhere before.
-        if !inputs
-            .iter()
-            .any(|robot| robot.localized || robot.placing.settling)
-        {
+        if !Self::any_says_its_place(inputs) {
             return Err(RejectionReason::PositionUnknown);
         }
         Ok(())
+    }
+
+    /// Whether any robot says where it is. One whose place is still checked does, and is sent
+    /// nowhere before.
+    fn any_says_its_place(inputs: &[RobotInput]) -> bool {
+        let mut robots = inputs.iter();
+        robots.any(|robot| robot.localized || robot.placing.settling)
     }
 
     /// Refuses a pick or drop of `step` at a port that moves payloads only the other way.

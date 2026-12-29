@@ -1403,7 +1403,9 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 > `unknown` · `absent`) · `payload_aboard`(주문 사이의 기억) · `load`(그 칸의 센서) ·
 > `payload_type` · `payload_id`. 다른 로봇에는 칸이 없고 위의 두 칸이 전부다. 알린 칸이
 > 모델의 칸과 다르면 `robot_deck_mismatch` 알람(`params.robot_only` · `model_only`)이 서고
-> 그 로봇은 칸 하나짜리로 다룬다.
+> 그 로봇은 칸 하나짜리로 다룬다. 어느 칸인지 아무도 말하지 않은 짐이 실려 있으면
+> `payload_in_no_slot` = `true` 가 함께 온다(없으면 칸이 없음). 이때 비었다고 읽는 칸도
+> 「없음」으로 판정하지 않는다. 사람이 칸 하나를 「있음」으로 답하면 그 짐이 그 칸의 것이 된다.
 >
 > **사람의 답에 칸(TASK-219 S4)** — `POST /robots/{id}/payload` 의 `slot`(선택)은 그 칸만
 > 말한다. 다른 칸의 기억은 그대로이고, 그 칸을 쓰는 일이 진행 중이거나 보류일 때만 409 다.
