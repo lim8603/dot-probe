@@ -12,7 +12,9 @@ use probe_runtime::pio_binding::PioHeard;
 
 use super::again::{docked_at, rack};
 use super::fork::{FORK, OVER, UNDER, fork_step, forked};
-use super::{CYCLE_MS, DOCK, GIVE_UP_MS, PortSpec, PortWork, SimRobot, port, seeded_bodies, step};
+use super::{
+    CONTACT, CYCLE_MS, DOCK, GIVE_UP_MS, PortSpec, PortWork, SimRobot, port, seeded_bodies, step,
+};
 
 /// How long people have the robot, in ms.
 const TAKEN_MS: u64 = 3_000;
@@ -135,6 +137,56 @@ fn a_fork_whose_lift_people_moved_stays_in_the_dock() {
             "told out {told_out}: it drove out, {ended:?}"
         );
         assert!(ended.is_none_or(|e| e.is_err()), "told out {told_out}");
+    }
+}
+
+/// People take a fork over on its way out of the dock and give it back there: it drives on
+/// only with its lift where it was as it set off. Moved, wherever to, the robot stands under
+/// the lift's alarm with its path let go, and does not move before that is known. Out of the
+/// equipment already, it ends its way out whatever the lift does.
+#[test]
+fn a_fork_taken_over_on_its_way_out_drives_on_only_with_its_lift_as_it_was() {
+    let [transfer, load, _] = seeded_bodies();
+    let (pick, drop) = (TransferDirection::Receive, TransferDirection::Deliver);
+    let between = i32::midpoint(UNDER, OVER);
+    for (direction, set_off, other_end) in [(pick, OVER, UNDER), (drop, UNDER, OVER)] {
+        for (at_x, to, goes) in [
+            (0.9, set_off, true),
+            (0.9, set_off + FORK.tolerance_mm, true),
+            (0.9, between, false),
+            (0.9, other_end, false),
+            (0.1, between, true),
+        ] {
+            let case = format!("{direction:?} at {at_x} m, lift from {set_off} to {to}");
+            let body = if direction == pick { &transfer } else { &load };
+            let spec = port(body.clone(), direction == pick);
+            let mut robot = forked(&spec, direction == drop, FORK, 2_000);
+            robot.path_cycles = 60;
+            robot.glides = true;
+            let mut work = robot.begin(&fork_step(&spec, direction), 0);
+            let mut stood = None;
+            let ended = taken_over(
+                &mut robot,
+                &mut work,
+                |robot, _| robot.paths.len() == 2 && robot.pose.x <= at_x,
+                |robot| {
+                    stood = Some(robot.pose);
+                    let lift = robot.lift.as_mut().unwrap();
+                    (lift.mm, lift.target) = (to, to);
+                },
+            );
+            let ended = ended.expect("it ends").map_err(|failure| failure.cause);
+            if goes {
+                assert_eq!(ended, Ok(()), "{case}");
+                assert_eq!(robot.pose, CONTACT, "{case}");
+                assert!(!robot.lift_short, "{case}");
+            } else {
+                assert_eq!(ended, Err(Some(HandshakeCause::LiftHeight)), "{case}");
+                assert_eq!(Some(robot.pose), stood, "{case}: it does not move");
+                assert!(robot.lift_short, "{case}: says why");
+                assert!(robot.path.is_none(), "{case}: nothing left to drive on");
+            }
+        }
     }
 }
 

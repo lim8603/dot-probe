@@ -653,6 +653,8 @@ struct ForkWork {
     holding: bool,
     /// People took the robot over on the drive in, and the lift with it.
     let_go: LetGo,
+    /// The robot is on its way out of the dock. See [`PortWork::watch_way_out`].
+    way_out: Option<WayOut>,
     /// Where the lift stood short of its height, not yet reported for the alarm.
     short: Option<Shortfall>,
 }
@@ -671,12 +673,24 @@ enum LetGo {
     Returning,
 }
 
+/// A fork's lift on the drive out of the dock.
+#[derive(Debug, Clone, Copy)]
+struct WayOut {
+    /// The drive's order.
+    order: u32,
+    /// Where the lift stood as the robot set off, in mm; `None` where it was not read.
+    set_off_mm: Option<i32>,
+    /// People have had the robot since, and the lift with it.
+    people_had_it: bool,
+}
+
 /// Where a fork's lift was found short of its height.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shortfall {
     /// On the drive in: the robot stays where it is, and so does the lift.
     WayIn,
-    /// On the transfer, where the lift has stopped already.
+    /// On the transfer or on the drive out after people had it, where the lift has stopped
+    /// already.
     Transfer,
 }
 
@@ -772,6 +786,7 @@ impl PortWork {
                     waiting_since: None,
                     holding: false,
                     let_go: LetGo::No,
+                    way_out: None,
                     short: None,
                 })
             }
@@ -1346,10 +1361,8 @@ impl PortWork {
             return;
         };
         // A drive that ended this cycle leaves no hold behind.
-        commands.fork.hold = fork.holding
-            && self
-                .drive
-                .is_some_and(|d| d.to == DriveTo::Dock && d.progress == Progress::Running);
+        commands.fork.hold =
+            fork.holding && self.drive.is_some_and(|d| d.progress == Progress::Running);
         let short = fork.short.take();
         commands.lift_short = short.is_some();
         commands.fork.stop = short == Some(Shortfall::WayIn);
@@ -2096,6 +2109,12 @@ impl PortWork {
     /// keeps up; one not there by the model's wait fails the drive in. A switch that
     /// cannot be read is nobody's hand on the lift, which goes on to its height.
     fn watch_fork(&mut self, sensed: &Sensed<'_>) {
+        if self
+            .drive
+            .is_some_and(|drive| drive.to == DriveTo::EntryNode)
+        {
+            return self.watch_way_out(sensed);
+        }
         let near_m = self.way.near_m;
         let dock = self.way.dock;
         let (answers, silent) = (self.device_answers(sensed), self.device_silent(sensed));
@@ -2180,6 +2199,68 @@ impl PortWork {
         }
         drive.progress = Progress::Failed(ActionFailure::LiftHeight);
         fork.short = Some(Shortfall::WayIn);
+    }
+
+    /// Watches the fork's lift on the drive out of the dock. People who take the robot over
+    /// there have its lift too: the robot is held on its path from then on, and drives on
+    /// only once it is back on automatic with the lift at rest where it stood as it set off.
+    /// Moved, the fork may touch the payload or the port on what is left of the way, and the
+    /// drive fails with the lift's own cause and alarm. So it does with the lift still moving
+    /// or not read after the model's wait. Where the way out ends the robot is clear of the
+    /// port, whatever its lift does.
+    fn watch_way_out(&mut self, sensed: &Sensed<'_>) {
+        let clear = self.way.stands_on_way_out(sensed.pose).is_none();
+        let Some((fork, drive)) = self.fork.as_mut().zip(self.drive.as_mut()) else {
+            return;
+        };
+        fork.holding = false;
+        if drive.progress != Progress::Running {
+            fork.waiting_since = None;
+            return;
+        }
+        let way_out = match &mut fork.way_out {
+            Some(way_out) if way_out.order == drive.order => way_out,
+            before => before.insert(WayOut {
+                order: drive.order,
+                set_off_mm: sensed.lift_mm,
+                people_had_it: false,
+            }),
+        };
+        way_out.people_had_it |= sensed.duty.mode.is_taken_over();
+        if !way_out.people_had_it || clear {
+            return;
+        }
+        if !sensed.duty.mode.is_automatic() {
+            fork.holding = true;
+            fork.waiting_since = None;
+            return;
+        }
+        let at_rest = matches!(
+            sensed.transfer_device,
+            Some(RuntimeMode::Idle | RuntimeMode::Holding)
+        );
+        let since = *fork.waiting_since.get_or_insert(sensed.now_ms);
+        let waits = sensed.now_ms.saturating_sub(since) < fork.fork.wait_ms;
+        if waits && (!at_rest || sensed.lift_mm.is_none()) {
+            fork.holding = true;
+            return;
+        }
+        let set_off_mm = way_out.set_off_mm;
+        if at_rest && set_off_mm.is_some_and(|mm| fork.at(sensed.lift_mm, mm)) {
+            fork.way_out = Some(WayOut {
+                order: drive.order,
+                set_off_mm,
+                people_had_it: false,
+            });
+            fork.waiting_since = None;
+            return;
+        }
+        tracing::warn!(
+            "fork: people left the lift at {:?} mm on the way out of the dock, which began at {set_off_mm:?} mm",
+            sensed.lift_mm
+        );
+        drive.progress = Progress::Failed(ActionFailure::LiftHeight);
+        fork.short = Some(Shortfall::Transfer);
     }
 
     /// Watches the transfer device until it stops: done at its goal, or failed. A
