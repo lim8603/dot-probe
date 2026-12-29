@@ -4,11 +4,12 @@
 use super::congestion::STANDING_MPS;
 use super::{
     BTreeSet, ChargeStage, Cow, FirstLeg, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, HashSet, Held,
-    Interrupt, InterruptIntent, Lap, LinkKey, LinkShape, NodeHolds, NodeWait, Phase, Place,
-    ProbeEvent, ReleaseStep, RobotAnnounce, RobotInput, RouteHead, RouteProgress, RouteRelease,
-    RouteSent, Shadows, Spot, Task, TrafficContext, TrafficDecision, TrafficTurn, UnheardWay, Uuid,
-    WaitKind, WaitedFor, WorldContext, ZoneOccupancy, ZoneRequest, ZoneState, ZoneWait,
-    clear_apart, distance, door_spans, hold_let_on, robot_outline, standing_on, whole_link,
+    Interrupt, InterruptIntent, Lap, LinkKey, LinkShape, MissionId, NodeHolds, NodeWait, Phase,
+    Place, ProbeEvent, ReleaseStep, RobotAnnounce, RobotInput, RouteHead, RouteProgress,
+    RouteRelease, RouteSent, Shadows, Spot, Task, TrafficContext, TrafficDecision, TrafficTurn,
+    UnheardWay, Uuid, WaitKind, WaitedFor, WorldContext, ZoneOccupancy, ZoneRequest, ZoneState,
+    ZoneWait, clear_apart, distance, door_spans, hold_let_on, robot_outline, standing_on,
+    whole_link,
 };
 use crate::place_check::PlaceMotion;
 
@@ -2062,6 +2063,15 @@ impl FleetCore {
             return;
         }
         self.clear_route(robot_id);
+    }
+
+    /// Drops the route `robot_id` drives for `mission`, whichever name its drive went out by,
+    /// and none it drives for other work or for the fleet itself.
+    pub(super) fn end_route_of(&mut self, robot_id: Uuid, mission: MissionId) {
+        let head = self.route_heads.get(&robot_id);
+        if head.is_none_or(|head| self.is_or_was_of(mission, head.task)) {
+            self.clear_route(robot_id);
+        }
     }
 
     /// The index in its route of the node `input`'s robot drives to next, by

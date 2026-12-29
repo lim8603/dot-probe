@@ -131,7 +131,7 @@ impl FleetCore {
             .into_iter()
             .filter_map(|(task, robot, _)| Some((robot?, task)))
             .collect();
-        self.clear_route(robot);
+        self.end_route_of(robot, mission_id);
 
         let mut hold = Hold {
             robot,
@@ -694,7 +694,7 @@ impl FleetCore {
             let out = self.stop_tasks_out(mission_id).into_iter();
             stops.extend(out.filter_map(|(task, had, _)| Some((had.or(robot)?, task))));
             if let Some(robot) = robot {
-                self.clear_route(robot);
+                self.end_route_of(robot, mission_id);
             }
             let stop = self.identity_stop(mission_id);
             let put_away = self.is_to_be_put_away(mission_id);

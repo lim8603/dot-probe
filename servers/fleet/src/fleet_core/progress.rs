@@ -191,7 +191,7 @@ impl FleetCore {
                 self.failure_causes
                     .insert(task_uuid, EndReason::CircuitBreaker);
                 self.task_robot.remove(&task_uuid);
-                self.clear_route(input.robot_id);
+                self.end_route(input.robot_id, task_uuid);
                 let envelope = self.envelope();
                 self.append(ProbeEvent::TaskFailed {
                     envelope,
@@ -380,7 +380,7 @@ impl FleetCore {
             self.end_unclaimed_mission(mission, Some(robot), inputs, LOST);
             self.forgotten
                 .extend(tasks.into_iter().map(|task| (robot, task)));
-            self.clear_route(robot);
+            self.end_route_of(robot, mission);
         }
     }
 

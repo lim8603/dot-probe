@@ -623,4 +623,5 @@ fn a_reading_that_something_is_aboard_is_not_lost() {
 
 #[cfg(feature = "serve")]
 mod ledger;
+mod two_aboard;
 mod whole_robot;

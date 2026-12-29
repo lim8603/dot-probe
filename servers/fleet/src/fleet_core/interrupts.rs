@@ -143,7 +143,7 @@ impl FleetCore {
             // Drop the cancelled robot's route / pause / grant state so the next
             // tick doesn't run phantom per-hop traffic for a robot with no task
             // (parity with the TaskCompleted / TaskFailed paths).
-            self.clear_route(robot);
+            self.end_route(robot, task);
             if !self.is_update_hold(task) {
                 interrupts.push((robot, task));
             }
