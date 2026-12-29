@@ -251,11 +251,10 @@ mod tests {
     /// the fast refusal there is this crate's doing.
     #[tokio::test]
     async fn left_to_the_os_a_refusal_takes_what_the_os_takes() {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        // Held and not listening: a port let go may be given to a test beside this one.
+        let held = tokio::net::TcpSocket::new_v4().unwrap();
+        held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = held.local_addr().unwrap().port();
         let address: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
         let started = std::time::Instant::now();
         let deadline = Duration::from_secs(5);
@@ -335,11 +334,10 @@ mod tests {
     /// may still answer, so the name fails as `no_answer` at the deadline.
     #[tokio::test]
     async fn a_refusal_and_silence_end_as_no_answer() {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        // Held and not listening: a port let go may be given to a test beside this one.
+        let held = tokio::net::TcpSocket::new_v4().unwrap();
+        held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = held.local_addr().unwrap().port();
         let closed: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
         let silent: SocketAddr = SILENT.parse().unwrap();
         let deadline = Duration::from_millis(1500);
