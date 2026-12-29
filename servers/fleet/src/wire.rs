@@ -1802,6 +1802,11 @@ pub struct HeldMission {
     /// The slot of the robot the payload is in or goes through, as `deck` names it. Absent for a
     /// robot of one slot, and where nobody knows.
     pub slot: Option<String>,
+    /// The held mission of the same robot this one was held with: nothing is against its own
+    /// payload, and it goes on once that one no longer keeps the robot where it is. Absent for
+    /// one held for itself. Resumed or sent elsewhere before, it is refused with
+    /// `fleet.robot_stands_for_another`.
+    pub held_with: Option<String>,
     /// What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·
     /// `upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·
     /// `solution_stop` · `operator_cancel` · `held_by_person` (a person had it held, not

@@ -5228,6 +5228,13 @@
             "type": "string",
             "description": "The upstream's id."
           },
+          "held_with": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The held mission of the same robot this one was held with: nothing is against its own\npayload, and it goes on once that one no longer keeps the robot where it is. Absent for\none held for itself. Resumed or sent elsewhere before, it is refused with\n`fleet.robot_stands_for_another`."
+          },
           "judgement": {
             "type": "string",
             "description": "`present` (aboard) or `unknown` (at the pickup, or mid pick or drop)."
@@ -5731,6 +5738,7 @@
           "fleet.payload_not_confirmed_aboard",
           "fleet.cannot_put_down_there",
           "fleet.unknown_robot",
+          "fleet.robot_stands_for_another",
           "fleet.unknown_slot",
           "held",
           "under_way",

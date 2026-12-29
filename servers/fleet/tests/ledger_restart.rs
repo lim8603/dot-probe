@@ -1400,6 +1400,7 @@ async fn hold_on_a_laden_robot(pool: &PgPool, order_id: Uuid) -> (Uuid, Uuid) {
         put_away: None,
         refused: None,
         blocked_by: None,
+        held_with: None,
         word_to_come: false,
     };
     sqlx::query("UPDATE ledger.orders SET bindings = jsonb_set(bindings, '{holds}', $2) WHERE order_id = $1")

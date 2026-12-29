@@ -149,6 +149,7 @@ impl FleetCore {
             put_away,
             refused,
             blocked_by: None,
+            held_with: None,
             word_to_come: false,
         };
         // What was read since the hold before, if there was one, is taken up now.
@@ -419,7 +420,7 @@ impl FleetCore {
     /// and so may what the fleet went by. The robot's own word that it finished is in doubt
     /// only while the work is held because the robot said since that its payload or its fork
     /// may be between it and the port: whatever else keeps it there passes by itself.
-    fn step_in_doubt(&self, mission: MissionId, robot: Uuid) -> Option<&Task> {
+    pub(super) fn step_in_doubt(&self, mission: MissionId, robot: Uuid) -> Option<&Task> {
         let hold = self.held.get(&mission);
         let refused = hold.and_then(|hold| hold.refused.as_ref());
         let in_dock = refused.is_some_and(|refused| refused.in_dock);
@@ -721,6 +722,7 @@ impl FleetCore {
                 put_away: None,
                 refused: None,
                 blocked_by: None,
+                held_with: None,
                 word_to_come: false,
             };
             if let Some(stop) = stop.filter(|_| judgement != PayloadJudgement::Absent) {
@@ -772,6 +774,7 @@ impl FleetCore {
                     mission_id: mission.to_string(),
                     robot_id: hold.robot.to_string(),
                     slot: self.slot_of_mission(mission.as_uuid()),
+                    held_with: hold.held_with.map(|keeper| keeper.to_string()),
                     cause: name(serde_json::to_value(hold.cause).unwrap_or_default()),
                     judgement: name(serde_json::to_value(hold.judgement).unwrap_or_default()),
                     outcome: name(serde_json::to_value(hold.outcome).unwrap_or_default()),
@@ -886,7 +889,8 @@ impl FleetCore {
     /// between where [`Self::finishes_midway`] says no, [`HoldError::PayloadReadAboard`] for
     /// one found put down that the robot reads aboard, in the dock or out of it,
     /// [`HoldError::CannotPutDownThere`] for one to be put down again with no way back there,
-    /// and [`HoldError::NotConfirmedAboard`] where nobody says where it is after a drop in
+    /// [`HoldError::RobotStandsForAnother`] while other held work keeps the robot where it is
+    /// ([`Self::kept_by`]), and [`HoldError::NotConfirmedAboard`] where nobody says where it is after a drop in
     /// doubt and the robot is not heard to. Nothing is changed then.
     pub fn resume_from(
         &mut self,
@@ -895,7 +899,7 @@ impl FleetCore {
         inputs: &[RobotInput],
     ) -> Result<Uuid, HoldError> {
         let id = MissionId::from_uuid(mission);
-        let hold = self.held.get(&id).ok_or(HoldError::NotHeld)?;
+        let hold = self.hold_let_go(id, inputs)?;
         let live = self.missions.of_id(id);
         // Of a pick that never went out only a person's word says that it is done.
         let known = hold.judgement == PayloadJudgement::Present
@@ -1236,6 +1240,7 @@ impl FleetCore {
     /// [`HoldError::NotHeld`] for a mission not held;
     /// [`HoldError::UnknownPlace`] for a place the running world does not have
     /// or no move may end on ([`WorldContext::place_node`]);
+    /// [`HoldError::RobotStandsForAnother`] as for [`Self::resume_from`];
     /// [`HoldError::NotRedirectable`] when more than one drive is left; and for a payload
     /// to be put down [`HoldError::NotConfirmedAboard`] and
     /// [`HoldError::CannotPutDownThere`]. Nothing is changed then.
@@ -1250,7 +1255,7 @@ impl FleetCore {
         let Some(&first) = missions.first() else {
             return Err(HoldError::NotHeld);
         };
-        if self.held[&first].of_identity() {
+        if self.hold_let_go(first, inputs)?.of_identity() {
             let sent = self.redirect_to_put_down(first, place, by, inputs);
             return sent.map_err(HoldError::from);
         }
@@ -2260,8 +2265,10 @@ impl FleetCore {
             .iter()
             .filter(|(_, hold)| hold.clears_by_itself())
             .map(|(mission, hold)| {
+                let kept = self.kept_by(*mission, hold.robot, inputs).is_some();
                 let back = inputs.iter().find(|i| {
                     i.robot_id == hold.robot
+                        && !kept
                         && i.available
                         && !i.tripped
                         && i.reported_fault == RobotFaultState::None

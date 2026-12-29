@@ -675,7 +675,7 @@ impl FleetCore {
     }
 
     /// Whether `mission` stands before a pick no robot was sent.
-    fn is_yet_to_pick(&self, mission: &Mission) -> bool {
+    pub(super) fn is_yet_to_pick(&self, mission: &Mission) -> bool {
         let next = steps(mission).find(|t| t.state() != TaskState::Completed);
         next.is_some_and(|t| t.task_type() == "pick" && !t.went_out() && !self.answer_due(t))
     }

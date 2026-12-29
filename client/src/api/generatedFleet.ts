@@ -2154,6 +2154,13 @@ export interface components {
             evidence?: string | null;
             /** @description The upstream's id. */
             external_id: string;
+            /**
+             * @description The held mission of the same robot this one was held with: nothing is against its own
+             *     payload, and it goes on once that one no longer keeps the robot where it is. Absent for
+             *     one held for itself. Resumed or sent elsewhere before, it is refused with
+             *     `fleet.robot_stands_for_another`.
+             */
+            held_with?: string | null;
             /** @description `present` (aboard) or `unknown` (at the pickup, or mid pick or drop). */
             judgement: string;
             /**
@@ -2482,7 +2489,7 @@ export interface components {
          * @description The code of a message worded in the operator's language. See ADR-076.
          * @enum {string}
          */
-        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.unknown_mission" | "fleet.mission_already_held" | "fleet.mission_being_cancelled" | "fleet.mission_without_payload" | "fleet.mission_under_way" | "fleet.mission_not_resumable" | "fleet.payload_mismatched" | "fleet.payload_id_unread" | "fleet.no_payload_id_awaited" | "fleet.payload_not_aboard" | "fleet.payload_read_aboard" | "fleet.transfer_not_midway" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.payload_not_confirmed_aboard" | "fleet.cannot_put_down_there" | "fleet.unknown_robot" | "fleet.unknown_slot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.link_drop_gap_over_offline" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
+        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.unknown_mission" | "fleet.mission_already_held" | "fleet.mission_being_cancelled" | "fleet.mission_without_payload" | "fleet.mission_under_way" | "fleet.mission_not_resumable" | "fleet.payload_mismatched" | "fleet.payload_id_unread" | "fleet.no_payload_id_awaited" | "fleet.payload_not_aboard" | "fleet.payload_read_aboard" | "fleet.transfer_not_midway" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.payload_not_confirmed_aboard" | "fleet.cannot_put_down_there" | "fleet.unknown_robot" | "fleet.robot_stands_for_another" | "fleet.unknown_slot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.link_drop_gap_over_offline" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
         /** @description One active mission, as the console's mission lane lists it. */
         MissionLive: {
             /**

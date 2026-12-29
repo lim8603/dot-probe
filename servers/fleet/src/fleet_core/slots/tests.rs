@@ -625,5 +625,6 @@ mod beside_another;
 #[cfg(feature = "serve")]
 mod ledger;
 mod said;
+mod stands;
 mod two_aboard;
 mod whole_robot;

@@ -5565,6 +5565,7 @@ fn hold_refusal(error: crate::payload_hold::HoldError) -> AxumResponse {
             (StatusCode::CONFLICT, codes::PAYLOAD_NOT_CONFIRMED_ABOARD)
         }
         HoldError::CannotPutDownThere => (StatusCode::CONFLICT, codes::CANNOT_PUT_DOWN_THERE),
+        HoldError::RobotStandsForAnother => (StatusCode::CONFLICT, codes::ROBOT_STANDS_FOR_ANOTHER),
     };
     refuse(status, ErrorBody::coded(code, error.to_string()))
 }

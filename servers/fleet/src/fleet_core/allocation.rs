@@ -609,13 +609,15 @@ impl FleetCore {
     /// tick's orders, and an order may say a payload is aboard.
     ///
     /// A robot a held mission locks starts nothing new, an update included: where
-    /// the payload it may carry is comes first. See ADR-035.
+    /// the payload it may carry is comes first. See ADR-035. One it keeps where it is
+    /// ([`Self::kept_robots`]) goes on with nothing.
     fn allocate_pinned(&self, tasks: &[TaskView], inputs: &[RobotInput]) -> Vec<Allocation> {
         if tasks.is_empty() {
             return Vec::new();
         }
         let bound = self.bound_missions();
         let locked = self.held_robots();
+        let kept = self.kept_robots(inputs);
         let mut claimed: HashSet<Uuid> = HashSet::new();
         let mut allocations = Vec::new();
         for view in tasks {
@@ -629,7 +631,7 @@ impl FleetCore {
             let Some(mission) = self.mission_of(view.task_id) else {
                 continue;
             };
-            if locked.contains(&robot_id) && !Self::under_way(mission) {
+            if locked.contains(&robot_id) && !Self::under_way(mission) || kept.contains(&robot_id) {
                 continue;
             }
             let free = inputs.iter().any(|input| {
