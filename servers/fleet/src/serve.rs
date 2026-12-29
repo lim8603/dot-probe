@@ -1210,10 +1210,7 @@ pub(crate) fn build_update(
         .missions()
         .iter()
         .filter(|m| !m.state().is_terminal())
-        .map(|m| {
-            let held = runtime.held().contains_key(&m.id());
-            mission_live(m, held, runtime.can_hold(m.id()))
-        })
+        .map(|m| mission_live(m, runtime.awaits_robot(m), runtime.can_hold(m.id())))
         .collect();
 
     // Terminal orders ride along (the core caps how many): the order lane must
@@ -1317,39 +1314,18 @@ fn order_live(
     }
 }
 
-/// Flatten an active mission for the fanout's mission lane. A `held` mission
-/// waits for a person's decision on its payload, not for a robot. `can_hold` as the core
-/// says.
-fn mission_live(mission: &Mission, held: bool, can_hold: bool) -> MissionLive {
+/// Flatten an active mission for the fanout's mission lane. `waiting_for_robot` and
+/// `can_hold` as the core says.
+fn mission_live(mission: &Mission, waiting_for_robot: bool, can_hold: bool) -> MissionLive {
     let summary = mission_summary(mission);
     MissionLive {
         mission_id: summary.id,
         state: format!("{:?}", summary.state),
         total_tasks: u32::try_from(summary.total_tasks).unwrap_or(u32::MAX),
         completed_tasks: u32::try_from(summary.completed_tasks).unwrap_or(u32::MAX),
-        waiting_for_robot: !held && waits_for_robot(mission),
+        waiting_for_robot,
         can_hold,
     }
-}
-
-/// Whether `mission` stands waiting for a robot: not over, with a task whose
-/// dependencies are all done still not allocated to any robot. A task waiting
-/// on an earlier one is not waiting for a robot, so a mission between its
-/// steps on one robot does not count.
-fn waits_for_robot(mission: &Mission) -> bool {
-    use crate::task::TaskState;
-    if mission.state().is_terminal() {
-        return false;
-    }
-    let tasks = mission.dag().tasks();
-    let done = |id: &crate::TaskId| {
-        tasks
-            .iter()
-            .any(|t| t.id() == *id && t.state() == TaskState::Completed)
-    };
-    tasks
-        .iter()
-        .any(|t| t.state() == TaskState::Pending && t.dependencies().iter().all(done))
 }
 
 /// An act on an order or a robot, for the ledger: who acts, and who hears once
@@ -2023,6 +1999,7 @@ fn index_row_of(e: &FleetEvent, wall_ms: u64) -> crate::timeline_index::IndexRow
         detail: e.detail.clone(),
         code: e.code.clone(),
         params: e.params.clone(),
+        end_reason: e.end_reason.clone(),
     }
 }
 
@@ -6975,6 +6952,7 @@ fn timeline_row(r: crate::timeline_index::ListedRow) -> crate::wire::TimelineRow
         detail: r.row.detail,
         code: r.row.code,
         params: r.row.params,
+        end_reason: r.row.end_reason,
     }
 }
 
@@ -9414,13 +9392,27 @@ mod tests {
             detail: Some("no route".to_owned()),
             code: None,
             params: None,
+            end_reason: Some("task_failed".to_owned()),
         };
         name_mission_event(&spec, &mut event);
         assert_eq!(event.detail.as_deref(), Some("Move → P-4 — no route"));
         assert_eq!(event.code.as_deref(), Some("move"));
-        let params = event.params.expect("params");
+        let params = event.params.as_ref().expect("params");
         assert_eq!(params.get("destination").map(String::as_str), Some("P-4"));
         assert_eq!(params.get("error").map(String::as_str), Some("no route"));
+        assert_eq!(event.end_reason.as_deref(), Some("task_failed"));
+
+        // The day's list says why beside the sentence, and of a row with no reason nothing.
+        let row = |event: &FleetEvent| {
+            let row = index_row_of(event, 1);
+            timeline_row(crate::timeline_index::ListedRow { id: 1, row })
+        };
+        let listed = serde_json::to_value(row(&event)).expect("json");
+        assert_eq!(listed["end_reason"], "task_failed");
+        assert_eq!(listed["detail"], "Move → P-4 — no route");
+        event.end_reason = None;
+        let old = serde_json::to_value(row(&event)).expect("json");
+        assert!(old.get("end_reason").is_none(), "{old}");
     }
     use probe_router_astar::AstarRouter;
     use probe_scheduler_greedy::GreedyScheduler;
@@ -9655,53 +9647,6 @@ mod tests {
             rolling_window(60, 1_000),
             (0, 1_001),
             "no window before the epoch"
-        );
-    }
-
-    #[test]
-    fn a_mission_waits_for_a_robot_only_while_a_ready_task_has_none() {
-        let pick = Task::new("pick");
-        let drop = Task::new("drop").with_dependency(pick.id());
-        let (pick_id, drop_id) = (pick.id(), drop.id());
-        let mut mission = Mission::new(
-            MissionSpec::new("m"),
-            TaskDag::new(vec![pick, drop]).unwrap(),
-        );
-        mission.start().unwrap();
-        assert!(
-            mission_live(&mission, false, false).waiting_for_robot,
-            "the pick has no robot yet"
-        );
-
-        let pick = mission.dag_mut().task_mut(pick_id).unwrap();
-        pick.assign().unwrap();
-        assert!(
-            !mission_live(&mission, false, false).waiting_for_robot,
-            "the drop waits on the pick, not on a robot"
-        );
-
-        let pick = mission.dag_mut().task_mut(pick_id).unwrap();
-        pick.dispatch().unwrap();
-        pick.start().unwrap();
-        pick.complete().unwrap();
-        assert!(
-            mission_live(&mission, false, false).waiting_for_robot,
-            "the drop is ready, robotless"
-        );
-
-        assert!(
-            !mission_live(&mission, true, false).waiting_for_robot,
-            "a held mission waits for a person, not a robot"
-        );
-
-        let drop = mission.dag_mut().task_mut(drop_id).unwrap();
-        drop.assign().unwrap();
-        assert!(!mission_live(&mission, false, false).waiting_for_robot);
-
-        mission.cancel().unwrap();
-        assert!(
-            !mission_live(&mission, false, false).waiting_for_robot,
-            "an ended mission waits for none"
         );
     }
 

@@ -695,6 +695,7 @@ impl FleetCore {
         carrier: Option<Uuid>,
         outcome: &OrderOutcome,
     ) {
+        let ending = self.endings.remove(&outcome.order_id);
         if outcome.state == OrderState::Cancelled {
             let kind = self
                 .orders
@@ -708,9 +709,9 @@ impl FleetCore {
                 order_id: outcome.order_id.to_string(),
                 kind: kind.name().to_string(),
                 robot_id: carrier.map(|id| id.to_string()),
+                end_reason: ending.as_ref().and_then(Ending::code),
             };
             self.append(event);
-            let ending = self.endings.remove(&outcome.order_id);
             let sim_time_ms = self.clock.sim_time_ms();
             let mission_ids = self
                 .orders
@@ -731,6 +732,12 @@ impl FleetCore {
             self.send_report(&report);
             return;
         }
+        let ending = if outcome.state == OrderState::Completed {
+            self.completed_ending(mission_id, carrier, ending)
+        } else {
+            ending
+        };
+        let end_reason = ending.as_ref().and_then(Ending::code);
         let order_id = outcome.order_id.to_string();
         let envelope = self.envelope();
         // `ProbeEvent` has no partial-completion variant. A half-done order is
@@ -738,16 +745,22 @@ impl FleetCore {
         // operator must notice that some payload did not move — the exact state
         // still rides the fanout row (`OrderLive.state`).
         let event = match outcome.state {
-            OrderState::Completed => ProbeEvent::OrderCompleted { envelope, order_id },
+            OrderState::Completed => ProbeEvent::OrderCompleted {
+                envelope,
+                order_id,
+                end_reason,
+            },
             OrderState::PartiallyCompleted => ProbeEvent::OrderFailed {
                 envelope,
                 order_id,
                 error: "partially completed".to_string(),
+                end_reason,
             },
             _ => ProbeEvent::OrderFailed {
                 envelope,
                 order_id,
                 error: "all missions failed".to_string(),
+                end_reason,
             },
         };
         self.append(event);
@@ -776,12 +789,6 @@ impl FleetCore {
             OrderState::Completed => HostOrderState::Completed,
             OrderState::PartiallyCompleted => HostOrderState::PartiallyCompleted,
             _ => HostOrderState::Failed,
-        };
-        let ending = self.endings.remove(&outcome.order_id);
-        let ending = if outcome.state == OrderState::Completed {
-            self.completed_ending(mission_id, carrier, ending)
-        } else {
-            ending
         };
         self.report_ended(
             &outcome.external_id,
@@ -879,6 +886,8 @@ impl std::io::Write for Hashed<'_> {
     }
 }
 
+#[cfg(all(test, feature = "serve"))]
+mod end_reason_tests;
 #[cfg(test)]
 mod payload_place_tests;
 #[cfg(test)]

@@ -1225,6 +1225,18 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 
 기록 = `ledger.estop_latch` 의 정지 한 건마다 한 줄(누가 걸고 · 풀고 · 재개했는가 · 재개한 뒤 아직 움직일 수 있게 되지 않은 로봇). 관제를 다시 켜거나 대기 서버가 넘겨받으면 여기서 같은 단계로 잇는다. 전체의 정지는 세운 로봇의 목록도 가지므로, 로봇이 등록되기 전에 재개해도 뒤에 등록되는 로봇에게 해제와 재개가 간다. 판 26 보다 낮은 관제는 여러 정지를 옳게 읽지 못해 이 원장을 넘겨받지 않는다(`min_reader`).
 
+#### 5.3.8 운영 이력 · 주문과 임무의 끝
+
+`/timeline/list` 의 줄 · 되감기 표식 · 프레임의 `events` 가 같은 칸을 싣는다. `detail` 은 영문 한 줄 그대로이고, 끝난 까닭은 `end_reason` 에 코드로 싣는다. 까닭이 없으면 칸을 생략한다.
+
+| `kind` | `end_reason` |
+|---|---|
+| `OrderFailed` · `MissionFailed` | 끝난 까닭(`task_failed` · `restored_unclaimed` · `deadline_exceeded` …) |
+| `OrderCancelled` | 취소한 까닭(`upstream_cancel` · `operator_cancel` · `solution_stop` · `world_swap` …). `detail` 은 `BeforeStart` · `InFlight` |
+| `OrderCompleted` · `MissionCompleted` | 사람이 목적지로 옮겨 정리했으면 `settled_by_person` · 보통의 완료에는 없음 |
+
+코드는 `GET /orders/endings` 의 `end_reason` 과 같다. 하나만 더 있다: `payload_unread`(운반물 ID 를 읽지 못해 보류된 채 끝남)는 상위에 알리지 않아 주문 원장에는 비어 있다. 사람이 목적지가 아닌 곳으로 정리한 끝의 코드는 보류한 까닭이고, 사람이 정리했다는 말은 `detail` 에만 있다. 없는 경우 = 접수 처리 중의 실패(`detail` 만) · 거절(`OrderRejected` 의 `detail` 이 까닭의 이름) · 이 칸이 생기기 전에 적힌 줄.
+
 ---
 
 ## 6. WebSocket 계약 (클라이언트 ↔ 서버)

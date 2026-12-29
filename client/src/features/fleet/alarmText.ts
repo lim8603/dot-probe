@@ -342,18 +342,32 @@ export function standingAlarmSentence(
 }
 
 /**
- * A mission's name in the viewer's language, with the failure cause after it when there is one,
- * else `fallback` (the server's English line).
+ * Why an order or a mission ended, in the viewer's language; null for a code this console has no words
+ * for, whose event then says its own detail. Work that failed after a person had it held was not
+ * cancelled, though its code is that of an operator's cancel.
+ */
+function endReason(t: FleetT, kind: string | undefined, code: string | null | undefined): string | null {
+  if (!code) return null;
+  if (code === 'operator_cancel' && kind?.endsWith('Failed')) return t('held.byPerson');
+  return t(`held.causes.${code}`, { defaultValue: '' }) || null;
+}
+
+/**
+ * A mission's name in the viewer's language, with why it ended after it when that is known: `ended`,
+ * else the failure as the server wrote it. A name without words here reads as `fallback`, the server's
+ * English line.
  */
 export function missionName(
   t: FleetT,
   code: string,
   params: Params,
   fallback: string | null | undefined,
+  ended: string | null = null,
 ): string | null {
   const name = t(`missionName.${code}`, { ...params, defaultValue: '' });
   if (!name) return fallback ?? null;
-  return params?.error ? `${name} — ${params.error}` : name;
+  const why = ended ?? params?.error;
+  return why ? `${name} — ${why}` : name;
 }
 
 /** Locale key under `order.reject` per fleet `RejectionReason` name; the dialog's own wording where it has one. */
@@ -416,20 +430,39 @@ export function stopActor(t: FleetT, kind: string | undefined): string {
 }
 
 /**
- * An event's detail line: a refused order's reason, a robot's answer to a position sent to it, a
- * mission event's name or an alarm's sentence in the viewer's language, else the event's own detail.
+ * An event's detail line: a refused order's reason, why an order or a mission ended, a robot's answer
+ * to a position sent to it, a mission event's name or an alarm's sentence in the viewer's language, else
+ * the event's own detail.
  */
 export function eventDetail(
   t: FleetT,
-  event: { kind?: string; code?: string | null; params?: Params; detail?: string | null; severity?: string | null },
+  event: {
+    kind?: string;
+    code?: string | null;
+    params?: Params;
+    detail?: string | null;
+    severity?: string | null;
+    end_reason?: string | null;
+  },
   robotName?: (robotId: string) => string | null,
 ): string | null {
   if (event.kind === 'OrderRejected' && event.detail) return rejectionSentence(t, event.detail);
+  const ended = endReason(t, event.kind, event.end_reason);
+  if (ended && event.kind?.startsWith('Order')) {
+    // A cancel's detail says whether a robot had the work already, which decides where to look.
+    const reached = event.kind === 'OrderCancelled' && t(`cancelReached.${event.detail}`, { defaultValue: '' });
+    return reached ? `${ended} · ${reached}` : ended;
+  }
   if (event.kind === 'RobotPoseAnswered') return poseAnswer(t, event.params, event.detail) ?? event.detail ?? null;
   if (event.kind === 'EstopEngaged' && event.params?.cause) return stopCause(t, event.params.cause);
   if (event.kind === 'EstopReleased' && event.params?.scope === 'fleet') return t('estopStatus.wholeFleet');
+  if (event.kind?.startsWith('Mission')) {
+    // The server writes the name, and after a dash how it failed; the reason in words takes that place.
+    const name = event.kind === 'MissionFailed' ? event.detail?.split(' — ', 1)[0] : event.detail;
+    const line = ended ? [name, ended].filter(Boolean).join(' — ') : (event.detail ?? null);
+    return event.code ? missionName(t, event.code, event.params, line, ended) : line;
+  }
   if (!event.code) return event.detail ?? null;
-  if (event.kind?.startsWith('Mission')) return missionName(t, event.code, event.params, event.detail);
   const sentence = alarmSentence(t, event.code, event.params, event.detail, robotName, event.severity);
   // The sentence is worded for an alarm that stands; one that cleared says that it was so.
   return event.kind === 'AlarmCleared' && sentence ? t('alarm.cleared', { sentence }) : sentence;

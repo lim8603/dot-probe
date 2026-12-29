@@ -43,6 +43,9 @@ describe('fleetOpsHistory — addresses and rows', () => {
     expect(e.detail).toBe('e-stop');
     // The row's own wall clock survives, so an earlier run's row is not placed by sim time.
     expect(recordedWallMs(e)).toBe(1000);
+    // Why an order or a mission ended comes with it, or nothing for a row that has none.
+    expect(opsRowToEvent({ ...row, kind: 'OrderFailed', end_reason: 'task_failed' }).end_reason).toBe('task_failed');
+    expect(e.end_reason).toBeNull();
   });
 
   it('recordedWallMs is null for a live event, which carries sim time only', () => {

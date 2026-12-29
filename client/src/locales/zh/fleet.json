@@ -596,22 +596,26 @@
     "thisPeriod": "最近{{count}}天",
     "previousPeriod": "之前{{count}}天",
     "change": "变化",
+    "other": "其他",
     "previousTip": "紧邻其前、长度相同的期间",
     "heldFrom": "订单记录从 {{since}} 起保留，不与前一期间比较",
+    "byOperator": "操作员取消 · 移至异常等待",
     "acts": {
-      "title": "人工介入的原因",
+      "title": "操作员处置",
       "tip": "按订单暂停的原因统计人对暂停订单的处置",
       "cause": "原因",
       "noCause": "未记录原因",
-      "empty": "此期间没有人工介入的订单",
+      "empty": "此期间没有操作员处置的订单",
+      "held": "移至异常等待",
       "resumed": "恢复",
       "settled": "处理",
       "redirected": "改送他处"
     },
     "unfinished": {
-      "title": "未完成的订单",
+      "title": "未完成订单",
       "tip": "按结束原因统计未完成即结束的订单",
       "totals": "完成 {{completed}} · 未完成 {{unfinished}}",
+      "rejected": "接收时拒绝 {{rejected}}",
       "reason": "原因",
       "noReason": "未记录原因",
       "empty": "此期间没有未完成的订单",
@@ -621,16 +625,16 @@
       "deadline_exceeded": "超出期限"
     },
     "payload": {
-      "title": "载荷留在何处",
+      "title": "载荷滞留位置",
       "tip": "按载荷留下的位置统计未完成即结束的订单 — 在机器人上或未知的载荷需要有人去查找确认",
-      "place": "留在",
+      "place": "位置",
       "named": "指定位置",
       "none": "未记录位置"
-    },
-    "reasons": {
-      "world_swap": "世界替换",
-      "settled_by_person": "人工处理"
     }
+  },
+  "cancelReached": {
+    "BeforeStart": "开始前",
+    "InFlight": "执行中"
   },
   "orderList": {
     "priority": "优先级",
@@ -714,6 +718,7 @@
       "restart_suspect": "管控连续重启",
       "payload_mismatch": "载荷不符",
       "payload_unread": "载荷 ID 读取失败",
+      "settled_by_person": "人工处理",
       "unreadable_record": "管控无法读取的记录",
       "world_swap": "世界替换"
     },

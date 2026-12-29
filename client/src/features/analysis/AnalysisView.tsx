@@ -129,7 +129,7 @@ function useOrderEndings(live: LiveSolution | null, days: Period): Endings {
   };
 }
 
-const NUM_SX = { textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' } as const;
+const NUM_SX = { textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', px: 1.25 } as const;
 
 /** One analysis card: a titled count table, its tooltip saying what it counts. */
 function CountCard<C extends string>({
@@ -161,6 +161,8 @@ function CountCard<C extends string>({
   cardId: string;
 }) {
   const { t } = useTranslation('fleet');
+  // Shown only where the server counted under a word this console has no column for.
+  const hasOther = rows.some((row) => row.other > 0);
   return (
     <Paper variant="outlined" data-analysis-card={cardId} sx={{ borderRadius: 2.5, overflow: 'hidden', minWidth: 0 }}>
       {loading ? <LinearProgress sx={{ height: 2 }} /> : <Box sx={{ height: 2 }} />}
@@ -187,6 +189,7 @@ function CountCard<C extends string>({
                     {columnLabel(column)}
                   </TableCell>
                 ))}
+                {hasOther && <TableCell sx={{ ...NUM_SX, fontSize: fs.tableHead }}>{t('analysis.other')}</TableCell>}
                 <TableCell sx={{ ...NUM_SX, fontSize: fs.tableHead }}>{t('analysis.thisPeriod', { count: days })}</TableCell>
                 <Tooltip title={t('analysis.previousTip')} describeChild>
                   <TableCell sx={{ ...NUM_SX, fontSize: fs.tableHead }}>
@@ -199,12 +202,18 @@ function CountCard<C extends string>({
             <TableBody>
               {rows.map((row) => (
                 <TableRow key={row.key ?? ''} data-analysis-row={row.key ?? ''}>
-                  <TableCell sx={{ fontSize: fs.body, whiteSpace: 'nowrap' }}>{labelOf(row.key)}</TableCell>
+                  {/* A long name takes a second line rather than push the comparison out of the card. */}
+                  <TableCell sx={{ fontSize: fs.body, minWidth: 96, wordBreak: 'keep-all' }}>{labelOf(row.key)}</TableCell>
                   {columns.map((column) => (
                     <TableCell key={column} sx={{ ...NUM_SX, fontSize: fs.body, color: row.counts[column] ? 'text.primary' : 'text.secondary' }}>
                       {row.counts[column]}
                     </TableCell>
                   ))}
+                  {hasOther && (
+                    <TableCell data-analysis-other sx={{ ...NUM_SX, fontSize: fs.body, color: row.other ? 'text.primary' : 'text.secondary' }}>
+                      {row.other}
+                    </TableCell>
+                  )}
                   <TableCell sx={{ ...NUM_SX, fontSize: fs.body, fontWeight: 700 }}>{row.total}</TableCell>
                   <TableCell sx={{ ...NUM_SX, fontSize: fs.body, color: 'text.secondary' }}>{row.previous ?? '—'}</TableCell>
                   <TableCell sx={{ ...NUM_SX, fontSize: fs.body }} data-analysis-change>
@@ -235,9 +244,9 @@ export default function AnalysisView() {
   const endings = useOrderEndings(live, days);
 
   const causes = t('held.causes', { returnObjects: true }) as Record<string, string>;
-  const reasons = t('analysis.reasons', { returnObjects: true }) as Record<string, string>;
   // The server's own word where this console has none yet: a new cause still reads as something.
-  const wordOf = (key: string) => causes[key] ?? reasons[key] ?? key;
+  // An operator's cancel and work a person had held go by one code, and the tally does not part them.
+  const wordOf = (key: string) => (key === 'operator_cancel' ? t('analysis.byOperator') : (causes[key] ?? key));
   // Where a payload was left, in the held list's own words.
   const places = t('held.places', { returnObjects: true }) as Record<string, string>;
 
@@ -324,6 +333,7 @@ export default function AnalysisView() {
               totals && (
                 <Typography data-analysis-totals sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
                   {t('analysis.unfinished.totals', totals)}
+                  {totals.rejected > 0 && ` · ${t('analysis.unfinished.rejected', { rejected: totals.rejected })}`}
                 </Typography>
               )
             }

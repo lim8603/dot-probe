@@ -49,14 +49,14 @@ const TALLIES: Record<number, unknown> = {
  * Answers the fleet's order endings by window, its record held since `heldSince` (epoch ms, from the
  * start of time by default); records the windows asked.
  */
-async function mockEndings(page: Page, status = 200, heldSince = 0): Promise<number[]> {
+async function mockEndings(page: Page, status = 200, heldSince = 0, tallies = TALLIES): Promise<number[]> {
   const asked: number[] = [];
   await page.route(fleetRoute('orders/endings'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     const days = Number(new URL(route.request().url()).searchParams.get('days'));
     asked.push(days);
     if (status !== 200) return route.fulfill({ status, headers: CORS, json: { error: 'ledger off', reason_code: 'fleet.ledger_not_reached' } });
-    const body = { held_since_ms: heldSince, ...(TALLIES[days] ?? { days, acts: [], endings: [] }) };
+    const body = { held_since_ms: heldSince, ...(tallies[days] ?? { days, acts: [], endings: [] }) };
     return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(body) });
   });
   return asked;
@@ -74,8 +74,8 @@ test('analysis - people stepping in and unfinished orders count by cause, beside
   // task_failed: 10 this week, 17 − 10 = 7 the week before.
   const failed = row(page, 'acts', 'task_failed');
   await expect(failed).toContainText(ko.held.causes.task_failed);
-  await expect(failed.locator('td').nth(4)).toHaveText('10');
-  await expect(failed.locator('td').nth(5)).toHaveText('7');
+  await expect(failed.locator('td').nth(5)).toHaveText('10');
+  await expect(failed.locator('td').nth(6)).toHaveText('7');
   await expect(failed.locator('[data-analysis-change]')).toHaveText('+3');
   // A cause seen only the week before keeps a row, so its going away shows.
   await expect(row(page, 'acts', 'circuit_breaker').locator('[data-analysis-change]')).toHaveText('−3');
@@ -86,7 +86,7 @@ test('analysis - people stepping in and unfinished orders count by cause, beside
     ko.analysis.unfinished.totals.replace('{{completed}}', '120').replace('{{unfinished}}', '15'),
   );
   await expect(row(page, 'unfinished', 'task_failed').locator('[data-analysis-change]')).toHaveText('+7');
-  await expect(row(page, 'unfinished', 'operator_cancel')).toContainText(ko.held.causes.operator_cancel);
+  await expect(row(page, 'unfinished', 'operator_cancel')).toContainText(ko.analysis.byOperator);
   // Where the payloads were left, in the held list's words: the ones on a robot are to be found.
   const aboard = row(page, 'payload', 'on_robot');
   await expect(aboard).toContainText(ko.held.places.on_robot);
@@ -98,6 +98,35 @@ test('analysis - people stepping in and unfinished orders count by cause, beside
   await page.getByRole('button', { name: ko.analysis.days.replace('{{count}}', '30') }).click();
   await expect.poll(() => asked).toEqual(expect.arrayContaining([30, 60]));
   await expect(card(page, 'acts')).toContainText(ko.analysis.acts.empty);
+});
+
+test('analysis - an order refused at intake counts apart, and a state without a column of its own still adds up', async ({
+  page,
+}) => {
+  await mockEndings(page, 200, 0, {
+    7: {
+      days: 7,
+      acts: [],
+      endings: [
+        { state: 'completed', orders: 42 },
+        { state: 'failed', orders: 2 },
+        { state: 'rejected', orders: 1 },
+        { state: 'superseded', payload: 'origin', orders: 3 },
+      ],
+    },
+  });
+  await page.goto('/analysis');
+
+  const totals = ko.analysis.unfinished.totals.replace('{{completed}}', '42').replace('{{unfinished}}', '5');
+  const rejected = ko.analysis.unfinished.rejected.replace('{{rejected}}', '1');
+  await expect(card(page, 'unfinished').locator('[data-analysis-totals]')).toHaveText(`${totals} · ${rejected}`);
+  await expect(card(page, 'unfinished')).toContainText(ko.analysis.other);
+  // Failed, partly done, cancelled, deadline exceeded, other, this period.
+  const numbers = async (id: string, key: string) =>
+    (await row(page, id, key).locator('td').allTextContents()).slice(1, 7).map(Number);
+  expect(await numbers('unfinished', '')).toEqual([2, 0, 0, 0, 3, 5]);
+  expect(await numbers('payload', '')).toEqual([2, 0, 0, 0, 0, 2]);
+  expect(await numbers('payload', 'origin')).toEqual([0, 0, 0, 0, 3, 3]);
 });
 
 test('analysis - with the main fleet down, the backup that took over is counted', async ({ page }) => {
@@ -113,7 +142,7 @@ test('analysis - with the main fleet down, the backup that took over is counted'
   await page.goto('/analysis');
 
   const failed = row(page, 'acts', 'task_failed');
-  await expect(failed.locator('td').nth(4)).toHaveText('10');
+  await expect(failed.locator('td').nth(5)).toHaveText('10');
   await expect(failed.locator('[data-analysis-change]')).toHaveText('+3');
   await expect(row(page, 'unfinished', 'task_failed').locator('[data-analysis-change]')).toHaveText('+7');
   expect(asked).toEqual(expect.arrayContaining([7, 14]));
@@ -126,8 +155,8 @@ test('analysis - a record that begins inside the week before is not compared aga
   await page.goto('/analysis');
 
   const failed = row(page, 'acts', 'task_failed');
-  await expect(failed.locator('td').nth(4)).toHaveText('10');
-  await expect(failed.locator('td').nth(5)).toHaveText('—');
+  await expect(failed.locator('td').nth(5)).toHaveText('10');
+  await expect(failed.locator('td').nth(6)).toHaveText('—');
   await expect(failed.locator('[data-analysis-change]')).toHaveText('—');
   await expect(row(page, 'unfinished', 'task_failed').locator('[data-analysis-change]')).toHaveText('—');
   // A cause seen only in the uncovered week gets no row of its own.

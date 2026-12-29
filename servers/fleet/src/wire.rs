@@ -854,6 +854,12 @@ pub struct FleetEvent {
     /// Values the code, or an event with no code the kind, is filled with; `None` when it
     /// has none.
     pub params: Option<BTreeMap<String, String>>,
+    /// Why the order or mission of an event that says one ended did so, by the codes of
+    /// [`OrderEndingCount::end_reason`] and `payload_unread`, which the upstream is not told
+    /// of. Absent for any other event, a plain completion, and an end the fleet has no code
+    /// for: `detail` alone says that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_reason: Option<String>,
 }
 
 impl FleetEvent {
@@ -877,6 +883,7 @@ impl FleetEvent {
             detail: None,
             code: None,
             params: None,
+            end_reason: None,
         };
 
         match event {
@@ -888,16 +895,28 @@ impl FleetEvent {
             }
             ProbeEvent::WorldStateChanged { .. } => {}
 
-            ProbeEvent::MissionStarted { mission_id, .. }
-            | ProbeEvent::MissionCompleted { mission_id, .. } => {
+            ProbeEvent::MissionStarted { mission_id, .. } => {
                 frame.category = EventCategory::Mission;
                 frame.mission_id = Some(mission_id.clone());
             }
-            ProbeEvent::MissionFailed {
-                mission_id, error, ..
+            ProbeEvent::MissionCompleted {
+                mission_id,
+                end_reason,
+                ..
             } => {
                 frame.category = EventCategory::Mission;
                 frame.mission_id = Some(mission_id.clone());
+                frame.end_reason.clone_from(end_reason);
+            }
+            ProbeEvent::MissionFailed {
+                mission_id,
+                error,
+                end_reason,
+                ..
+            } => {
+                frame.category = EventCategory::Mission;
+                frame.mission_id = Some(mission_id.clone());
+                frame.end_reason.clone_from(end_reason);
                 frame.detail = Some(error.clone());
             }
 
@@ -1101,15 +1120,24 @@ impl FleetEvent {
                 frame.order_id = Some(order_id.clone());
                 frame.detail = Some(source.clone());
             }
-            ProbeEvent::OrderCompleted { order_id, .. } => {
-                frame.category = EventCategory::Order;
-                frame.order_id = Some(order_id.clone());
-            }
-            ProbeEvent::OrderFailed {
-                order_id, error, ..
+            ProbeEvent::OrderCompleted {
+                order_id,
+                end_reason,
+                ..
             } => {
                 frame.category = EventCategory::Order;
                 frame.order_id = Some(order_id.clone());
+                frame.end_reason.clone_from(end_reason);
+            }
+            ProbeEvent::OrderFailed {
+                order_id,
+                error,
+                end_reason,
+                ..
+            } => {
+                frame.category = EventCategory::Order;
+                frame.order_id = Some(order_id.clone());
+                frame.end_reason.clone_from(end_reason);
                 frame.detail = Some(error.clone());
             }
             // The reason rides `detail` as its discriminant name — the console
@@ -1125,10 +1153,12 @@ impl FleetEvent {
                 order_id,
                 kind,
                 robot_id,
+                end_reason,
                 ..
             } => {
                 frame.category = EventCategory::Order;
                 frame.order_id = Some(order_id.clone());
+                frame.end_reason.clone_from(end_reason);
                 frame.detail = Some(kind.clone());
                 // The carrier is the payload's location — the timeline row lets
                 // the operator go straight to the robot holding the goods.
@@ -1159,10 +1189,11 @@ pub struct MissionLive {
     pub total_tasks: u32,
     /// Tasks completed so far.
     pub completed_tasks: u32,
-    /// The mission stands waiting for a robot: a task whose dependencies are
-    /// done is not yet allocated to any robot. An order becomes the fleet's
-    /// the moment it arrives, so this, not the order's state, is what an
-    /// unassigned count reads.
+    /// The mission waits to be given to a robot: none is chosen for it. One whose robot
+    /// stands between two of its tasks does not, and a held one waits for a person. Work whose
+    /// order names its robot waits until that robot is sent the first of it. An order becomes
+    /// the fleet's the moment it arrives, so this, not the order's state, is what an unassigned
+    /// count reads, and while it is set the order takes another priority.
     pub waiting_for_robot: bool,
     /// Whether to offer `POST /missions/{id}/hold`: its robot has the payload, or may have, is
     /// not at the work, and that has lasted a few seconds. What changes since is refused there.
@@ -1583,6 +1614,11 @@ pub struct TimelineRow {
     pub code: Option<String>,
     /// Values the alarm sentence is filled with.
     pub params: Option<BTreeMap<String, String>>,
+    /// Why the order or mission of a row that says one ended did so: the event's
+    /// [`end_reason`](FleetEvent::end_reason). Absent also for a row recorded before rows had
+    /// one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_reason: Option<String>,
 }
 
 /// `GET /timeline/list` response — a page of the day's events (newest first)

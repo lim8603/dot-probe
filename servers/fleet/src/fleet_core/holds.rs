@@ -1552,12 +1552,13 @@ impl FleetCore {
         for mission in missions {
             self.held.remove(mission);
         }
+        let reason = if delivered {
+            EndReason::SettledByPerson
+        } else {
+            reason
+        };
         let ending = Ending {
-            reason: Some(if delivered {
-                EndReason::SettledByPerson
-            } else {
-                reason
-            }),
+            reason: Some(reason),
             at,
             equipment: None,
         };
@@ -1567,7 +1568,7 @@ impl FleetCore {
         }
         self.endings.insert(order_id, ending);
         for &mission_id in missions {
-            self.end_settled_mission(mission_id, delivered);
+            self.end_settled_mission(mission_id, delivered, reason);
         }
         self.endings.remove(&order_id);
         // A person settled where the payload is: not on the robot. Not evidence
@@ -1922,6 +1923,7 @@ impl FleetCore {
                     order_id: order_id.to_string(),
                     kind: stage.name().to_string(),
                     robot_id: carrier.map(|id| id.to_string()),
+                    end_reason: ending.code(),
                 };
                 self.append(event);
                 let sim_time_ms = self.clock.sim_time_ms();
@@ -1949,6 +1951,7 @@ impl FleetCore {
                     envelope: self.envelope(),
                     order_id: order_id.to_string(),
                     error: "deadline exceeded".to_string(),
+                    end_reason: ending.code(),
                 };
                 self.append(event);
                 self.report_ended(
@@ -1963,8 +1966,8 @@ impl FleetCore {
         }
     }
 
-    /// End a settled mission: completed when delivered, failed otherwise.
-    fn end_settled_mission(&mut self, mission_id: MissionId, delivered: bool) {
+    /// End a settled mission for `reason`: completed when delivered, failed otherwise.
+    fn end_settled_mission(&mut self, mission_id: MissionId, delivered: bool, reason: EndReason) {
         let Some(i) = self.missions.iter().position(|m| m.id() == mission_id) else {
             return;
         };
@@ -1990,16 +1993,19 @@ impl FleetCore {
             return;
         }
         let envelope = self.envelope();
+        let end_reason = Some(reason.code());
         self.append(if delivered {
             ProbeEvent::MissionCompleted {
                 envelope,
                 mission_id: mission_id.to_string(),
+                end_reason,
             }
         } else {
             ProbeEvent::MissionFailed {
                 envelope,
                 mission_id: mission_id.to_string(),
                 error: "settled by a person".to_string(),
+                end_reason,
             }
         });
         self.release_mission(mission_id, delivered);

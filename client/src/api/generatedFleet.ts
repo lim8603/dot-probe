@@ -1819,6 +1819,13 @@ export interface components {
              *     specific thing the event knows.
              */
             detail?: string | null;
+            /**
+             * @description Why the order or mission of an event that says one ended did so, by the codes of
+             *     [`OrderEndingCount::end_reason`] and `payload_unread`, which the upstream is not told
+             *     of. Absent for any other event, a plain completion, and an end the fleet has no code
+             *     for: `detail` alone says that.
+             */
+            end_reason?: string | null;
             /** @description `ProbeEvent` discriminant name (the i18n key). */
             kind: string;
             /** @description Subject mission, when the variant names one. */
@@ -2396,10 +2403,11 @@ export interface components {
              */
             total_tasks: number;
             /**
-             * @description The mission stands waiting for a robot: a task whose dependencies are
-             *     done is not yet allocated to any robot. An order becomes the fleet's
-             *     the moment it arrives, so this, not the order's state, is what an
-             *     unassigned count reads.
+             * @description The mission waits to be given to a robot: none is chosen for it. One whose robot
+             *     stands between two of its tasks does not, and a held one waits for a person. Work whose
+             *     order names its robot waits until that robot is sent the first of it. An order becomes
+             *     the fleet's the moment it arrives, so this, not the order's state, is what an unassigned
+             *     count reads, and while it is set the order takes another priority.
              */
             waiting_for_robot: boolean;
         };
@@ -3808,6 +3816,12 @@ export interface components {
             code?: string | null;
             /** @description Free-form detail (error text, zone, reason). */
             detail?: string | null;
+            /**
+             * @description Why the order or mission of a row that says one ended did so: the event's
+             *     [`end_reason`](FleetEvent::end_reason). Absent also for a row recorded before rows had
+             *     one.
+             */
+            end_reason?: string | null;
             /** @description Severity grade for alarm-lane events, else `null`. */
             grade?: string | null;
             /**

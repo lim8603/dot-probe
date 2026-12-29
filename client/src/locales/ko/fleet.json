@@ -596,41 +596,45 @@
     "thisPeriod": "이번 {{count}}일",
     "previousPeriod": "앞 {{count}}일",
     "change": "차이",
+    "other": "그 밖",
     "previousTip": "바로 앞 같은 길이의 기간",
     "heldFrom": "주문 기록이 {{since}}부터 남아 있어 앞 기간과 비교하지 않습니다",
+    "byOperator": "운영자 취소 · 예외 대기로 옮김",
     "acts": {
-      "title": "사람이 끼어든 원인",
-      "tip": "멈춘 주문에 사람이 한 조치를, 주문을 멈춘 원인별로 셉니다",
-      "cause": "원인",
-      "noCause": "원인 기록 없음",
-      "empty": "이 기간에 사람이 끼어든 주문이 없습니다",
+      "title": "운영자 조치",
+      "tip": "예외 대기 주문에 운영자가 한 조치를, 주문이 멈춘 사유별로 집계합니다",
+      "cause": "사유",
+      "noCause": "사유 기록 없음",
+      "empty": "이 기간에 운영자가 조치한 주문이 없습니다",
+      "held": "예외 대기로",
       "resumed": "재개",
       "settled": "정리",
       "redirected": "다시 운반"
     },
     "unfinished": {
-      "title": "끝나지 못한 주문",
-      "tip": "완료하지 못하고 끝난 주문을 끝난 사유별로 셉니다",
-      "totals": "완료 {{completed}} · 끝나지 못함 {{unfinished}}",
+      "title": "미완료 주문",
+      "tip": "완료하지 못하고 끝난 주문을 사유별로 집계합니다",
+      "totals": "완료 {{completed}} · 미완료 {{unfinished}}",
+      "rejected": "접수 거절 {{rejected}}",
       "reason": "사유",
       "noReason": "사유 기록 없음",
-      "empty": "이 기간에 끝나지 못한 주문이 없습니다",
+      "empty": "이 기간에 미완료 주문이 없습니다",
       "failed": "실패",
       "partially_completed": "일부 완료",
       "cancelled": "취소",
       "deadline_exceeded": "기한 초과"
     },
     "payload": {
-      "title": "운반물이 남은 곳",
-      "tip": "완료하지 못하고 끝난 주문을 운반물이 남은 곳별로 셉니다 — 로봇 위 · 모름은 사람이 찾아 확인할 운반물입니다",
-      "place": "남은 곳",
+      "title": "운반물 잔류 위치",
+      "tip": "미완료 주문을 운반물이 남은 위치별로 집계합니다 — 로봇 위 · 모름은 사람이 찾아 확인할 운반물입니다",
+      "place": "잔류 위치",
       "named": "지정 위치",
       "none": "위치 기록 없음"
-    },
-    "reasons": {
-      "world_swap": "월드 교체",
-      "settled_by_person": "사람이 정리"
     }
+  },
+  "cancelReached": {
+    "BeforeStart": "시작 전",
+    "InFlight": "작업 중"
   },
   "orderList": {
     "priority": "우선순위",
@@ -714,6 +718,7 @@
       "restart_suspect": "관제 연속 재시작",
       "payload_mismatch": "다른 운반물",
       "payload_unread": "운반물 ID 읽기 실패",
+      "settled_by_person": "사람이 정리",
       "unreadable_record": "관제가 읽지 못한 기록",
       "world_swap": "월드 교체"
     },

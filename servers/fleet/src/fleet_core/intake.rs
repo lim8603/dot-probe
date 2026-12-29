@@ -169,6 +169,7 @@ impl FleetCore {
             envelope: self.envelope(),
             order_id: order_id.to_string(),
             error: detail.clone(),
+            end_reason: None,
         };
         self.append(event);
         ProcessOutcome::Failed { order_id, detail }
@@ -881,6 +882,7 @@ impl FleetCore {
             order_id: order_id.to_string(),
             kind: kind.name().to_string(),
             robot_id: carrier.map(|id| id.to_string()),
+            end_reason: Some(cause.code()),
         };
         self.append(event);
 
@@ -1009,6 +1011,7 @@ impl FleetCore {
             envelope: self.envelope(),
             order_id: order_id.to_string(),
             error: "deadline exceeded".to_string(),
+            end_reason: Some(EndReason::DeadlineExceeded.code()),
         };
         self.append(event);
 

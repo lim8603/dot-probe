@@ -353,11 +353,11 @@ impl FleetCore {
         }
         let missions = record.missions().iter();
         let withdrawn: Vec<&Withdrawn> = missions.filter_map(|m| self.withdrawn.get(m)).collect();
-        let cause = serde_json::to_value(withdrawn.first()?.cause).unwrap_or_default();
+        let cause = withdrawn.first()?.cause.code();
         let robots = withdrawn.iter().flat_map(|w| w.out.values());
         let robots: BTreeSet<Uuid> = robots.map(|out| out.robot).collect();
         Some(CancelWaitsFor {
-            cause: cause.as_str().unwrap_or_default().to_owned(),
+            cause,
             robot_ids: robots.into_iter().collect(),
         })
     }
