@@ -3516,6 +3516,11 @@ export interface components {
              *     rewind frames recorded before this field existed.
              */
             payload_aboard?: boolean | null;
+            /**
+             * @description The fleet remembers a payload aboard and nobody has said in which slot of
+             *     [`deck`](Self::deck), beside those it names there. Left out where there is none.
+             */
+            payload_in_no_slot?: boolean;
             pose_blocked?: null | components["schemas"]["PoseBlock"];
             pose_request?: null | components["schemas"]["PoseRequestLive"];
             redirect?: null | components["schemas"]["RedirectLive"];

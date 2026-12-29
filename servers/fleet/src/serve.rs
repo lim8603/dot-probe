@@ -1209,7 +1209,10 @@ pub(crate) fn build_update(
                         .copied()
                         .map_or(crate::wire::CarryingLive::Absent, Into::into),
                 )
-                .with_deck(decks.remove(&snapshot.robot_id).unwrap_or_default())
+                .with_deck(
+                    decks.remove(&snapshot.robot_id).unwrap_or_default(),
+                    runtime.remembers_in_no_slot(snapshot.robot_id),
+                )
                 .with_redirect(runtime.redirect_of(snapshot.robot_id).map(|r| {
                     crate::wire::RedirectLive {
                         place: r.place.clone(),
@@ -1241,16 +1244,6 @@ pub(crate) fn build_update(
         })
         .collect();
 
-    let zones = runtime
-        .zone_states(&positions)
-        .into_iter()
-        .map(|z| crate::wire::ZoneLive {
-            zone_id: z.zone_id,
-            occupants: z.occupants,
-            reserved: z.reserved,
-            polygon: z.polygon,
-        })
-        .collect();
     let occupants = runtime.charger_occupants();
     let chargers = runtime
         .charger_readouts()
@@ -1269,7 +1262,7 @@ pub(crate) fn build_update(
         events,
         missions,
         orders,
-        zones,
+        zones: zones_live(runtime, &positions),
         chargers,
         alarms: runtime
             .active_alarms()
@@ -1277,6 +1270,21 @@ pub(crate) fn build_update(
             .collect(),
         estop: runtime.estop_live().cloned(),
     }
+}
+
+/// The zones, with who is in each by `positions`.
+fn zones_live(
+    runtime: &FleetRuntime,
+    positions: &[(Uuid, f64, f64)],
+) -> Vec<crate::wire::ZoneLive> {
+    let zones = runtime.zone_states(positions).into_iter();
+    let live = |z: crate::fleet_core::ZoneState| crate::wire::ZoneLive {
+        zone_id: z.zone_id,
+        occupants: z.occupants,
+        reserved: z.reserved,
+        polygon: z.polygon,
+    };
+    zones.map(live).collect()
 }
 
 /// Flatten an order for the fanout's order lane.

@@ -15,7 +15,7 @@ fn a_word_on_one_slot_leaves_the_other() {
     let said = site.core.settle_slot(site.robot, "A2", false);
     assert_eq!(said, Ok(vec![mark("A2", false)]));
     assert_eq!(site.judged(), [Present, Absent]);
-    assert!(site.core.has_payload_left(site.robot));
+    assert!(site.core.remembers_payload(site.robot));
 
     let said = site.core.settle_slot(site.robot, "A2", true);
     assert_eq!(said, Ok(vec![mark("A2", true)]));
@@ -36,11 +36,12 @@ fn a_payload_in_no_known_slot_is_the_one_a_person_finds() {
         site.tick();
         site.core.laden.insert(site.robot);
         site.core.aboard_ids.insert(site.robot, "P-9".to_owned());
+        assert!(site.core.remembers_in_no_slot(site.robot));
         site.core
             .settle_slot(site.robot, "A1", true)
             .expect("no work there");
         assert_eq!(site.judged(), [Present, Unknown], "{known}");
-        assert_eq!(site.core.laden.contains(&site.robot), known);
+        assert_eq!(site.core.remembers_in_no_slot(site.robot), known);
         let id = site.core.id_aboard(site.robot, Some("A1")).cloned();
         assert_eq!(id, (!known).then(|| "P-9".to_owned()));
     }

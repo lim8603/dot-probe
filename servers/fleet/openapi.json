@@ -7461,6 +7461,10 @@
             ],
             "description": "Whether the fleet remembers a payload aboard this robot between orders\n(ADR-035): a robot so remembered takes only work pinned to it and does\nnot leave for a charger.\n\nThe fleet's memory, which a person can settle, kept apart from\n[`load`](Self::load), the robot's own sensor: the console shows both\nbecause a disagreement between them is what a person settles. `None` on\nrewind frames recorded before this field existed."
           },
+          "payload_in_no_slot": {
+            "type": "boolean",
+            "description": "The fleet remembers a payload aboard and nobody has said in which slot of\n[`deck`](Self::deck), beside those it names there. Left out where there is none."
+          },
           "pose_blocked": {
             "oneOf": [
               {
