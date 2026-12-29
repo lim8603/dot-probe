@@ -147,6 +147,7 @@ impl Floor {
             software_features: Vec::new(),
             counters_chain_id: String::new(),
             host_id: String::new(),
+            slots: Vec::new(),
         };
         self.announces.send(announce).unwrap();
     }

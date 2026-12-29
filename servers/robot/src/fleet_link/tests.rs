@@ -352,6 +352,7 @@ fn port_task(
     let step = EquipmentStep {
         slot: None,
         midway: false,
+        already_docked: false,
         equipment_id: "stocker-1".into(),
         port: "A1".into(),
         contact_node: "B".into(),
@@ -2447,6 +2448,27 @@ fn a_path_leaving_a_dock_keeps_the_speed_limit_of_the_link_out() {
     assert_eq!(job.path[0].leg.speed_limit, Some(0.03));
 }
 
+/// A robot that does not start a transfer where the one before left it refuses work told to
+/// start so, docked or not: taken as any other, it would drive out of the dock and in again.
+#[test]
+fn a_robot_that_does_not_stay_docked_refuses_work_that_starts_docked() {
+    let on = docked("f1");
+    let mut link = ready(&on);
+    link.sense_pose(Pose::new(5.0, 0.0, 0.0));
+    for direction in [TransferDirection::Receive, TransferDirection::Deliver] {
+        let mut request = port_task(&task(1), direction, Some(rf_protocol()), &on.0);
+        request.route = vec!["B".to_owned()];
+        request.equipment.as_mut().expect("a step").already_docked = true;
+        assert!(
+            matches!(
+                link.offer(&request),
+                Dispatch::Refuse(reason) if reason.contains("equipment.already_docked")
+            ),
+            "{direction:?}"
+        );
+    }
+}
+
 /// A robot that works one slot refuses a task that names a slot: carried out, it
 /// would move the payload through the slot it has and answer for the one named.
 #[test]
@@ -3015,13 +3037,13 @@ fn a_robot_that_refuses_a_setting_takes_its_handover_and_works() {
             path_mm: 500,
             heading_mrad: 785,
         }),
-        drive: None,
         model: serde_json::from_value(serde_json::json!({
             "start_warning": { "warning_ms": 1 },
             "panel": { "long_press_ms": 10_000 },
             "alarms": { "resume_hold_ms": 3_000 },
         }))
         .unwrap(),
+        ..RobotSettings::default()
     };
     let mut link = link();
     let (notice, bytes) = layout("F1", 2.0);

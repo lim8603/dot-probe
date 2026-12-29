@@ -403,6 +403,7 @@ fn settings_of_each_kind() -> RobotSettings {
             path_mm: 500,
             heading_mrad: 785,
         }),
+        ..RobotSettings::default()
     }
 }
 

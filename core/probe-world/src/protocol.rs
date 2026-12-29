@@ -243,6 +243,12 @@ pub struct ProtocolBody {
     /// not, and people clear such a payload up. See ADR-085.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub finish_midway: bool,
+    /// Whether the equipment takes up another transfer with a robot that stayed docked
+    /// after the one before: the handshake runs again from its first stage with the robot
+    /// where it stands. Left out, it does not, and the robot drives out and in again
+    /// between the two.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_on: bool,
 }
 
 /// Which ways a run of a protocol can move a payload. See ADR-085.
@@ -626,6 +632,16 @@ mod tests {
         .unwrap();
         assert_eq!(digest(&reordered), digest(&body(10)));
         assert_eq!(digest(&body(10)).len(), 64);
+    }
+
+    /// A body that makes none of the later choices keeps the digest an earlier build gave
+    /// it: a pinned version is found by it.
+    #[test]
+    fn a_body_of_an_earlier_build_keeps_its_digest() {
+        assert_eq!(
+            digest(&body(10)),
+            "0438d8cbea5c1ad2b05011ff909f8b1b13d59d03481c53ad3e14518d3e2637b1"
+        );
     }
 
     /// A world without protocols writes no `protocols` key, so packs assembled

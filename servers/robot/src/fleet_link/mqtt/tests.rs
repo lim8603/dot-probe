@@ -1024,6 +1024,7 @@ fn a_handshake_counts_a_transfer_only_when_it_ends_well_with_a_payload_direction
     let charge = probe_fleet_interface::equipment::EquipmentStep {
         slot: None,
         midway: false,
+        already_docked: false,
         equipment_id: "charger-1".into(),
         port: "C1".into(),
         contact_node: "N1".into(),
@@ -2979,6 +2980,7 @@ fn writes_over_the_link(
     };
     let elsewhere = pb::RobotAnnounce {
         host_id: "0f0e0d0c-0b0a-0908-0706-050403020100".to_owned(),
+        slots: Vec::new(),
         ..to.clone()
     };
     let reply = ask_counters_to(runtime, fleet, hearing, &elsewhere, replace("brake"));

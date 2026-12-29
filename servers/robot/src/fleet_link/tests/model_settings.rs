@@ -315,6 +315,7 @@ fn the_fleets_word_on_the_load_keeps_a_robot_without_a_sensor_waiting() {
             load: state.map(|state| pb::LoadAboard {
                 state: state.into(),
                 payloads: Vec::new(),
+                unknown_slots: Vec::new(),
             }),
             ..navigate(&task(n), MISSION, &to, &notice)
         };

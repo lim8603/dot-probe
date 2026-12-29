@@ -429,6 +429,7 @@ impl BenchRobot for OurRobot {
             deviation: self.body().limits,
             drive: crate::drive_settings::ModelDrive::default(),
             settings: crate::robot_settings::DeclaredSettings::default(),
+            slots: Vec::new(),
             model_id: None,
             footprint: Some(Footprint {
                 length_m: 1.0,

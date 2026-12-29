@@ -599,6 +599,7 @@ mod tests {
         EquipmentStep {
             slot: None,
             midway: false,
+            already_docked: false,
             equipment_id: "equipment-1".into(),
             port: port.into(),
             contact_node: "N1".into(),
@@ -878,6 +879,7 @@ mod tests {
 
             let finish = EquipmentStep {
                 midway: true,
+                already_docked: false,
                 ..work
             };
             equipment.set_up(&finish).unwrap();

@@ -3798,8 +3798,10 @@ fn roster_from_configs(
             config.path_deviation_mm,
             config.heading_deviation_deg,
         );
-        let settings =
+        let mut settings =
             crate::robot_settings::declared_from_wire(config.settings.as_ref(), deviation);
+        let (slots, refused) = crate::deck::declared_from_wire(&config.slots);
+        settings.refused.extend(refused);
         roster.push(crate::runtime::RobotDeclaration {
             serial_number: config.serial_number,
             robot_id,
@@ -3808,6 +3810,7 @@ fn roster_from_configs(
             deviation,
             drive,
             settings,
+            slots,
             model_id: (!config.model_id.is_empty()).then_some(config.model_id),
             footprint: body,
         });
@@ -9217,6 +9220,7 @@ mod tests {
                 id: "A1".to_owned(),
                 enabled: true,
                 payloads: vec!["tote".to_owned()],
+                ..Default::default()
             }],
             drive: Some(probe_proto::fleet::DriveProfile {
                 tuned: speed(1.4).limits,
@@ -10459,6 +10463,7 @@ mod tests {
                     deviation: None,
                     drive: crate::drive_settings::ModelDrive::default(),
                     settings: crate::robot_settings::DeclaredSettings::default(),
+                    slots: Vec::new(),
                     model_id: None,
                     footprint: None,
                 }],

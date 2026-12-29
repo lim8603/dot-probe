@@ -10,6 +10,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use probe_fleet_interface::capability::Subject;
+use probe_fleet_interface::robot_settings::{limits, slot_faces_refused};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::prelude::FromRow;
@@ -406,6 +407,7 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
         ));
     }
     let slots = validate_cell_array(&body.payload_slots, "payload_slots")?;
+    slot_faces_fit(&slots)?;
     // Off means one payload at a time: a bigger array with the switch off is a form
     // slip, not a second way to say "multi".
     if !body.multi_load && slots.count() > 1 {
@@ -447,6 +449,22 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
         ));
     }
     Ok(())
+}
+
+/// Refuses slots whose own faces could not be set as the model's transfer faces: the fleet
+/// would leave the deck out of what it hands the robots. See ADR-115.
+fn slot_faces_fit(slots: &probe_world::CellArray) -> ApiResult<()> {
+    let refused = |cell: &&probe_world::Cell| slot_faces_refused(&cell.transfer_mrad).is_some();
+    slots.cells.iter().find(refused).map_or(Ok(()), |cell| {
+        Err(ApiError::Validation(format!(
+            "payload_slots: the faces of cell '{}' (transfer_mrad) must be at most {} angles \
+             from {} to {} mrad",
+            cell.id,
+            limits::FACES_MAX,
+            limits::TRANSFER_FACE_MRAD.min,
+            limits::TRANSFER_FACE_MRAD.max
+        )))
+    })
 }
 
 /// Refuses slots naming a payload that does not exist. The slot array is stored as

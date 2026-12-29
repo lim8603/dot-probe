@@ -36,7 +36,7 @@ pub const CHARGE: &str = "charge";
 /// # Errors
 ///
 /// [`AdapterError::UnsupportedCapability`] for what an order has no place for: a
-/// payload slot by its name, a transfer to finish from midway, a door the robot would have
+/// payload slot by its name, a transfer to finish from midway or to start docked, a door the robot would have
 /// to signal, equipment that is to let the robot in first (ADR-094 D5), and one port of
 /// several at its node for a robot that takes no station.
 pub fn task_actions(
@@ -52,6 +52,13 @@ pub fn task_actions(
     if let Some(step) = task.equipment.as_ref().filter(|step| step.midway) {
         return Err(AdapterError::UnsupportedCapability(format!(
             "a VDA5050 order cannot have the robot finish a transfer from midway at `{}`",
+            step.equipment_id
+        )));
+    }
+    if let Some(step) = task.equipment.as_ref().filter(|step| step.already_docked) {
+        return Err(AdapterError::UnsupportedCapability(format!(
+            "a VDA5050 order cannot have the robot start a transfer at `{}` docked since the \
+             one before",
             step.equipment_id
         )));
     }
@@ -188,6 +195,7 @@ mod tests {
             retries: 0,
             slot: slot.map(str::to_owned),
             midway: false,
+            already_docked: false,
         }
     }
 
@@ -239,6 +247,19 @@ mod tests {
         assert!(matches!(
             task_actions(&task, |_| true, |_| false),
             Err(AdapterError::UnsupportedCapability(why)) if why.contains("midway")
+        ));
+    }
+
+    /// Nor for starting docked where the task before ended: sent without it, the robot
+    /// would do with the dock what it chooses.
+    #[test]
+    fn a_transfer_that_starts_docked_is_refused() {
+        let mut step = step(None);
+        step.already_docked = true;
+        let task = TaskSpec::new(Uuid::new_v4(), "pick").with_equipment(step);
+        assert!(matches!(
+            task_actions(&task, |_| true, |_| false),
+            Err(AdapterError::UnsupportedCapability(why)) if why.contains("docked")
         ));
     }
 

@@ -501,7 +501,10 @@ pub struct TaskSpec {
     pub layout: Option<crate::handover::LayoutRef>,
     /// The robot stays on the contact node once the work at the port ends: the
     /// protocol's closing signals run and its undock drive does not. The robot
-    /// leaves by the back link with its next move. See ADR-095.
+    /// leaves by the back link with its next move. Set on a pick or a drop only for a robot
+    /// that says it keeps to it there
+    /// ([`TRANSFER_STAY_DOCKED`](crate::handover::features::TRANSFER_STAY_DOCKED)): any
+    /// other keeps to it on a charge alone. See ADR-095.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stay_docked: bool,
     /// The robot stands on the route's first link, from its first node to its
@@ -555,6 +558,51 @@ pub enum LoadAboard {
     /// The payloads aboard; empty when the fleet knows something is aboard but
     /// not what.
     Laden(Vec<AboardPayload>),
+    /// Of a robot with several slots, some are known and others are not. Made by
+    /// [`LoadAboard::of_slots`] alone, so what the other states say is said by them.
+    PartlyKnown(SlotsAboard),
+}
+
+/// What the slots of a payload deck hold when the fleet does not know it of every slot.
+/// A slot among neither the payloads nor the unknown is empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "SlotsRead")]
+pub struct SlotsAboard {
+    payloads: Vec<AboardPayload>,
+    unknown_slots: Vec<String>,
+}
+
+impl SlotsAboard {
+    /// The payloads known to be aboard; there may be none.
+    #[must_use]
+    pub fn payloads(&self) -> &[AboardPayload] {
+        &self.payloads
+    }
+
+    /// The slots that may hold a payload or not, by the robot model's names: at least
+    /// one, sorted.
+    #[must_use]
+    pub fn unknown_slots(&self) -> &[String] {
+        &self.unknown_slots
+    }
+}
+
+/// [`SlotsAboard`] as it is written, before it is known to leave a slot unknown.
+#[derive(Deserialize)]
+struct SlotsRead {
+    payloads: Vec<AboardPayload>,
+    unknown_slots: Vec<String>,
+}
+
+impl TryFrom<SlotsRead> for SlotsAboard {
+    type Error = &'static str;
+
+    fn try_from(read: SlotsRead) -> Result<Self, Self::Error> {
+        match LoadAboard::of_slots(read.payloads, read.unknown_slots) {
+            LoadAboard::PartlyKnown(slots) => Ok(slots),
+            _ => Err("a load partly known names the slots that are not"),
+        }
+    }
 }
 
 /// One payload aboard a robot, and where it sits.
@@ -588,6 +636,33 @@ impl AboardPayload {
 }
 
 impl LoadAboard {
+    /// What a robot carries whose slots hold `payloads`, but for `unknown_slots`, of which
+    /// nobody knows; every other slot is known to be empty.
+    ///
+    /// A slot named as both holds its payload. An unknown slot without a name may be any
+    /// of them, so nothing is then known of any slot.
+    #[must_use]
+    pub fn of_slots(payloads: Vec<AboardPayload>, mut unknown_slots: Vec<String>) -> Self {
+        if unknown_slots.iter().any(String::is_empty) {
+            return if payloads.is_empty() {
+                Self::Unknown
+            } else {
+                Self::Laden(Vec::new())
+            };
+        }
+        unknown_slots.retain(|slot| !payloads.iter().any(|p| p.slot.as_ref() == Some(slot)));
+        unknown_slots.sort_unstable();
+        unknown_slots.dedup();
+        match (payloads.is_empty(), unknown_slots.is_empty()) {
+            (true, true) => Self::Empty,
+            (false, true) => Self::Laden(payloads),
+            (_, false) => Self::PartlyKnown(SlotsAboard {
+                payloads,
+                unknown_slots,
+            }),
+        }
+    }
+
     /// Whether this says nothing.
     #[must_use]
     pub fn is_unknown(&self) -> bool {
@@ -928,6 +1003,52 @@ mod tests {
 
     // ── TaskSpec ────────────────────────────────────────────────────
 
+    /// Each load has one form, however its slots were listed, and the forms a robot of one
+    /// slot is told in are written as before.
+    #[test]
+    fn a_load_of_several_slots_has_one_form() {
+        let tote = || AboardPayload::new(Some("tote".into()), Some("A1".into()));
+        let unknown = |slots: &[&str]| slots.iter().map(|&s| s.to_owned()).collect::<Vec<_>>();
+        let of = LoadAboard::of_slots;
+        assert_eq!(of(vec![], vec![]), LoadAboard::Empty);
+        assert_eq!(of(vec![tote()], vec![]), LoadAboard::Laden(vec![tote()]));
+        assert_eq!(
+            of(vec![tote()], unknown(&["A1"])),
+            LoadAboard::Laden(vec![tote()]),
+            "a slot whose payload is known"
+        );
+        assert_eq!(
+            of(vec![tote()], unknown(&["A3", "A2", "A3"])),
+            of(vec![tote()], unknown(&["A2", "A3"]))
+        );
+        assert_eq!(of(vec![], unknown(&["A2", ""])), LoadAboard::Unknown);
+        assert_eq!(
+            of(vec![tote()], unknown(&[""])),
+            LoadAboard::Laden(vec![]),
+            "something aboard, and nothing known of any slot"
+        );
+
+        let partly = of(vec![tote()], unknown(&["A2"]));
+        let LoadAboard::PartlyKnown(slots) = &partly else {
+            panic!("partly known: {partly:?}");
+        };
+        assert_eq!(slots.payloads(), [tote()]);
+        assert_eq!(slots.unknown_slots(), ["A2"]);
+        let json = serde_json::to_value(&partly).unwrap();
+        assert_eq!(serde_json::from_value::<LoadAboard>(json).unwrap(), partly);
+        let none_unknown = serde_json::json!({
+            "state": "partly_known", "payloads": { "payloads": [], "unknown_slots": [] }
+        });
+        assert!(serde_json::from_value::<LoadAboard>(none_unknown).is_err());
+
+        let written = |load: &LoadAboard| serde_json::to_string(load).unwrap();
+        assert_eq!(written(&LoadAboard::Empty), r#"{"state":"empty"}"#);
+        assert_eq!(
+            written(&LoadAboard::Laden(vec![AboardPayload::named("tote")])),
+            r#"{"state":"laden","payloads":[{"payload":"tote"}]}"#
+        );
+    }
+
     #[test]
     fn task_spec_builder() {
         let id = Uuid::new_v4();
@@ -955,6 +1076,7 @@ mod tests {
             .with_equipment(crate::equipment::EquipmentStep {
                 slot: None,
                 midway: false,
+                already_docked: false,
                 equipment_id: "EQ-1".to_owned(),
                 port: "P-1".to_owned(),
                 contact_node: "N-1".to_owned(),

@@ -95,6 +95,24 @@ pub struct Cell {
     /// See ADR-086.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub payload_ids: Vec<uuid::Uuid>,
+    /// Where a robot slot sits on the body. Absent = not measured, read as the body's
+    /// centre. Robot slots only. See ADR-115.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_offset: Option<BodyOffset>,
+    /// The faces a robot slot's payload passes through, each as an angle from the
+    /// heading, counter-clockwise, mrad. Empty = every transfer face of the model.
+    /// Robot slots only. See ADR-115.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transfer_mrad: Vec<i32>,
+}
+
+/// Where a robot slot sits: from the centre of the body to the surface its payload rests
+/// on, `x` ahead, `y` to the left and `z` up from the floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BodyOffset {
+    pub x_mm: i32,
+    pub y_mm: i32,
+    pub z_mm: i32,
 }
 
 /// Why a [`CellArray`] was rejected.
@@ -153,6 +171,8 @@ impl CellArray {
                             contact_offset: None,
                             senses_payload: false,
                             payload_ids: Vec::new(),
+                            body_offset: None,
+                            transfer_mrad: Vec::new(),
                         });
                     }
                 }
@@ -314,7 +334,7 @@ fn row_letters(mut index: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cell, CellArray, CellArrayError};
+    use super::{BodyOffset, Cell, CellArray, CellArrayError};
 
     #[test]
     fn a_regular_grid_unrolls_with_default_ids() {
@@ -378,6 +398,8 @@ mod tests {
             contact_offset: None,
             senses_payload: false,
             payload_ids: Vec::new(),
+            body_offset: None,
+            transfer_mrad: Vec::new(),
         });
         assert_eq!(
             grid.validate(),
@@ -403,6 +425,38 @@ mod tests {
 
         let old: Cell = serde_json::from_str(r#"{"id":"A1","row":0,"col":0,"level":0}"#).unwrap();
         assert!(old.payload_ids.is_empty());
+    }
+
+    /// An array that says nothing of where its slots sit is written as it was before a
+    /// cell could say it, so stored arrays and pack hashes do not move.
+    #[test]
+    fn an_array_that_places_no_slot_is_written_as_before() {
+        assert_eq!(
+            serde_json::to_string(&CellArray::from_dims(1, 1, 1)).unwrap(),
+            r#"{"rows":1,"cols":1,"levels":1,"cells":[{"id":"A1","row":0,"col":0,"level":0,"enabled":true}]}"#
+        );
+    }
+
+    #[test]
+    fn a_slot_says_where_it_sits_and_which_faces_it_is_loaded_through() {
+        let mut grid = CellArray::from_dims(1, 2, 1);
+        grid.cells[1].body_offset = Some(BodyOffset {
+            x_mm: -350,
+            y_mm: 0,
+            z_mm: 620,
+        });
+        grid.cells[1].transfer_mrad = vec![1_571, -1_571];
+        let json = serde_json::to_value(&grid).unwrap();
+        assert_eq!(
+            json["cells"][1]["body_offset"],
+            serde_json::json!({ "x_mm": -350, "y_mm": 0, "z_mm": 620 })
+        );
+        assert_eq!(
+            json["cells"][1]["transfer_mrad"],
+            serde_json::json!([1_571, -1_571])
+        );
+        let back: CellArray = serde_json::from_value(json).unwrap();
+        assert_eq!(back, grid);
     }
 
     #[test]

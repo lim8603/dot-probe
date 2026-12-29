@@ -1963,6 +1963,7 @@ fn equipment_step(protocol: Option<PinnedProtocol>, direction: TransferDirection
     EquipmentStep {
         slot: None,
         midway: false,
+        already_docked: false,
         equipment_id: "eq-7".into(),
         port: "p-1".into(),
         contact_node: "n-12".into(),

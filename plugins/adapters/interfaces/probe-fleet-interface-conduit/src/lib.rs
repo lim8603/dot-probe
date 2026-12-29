@@ -175,23 +175,32 @@ pub fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
 /// The wire form of what a task starts with aboard; `None` for
 /// [`LoadAboard::Unknown`], which the field's absence says.
 fn load_aboard_to_pb(load: &LoadAboard) -> Option<pb::LoadAboard> {
-    let (state, payloads) = match load {
+    let (state, payloads, unknown_slots): (_, &[AboardPayload], &[String]) = match load {
         LoadAboard::Unknown => return None,
-        LoadAboard::Empty => (pb::LoadState::Empty, Vec::new()),
-        LoadAboard::Laden(payloads) => (
-            pb::LoadState::Laden,
-            payloads
-                .iter()
-                .map(|p| pb::AboardPayload {
-                    payload: p.payload.clone().unwrap_or_default(),
-                    slot: p.slot.clone().unwrap_or_default(),
-                })
-                .collect(),
+        LoadAboard::Empty => (pb::LoadState::Empty, &[], &[]),
+        LoadAboard::Laden(payloads) => (pb::LoadState::Laden, payloads, &[]),
+        // A robot that does not read the unknown slots goes by the state, which must then
+        // not say empty.
+        LoadAboard::PartlyKnown(slots) => (
+            if slots.payloads().is_empty() {
+                pb::LoadState::Unknown
+            } else {
+                pb::LoadState::Laden
+            },
+            slots.payloads(),
+            slots.unknown_slots(),
         ),
     };
     Some(pb::LoadAboard {
         state: state.into(),
-        payloads,
+        payloads: payloads
+            .iter()
+            .map(|p| pb::AboardPayload {
+                payload: p.payload.clone().unwrap_or_default(),
+                slot: p.slot.clone().unwrap_or_default(),
+            })
+            .collect(),
+        unknown_slots: unknown_slots.to_vec(),
     })
 }
 
@@ -201,22 +210,30 @@ pub(crate) fn said(text: &str) -> Option<String> {
 }
 
 /// A robot's reading of what a dispatch says it starts with aboard. Absent, a
-/// state this build does not know, and names on a state other than laden all
-/// read as [`LoadAboard::Unknown`] or drop the names: a damaged field must never
-/// read as an empty robot.
+/// state this build does not know, payloads on a state other than laden and unknown
+/// slots on an empty one all read as [`LoadAboard::Unknown`]: a damaged field must never
+/// read as an empty robot. Laden with no payload says nothing of any slot, whichever it
+/// names as unknown.
 #[must_use]
 pub fn load_aboard_from_pb(load: Option<&pb::LoadAboard>) -> LoadAboard {
     let Some(load) = load else {
         return LoadAboard::Unknown;
     };
+    let aboard = !load.payloads.is_empty();
+    let unknown = !load.unknown_slots.is_empty();
     match pb::LoadState::try_from(load.state) {
-        Ok(pb::LoadState::Empty) if load.payloads.is_empty() => LoadAboard::Empty,
-        Ok(pb::LoadState::Laden) => LoadAboard::Laden(
+        Ok(pb::LoadState::Empty) if !aboard && !unknown => LoadAboard::Empty,
+        Ok(pb::LoadState::Laden) if !aboard => LoadAboard::Laden(Vec::new()),
+        Ok(pb::LoadState::Laden) => LoadAboard::of_slots(
             load.payloads
                 .iter()
                 .map(|p| AboardPayload::new(said(&p.payload), said(&p.slot)))
                 .collect(),
+            load.unknown_slots.clone(),
         ),
+        Ok(pb::LoadState::Unknown) if !aboard && unknown => {
+            LoadAboard::of_slots(Vec::new(), load.unknown_slots.clone())
+        }
         _ => LoadAboard::Unknown,
     }
 }
@@ -1561,6 +1578,7 @@ impl Live {
             // A stand-in writes no rows, so no command that writes is ever for it.
             counters_chain_id: String::new(),
             host_id: String::new(),
+            slots: Vec::new(),
         }
     }
 
@@ -3130,6 +3148,7 @@ mod tracer {
             pb::LoadAboard {
                 state: 7,
                 payloads: vec![],
+                unknown_slots: vec![],
             },
             pb::LoadAboard {
                 state: pb::LoadState::Empty.into(),
@@ -3137,10 +3156,63 @@ mod tracer {
                     payload: "tote".into(),
                     slot: String::new(),
                 }],
+                unknown_slots: vec![],
             },
         ] {
             assert_eq!(load_aboard_from_pb(Some(&damaged)), LoadAboard::Unknown);
         }
+    }
+
+    /// What the fleet knows of some slots and not of others reaches the robot slot by slot,
+    /// and a robot that does not read the unknown ones takes itself for laden or not known,
+    /// never for empty. A field that contradicts itself leaves nothing known.
+    #[test]
+    fn a_load_partly_known_rides_the_dispatch_and_never_reads_as_empty() {
+        use prost::Message as _;
+
+        /// The message as a robot reads it that was built before the unknown slots.
+        #[derive(Clone, PartialEq, prost::Message)]
+        struct Earlier {
+            #[prost(enumeration = "pb::LoadState", tag = "1")]
+            state: i32,
+            #[prost(message, repeated, tag = "3")]
+            payloads: Vec<pb::AboardPayload>,
+        }
+
+        let tote = || AboardPayload::new(Some("tote".into()), Some("A1".into()));
+        for (payloads, earlier) in [
+            (vec![tote()], pb::LoadState::Laden),
+            (vec![], pb::LoadState::Unknown),
+        ] {
+            let mut task = TaskSpec::new(Uuid::new_v4(), "navigate");
+            task.load = LoadAboard::of_slots(payloads, vec!["A2".into()]);
+            let wire = to_pb_dispatch(&task).load.expect("said");
+            assert_eq!(load_aboard_from_pb(Some(&wire)), task.load);
+            let read = Earlier::decode(wire.encode_to_vec().as_slice()).unwrap();
+            assert_eq!(read.state(), earlier);
+        }
+
+        let sent = |state: pb::LoadState, payloads: Vec<pb::AboardPayload>| {
+            load_aboard_from_pb(Some(&pb::LoadAboard {
+                state: state.into(),
+                payloads,
+                unknown_slots: vec!["A2".into()],
+            }))
+        };
+        let aboard = pb::AboardPayload {
+            payload: "tote".into(),
+            slot: "A1".into(),
+        };
+        assert_eq!(sent(pb::LoadState::Empty, vec![]), LoadAboard::Unknown);
+        assert_eq!(
+            sent(pb::LoadState::Unknown, vec![aboard]),
+            LoadAboard::Unknown
+        );
+        assert_eq!(
+            sent(pb::LoadState::Laden, vec![]),
+            LoadAboard::Laden(vec![]),
+            "something aboard, nothing known of any slot"
+        );
     }
 
     /// Every target shape reaches the robot as the fleet bound it.
@@ -3839,6 +3911,7 @@ mod mqtt_tracer {
             software_features: Vec::new(),
             counters_chain_id: String::new(),
             host_id: String::new(),
+            slots: Vec::new(),
         });
         client
             .publish(
