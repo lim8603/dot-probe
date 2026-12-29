@@ -393,6 +393,7 @@ wasm-pack build core/probe-world --target web --features wasm && wasm-pack build
 | protoc PATH 차단 (4551) | rust-analyzer 침묵 사망 · 빌드 실패 | §1-4 명시 경로 |
 | vite 잔류 프로세스 | 5173 점유 시 **말없이 5174+ 로 이동** → Playwright 가 옛 코드를 테스트 | 기동 전 `netstat -ano \| grep :517` 후 잔존 프로세스 종료 |
 | vite 는 IPv6 바인딩 | `curl 127.0.0.1:5173` 거부 → "안 떴다" 오판 | `localhost:5173` 으로 확인 |
+| **연결이 한 번 거절됨**(`ERR_CONNECTION_REFUSED` · 듣는 서버가 살아 있는데도) | e2e 가 드물게 「화면을 받지 못했습니다」로 실패 | Windows 가 새 연결을 잠깐 만들지 못함(WSAENOBUFS 10055 · 시스템 로그 Tcpip 4231 「임시 포트를 모두 사용」) → 브라우저가 127.0.0.1 로 다시 시도 → vite 는 `::1` 로만 들어 거절. 짧은 연결 33,200 번에 4 번 · 두 주소로 듣는 서버는 0 번(#702). 관제 · Solution 시험과 e2e 를 함께 돌릴 때 잦다. 되풀이해 통과하면 이것으로 보되, 이벤트 로그의 시각을 확인한다 |
 | E2E 를 `solution-serve` 로 기동 | 셋업 실패로 전 spec 미실행 (의도된 fail-closed) | `solution-serve-test --features test-support,insecure-plaintext` |
 | **`insecure-plaintext` 누락** (#129) | 서버가 *"PROBE_TLS_CERT and PROBE_TLS_KEY must be set"* 로 **기동 거부** | 로컬은 `--features …,insecure-plaintext`, 또는 `probe-cert-issue` 로 인증서를 만들어 `PROBE_TLS_CERT`/`_KEY` 설정 (ADR-041) |
 | `PROBE_TLS_CA` + `http://` gRPC | 기동 거부 (의도) — 인증서를 갖춰 놓고 평문으로 나가지 않게 | `FLEET_GRPC_URL` 을 `https://` 로, 또는 TLS 변수를 비운다 |

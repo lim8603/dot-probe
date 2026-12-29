@@ -499,7 +499,7 @@ enum EndReason {
 }
 
 message PayloadLocation {
-  PayloadPlace kind = 1;         // ORIGIN 출발 포트 · ON_ROBOT 로봇 위 · DESTINATION 도착 포트 · NAMED 사람이 적은 곳 · UNKNOWN 모름
+  PayloadPlace kind = 1;         // ORIGIN 출발 포트 · ON_ROBOT 로봇 위 · DESTINATION 도착 포트 · NAMED 사람이 적은 곳, 또는 다시 운반이나 정리 포트로 보내 내려놓은 곳 · UNKNOWN 모름
   string target = 2;             // ORIGIN · DESTINATION 의 노드 또는 포트
   string robot_id = 3;           // ON_ROBOT
   string place = 4;              // NAMED
