@@ -319,10 +319,11 @@ impl FleetCore {
     /// What `input`'s robot, off every node, would drive into on its way to the
     /// node of `route` at index `first`, the one it first drives to: the robots at
     /// that node or let drive to it, or beside it, and the zones on the way kept
-    /// from it; or the robots it would pass too close to on the rest of the link it
-    /// stands on (see [`Shadows::near`]). `None` where the way is free, for a robot at
-    /// that node already, and for one that does not drive by releases, which traffic
-    /// stops where it is.
+    /// from it; or those still ahead of it in a lane it would turn back in there (see
+    /// [`NodeHolds::ahead_where_it_turns_back`]); or the robots it would pass too close to
+    /// on the rest of the link it stands on (see [`Shadows::near`]). `None` where the way is
+    /// free, for a robot at that node already, and for one that does not drive by releases,
+    /// which traffic stops where it is.
     /// For one that said it speaks another contract, the whole route is judged so,
     /// wherever it stands: nothing holds it short of a node of it.
     ///
@@ -373,8 +374,10 @@ impl FleetCore {
                 beside.push(other);
             }
         }
+        let ahead = holds.ahead_where_it_turns_back(route, first, robot, &world.lanes);
         let zones = self.zones_kept_from(input, &zones, inputs);
         let (holders, kind) = match way {
+            _ if holders.is_empty() && !ahead.is_empty() => (ahead, WaitKind::Lane),
             Some(way) if holders.is_empty() => (beside, WaitKind::Shadow(way.link)),
             _ => (holders, WaitKind::Node),
         };
@@ -1188,15 +1191,33 @@ impl FleetCore {
         holds
     }
 
-    /// Whether `input`'s robot is heard to stand still with no route, and no way it was let
-    /// drive before that it may yet be on: it drives nowhere before the fleet sends it.
+    /// Whether `input`'s robot is heard to stand still on a link where it says, with nothing it
+    /// may still drive (see [`Self::only_stands_on_a_link`]): it drives nowhere before the fleet
+    /// sends it. One not heard since a restart, or not sure of its place, may be anywhere.
     fn stands_with_no_way(&self, input: &RobotInput) -> bool {
-        let robot = &input.robot_id;
-        !self.routes.contains_key(robot)
-            && !self.unheard_ways.contains_key(robot)
+        self.only_stands_on_a_link(input)
+            && input.heard
             && !input.silent
+            && input.place_now().is_some()
             && input.placing.unsure.is_none()
             && !self.moves(input)
+    }
+
+    /// The lanes robots other than `robot` stand in with no route, on a link of theirs. Such a
+    /// robot has still to come out by one end of its lane or the other, or never will, and keeps
+    /// all of it until then.
+    pub(super) fn lanes_stood_in(&self, robot: Uuid, inputs: &[RobotInput]) -> HashSet<usize> {
+        let Some(world) = self.world.as_ref() else {
+            return HashSet::new();
+        };
+        inputs
+            .iter()
+            .filter(|i| i.robot_id != robot && !self.routes.contains_key(&i.robot_id))
+            .filter_map(|input| self.spot_of(input, world))
+            .filter(|spot| spot.node.is_none())
+            .flat_map(|spot| world.links_under(&spot))
+            .filter_map(|(from, to)| Some(world.lanes.link(&from, &to)?.0))
+            .collect()
     }
 
     /// Takes in `holds` for `input`'s robot the link it drives to the first node of its way,

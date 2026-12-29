@@ -1050,13 +1050,14 @@ impl FleetCore {
     /// Where `input`'s robot gives way to the other robots of `ring`, with the
     /// nodes its move keeps off, those they hold ahead: the nearest free wait
     /// node on none of their routes ahead nor inside a lane those routes
-    /// drive, reached keeping off what they hold, and never the node it stands
-    /// on, which frees nothing; with none and the site's
+    /// drive or any robot stands in on a link with no route (see
+    /// [`Self::lanes_stood_in`]), reached keeping off what they hold, and never
+    /// the node it stands on, which frees nothing; with none and the site's
     /// [`GiveWayTo::FreeNode`], a plain node by the same rules; each first
     /// among the places reached without passing another robot's route end (see
     /// [`Self::aside_place`]). Its move keeps off the nodes `shut` too. `None`
     /// where it has nowhere to go.
-    fn give_way_place(
+    pub(super) fn give_way_place(
         &mut self,
         input: &RobotInput,
         inputs: &[RobotInput],
@@ -1082,9 +1083,17 @@ impl FleetCore {
             .chain(shut.iter().cloned())
             .collect();
         let ways: Vec<Vec<String>> = others.iter().map(|other| self.route_ahead(other)).collect();
+        // Aside in such a lane, this one would keep it shut, and would not be let out of it
+        // again: it no longer gives way there.
+        let stood_in = self.lanes_stood_in(input.robot_id, inputs);
         let clear = |world: &WorldContext, n: &RouteNode| {
             at.as_deref() != Some(n.id.as_str())
                 && !shut.contains(&n.id)
+                && !world
+                    .lanes
+                    .inner
+                    .get(&n.id)
+                    .is_some_and(|lane| stood_in.contains(lane))
                 && ways
                     .iter()
                     .all(|way| !way.contains(&n.id) && !world.inside_a_lane_of(&n.id, way))

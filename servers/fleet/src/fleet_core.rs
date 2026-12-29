@@ -591,9 +591,9 @@ struct NodeHolds {
     /// with there.
     beside_links: HashMap<String, Vec<(Uuid, LinkEnds)>>,
     lanes: HashMap<usize, Vec<(Uuid, Option<bool>)>>,
-    /// The lanes a robot holds both ways only as it stands on a link of them with no route: it
-    /// sets off by a node at an end of that link, which it holds as well.
-    stood_in: HashSet<(usize, Uuid)>,
+    /// The links each robot stands on with no route, for which alone it holds their lanes both
+    /// ways: it sets off by a node at an end of such a link, which it holds as well.
+    stood_on: HashMap<Uuid, Vec<LinkKey>>,
     /// The robots on their way aside, out of the way of others. See [`Self::leads_away`].
     giving_way: HashSet<Uuid>,
     /// Node id → the nodes it interferes with, and for which robots.
