@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next';
 import ko from '../../locales/ko/fleet.json';
 import { NIL_ROBOT, type HeldMission } from './heldApi';
 import {
+  blockedWhy,
   causeState,
   hasRobot,
   heldBecause,
@@ -86,6 +87,25 @@ describe('held mission words', () => {
     expect(known('destination')).toEqual({ text: '설비와 신호를 주고받아 끝낸 이재', check: false });
     // Taken on by signals, it may have been taken off by hand since the robot stands.
     expect(known('on_robot')).toEqual({ text: '설비와 신호를 주고받아 끝낸 이재', check: true });
+  });
+
+  it('tells work a person had held from an order they cancelled', () => {
+    const asked = row({ cause: 'operator_cancel' });
+    expect(heldBecause(t, asked)).toBe(ko.held.byPerson);
+    expect(heldBecause(t, row({ cause: 'operator_cancel', outcome: 'cancelled' }))).toBe(ko.held.causes.operator_cancel);
+    for (const resumable of [false, true]) expect(causeState({ ...asked, resumable })).toBeNull();
+  });
+
+  it('says what kept the work from its robot, in place of a failure', () => {
+    const blocked = row({ blocked_by: 'fleet_route_unavailable', resumable: true });
+    expect(heldBecause(t, blocked)).toBe(ko.held.blocked.cause);
+    expect(blockedWhy(t, blocked)).toBe(ko.held.blocked.why.fleet_route_unavailable);
+    expect(blockedWhy(t, row({ blocked_by: 'fleet_next_year' }))).toBe('fleet_next_year');
+    expect(blockedWhy(t, row({}))).toBeNull();
+    // Its robot is in order, which does not say that the route is there now.
+    expect(causeState(blocked)).toBeNull();
+    // A person had it held while it lacked the route: that is why it is held.
+    expect(heldBecause(t, row({ ...blocked, cause: 'operator_cancel' }))).toBe(ko.held.byPerson);
   });
 
   it('says that a cause stands or cleared only where the fleet watches for it', () => {

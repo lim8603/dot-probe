@@ -183,6 +183,8 @@ export interface OperationsPanelProps {
    * tab's "held" filter. `null` hides it: during rewind, where the list is not recorded.
    */
   held?: HeldMission[] | null;
+  /** Has the mission of an order held for a person. */
+  onHoldMission?: (order: OrderLive, missionId: string) => Promise<void>;
   onResumeHeld?: (missionId: string, found: PayloadFound | null) => Promise<void>;
   onSettleHeld?: (missionId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
   onRedirectHeld?: (missionId: string, place: string) => Promise<void>;
@@ -248,6 +250,7 @@ export default function OperationsPanel({
   toWall,
   wallNowMs = null,
   held = null,
+  onHoldMission,
   onResumeHeld,
   onSettleHeld,
   onRedirectHeld,
@@ -305,6 +308,12 @@ export default function OperationsPanel({
   const stepsLeftOf = useMemo(() => {
     const byMission = new Map(missions.map((m) => [m.mission_id, m.total_tasks - m.completed_tasks]));
     return (missionId: string) => byMission.get(missionId) ?? null;
+  }, [missions]);
+
+  // The mission of an order the fleet would hold for a person now.
+  const holdableOf = useMemo(() => {
+    const holdable = new Set(missions.filter((m) => m.can_hold).map((m) => m.mission_id));
+    return (order: OrderLive) => order.mission_ids.find((id) => holdable.has(id)) ?? null;
   }, [missions]);
 
   // Material for one-line timeline messages: "who" resolves through the roster's serial.
@@ -759,6 +768,8 @@ export default function OperationsPanel({
             waiting={orderCell === 'unassigned'}
             robotName={robotName}
             onChangePriority={onChangePriority}
+            holdableOf={holdableOf}
+            onHold={onHoldMission}
             blockedReason={rewindAt ? t('orderList.rewindBlocked') : undefined}
           />
         ) : standingShown !== null ? (

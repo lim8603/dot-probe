@@ -72,6 +72,7 @@ import {
   enterPayloadId,
   fetchHeldMissions,
   fetchUnreadableOrders,
+  holdMission,
   redirectHeldMission,
   resumeHeldMission,
   settleHeldMission,
@@ -1286,6 +1287,14 @@ export default function FleetView() {
   //
   // Resume and settle go to Fleet, then the list is read again at once (or as soon as the open read
   // lands): the row must leave the moment the act lands, not up to 15 s later.
+  const holdOrderMission = useCallback(
+    async (order: OrderLive, missionId: string) => {
+      await holdMission(missionId, commandToken());
+      refreshOpsSoon();
+      dispatch(notificationEnqueued(t('orderList.held', { order: order.external_id }), 'success'));
+    },
+    [commandToken, dispatch, refreshOpsSoon, t],
+  );
   const resumeHeld = useCallback(
     async (missionId: string, found: PayloadFound | null) => {
       await resumeHeldMission(missionId, found, commandToken());
@@ -1772,6 +1781,7 @@ export default function FleetView() {
             toWall={toWall}
             wallNowMs={wallTimeMs}
             held={liveHeld}
+            onHoldMission={holdOrderMission}
             onResumeHeld={resumeHeld}
             onSettleHeld={settleHeld}
             onRedirectHeld={redirectHeld}

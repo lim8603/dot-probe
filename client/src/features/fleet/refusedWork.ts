@@ -36,13 +36,14 @@ export function refusedWhy(t: FleetT, row: HeldMission): string | null {
 
 /**
  * Whether the robot stands stopped in the dock until somebody says where its payload is. That comes
- * before its reset: reset first, it refuses to come out as before and stops again.
+ * before its reset: reset first, it refuses to come out as before and stops again. A drop taken for done
+ * stays named once the robot is out of the dock, so there only the robot's own words tell.
  */
 export function saysPlaceFirst(row: HeldMission): boolean {
   if (row.resumable || !row.refused_reason || stoppedStep(row) === null) return false;
   const key = refusalKey(row.refused_reason);
   if (key !== null && OWN_PARTS.includes(key)) return false;
-  return row.stopped_step_done || key === 'payload_between';
+  return key === 'payload_between' || (row.stopped_step_done && stoppedStep(row) === 'pick');
 }
 
 /**
@@ -51,5 +52,5 @@ export function saysPlaceFirst(row: HeldMission): boolean {
  * needs its place said instead.
  */
 export function awaitsIdInDock(row: HeldMission): boolean {
-  return awaitsPayloadId(row) && row.stopped_step_done && stoppedStep(row) !== null;
+  return awaitsPayloadId(row) && row.stopped_step_done && stoppedStep(row) === 'pick';
 }
