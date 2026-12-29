@@ -1476,3 +1476,52 @@ fn an_order_that_names_its_robot_is_in_flight_once_something_of_it_went_out() {
         }
     }
 }
+
+/// A robot whose answer was lost and that left the roster unheard may have had the work and
+/// begun it: nobody is told that it did not start, nor where the payload is.
+#[test]
+fn work_unanswered_by_a_robot_that_is_gone_may_have_been_begun() {
+    for resent in [false, true] {
+        let mut sent = unanswered();
+        let (robot, task) = (sent.robot, sent.task);
+        if resent {
+            // Refused, and sent again with that answer lost.
+            sent.core.unanswered.clear();
+            sent.core.refuse_dispatch(task, robot, "busy");
+            sent.core.dispatch_unanswered(task, robot);
+        }
+        sent.take_away(By::Upstream, &unheard(robot, task));
+        sent.stays_open(By::Upstream);
+        sent.core.robot_taken_off(robot, 0);
+        tick(&mut sent.core, &[]);
+        sent.ended(By::Upstream, &HostPayloadLocation::Unknown);
+        let told = sent.host.status_of(ORDER).expect("it ended");
+        assert_eq!(told.cancel_kind, Some(HostCancelKind::InFlight), "{resent}");
+    }
+}
+
+/// One robot's part of an update ended before anything went out says nothing of the rest:
+/// the order had not started.
+#[test]
+fn an_order_with_a_part_cancelled_before_its_start_has_not_started() {
+    let mut core = core_with_service_points();
+    let host = QueuedHost::new("mes", HostSystem::Mes);
+    core.set_host(Box::new(host.clone()));
+    let robots = ["AMR-1".to_owned(), "AMR-2".to_owned()].to_vec();
+    let release_id = "rel-9".to_owned();
+    let update = OrderIntent::SoftwareUpdate { release_id, robots };
+    host.submit(HostOrder::from_intent(ORDER, update));
+    let busy = [("AMR-1", 1), ("AMR-2", 2)].map(|(serial, id)| RobotInput {
+        available: false,
+        ..with_serial(full_fidelity(Uuid::from_u128(id), 0.0), serial)
+    });
+    tick(&mut core, &busy);
+    let first = core.missions()[0].id().as_uuid();
+    core.cancel_mission(first).expect("it waits");
+    assert_eq!(order_state(&core, ORDER), OrderState::Processing);
+    host.cancel(ORDER);
+    tick(&mut core, &busy);
+    let told = host.status_of(ORDER).expect("it ended");
+    assert_eq!(told.state, HostOrderState::Cancelled);
+    assert_eq!(told.cancel_kind, Some(HostCancelKind::BeforeStart));
+}

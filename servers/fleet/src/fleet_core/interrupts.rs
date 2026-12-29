@@ -661,7 +661,8 @@ impl FleetCore {
     /// answer once its robot is heard: a robot that says it runs the work took
     /// it; one that does not, did not, and the work is offered again. A robot
     /// no longer listed, or not heard and taken off the roster, was taken off the
-    /// site: its work is offered again.
+    /// site: its work is offered again. It may have begun it all the same, so an order called
+    /// off meanwhile does not end as one that never started.
     ///
     /// Being off the work counts only once the robot has been heard steadily
     /// since the doubt the missing answer put on its link: seen in doubt
@@ -682,7 +683,7 @@ impl FleetCore {
         for (task, robot) in &self.unanswered {
             let input = inputs.iter().find(|i| i.robot_id == *robot);
             if self.is_gone(*robot, input) {
-                heard.push((*task, *robot, false));
+                heard.push((*task, *robot, None));
                 continue;
             }
             let ended = |event: &RobotTaskEvent| {
@@ -693,7 +694,7 @@ impl FleetCore {
                     && !self.is_stale_failure(event)
             };
             if input.is_some_and(|i| i.task_events.iter().any(ended)) {
-                heard.push((*task, *robot, true));
+                heard.push((*task, *robot, Some(true)));
                 continue;
             }
             // What stands for a robot until its first report says nothing.
@@ -701,7 +702,7 @@ impl FleetCore {
                 continue;
             }
             let Some(input) = input else {
-                heard.push((*task, *robot, false));
+                heard.push((*task, *robot, None));
                 continue;
             };
             if input.link.doubted > 0 {
@@ -716,24 +717,29 @@ impl FleetCore {
             let runs =
                 input.reported_executing == Some(*task) || input.reported_task == Some(*task);
             if !input.silent && runs {
-                heard.push((*task, *robot, true));
+                heard.push((*task, *robot, Some(true)));
             } else if input.silent || input.settling {
                 self.unanswered_doubted.insert(*task);
             } else if (self.unanswered_doubted.contains(task) || steady_since)
                 && !self.may_work_unsaid(input)
             {
-                heard.push((*task, *robot, false));
+                heard.push((*task, *robot, Some(false)));
             }
         }
         for (task, robot, runs) in heard {
             self.unanswered.remove(&task);
             self.unanswered_doubted.remove(&task);
             self.unanswered_marks.remove(&task);
-            if runs {
-                self.confirm_dispatch(task, robot);
-            } else {
-                self.let_go_withdrawn(robot, task);
-                self.dispatch_not_taken(task, robot);
+            match runs {
+                Some(true) => self.confirm_dispatch(task, robot),
+                Some(false) => {
+                    self.let_go_withdrawn(robot, task);
+                    self.dispatch_not_taken(task, robot);
+                }
+                None => {
+                    self.never_hear_of_withdrawn(robot, task);
+                    self.let_dispatch_go(task, robot);
+                }
             }
         }
     }

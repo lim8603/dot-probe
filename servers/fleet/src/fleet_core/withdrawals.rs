@@ -448,6 +448,17 @@ impl FleetCore {
         true
     }
 
+    /// Notes that `robot` is gone and never said what became of `task`: an order that waits for
+    /// its word ends with where its payload is not known.
+    pub(super) fn never_hear_of_withdrawn(&mut self, robot: Uuid, task: Uuid) {
+        for withdrawn in self.withdrawn.values_mut() {
+            if withdrawn.out.get(&task).is_some_and(|o| o.robot == robot) {
+                withdrawn.out.remove(&task);
+                withdrawn.unsaid = true;
+            }
+        }
+    }
+
     /// Notes that `robot` does not have `task` any more, or never had it. Returns whether
     /// an order waited for that.
     pub(super) fn let_go_withdrawn(&mut self, robot: Uuid, task: Uuid) -> bool {

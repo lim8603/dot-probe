@@ -1546,10 +1546,16 @@ impl FleetCore {
     /// drives to, or stand in for the route of work the robot is running. The task stays as
     /// it was and is offered again.
     pub fn dispatch_not_taken(&mut self, task_uuid: Uuid, robot_id: Uuid) {
-        self.awaited_answers.remove(&task_uuid);
         if let Some(task) = self.find_task_mut(task_uuid) {
             task.note_never_had(true);
         }
+        self.let_dispatch_go(task_uuid, robot_id);
+    }
+
+    /// Lets go what the dispatch of `task_uuid` took for `robot_id`, as
+    /// [`Self::dispatch_not_taken`] says, where nobody says whether the robot had the work.
+    pub(super) fn let_dispatch_go(&mut self, task_uuid: Uuid, robot_id: Uuid) {
+        self.awaited_answers.remove(&task_uuid);
         if self
             .route_heads
             .get(&robot_id)
