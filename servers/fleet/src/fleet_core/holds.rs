@@ -303,10 +303,25 @@ impl FleetCore {
     }
 
     /// Notes which work a person may have held as this tick leaves it, and since when.
+    ///
+    /// Every mission is gone through on every tick, so the judgement is asked only of those
+    /// that may pass it: with nothing out at a robot, or a robot nobody hears, and not of work
+    /// yet to begin but where it begins by putting down what is aboard.
     pub(super) fn note_what_may_be_held(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
-        let begun = self.missions.iter().filter(|m| Self::between_tries(m));
-        let may = begun.map(Mission::id);
+        let heard = inputs.iter().filter(|i| !i.silent).map(|i| i.robot_id);
+        let heard: HashSet<Uuid> = heard.collect();
+        let waits = |mission: &&Mission| {
+            let robot = self.mission_robot.get(&mission.id());
+            robot.is_some_and(|robot| {
+                if Self::under_way(mission) {
+                    !heard.contains(robot) || Self::between_tries(mission)
+                } else {
+                    !mission.state().is_terminal() && crate::payload_hold::starts_laden(mission)
+                }
+            })
+        };
+        let may = self.missions.iter().filter(waits).map(Mission::id);
         let may = may.filter(|m| self.may_be_held(*m, inputs).is_ok());
         let since = may.map(|m| (m, *self.may_be_held_since.get(&m).unwrap_or(&now)));
         self.may_be_held_since = since.collect();

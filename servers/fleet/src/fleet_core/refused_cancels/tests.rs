@@ -95,12 +95,11 @@ impl Run {
 
     /// [`Self::of`] with an order that names `payload_id`.
     pub(in crate::fleet_core) fn naming(
-        mut core: FleetCore,
+        core: FleetCore,
         steps: &[(HostStepKind, &str)],
         payload_id: Option<&str>,
     ) -> Self {
         let host = QueuedHost::new("mes", HostSystem::Mes);
-        core.set_host(Box::new(host.clone()));
         let steps = steps
             .iter()
             .map(|(kind, at)| HostOrderStep::new(*kind, *at));
@@ -108,6 +107,12 @@ impl Run {
             .with_payload_id(payload_id.map(str::to_owned))
             .with_steps(steps.collect());
         host.submit(order);
+        Self::over(core, host)
+    }
+
+    /// One robot at what `host` has asked for.
+    pub(in crate::fleet_core) fn over(mut core: FleetCore, host: QueuedHost) -> Self {
+        core.set_host(Box::new(host.clone()));
         Self {
             core,
             heard: host.subscribe_status(),

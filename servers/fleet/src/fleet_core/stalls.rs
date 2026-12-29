@@ -219,7 +219,8 @@ impl FleetCore {
     }
 
     /// Whether `robot` has the payload of work, or may have, of which nothing is out with it:
-    /// it finished a leg, and the next waits for it. Held, that waits for a person.
+    /// it finished a leg, and the next waits for it, or the work begins by putting down what is
+    /// aboard and nothing of it went out yet. Held, that waits for a person.
     ///
     /// Read off what the last tick left of such work
     /// ([`Self::note_what_may_be_held`]) and not judged again: every robot is asked for here on
@@ -229,7 +230,10 @@ impl FleetCore {
             self.mission_robot.get(id) == Some(&robot)
                 && !self.held.contains_key(id)
                 && !self.withdrawn.contains_key(id)
-                && self.missions.of_id(*id).is_some_and(Self::between_tries)
+                && self.missions.of_id(*id).is_some_and(|mission| {
+                    let mut tasks = mission.dag().tasks().iter();
+                    !tasks.any(Self::is_out)
+                })
         })
     }
 

@@ -5,7 +5,8 @@
 
 use super::super::refused_cancels::tests::{ORDER, Run, core_of, floor, port};
 use super::super::tests::{
-    equipment_port, handshake_report, loader, pinned, through_the_ledger, tick, with_serial,
+    equipment_port, handshake_report, loader, pinned, pinned_steps_order, through_the_ledger, tick,
+    with_serial,
 };
 use super::super::{
     AlarmGrade, DRIVE_STALLED_CODE, EndReason, EvidenceGrade, FleetCore, HostOrderState, Interrupt,
@@ -490,6 +491,10 @@ fn work_of_a_robot_nobody_hears_is_held_while_it_may_be_at_it() {
         run.until("drop", 1);
         let (drop, _) = run.on.clone().expect("on it");
         stands(&mut run, MINUTE_MS, SILENT);
+        assert!(
+            offered(&run),
+            "nothing else ends it while the robot is lost"
+        );
         may_not_be_withdrawn(&mut run, SILENT);
         assert_eq!(asks(&mut run, SILENT), Ok(1), "its cancel goes out");
         assert_eq!(row(&run).judgement, "unknown");
@@ -586,6 +591,54 @@ fn a_loaded_robot_whose_work_waits_for_it_is_told_of() {
         stands(&mut run, 5 * MINUTE_MS, BY_HAND);
         assert_eq!(standing(&run, DRIVE_STALLED_CODE), None);
     }
+}
+
+/// A robot with a payload aboard and an order to put it down, of which nothing went out yet.
+fn yet_to_put_down() -> Run {
+    let mut core = core();
+    let robot = Uuid::new_v4();
+    core.settle_payload(robot, true).expect("nothing under way");
+    let steps = vec![(HostStepKind::Drop, "P-DST")];
+    let host = pinned_steps_order(&mut core, ORDER, "R-1", steps);
+    let mut run = Run::over(core, host);
+    run.robot = robot;
+    run
+}
+
+/// An order that begins by putting down what is aboard may not be withdrawn before anything of
+/// it went out either, so a person may have it held then as well, and is told that it waits.
+#[test]
+fn an_order_yet_to_put_down_what_is_aboard_may_be_held_and_is_told_of() {
+    for (name, robot, told) in [
+        ("taken over", BY_HAND, true),
+        ("not localized", LOST, true),
+        ("emergency stop", STOPPED, false),
+        ("not heard", SILENT, false),
+    ] {
+        let mut run = yet_to_put_down();
+        // Known to be there, or the order would be refused.
+        stands(&mut run, STEP_MS, BY_HAND);
+        assert_eq!(stands(&mut run, MINUTE_MS, robot), 0, "{name}");
+        assert!(offered(&run), "{name}");
+        let grade = told.then_some(AlarmGrade::Warning);
+        assert_eq!(standing(&run, DRIVE_STALLED_CODE), grade, "{name}");
+        may_not_be_withdrawn(&mut run, robot);
+        assert_eq!(asks(&mut run, robot), Ok(0), "{name}");
+        assert_eq!(row(&run).judgement, "present", "{name}");
+        stands(&mut run, STEP_MS, robot);
+        assert!(!offered(&run), "{name}: it is held");
+        assert_eq!(standing(&run, DRIVE_STALLED_CODE), None, "{name}");
+        settles(&mut run, HostEndReason::OperatorCancel);
+    }
+}
+
+/// With nothing aboard yet, an order that has not begun may be withdrawn, and is not offered.
+#[test]
+fn an_order_yet_to_pick_is_not_offered_to_be_held() {
+    let mut run = Run::of(core(), &PICK_AND_DROP);
+    stands(&mut run, 5 * MINUTE_MS, BY_HAND);
+    assert!(!offered(&run));
+    assert_eq!(standing(&run, DRIVE_STALLED_CODE), None);
 }
 
 /// Held, the work waits for a person and not for the robot: the hold's alarm says so.
