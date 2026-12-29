@@ -1027,7 +1027,8 @@ impl FleetCore {
         if found.is_none() && !hears && self.drop_in_doubt(mission).is_some() {
             return Err(HoldError::NotConfirmedAboard);
         }
-        let slot = self.slot_in_hand(mission);
+        let slot = self.in_hand(mission, robot).slot();
+        let slot = slot.as_deref();
         let last = || {
             let loaded = slot.is_none() && self.last_read_loaded.contains(&robot);
             loaded.then_some(true)
@@ -2002,8 +2003,9 @@ impl FleetCore {
                 };
                 let of_it = |i: &&RobotInput| i.robot_id == hold.robot && !i.silent;
                 let robot = inputs.iter().find(of_it)?;
+                let slot = self.in_hand(*mission, hold.robot).slot();
                 let load = self
-                    .reads(hold.robot, self.slot_in_hand(*mission))
+                    .reads(hold.robot, slot.as_deref())
                     .filter(|_| robot.reported_task.is_none())?;
                 let no_pick = || live.is_some_and(crate::payload_hold::has_yet_to_pick);
                 let mut refused = hold.refused.iter();
@@ -2307,11 +2309,11 @@ impl FleetCore {
     /// robot that reads nothing aboard at all has not got it. `None` where no sensor says.
     fn reads_payload_aboard(&self, mission: MissionId, robot: Uuid) -> Option<bool> {
         let whole = self.reads(robot, None);
-        let Some(slot) = self.slot_in_hand(mission) else {
+        let Some(slot) = self.in_hand(mission, robot).slot() else {
             return whole;
         };
         let nothing_aboard = whole.filter(|aboard| !aboard);
-        self.reads(robot, Some(slot)).or(nothing_aboard)
+        self.reads(robot, Some(&slot)).or(nothing_aboard)
     }
 }
 
