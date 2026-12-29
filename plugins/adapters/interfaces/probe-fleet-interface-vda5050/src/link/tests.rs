@@ -104,13 +104,7 @@ impl Bench {
     fn on_an_order_it_is_not_told_the_id_of() -> (Self, TaskSpec, Order) {
         let mut bench = Self::new();
         bench.connect();
-        bench.factsheet_with(&["order.edges.trajectory"], |sheet| {
-            let actions = &mut sheet["protocolFeatures"]["mobileRobotActions"];
-            let actions = actions.as_array_mut().unwrap().iter_mut();
-            for action in actions.filter(|a| a["actionType"] == "cancelOrder") {
-                action["actionParameters"] = json!([]);
-            }
-        });
+        bench.factsheet_without_order_id();
         bench.say();
         bench.init(|_| {});
         let work = task(&["A", "B", "C"], 2);
@@ -152,6 +146,17 @@ impl Bench {
 
     fn factsheet(&mut self, reads: &[&str]) {
         self.factsheet_with(reads, |_| {});
+    }
+
+    /// The factsheet of a robot whose cancelOrder takes no order id.
+    fn factsheet_without_order_id(&mut self) {
+        self.factsheet_with(&["order.edges.trajectory"], |sheet| {
+            let actions = &mut sheet["protocolFeatures"]["mobileRobotActions"];
+            let actions = actions.as_array_mut().unwrap().iter_mut();
+            for action in actions.filter(|a| a["actionType"] == "cancelOrder") {
+                action["actionParameters"] = json!([]);
+            }
+        });
     }
 
     fn factsheet_with(&mut self, reads: &[&str], change: impl FnOnce(&mut Value)) {
@@ -877,6 +882,268 @@ fn a_late_cancel_does_not_bring_back_an_order_that_is_over() {
         next.task_id = Uuid::from_u128(8);
         let _ = bench.dispatch(&next);
         assert_eq!(bench.orders().len(), 1, "{says}");
+    }
+}
+
+/// The next fleet run sent none of the cancels it finds in the robot's list. The order one was
+/// sent for may be done, and the robot still at it would end its next order by it.
+#[test]
+fn a_cancel_of_the_run_before_that_names_no_order_cannot_end_the_next() {
+    let (mut before, work, order) = Bench::on_an_order_it_is_not_told_the_id_of();
+    before.interrupt(&Interrupt::CancelTask {
+        task_id: work.task_id,
+    });
+    let id = before.unnamed_cancels().remove(0);
+    before.lists("cancelOrder", &id, "RUNNING");
+    before.hold(&order, 4);
+
+    let mut bench = Bench::new();
+    bench.state = before.state;
+    bench.connect();
+    bench.factsheet_without_order_id();
+    bench.say();
+    bench.init(|_| {});
+    assert!(bench.report().completed_tasks.contains(&work.task_id));
+    let mut next = task(&["C", "D"], 1);
+    next.task_id = Uuid::from_u128(8);
+    assert_eq!(reason(bench.dispatch(&next)), BUSY);
+    bench.stay(CANCEL_WITHIN / 2);
+    assert!(!codes(&bench.report()).contains(CANCEL_UNANSWERED));
+    bench.stay(CANCEL_WITHIN);
+    let told = bench.report();
+    let alarm = told.alarms.iter().find(|a| a.code == CANCEL_UNANSWERED);
+    let alarm = alarm.expect("a robot that gets no work for it is told of");
+    assert_eq!(alarm.params["task"], work.task_id.to_string());
+    assert_eq!(bench.unnamed_cancels(), Vec::<String>::new());
+
+    bench.state["instantActionStates"][0]["actionStatus"] = json!("FINISHED");
+    bench.say();
+    assert!(!codes(&bench.report()).contains(CANCEL_UNANSWERED));
+    let _receipt = bench.dispatch(&next);
+    assert_eq!(bench.orders().len(), 1);
+}
+
+/// Two orders of this fleet, each with a cancel that names none: the later order was told to end
+/// before the robot was heard to start the earlier one late. Through with the cancel of the one
+/// it was on, the robot is still at the other's.
+#[test]
+fn a_cancel_of_another_order_that_names_none_cannot_end_the_next() {
+    let (mut bench, work, order) = Bench::on_an_order_it_is_not_told_the_id_of();
+    bench.hold(&order, 4);
+    let on_to_d = |id| {
+        let mut next = work.clone();
+        next.task_id = Uuid::from_u128(id);
+        next.route = vec!["C".into(), "D".into()];
+        next.released_until = Some(1);
+        next
+    };
+    let calls_off = |bench: &mut Bench, id| {
+        assert!(bench.interrupt(&Interrupt::CancelTask {
+            task_id: Uuid::from_u128(id),
+        }));
+        bench.unnamed_cancels().remove(0)
+    };
+    let _ = bench.dispatch(&on_to_d(8));
+    let late = bench.orders().remove(0);
+    let refused = calls_off(&mut bench, 8);
+    bench.lists("cancelOrder", &refused, "FAILED");
+    bench.say();
+    assert_eq!(bench.failure(), CANCELLED);
+
+    let _ = bench.dispatch(&on_to_d(9));
+    assert_eq!(bench.orders().len(), 1);
+    let of_the_lost = calls_off(&mut bench, 9);
+    bench.hold(&late, 0);
+    assert_eq!(bench.failure(), CANCELLED);
+    bench.say();
+    assert_eq!(bench.report().executing_task, Some(Uuid::from_u128(8)));
+    let of_the_late = calls_off(&mut bench, 8);
+    bench.lists("cancelOrder", &of_the_lost, "RUNNING");
+    bench.clear_order();
+    bench.lists("cancelOrder", &of_the_late, "FAILED");
+    bench.say();
+    let _ = bench.events();
+    assert_eq!(reason(bench.dispatch(&on_to_d(10))), BUSY);
+    bench.stay(CANCEL_WITHIN);
+    assert!(codes(&bench.report()).contains(CANCEL_UNANSWERED));
+
+    bench.state["instantActionStates"] = json!([]);
+    bench.lists("cancelOrder", &of_the_lost, "FINISHED");
+    bench.say();
+    assert!(!codes(&bench.report()).contains(CANCEL_UNANSWERED));
+    let _ = bench.dispatch(&on_to_d(10));
+    assert_eq!(bench.orders().len(), 1);
+}
+
+/// A cancel that names its order cannot end another: a robot that takes the id gets its next
+/// order whatever cancel it lists, and the end of the one before is told once.
+#[test]
+fn a_late_cancel_by_name_does_not_bring_back_an_order_that_is_over() {
+    for (says, done) in [
+        ("WAITING", false),
+        ("RUNNING", false),
+        ("WAITING", true),
+        ("RUNNING", true),
+    ] {
+        let case = format!("{says}, done: {done}");
+        let mut bench = Bench::ready();
+        let work = task(&["A", "B", "C"], 2);
+        let _ = bench.dispatch(&work);
+        let order = bench.orders().remove(0);
+        bench.hold(&order, 0);
+        let cancel = Interrupt::CancelTask {
+            task_id: work.task_id,
+        };
+        bench.interrupt(&cancel);
+        let id = bench.instant_of("cancelOrder");
+        if done {
+            bench.hold(&order, 4);
+            assert!(bench.report().completed_tasks.contains(&work.task_id));
+        } else {
+            bench.clear_order();
+            assert_eq!(bench.failure(), CANCELLED);
+        }
+
+        bench.lists("cancelOrder", &id, says);
+        // Moved by a person, it names no node: nothing tells any more that it was done.
+        bench.state["lastNodeId"] = json!("");
+        bench.say();
+        assert_eq!(bench.report().executing_task, None, "{case}");
+        assert!(!bench.interrupt(&cancel), "{case}: it holds no such task");
+        bench.stay(CANCEL_WITHIN);
+        assert!(
+            !codes(&bench.report()).contains(CANCEL_UNANSWERED),
+            "{case}"
+        );
+        let mut next = task(if done { &["C", "D"] } else { &["A", "B"] }, 1);
+        next.task_id = Uuid::from_u128(8);
+        let _ = bench.dispatch(&next);
+        assert_eq!(bench.orders().len(), 1, "{case}");
+        bench.state["instantActionStates"][0]["actionStatus"] = json!("FAILED");
+        bench.say();
+        assert!(bench.events().is_empty(), "{case}: its end was told");
+    }
+}
+
+/// An order that is called off and over for the fleet is taken up all the same when the robot
+/// starts it late, with the cancel it is at by then.
+#[test]
+fn an_order_over_for_the_fleet_is_taken_up_when_the_robot_starts_it_late() {
+    let (mut bench, work, order) = Bench::on_an_order_it_is_not_told_the_id_of();
+    bench.hold(&order, 4);
+    let mut next = work;
+    next.task_id = Uuid::from_u128(8);
+    next.route = vec!["C".into(), "D".into()];
+    next.released_until = Some(1);
+    let _ = bench.dispatch(&next);
+    let late = bench.orders().remove(0);
+    bench.interrupt(&Interrupt::CancelTask {
+        task_id: next.task_id,
+    });
+    let id = bench.unnamed_cancels().remove(0);
+    bench.lists("cancelOrder", &id, "FAILED");
+    bench.say();
+    assert_eq!(bench.failure(), CANCELLED);
+    bench.lists(
+        "cancelOrder",
+        &format!("{}.cancel.9", late.order_id),
+        "RUNNING",
+    );
+    bench.hold(&late, 0);
+    assert_eq!(bench.report().executing_task, Some(next.task_id));
+}
+
+/// An order kept back for the interval the robot asks for goes out to none that came to a
+/// cancel meanwhile, and one lost on its way is not sent again until the robot is through.
+#[test]
+fn an_order_does_not_go_out_to_a_robot_that_came_to_a_cancel_meanwhile() {
+    let foreign = "theirs.7";
+    let (mut bench, work, order) = Bench::on_an_order_it_is_not_told_the_id_of();
+    bench.hold(&order, 4);
+    let mut next = work;
+    next.task_id = Uuid::from_u128(8);
+    next.route = vec!["C".into(), "D".into()];
+    next.released_until = Some(1);
+    let mut receipt = bench.dispatch(&next);
+    assert_eq!(bench.orders().len(), 1);
+    bench.lists("cancelOrder", foreign, "RUNNING");
+    bench.say();
+    bench.stay(AGAIN_AFTER * 2);
+    assert!(bench.orders().is_empty(), "the cancel would end it");
+    bench.state["instantActionStates"] = json!([]);
+    bench.say();
+    bench.stay(AGAIN_AFTER);
+    let sent = bench.orders();
+    assert!(!sent.is_empty());
+    bench.hold(&sent[0], 0);
+    assert_eq!(accepted(&mut receipt), Some(true));
+
+    // One the robot holds already is no next order.
+    bench.lists("cancelOrder", foreign, "RUNNING");
+    bench.say();
+    assert_eq!(accepted(&mut bench.dispatch(&next)), Some(true));
+
+    bench.state["instantActionStates"] = json!([]);
+    let end = sent[0].nodes.last().expect("a node").sequence_id;
+    bench.hold(&sent[0], end);
+    bench.factsheet_with(&["order.edges.trajectory"], |sheet| {
+        sheet["protocolLimits"] = json!({"timing": {"minimumOrderInterval": 5.0,
+                                                    "minimumStateInterval": 1.0}});
+        let actions = &mut sheet["protocolFeatures"]["mobileRobotActions"];
+        let actions = actions.as_array_mut().unwrap();
+        actions.retain(|a| a["actionType"] != "cancelOrder");
+    });
+    let mut last = task(&["D", "C"], 1);
+    last.task_id = Uuid::from_u128(9);
+    bench.state["mobileRobotPosition"]["x"] = json!(30.0);
+    bench.state["mobileRobotPosition"]["y"] = json!(10.0);
+    bench.say();
+    let mut receipt = bench.dispatch(&last);
+    assert_eq!(accepted(&mut receipt), None);
+    assert!(bench.orders().is_empty(), "it is kept back");
+    bench.lists("cancelOrder", foreign, "RUNNING");
+    bench.say();
+    assert_eq!(reason(receipt), BUSY);
+    bench.stay(Duration::from_secs(8));
+    assert!(bench.orders().is_empty());
+}
+
+/// The time a robot has for a cancel it lists runs while that alone keeps it from work: not
+/// while a person has it, nor on its way to its next node. One of others is named by its id,
+/// and one of this fleet is known by that with its type left out.
+#[test]
+fn a_cancel_in_the_robots_list_is_told_of_once_it_alone_keeps_work_from_it() {
+    let (before, ..) = Bench::on_an_order_it_is_not_told_the_id_of();
+    let ours = format!("{}.cancel.2", before.state["orderId"].as_str().unwrap());
+    for id in ["theirs.7", &ours] {
+        let mut bench = Bench::new();
+        bench.connect();
+        bench.factsheet_without_order_id();
+        bench.lists("cancelOrder", id, "RUNNING");
+        if id == ours {
+            let listed = bench.state["instantActionStates"][0].as_object_mut();
+            listed.unwrap().remove("actionType");
+        }
+        bench.say();
+        bench.init(|_| {});
+        bench.state["driving"] = json!(true);
+        bench.stay(CANCEL_WITHIN * 2);
+        assert!(!codes(&bench.report()).contains(CANCEL_UNANSWERED), "{id}");
+        assert_eq!(reason(bench.dispatch(&task(&["A", "B"], 1))), BUSY);
+        bench.state["driving"] = json!(false);
+        bench.state["operatingMode"] = json!("MANUAL");
+        bench.stay(CANCEL_WITHIN * 2);
+        assert!(!codes(&bench.report()).contains(CANCEL_UNANSWERED), "{id}");
+        bench.state["operatingMode"] = json!("AUTOMATIC");
+        bench.stay(CANCEL_WITHIN + Duration::from_secs(1));
+        let told = bench.report();
+        let alarm = told.alarms.iter().find(|a| a.code == CANCEL_UNANSWERED);
+        let params = &alarm.expect("nothing else keeps it").params;
+        if id == ours {
+            assert!(params.contains_key("task"));
+        } else {
+            assert_eq!(params["cancel"], id);
+        }
     }
 }
 

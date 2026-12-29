@@ -36,8 +36,9 @@ use crate::messages::{
     ErrorLevel, Factsheet, Header, InstantActions, OperatingMode, State,
 };
 use crate::order::{
-    CutShort, LEAST_NODES, OrderBook, Outcome, Route, at_cancel_in, called_off_in,
+    CutShort, LEAST_NODES, OrderBook, Outcome, Route, at_cancel_in, called_off_in, cancelled_by,
     charges_for_order, cut_short_in, cut_short_once_still, finished_in, gives_up_in,
+    open_cancel_in,
 };
 use crate::pose::{Given, INITIALIZE_POSITION, initialize_position};
 use crate::report::{Progress, has_map, robot_state, stands_on};
@@ -364,6 +365,9 @@ pub struct RobotLink {
 
     job: Option<Job>,
     past: Option<Past>,
+    /// Since when the robot is kept from its next order by a cancel it lists alone (see
+    /// [`Self::cancel_for_any_in`]).
+    kept_since: Option<Instant>,
     finished: VecDeque<Uuid>,
     /// The last pick carried out, until the next dispatch.
     picked: Option<Picked>,
@@ -477,6 +481,7 @@ impl RobotLink {
             ready: None,
             job: None,
             past: None,
+            kept_since: None,
             finished: VecDeque::new(),
             picked: None,
             pause: None,
@@ -671,13 +676,8 @@ impl RobotLink {
             tracing::info!(robot = %self.serial, task = %job.task, "the robot drives an order sent before, by another way");
             let _ = answer.send(refused(ROUTE_DIFFERS));
         }
-        // An order let go of for a cancel it is still at is not over: the fleet asks for that
-        // cancel once more, and one refused would make it forget why it was sent. One whose end
-        // was told is: what is left of its cancels is kept beside it (see [`Past`]).
-        let past = self.past.as_ref();
-        let is_past = past.is_some_and(|past| past.order.id() == state.order_id);
         if self.job.is_none()
-            && (under_way(&state) || charges_for_order(&state) || at_cancel_in(&state) && !is_past)
+            && self.goes_on_in(&state)
             && let Some(order) = OrderBook::resumed(&state)
             && let Some((task, attempt)) = crate::order::task_of(order.id())
         {
@@ -714,6 +714,7 @@ impl RobotLink {
             job.call_off(EMERGENCY_STOP, now);
         }
         self.read_end_unheard(&state, taken_over, out);
+        self.note_kept(&state, now);
         self.state = Some(state);
         self.switch_layout();
         self.learn_way();
@@ -748,6 +749,49 @@ impl RobotLink {
             });
         done.max_by(|(a, _), (b, _)| a.cmp(b))
             .map_or(was, |(_, a)| !is_for(&a.action_id, GO))
+    }
+
+    /// Whether the robot of `state` is still at the order it names, so that it is taken up.
+    ///
+    /// An order let go of for a cancel it is still at is not over: the fleet asks for that
+    /// cancel once more, and one refused would make it forget why it was sent. One whose end
+    /// was told is: what is left of its cancels is kept beside it (see [`Past`]). Started late,
+    /// one told to be over is taken up all the same.
+    fn goes_on_in(&self, state: &State) -> bool {
+        under_way(state)
+            || charges_for_order(state)
+            || at_cancel_in(state) && !self.told_end_of(&state.order_id)
+    }
+
+    /// Whether this run has told the fleet how the order of this id ended.
+    fn told_end_of(&self, order_id: &str) -> bool {
+        let past = self.past.as_ref();
+        past.is_some_and(|past| past.order.id() == order_id)
+            || self.given_up.as_deref() == Some(order_id)
+            || crate::order::task_of(order_id)
+                .is_some_and(|(task, _)| self.finished.contains(&task))
+    }
+
+    /// The cancel in the list of `state` that would end the robot's next order, whichever it
+    /// was sent for: the robot is not through with it and takes no order id with one. The robot
+    /// tells of those this run did not send, or no longer keeps (see [`Past`]).
+    fn cancel_for_any_in<'a>(&self, state: &'a State) -> Option<&'a ActionState> {
+        let unnamed = self.facts.is_some() && !self.names_order();
+        open_cancel_in(state).filter(|_| unnamed)
+    }
+
+    /// Takes back an order not sent yet that such a cancel would end, and notes since when the
+    /// robot stands without work for one. The time does not run while something else keeps the
+    /// robot busy: it drives to its next node with the cancel first, and a person who has it
+    /// sees to it.
+    fn note_kept(&mut self, state: &State, now: Now) {
+        let mut kept = self.cancel_for_any_in(state).is_some();
+        if kept {
+            self.take_back_unsent(BUSY);
+        }
+        kept &= takes_requests(state) && !under_way(state) && !state.driving;
+        kept &= self.job.as_ref().is_none_or(|job| !job.order.taken());
+        self.kept_since = kept.then(|| self.kept_since.unwrap_or(now.at));
     }
 
     /// Reads how the order the robot still names ended while no fleet ran, so that no order
@@ -1460,7 +1504,7 @@ impl RobotLink {
                 Err(refused(ROUTE_DIFFERS))
             };
         }
-        if under_way(state) {
+        if under_way(state) || self.cancel_for_any_in(state).is_some() {
             return Err(refused(BUSY));
         }
         let Some(layout) = self
@@ -1898,6 +1942,8 @@ impl RobotLink {
                 && given_up.is_some_and(|at| at >= job.answer_by)
         });
         self.settle_past(now, &mut out);
+        let state = self.state.as_ref();
+        let kept = state.is_some_and(|state| self.cancel_for_any_in(state).is_some());
         if self.cancel_due(now) {
             self.send_cancel(now, &mut out);
         } else if let Some(job) = &self.job
@@ -1907,7 +1953,8 @@ impl RobotLink {
             if !job.order.awaits_word() {
                 // What was released while the robot took no other order.
                 self.go_on(now, &mut out);
-            } else if due(job.sent_at, AGAIN_AFTER) && (job.order.taken() || now.at < job.answer_by)
+            } else if due(job.sent_at, AGAIN_AFTER)
+                && (job.order.taken() || now.at < job.answer_by && !kept)
             {
                 self.send_order(now, &mut out);
             }
@@ -2330,17 +2377,12 @@ impl RobotLink {
                 "the robot was told to give up its order and has not said it did - it is told again; check the robot",
                 &[("task", &task.to_string())],
             );
-        } else if let Some(job) = &self.job
-            && job.leaving_since.is_some_and(late)
-        {
+        } else if let Some((what, id)) = self.unended_before(state, late) {
             raise(
                 CANCEL_UNANSWERED,
                 true,
                 "the robot was told to give up its order before the fleet was started and has not come to the end of that, so it takes no work - check the robot, or clear the order there",
-                &[
-                    ("variant", "before_restart"),
-                    ("task", &job.task.to_string()),
-                ],
+                &[("variant", "before_restart"), (what, &id)],
             );
         }
         if state.safety_state.active_emergency_stop != ActiveEmergencyStop::None {
@@ -2353,6 +2395,26 @@ impl RobotLink {
         }
         self.pause_alarms(now, raise);
         alarms
+    }
+
+    /// What the robot of `state` is at a cancel of and does not come to the end of, by when
+    /// `late` says so, where this run does not wait for that cancel itself: the task, or the
+    /// cancel where it is for no order of this fleet.
+    fn unended_before(
+        &self,
+        state: &State,
+        late: impl Fn(Instant) -> bool,
+    ) -> Option<(&'static str, String)> {
+        let job = self.job.as_ref();
+        if let Some(job) = job.filter(|job| job.leaving_since.is_some_and(&late)) {
+            return Some(("task", job.task.to_string()));
+        }
+        self.kept_since.filter(|since| late(*since))?;
+        let id = &self.cancel_for_any_in(state)?.action_id;
+        Some(
+            cancelled_by(id)
+                .map_or_else(|| ("cancel", id.clone()), |task| ("task", task.to_string())),
+        )
     }
 
     /// What stands between the fleet and this robot of pauses and the stop.
