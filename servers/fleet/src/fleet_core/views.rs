@@ -464,15 +464,11 @@ impl FleetCore {
         self.payload_type_of(mission)
     }
 
-    /// The payload type of the transport order `mission_id` serves, if it names one.
+    /// The payload type the order `mission_id` serves carries, if it or its job template
+    /// names one.
     pub(super) fn payload_type_of(&self, mission_id: MissionId) -> Option<String> {
-        self.orders
-            .record_of_mission(mission_id)
-            .and_then(|r| match &r.order().spec().intent {
-                OrderIntent::Transport { payload_type, .. } => Some(payload_type.clone()),
-                _ => None,
-            })
-            .filter(|payload| !payload.is_empty())
+        let record = self.orders.record_of_mission(mission_id)?;
+        record.order().spec().payload_type().map(str::to_owned)
     }
 
     /// Whether `input`'s robot handles `payload` by its own word. One that lists no loads is
@@ -671,16 +667,6 @@ impl FleetCore {
             })
             .filter_map(|s| world.dock_at(&s.target).map(|(_, dock)| dock))
             .collect()
-    }
-
-    /// The payload type a transport order names, if it names one.
-    pub(super) fn transport_payload(order: &HostOrder) -> Option<&str> {
-        match &order.intent {
-            OrderIntent::Transport { payload_type, .. } if !payload_type.is_empty() => {
-                Some(payload_type.as_str())
-            }
-            _ => None,
-        }
     }
 
     /// Whether `robot` can drive every dock in `docks`. A robot that does not

@@ -785,15 +785,19 @@ impl FleetService for StandIn {
                 &format!("{} {}", request.fleet_id, set.generation),
             );
         }
-        // The job templates as `templates {solution} <id>=<target>>…,…`, so a test
-        // can tell which versions reached the fleet.
+        // The job templates as `templates {solution} <id>=<target>>…[ of <payload>],…`,
+        // so a test can tell which versions reached the fleet.
         if let Some(Snapshot::JobTemplates(set)) = &request.snapshot {
             let mut held: Vec<String> = set
                 .templates
                 .iter()
                 .map(|t| {
                     let targets: Vec<&str> = t.steps.iter().map(|s| s.target.as_str()).collect();
-                    format!("{}={}", t.template_id, targets.join(">"))
+                    let payload = match t.payload_type.as_str() {
+                        "" => String::new(),
+                        name => format!(" of {name}"),
+                    };
+                    format!("{}={}{payload}", t.template_id, targets.join(">"))
                 })
                 .collect();
             held.sort();

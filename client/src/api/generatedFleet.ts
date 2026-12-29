@@ -2732,7 +2732,10 @@ export interface components {
             /** @description The identifier of the payload the order moves, when it names one. */
             payload_id?: string | null;
             payload_identity?: null | components["schemas"]["HeldPayloadIdentity"];
-            /** @description Payload type identifier. */
+            /**
+             * @description The payload type the order carries, by name: the one it names, or the one the
+             *     job template it runs says. Empty = none said.
+             */
             payload_type: string;
             /**
              * Format: int32
@@ -4002,7 +4005,10 @@ export interface components {
              *     character.
              */
             payload_id?: string;
-            /** @description Transport: what is carried. Required for transport. */
+            /**
+             * @description Transport: what is carried. Required for transport, and not read for any other
+             *     kind: a job template says itself what its orders carry.
+             */
             payload_type?: string;
             /** @description Software-update: the release to install. Required for that kind. */
             release_id?: string;

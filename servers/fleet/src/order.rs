@@ -434,6 +434,12 @@ pub struct OrderSpec {
     /// steps it takes it through. See ADR-115.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload_id: Option<String>,
+    /// The payload type a job template's order carries, as its template said when the
+    /// order was taken in: a template changed since changes nothing of it. A transport
+    /// keeps its own in the intent; read both through
+    /// [`payload_type`](Self::payload_type).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_payload_type: Option<String>,
 }
 
 impl OrderSpec {
@@ -446,6 +452,7 @@ impl OrderSpec {
             extra_json: None,
             steps: Vec::new(),
             payload_id: None,
+            template_payload_type: None,
         }
     }
 
@@ -491,6 +498,21 @@ impl OrderSpec {
     pub fn with_payload_id(mut self, payload_id: Option<String>) -> Self {
         self.payload_id = payload_id;
         self
+    }
+
+    /// Say which payload type the order's job template has it carry.
+    #[must_use]
+    pub fn with_template_payload_type(mut self, payload_type: Option<String>) -> Self {
+        self.template_payload_type = payload_type;
+        self
+    }
+
+    /// The payload type the order carries, if it or its job template names one.
+    #[must_use]
+    pub fn payload_type(&self) -> Option<&str> {
+        self.intent
+            .payload_type()
+            .or(self.template_payload_type.as_deref())
     }
 
     /// Where a transport takes its payload: the last place its steps put one down, or where

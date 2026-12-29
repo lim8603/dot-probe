@@ -1226,7 +1226,8 @@ pub struct OrderLive {
     /// never was changed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub destination_changed_from: Option<String>,
-    /// Payload type identifier.
+    /// The payload type the order carries, by name: the one it names, or the one the
+    /// job template it runs says. Empty = none said.
     pub payload_type: String,
     /// The identifier of the payload the order moves, when it names one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1916,7 +1917,8 @@ pub struct SubmitOrderBody {
     /// Transport/move: where the payload (or robot) goes. Required for both.
     #[serde(default)]
     pub destination: String,
-    /// Transport: what is carried. Required for transport.
+    /// Transport: what is carried. Required for transport, and not read for any other
+    /// kind: a job template says itself what its orders carry.
     #[serde(default)]
     pub payload_type: String,
     /// The identifier of the one payload the order moves, as its label or tag

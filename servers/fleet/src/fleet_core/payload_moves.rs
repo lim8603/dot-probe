@@ -6,7 +6,7 @@
 //! the fleet reads its type, or named by a person. One nobody could read has none.
 
 use super::scans::{Reading, reading_at, reading_of};
-use super::{FleetCore, MissionId, OrderIntent, Settlement, Uuid};
+use super::{FleetCore, MissionId, Settlement, Uuid};
 use crate::mission::{Mission, PayloadSettlement};
 use crate::order::Order;
 use crate::payload_hold::{HANDOVER_STEPS, starts_laden};
@@ -54,14 +54,10 @@ impl Lines<'_> {
         at_ms: u64,
     ) {
         let after = self.told.last().map_or(0, |line| line.at_ms + 1);
-        let payload_type = match &self.order.spec().intent {
-            OrderIntent::Transport { payload_type, .. } => Some(payload_type.clone()),
-            _ => None,
-        };
         self.told.push(PayloadMove {
             id: kind.line_of(source),
             payload_id: payload_id.to_owned(),
-            payload_type: payload_type.filter(|name| !name.is_empty()),
+            payload_type: self.order.spec().payload_type().map(str::to_owned),
             kind,
             place,
             robot_id,

@@ -6254,7 +6254,7 @@
           },
           "payload_type": {
             "type": "string",
-            "description": "Payload type identifier."
+            "description": "The payload type the order carries, by name: the one it names, or the one the\njob template it runs says. Empty = none said."
           },
           "priority": {
             "type": "integer",
@@ -8378,7 +8378,7 @@
           },
           "payload_type": {
             "type": "string",
-            "description": "Transport: what is carried. Required for transport."
+            "description": "Transport: what is carried. Required for transport, and not read for any other\nkind: a job template says itself what its orders carry."
           },
           "release_id": {
             "type": "string",
