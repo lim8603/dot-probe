@@ -411,7 +411,8 @@ impl FleetCore {
 
     /// Keeps how near `input`'s robot has come to the end of its way for `task`, work of an
     /// order the fleet calls off now to send the robot aside or round for `holders`. Called off
-    /// again before it has come nearer, the work keeps the time it has come no nearer for. So it
+    /// again before it has come nearer, the work keeps the time it has come no nearer for; that
+    /// runs from the first time it is called off, or since the robot stopped before. So it
     /// does where `task` is the robot's move aside: it gives way with that work, and is no nearer
     /// to taking it up.
     pub(super) fn keep_way_made(&mut self, input: &RobotInput, task: Uuid, holders: &str) {
@@ -422,10 +423,16 @@ impl FleetCore {
             _ => task,
         };
         let to = self.goes_to(work);
+        let now = self.clock.sim_time_ms();
+        let stopped = self.drive_watch.get(&robot);
+        let stood_ms = stopped.map_or(0, |watch| now.saturating_sub(watch.since_ms));
         if let Some(kept) = self.sent_off.get_mut(&robot)
             && kept.task == work
             && kept.to == to
         {
+            if kept.times == 0 {
+                (kept.no_nearer_ms, kept.counted_to) = (stood_ms, now);
+            }
             kept.times += 1;
             holders.clone_into(&mut kept.holders);
             return;
@@ -436,13 +443,11 @@ impl FleetCore {
         let Some(left_m) = self.way_left_m(input) else {
             return;
         };
-        let now = self.clock.sim_time_ms();
-        let stopped = self.drive_watch.get(&robot);
         let kept = SentOff {
             task,
             to,
             left_m,
-            no_nearer_ms: stopped.map_or(0, |watch| now.saturating_sub(watch.since_ms)),
+            no_nearer_ms: stood_ms,
             counted_to: now,
             times: 1,
             holders: holders.to_owned(),
@@ -468,8 +473,10 @@ impl FleetCore {
     /// is sent again and while its protective field stops it for a robot it meets. While it
     /// stands for another reason of its own (see [`Self::left_to_drive`]) the time stands too,
     /// and neither it nor the times start over: a moment's silence brings the work no nearer.
-    /// They do once people have the robot. A robot is no longer watched so once that work has
-    /// ended, goes elsewhere, or is another robot's.
+    /// A robot is no longer watched so once that work has ended, is held, goes elsewhere, or is
+    /// another robot's, nor while people have the robot: they may leave it farther off, with that
+    /// way to drive again. How near it came stays known through all else, or one that comes near
+    /// and is driven off by turns would be taken to get on each time.
     fn comes_no_nearer(&mut self, input: &RobotInput) -> bool {
         let robot = input.robot_id;
         let Some(kept) = self.sent_off.get(&robot) else {
@@ -480,7 +487,9 @@ impl FleetCore {
         let its_own = mission.and_then(|mission| self.mission_robot.get(&mission)) == Some(&robot);
         let goes_on =
             |work: &Task| !work.state().is_terminal() && work.target() == kept.to.as_deref();
-        if !its_own || !self.find_task(task).is_some_and(goes_on) {
+        let held = mission.is_some_and(|mission| self.held.contains_key(&mission));
+        let taken_over = !input.automatic && !input.mode_unsaid;
+        if !its_own || held || taken_over || !self.find_task(task).is_some_and(goes_on) {
             self.sent_off.remove(&robot);
             return false;
         }
@@ -492,7 +501,6 @@ impl FleetCore {
             .is_some_and(on_it)
             .then(|| self.way_left_m(input))
             .flatten();
-        let taken_over = !input.automatic && !input.mode_unsaid;
         let drives = self.left_to_drive(input, true);
         let limit_ms = self.drive_stall_danger_after_ms;
         let Some(kept) = self.sent_off.get_mut(&robot) else {
@@ -505,8 +513,6 @@ impl FleetCore {
         let nearer = left_m.filter(|left| *left < kept.left_m - STALL_CLEAR_M);
         if let Some(left_m) = nearer {
             kept.left_m = left_m;
-        }
-        if nearer.is_some() || taken_over {
             kept.no_nearer_ms = 0;
             kept.times = 0;
         }

@@ -1,3 +1,4 @@
+use super::super::refused_cancels::tests::Run;
 use super::super::tests::{
     alarm_on, core_on_line, core_with_world, crossing, full_fidelity, input, line_graph,
     nav_mission_to, release_grew, sent_to, stall_core, stall_ticks, standing, standing_across,
@@ -5,8 +6,8 @@ use super::super::tests::{
 };
 use super::super::{
     AlarmGrade, AlarmRecovery, BTreeMap, DEFAULT_TICK_DT_MS, DRIVE_STALLED_CODE, FleetCore,
-    HashMap, Interrupt, NodeWait, ParkMove, ProbeEvent, ReportedAlarm, RobotFaultState, RobotInput,
-    RobotRunState, Uuid, WaitKind, ZoneWait,
+    HashMap, Interrupt, LadenCancel, NodeWait, ParkMove, ProbeEvent, ReportedAlarm,
+    RobotFaultState, RobotInput, RobotRunState, Uuid, WaitKind, ZoneWait,
 };
 use super::SENT_OFF_FOR_GOOD;
 use probe_fleet_interface::RobotTaskEvent;
@@ -817,4 +818,102 @@ fn a_robot_sent_off_on_its_way_aside_is_sent_off_its_work() {
     }
     let stands = to_and_fro(&mut core, &there, 2.0, ticks_in(8_000));
     assert_eq!(stands.as_deref(), Some("no_nearer"));
+}
+
+/// Moved back along its way by people, a robot has that way to drive again: it comes nearer all
+/// the while it drives, however often it is sent round there. Kept from it from then on it is as
+/// any other.
+#[test]
+fn a_robot_people_moved_back_comes_nearer_from_where_they_left_it() {
+    let (mut core, robot, work) = sent_off_times(0);
+    core.change_route(&at_x(robot, 9.0, work), work, for_another());
+    let mut by_hand = at_x(robot, 0.0, work);
+    by_hand.automatic = false;
+    assert_eq!(to_and_fro(&mut core, &by_hand, 0.0, 3), None);
+    let ticks = ticks_in(6_000);
+    let mut x = 0.0;
+    for n in 0..ticks {
+        x += 8.0 / f64::from(u32::try_from(ticks).expect("a few"));
+        let at = at_x(robot, x, work);
+        if n % (ticks / 6) == 1 {
+            core.change_route(&at, work, for_another());
+        }
+        assert_eq!(to_and_fro(&mut core, &at, 0.0, 1), None, "{x} m on");
+    }
+    let at = at_x(robot, x, work);
+    for _ in 0..SENT_OFF_FOR_GOOD {
+        core.change_route(&at, work, for_another());
+    }
+    let stands = to_and_fro(&mut core, &at, 2.0, ticks_in(3_000));
+    assert_eq!(stands.as_deref(), Some("no_nearer"));
+}
+
+/// Its time runs from when it is first sent off its way: not while it drives a long way round for
+/// none of the others, once it has come nearer or where the only cancel did not reach it. The
+/// time it stood before it was sent off counts, as traffic held it there.
+#[test]
+fn the_time_a_robot_is_not_sent_off_in_is_none_it_comes_no_nearer_in() {
+    let long = ticks_in(8_000);
+    let again = |core: &mut FleetCore, at: &RobotInput, work| {
+        for _ in 0..SENT_OFF_FOR_GOOD {
+            core.change_route(at, work, for_another());
+        }
+    };
+    for undelivered in [false, true] {
+        let (mut core, robot, work) = sent_off_times(if undelivered { 1 } else { 4 });
+        let mut at = at_x(robot, 0.0, work);
+        if undelivered {
+            let cancel = Interrupt::CancelTask { task_id: work };
+            core.interrupt_undelivered(robot, &cancel);
+        } else {
+            at.position.0 = 1.0;
+            assert_eq!(to_and_fro(&mut core, &at, 0.0, 1), None, "nearer");
+        }
+        assert_eq!(to_and_fro(&mut core, &at, 2.0, long), None);
+        again(&mut core, &at, work);
+        let since = to_and_fro(&mut core, &at, 2.0, ticks_in(2_500));
+        assert_eq!(since, None, "sent off a moment ago: {undelivered}");
+        let since = to_and_fro(&mut core, &at, 2.0, ticks_in(1_000));
+        assert_eq!(since.as_deref(), Some("no_nearer"), "{undelivered}");
+    }
+
+    let (mut core, robot, work) = sent_off_core();
+    let at = at_x(robot, 1.0, work);
+    assert_eq!(to_and_fro(&mut core, &at, 0.0, ticks_in(2_000)), None);
+    again(&mut core, &at, work);
+    let since = to_and_fro(&mut core, &at, 2.0, ticks_in(1_500));
+    assert_eq!(since.as_deref(), Some("no_nearer"), "it stood there before");
+
+    // Farther off each time it is sent off, it comes back as near as it was and no nearer.
+    let (mut core, robot, work) = sent_off_core();
+    let near = at_x(robot, 1.0, work);
+    assert_eq!(to_and_fro(&mut core, &near, 0.0, 1), None, "nearer");
+    again(&mut core, &at_x(robot, 0.0, work), work);
+    let since = to_and_fro(&mut core, &near, 1.0, ticks_in(3_000));
+    assert_eq!(since.as_deref(), Some("no_nearer"));
+}
+
+/// Held for a person, the work is not on its way any more: the hold says what is to be done.
+#[test]
+fn a_robot_whose_work_is_held_is_not_taken_to_come_no_nearer() {
+    let mut run = Run::new(LadenCancel::AcceptHold);
+    run.core.set_drive_stall_danger_after_ms(3_000);
+    run.until("pick", 1);
+    run.does_it();
+    run.until("navigate", 1);
+    let (drive, _) = run.on.clone().expect("on its way with the payload");
+    let at = run.input();
+    for _ in 0..SENT_OFF_FOR_GOOD {
+        run.core.change_route(&at, drive, for_another());
+    }
+    assert!(run.core.sent_off.contains_key(&run.robot));
+    run.on = None;
+    run.fails(drive, "blocked", None);
+    run.tick();
+    assert_eq!(run.core.held().len(), 1);
+    for _ in 0..ticks_in(4_000) {
+        run.tick();
+    }
+    assert!(run.core.sent_off.is_empty());
+    assert!(!alarm_on(&run.core, DRIVE_STALLED_CODE, run.robot));
 }

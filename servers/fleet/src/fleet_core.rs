@@ -663,6 +663,7 @@ struct SentOff {
     /// The least of that way it has had left to drive, m.
     left_m: f64,
     /// For how long it has come no nearer, ms, but for the time it stood for a reason of its own.
+    /// Of no meaning before it is called off again, with [`times`](Self::times) at none.
     no_nearer_ms: u64,
     /// Up to when that is counted, sim ms.
     counted_to: u64,
