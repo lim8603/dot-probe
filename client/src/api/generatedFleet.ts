@@ -2018,8 +2018,8 @@ export interface components {
              * @description Whether it can be resumed at all: a mission of a withdrawn or overdue
              *     order is settled, not resumed, unless the upstream has said since where
              *     its payload goes. Resumed, it goes there, and the order ends as `outcome`. One that
-             *     waits for `payload_id` can be where `stopped_in` is a pick a person said was done: with
-             *     `payload` elsewhere than `on_robot`.
+             *     waits for `payload_id` can be where `stopped_in` is a pick that is done: with `payload`
+             *     elsewhere than `on_robot`.
              */
             can_resume: boolean;
             /**
@@ -2056,6 +2056,11 @@ export interface components {
             payload_identity?: null | components["schemas"]["HeldPayloadIdentity"];
             /** @description Where the payload is. */
             place: components["schemas"]["PayloadPlaceWire"];
+            /**
+             * @description Why the robot refused the work, in its own words, where the work is held because it kept
+             *     refusing it.
+             */
+            refused_reason?: string | null;
             /** @description The cause has cleared and a person may confirm the resume. */
             resumable: boolean;
             /** @description The robot that may carry the payload. */
@@ -2067,14 +2072,15 @@ export interface components {
             since_ms: number;
             /**
              * @description The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.
-             *     Absent where it stopped on a drive, or before that step went out. Also the step a person
-             *     said was done, while its robot does not come out of the dock on the drive after it:
-             *     `/resume` may be told otherwise.
+             *     Absent where it stopped on a drive, or before that step went out, unless the robot kept
+             *     refusing it. Also a step that is done, while its robot does not come out of the dock on the drive after it: a person said
+             *     so, the fleet took it to be, or the robot said so and then that its payload may be
+             *     between it and the port. `/resume` may be told otherwise.
              */
             stopped_in?: string | null;
             /**
-             * @description Whether the step `stopped_in` names is done already, by a person's word: the mission
-             *     counts it among its done tasks. `false` for one that failed, and where there is none.
+             * @description Whether the step `stopped_in` names was taken for done: the mission counts it among its
+             *     done tasks. `false` for one that failed, and where there is none.
              */
             stopped_step_done: boolean;
             /**
@@ -2929,8 +2935,8 @@ export interface components {
          *     goes on to the destination, and a failed drop is run again; with it at the equipment, the
          *     pick is run again and the drop is done; with it stuck between the two, the robot finishes
          *     the transfer from there, where `can_finish_midway` says so. Left out, the fleet goes by
-         *     what it knows, and runs the step again where it does not know. A step a person said was done
-         *     is done over where the payload is found elsewhere than they said, for as long as
+         *     what it knows, and runs the step again where it does not know. A step that is done is done
+         *     over where the payload is found elsewhere than it was taken to be, for as long as
          *     `stopped_in` names it.
          */
         ResumeHeldMission: {

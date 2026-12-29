@@ -43,9 +43,12 @@ pub struct ContactOffset {
     pub z_mm: i32,
 }
 
-/// Why a robot refuses a task at a port before it moves, when the dock is the
-/// trouble. The Fleet keeps a robot from such a port before it assigns one, so
-/// it names its holds the same way. See ADR-094.
+/// Why a robot refuses a task at a port, or the drive away from one, before it moves.
+///
+/// The first three name a dock the robot cannot work in. The Fleet keeps a robot from
+/// such a port before it assigns one, so it names its holds the same way. The others say
+/// how the robot stands with its payload, and the Fleet tells by them what a person has to
+/// see to. Robots in the field send these very words, so none of them changes. See ADR-094.
 pub mod dock_refusal {
     /// The layout has no entry link into the contact node, or no link back out
     /// of it to the entry node.
@@ -58,6 +61,19 @@ pub mod dock_refusal {
     /// The robot could drive the entry link, but then no transfer side of it
     /// faces into the dock. The link's heading is what to redraw.
     pub const TRANSFER_SIDE_AWAY: &str = "equipment: driving the entry link as drawn turns no transfer side of this robot into the dock";
+    /// The robot stays in the dock it stands in: its transfer device moves, or cannot be
+    /// told to stand still.
+    pub const DEVICE_MOVES: &str =
+        "equipment: the transfer device is not at rest, so the robot stays in the dock";
+    /// The robot stays in the dock it stands in: its fork may touch the payload or the port.
+    pub const LIFT_BETWEEN: &str = "equipment: the fork is not known to stand at one of its heights at the port, so the robot stays in the dock until a person drives it out";
+    /// The robot stays in the dock it stands in: its payload may hang between it and the
+    /// port.
+    pub const PAYLOAD_BETWEEN: &str = "equipment: the payload may hang between the robot and the port, as their sensors do not both say where it is, so the robot stays in the dock until a person drives it out";
+    /// The robot is told to take a payload on, and its load sensor reads one aboard.
+    pub const ALREADY_CARRYING: &str = "load: the robot already carries a payload";
+    /// The robot is told to put a payload down, and its load sensor reads none aboard.
+    pub const NOTHING_TO_HAND_OVER: &str = "load: the robot carries no payload to hand over";
 }
 
 /// A task's work at an equipment port, resolved for the robot.
@@ -280,6 +296,30 @@ mod tests {
     use crate::state::{RobotRunState, RobotStateUpdated, RobotTaskEvent};
     use crate::types::TaskSpec;
     use uuid::Uuid;
+
+    /// The Fleet knows these refusals by their words, which robots in the field send.
+    #[test]
+    fn the_refusals_the_fleet_reads_keep_their_words() {
+        assert_eq!(
+            [
+                dock_refusal::DEVICE_MOVES,
+                dock_refusal::LIFT_BETWEEN,
+                dock_refusal::PAYLOAD_BETWEEN,
+                dock_refusal::ALREADY_CARRYING,
+                dock_refusal::NOTHING_TO_HAND_OVER,
+            ],
+            [
+                "equipment: the transfer device is not at rest, so the robot stays in the dock",
+                "equipment: the fork is not known to stand at one of its heights at the port, \
+                 so the robot stays in the dock until a person drives it out",
+                "equipment: the payload may hang between the robot and the port, as their \
+                 sensors do not both say where it is, so the robot stays in the dock until a \
+                 person drives it out",
+                "load: the robot already carries a payload",
+                "load: the robot carries no payload to hand over",
+            ]
+        );
+    }
 
     /// The equipment fields survive a round trip.
     #[test]

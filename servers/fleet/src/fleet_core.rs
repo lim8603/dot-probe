@@ -1311,8 +1311,10 @@ pub const ROBOT_PIO_MISSING_CODE: &str = "fleet_robot_pio_missing";
 
 /// Raised for a robot that has kept refusing work sent to it for
 /// [`REFUSAL_ALARM_AFTER_MS`]: the work waits, and its order stays open, until the
-/// robot takes it or a person ends the order. Clears once nothing it refused is
-/// still offered to it.
+/// robot takes it or the upstream withdraws the order. Work whose payload the robot
+/// has, or may have, the upstream may not withdraw: that is held for a person in
+/// [`REFUSAL_HOLD_AFTER_MS`] at the latest, and the hold's alarm takes this one's
+/// place. Clears once nothing it refused is still offered to it.
 pub const DISPATCH_REFUSED_CODE: &str = "fleet_dispatch_refused";
 
 /// A restore left unfinished orders in the ledger that this fleet version could
@@ -1329,6 +1331,12 @@ pub const BREAKER_TRIPPED_CODE: &str = "robot_circuit_breaker_tripped";
 /// stands: a robot taking its handover or fetching its layout refuses for a
 /// moment and then takes the work, which is not a person's matter.
 const REFUSAL_ALARM_AFTER_MS: u64 = 10_000;
+
+/// How long a robot may keep refusing work whose payload it has, or may have, before
+/// the work is held for a person, whatever its reason. Longer than
+/// [`REFUSAL_ALARM_AFTER_MS`]: held, the work does not go on by itself once the robot
+/// would take it, so what passes by itself is given the time to.
+const REFUSAL_HOLD_AFTER_MS: u64 = 60_000;
 
 /// The wait before work a robot refused is sent to it again, doubling on each
 /// refusal up to [`REFUSAL_RETRY_MAX_MS`]: a robot that refuses for good is not
@@ -2022,12 +2030,19 @@ struct Refusal {
     robot: Uuid,
     /// The robot's reason, as it last gave it.
     reason: String,
-    /// Sim time of the first refusal in this run of them.
+    /// Sim time of the first refusal in this run of them. It moves on with the clock while
+    /// the work is not offered, so what passed since is time the robot refused.
     since_ms: u64,
+    /// The same of the first refusal in the run from which on it gave [`reason`](Self::reason)
+    /// each time.
+    reason_since_ms: u64,
     /// The wait after the last refusal.
     wait_ms: u64,
     /// Sim time the work may go out again.
     next_ms: u64,
+    /// The refusal stopped the robot by an alarm of its own, and nothing was offered to it
+    /// since: whether it still refuses is not known.
+    unasked: bool,
 }
 
 /// One robot's fleet-managed charging cycle.

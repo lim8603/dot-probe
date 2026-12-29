@@ -104,7 +104,9 @@ use crate::layout_store::Dock;
 use std::sync::PoisonError;
 
 use probe_device::PioSample;
-use probe_fleet_interface::equipment::dock_refusal::{CANNOT_DRIVE_ENTRY, TRANSFER_SIDE_AWAY};
+use probe_fleet_interface::equipment::dock_refusal::{
+    CANNOT_DRIVE_ENTRY, DEVICE_MOVES, LIFT_BETWEEN, PAYLOAD_BETWEEN, TRANSFER_SIDE_AWAY,
+};
 use probe_fleet_interface::equipment::{
     DockTolerance, EquipmentStep, HandshakeFailure, TransferDirection,
 };
@@ -2155,24 +2157,20 @@ pub struct LeftInDock {
     dock: Dock,
 }
 
-/// Why a robot may not drive out of the dock it stands in.
+/// Why a robot may not drive out of the dock it stands in. The fleet knows each by its words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum StaysInDock {
     /// Its transfer device moves, or cannot be told to stand still.
-    #[error("equipment: the transfer device is not at rest, so the robot stays in the dock")]
+    #[error("{DEVICE_MOVES}")]
     DeviceMoves,
     /// The fork stands between the heights it comes in at and works to, where it may touch
     /// the payload or the port, or its height cannot be read.
-    #[error(
-        "equipment: the fork is not known to stand at one of its heights at the port, so the robot stays in the dock until a person drives it out"
-    )]
+    #[error("{LIFT_BETWEEN}")]
     LiftBetween,
     /// Its load sensor, the equipment's and the fleet's word do not agree on where the
     /// payload is, or after a transfer that failed on its way one of the sensors cannot be
     /// read: the payload may hang between the robot and the equipment.
-    #[error(
-        "equipment: the payload may hang between the robot and the port, as their sensors do not both say where it is, so the robot stays in the dock until a person drives it out"
-    )]
+    #[error("{PAYLOAD_BETWEEN}")]
     PayloadBetween,
 }
 

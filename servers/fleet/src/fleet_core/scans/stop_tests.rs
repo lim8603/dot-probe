@@ -12,10 +12,10 @@ use probe_host_interface::{
 };
 
 use super::super::refused_cancels::tests::{ORDER, Run, core_of, floor, port};
-use super::super::tests::through_the_ledger;
+use super::super::tests::{through_the_ledger, tick};
 use super::super::{
     EndReason, FleetCore, HeldOutcome, Hold, HoldError, Interrupt, LadenCancel, OrderKey,
-    OrderState, Settlement, SitePolicy, TickDecision, Uuid,
+    OrderState, RobotInput, Settlement, SitePolicy, TickDecision, Uuid,
 };
 use super::{PAYLOAD_ID_MISMATCH_CODE, PAYLOAD_ID_UNREAD_CODE};
 use crate::order::OrderSource;
@@ -246,6 +246,36 @@ fn a_person_sends_a_wrong_payload_on_and_the_order_fails() {
         let sent = redirects(&mut run, to);
         sent.expect("sent on");
         ends_as_a_mismatch(&mut run, to);
+    }
+}
+
+/// Put down where a person or the upstream sent it, the payload is known to be there by what
+/// says so of any drop, whoever sent it.
+#[test]
+fn a_payload_sent_on_is_known_by_its_drop_whoever_sent_it() {
+    use probe_host_interface::HostPayloadEvidence::{Progress, RobotSensor};
+    for by_person in [true, false] {
+        for (load, evidence) in [(Some(false), RobotSensor), (None, Progress)] {
+            let mut run = run();
+            picks_and_reads(&mut run, WRONG);
+            run.stands_held_at_the_wait_node();
+            if by_person {
+                redirects(&mut run, "P-NEW").expect("sent on");
+            } else {
+                sends_to(&mut run, "P-NEW");
+            }
+            run.until("drop", 1);
+            run.does_it();
+            let input = RobotInput {
+                reported_load: load,
+                ..run.input()
+            };
+            tick(&mut run.core, &[input]);
+            let end = last(&run);
+            assert_eq!(end.end_reason, Some(HostEndReason::PayloadMismatch));
+            let grounds = end.payload_grounds.expect("told");
+            assert_eq!(grounds.evidence, Some(evidence), "by a person: {by_person}");
+        }
     }
 }
 

@@ -768,6 +768,15 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 - **옵션** = `GET` / `PUT /config/layout-rollout` — `take_limit_s` 기본 120 (30 – 900) · `fetches_at_once` 기본 8 (1 – 32) · 관제가 저장하고 매 틱 읽는다.
 - **알람** — 알린 레이아웃(켤 `current` · 받을 `next`)을 `take_limit_s` 동안 쥐지 못한 로봇에 `robot_layout_not_taken`(Warning · 로봇 알람). 맞추면 내려간다. 현재 레이아웃을 켜지 못한 동안은 위 할당 가드로 새 일을 받지 않는다.
 - 거절이 이어지는 경우 — 로봇이 `layout_mismatch` 로 거절한 일은 기다렸다 다시 보내고, 10 s 넘게 거절이 이어지면 `fleet_dispatch_refused` 가 선다(인계 · 받기 중의 짧은 거절은 알람 없음).
+- 짐이 실렸거나 실렸을 수 있는 일(상위 취소가 `PAYLOAD_ABOARD` · `PAYLOAD_MAY_BE_ABOARD` 로 거절되는 일)은 거절이 이어지면 **보류**한다(원인 `task_failed` · 보류 행 `refused_reason` = 로봇이 말한 까닭). 보류되면 `fleet_dispatch_refused` 대신 보류 알람이 서고, 사람이 `/missions/{id}/resume` · `/settle` · `/redirect` 로 끝내거나 이어 간다. 저절로 다시 보내지 않는다. 짐이 없는 일은 보류하지 않는다(상위 취소가 된다).
+
+  | 거절 | 보류하는 때 |
+  |---|---|
+  | 도크에서 나오지 않음 — 까닭이 `dock_refusal` 의 `PAYLOAD_BETWEEN` · `LIFT_BETWEEN` 이거나, 끝났다고 말한 쪽이 로봇이 아닌 받기 · 놓기 바로 뒤 | 로봇이 고장 · 작업을 막는 알람으로 섰을 때 바로, 아니면 10 s. `stopped_in` 이 그 받기 · 놓기를 가리킨다 |
+  | 적재 센서와 어긋남 — `NOTHING_TO_HAND_OVER`(놓기인데 짐이 없음) · `ALREADY_CARRYING`(받기인데 짐이 있음) | 같은 까닭이 10 s 이어지고 센서가 지금도 그렇게 읽을 때. 짐의 자리 = 모름 |
+  | 그 밖의 모든 까닭 | 60 s. 비상정지 · 알람으로 선 동안과 일을 내주지 않은 동안은 세지 않는다 |
+
+  관제는 이 까닭들을 글자 그대로 알아본다(`probe-fleet-interface` `dock_refusal`). 문구를 바꾸면 계약 변경이다.
 - **콘솔 프레임** — `RobotLive.intake` = 지금 새 일을 못 받는 이유(ADR-088 D2). `refused` 는 사유 낱말 목록이다. 먼저 로봇 상태 사유가 많아야 하나(`silent` · `settling` · `no_handover` · `initializing` · `not_automatic` · `emergency_stop` · `fault` · `alarm:<코드>` · `not_localized` = 로봇이 위치를 모른다고 알림 — 작업을 막는 알람이 있으면 그 사유가 먼저) 오고, 이어서 관제 판정(`contract_unsupported` · `layout_mismatch` · `clock_off` · `payload_mismatch`)이 온다. 비어 있으면 막는 것이 없다. 쥔 작업은 사유가 아니며(그 작업 때문에 알람 사유가 가려지지 않는다), 운영 투입 해제(`enabled`)는 자기 칸에 있다. `missing_capabilities` = 로스터에는 있는데 신고에 없는 부착물 능력(그 능력이 필요한 일만 제외). `not_judged` = 관제가 판정할 입력이 없는 항목(`contract` · `layout` · `clock` · `payload` · `capabilities`) — `refused` 에 없다고 맞음이 아니다. 계약 · 부착물 능력은 로봇의 신고가, 레이아웃은 관제가 든 레이아웃과 로봇이 알리는 레이아웃이, 시간은 프레임의 시각이, 짐은 읽히는 적재 센서가 있고 하는 일이 없어야 판정한다. 첫 판정 전에는 다섯 다. `contract_version` = 이번 부팅의 신고 계약 판 · `null` = 신고 없는 로봇(인계도 판정하지 않음). `intake` 자체의 `null` = 칸이 생기기 전의 되감기 프레임.
 - **시계 문턱** = `GET` / `PUT /config/clock-tolerance`(관리자 이상이 바꾼다) — `warn_ms` 기본 1000 · `error_ms` 기본 5000(솔루션의 호스트 허용 오차와 같은 값 · 둘 다 100 – 3600000 · `warn_ms` ≤ `error_ms`). 관제가 저장하고 다음 틱부터 그 값으로 판정한다. 오류 문턱이 3 분 이어지면 `clock_off`(ADR-088 D3).
 

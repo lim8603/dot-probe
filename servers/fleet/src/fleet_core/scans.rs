@@ -349,6 +349,7 @@ impl FleetCore {
             place_given: false,
             unread: false,
             mismatched: false,
+            refused: None,
             word_to_come: false,
         });
         IdentityStop::Mismatch.stamp(on);

@@ -120,7 +120,7 @@ impl FleetCore {
         interrupts.extend(self.release_charging_for_work(inputs, &left.free));
         part.end(Phase::AfterReleaseCharging);
         let part = Lap::start(self.tick_times.as_ref());
-        self.pace_refused(dispatches);
+        self.pace_refused(inputs, dispatches);
         signals.extend(self.watch_software_updates());
         for dispatch in dispatches.iter_mut() {
             dispatch.spec.load = self.load_at_start(dispatch.robot_id, dispatch.task_uuid);
@@ -133,10 +133,11 @@ impl FleetCore {
     }
 
     /// Settles the work taken away and the held work by what this tick's reports say of it,
-    /// holds that of loaded robots that are gone and of those that do not come out of a dock,
-    /// and ends the orders the upstream withdrew that nothing is left to wait for. A held robot's load is read first: it says where the
-    /// payload of an order ending now is. Last the robots that go on turn to where their
-    /// payloads are to go now. Returns the interrupts to deliver.
+    /// holds that of loaded robots that are gone and of those that keep refusing it, and ends
+    /// the orders the upstream withdrew that nothing is left to wait for. A held robot's load
+    /// is read first: it says where the payload of an order ending now is. Last the robots
+    /// that go on turn to where their payloads are to go now. Returns the interrupts to
+    /// deliver.
     fn settle_work_taken_away(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut interrupts = self.settle_withdrawals(inputs);
         interrupts.extend(self.hold_work_of_robots_gone(inputs));
@@ -144,7 +145,7 @@ impl FleetCore {
         self.learn_who_finishes_midway(inputs);
         interrupts.extend(self.end_withdrawn_holds(inputs));
         interrupts.extend(self.hold_those_to_wait(inputs));
-        self.hold_those_left_in_the_dock(inputs);
+        self.hold_refused_work(inputs);
         interrupts.extend(self.turn_to_new_destinations(inputs));
         interrupts
     }

@@ -18,8 +18,9 @@ use probe_fleet_interface::{HANDSHAKE, LoadAboard};
 use probe_host_interface::HostStepKind::{self, Drop, Move, Pick};
 use probe_host_interface::{HostEndReason, HostPayloadLocation};
 
-const PICK_AND_DROP: [(HostStepKind, &str); 2] = [(Pick, "P-SRC"), (Drop, "P-DST")];
-const AND_AWAY: [(HostStepKind, &str); 3] = [(Pick, "P-SRC"), (Drop, "P-DST"), (Move, "A")];
+pub(super) const PICK_AND_DROP: [(HostStepKind, &str); 2] = [(Pick, "P-SRC"), (Drop, "P-DST")];
+pub(super) const AND_AWAY: [(HostStepKind, &str); 3] =
+    [(Pick, "P-SRC"), (Drop, "P-DST"), (Move, "A")];
 
 /// How the robot does not come out of the dock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,7 +50,7 @@ fn stops_in(run: &mut Run, kind: &str) {
 }
 
 /// A pick that stopped, done by the word of a person who finds the payload aboard.
-fn said_aboard() -> Run {
+pub(super) fn said_aboard() -> Run {
     said_aboard_in(core())
 }
 
@@ -69,12 +70,13 @@ fn said_put_down() -> Run {
     run
 }
 
-/// A tick in which the robot refuses all it is sent. Returns that.
+/// A tick in which the robot refuses all it is sent, for no reason that tells of its payload.
+/// Returns that.
 fn refuses(run: &mut Run) -> Vec<DispatchIntent> {
     let input = run.input();
     let sent = tick(&mut run.core, &[input]).dispatches;
     for refused in &sent {
-        let reason = "equipment: the payload may hang";
+        let reason = probe_fleet_interface::dock_refusal::DEVICE_MOVES;
         run.core
             .refuse_dispatch(refused.task_uuid, run.robot, reason);
     }
@@ -103,28 +105,28 @@ fn stays(run: &mut Run, how: Stays) {
     run.tick();
 }
 
-fn row(run: &Run) -> HeldMission {
+pub(super) fn row(run: &Run) -> HeldMission {
     let mut rows = run.core.held_missions();
     assert_eq!(rows.len(), 1, "one is held");
     rows.remove(0)
 }
 
-fn stopped_in(run: &Run) -> Option<String> {
+pub(super) fn stopped_in(run: &Run) -> Option<String> {
     row(run).stopped_in
 }
 
-fn says(run: &mut Run, found: PayloadFound) -> Result<Uuid, HoldError> {
+pub(super) fn says(run: &mut Run, found: PayloadFound) -> Result<Uuid, HoldError> {
     let mission = run.mission();
     run.core.resume_from(mission, Some(found))
 }
 
-fn step<'a>(run: &'a Run, kind: &str) -> &'a Task {
+pub(super) fn step<'a>(run: &'a Run, kind: &str) -> &'a Task {
     let mut tasks = run.core.missions()[0].dag().tasks().iter();
     tasks.find(|t| t.task_type() == kind).expect("the step")
 }
 
 /// What the robot is sent next.
-fn next(run: &mut Run) -> DispatchIntent {
+pub(super) fn next(run: &mut Run) -> DispatchIntent {
     for _ in 0..4 {
         if let Some(sent) = run.tick().dispatches.into_iter().next() {
             return sent;
@@ -133,7 +135,7 @@ fn next(run: &mut Run) -> DispatchIntent {
     panic!("nothing is sent: {:?}", run.core.held());
 }
 
-fn completes(run: &mut Run) {
+pub(super) fn completes(run: &mut Run) {
     assert_eq!(run.runs_to_its_end().state, HostOrderState::Completed);
 }
 
@@ -286,7 +288,7 @@ fn a_robot_that_left_the_dock_keeps_the_word_it_left_on() {
     }
 }
 
-/// A pick the robot itself said was done is no person's word.
+/// A pick the robot itself said was done is in doubt for no drive that fails after it.
 #[test]
 fn a_pick_the_robot_finished_is_not_taken_back() {
     let mut run = Run::of(core(), &PICK_AND_DROP);
@@ -327,7 +329,8 @@ fn a_drive_out_refused_for_a_moment_holds_nothing() {
     }
 }
 
-/// A refused drive that follows no word of a person's is offered again, and holds nothing.
+/// A robot that finished its pick and refuses the drive for no reason that tells of its payload
+/// is offered it again, and holds nothing.
 #[test]
 fn a_refused_drive_after_a_pick_the_robot_finished_is_offered_again() {
     let mut run = Run::of(core(), &PICK_AND_DROP);
