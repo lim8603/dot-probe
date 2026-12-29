@@ -580,7 +580,8 @@ enum DestinationRefusal {
   // The order is held and it is not known whether the payload is aboard the robot; send the
   // change again once a person has looked.
   DESTINATION_REFUSAL_NOT_CONFIRMED_ABOARD = 7;
-  // What is left of the order is not one payload to put down at one place: a job template,
-  // several drops, steps after the drop, no payload, or one a person has sent on elsewhere.
+  // What is left of the order is not one payload to put down at one place: several drops, a
+  // job template or a move whose steps hand over more than one payload, steps after the drop,
+  // no payload, or one a person has sent on elsewhere.
   DESTINATION_REFUSAL_NOT_ONE_DROP = 8;
 }

@@ -355,7 +355,7 @@ impl FleetCore {
             .place_node(to)
             .ok_or(DestinationRefusal::Unavailable)?;
         let mut order = self
-            .order_to(mission, to)
+            .order_to(mission, delivery, to)
             .ok_or(DestinationRefusal::NotOneDrop)?;
         if let Some(drop) = order.steps.last() {
             Self::judge_direction(world, drop).map_err(|_| DestinationRefusal::Unavailable)?;
@@ -384,8 +384,9 @@ impl FleetCore {
     }
 
     /// The order of `mission`, its payload to be put down at `to`, as the upstream would
-    /// submit it: with a drop there, where its own steps end with the payload aboard.
-    fn order_to(&self, mission: MissionId, to: &str) -> Option<HostOrder> {
+    /// submit it: with a drop there, where its own steps end with the payload aboard and
+    /// `delivery` has none.
+    fn order_to(&self, mission: MissionId, delivery: Delivery, to: &str) -> Option<HostOrder> {
         let record = self.orders.record_of_mission(mission)?;
         let mut order = record.order().clone();
         order.set_destination(to);
@@ -393,10 +394,13 @@ impl FleetCore {
         let steps = spec.steps.iter();
         let steps = steps.map(|s| HostOrderStep::new(host_kind(s.kind), s.target.as_str()));
         let mut steps: Vec<HostOrderStep> = steps.collect();
-        if !steps.is_empty() && order.spec().destination().is_none() {
+        if !steps.is_empty() && delivery.drop.is_none() {
             steps.push(HostOrderStep::new(host_kind(StepKind::Drop), to));
         }
-        let named = HostOrder::from_intent(record.external_id(), spec.intent.clone());
+        let mut named = HostOrder::from_intent(record.external_id(), spec.intent.clone());
+        named
+            .template_payload_type
+            .clone_from(&spec.template_payload_type);
         Some(named.with_steps(steps))
     }
 

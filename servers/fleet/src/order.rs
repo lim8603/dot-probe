@@ -515,19 +515,37 @@ impl OrderSpec {
             .or(self.template_payload_type.as_deref())
     }
 
-    /// Where a transport takes its payload: the last place its steps put one down, or where
-    /// it goes when it names no steps. `None` for an order that puts none down.
+    /// Where the order takes its payload: where its steps put that down, or where a transport
+    /// goes when it names no steps. `None` for an order that puts none down, and for one whose
+    /// steps leave open which payload is meant ([`Self::last_drop`]).
     #[must_use]
     pub fn destination(&self) -> Option<&str> {
-        let OrderIntent::Transport { destination, .. } = &self.intent else {
-            return None;
-        };
-        if self.steps.is_empty() {
-            return Some(destination);
+        match &self.intent {
+            OrderIntent::Transport { destination, .. } if self.steps.is_empty() => {
+                Some(destination)
+            }
+            _ => self.last_drop().map(|at| self.steps[at].target.as_str()),
         }
-        let mut last = self.steps.iter().rev();
-        last.find(|step| step.kind == StepKind::Drop)
-            .map(|step| step.target.as_str())
+    }
+
+    /// Which of the steps puts the order's payload down in the end.
+    ///
+    /// A transport moves one payload, whatever steps it takes it through: that is its last
+    /// drop. The steps of a job template, or of a move, may hand several over, and then no
+    /// drop is told to be of the payload that is meant: there it is the only drop, with no
+    /// more than the one pick before it.
+    fn last_drop(&self) -> Option<usize> {
+        let steps = self.steps.iter().enumerate();
+        let kinds = steps.map(|(at, step)| (at, step.kind));
+        if matches!(self.intent, OrderIntent::Transport { .. }) {
+            let mut drops = kinds.filter(|(_, kind)| *kind == StepKind::Drop);
+            return drops.next_back().map(|(at, _)| at);
+        }
+        let handovers = kinds.filter(|(_, kind)| matches!(kind, StepKind::Pick | StepKind::Drop));
+        match handovers.collect::<Vec<_>>()[..] {
+            [(at, StepKind::Drop)] | [(_, StepKind::Pick), (at, StepKind::Drop)] => Some(at),
+            _ => None,
+        }
     }
 
     /// Dictate the job sequence instead of letting the Fleet derive it from the intent.
@@ -645,15 +663,23 @@ impl Order {
         self.spec.priority = priority;
     }
 
-    /// Has a transport take its payload to `to` ([`OrderSpec::destination`]); what was
-    /// submitted stays in the ledger's `OrderReceived` event.
+    /// Has the order take its payload to `to` ([`OrderSpec::destination`]); what was
+    /// submitted stays in the ledger's `OrderReceived` event. What a job template was asked
+    /// for with stays in the intent too: only the steps it came to change.
     pub(crate) fn set_destination(&mut self, to: &str) {
-        if let OrderIntent::Transport { destination, .. } = &mut self.spec.intent {
-            to.clone_into(destination);
-            let mut last = self.spec.steps.iter_mut().rev();
-            if let Some(drop) = last.find(|step| step.kind == StepKind::Drop) {
-                to.clone_into(&mut drop.target);
+        let last_drop = self.spec.last_drop();
+        let steps = &mut self.spec.steps;
+        let drop = last_drop.map(|at| &mut steps[at].target);
+        match &mut self.spec.intent {
+            OrderIntent::Transport { destination, .. } => to.clone_into(destination),
+            // The place a move names may be another than its drop's.
+            OrderIntent::Move { destination, .. } if drop.as_deref() == Some(destination) => {
+                to.clone_into(destination);
             }
+            _ => {}
+        }
+        if let Some(drop) = drop {
+            to.clone_into(drop);
         }
     }
 
@@ -972,6 +998,55 @@ mod tests {
             robots: vec!["R-014".to_owned()],
         });
         assert!(update.effective_steps().is_empty());
+    }
+
+    /// The one drop of a template or a move is where its payload goes, and is what a change of
+    /// that changes. With more handed over nobody can tell, but for a transport: that moves
+    /// one payload all along.
+    #[test]
+    fn the_destination_is_where_the_one_payload_is_put_down() {
+        use StepKind::{Drop, Move, Pick, WorkInstruction};
+        type Shape<'a> = (&'a [(StepKind, &'a str)], Option<&'a str>);
+        let template = OrderIntent::JobTemplate {
+            template_id: "JT-01".to_owned(),
+            bindings: std::collections::BTreeMap::new(),
+        };
+        let shapes: [Shape<'_>; 9] = [
+            (&[(Pick, "A"), (Drop, "B")], Some("B")),
+            (&[(Drop, "B")], Some("B")),
+            (&[(Pick, "A"), (Drop, "B"), (Move, "C")], Some("B")),
+            (
+                &[(Pick, "A"), (WorkInstruction, "C"), (Drop, "B")],
+                Some("B"),
+            ),
+            (&[(Pick, "A")], None),
+            (&[(Move, "C")], None),
+            (&[(Pick, "A"), (Drop, "B"), (Pick, "A")], None),
+            (&[(Pick, "A"), (Pick, "A"), (Drop, "B")], None),
+            (&[(Pick, "A"), (Drop, "C"), (Pick, "A"), (Drop, "B")], None),
+        ];
+        for (steps, goes) in shapes {
+            let steps = steps.iter().map(|(kind, at)| OrderStep::new(*kind, *at));
+            let steps: Vec<_> = steps.collect();
+            for intent in [template.clone(), OrderSpec::moving("N").intent] {
+                let spec = OrderSpec::from_intent(intent.clone()).with_steps(steps.clone());
+                assert_eq!(spec.destination(), goes, "{intent:?} {steps:?}");
+                let mut order = Order::new(OrderSource::Mes, spec);
+                order.set_destination("X");
+                assert_eq!(order.spec().destination(), goes.map(|_| "X"));
+                assert_eq!(order.spec().intent, intent, "what was asked for stays");
+            }
+            let transport = OrderSpec::new("A", "B", "pallet").with_steps(steps.clone());
+            let drops = steps.iter().any(|step| step.kind == Drop);
+            assert_eq!(transport.destination(), drops.then_some("B"), "{steps:?}");
+        }
+        assert_eq!(OrderSpec::from_intent(template).destination(), None);
+        assert_eq!(OrderSpec::moving("N").destination(), None);
+
+        let to_its_drop = OrderSpec::moving("B").with_steps(vec![OrderStep::new(Drop, "B")]);
+        let mut order = Order::new(OrderSource::Mes, to_its_drop);
+        order.set_destination("X");
+        assert_eq!(order.spec().intent, OrderSpec::moving("X").intent);
     }
 
     /// A transport intent names its `kind` on the wire and round-trips. Reading a
