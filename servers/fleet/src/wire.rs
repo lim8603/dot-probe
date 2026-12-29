@@ -182,9 +182,9 @@ pub struct RobotLive {
     /// existed.
     pub carrying: Option<CarryingLive>,
     /// Where the robot is taking a held payload it was sent on with, by a person
-    /// (`POST /missions/{id}/redirect`) or by the site's policy, and who sent it; `None` for a robot
-    /// carrying out no redirect, and on rewind frames recorded before this
-    /// field existed.
+    /// (`POST /missions/{id}/redirect`) or by the site's policy, and who sent it;
+    /// `None` for a robot carrying out no redirect, and on rewind frames recorded
+    /// before this field existed.
     pub redirect: Option<RedirectLive>,
     /// The robot's own load sensor: `Some(true)` a payload on board,
     /// `Some(false)` none, `None` when the robot reports no load sensor, so the
@@ -1759,9 +1759,16 @@ pub struct HeldMission {
     /// the site or the payload type has it put away: `no_port` (the site names none) ·
     /// `unknown_port` · `port_unusable` (switched off, or no robot may stand there) ·
     /// `cannot_put_down` (the port takes no payloads, or not from this robot) · `no_way` ·
-    /// `not_one_drop` (more is left of the work) · `not_aboard`. The robot waits with it until
-    /// it is said where it goes. Absent otherwise.
+    /// `not_one_drop` (more is left of the work) · `not_aboard` (it is not known to be aboard,
+    /// or to be aboard still after the robot stood with it) · `held_otherwise` (the robot stands
+    /// for something else, which `cause` says) · `stopped_on_the_way`. The robot waits with it
+    /// until it is said where it goes. Absent otherwise.
     pub not_put_away: Option<String>,
+    /// What becomes of the payload once a person enters another identifier than the order's:
+    /// `wait` (the robot waits to be told where it goes) · `put_away` (it takes the payload to
+    /// the site's put-away port, or waits where it cannot) · `carry_on` (it goes on as ordered).
+    /// The payload type's word stands above the site's. Only where `waits_for` is `payload_id`.
+    pub on_mismatch: Option<String>,
     /// The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.
     /// Absent where it stopped on a drive, or before that step went out, unless the robot kept
     /// refusing it. Also a step that is done, while its robot does not come out of the dock on

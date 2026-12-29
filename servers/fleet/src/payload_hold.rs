@@ -315,14 +315,24 @@ pub enum HeldOutcome {
 
 /// Whether a payload that is not its order's goes to the site's put-away port, where the
 /// site or the payload's type has it put away. See ADR-115.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PutAway {
-    /// Yet to be judged, as soon as its robot is heard.
+    /// Found wrong since the last tick: the next one judges it.
     Due,
+    /// Not judged as it was found wrong, as the solution was stopping or the robot not heard.
+    /// The robot has stood with it since, and people may have taken it off: judged at last,
+    /// it goes only where it is known to be aboard still.
+    PutOff,
     /// It does not, and the robot waits with it as where the site has it wait. Judged once:
     /// a robot people may have come for by then does not set off by itself.
-    Not(NotPutAway),
+    Not {
+        /// Why.
+        why: NotPutAway,
+        /// The port the site named as that was judged, if it did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        port: Option<String>,
+    },
 }
 
 /// Why a payload does not go to the site's put-away port.
@@ -341,8 +351,13 @@ pub enum NotPutAway {
     NoWay,
     /// More is left of the work than to put this payload down.
     NotOneDrop,
-    /// The payload is not known to be aboard, or is being put down.
+    /// The payload is not known to be aboard, or to be aboard still, or is being put down.
     NotAboard,
+    /// The robot stands for something else than a word of where the payload goes: a fault, an
+    /// emergency stop, a person, or its order being over.
+    HeldOtherwise,
+    /// It was on its way there, and stopped.
+    StoppedOnTheWay,
 }
 
 impl NotPutAway {
@@ -357,6 +372,8 @@ impl NotPutAway {
             Self::NoWay => "no_way",
             Self::NotOneDrop => "not_one_drop",
             Self::NotAboard => "not_aboard",
+            Self::HeldOtherwise => "held_otherwise",
+            Self::StoppedOnTheWay => "stopped_on_the_way",
         }
     }
 }
@@ -423,8 +440,8 @@ pub struct Hold {
     /// does. Asked through [`is_wrong`](Self::is_wrong).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mismatched: bool,
-    /// Whether that payload is put away. `None` where the site does not have it put away,
-    /// and where that was tried.
+    /// Whether that payload is put away. `None` where neither the site nor its type has it put
+    /// away, and where a person sent it on since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub put_away: Option<PutAway>,
     /// What the robot kept refusing, where that is what held the work.
@@ -495,11 +512,27 @@ impl Hold {
     /// person who has the work go on.
     #[must_use]
     pub fn waits_at_a_wait_node(&self) -> bool {
+        self.waits_for_place() || self.is_for_a_word() && self.waits_for_identity()
+    }
+
+    /// Whether such a word is what stopped it, wherever the payload is by now.
+    #[must_use]
+    pub fn is_for_a_word(&self) -> bool {
         let of_reading = matches!(
             self.cause,
             EndReason::PayloadMismatch | EndReason::PayloadUnread
         );
-        self.waits_for_place() || of_reading && self.waits_for_identity()
+        of_reading || self.waits_for_place()
+    }
+
+    /// Why its payload was not put away, and the port the site named for that. `None` too
+    /// once the upstream has said where it goes.
+    #[must_use]
+    pub fn not_put_away(&self) -> Option<(NotPutAway, Option<&str>)> {
+        match &self.put_away {
+            Some(PutAway::Not { why, port }) if !self.place_given => Some((*why, port.as_deref())),
+            _ => None,
+        }
     }
 
     /// Whether the payload aboard is known to be another than the order names.
@@ -718,7 +751,7 @@ pub enum HoldRefusal {
 pub struct Redirect {
     /// The hold it left.
     pub hold: Hold,
-    /// Where it goes, as the person named it: a port or a node.
+    /// Where it goes, as the person or the site's policy named it: a port or a node.
     pub place: String,
     /// The node its last leg drove to before: the order's own destination.
     pub original: Option<String>,

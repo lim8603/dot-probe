@@ -2088,10 +2088,19 @@ export interface components {
              *     the site or the payload type has it put away: `no_port` (the site names none) ·
              *     `unknown_port` · `port_unusable` (switched off, or no robot may stand there) ·
              *     `cannot_put_down` (the port takes no payloads, or not from this robot) · `no_way` ·
-             *     `not_one_drop` (more is left of the work) · `not_aboard`. The robot waits with it until
-             *     it is said where it goes. Absent otherwise.
+             *     `not_one_drop` (more is left of the work) · `not_aboard` (it is not known to be aboard,
+             *     or to be aboard still after the robot stood with it) · `held_otherwise` (the robot stands
+             *     for something else, which `cause` says) · `stopped_on_the_way`. The robot waits with it
+             *     until it is said where it goes. Absent otherwise.
              */
             not_put_away?: string | null;
+            /**
+             * @description What becomes of the payload once a person enters another identifier than the order's:
+             *     `wait` (the robot waits to be told where it goes) · `put_away` (it takes the payload to
+             *     the site's put-away port, or waits where it cannot) · `carry_on` (it goes on as ordered).
+             *     The payload type's word stands above the site's. Only where `waits_for` is `payload_id`.
+             */
+            on_mismatch?: string | null;
             /** @description Its Probe order. */
             order_id: string;
             /**

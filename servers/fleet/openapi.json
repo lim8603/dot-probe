@@ -4969,7 +4969,14 @@
               "string",
               "null"
             ],
-            "description": "Why a payload that is not the order's was not taken to the site's put-away port, where\nthe site or the payload type has it put away: `no_port` (the site names none) ·\n`unknown_port` · `port_unusable` (switched off, or no robot may stand there) ·\n`cannot_put_down` (the port takes no payloads, or not from this robot) · `no_way` ·\n`not_one_drop` (more is left of the work) · `not_aboard`. The robot waits with it until\nit is said where it goes. Absent otherwise."
+            "description": "Why a payload that is not the order's was not taken to the site's put-away port, where\nthe site or the payload type has it put away: `no_port` (the site names none) ·\n`unknown_port` · `port_unusable` (switched off, or no robot may stand there) ·\n`cannot_put_down` (the port takes no payloads, or not from this robot) · `no_way` ·\n`not_one_drop` (more is left of the work) · `not_aboard` (it is not known to be aboard,\nor to be aboard still after the robot stood with it) · `held_otherwise` (the robot stands\nfor something else, which `cause` says) · `stopped_on_the_way`. The robot waits with it\nuntil it is said where it goes. Absent otherwise."
+          },
+          "on_mismatch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What becomes of the payload once a person enters another identifier than the order's:\n`wait` (the robot waits to be told where it goes) · `put_away` (it takes the payload to\nthe site's put-away port, or waits where it cannot) · `carry_on` (it goes on as ordered).\nThe payload type's word stands above the site's. Only where `waits_for` is `payload_id`."
           },
           "order_id": {
             "type": "string",
@@ -7176,7 +7183,7 @@
               },
               {
                 "$ref": "#/components/schemas/RedirectLive",
-                "description": "Where the robot is taking a held payload it was sent on with, by a person\n(`POST /missions/{id}/redirect`) or by the site's policy, and who sent it; `None` for a robot\ncarrying out no redirect, and on rewind frames recorded before this\nfield existed."
+                "description": "Where the robot is taking a held payload it was sent on with, by a person\n(`POST /missions/{id}/redirect`) or by the site's policy, and who sent it;\n`None` for a robot carrying out no redirect, and on rewind frames recorded\nbefore this field existed."
               }
             ]
           },
