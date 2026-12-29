@@ -94,6 +94,7 @@ pub const DOOR_WIDE_ENOUGH: &str = "door_wide_enough";
 pub const DOOR_LEAF_CLEAR: &str = "door_leaf_clear";
 pub const RF_PORT_HAS_PROTOCOL: &str = "rf_port_has_protocol";
 pub const SIGNAL_LESS_PORT_EVIDENCE: &str = "signal_less_port_evidence";
+pub const PORTS_TOLD_APART: &str = "ports_told_apart";
 pub const INSTRUCTION_TARGETS_RESOLVE: &str = "instruction_targets_resolve";
 pub const JOB_TEMPLATES_HAVE_STEPS: &str = "job_templates_have_steps";
 pub const PINS_RESOLVE: &str = "pins_resolve";
@@ -250,6 +251,11 @@ pub const CATALOG: &[CheckSpec] = &[
         SIGNAL_LESS_PORT_EVIDENCE,
         GateGroup::PortsInstructions,
         GateSeverity::Blocking,
+    ),
+    spec_of(
+        PORTS_TOLD_APART,
+        GateGroup::PortsInstructions,
+        GateSeverity::Advisory,
     ),
     spec_of(
         INSTRUCTION_TARGETS_RESOLVE,
@@ -548,6 +554,14 @@ pub mod detail_codes {
     /// A failed `signal_less_port_evidence`. Params: `count`, `names`.
     pub const PORTS_UNWITNESSED: &str = "gate.ports_unwitnessed";
 
+    /// A failed `ports_told_apart`. Params: `count`, `nodes` (each a
+    /// [`NODE_PORTS_ALIKE`]).
+    pub const PORTS_ALIKE: &str = "gate.ports_alike";
+
+    /// Ports of one contact node that no level tells apart. Params: `node`,
+    /// `ports`.
+    pub const NODE_PORTS_ALIKE: &str = "gate.node_ports_alike";
+
     /// A failed `instruction_targets_resolve` where a port's label may name it.
     /// Params: `count`, `steps` (each a [`JOB_TEMPLATE_STEP`]).
     pub const TARGETS_UNRESOLVED: &str = "gate.targets_unresolved";
@@ -758,6 +772,8 @@ pub mod detail_codes {
         DOCK_OFFSET_MISSING,
         PORTS_WITHOUT_PROTOCOL,
         PORTS_UNWITNESSED,
+        PORTS_ALIKE,
+        NODE_PORTS_ALIKE,
         TARGETS_UNRESOLVED,
         TARGETS_UNRESOLVED_IDS,
         JOB_TEMPLATE_STEP,

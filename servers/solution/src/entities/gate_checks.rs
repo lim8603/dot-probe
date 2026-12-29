@@ -7,7 +7,7 @@
 //! with nothing to judge records `skipped` with the reason, never `passed`.
 //! See ADR-075.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use probe_world::nurbs::{DEFAULT_POLYLINE_TOLERANCE_M, Nurbs};
 use probe_world::{LinkDrive, OrientationType, node_constraint};
@@ -141,6 +141,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
                 cat::WAIT_NODES_ENOUGH,
                 cat::RF_PORT_HAS_PROTOCOL,
                 cat::SIGNAL_LESS_PORT_EVIDENCE,
+                cat::PORTS_TOLD_APART,
                 cat::INSTRUCTION_TARGETS_RESOLVE,
             ] {
                 out.push(CheckResult::skipped_as(key, overlay_unchecked()));
@@ -164,6 +165,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
             out.push(wait_nodes_enough(&layout, robots, inputs.models));
             out.push(rf_port_has_protocol(&layout));
             out.push(signal_less_port_evidence(&layout, inputs.models));
+            out.push(ports_told_apart(&layout));
             out.push(instruction_targets_resolve(
                 &layout,
                 inputs.skeletons,
@@ -1574,6 +1576,72 @@ fn signal_less_port_evidence(layout: &Layout<'_>, models: &[AssignedModel]) -> C
     }
 }
 
+/// Equipment ports that share a contact node differ in `level`. The fleet reads a
+/// port without one as the only port of its node, so a robot that takes no port
+/// name in its orders is sent there without being told which to work.
+///
+/// Advisory: a robot that takes the port's name works each of them all the same.
+/// A door's port moves no payload, so it is not asked.
+fn ports_told_apart(layout: &Layout<'_>) -> CheckResult {
+    let mut at_node: BTreeMap<&str, Vec<(Option<i64>, String)>> = BTreeMap::new();
+    for port in &layout.ports {
+        let owned = port
+            .get("equip_id")
+            .and_then(Value::as_str)
+            .is_some_and(|e| !e.trim().is_empty());
+        let Some(node) = port.get("node_id").and_then(Value::as_str) else {
+            continue;
+        };
+        if !owned || runs_door(port) || !layout.nodes.contains_key(node) {
+            continue;
+        }
+        let level = port.get("level").and_then(Value::as_i64);
+        at_node
+            .entry(node)
+            .or_default()
+            .push((level, port_name(port)));
+    }
+    let alike: Vec<Message> = at_node
+        .into_iter()
+        .filter(|(_, ports)| ports.len() > 1)
+        .filter_map(|(node, ports)| {
+            let mut names: Vec<String> = ports
+                .iter()
+                .filter(|(level, _)| {
+                    level.is_none() || ports.iter().filter(|(l, _)| l == level).count() > 1
+                })
+                .map(|(_, name)| name.clone())
+                .collect();
+            if names.is_empty() {
+                return None;
+            }
+            names.sort();
+            let ports = listed(&names);
+            Some(Message::new(
+                code::NODE_PORTS_ALIKE,
+                json!({ "node": node, "ports": ports.value }),
+                format!("{node} ({})", ports.text),
+            ))
+        })
+        .collect();
+    if alike.is_empty() {
+        return CheckResult::passed(cat::PORTS_TOLD_APART);
+    }
+    let nodes = listed(&alike);
+    CheckResult::failed_with_code(
+        cat::PORTS_TOLD_APART,
+        code::PORTS_ALIKE,
+        json!({ "count": alike.len(), "nodes": nodes.value }),
+        format!(
+            "{} contact node(s) with ports no level tells apart: {} — a robot that takes no \
+             port name in its orders may work the wrong one. Give each port a contact node of \
+             its own, or make them levels of one equipment type",
+            alike.len(),
+            nodes.text
+        ),
+    )
+}
+
 /// A declared job template must reach the fleet as a template it installs:
 /// steps are read the way delivery reads them (`skeleton_steps`), and the fleet
 /// installs only a template with at least one step whose every step has a known
@@ -2649,6 +2717,69 @@ mod tests {
                 Some(&json!({ "count": 1, "names": ["P1"] }))
             )
         );
+    }
+
+    /// Named: two units with one port each at one node, a level a stack has twice,
+    /// and a port without a level in a stack. Not named: the levels of a rack, a
+    /// floor spot, and a port switched off.
+    #[test]
+    fn equipment_ports_of_one_node_differ_in_level() {
+        let told_apart = |ports: Value| {
+            let mut overlay = square();
+            overlay["ports"] = ports;
+            let checks = run(&roster(1), Some(&overlay));
+            let (code, params) = coded_of(&checks, cat::PORTS_TOLD_APART);
+            (
+                status(&checks, cat::PORTS_TOLD_APART),
+                code.map(str::to_owned),
+                params.cloned(),
+            )
+        };
+        let port = |id: &str, node: &str, level: Option<i32>| {
+            let mut port = json!({ "id": id, "node_id": node, "equip_id": format!("eq-{id}") });
+            if let Some(level) = level {
+                port["level"] = json!(level);
+            }
+            port
+        };
+        let (failed, code, params) = told_apart(json!([
+            port("P1", "b", None),
+            port("P2", "b", None),
+            port("R1", "c", Some(0)),
+            port("R2", "c", Some(1)),
+            port("R3", "c", Some(1)),
+            port("S1", "d", Some(0)),
+            port("S2", "d", None),
+        ]));
+        assert_eq!(failed, CheckStatus::Failed);
+        assert_eq!(code.as_deref(), Some(code::PORTS_ALIKE));
+        let params = params.expect("params");
+        assert_eq!(params["count"], 3);
+        let named: Vec<_> = params["nodes"]
+            .as_array()
+            .expect("nodes")
+            .iter()
+            .map(|n| (n["params"]["node"].clone(), n["params"]["ports"].clone()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (json!("b"), json!(["P1", "P2"])),
+                (json!("c"), json!(["R2", "R3"])),
+                (json!("d"), json!(["S2"])),
+            ]
+        );
+
+        let mut off = port("P2", "b", None);
+        off["enabled"] = json!(false);
+        let fine = told_apart(json!([
+            port("P1", "b", None),
+            off,
+            { "id": "spot", "node_id": "b" },
+            port("R1", "c", Some(0)),
+            port("R2", "c", Some(1)),
+        ]));
+        assert_eq!(fine, (CheckStatus::Passed, None, None));
     }
 
     #[test]
