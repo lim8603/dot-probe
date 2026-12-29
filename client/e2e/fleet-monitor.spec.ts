@@ -647,6 +647,46 @@ test('monitor view - a one-off fact reads as noted and stands as no alarm', asyn
   await expect(rows.nth(0)).toContainText(ko.alarm.subject.order.replace('{{order}}', 'MES-7'));
 });
 
+test('monitor view - an alarm names a robot that is off the roster by its record, not by its id', async ({ page, request, cleanup }) => {
+  // The records are read for a live solution.
+  const { auth } = await seedLiveSolution(request, cleanup);
+  const found = await request.get(`/api/v1/robot-instances?filter[serial_number]=${encodeURIComponent(SEED.robotSerial)}`, auth);
+  const [absent] = ((await found.json()) as { items: Array<{ id: string }> }).items;
+  const alarm = (code: string, n: number, params: Record<string, string>) => ({
+    ...ACTIVE_ALARMS[0],
+    code,
+    grade: 'Warning',
+    message: 'server words',
+    params: { order: `MES-${n}`, robot: absent.id, ...params },
+    source: `3f2a9c1e-0000-4000-8000-00000000000${n}`,
+  });
+  await mockFleetSocket(
+    page,
+    frame({
+      events: [],
+      alarms: [
+        alarm('order_robot_absent', 1, {}),
+        alarm('order_keeps_breaking_off', 2, { times: '3', reason: 'restored_unclaimed' }),
+      ],
+    }),
+  );
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await page.locator('[data-chip="alarm"]').click();
+  await ops.locator('[data-stat="active"]').click();
+  const rows = ops.getByRole('list', { name: ko.stats.active }).getByRole('listitem');
+  await expect(rows).toHaveCount(2);
+  const said = (code: 'order_robot_absent' | 'order_keeps_breaking_off', order: string) =>
+    ko.alarm.message[code]
+      .replace('{{order}}', order)
+      .replace('{{robot}}', SEED.robotSerial)
+      .replace('{{times}}', '3')
+      .replace('{{reason}}', ko.held.causes.restored_unclaimed);
+  await expect(rows.filter({ hasText: said('order_robot_absent', 'MES-1') })).toHaveCount(1);
+  await expect(rows.filter({ hasText: said('order_keeps_breaking_off', 'MES-2') })).toHaveCount(1);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/robot-absent.png` });
+});
+
 test('monitor view - no active alarms reads as "all clear"', async ({ page }) => {
   await mockFleetSocket(page, frame()); // alarms: [] by default
   await page.goto('/fleet');

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import reducer, { fleetUpdateReceived, robotSelected, robotsSelectors, seedPoseSet } from './fleetSlice';
 import type { FleetUpdate } from './fleetTypes';
-import { robotKind, robotNameOf, seedsToApply } from './robotRecords';
+import { knownRobotName, robotKind, robotNameOf, seedsToApply } from './robotRecords';
 import { robotEntries } from './useSeedPoses';
 
 const ID = '11111111-1111-1111-1111-111111111111';
@@ -51,6 +51,7 @@ function stateAfter(update: FleetUpdate) {
 }
 
 const robotsOf = (state: ReturnType<typeof stateAfter>) => robotsSelectors.selectAll({ fleet: state });
+const serialsOf = (state: ReturnType<typeof stateAfter>) => new Map(robotsOf(state).map((r) => [r.robotId, r.serialNumber]));
 
 describe('a robot renamed while it runs', () => {
   it('stays selected and keeps its seed under the new name', () => {
@@ -91,18 +92,25 @@ describe('seedsToApply', () => {
 
 describe('robotNameOf', () => {
   it('names a robot as the live frame does, and one not in the frame as its record does', () => {
-    const robots = robotsOf(stateAfter(frame(1, ID, 'AMR-900')));
-    expect(robotNameOf(ID, robots, RECORDS)).toBe('AMR-900');
-    expect(robotNameOf(OTHER, robots, RECORDS)).toBe('AMR-002');
+    const live = serialsOf(stateAfter(frame(1, ID, 'AMR-900')));
+    expect(robotNameOf(ID, live, RECORDS)).toBe('AMR-900');
+    expect(robotNameOf(OTHER, live, RECORDS)).toBe('AMR-002');
   });
 
   it('does not bring back the record name of a robot the fleet reports without one', () => {
-    const robots = robotsOf(stateAfter(frame(1, ID, null)));
-    expect(robotNameOf(ID, robots, RECORDS)).toBe('11111111');
+    const live = serialsOf(stateAfter(frame(1, ID, null)));
+    expect(robotNameOf(ID, live, RECORDS)).toBe('11111111');
   });
 
   it('gives a robot known to neither a short id', () => {
-    const robots = robotsOf(stateAfter(frame(1, ID, null)));
-    expect(robotNameOf('33333333-3333-3333-3333-333333333333', robots, RECORDS)).toBe('33333333');
+    const live = serialsOf(stateAfter(frame(1, ID, null)));
+    expect(robotNameOf('33333333-3333-3333-3333-333333333333', live, RECORDS)).toBe('33333333');
+  });
+
+  it('leaves an id nothing names to the caller', () => {
+    const live = serialsOf(stateAfter(frame(1, ID, null)));
+    expect(knownRobotName(OTHER, live, RECORDS)).toBe('AMR-002');
+    expect(knownRobotName(ID, live, RECORDS)).toBeNull();
+    expect(knownRobotName('33333333-3333-3333-3333-333333333333', live, RECORDS)).toBeNull();
   });
 });
