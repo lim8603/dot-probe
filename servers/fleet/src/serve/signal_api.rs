@@ -16,9 +16,7 @@ use crate::clock;
 use crate::ledger::{Intake, Ledger};
 use crate::message_codes as codes;
 use crate::signal_map::store::{Asked, DropRow, SignalMap, in_time};
-use crate::signal_map::{
-    CellSum, GradedCell, SignalMedium, Zone, ZoneShape, day_start_ms, graded, zones,
-};
+use crate::signal_map::{GradedCell, SignalMedium, Zone, ZoneShape, day_start_ms, graded, zones};
 use crate::wire::{
     SignalCell, SignalCells, SignalDrop, SignalDrops, SignalWindow, SignalZone, SignalZones,
 };
@@ -104,9 +102,8 @@ impl Reading {
                 .map_err(|e| failed(&e))?,
         };
         let notes = state.run.comms.link_notes();
-        let window = self.window(&cells);
         // A large site has cells enough to hold up the tick's worker.
-        let graded = tokio::task::spawn_blocking(move || {
+        let graded: Vec<GradedCell> = tokio::task::spawn_blocking(move || {
             cells
                 .iter()
                 .filter(|cell| medium.is_none_or(|medium| cell.medium == medium))
@@ -118,17 +115,18 @@ impl Reading {
             tracing::warn!("/signal: the cells were not graded: {e}");
             read_failed("query failed")
         })?;
-        Ok((window, graded))
+        Ok((self.window(&graded), graded))
     }
 
-    fn window(&self, cells: &[CellSum]) -> SignalWindow {
+    fn window(&self, cells: &[GradedCell]) -> SignalWindow {
         let asked = self.asked.as_ref();
-        let since = cells.iter().map(|cell| cell.first_ms).min();
+        let since = cells.iter().map(|cell| cell.sum.first_ms).min();
+        let last = cells.iter().map(|cell| cell.sum.last_ms).max();
         SignalWindow {
             days: self.days,
             from_ms: asked.map_or(0, |asked| unsigned(day_start_ms(asked.from_day))),
             observed_since_ms: since.map(unsigned),
-            last_ms: cells.iter().map(|cell| cell.last_ms).max().map(unsigned),
+            last_ms: last.map(unsigned),
             map_id: asked.map(|asked| asked.map.to_string()),
             cell_m: self.cell_m(),
             every_secs: self.map.settings.every.as_secs(),
@@ -234,9 +232,7 @@ pub(super) async fn zones_handler(
         }
         _ => vec![0; zones.len()],
     };
-    let since = window.observed_since_ms.unwrap_or(0);
-    let observed_ms = unsigned(clock::wall_ms()).saturating_sub(since);
-    let hours = std::time::Duration::from_millis(observed_ms).as_secs_f64() / 3_600.0;
+    let now_ms = clock::wall_ms();
     let body = SignalZones {
         window,
         total_zones,
@@ -247,13 +243,24 @@ pub(super) async fn zones_handler(
                 zone_body(
                     zone,
                     reading.map.settings.cell_mm,
-                    hours.max(RATE_OVER_AT_LEAST_H),
+                    hours_heard(&cells, zone.medium, now_ms),
                     robots,
                 )
             })
             .collect(),
     };
     with_cors(axum::Json(body).into_response())
+}
+
+/// The hours up to `now_ms` since `medium` was first heard in one of `cells`, over which a
+/// rate of its drops is taken. A robot on another medium that ran there before says nothing
+/// of how often this one drops.
+fn hours_heard(cells: &[GradedCell], medium: SignalMedium, now_ms: i64) -> f64 {
+    let over_it = cells.iter().filter(|cell| cell.sum.medium == medium);
+    let since = over_it.map(|cell| cell.sum.first_ms).min();
+    let heard_ms = unsigned(now_ms.saturating_sub(since.unwrap_or(now_ms)));
+    let hours = std::time::Duration::from_millis(heard_ms).as_secs_f64() / 3_600.0;
+    hours.max(RATE_OVER_AT_LEAST_H)
 }
 
 fn zone_body(zone: &Zone, cell_mm: i32, hours: f64, robots: u64) -> SignalZone {
