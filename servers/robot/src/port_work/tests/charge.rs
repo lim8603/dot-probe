@@ -35,7 +35,7 @@ fn charger_body() -> ProtocolBody {
 }
 
 /// A robot in automatic before a charger, and the charge step.
-fn at_charger() -> (SimRobot, EquipmentStep, ChargerLink) {
+pub(super) fn at_charger() -> (SimRobot, EquipmentStep, ChargerLink) {
     at_charger_keeping(charger_body())
 }
 
@@ -51,16 +51,16 @@ fn at_charger_keeping(body: ProtocolBody) -> (SimRobot, EquipmentStep, ChargerLi
 }
 
 /// What one charge did.
-struct Run {
-    result: Result<(), HandshakeFailure>,
-    work: PortWork,
+pub(super) struct Run {
+    pub(super) result: Result<(), HandshakeFailure>,
+    pub(super) work: PortWork,
     /// How many cycles the charger delivered power into the closed contactor.
     powered: u32,
 }
 
 /// Runs `step` to its end; `act` sees the robot and the work after each cycle,
 /// with the cycles of power so far.
-fn charge(
+pub(super) fn charge(
     robot: &mut SimRobot,
     step: &EquipmentStep,
     link: &ChargerLink,

@@ -205,3 +205,46 @@ fn the_next_work_comes_out_where_the_equipment_does_not_answer() {
         assert!(work.left_in_dock().is_none());
     }
 }
+
+/// A charge where the robot stands, done or stopped early, tells nothing of the payload: what
+/// the work before left the robot with stands as it was, and none before leaves nothing.
+#[test]
+fn a_charge_in_the_dock_leaves_what_the_work_before_did() {
+    use super::charge::{at_charger, charge};
+    let [(direction, spec), _] = ports();
+    let laden = || LoadAboard::Laden(Vec::new());
+    for stopped in [false, true] {
+        let charges = |before: Option<&LeftInDock>| {
+            let (mut robot, step, link) = at_charger();
+            robot.pose = docked_at(&spec, false).pose;
+            let run = charge(&mut robot, &step, &link, |_, work, powered| {
+                work.stay_docked();
+                if stopped && powered == 10 {
+                    work.stop_charge(crate::port_work::ChargeStop::Fleet);
+                }
+            });
+            assert_eq!(run.result, Ok(()));
+            assert!(run.work.on_dock());
+            run.work.stands_with(before)
+        };
+        // Failed once its payload had arrived.
+        let (done, seen) = stayed(&spec, direction);
+        let mut robot = SimRobot::new(&spec, false);
+        robot.world.set_scenario("A1", Scenario::ErrorAt(7));
+        let mut work = robot.begin(&followed(&spec, direction), 0);
+        work.stay_docked();
+        assert!(run(&mut robot, &mut work).is_err());
+        let failed = work.stands_with(None).expect("in the dock");
+        let between = Some(StaysInDock::PayloadBetween);
+        let after = charges(Some(&failed)).expect("in the dock");
+        assert_eq!(after.stays(&seen(false, false, laden())), between);
+        assert!(!after.follows(), "nothing follows on work that failed");
+
+        let after = charges(Some(&done)).expect("in the dock");
+        assert_eq!(after.stays(&seen(true, false, laden())), None);
+        assert_eq!(after.stays(&seen(false, false, laden())), between);
+        assert!(after.follows(), "the transfer before it ended well");
+
+        assert!(charges(None).is_none(), "a charge alone lets none follow");
+    }
+}

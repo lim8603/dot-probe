@@ -6,9 +6,12 @@ use std::sync::atomic::Ordering;
 use probe_device::{PioLink, PioSample};
 use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure, TransferDirection};
 use probe_fleet_interface::types::LoadAboard;
+use probe_handshake::Scenario;
 use probe_robot::RobotModeState::{Automatic, Manual};
 use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::pio_binding::PioHeard;
+
+use crate::port_work::{AboutToLeave, StaysInDock};
 
 use super::again::{docked_at, rack};
 use super::fork::{FORK, OVER, UNDER, fork_step, forked};
@@ -111,7 +114,11 @@ fn a_robot_taken_over_before_it_is_let_go_looks_at_its_payload_before_it_goes() 
 fn a_fork_whose_lift_people_moved_stays_in_the_dock() {
     let [transfer, _, _] = seeded_bodies();
     let spec = port(transfer, true);
-    for told_out in [false, true] {
+    let astray = [i32::midpoint(UNDER, OVER), UNDER];
+    for (told_out, mm) in [false, true]
+        .into_iter()
+        .flat_map(|out| astray.map(|mm| (out, mm)))
+    {
         let mut robot = forked(&spec, false, FORK, 2_000);
         robot.path_cycles = 40;
         robot.glides = true;
@@ -128,8 +135,7 @@ fn a_fork_whose_lift_people_moved_stays_in_the_dock() {
             },
             |robot| {
                 let lift = robot.lift.as_mut().unwrap();
-                lift.mm = i32::midpoint(UNDER, OVER);
-                lift.target = lift.mm;
+                (lift.mm, lift.target) = (mm, mm);
             },
         );
         assert!(
@@ -137,6 +143,13 @@ fn a_fork_whose_lift_people_moved_stays_in_the_dock() {
             "told out {told_out}: it drove out, {ended:?}"
         );
         assert!(ended.is_none_or(|e| e.is_err()), "told out {told_out}");
+        let left = work.stands_with(None).expect("in the dock");
+        let stays = left.stays(&lift_at(mm));
+        assert_eq!(
+            stays,
+            Some(StaysInDock::LiftBetween),
+            "told out {told_out}, {mm} mm"
+        );
     }
 }
 
@@ -155,6 +168,7 @@ fn a_fork_taken_over_on_its_way_out_drives_on_only_with_its_lift_as_it_was() {
             (0.9, set_off + FORK.tolerance_mm, true),
             (0.9, between, false),
             (0.9, other_end, false),
+            (0.9, OVER + 100, false),
             (0.1, between, true),
         ] {
             let case = format!("{direction:?} at {at_x} m, lift from {set_off} to {to}");
@@ -185,6 +199,18 @@ fn a_fork_taken_over_on_its_way_out_drives_on_only_with_its_lift_as_it_was() {
                 assert_eq!(Some(robot.pose), stood, "{case}: it does not move");
                 assert!(robot.lift_short, "{case}: says why");
                 assert!(robot.path.is_none(), "{case}: nothing left to drive on");
+                // Reset with the lift as people left it, no other drive takes it out.
+                let left = work.stands_with(None).expect("in the dock");
+                let stays = |mm| {
+                    left.stays(&AboutToLeave {
+                        own_load: Some(robot.loaded),
+                        told: LoadAboard::Unknown,
+                        ..lift_at(mm)
+                    })
+                };
+                let astray = Some(StaysInDock::LiftBetween);
+                assert_eq!(stays(to), astray, "{case}");
+                assert_ne!(stays(set_off), astray, "{case}");
             }
         }
     }
@@ -223,17 +249,32 @@ fn a_fork_does_not_rise_to_another_level_inside_a_rack() {
     }
 }
 
-/// A fork left between the heights of the level below stays there, for work at another level
-/// as for a drive.
+/// What a robot in the dock reads with its lift at `mm` and nothing aboard, as the fleet says.
+fn lift_at(mm: i32) -> AboutToLeave {
+    AboutToLeave {
+        device: Some(RuntimeMode::Idle),
+        lift_mm: Some(mm),
+        own_load: Some(false),
+        pio: PioHeard::default(),
+        told: LoadAboard::Empty,
+    }
+}
+
+/// A fork left at neither height of the level below, between them or beyond, stays there, for
+/// work at another level as for a drive.
 #[test]
-fn a_fork_between_two_heights_does_not_come_out_for_another_level() {
-    use crate::port_work::{AboutToLeave, StaysInDock};
+fn a_fork_at_neither_height_of_a_level_does_not_come_out_for_another() {
+    for mm in [i32::midpoint(UNDER, OVER), OVER + 100, 500] {
+        stays_for_another_level(mm);
+    }
+}
+
+fn stays_for_another_level(mm: i32) {
     let spec = rack(true);
     let mut robot = forked(&spec, false, FORK, 2_000);
     robot.pose = docked_at(&spec, false).pose;
-    let between = i32::midpoint(UNDER, OVER);
     let lift = robot.lift.as_mut().unwrap();
-    (lift.mm, lift.target) = (between, between);
+    (lift.mm, lift.target) = (mm, mm);
     let below = fork_step(&spec, TransferDirection::Receive);
     let mut above = below.clone();
     above.contact_offset.as_mut().unwrap().z_mm += 300;
@@ -246,19 +287,15 @@ fn a_fork_between_two_heights_does_not_come_out_for_another_level() {
         if let Some(ended) = robot.cycle(&mut work, now, &mut faulted) {
             break ended;
         }
+        assert!(robot.paths.is_empty(), "at {mm} mm: it drove out");
         now += CYCLE_MS;
     };
-    assert_eq!(ended.unwrap_err().cause, Some(HandshakeCause::LiftHeight));
-    assert!(robot.paths.is_empty() && robot.lift_short);
+    let cause = ended.unwrap_err().cause;
+    assert_eq!(cause, Some(HandshakeCause::LiftHeight), "at {mm} mm");
+    assert!(robot.paths.is_empty() && robot.lift_short, "at {mm} mm");
     let stands = work.stands_with(Some(&before)).expect("in the dock");
-    let seen = AboutToLeave {
-        device: Some(RuntimeMode::Idle),
-        lift_mm: Some(between),
-        own_load: Some(false),
-        pio: PioHeard::default(),
-        told: LoadAboard::Empty,
-    };
-    assert_eq!(stands.stays(&seen), Some(StaysInDock::LiftBetween));
+    let stays = stands.stays(&lift_at(mm));
+    assert_eq!(stays, Some(StaysInDock::LiftBetween), "at {mm} mm");
 }
 
 /// Work given again in the dock stays while another slot may hold a payload that hangs there,
@@ -282,7 +319,6 @@ fn work_in_the_dock_waits_for_what_every_slot_holds() {
 /// of the equipment in between tells nothing.
 #[test]
 fn a_port_listened_to_again_tells_from_its_first_answer_on() {
-    use crate::port_work::{AboutToLeave, StaysInDock};
     let [transfer, _, _] = seeded_bodies();
     let spec = port(transfer, true);
     let other = PortSpec {
@@ -346,4 +382,152 @@ fn a_robot_a_little_off_its_docked_place_looks_again_too() {
     );
     let failure = ended.expect("it ends").expect_err("left half way");
     assert_eq!(failure.cause, Some(HandshakeCause::LoadMismatch));
+}
+
+/// People take a fork over just as it is told to back out, before its runtime has the path,
+/// and leave its lift between its heights: the robot stays, and goes on standing in the dock.
+#[test]
+fn a_fork_taken_over_before_it_backs_out_stands_in_the_dock_still() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = forked(&spec, false, FORK, 2_000);
+    robot.world.set_scenario("A1", Scenario::ErrorAt(4));
+    robot.queue_ms = 200;
+    let between = i32::midpoint(UNDER, OVER);
+    let mut work = robot.begin(&fork_step(&spec, TransferDirection::Receive), 0);
+    let ended = taken_over(
+        &mut robot,
+        &mut work,
+        |robot, _| (robot.pose.x - DOCK.0).abs() < 0.01 && !robot.queue.is_empty(),
+        |robot| {
+            let lift = robot.lift.as_mut().unwrap();
+            (lift.mm, lift.target) = (between, between);
+        },
+    );
+    assert!(ended.expect("it ends").is_err());
+    assert_eq!(robot.paths.len(), 1, "the way in alone");
+    assert!((robot.pose.x - DOCK.0).abs() < 0.01 && robot.lift_short);
+    assert!(work.on_dock(), "the dock marker stays");
+    let left = work.stands_with(None).expect("in the dock");
+    let stays = left.stays(&lift_at(between));
+    assert_eq!(stays, Some(StaysInDock::LiftBetween));
+}
+
+/// A fork that stopped on its way out is given its work again there: with its lift where it set
+/// off it comes out as it stands, its lift not moved until it is out, and does its work. At
+/// its other height it stays, as a drive would.
+#[test]
+fn a_fork_stopped_on_its_way_out_comes_out_at_the_height_it_set_off_with() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let pick = fork_step(&spec, TransferDirection::Receive);
+    let start = || {
+        let mut robot = forked(&spec, false, FORK, 2_000);
+        robot.path_cycles = 60;
+        robot.glides = true;
+        robot
+    };
+    // Its equipment fails before the transfer, and it stops as it begins to back out.
+    let mut robot = start();
+    robot.world.set_scenario("A1", Scenario::ErrorAt(4));
+    let mut work = robot.begin(&pick, 0);
+    let (mut now, mut faulted) = (0, false);
+    while robot.paths.len() < 2 || robot.pose.x > DOCK.0 - 0.05 {
+        assert!(now < GIVE_UP_MS);
+        assert!(robot.cycle(&mut work, now, &mut faulted).is_none());
+        now += CYCLE_MS;
+    }
+    robot
+        .dropped
+        .push(robot.path.take().expect("on its way out").0);
+    while robot.cycle(&mut work, now, &mut faulted).is_none() {
+        assert!(now < GIVE_UP_MS);
+        now += CYCLE_MS;
+    }
+    let before = work.stands_with(None).expect("in the dock");
+    assert_eq!(before.stays(&lift_at(UNDER)), None);
+    let lift = Some(StaysInDock::LiftBetween);
+    assert_eq!(
+        before.stays(&lift_at(OVER)),
+        lift,
+        "not the height it set off with"
+    );
+
+    for (mm, goes) in [(UNDER, true), (OVER, false)] {
+        let stands = robot.pose;
+        let mut robot = start();
+        robot.pose = stands;
+        let lift = robot.lift.as_mut().unwrap();
+        (lift.mm, lift.target) = (mm, mm);
+        let mut work = robot.begin(&pick, 0);
+        work.goes_on_from(&before, LoadAboard::Empty);
+        let (mut now, mut faulted) = (0, false);
+        let ended = loop {
+            assert!(now < GIVE_UP_MS);
+            if let Some(ended) = robot.cycle(&mut work, now, &mut faulted) {
+                break ended;
+            }
+            if robot.pose.x > 0.3 && robot.paths.len() < 2 {
+                assert_eq!(robot.lift.unwrap().mm, mm, "moved on its way out");
+            }
+            now += CYCLE_MS;
+        };
+        assert_eq!(ended.is_ok(), goes, "{mm} mm: {ended:?}");
+        assert_eq!(robot.paths.is_empty(), !goes, "{mm} mm");
+        assert_eq!(robot.lift_short, !goes, "{mm} mm");
+    }
+}
+
+/// Work given again at the level the lift was left at may move it to where it drives in with.
+/// Kept from setting off after that, the robot may leave with it there.
+#[test]
+fn a_lift_the_next_work_moved_is_no_longer_held_to_where_it_was_left() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let pick = fork_step(&spec, TransferDirection::Receive);
+    let mut robot = forked(&spec, false, FORK, 2_000);
+    robot.pose = docked_at(&spec, false).pose;
+    let lift = robot.lift.as_mut().unwrap();
+    (lift.mm, lift.target) = (OVER, OVER);
+    robot.refuses_aloud = true;
+    let before = robot.begin(&pick, 0).left_in_dock().unwrap();
+    let mut work = robot.begin(&pick, 0);
+    work.goes_on_from(&before, LoadAboard::Empty);
+    let (mut now, mut faulted) = (0, false);
+    while robot.cycle(&mut work, now, &mut faulted).is_none() {
+        assert!(now < GIVE_UP_MS);
+        now += CYCLE_MS;
+    }
+    assert!(robot.paths.is_empty(), "it never set off");
+    assert_eq!(robot.lift.unwrap().mm, UNDER);
+    let stands = work.stands_with(Some(&before)).expect("in the dock");
+    let astray = Some(StaysInDock::LiftBetween);
+    assert_ne!(stands.stays(&lift_at(UNDER)), astray);
+}
+
+/// A robot is out of a dock once it stands at its entry node, however near the two nodes of a
+/// shallow dock are drawn.
+#[test]
+fn a_robot_at_the_entry_node_is_out_of_a_shallow_dock() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut left = docked_at(&spec, false)
+        .begin(&fork_free(&spec), 0)
+        .left_in_dock()
+        .unwrap();
+    for depth in [2.0, 0.5, 0.2, 0.1] {
+        let contact = left.dock.into.clone();
+        left.dock.entry = (contact.x - depth, contact.y);
+        let at = |out: f64| probe_robot::Pose {
+            x: contact.x - out,
+            y: contact.y,
+            theta: 0.0,
+        };
+        assert!(left.holds(at(0.0)), "{depth} m deep, docked");
+        assert!(!left.holds(at(depth)), "{depth} m deep, at its entry node");
+    }
+}
+
+fn fork_free(spec: &PortSpec) -> probe_fleet_interface::equipment::EquipmentStep {
+    step(spec, TransferDirection::Receive, 0)
 }

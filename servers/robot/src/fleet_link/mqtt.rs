@@ -46,7 +46,6 @@ use probe_fleet_interface_conduit::{
 };
 
 use crate::counters::{ChainWrite, RestoreCopy, WriteAnswer};
-use probe_device::PioPeer;
 use probe_robot::path_follower::NODE_PRECISE_M;
 use probe_robot::runtime::RuntimeEvent;
 use probe_robot::self_check::SelfCheck;
@@ -1227,6 +1226,7 @@ impl Seat {
             let stays = left
                 .as_ref()
                 .and_then(|left| self.stays_in_dock(left, &msg));
+            let (stays, astray) = stays.unzip();
             let moving = self.feed.deck.moving();
             let mut link = self.link();
             let alarms = self.answered_alarms();
@@ -1243,10 +1243,7 @@ impl Seat {
                     .find(|stays| *reason == stays.to_string())
             {
                 let moves = moving.filter(|_| stays == StaysInDock::DeviceMoves);
-                let slot = moves.map_or_else(
-                    || left.as_ref().and_then(LeftInDock::slot),
-                    |slot| slot.name.as_deref(),
-                );
+                let slot = moves.map_or(astray.flatten(), |slot| slot.name.as_deref());
                 self.alarms_name(slot);
                 self.feed.control.report_work_fault(match stays {
                     StaysInDock::DeviceMoves => WorkFault::HaltedInDock,
@@ -1315,13 +1312,23 @@ impl Seat {
     }
 
     /// Why the robot may not take up the drive `msg` asks for in the dock its last work
-    /// `left` it in; `None` when it may. A robot started since that work ended does not know
-    /// of it.
-    fn stays_in_dock(&self, left: &LeftInDock, msg: &pb::DispatchRequest) -> Option<StaysInDock> {
+    /// `left` it in, and the slot that keeps it there; `None` when it may. A robot started
+    /// since that work ended does not know of it.
+    ///
+    /// A payload in another slot than that work was for keeps it only where that slot's sensor
+    /// reads otherwise than the fleet says: a fleet that does not know what a slot holds
+    /// sends a robot on all the same.
+    fn stays_in_dock<'a>(
+        &'a self,
+        left: &'a LeftInDock,
+        msg: &pb::DispatchRequest,
+    ) -> Option<(StaysInDock, Option<&'a str>)> {
         let port = self.feed.port.as_ref()?;
         let slot = self.feed.deck.slot(left.slot());
         let ends = slot.map(|slot| &slot.ends);
-        left.stays(&AboutToLeave {
+        let told = load_aboard_from_pb(msg.load.as_ref());
+        let beside = self.feed.deck.astray_beside(left.slot(), &told);
+        let own = left.stays(&AboutToLeave {
             device: ends.map(AttachmentEnds::mode),
             lift_mm: ends.and_then(|ends| ends.snapshot().lift_height_mm),
             own_load: slot.and_then(|slot| slot.load().reported()),
@@ -1332,8 +1339,10 @@ impl Seat {
                 .ok()
                 .and_then(|mut pio| pio.as_mut().map(PioHandle::heard))
                 .unwrap_or_default(),
-            told: load_aboard_from_pb(msg.load.as_ref()),
-        })
+            told,
+        });
+        own.map(|stays| (stays, left.slot()))
+            .or_else(|| beside.map(|slot| (StaysInDock::PayloadBetween, slot.name.as_deref())))
     }
 
     /// What the robot's last work at `port` left it with in the dock it stands in; `None`
@@ -1369,21 +1378,34 @@ impl Seat {
     }
 
     /// The robot's drive from `from` has ended, `completed` or not: the dock its last work
-    /// ended in is behind it, unless it was called back before it set off.
+    /// ended in is behind it once it is out. One that stopped on its way out, or drove to
+    /// where it stands, stands in the dock still, no more where that work left it.
     fn drove(&self, from: Pose, completed: bool) {
         let at = self.feed.motion.borrow().pose;
-        if completed || (at.x - from.x).hypot(at.y - from.y) > NODE_PRECISE_M {
-            self.leave_dock();
+        let Some(port) = &self.feed.port else {
+            return;
+        };
+        if self.left_in_this_dock(port).is_none() {
+            return self.leave_dock();
+        }
+        if let Some(left) = lock(&port.in_dock).as_mut() {
+            if (at.x - from.x).hypot(at.y - from.y) > NODE_PRECISE_M {
+                left.set_off();
+            } else if completed {
+                left.interrupted();
+            }
         }
     }
 
     /// The robot is out of the dock its last work ended in, if it stood in one still:
-    /// nothing of the port is listened to any more.
+    /// nothing of the port is listened to any more. A module that talks to other equipment by
+    /// then is not the port's: the lines a robot failed in a door with stay up.
     fn leave_dock(&self) {
         let Some(port) = &self.feed.port else {
             return;
         };
-        if lock(&port.in_dock).take().is_some()
+        let left = lock(&port.in_dock).take();
+        if left.is_some_and(|left| !left.is_unheard())
             && let Ok(mut pio) = port.pio.try_lock()
             && let Some(pio) = pio.as_mut()
         {
@@ -1540,7 +1562,7 @@ impl Seat {
             Place::end_of(&job.path).unwrap_or_else(|| Place::at(self.feed.motion.borrow().pose));
         let driven = match driven {
             Ok(()) if !job.doors.is_empty() => {
-                self.pass_doors(run, &job, &mut place, &mut unsettled).await
+                self.by_doors(from, &job, &mut place, &mut unsettled).await
             }
             driven => driven,
         };
@@ -1678,6 +1700,20 @@ impl Seat {
         place.is_far_from(self.feed.motion.borrow().pose)
     }
 
+    /// Drives `job`'s route on from its first door, as [`Self::pass_doors`] does, the robot's
+    /// drive having begun at `from`.
+    async fn by_doors(
+        self: &Arc<Self>,
+        from: Pose,
+        job: &Job,
+        place: &mut Place,
+        unsettled: &mut Option<Unsettled>,
+    ) -> Result<(), Ending> {
+        let passed = self.pass_doors(job.run, job, place, unsettled).await;
+        self.drove(from, passed.is_ok());
+        passed
+    }
+
     /// Passes the doors on take `run`'s route in turn, driving the route on from
     /// each. A door left open behind the robot is named on the next state frame and
     /// the robot drives on; a pass called off ends the task as cancelled once the
@@ -1719,19 +1755,9 @@ impl Seat {
             let path = Uuid::new_v4();
             self.link().piece(run, path, leg.through_route_of.clone());
             self.report();
-            let on_task = || lock(&self.link).on(run);
-            let before = *place;
-            let stands = || before.stands(self.feed.motion.borrow().pose, &leg.through);
-            let robot = DoorRobot {
-                control: self.feed.control.clone(),
-                duty: &self.feed.duty,
-                events: self.feed.events.resubscribe(),
-                pio: handle,
-                call_off: &call_off,
-                on_task: &on_task,
-                stands: &stands,
-            };
-            let ended = door_work::run(robot, &leg.door, leg.through.clone(), path).await;
+            let ended = self
+                .work_door(run, (port, handle), (leg, path), *place, &call_off)
+                .await;
             drop(pio);
             if let Ok(Passed {
                 result: Ok(()),
@@ -1762,7 +1788,7 @@ impl Seat {
                 }
                 Ok(Err(failure)) => {
                     if failure.place == DoorPlace::Inside {
-                        self.lower_after_reset(None);
+                        self.lower_after_reset();
                     }
                     return Err(Ending {
                         error: HANDSHAKE.to_owned(),
@@ -1786,6 +1812,42 @@ impl Seat {
             legs.next();
         }
         Ok(())
+    }
+
+    /// Works the door of `leg` for take `run` over `pio`, the robot standing at `before` and
+    /// driving through as `path`. In front of a dock the module is back to its port after.
+    async fn work_door(
+        &self,
+        run: Run,
+        (port, pio): (&PortTools, &mut PioHandle),
+        (leg, path): (&DoorLeg, Uuid),
+        before: Place,
+        call_off: &std::sync::atomic::AtomicBool,
+    ) -> Result<Passed, String> {
+        let on_task = || lock(&self.link).on(run);
+        let stands = || before.stands(self.feed.motion.borrow().pose, &leg.through);
+        if let Some(left) = lock(&port.in_dock).as_mut() {
+            left.heard_elsewhere();
+        }
+        let robot = DoorRobot {
+            control: self.feed.control.clone(),
+            duty: &self.feed.duty,
+            events: self.feed.events.resubscribe(),
+            pio: &mut *pio,
+            call_off,
+            on_task: &on_task,
+            stands: &stands,
+        };
+        let ended = door_work::run(robot, &leg.door, leg.through.clone(), path).await;
+        // Inside the door its lines stay up until people reset the robot.
+        let inside = |passed: &Passed| {
+            let failure = passed.result.as_ref().err();
+            failure.is_some_and(|failure| failure.place == DoorPlace::Inside)
+        };
+        if !ended.as_ref().is_ok_and(inside) {
+            self.listen_to_dock(port, Some(pio));
+        }
+        ended
     }
 
     /// Take `run` passed its door, and `failure` left it open behind the robot: the
@@ -1894,10 +1956,10 @@ impl Seat {
     /// the robot first, and the reset lets it go. A handshake that holds the module
     /// meanwhile is let finish first.
     ///
-    /// In a dock the module goes on listening to `peer`: the equipment tells whether it
-    /// still sees the payload before the robot drives out. One people have driven out by
-    /// then listens to nobody.
-    fn lower_after_reset(&self, peer: Option<PioPeer>) {
+    /// In a dock the module goes on listening to the port of the work that left the robot
+    /// there: the equipment tells whether it still sees the payload before the robot drives
+    /// out. One people have driven out by then listens to nobody.
+    fn lower_after_reset(&self) {
         let Some(port) = self.feed.port.clone() else {
             return;
         };
@@ -1917,7 +1979,7 @@ impl Seat {
             }
             if let Some(pio) = pio.as_mut() {
                 let mut left = lock(&port.in_dock);
-                let peer = peer.filter(|_| left.is_some());
+                let peer = left.as_ref().and_then(LeftInDock::peer);
                 pio.command(PioCommand { peer, lines: 0 });
                 pio.set_transferring(false);
                 if let Some(left) = left.as_mut() {
@@ -1925,6 +1987,21 @@ impl Seat {
                 }
             }
         });
+    }
+
+    /// Has the module, its lines down, back to the port the robot's last work in the dock was
+    /// at, where a payload may hang, if it has talked to other equipment since.
+    fn listen_to_dock(&self, port: &PortTools, pio: Option<&mut PioHandle>) {
+        let at = self.feed.motion.borrow().pose;
+        if let Some(pio) = pio
+            && let Some(left) = lock(&port.in_dock).as_mut()
+            && left.is_unheard()
+            && left.holds(at)
+        {
+            let peer = left.peer();
+            pio.command(PioCommand { peer, lines: 0 });
+            left.heard_again();
+        }
     }
 
     /// Runs the handshake `step` asks for at the end of `job`'s path, and reads the
@@ -1995,17 +2072,6 @@ impl Seat {
                 }
             }
         };
-        // Work done there with other equipment, as a charge the robot stayed for, has the
-        // module back to the port a payload may hang at.
-        if ended.is_ok()
-            && let Some(pio) = pio.as_mut()
-            && let Some(left) = lock(&port.in_dock).as_mut()
-            && left.is_unheard()
-        {
-            let peer = left.peer();
-            pio.command(PioCommand { peer, lines: 0 });
-            left.heard_again();
-        }
         drop(pio);
         if let (Ok(()), Some(direction)) = (&ended, step.direction) {
             self.link().transferred(step.slot.as_deref(), direction);
@@ -2091,7 +2157,7 @@ impl Seat {
     async fn handshake(
         &self,
         port: &PortTools,
-        pio: Option<&mut PioHandle>,
+        mut pio: Option<&mut PioHandle>,
         (step, dock): (&EquipmentStep, &Dock),
         (charge_stop, docked, payload_moves, payload_landed): (
             Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -2117,7 +2183,7 @@ impl Seat {
             motion: &self.feed.motion,
             duty: &self.feed.duty,
             events: self.feed.events.resubscribe(),
-            pio,
+            pio: pio.as_deref_mut(),
             transfer: slot.map(|slot| &slot.ends),
             senses_load: slot.is_some_and(|slot| slot.senses_load),
             sensing: port.sensing.clone(),
@@ -2148,11 +2214,14 @@ impl Seat {
         match ended {
             // A charge stopped early, by the fleet or by people, ends as cancelled.
             Ok(Some(ended)) => {
+                if !ended.halted {
+                    self.listen_to_dock(port, pio);
+                }
                 if let Some(left) = &ended.in_dock
                     && ended.result.is_err()
                     && (step.direction.is_some() || left.is_unheard())
                 {
-                    self.lower_after_reset(left.peer());
+                    self.lower_after_reset();
                 }
                 if ended.moved_off {
                     tracing::warn!("charge: the robot was pulled off the charger while charging");
