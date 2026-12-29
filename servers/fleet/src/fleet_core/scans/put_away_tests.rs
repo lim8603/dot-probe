@@ -3,8 +3,9 @@
 //! nobody could read is carried on where its type has it so, and told to be unread.
 
 use probe_alarm::{AlarmCode, AlarmGrade};
-use probe_fleet_interface::ScanSource;
 use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+use probe_fleet_interface::handover::features::PAYLOAD_SLOTS;
+use probe_fleet_interface::{ScanSource, SlotLoad};
 use probe_host_interface::HostStepKind::{self, Drop, Pick};
 use probe_host_interface::{HostIdentityState, HostOrderState};
 
@@ -12,16 +13,17 @@ use super::super::refused_cancels::tests::{ORDER, Run};
 use super::super::tests::tick;
 use super::super::{
     DestinationRefusal, EndReason, ExceptionReport, FleetCore, HoldError, LadenCancel, OrderKey,
-    PayloadJudgement, ProbeEvent, RobotFaultState, SentToPutAway, SitePolicy,
+    PayloadJudgement, ProbeEvent, RobotFaultState, RobotInput, SentToPutAway, SitePolicy,
 };
 use super::stop_tests::{
     NAMED, WRONG, hold, identity, picks_and_reads, reading, redirects, sends_to, standing,
 };
 use super::word_tests::{core, ends_wrong_at, fails_at, on_the_pick, read_on_try, restarted};
 use super::{PAYLOAD_ID_MISMATCH_CODE, PAYLOAD_ID_UNREAD_CODE};
+use crate::deck::{DeclaredSlot, load_of_all};
 use crate::order::OrderSource;
 use crate::overrides::Overrides;
-use crate::payload_fit::{DeclaredPayload, PayloadFacts};
+use crate::payload_fit::{Carrier, DeclaredPayload, PayloadFacts};
 use crate::payload_moves::{MoveKind, MovePlace};
 use crate::site_policy::{EvidenceGrade, HeldOnStop, OnMismatch};
 
@@ -627,6 +629,150 @@ fn a_put_away_that_was_put_off_does_not_go_with_a_payload_read_gone() {
         assert!(!is_put_away(&run), "{why:?}");
         let told = variant(&run, PAYLOAD_ID_MISMATCH_CODE);
         assert_eq!(told.as_deref(), Some("not_aboard"), "{why:?}");
+    }
+}
+
+/// Found wrong as the pick ends, with a sensor that reads the robot empty by then: it has
+/// nothing to put away, and says so instead of setting off.
+#[test]
+fn a_robot_that_reads_empty_does_not_set_off_to_put_away() {
+    let mut run = running(puts_away());
+    on_the_pick(&mut run);
+    run.load = Some(false);
+    picks_wrong(&mut run);
+    assert!(!is_put_away(&run));
+    stands_and_says(&mut run, "not_aboard");
+}
+
+/// While a robot is silent, off automatic, at fault or tripped, nobody sees what becomes of
+/// its payload. It does not set off meanwhile, and after that only with the payload aboard.
+#[test]
+fn a_robot_that_cannot_set_off_is_judged_once_it_can() {
+    type Cannot = fn(&mut RobotInput);
+    let cannot: [(&str, Cannot); 5] = [
+        ("silent", |i| (i.silent, i.available) = (true, false)),
+        ("manual", |i| (i.automatic, i.available) = (false, false)),
+        ("fault", |i| i.reported_fault = RobotFaultState::Fault),
+        ("emergency stop", |i| {
+            i.reported_fault = RobotFaultState::EmergencyStop;
+        }),
+        ("tripped", |i| i.tripped = true),
+    ];
+    for (why, cannot) in cannot {
+        for (load, goes) in [(Some(true), true), (Some(false), false), (None, false)] {
+            let mut run = running(puts_away());
+            picks_and_reads(&mut run, None);
+            run.stands_held_at_the_wait_node();
+            let mission = run.mission();
+            let entered = run.core.confirm_payload_id(mission, "C-2", Some("kim"));
+            entered.expect("taken");
+            for _ in 0..3 {
+                let mut input = run.input();
+                cannot(&mut input);
+                tick(&mut run.core, &[input]);
+                assert!(!is_put_away(&run), "{why}: it does not set off");
+                assert_eq!(
+                    hold(&run).not_put_away(),
+                    None,
+                    "{why}: nothing is said yet"
+                );
+            }
+            run.load = load;
+            run.tick();
+            assert_eq!(is_put_away(&run), goes, "{why}, {load:?}");
+            if goes {
+                run.load = None;
+                ends_wrong_at(&mut run, "P-NEW");
+            } else {
+                stands_and_says(&mut run, "not_aboard");
+            }
+        }
+    }
+}
+
+/// So with a departure put off for a stop that falls due while the robot is stopped.
+#[test]
+fn a_put_away_that_was_put_off_waits_for_an_emergency_stop_to_clear() {
+    let mut run = put_off(PutOff::Stop, &puts_away());
+    run.load = Some(true);
+    let mut stopped = run.input();
+    stopped.reported_fault = RobotFaultState::EmergencyStop;
+    tick(&mut run.core, &[stopped]);
+    assert!(!is_put_away(&run));
+    run.tick();
+    assert!(is_put_away(&run));
+}
+
+/// A robot that does not say its mode is not taken to be off automatic.
+#[test]
+fn a_robot_that_does_not_say_its_mode_sets_off() {
+    let mut run = running(puts_away());
+    let pick = on_the_pick(&mut run);
+    run.reads = Some(reading(pick, WRONG));
+    run.does_it();
+    let mut unsaid = run.input();
+    (unsaid.automatic, unsaid.mode_unsaid) = (false, true);
+    tick(&mut run.core, &[unsaid]);
+    assert!(is_put_away(&run));
+}
+
+/// The report of the robot of `run`, whose model has the slots A1 and A2, with what the
+/// sensors of the two read.
+fn of_two_slots(run: &mut Run, reads: [bool; 2]) -> RobotInput {
+    run.reads_labels = true;
+    let mut input = run.input();
+    let announce = input.handover.announce.as_mut().expect("announced");
+    announce.software_features.push(PAYLOAD_SLOTS.to_owned());
+    announce.slots = ["A1", "A2"].map(str::to_owned).to_vec();
+    let slots = ["A1", "A2"].iter().zip(reads);
+    let slots = slots.map(|(slot, load)| SlotLoad::new(*slot, Some(load)));
+    input.reported_slot_loads = slots.collect();
+    let announce = input.handover.announce.as_ref();
+    input.reported_load = load_of_all(announce, None, &input.reported_slot_loads);
+    input
+}
+
+/// The payload is in A1. What A2 holds does not say that it is still there: neither to a robot
+/// that is to put it away, nor to one that would go on by itself.
+#[test]
+fn a_payload_in_another_slot_does_not_have_a_robot_set_off() {
+    for wrong in [true, false] {
+        let mut run = running(puts_away());
+        let slot = |id: &str| DeclaredSlot {
+            id: id.to_owned(),
+            enabled: true,
+            body_offset: None,
+            transfer_mrad: Vec::new(),
+        };
+        let carrier = Carrier {
+            slots: vec![slot("A1"), slot("A2")],
+            ..Carrier::default()
+        };
+        let pallet = DeclaredPayload {
+            scan_by: Some(ScanSource::Barcode),
+            ..DeclaredPayload::default()
+        };
+        run.core.set_payload_facts(PayloadFacts {
+            declared: Some([("pallet".to_owned(), pallet)].into()),
+            carriers: [(run.robot, carrier)].into(),
+        });
+        let pick = on_the_pick(&mut run);
+        let picks = run.core.find_task_mut(pick).expect("the pick");
+        picks.note_slot(Some("A1".to_owned()));
+        run.reads = Some(reading(pick, if wrong { WRONG } else { NAMED }));
+        run.does_it();
+        if !wrong {
+            let aboard = of_two_slots(&mut run, [true, true]);
+            let sent = tick(&mut run.core, &[aboard]).dispatches.remove(0);
+            run.core.confirm_dispatch(sent.task_uuid, run.robot);
+            run.fails(sent.task_uuid, "blocked", None);
+        }
+        for _ in 0..3 {
+            let input = of_two_slots(&mut run, [false, true]);
+            tick(&mut run.core, &[input]);
+        }
+        assert_eq!(run.core.held().len(), 1, "wrong: {wrong}");
+        assert!(!is_put_away(&run));
     }
 }
 

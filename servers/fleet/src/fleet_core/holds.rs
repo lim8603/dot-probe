@@ -1269,10 +1269,11 @@ impl FleetCore {
     ///
     /// Only a robot that stopped for a word of where the payload goes sets off: one that stands
     /// for a fault, an emergency stop or a person moves for the person who has it go on and
-    /// nobody else, and so does one whose order is over. It is put off while the robot is not
-    /// heard and while the solution stops, unless the stop waits for what is held, and goes
-    /// after that only where the payload is still aboard ([`PutAway::PutOff`]). Nothing is
-    /// judged while a hand-over is awaited.
+    /// nobody else, and so does one whose order is over. One whose sensor reads the payload
+    /// gone does not set off at all. It is put off while the robot is not to be sent anywhere
+    /// ([`may_set_off`]) and while the solution stops, unless the stop waits for what is held,
+    /// and goes after that only where the payload is still aboard ([`PutAway::PutOff`]).
+    /// Nothing is judged while a hand-over is awaited.
     pub(super) fn put_wrong_payloads_away(&mut self, inputs: &[RobotInput]) {
         if self.awaiting_handover {
             return;
@@ -1320,12 +1321,17 @@ impl FleetCore {
         if hold.judgement != PayloadJudgement::Present {
             return Err(Some(NotPutAway::NotAboard));
         }
-        if hold.put_away == Some(PutAway::PutOff) {
-            let mut heard = inputs.iter().filter(|i| i.heard && !i.silent);
-            let robot = heard.find(|i| i.robot_id == hold.robot).ok_or(None)?;
-            if !self.still_aboard(hold, robot) {
-                return Err(Some(NotPutAway::NotAboard));
-            }
+        let robot = inputs.iter().find(|i| i.robot_id == hold.robot);
+        if !robot.is_some_and(may_set_off) {
+            return Err(None);
+        }
+        let aboard = if hold.put_away == Some(PutAway::PutOff) {
+            self.still_aboard(mission, hold)
+        } else {
+            self.reads_payload_aboard(mission, hold.robot) != Some(false)
+        };
+        if !aboard {
+            return Err(Some(NotPutAway::NotAboard));
         }
         let world = self.world.as_ref().ok_or(None)?;
         let place = self.site.put_away_at.clone().ok_or(NotPutAway::NoPort)?;
@@ -2188,7 +2194,7 @@ impl FleetCore {
                         && i.reported_fault == RobotFaultState::None
                         && self.takes_work(i.robot_id)
                 });
-                let aboard = back.is_some_and(|robot| self.still_aboard(hold, robot));
+                let aboard = back.is_some() && self.still_aboard(*mission, hold);
                 (*mission, back.is_some(), aboard)
             })
             .collect();
@@ -2224,19 +2230,44 @@ impl FleetCore {
         }
     }
 
-    /// Whether the payload `hold` is for is still aboard its `robot`, back from what stopped
-    /// it, by evidence the site takes.
+    /// Whether the payload `hold` of `mission` is for is still aboard its robot, back from what
+    /// stopped it, by evidence the site takes.
     ///
     /// Its load sensor says so at every site, and one that reads empty says not at any:
     /// somebody took the payload, or the sensor is wrong. Without one, what is known is from
     /// before the stop, a pick the equipment confirmed too, and people do take a payload off
     /// a robot that stands. So that is no more than inference (L3). See ADR-035.
-    fn still_aboard(&self, hold: &Hold, robot: &RobotInput) -> bool {
+    fn still_aboard(&self, mission: MissionId, hold: &Hold) -> bool {
         hold.judgement == PayloadJudgement::Present
-            && robot
-                .reported_load
+            && self
+                .reads_payload_aboard(mission, hold.robot)
                 .unwrap_or(self.site.min_grade >= EvidenceGrade::L3)
     }
+
+    /// What `robot` reads of the payload of `mission`: the sensor of the slot that is in, or
+    /// that of a robot of one slot. A payload in another slot says nothing of this one, and a
+    /// robot that reads nothing aboard at all has not got it. `None` where no sensor says.
+    fn reads_payload_aboard(&self, mission: MissionId, robot: Uuid) -> Option<bool> {
+        let whole = self.reads(robot, None);
+        let Some(slot) = self.slot_in_hand(mission) else {
+            return whole;
+        };
+        let nothing_aboard = whole.filter(|aboard| !aboard);
+        self.reads(robot, Some(slot)).or(nothing_aboard)
+    }
+}
+
+/// Whether a robot may be sent off by itself with a held payload, as `robot` reports: heard,
+/// not off automatic, and neither at fault nor tripped. While it is not, nobody sees what
+/// people do with the payload.
+///
+/// Whether it is free is not asked: one that was just stopped on its way is busy still.
+fn may_set_off(robot: &RobotInput) -> bool {
+    robot.heard
+        && !robot.silent
+        && (robot.automatic || robot.mode_unsaid)
+        && !robot.tripped
+        && robot.reported_fault == RobotFaultState::None
 }
 
 /// What the timeline says of a mission that a person's word ended.

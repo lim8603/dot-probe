@@ -324,7 +324,8 @@ pub enum HeldOutcome {
 pub enum PutAway {
     /// Found wrong since the last tick: the next one judges it.
     Due,
-    /// Not judged as it was found wrong, as the solution was stopping or the robot not heard.
+    /// Not judged as it was found wrong, as the solution was stopping or the robot not to be
+    /// sent anywhere: not heard, off automatic, at fault or tripped.
     /// The robot has stood with it since, and people may have taken it off: judged at last,
     /// it goes only where it is known to be aboard still.
     PutOff,
