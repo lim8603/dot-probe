@@ -46,6 +46,7 @@ import {
 } from './heldText';
 import PayloadIdentityMark from './PayloadIdentityMark';
 import { awaitsPayloadId, hasWrongPayload } from './payloadIdentity';
+import { refusedWhy, saysPlaceFirst } from './refusedWork';
 import { useSolutionOverrides } from './useSolutionOverrides';
 
 /**
@@ -141,6 +142,8 @@ export function HeldList({
           const resolvedColor = row.resumable ? theme.palette.success.main : theme.palette.warning.dark;
           const awaitsId = awaitsPayloadId(row);
           const wrong = hasWrongPayload(row);
+          const refused = refusedWhy(t, row);
+          const placeFirst = saysPlaceFirst(row);
           return (
             <Stack
               key={row.mission_id}
@@ -178,8 +181,11 @@ export function HeldList({
                   <Typography noWrap sx={{ fontSize: fs.help, fontWeight: 600 }}>
                     {heldBecause(t, row)}
                   </Typography>
-                  {/* One that waits for a word, of where the payload goes or which it is, has no cause to clear. */}
-                  {!((waitsForPlace(row) || row.waits_for) && row.resumable) && (
+                  {/*
+                   * One that waits for a word, of where the payload goes or which it is, has no cause to
+                   * clear; nor has one to clear first, before its payload is placed.
+                   */}
+                  {!placeFirst && !((waitsForPlace(row) || row.waits_for) && row.resumable) && (
                     <Stack
                       direction="row"
                       spacing={0.4}
@@ -192,6 +198,14 @@ export function HeldList({
                     </Stack>
                   )}
                 </Stack>
+                {refused && (
+                  <>
+                    <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint', alignSelf: 'start' }}>{t('held.refused.label')}</Typography>
+                    <Typography data-held-refused sx={{ fontSize: fs.help, fontWeight: 600, overflowWrap: 'anywhere' }}>
+                      {refused}
+                    </Typography>
+                  </>
+                )}
                 <PayloadFacts row={row} wallNowMs={wallNowMs} />
                 {changedTo && (
                   <>
@@ -202,6 +216,11 @@ export function HeldList({
                   </>
                 )}
               </Box>
+              {placeFirst && (
+                <Typography data-held-place-first sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.warningText' }}>
+                  {t('held.refused.placeFirst')}
+                </Typography>
+              )}
               {wrong && (
                 <Typography data-held-wrong sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.warningText' }}>
                   {t('held.wrong.ends', { outcome: heldEndsAs(t, row) })}
@@ -489,6 +508,9 @@ function heldSubtitle(t: FleetT, row: HeldMission, robot: string): string {
  * Stuck between the two is for a payload people cannot move, so the robot moves it on at once from
  * where it failed: the person first ticks that what stopped it is cleared. The tick gates this button
  * only and is not sent.
+ *
+ * A robot stopped in the dock over where its payload is ({@link saysPlaceFirst}) is told that before it
+ * is reset, so its standing alarm is no cause to clear first and this no override of one.
  */
 function ResumeHeldDialog({
   row,
@@ -521,6 +543,9 @@ function ResumeHeldDialog({
   const [found, setFound] = useState<PayloadFound | null>(chosen);
   const [cleared, setCleared] = useState(false);
   const midway = step !== null && found === 'between';
+  const placeFirst = saysPlaceFirst(row);
+  const refused = refusedWhy(t, row);
+  const overrides = !row.resumable && !placeFirst;
   const why =
     step !== null && found === null ? t('held.pickWhere') : midway && !cleared ? t('held.clearedFirst') : null;
   // Withdrawn or overdue, it resumes only to a place the upstream has named since, and ends as that says.
@@ -547,12 +572,22 @@ function ResumeHeldDialog({
       busy={busy}
       // Resuming is a physical act that cannot be taken back; with the cause still there it goes
       // ahead only as a deliberate override.
-      submitColor={row.resumable ? 'primary' : 'warning'}
-      submitLabel={row.resumable ? t('held.resume') : t('held.resumeAnyway')}
+      submitColor={overrides ? 'warning' : 'primary'}
+      submitLabel={overrides ? t('held.resumeAnyway') : t('held.resume')}
       submitDisabled={why !== null}
       submitWhy={why ?? undefined}
       banner={error ? <Alert severity="error" sx={{ mb: 2 }}>{t('held.failed', { reason: error })}</Alert> : undefined}
     >
+      {refused && (
+        <Typography data-resume-refused sx={{ fontSize: fs.body, overflowWrap: 'anywhere' }}>
+          {t('held.refused.line', { why: refused })}
+        </Typography>
+      )}
+      {placeFirst && (
+        <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-resume-place-first>
+          {t('held.refused.placeFirstWhy')}
+        </Alert>
+      )}
       <PayloadGrounds row={row} wallNowMs={wallNowMs} />
       {step ? (
         <WhereChoice
@@ -586,7 +621,7 @@ function ResumeHeldDialog({
           {t('held.redirect.reportedOnArrival', { outcome: heldEndsAs(t, row) })}
         </Typography>
       )}
-      {!row.resumable && (
+      {overrides && (
         <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-held-cause-active>
           {t('held.causeStillActive', { cause: heldBecause(t, row) })}
         </Alert>
