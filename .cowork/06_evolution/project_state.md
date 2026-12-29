@@ -109,7 +109,7 @@
 **🖥 RT PC = Pulse 전용 (#277 Master)** — 메인 게이트는 Windows 만 · RT PC 리눅스 게이트는 Master 에게 먼저 묻는다.
 
 
-〔#706 · 12-29〕 **▶ 다음 시작점 = `feature/forge-next`(다음 묶음 · 푸시하지 않음)** — 차례 = ① TASK-219 S2(관제의 짐 기록)와 TASK-201 S4 – S6 의 검수 ② 독립 리뷰 REQ-256 의 처리(로봇 일곱은 모두 맞음 · 안전 셋 · Pulse 가 고침 · 관제와 VDA5050 은 사실 확인) · REQ-257 은 하는 중 ③ Pulse `feature/pulse-slots`(TASK-219 S3) · Lux 의 문구와 e2e 전체 ④ 합친 시험 → 실제 스택 드릴 → **푸시를 Master 에게 물음**(안전 고침이 들어오면 관제의 나머지 조각을 기다리지 않음). 상세 = session_2026-12-29_018.md 「인계」.
+〔#706 · 12-29〕 **▶ 다음 시작점 = `feature/forge-next` `7e6bc06cd`(다음 묶음 · 푸시하지 않음)** — 차례 = ① Pulse `feature/pulse-slots` `2173e0faf`(독립 리뷰 REQ-256 이 찾은 안전 결함 셋의 고침)를 읽고 합침 → Sage 의 확인 ② TASK-219 S2 `3e3d31880` 의 검수와 교차 검토 ③ REQ-257 의 사실 확인(높음 8) ④ REQ-256 의 관제와 VDA5050 고침(높음 없음 · 중간 7) ⑤ Lux 의 TASK-201 S7 → 합친 시험 전부 → 실제 스택 드릴 → **푸시를 Master 에게 물음**(관제의 나머지 조각을 기다리지 않음). 상세 = session_2026-12-29_018.md 「인계」.
 
 〔이어받음 #706〕 〔#702 · 12-29〕 **▶ 다음 시작점 = ① 푸시 `7bc7653b8` 의 CI `52468900936` 을 결론까지 ② 다음 묶음** = `feature/forge-asset-cache` `091655bed`(콘솔 파일의 보관) + Lux `feature/lux-fetch-again`(끊겨도 화면을 다시 받기 · 돌려보낸 것 둘) + Pulse `feature/pulse-give-way`(도크 앞 노드의 맞물림 · 교차 검토 뒤) **③ TASK-219 S1 계약**(물음은 모두 답함 · §6.6) → 묶음 4 뒤 절반의 독립 리뷰 한 번(Sage). 다음 푸시는 Master 에게 다시 물음. 차례 = session_2026-12-29_014.md 맨 끝 「인계」.
 
