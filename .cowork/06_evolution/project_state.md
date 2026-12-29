@@ -110,7 +110,7 @@
 
 
 
-〔#702 · 12-29〕 **▶ 다음 시작점 = 다음 묶음 `feature/forge-after-push`(dot-probe-dev)를 마무리해 develop 에 합침.** 푸시 `219cc8ec8` 의 CI 는 모두 통과. 묶음에 이미 든 것(`3a7752254` · 시험 통과) = 짐 개체 화면 · 상위에 알리는 짐의 자리 · 이력의 까닭 코드 · 미배정 · 분석 합계 · TASK-218 S6. **더 합칠 것 셋** = S6 교차 검토의 처리(dot-probe-core `feature/forge-put-away`) · Pulse 의 `feature/pulse-dock-start`(취소 단계 · 도크 앞 링크 · 원장의 까닭 · 교차 검토의 처리 중) · Lux 의 `feature/lux-put-away`. 합친 뒤 = 시험 전부 → Pulse 가 S6 드릴 · Lux 가 실제 관제에서 화면 → develop → 푸시는 Master 에게 다시 물음. 그다음 = TASK-219 S1 계약(물음은 모두 답함 · §6.6) → 묶음 4 뒤 절반의 독립 리뷰 한 번(Sage). 기록 = session_2026-12-29_014.md.
+〔#702 · 12-29〕 **▶ 다음 시작점 = 다음 묶음 `feature/forge-after-push`(dot-probe-dev)를 마무리해 develop 에 합침.** 푸시 `219cc8ec8` 의 CI `52446303672` = Windows 의 Rust 작업 실패(까닭을 보는 중) · 나머지 넷 통과. 묶음에 이미 든 것(`3a7752254` · 시험 통과) = 짐 개체 화면 · 상위에 알리는 짐의 자리 · 이력의 까닭 코드 · 미배정 · 분석 합계 · TASK-218 S6. **더 합칠 것 셋** = S6 교차 검토의 처리(dot-probe-core `feature/forge-put-away`) · Pulse 의 `feature/pulse-dock-start`(취소 단계 · 도크 앞 링크 · 원장의 까닭 · 교차 검토의 처리 중) · Lux 의 `feature/lux-put-away`. 합친 뒤 = 시험 전부 → Pulse 가 S6 드릴 · Lux 가 실제 관제에서 화면 → develop → 푸시는 Master 에게 다시 물음. 그다음 = TASK-219 S1 계약(물음은 모두 답함 · §6.6) → 묶음 4 뒤 절반의 독립 리뷰 한 번(Sage). 기록 = session_2026-12-29_014.md.
 
 〔이어받음 #702〕 〔#699 · 12-29〕 **▶ 다음 시작점 = 푸시 하나(Master 승인 「끝나면 푸시」)** — 남은 것 = `feature/forge-can-hold`(둘째 교차 검토의 처리 · 구현 끝 `ada5b4ccc`)의 검수 → Lux `83f303cb4` 를 합침 → 합친 develop 의 시험 → Pulse 의 드릴 둘(`drop-wrong` · `drop-wrong-away`). 로컬 develop `63c70a6a1` 까지는 시험을 모두 지남. 원격 `d44a2efbc` 의 CI 빨강은 `openapi.json` 하나이고 고침은 로컬에 있음. 그다음 = 이력의 까닭 코드 → TASK-218 S6 → TASK-219(Master 의 답 셋) → 뒤 절반의 독립 리뷰 한 번. 차례 = session_2026-12-29_011.md 맨 끝 「인계」.
 
