@@ -723,7 +723,9 @@
         "cannot_put_down": "This robot cannot put it down at the put-away port",
         "no_way": "No way leads to the put-away port",
         "not_one_drop": "More is left of the work than putting it down",
-        "not_aboard": "The payload is not confirmed aboard"
+        "not_aboard": "The payload is not confirmed aboard",
+        "held_otherwise": "The robot stands for another reason",
+        "stopped_on_the_way": "It stopped on the way to the put-away port"
       },
       "other": "It could not go to the put-away port",
       "redirect": "Clearing the reason does not send the robot off — press “Send elsewhere”",

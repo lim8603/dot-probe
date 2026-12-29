@@ -50,7 +50,6 @@ import {
 import PayloadIdentityMark from './PayloadIdentityMark';
 import { awaitsPayloadId, hasWrongPayload } from './payloadIdentity';
 import { awaitsIdInDock, refusedWhy, saysPlaceFirst } from './refusedWork';
-import type { OnMismatch } from './useOnMismatch';
 import { useSolutionOverrides } from './useSolutionOverrides';
 
 /**
@@ -80,13 +79,8 @@ export interface HeldListProps {
   onSettle: (missionId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
   /** Sends the payload still aboard to another place on the same robot. */
   onRedirect: (missionId: string, place: string) => Promise<void>;
-  /**
-   * Says which payload is aboard; `ordered` tells whether it is the order's own, `onMismatch` what the
-   * fleet does with one that is not, where that is known.
-   */
-  onEnterPayloadId: (row: HeldMission, payloadId: string, ordered: boolean, onMismatch: OnMismatch | null) => Promise<void>;
-  /** The payload type an order names, empty where it names none; null when the live frame has the order no more. */
-  payloadTypeOf: (orderId: string) => string | null;
+  /** Says which payload is aboard; `ordered` tells whether it is the order's own. */
+  onEnterPayloadId: (row: HeldMission, payloadId: string, ordered: boolean) => Promise<void>;
   /** The order's own destination, when the live frame still carries the order. */
   destinationOf: (orderId: string) => string | null;
   /** The same where the upstream changed it since the order was given; null otherwise. */
@@ -115,7 +109,6 @@ export function HeldList({
   onSettle,
   onRedirect,
   onEnterPayloadId,
-  payloadTypeOf,
   destinationOf,
   changedDestinationOf,
   stepsLeftOf,
@@ -358,7 +351,6 @@ export function HeldList({
           row={dialog.row}
           subtitle={heldSubtitle(t, dialog.row, robotOf(dialog.row))}
           facts={<PayloadGrounds row={dialog.row} wallNowMs={wallNowMs} />}
-          payloadType={payloadTypeOf(dialog.row.order_id)}
           onClose={() => setDialog(null)}
           onEnter={onEnterPayloadId}
         />

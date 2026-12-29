@@ -9,7 +9,7 @@ import { fleetRequest as send } from './fleetRest';
  */
 
 /** `GET /missions/held` row. */
-export type HeldMission = components['schemas']['HeldMission'];
+export type HeldMission = components['schemas']['HeldMission'] & { on_mismatch?: string | null };
 
 /** How a person found the payload (`POST /missions/{id}/settle` `outcome`). */
 export type SettleOutcome = 'delivered' | 'returned_to_origin' | 'elsewhere' | 'unknown';

@@ -4691,7 +4691,7 @@ test('held missions - an order whose destination the upstream changed says where
 });
 
 /** The frame's order and mission of a held `row`: `left` of its four steps are still to do. */
-function heldOrderFrame(row: (typeof HELD_ROWS)[number], left: number, [origin, destination] = ['P-1', 'P-8'], payloadType = '') {
+function heldOrderFrame(row: (typeof HELD_ROWS)[number], left: number, [origin, destination] = ['P-1', 'P-8']) {
   return frame({
     missions: [{ mission_id: row.mission_id, state: 'Running', total_tasks: 4, completed_tasks: 4 - left, waiting_for_robot: false }],
     orders: [
@@ -4701,7 +4701,6 @@ function heldOrderFrame(row: (typeof HELD_ROWS)[number], left: number, [origin, 
         state: 'Processing',
         origin,
         destination,
-        payload_type: payloadType,
         source: 'WMS',
         priority: 1,
         mission_ids: [row.mission_id],
@@ -5260,7 +5259,7 @@ test('payload id - a person enters what the label says, and is not shown what th
   // A slip is not sent: it would fail the order for good. The dialog asks for a second look.
   await field.fill('PLT-0024');
   await field.press('Enter');
-  // Its fleet does not answer what its policy is, so the dialog says what holds either way.
+  // Its row does not say what is done with a wrong one, so the dialog says what holds either way.
   await expect(dialog.locator('[data-payload-id-differs]')).toHaveText(`${ko.payloadId.differs} ${ko.payloadId.then.unknown}`);
   await expect(dialog).not.toContainText('PLT-0042');
   await expect(submit).toBeDisabled();
@@ -5276,33 +5275,18 @@ test('payload id - a person enters what the label says, and is not shown what th
   expect(acts).toEqual([{ path: `/missions/${UNREAD_ROW.mission_id}/payload-id`, body: { payload_id: 'PLT-0042' } }]);
 });
 
-// What follows is the payload type's own word, or else the site's policy: the payload waits for a place
-// or is put away, and fails its order, or goes on.
-for (const [onMismatch, result, ofType] of [
-  ['wait', 'waits', false],
-  ['carry_on', 'carried', false],
-  ['put_away', 'put_away', false],
-  ['put_away', 'put_away', true],
+// What follows is as the held row says: the payload waits for a place or is put away, and fails its order,
+// or goes on.
+for (const [onMismatch, result] of [
+  ['wait', 'waits'],
+  ['carry_on', 'carried'],
+  ['put_away', 'put_away'],
 ] as const) {
-  const by = ofType ? ' by its type' : '';
-  test(`payload id - another payload is marked wrong only once the person has looked again, and then ${result}${by}`, async ({ page }) => {
-    const rows = [UNREAD_ROW];
+  test(`payload id - another payload is marked wrong only once the person has looked again, and then ${result}`, async ({ page }) => {
+    const asked = { ...UNREAD_ROW, on_mismatch: onMismatch };
+    const rows = [asked];
     const acts = await mockHeld(page, rows);
-    await page.route(fleetRoute('policy/applied$'), (route) =>
-      route.request().method() === 'OPTIONS'
-        ? route.fulfill({ status: 204, headers: CORS })
-        : route.fulfill({
-            status: 200,
-            headers: CORS,
-            contentType: 'application/json',
-            body: JSON.stringify({ solution: 's', policy: { payload_hold: { on_mismatch: ofType ? 'carry_on' : onMismatch } } }),
-          }),
-    );
-    const type = { name: 'e2e-tote', on_mismatch: ofType ? onMismatch : null };
-    await page.route(/\/api\/v1\/payloads\?/, (route) =>
-      route.fulfill({ json: { items: [type], page: 0, page_size: 100, total: 1 } }),
-    );
-    await mockFleetSocket(page, heldOrderFrame(UNREAD_ROW, 2, undefined, type.name));
+    await mockFleetSocket(page, heldOrderFrame(UNREAD_ROW, 2));
     await page.goto('/fleet');
     await page.locator('[data-kpi="held"]').click();
     await page.locator('[data-held-payload-id]').click();
@@ -5314,7 +5298,7 @@ for (const [onMismatch, result, ofType] of [
     await expect(mark).toBeDisabled();
     await dialog.locator('[data-payload-id-looked]').getByRole('checkbox').check();
     // The act takes the first row away; where the payload waits, the fleet lists it as a wrong one.
-    if (onMismatch === 'wait') rows.push(WRONG_ROW as unknown as typeof UNREAD_ROW);
+    if (onMismatch === 'wait') rows.push(WRONG_ROW as unknown as typeof asked);
     await mark.click();
     await expect(dialog).toBeHidden();
     await expect(page.getByText(ko.payloadId.result[result].replace('{{order}}', UNREAD_ROW.external_id))).toBeVisible();

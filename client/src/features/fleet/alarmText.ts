@@ -324,9 +324,11 @@ export function alarmSentence(
     const values = WORDED_VALUES[code]?.(t, timed) ?? timed;
     const key = `alarm.message.${code}`;
     const context = variantOf(code, params, grade);
+    // A code is only known as it comes, so its key is not checked against the bundle's.
+    const word = t as unknown as (key: string, options: object) => string;
     // Asked without values, i18next hands back the words with their slots as written.
-    const words = t(key, { context, defaultValue: '' });
-    const worded = t(key, { ...values, context, defaultValue: '' });
+    const words = word(key, { context, defaultValue: '' });
+    const worded = word(key, { ...values, context, defaultValue: '' });
     if (worded && !UNFILLED_SLOT.test(worded) && percentsHold(words, values)) return worded;
   }
   return fallback ?? null;

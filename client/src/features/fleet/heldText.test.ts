@@ -113,7 +113,7 @@ describe('held mission words', () => {
   });
 
   it('says why a wrong payload was not put away, in words for each reason the fleet names', () => {
-    const reasons = ['no_port', 'unknown_port', 'port_unusable', 'cannot_put_down', 'no_way', 'not_one_drop', 'not_aboard'];
+    const reasons = ['no_port', 'unknown_port', 'port_unusable', 'cannot_put_down', 'no_way', 'not_one_drop', 'not_aboard', 'held_otherwise', 'stopped_on_the_way'];
     const said = reasons.map((reason) => notPutAwayWhy(t, row({ not_put_away: reason })));
     expect(said).toEqual(Object.values(ko.held.notPutAway.why));
     expect(notPutAwayWhy(t, row({ not_put_away: 'next_year' }))).toBe(ko.held.notPutAway.other);

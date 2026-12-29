@@ -297,11 +297,6 @@ export default function OperationsPanel({
     return (orderId: string) => byOrder.get(orderId) ?? null;
   }, [orders]);
 
-  const payloadTypeOf = useMemo(() => {
-    const byOrder = new Map(orders.map((o) => [o.order_id, o.payload_type ?? '']));
-    return (orderId: string) => byOrder.get(orderId) ?? null;
-  }, [orders]);
-
   // The same where the upstream changed it: an order that was stopped goes there once a person resumes it.
   const changedDestinationOf = useMemo(() => {
     const changed = orders.filter((o) => o.destination_changed_from);
@@ -759,7 +754,6 @@ export default function OperationsPanel({
             onSettle={onSettleHeld ?? (() => Promise.resolve())}
             onRedirect={onRedirectHeld ?? (() => Promise.resolve())}
             onEnterPayloadId={onEnterPayloadId ?? (() => Promise.resolve())}
-            payloadTypeOf={payloadTypeOf}
             destinationOf={destinationOf}
             changedDestinationOf={changedDestinationOf}
             stepsLeftOf={stepsLeftOf}
