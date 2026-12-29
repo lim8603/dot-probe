@@ -15,7 +15,11 @@ and promotes a copy of the live solution that has it; --back promotes one withou
   carried  an order by the template that says no payload type of its own: the fleet's frames name
            drill-tote on it, and it completes
   other    the same with a payload id, and another payload read at the pick: what the template says
-           it carries is a type the robots read, so the robot waits with it for a person
+           it carries is a type the robots read, so the robot waits with it for a person, who
+           sends it on
+  other-put-away  the same on a site that puts such a payload away (put_away_drill.py --set put-away,
+           beside --set here, before the stack is started again): it goes to the port the site
+           names, sent by nobody
 
 Exit 0 = every expectation held.
 """
@@ -28,6 +32,7 @@ import time
 import uuid
 
 import payload_identity_drill as base
+import put_away_drill as away
 from payload_identity_drill import FORK, OTHER, RACK, UPPER, Stopped, World, http
 from priority_policy_drill import API, SEED_SOLUTION, developer, named
 from robot_sim_orders import grpc
@@ -131,7 +136,16 @@ def other(w: Orders) -> None:
     base.fails_as_mismatch(w, order)
 
 
-SCENES = {"carried": carried, "other": other}
+def other_put_away(w: Orders) -> None:
+    uses = away.uses_so_far(w)
+    w.cause(FORK, "scan_other_id", {"id": OTHER})
+    order = by_template(w, base.NAMED)
+    away.goes_away(w)
+    w.check("no person is waited for", w.held(order) is None)
+    away.is_put_away(w, order, uses)
+
+
+SCENES = {"carried": carried, "other": other, "other-put-away": other_put_away}
 
 
 def main() -> int:
