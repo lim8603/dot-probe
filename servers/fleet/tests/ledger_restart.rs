@@ -3040,10 +3040,9 @@ async fn a_hold_a_person_asked_for_is_on_record_and_outlives_a_restart() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    let by = Some("person-1".to_owned());
-    assert_eq!(acts, [(by, Some("held_by_person".to_owned()))]);
-    drop(grpc);
-    drop(fleet);
+    let (by, cause) = ("person-1".to_owned(), "held_by_person".to_owned());
+    assert_eq!(acts, [(Some(by), Some(cause))]);
+    drop((grpc, fleet));
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     let mut host = QueuedHost::new("order-sim", HostSystem::Simulator);
