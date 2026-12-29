@@ -511,6 +511,11 @@ impl WorldContext {
     /// [`Self::starts`] for a move `bound` where it says, each with the start
     /// node of the link the robot leaves by it; `None` for the node it has
     /// reached. None for a robot that is not localized: it sets off from nowhere.
+    ///
+    /// A way to a dock begins at the dock's entry node, where a robot starts its handshake. One
+    /// that stands past it, on the link in, as a robot stopped on its way out does, has only
+    /// the way back out to that node. A robot that does not join links is let drive on: it
+    /// docks its own way. See ADR-094.
     pub(super) fn exits(
         &self,
         input: &RobotInput,
@@ -522,6 +527,10 @@ impl WorldContext {
         if let Some(node) = self.node_at(x, y) {
             return vec![(node.to_owned(), 0.0, None)];
         }
+        let into_dock = match bound {
+            Bound::To(goal) if joins_links(input) => self.dock_at(goal).map(|(at, _)| at),
+            _ => None,
+        };
         match self.graph.departure(
             x,
             y,
@@ -533,6 +542,7 @@ impl WorldContext {
             Some(Departure::AtNode(node)) => vec![(node, 0.0, None)],
             Some(Departure::OnLink(exits)) => exits
                 .into_iter()
+                .filter(|exit| Some(exit.to.as_str()) != into_dock)
                 .filter(|exit| self.may_drive_on(input, (x, y), &exit.from, &exit.to, bound))
                 .map(|exit| (exit.to, exit.left, Some(exit.from)))
                 .collect(),
@@ -1869,5 +1879,7 @@ impl Reach {
     }
 }
 
+#[cfg(test)]
+mod dock_start_tests;
 #[cfg(test)]
 mod tests;
