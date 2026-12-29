@@ -813,6 +813,72 @@ fn a_robot_at_a_cancel_that_names_no_order_is_not_asked_again() {
     assert_eq!(bench.failure(), CANCELLED);
 }
 
+/// Through with the last but still at one before, it would have its next order ended by that.
+#[test]
+fn a_robot_still_at_an_earlier_cancel_gets_no_next_order() {
+    let (mut bench, work, order) = Bench::on_an_order_it_is_not_told_the_id_of();
+    bench.interrupt(&Interrupt::CancelTask {
+        task_id: work.task_id,
+    });
+    let first = bench.unnamed_cancels().remove(0);
+    bench.pass(AGAIN_AFTER);
+    let last = bench.unnamed_cancels().remove(0);
+    bench.lists("cancelOrder", &first, "RUNNING");
+    bench.lists("cancelOrder", &last, "FAILED");
+    bench.hold(&order, 4);
+    assert!(bench.report().completed_tasks.contains(&work.task_id));
+    let mut next = task(&["C", "D"], 1);
+    next.task_id = Uuid::from_u128(8);
+    assert_eq!(reason(bench.dispatch(&next)), BUSY);
+    bench.stay(CANCEL_WITHIN);
+    assert_eq!(
+        bench.unnamed_cancels(),
+        Vec::<String>::new(),
+        "it is at one"
+    );
+
+    bench.state["instantActionStates"] = json!([]);
+    bench.lists("cancelOrder", &first, "FINISHED");
+    bench.lists("cancelOrder", &last, "FAILED");
+    bench.say();
+    let _ = bench.dispatch(&next);
+    assert_eq!(bench.orders().len(), 1);
+}
+
+/// The end of an order is told once: a later ask for it the robot comes to afterwards does
+/// not have the fleet take the order up again, nor ask for its end anew.
+#[test]
+fn a_late_cancel_does_not_bring_back_an_order_that_is_over() {
+    for says in ["WAITING", "RUNNING"] {
+        let (mut bench, work, _) = Bench::on_an_order_it_is_not_told_the_id_of();
+        let cancel = Interrupt::CancelTask {
+            task_id: work.task_id,
+        };
+        bench.interrupt(&cancel);
+        let first = bench.unnamed_cancels().remove(0);
+        bench.pass(AGAIN_AFTER);
+        let last = bench.unnamed_cancels().remove(0);
+        bench.lists("cancelOrder", &first, "FINISHED");
+        bench.clear_order();
+        assert_eq!(bench.failure(), CANCELLED);
+
+        bench.lists("cancelOrder", &last, says);
+        bench.say();
+        assert_eq!(bench.report().executing_task, None, "{says}");
+        assert!(!bench.interrupt(&cancel), "{says}: it holds no such task");
+        bench.stay(CANCEL_WITHIN);
+        assert_eq!(bench.unnamed_cancels(), Vec::<String>::new(), "{says}");
+        bench.state["instantActionStates"] = json!([]);
+        bench.lists("cancelOrder", &last, "FAILED");
+        bench.say();
+        assert!(bench.events().is_empty(), "{says}: its end was told");
+        let mut next = task(&["A", "B"], 1);
+        next.task_id = Uuid::from_u128(8);
+        let _ = bench.dispatch(&next);
+        assert_eq!(bench.orders().len(), 1, "{says}");
+    }
+}
+
 /// Each ask is one more the robot has to be through with, so they go out further and further
 /// apart: a robot whose word takes longer than that between two would never be through.
 #[test]

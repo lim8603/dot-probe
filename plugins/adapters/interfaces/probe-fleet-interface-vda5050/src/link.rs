@@ -672,9 +672,12 @@ impl RobotLink {
             let _ = answer.send(refused(ROUTE_DIFFERS));
         }
         // An order let go of for a cancel it is still at is not over: the fleet asks for that
-        // cancel once more, and one refused would make it forget why it was sent.
+        // cancel once more, and one refused would make it forget why it was sent. One whose end
+        // was told is: what is left of its cancels is kept beside it (see [`Past`]).
+        let past = self.past.as_ref();
+        let is_past = past.is_some_and(|past| past.order.id() == state.order_id);
         if self.job.is_none()
-            && (under_way(&state) || charges_for_order(&state) || at_cancel_in(&state))
+            && (under_way(&state) || charges_for_order(&state) || at_cancel_in(&state) && !is_past)
             && let Some(order) = OrderBook::resumed(&state)
             && let Some((task, attempt)) = crate::order::task_of(order.id())
         {
