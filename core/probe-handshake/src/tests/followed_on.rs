@@ -47,6 +47,22 @@ fn a_run_that_stays_docked_leaves_only_the_drive_out() {
     }
 }
 
+/// One whose robot leaves the work while it still waits for the equipment ends at once where
+/// the robot stands, as one that was to come out of the dock first does.
+#[test]
+fn a_run_begun_docked_that_is_left_while_it_links_up_ends_there() {
+    let mut world = World::new(Direction::Receive, Script::default());
+    world.link = false;
+    let mut executor = Executor::new(receive_plan(3), 0).unwrap();
+    executor.start_docked();
+    executor.step(&world.inputs(), &mut world.events);
+    assert!(!executor.is_over());
+    executor.leave();
+    let out = executor.step(&world.inputs(), &mut world.events);
+    assert!(executor.is_over(), "at once");
+    assert_eq!(out.drive, None);
+}
+
 /// One that fails before its payload moves comes out all the same, as nothing follows it.
 #[test]
 fn a_run_told_to_stay_that_fails_comes_out() {

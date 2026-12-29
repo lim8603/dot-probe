@@ -2,7 +2,10 @@
 //! before, and starts the next where it stands.
 
 use super::*;
-use crate::port_work::{Fork, NO_DOCKED_START, NOT_DOCKED, NOT_FOLLOWED_ON, StaysInDock};
+use crate::port_work::{
+    CANNOT_LOOK_IN, Fork, NO_DOCKED_START, NOT_DOCKED, NOT_FOLLOWED_ON, NOT_LEFT_DOCKED,
+    StaysInDock,
+};
 
 /// A pick or drop on `route` at the dock `B` of `on`, by a protocol that takes the next up
 /// there or not.
@@ -92,7 +95,51 @@ fn work_starts_docked_only_where_the_robot_stands_docked_for_it() {
         let not_there = from_there(direction, &["B"], false, &on);
         let refused_port = refused(&mut link, &not_there);
         assert_eq!(refused_port.as_deref(), Some(NOT_FOLLOWED_ON));
+        // As one started since, or one whose last work there did not end well.
+        let unknown = refused(&mut link, &there);
+        assert_eq!(unknown.as_deref(), Some(NOT_LEFT_DOCKED));
+        link.sense_left_docked(true);
         assert_eq!(refused(&mut link, &there), None, "{direction:?}");
+    }
+}
+
+/// A robot that looks into a port from the entry node before it goes in neither stays in the
+/// dock for the next transfer nor starts one there: it would find out only once it had begun.
+/// Where the port trades signals it needs no look.
+#[test]
+fn a_robot_that_looks_in_from_the_entry_node_does_not_follow_on_without_signals() {
+    let on = docked("f1");
+    for signals in [false, true] {
+        let mut link = ready(&on);
+        link.identity.docking.looks_in = true;
+        link.sense_left_docked(true);
+        let at = contact(&link, &on);
+        link.sense_pose(at);
+        let mut there = from_there(TransferDirection::Receive, &["B"], true, &on);
+        if !signals {
+            let name = "Probe standard signal-less transfer";
+            let mut body = probe_world::protocol::seeded_body(SEED, name).unwrap();
+            body.follow_on = true;
+            let protocol = PinnedProtocol::new("s-1".into(), 1, "NONE".into(), false, body);
+            let receive = TransferDirection::Receive;
+            let mut request = port_task(&task(1), receive, Some(protocol), &on.0);
+            request.route = vec!["B".to_owned()];
+            request.equipment.as_mut().expect("a step").already_docked = true;
+            there = request;
+        }
+        let why = refused(&mut link, &there);
+        assert_eq!(why.as_deref(), (!signals).then_some(CANNOT_LOOK_IN));
+
+        let mut link = ready(&on);
+        link.identity.docking.looks_in = true;
+        let mut first = there;
+        first.route = vec!["A".to_owned(), "B".to_owned()];
+        first.equipment.as_mut().expect("a step").already_docked = false;
+        first.stay_docked = true;
+        let Dispatch::Take(job) = link.offer(&first) else {
+            panic!("the work is taken");
+        };
+        assert_eq!(job.stays, signals);
     }
 }
 
@@ -113,6 +160,7 @@ fn work_does_not_start_docked_where_the_robot_may_not_leave() {
     let why = StaysInDock::DeviceMoves.to_string();
     assert_eq!(refused(&mut link, &there), Some(why));
     link.sense_device(false);
+    link.sense_left_docked(true);
     assert_eq!(refused(&mut link, &there), None);
 }
 

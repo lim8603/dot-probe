@@ -341,7 +341,10 @@ impl DoorWork {
                     commands.finished =
                         Some(result.map_err(|f| dispatch::door_report(&f, &self.equipment_id)));
                 }
-                Event::StepEntered(_) | Event::TransferFault(_) | Event::PayloadAstray => {}
+                Event::StepEntered(_)
+                | Event::TransferFault(_)
+                | Event::PayloadAstray
+                | Event::DeviceAstray => {}
             }
         }
         commands

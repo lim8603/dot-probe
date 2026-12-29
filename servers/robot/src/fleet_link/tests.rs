@@ -4326,6 +4326,19 @@ fn a_drive_out_of_a_dock_is_refused_while_the_robot_may_not_leave_it() {
     link.sense_device(true);
     let refused = refusal(&mut link, &navigate(&task(2), "m1", &["B", "A"], &on.0));
     assert_eq!(refused, StaysInDock::DeviceMoves.to_string());
+    let there = pb::DispatchRequest {
+        route: vec!["B".to_owned()],
+        ..charge(&task(3), &on.0)
+    };
+    let contact = link
+        .layouts
+        .node(Some(&bundle_ref(&on.0)), "B")
+        .expect("the contact node");
+    link.sense_pose(Pose::new(contact.0, contact.1, 0.0));
+    assert_eq!(
+        refusal(&mut link, &there),
+        StaysInDock::DeviceMoves.to_string()
+    );
     take(&mut link, &navigate(&task(2), "m1", &["A", "B"], &on.0));
 }
 

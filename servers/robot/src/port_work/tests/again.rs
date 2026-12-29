@@ -17,7 +17,7 @@ pub(super) fn docked_at(spec: &PortSpec, loaded: bool) -> SimRobot {
 }
 
 /// A port that trades no signals, holding a payload or free.
-fn rack(material: bool) -> PortSpec {
+pub(super) fn rack(material: bool) -> PortSpec {
     let body = probe_world::protocol::seeded_body(
         probe_world::seeded::SOLUTION_MIGRATIONS,
         "Probe standard signal-less transfer",

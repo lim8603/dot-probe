@@ -251,6 +251,8 @@ struct SimRobot {
     senses_load: bool,
     /// The slot the last work in the dock was for, where that is another.
     left_slot: Option<OtherSlot>,
+    /// Its other slots hold what the fleet says they do.
+    others_agree: bool,
     /// The work reported a load otherwise than the transfer.
     load_mismatch: bool,
     /// The work reported no payload at the port.
@@ -403,6 +405,7 @@ impl SimRobot {
             pio_stale: false,
             senses_load: true,
             left_slot: None,
+            others_agree: true,
             load_mismatch: false,
             payload_absent: false,
             stage_timeouts: Vec::new(),
@@ -487,6 +490,7 @@ impl SimRobot {
                 Some(OtherSlot(load)) => load,
                 None => self.senses_load.then_some(self.loaded),
             },
+            others_agree: self.others_agree,
             pose: self.pose,
             duty: self.duty,
             completed: &self.completed,
@@ -1196,6 +1200,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             pio: PioHeard::default(),
             own_load: Some(false),
             left_load: Some(false),
+            others_agree: true,
             pose,
             duty: DutySample {
                 run: RobotRunState::Idle,
@@ -1411,6 +1416,7 @@ mod charge;
 mod error_signal;
 mod follow_on;
 mod fork;
+mod leaving;
 mod midway;
 #[cfg(feature = "virtual")]
 mod on_a_robot;

@@ -14,10 +14,12 @@
 //! lines from one that still shows the equipment before them. See ADR-108.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use probe_device::{PioPeer, PioPort, PioSample};
 
 use crate::exchange::{LatestReader, LatestWriter};
+use crate::process::DEVICE_STALE_MS;
 use crate::safety_thread::SafetyInputs;
 use crate::write_turn::{RequestTurns, WriteTurn, WriteTurns};
 
@@ -37,6 +39,8 @@ pub struct PioHeard {
     pub sample: Option<PioSample>,
     /// Successful reads so far: a count that stops moving means a silent module.
     pub reads: u64,
+    /// When the module was last read; `None` before its first read.
+    pub read_at: Option<Instant>,
     /// The module refused the declared peer (a medium it does not speak, an address it
     /// cannot use); it talks to no one until a different peer is declared.
     pub refused: bool,
@@ -80,10 +84,16 @@ impl PioHandle {
         self.turns.asked()
     }
 
-    /// What the module last heard, and whether it answers the latest declaration.
+    /// What the module last heard, and whether it answers the latest declaration. No sample
+    /// from a module that has been silent for [`DEVICE_STALE_MS`] or refused its peer: what
+    /// it heard before tells nothing of the equipment now.
     pub fn heard(&mut self) -> PioHeard {
         let heard = self.heard.read();
+        let silent = heard
+            .read_at
+            .is_none_or(|at| at.elapsed().as_millis() >= u128::from(DEVICE_STALE_MS));
         PioHeard {
+            sample: heard.sample.filter(|_| !silent && !heard.refused),
             stale: !heard.answers.answers(self.asked()),
             ..heard
         }
@@ -158,6 +168,7 @@ impl PioDevice {
         self.heard.publish(PioHeard {
             sample,
             reads: self.reads,
+            read_at: Some(Instant::now()),
             refused: self.refused,
             answers: self.turns.cycle(turn),
             stale: false,

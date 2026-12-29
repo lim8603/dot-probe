@@ -183,7 +183,8 @@ fn a_reading_names_the_slot_of_the_payload() {
     assert_eq!(said.slot, "right");
 }
 
-/// A model whose devices work through its front and its left side.
+/// A model of the slots `front` and `side`, whose devices work through its front and its left
+/// side.
 const TWO_FACES: &str = r#"
 [robot]
 name = "two-faces"
@@ -199,6 +200,16 @@ angle_rad = 0.0
 
 [[transfer_sides]]
 angle_rad = 1.5707963
+
+[[deck]]
+slot = "front"
+id = "conveyor-front"
+type = "virtual_conveyor"
+
+[[deck]]
+slot = "side"
+id = "conveyor-side"
+type = "virtual_conveyor"
 "#;
 
 /// A robot of the slots `front` and `side` that runs by [`TWO_FACES`], ready on `on`.
@@ -296,17 +307,77 @@ fn the_faces_of_a_slot_wait_for_the_payload_it_took_in() {
     }
 }
 
-/// A deck that turns a slot by a face none of the robot's devices works through is refused
-/// whole, and said to be: the robot goes by the faces of its model.
+/// A slot set to a face none of the robot's devices works through is said to be refused, and
+/// takes no transfer: the faces of the model would let it work by one that is not its own. So
+/// is one the deck leaves out while it names a slot the robot does not have. The others work
+/// by the faces set for them.
 #[test]
-fn a_deck_with_a_face_the_robot_does_not_work_through_is_refused() {
+fn a_slot_whose_faces_are_refused_takes_no_transfer() {
     let on = docked("f1");
-    let mut link = of_two_faces(&on);
-    set(&mut link, &deck(&[("front", 0), ("side", 3_141)]), 1);
-    assert_eq!(turned(&link), [vec![0, 1_571], vec![0, 1_571]]);
-    let refused = report(&link).refused;
-    let refused: Vec<&str> = refused.iter().map(|why| why.path.as_str()).collect();
-    assert_eq!(refused, ["deck"]);
+    for wrong in [("side", 3_141), ("Side", 1_571)] {
+        let mut link = of_two_faces(&on);
+        set(&mut link, &deck(&[("front", 0), wrong]), 1);
+        let said = report(&link).refused;
+        let said: Vec<&str> = said.iter().map(|why| why.path.as_str()).collect();
+        assert_eq!(said, ["deck"], "{wrong:?}");
+        assert_eq!(turned(&link)[0], [0], "{wrong:?}");
+        for direction in [PICK, DROP] {
+            let why = refused(&mut link, &transfer(direction, "side", true, &on));
+            let why = why.expect("refused");
+            assert!(why.contains("faces") && why.contains("side"), "{why}");
+        }
+        assert_eq!(
+            refused(&mut link, &transfer(PICK, "front", true, &on)),
+            None,
+            "{wrong:?}"
+        );
+
+        let mut link = of_two_faces(&on);
+        set(&mut link, &deck(&[("front", 0), wrong]), 1);
+        set(&mut link, &deck(&[("front", 1_571), ("side", 0)]), 2);
+        assert_eq!(report(&link).refused, []);
+        assert_eq!(refused(&mut link, &transfer(PICK, "side", true, &on)), None);
+    }
+}
+
+/// Where the sensor of its slot cannot tell, or it has none, a transfer is judged by the
+/// fleet's word of that slot: a pick into one it says is laden would push two together. What
+/// neither knows is taken, as ever.
+#[test]
+fn a_transfer_is_judged_by_the_fleets_word_where_no_sensor_tells() {
+    let on = docked("f1");
+    let word = |state: pb::LoadState, laden: Option<&str>, unknown: &[&str]| pb::LoadAboard {
+        state: state.into(),
+        payloads: laden
+            .map(|slot| pb::AboardPayload {
+                payload: "tote".into(),
+                slot: slot.into(),
+            })
+            .into_iter()
+            .collect(),
+        unknown_slots: unknown.iter().map(|&slot| slot.to_owned()).collect(),
+    };
+    let (laden, empty) = (pb::LoadState::Laden, pb::LoadState::Empty);
+    for (direction, load, taken) in [
+        (PICK, word(laden, Some("right"), &[]), false),
+        (PICK, word(laden, Some("left"), &[]), true),
+        (PICK, word(empty, None, &[]), true),
+        (DROP, word(laden, Some("right"), &[]), true),
+        (DROP, word(laden, Some("left"), &[]), false),
+        (DROP, word(empty, None, &[]), false),
+        (PICK, word(pb::LoadState::Unknown, None, &["right"]), true),
+        (DROP, word(pb::LoadState::Unknown, None, &["right"]), true),
+    ] {
+        for senses_load in [false, true] {
+            let mut link = of_slots(&[("left", true), ("right", senses_load)], &on);
+            let request = pb::DispatchRequest {
+                load: Some(load.clone()),
+                ..transfer(direction, "right", false, &on)
+            };
+            let why = refused(&mut link, &request);
+            assert_eq!(why.is_none(), taken, "{direction:?} {load:?}: {why:?}");
+        }
+    }
 }
 
 /// A robot of several slots names them as it announces itself, and one of a single slot

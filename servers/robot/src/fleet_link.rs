@@ -100,7 +100,7 @@ use crate::layout_store::{Dock, LayoutStore, PathRefusal};
 use crate::payload_scan::PayloadRead;
 use crate::port_work::{
     DockingModel, Fork, IN_THE_DOCK, MIDWAY_NOT_DOCKED, NO_DOCKED_START, NOT_A_DOCK, NOT_DOCKED,
-    StaysInDock, inside, takes_next_docked,
+    NOT_LEFT_DOCKED, StaysInDock, inside,
 };
 
 /// Why the robot refuses to cancel a task in a handshake with equipment.
@@ -725,6 +725,8 @@ pub struct Link {
     /// The transfer device moved as work was last offered. See
     /// [`sense_device`](Self::sense_device).
     device_moves: bool,
+    /// See [`sense_left_docked`](Self::sense_left_docked).
+    left_docked: bool,
     /// How far along the route of the last take the robot has got.
     progress: Option<RouteProgress>,
     /// The route of the last dispatch taken; the robot holds it only while it is
@@ -803,6 +805,7 @@ impl Link {
             pose: None,
             stays: None,
             device_moves: false,
+            left_docked: false,
             progress: None,
             route: None,
             door: None,
@@ -1372,10 +1375,12 @@ impl Link {
             let there = (job.equipment.as_ref())
                 .is_some_and(|step| step.direction.is_none() || step.already_docked);
             let stays = self.stays.filter(|_| job.drives() || there);
-            let follows_on = (job.equipment.as_ref()).is_some_and(|step| step.already_docked);
-            let moves = || (job.drives() || follows_on) && moving();
+            let moves = || (job.drives() || there) && moving();
+            let follows =
+                (job.equipment.as_ref()).is_some_and(|step| step.already_docked && !step.midway);
             match stays.or_else(|| moves().then_some(StaysInDock::DeviceMoves)) {
                 Some(stays) => Err(stays.to_string()),
+                None if follows && !self.left_docked => Err(NOT_LEFT_DOCKED.to_owned()),
                 None => Ok(job),
             }
         };
@@ -1519,8 +1524,7 @@ impl Link {
         // Kept in a dock whose equipment takes nothing up there, or with its fork under the
         // payload, it would be in the way of both: it comes out as it does unasked.
         let follows_on = |step: &EquipmentStep| {
-            step.direction.is_none()
-                || (self.identity.docking.follows_on() && takes_next_docked(step))
+            step.direction.is_none() || self.identity.docking.follows_on_at(step).is_ok()
         };
         let stays = msg.stay_docked && equipment.as_ref().is_some_and(follows_on);
         Ok(Job {
@@ -1579,10 +1583,28 @@ impl Link {
                 {
                     return Err(NO_DOCKED_START.to_owned());
                 }
+                if let Some(slot) = &step.slot
+                    && self.settings.refuses_faces_of(slot)
+                {
+                    return Err(format!(
+                        "equipment.slot: the faces set for the slot `{slot}` are none this \
+                         robot works through"
+                    ));
+                }
                 // A pick onto a payload the robot carries would push two together. One
                 // part way may read either way.
                 let aboard = self.aboard.iter().find(|aboard| aboard.slot == step.slot);
                 let load = aboard.and_then(|aboard| aboard.load);
+                // Of a named slot whose sensor cannot tell, or that has none, the fleet's
+                // word does.
+                let load = load.or_else(|| {
+                    let told = load_aboard_from_pb(msg.load.as_ref());
+                    match told.in_slot(step.slot.as_deref()?) {
+                        LoadAboard::Laden(_) => Some(true),
+                        LoadAboard::Empty => Some(false),
+                        LoadAboard::Unknown | LoadAboard::PartlyKnown(_) => None,
+                    }
+                });
                 match (kind, load.filter(|_| !step.midway)) {
                     ("pick", Some(true)) => {
                         return Err(ALREADY_CARRYING.to_owned());
@@ -2520,6 +2542,13 @@ impl Link {
     /// dock, as one started there, drives out of it only with the device at rest.
     pub fn sense_device(&mut self, moves: bool) {
         self.device_moves = moves;
+    }
+
+    /// Whether the robot stands docked where its last work ended well, with neither people
+    /// nor an emergency stop at it since: only then does another transfer start there. One
+    /// started since does not know of that work.
+    pub fn sense_left_docked(&mut self, left: bool) {
+        self.left_docked = left;
     }
 
     /// What the fleet's cancel sets to stop the charge the handshake under way runs.

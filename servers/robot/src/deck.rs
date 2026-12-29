@@ -1,6 +1,7 @@
 //! The payload deck: the slots a robot carries payloads in, each with a transfer
 //! device and, where it has one, a load sensor of its own.
 
+use probe_fleet_interface::types::LoadAboard;
 use probe_robot::Load;
 use probe_runtime::attachment_runtime::AttachmentEnds;
 use probe_runtime::control_runtime::RuntimeMode;
@@ -68,11 +69,40 @@ impl Deck {
         slots.map(|slot| (slot.name.as_deref(), slot.load()))
     }
 
-    /// Whether a transfer device moves now.
+    /// The slot whose transfer device moves now; `None` with all of them at rest.
     #[must_use]
-    pub fn moves(&self) -> bool {
+    pub fn moving(&self) -> Option<&DeckSlot> {
         let mut slots = self.slots.iter();
-        slots.any(|slot| slot.ends.mode() == RuntimeMode::Active)
+        slots.find(|slot| slot.ends.mode() == RuntimeMode::Active)
+    }
+
+    /// Whether each named slot but `own` is known to hold what the fleet says it does in
+    /// `told`: a payload that its sensor and the fleet's word do not agree on, or that
+    /// neither knows of, may hang between the robot and the port it stands at. A slot with
+    /// no sensor goes by the fleet's word.
+    #[must_use]
+    pub fn agrees_beside(&self, own: Option<&str>, told: &LoadAboard) -> bool {
+        self.slots.iter().all(|slot| {
+            let Some(name) = slot.name.as_deref().filter(|name| Some(*name) != own) else {
+                return true;
+            };
+            match told.in_slot(name) {
+                LoadAboard::Unknown | LoadAboard::PartlyKnown(_) => false,
+                _ if !slot.senses_load => true,
+                LoadAboard::Empty => slot.load() == Load::Absent,
+                LoadAboard::Laden(_) => slot.load() == Load::Present,
+            }
+        })
+    }
+
+    /// Whether the sensor of a named slot reads a payload where the fleet says in `told`
+    /// that there is none.
+    #[must_use]
+    pub fn carries_untold(&self, told: &LoadAboard) -> bool {
+        self.slots.iter().any(|slot| {
+            let empty = |name: &str| told.in_slot(name) == LoadAboard::Empty;
+            slot.name.as_deref().is_some_and(empty) && slot.load() == Load::Present
+        })
     }
 
     /// What the robot makes of its load as a whole: a payload in any slot is one
@@ -146,6 +176,40 @@ mod tests {
         ]);
         assert_eq!(deck.load(), Unknown);
         assert_eq!(Deck::default().load(), Unknown, "no transfer device");
+    }
+
+    /// What each slot beside a transfer's own reads must be what the fleet says of it.
+    #[test]
+    fn a_slot_agrees_with_the_fleet_only_where_both_know_the_same() {
+        use probe_fleet_interface::types::AboardPayload;
+        let tote = |slot: &str| AboardPayload::new(Some("tote".into()), Some(slot.into()));
+        let laden = || LoadAboard::Laden(vec![tote("left")]);
+        let unknown = || LoadAboard::of_slots(Vec::new(), vec!["left".into()]);
+        for (senses, reads, told, agrees, untold) in [
+            (true, Some(true), laden(), true, false),
+            (true, Some(false), laden(), false, false),
+            (true, None, laden(), false, false),
+            (true, Some(false), LoadAboard::Empty, true, false),
+            (true, Some(true), LoadAboard::Empty, false, true),
+            (true, None, LoadAboard::Empty, false, false),
+            (true, Some(false), unknown(), false, false),
+            (true, Some(true), LoadAboard::Unknown, false, false),
+            (false, None, laden(), true, false),
+            (false, None, LoadAboard::Empty, true, false),
+            (false, None, unknown(), false, false),
+        ] {
+            let deck = Deck::new(vec![
+                slot(Some("left"), senses, reads),
+                slot(Some("right"), true, None),
+            ]);
+            let case = format!("{senses} {reads:?} {told:?}");
+            assert_eq!(deck.agrees_beside(Some("right"), &told), agrees, "{case}");
+            assert_eq!(deck.carries_untold(&told), untold, "{case}");
+        }
+        // One slot without a name is the transfer's own.
+        let one = Deck::new(vec![slot(None, true, Some(true))]);
+        assert!(one.agrees_beside(None, &LoadAboard::Empty));
+        assert!(!one.carries_untold(&LoadAboard::Empty));
     }
 
     #[test]

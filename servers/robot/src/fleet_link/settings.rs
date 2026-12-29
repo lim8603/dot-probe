@@ -154,6 +154,8 @@ pub(super) struct HeldSettings {
     /// The slots of the payload deck the robot goes by now: those of `settings` once they no
     /// longer wait, as how it docks does.
     deck: Vec<DeckSlot>,
+    /// The slots of the payload deck whose faces the robot could not take.
+    unfaced: Vec<String>,
 }
 
 /// The groups of `set` with a value that how the robot docks is held back in.
@@ -166,9 +168,9 @@ fn docking_of(set: &ModelSettings) -> ModelSettings {
     }
 }
 
-/// Whether each face of `deck` is one the transfer devices of `model` work through: turned to
-/// the equipment by another, the robot would have none there.
-fn works_through(model: &ModelConfig, deck: &[DeckSlot]) -> bool {
+/// The slots of `deck` with a face the transfer devices of `model` do not work through:
+/// turned to the equipment by it, the robot would have none there.
+fn faced_away(model: &ModelConfig, deck: &[DeckSlot]) -> Vec<String> {
     // Checked as the file was read and the setting taken; none is a device at the front.
     let mut faces = model.transfer_sides().unwrap_or_default();
     if faces.is_empty() {
@@ -179,8 +181,22 @@ fn works_through(model: &ModelConfig, deck: &[DeckSlot]) -> bool {
         let near = |side: &TransferSide| delta_theta(side.angle_rad, face).abs() < SAME_FACE_RAD;
         faces.iter().any(near)
     };
-    let mut set = deck.iter().flat_map(|slot| &slot.transfer_mrad);
-    set.all(|&mrad| has(mrad))
+    let away = |slot: &&DeckSlot| !slot.transfer_mrad.iter().all(|&mrad| has(mrad));
+    let slots = deck.iter().filter(away);
+    slots.map(|slot| slot.slot.clone()).collect()
+}
+
+/// The slots of `model` that `deck` does not name, where it names one the model does not
+/// have: a name written wrong would leave the slot it was meant for with every face.
+fn misnamed(model: &ModelConfig, deck: &[DeckSlot]) -> Vec<String> {
+    let devices = model.transfer_devices();
+    let has: Vec<&str> = devices.filter_map(|(slot, _)| slot).collect();
+    if has.is_empty() || deck.iter().all(|set| has.contains(&set.slot.as_str())) {
+        return Vec::new();
+    }
+    let unset = |name: &&str| !deck.iter().any(|set| set.slot == *name);
+    let slots = has.into_iter().filter(unset);
+    slots.map(str::to_owned).collect()
 }
 
 impl HeldSettings {
@@ -242,6 +258,12 @@ impl HeldSettings {
         set.map_or(&[], |set| set.transfer_mrad.as_slice())
     }
 
+    /// Whether the robot could not take the faces the fleet set for the slot `slot`. Which
+    /// face its payload passes through is not known then, and no transfer may guess one.
+    pub(super) fn refuses_faces_of(&self, slot: &str) -> bool {
+        self.unfaced.iter().any(|unfaced| unfaced == slot)
+    }
+
     /// What the fleet set, without what the robot refused of it.
     pub(super) const fn settings(&self) -> Option<&RobotSettings> {
         self.settings.as_ref()
@@ -265,7 +287,8 @@ impl HeldSettings {
     /// Drive settings it cannot take leave those it held in force, for the work it is
     /// on: its own file knows neither the site's speeds nor what each payload allows,
     /// and may let it drive faster. New work is refused meanwhile. Any other group it
-    /// cannot take leaves the robot to its file for that group.
+    /// cannot take leaves the robot to its file for that group, but for the faces of a
+    /// slot: the file knows none, and the slot takes no work until it is set right.
     pub(super) fn take(&mut self, sent: &pb::RobotSettings, hash: &str) -> Option<RobotSettings> {
         let (mut settings, mut refused) = settings_from_pb(sent);
         self.hash = if hash.is_empty() {
@@ -282,11 +305,15 @@ impl HeldSettings {
                 .map(|group| SettingRefused::new(group, refusal::UNSUPPORTED))
                 .collect(),
         };
-        if let Some(model) = &self.model
-            && !works_through(&model.laid, &settings.deck)
-        {
-            settings.deck.clear();
-            refused.push(SettingRefused::new("deck", refusal::CONFLICTS));
+        self.unfaced.clear();
+        if let Some(model) = &self.model {
+            let mut away = faced_away(&model.laid, &settings.deck);
+            away.extend(misnamed(&model.laid, &settings.deck));
+            if !away.is_empty() {
+                settings.deck.retain(|slot| !away.contains(&slot.slot));
+                refused.push(SettingRefused::new("deck", refusal::CONFLICTS));
+            }
+            self.unfaced = away;
         }
         // A departure angle refused as it was read is refused again where the file's own
         // does not fit either.

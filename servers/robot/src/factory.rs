@@ -1017,6 +1017,14 @@ pub fn senses_every_load(config: &ModelConfig) -> bool {
     devices.peek().is_some() && devices.all(|(_, device)| senses_load(device))
 }
 
+/// Whether a payload sensor looks into a port that trades no signals from the entry node of
+/// its dock.
+#[must_use]
+pub fn looks_into_ports(config: &ModelConfig) -> bool {
+    let mut devices = config.devices.iter();
+    devices.any(|device| device.kind == PAYLOAD_SCAN)
+}
+
 /// Whether the transfer device `section` names has a load sensor of its own,
 /// which tells the fleet whether the robot carries a payload: a virtual conveyor
 /// always, a virtual lift when it says `load_sensor = true`.

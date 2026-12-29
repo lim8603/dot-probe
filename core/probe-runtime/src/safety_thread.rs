@@ -4385,8 +4385,7 @@ mod tests {
         let mut judge = |verdict, now| {
             let mut raw = ActiveAlarms::NONE;
             // As the safety loop runs it, before the test, through it and after it.
-            let verdict =
-                assert_no_alloc(|| test.judge(verdict, &inputs, fields, now, &mut raw));
+            let verdict = assert_no_alloc(|| test.judge(verdict, &inputs, fields, now, &mut raw));
             (verdict, raised(&raw))
         };
         assert_eq!(judge(BootVerdict::Pending, 0).0, BootVerdict::Pending);

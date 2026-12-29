@@ -424,6 +424,7 @@ pub fn docking_model(config: &ModelConfig) -> Result<DockingModel, Box<dyn std::
         tuning: config.leg_tuning()?,
         fork: fork.as_ref().map(Fork::from),
         senses_load: factory::senses_every_load(config),
+        looks_in: factory::looks_into_ports(config),
     })
 }
 
