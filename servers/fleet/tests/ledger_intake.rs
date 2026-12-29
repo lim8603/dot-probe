@@ -1625,6 +1625,255 @@ async fn a_report_reaches_the_upstream_only_once_it_is_committed() {
     assert_eq!(orders_for(&pool, &ext).await[0].1, "processing");
 }
 
+/// The active lease is one row: the tests that take it run one at a time.
+static LEASE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const LEASE_TTL: Duration = Duration::from_secs(30);
+
+/// Passes the lease to run `holder`, whoever has it.
+async fn pass_lease(pool: &PgPool, holder: Uuid) {
+    let ledger = Ledger::from_pool(pool.clone());
+    let seen = ledger.lease_holder().await.unwrap().map(|h| h.renewals);
+    let taken = tokio::time::timeout(
+        Duration::from_secs(5),
+        ledger.try_take_lease(holder, "host-t", LEASE_TTL, seen),
+    )
+    .await
+    .expect("taking the lease does not wait for a run that lost it")
+    .unwrap();
+    assert!(taken.is_some(), "nobody else asks for it");
+}
+
+/// A pool of `connections` through a [`Proxy`] to the database at `url`.
+async fn proxied(url: &str, connections: u32) -> (Proxy, PgPool) {
+    let options = PgConnectOptions::from_str(url).unwrap();
+    let proxy = Proxy::start((options.get_host().to_owned(), options.get_port())).await;
+    let pool = PgPoolOptions::new()
+        .max_connections(connections)
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy_with(options.host("127.0.0.1").port(proxy.addr.port()));
+    (proxy, pool)
+}
+
+/// An order the ledger holds as received, under a fresh id.
+async fn received(pool: &PgPool) -> (String, Uuid) {
+    let ext = external_id(PREFIX);
+    let order_id = Uuid::new_v4();
+    let order =
+        probe_host_interface::HostOrder::new(&ext, "A", "B", "tote").with_order_id(order_id);
+    Ledger::from_pool(pool.clone())
+        .record_order(&order, "simulator", "order_simulator", None)
+        .await
+        .unwrap();
+    (ext, order_id)
+}
+
+fn processing(ext: &str, order_id: Uuid) -> OrderStatusReport {
+    OrderStatusReport::new(ext, order_id, HostOrderState::Processing, 1_234)
+}
+
+/// What a run held back while it could not write is not written once its lease passed to
+/// another: the new holder goes by the rows as it left them, the upstream hears nothing, no
+/// robot command finds its order written, and the writer stops rather than try for ever.
+#[tokio::test]
+async fn a_run_whose_lease_passed_on_writes_nothing_it_held_back() {
+    let _serial = LEASE.lock().await;
+    let Some((url, pool)) = ledger().await else {
+        return;
+    };
+    let (old, new) = (Uuid::new_v4(), Uuid::new_v4());
+    pass_lease(&pool, old).await;
+    let (ext, order_id) = received(&pool).await;
+    let (proxy, proxied) = proxied(&url, 2).await;
+    proxy.cut();
+
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let fenced = Ledger::from_pool(proxied).fenced_by(old);
+    let (mut port, mut outbox) = ledger_outbox::spawn(&fenced, host.clone());
+    port.report_status(&processing(&ext, order_id)).unwrap();
+    let robot_id = Uuid::new_v4();
+    let (done, confirmed) = tokio::sync::oneshot::channel();
+    outbox.payload(ledger_outbox::PayloadRow {
+        robot_id,
+        aboard: true,
+        slots: Vec::new(),
+        order_id: Some(order_id),
+        actor: None,
+        done: Some(done),
+    });
+    outbox.offer(Vec::new());
+    wait_until("the writer to find the database gone", || {
+        outbox.ledger_down()
+    })
+    .await;
+
+    pass_lease(&pool, new).await;
+    proxy.restore();
+    let confirmed = tokio::time::timeout(WAIT, confirmed)
+        .await
+        .expect("the writer lets go of what it cannot write");
+    assert!(confirmed.is_err(), "confirmed with the lease another's");
+    assert!(host.status_of(&ext).is_none(), "the upstream heard of it");
+    assert_eq!(orders_for(&pool, &ext).await[0].1, "received");
+    assert_eq!(events_of(&pool, order_id).await.len(), 1);
+    let payloads: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM ledger.robot_payload WHERE robot_id = $1")
+            .bind(robot_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(payloads, 0, "a payload the new holder never heard of");
+    assert!(!outbox.keeps_up(), "nothing says its ticks are written");
+    // Taken for down, the fleet would send its robots' own moves without it.
+    wait_until("the ledger to be taken as answering", || {
+        !outbox.ledger_down()
+    })
+    .await;
+    drop(port);
+    tokio::time::timeout(WAIT, outbox.closed())
+        .await
+        .expect("the writer stopped");
+}
+
+/// An outage is not a lost lease: what was held back is written once the database answers.
+#[tokio::test]
+async fn a_run_that_kept_its_lease_writes_on_after_an_outage() {
+    let _serial = LEASE.lock().await;
+    let Some((url, pool)) = ledger().await else {
+        return;
+    };
+    let holder = Uuid::new_v4();
+    pass_lease(&pool, holder).await;
+    let (ext, order_id) = received(&pool).await;
+    let (proxy, proxied) = proxied(&url, 2).await;
+    proxy.cut();
+
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let fenced = Ledger::from_pool(proxied).fenced_by(holder);
+    let (mut port, mut outbox) = ledger_outbox::spawn(&fenced, host.clone());
+    port.report_status(&processing(&ext, order_id)).unwrap();
+    outbox.offer(Vec::new());
+    wait_until("the writer to find the database gone", || {
+        outbox.ledger_down()
+    })
+    .await;
+    assert!(host.status_of(&ext).is_none());
+
+    proxy.restore();
+    wait_until("the held report to be published", || {
+        host.status_of(&ext).is_some()
+    })
+    .await;
+    wait_until("the tick to be marked", || outbox.keeps_up()).await;
+    assert_eq!(orders_for(&pool, &ext).await[0].1, "processing");
+    assert!(events_of(&pool, order_id).await[1].2, "marked delivered");
+}
+
+/// A long batch holds up neither the lease's renewal nor its passing on, and is not
+/// committed when the lease passed on meanwhile.
+#[tokio::test]
+async fn a_batch_under_way_does_not_hold_the_lease_up() {
+    let _serial = LEASE.lock().await;
+    let Some((url, pool)) = ledger().await else {
+        return;
+    };
+    let (old, new) = (Uuid::new_v4(), Uuid::new_v4());
+    pass_lease(&pool, old).await;
+    let (ext, order_id) = received(&pool).await;
+    // The writer waits for this row in the middle of its batch.
+    let mut busy = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM ledger.orders WHERE order_id = $1 FOR UPDATE")
+        .bind(order_id)
+        .execute(&mut *busy)
+        .await
+        .unwrap();
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let fenced = Ledger::connect(&url).await.unwrap().fenced_by(old);
+    let (mut port, mut outbox) = ledger_outbox::spawn(&fenced, host.clone());
+    port.report_status(&processing(&ext, order_id)).unwrap();
+    outbox.offer(Vec::new());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let ledger = Ledger::from_pool(pool.clone());
+    let renewal = ledger.renew_lease(old, LEASE_TTL);
+    let renewed = tokio::time::timeout(Duration::from_secs(5), renewal)
+        .await
+        .expect("a renewal does not wait for the batch");
+    assert!(renewed.unwrap());
+    pass_lease(&pool, new).await;
+
+    busy.commit().await.unwrap();
+    drop(port);
+    tokio::time::timeout(WAIT, outbox.closed())
+        .await
+        .expect("the writer stopped");
+    assert!(host.status_of(&ext).is_none(), "the upstream heard of it");
+    assert_eq!(orders_for(&pool, &ext).await[0].1, "received");
+}
+
+/// A run that freezes while it takes an order in, the lease row held for it, keeps the new
+/// holder from the lease for moments only: the database ends its transaction.
+#[tokio::test]
+async fn a_run_frozen_while_it_takes_an_order_in_does_not_keep_the_lease() {
+    let _serial = LEASE.lock().await;
+    let Some((url, pool)) = ledger().await else {
+        return;
+    };
+    let (old, new) = (Uuid::new_v4(), Uuid::new_v4());
+    pass_lease(&pool, old).await;
+    let (proxy, frozen) = proxied(&url, 1).await;
+    proxy.mute_one_after(b"INSERT INTO ledger.orders");
+    let taking_in = tokio::spawn(async move {
+        let order = probe_host_interface::HostOrder::new(external_id(PREFIX), "A", "B", "tote");
+        Ledger::from_pool(frozen)
+            .fenced_by(old)
+            .record_order(&order, "simulator", "order_simulator", None)
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!taking_in.is_finished(), "it froze");
+    pass_lease(&pool, new).await;
+    assert!(taking_in.await.unwrap().is_err(), "never acknowledged");
+}
+
+/// A run that freezes in the middle of a batch keeps the orders it was writing from the new
+/// holder for moments only.
+#[tokio::test]
+async fn a_run_frozen_in_the_middle_of_a_batch_does_not_keep_its_orders() {
+    let _serial = LEASE.lock().await;
+    let Some((url, pool)) = ledger().await else {
+        return;
+    };
+    let (old, new) = (Uuid::new_v4(), Uuid::new_v4());
+    pass_lease(&pool, old).await;
+    let (ext, order_id) = received(&pool).await;
+    let (proxy, frozen) = proxied(&url, 1).await;
+    proxy.mute_one_after(b"INSERT INTO ledger.order_events");
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let fenced = Ledger::from_pool(frozen).fenced_by(old);
+    let (mut port, mut outbox) = ledger_outbox::spawn(&fenced, host.clone());
+    port.report_status(&processing(&ext, order_id)).unwrap();
+    outbox.offer(Vec::new());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    pass_lease(&pool, new).await;
+    let written = tokio::time::timeout(
+        Duration::from_secs(5),
+        sqlx::query("UPDATE ledger.orders SET updated_at = now() WHERE order_id = $1")
+            .bind(order_id)
+            .execute(&pool),
+    )
+    .await
+    .expect("the new holder writes the order the frozen run was writing");
+    assert_eq!(written.unwrap().rows_affected(), 1);
+    drop(port);
+    tokio::time::timeout(WAIT, outbox.closed())
+        .await
+        .expect("the writer stopped");
+    assert!(host.status_of(&ext).is_none(), "the upstream heard of it");
+    assert_eq!(orders_for(&pool, &ext).await[0].1, "received");
+}
+
 /// A person's act on a held order commits with the tick that carried it out,
 /// and its author hears so only then: an act answered but never written would
 /// be gone on a restart.

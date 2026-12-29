@@ -452,10 +452,7 @@ pub async fn announce(
         let _ = host.report_status(report);
     }
     if !delivered.is_empty() {
-        sqlx::query("UPDATE ledger.order_events SET upstream_sent_at = now() WHERE seq = ANY($1)")
-            .bind(&delivered)
-            .execute(pool)
-            .await?;
+        ledger.mark_sent(&delivered).await?;
     }
     Ok((delivered.len(), announced))
 }

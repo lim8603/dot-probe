@@ -12,8 +12,12 @@ mod common;
 
 use std::time::Duration;
 
+use probe_fleet_server::fleet_settings;
+use probe_fleet_server::host_queue::QueuedHost;
 use probe_fleet_server::lease::{self, HeldLease, LeaseLost, LeaseTerms, LoopBeat};
 use probe_fleet_server::ledger::{Admission, Ledger, NOT_THE_HOLDER, Withdrawal};
+use probe_fleet_server::ledger_restore;
+use probe_host_interface::{HostOrderState, HostSystem, OrderStatusReport};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -475,6 +479,111 @@ async fn a_fenced_ledger_writes_orders_and_withdrawals_only_under_its_runs_lease
             .unwrap(),
         Admission::Recorded(_)
     ));
+}
+
+/// The rest a restart goes by: the settings, the holds a boot puts on orders, and which
+/// reports the upstream is still owed.
+#[tokio::test]
+async fn a_run_that_lost_the_lease_changes_nothing_a_restart_reads() {
+    const KEY: &str = "t-fence";
+    const SEED: &str = "t-fence-seed";
+    let _serial = SERIAL.lock().await;
+    let Some(ledger) = clean_ledger().await else {
+        return;
+    };
+    let clear = async || {
+        for statement in [
+            "DELETE FROM ledger.fleet_settings WHERE key LIKE 't-fence%'",
+            "DELETE FROM ledger.orders WHERE external_id LIKE 't-fence-restart-%'",
+        ] {
+            sqlx::query(statement).execute(ledger.pool()).await.unwrap();
+        }
+    };
+    clear().await;
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    ledger
+        .try_take_lease(a, "host-a", LONG, None)
+        .await
+        .unwrap();
+    let fenced = ledger.clone().fenced_by(a);
+    let held = order("restart");
+    let Admission::Recorded(order_id) = fenced
+        .record_order(&held, "simulator", "order_simulator", None)
+        .await
+        .unwrap()
+    else {
+        panic!("a new order")
+    };
+    let row = |record: &str| probe_fleet_server::fleet_core::OrderLedgerRow {
+        order_id,
+        external_id: held.external_id.clone(),
+        source: probe_fleet_server::order::OrderSource::OrderSimulator,
+        state: probe_fleet_server::order::OrderState::Processing,
+        cancel_kind: None,
+        record: serde_json::json!(record),
+        missions: serde_json::json!([]),
+        bindings: serde_json::json!({}),
+        moves: Vec::new(),
+    };
+    fleet_settings::save(&fenced, KEY, &1).await.unwrap();
+    fenced.save_snapshots(&[row("held")]).await.unwrap();
+    // Its last report, which the upstream was not sent yet.
+    let report = OrderStatusReport::new(&held.external_id, order_id, HostOrderState::Completed, 1);
+    sqlx::query("INSERT INTO ledger.order_events (order_id, kind, body) VALUES ($1, $2, $3)")
+        .bind(order_id)
+        .bind(probe_fleet_server::ledger::EVENT_ORDER_STATUS)
+        .bind(serde_json::to_value(&report).unwrap())
+        .execute(ledger.pool())
+        .await
+        .unwrap();
+    let owed = async || -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM ledger.order_events \
+              WHERE order_id = $1 AND upstream_sent_at IS NULL",
+        )
+        .bind(order_id)
+        .fetch_one(ledger.pool())
+        .await
+        .unwrap()
+    };
+
+    let seen = renewals(&ledger).await;
+    ledger
+        .try_take_lease(b, "host-b", LONG, Some(seen))
+        .await
+        .unwrap();
+    let refused = [
+        fleet_settings::save(&fenced, KEY, &2).await,
+        fleet_settings::save_if_absent(&fenced, SEED, &2)
+            .await
+            .map(drop),
+        fenced.save_snapshots(&[row("stale")]).await,
+    ];
+    for refused in refused {
+        let refused = refused.expect_err("written under another's lease");
+        assert!(refused.to_string().contains(NOT_THE_HOLDER), "{refused}");
+    }
+    let mut host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    ledger_restore::announce(&fenced, &mut host).await.unwrap();
+
+    let saved: Option<i32> = fleet_settings::load(&ledger, KEY).await.unwrap();
+    assert_eq!(saved, Some(1));
+    let seeded: Option<i32> = fleet_settings::load(&ledger, SEED).await.unwrap();
+    assert_eq!(seeded, None);
+    let record: serde_json::Value =
+        sqlx::query_scalar("SELECT record FROM ledger.orders WHERE order_id = $1")
+            .bind(order_id)
+            .fetch_one(ledger.pool())
+            .await
+            .unwrap();
+    assert_eq!(record, serde_json::json!("held"));
+    assert_eq!(owed().await, 1, "the new holder still sends it");
+
+    let holder = ledger.clone().fenced_by(b);
+    fleet_settings::save(&holder, KEY, &3).await.unwrap();
+    ledger_restore::announce(&holder, &mut host).await.unwrap();
+    assert_eq!(owed().await, 0);
+    clear().await;
 }
 
 #[tokio::test]
