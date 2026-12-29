@@ -474,7 +474,7 @@ message OrderStatus {
   CancelKind cancel_kind = 7;            // state == ORDER_CANCELLED 일 때만
   uint64 seq = 9;                // 관제 원장 순번(ADR-077) · 재시작을 넘어 증가 · 0 = 원장 밖
   EndReason end_reason = 10;     // 끝난 까닭(TASK-169 §3-b) · 보통 완료 · 거절에는 없음
-  PayloadLocation payload_location = 11; // 끝났을 때, 그리고 취소를 거절한 답에 짐의 위치 · 접수 거절에는 없음
+  PayloadLocation payload_location = 11; // 끝났을 때, 그리고 취소를 거절한 답에 짐의 위치 · 접수 거절에는 없음 · 출발지와 목적지의 target 은 받기와 놓기의 포트(그 앞뒤로 로봇이 간 곳이 아님)
   EquipmentFailure equipment_failure = 12; // 핸드셰이크 실패로 끝났을 때
   CancelRefusal cancel_refusal = 13;     // 상위의 취소를 거절한 답(아래 「상위의 취소」)
 }

@@ -240,8 +240,7 @@ impl FleetCore {
             }
             Settlement::ReturnedToOrigin => {
                 let found = self.missions.of_id(mission);
-                let pick = found.and_then(|m| steps(m).rev().find(|t| t.task_type() == "pick"));
-                pick.and_then(Task::target)
+                found.and_then(crate::payload_hold::picked_at)
             }
             Settlement::Elsewhere { place } => Some(place.as_str()),
             Settlement::Unknown => None,

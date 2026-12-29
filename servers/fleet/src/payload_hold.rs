@@ -694,12 +694,37 @@ fn first_handover<'a>(ordered: &[&'a Task]) -> Option<&'a str> {
     kinds.find(|kind| HANDOVER_STEPS.contains(kind))
 }
 
+/// Where `mission` picks its payload: at the pick it came to last, else at its first. `None`
+/// where it starts with the payload aboard, as an earlier order picked that. With no pick or
+/// drop people load at its first place.
+///
+/// A drive says nothing of it: an order may send the robot elsewhere before the pick, and the
+/// drive to the pick goes to the node of its port.
+pub(crate) fn picked_at(mission: &Mission) -> Option<&str> {
+    let ordered = in_order(mission);
+    if first_handover(&ordered).is_none() {
+        return ordered.first()?.target();
+    }
+    let picks = || ordered.iter().filter(|t| t.task_type() == "pick");
+    let came_to = |t: &&&Task| t.state() != TaskState::Pending || t.went_out_before();
+    let pick = picks().rfind(came_to).or_else(|| picks().next());
+    pick.filter(|_| !starts_laden(mission))?.target()
+}
+
+/// Where `mission` leaves its payload once it has run its course: at its last drop, wherever
+/// the robot drives after that. With no drop it is the last place it goes to.
+pub(crate) fn put_down_at(mission: &Mission) -> Option<&str> {
+    let ordered = in_order(mission);
+    let drop = ordered.iter().rfind(|t| t.task_type() == "drop");
+    drop.or(ordered.last())?.target()
+}
+
 /// Judge from `mission`'s progress whether `robot` carries its payload, where
 /// the payload is and how that is known. `never_started` names the failed tasks the robot
 /// failed before reporting it had started them.
 ///
-/// The first leg goes to the pickup, so before it is done nothing was handed
-/// over, unless the mission's first pick or drop is a drop: then it starts with
+/// Until the robot comes to the first pick nothing was handed over, however many drives
+/// that takes, unless the mission's first pick or drop is a drop: then it starts with
 /// its payload aboard, left there by an earlier order. Inside a pick or drop
 /// step it may be either side. Past one, the last
 /// pick or drop the robot finished says where the payload is: aboard after a
@@ -725,8 +750,14 @@ pub fn judge<S: BuildHasher>(
     if starts_laden && first.state() != TaskState::Completed {
         return aboard;
     }
-    if first.state() != TaskState::Completed {
-        let target = first.target().map(str::to_owned);
+    let untouched = if first_handover(&ordered) == Some("pick") {
+        let mut before = ordered.iter().take_while(|t| t.task_type() != "pick");
+        before.any(|t| t.state() != TaskState::Completed)
+    } else {
+        first.state() != TaskState::Completed
+    };
+    if untouched {
+        let target = picked_at(mission).map(str::to_owned);
         return Judged::off(PayloadPlace::Origin { target }, inferred);
     }
     let Some(current) = current_step(&ordered) else {
@@ -1092,6 +1123,28 @@ mod tests {
         );
         mission.start().unwrap();
         mission
+    }
+
+    /// The ends of a mission's payload are its pick and its drop, not the drives around them.
+    /// What it did not pick itself was picked at a place it does not know.
+    #[test]
+    fn a_payload_is_picked_and_put_down_at_the_ports_of_the_handovers() {
+        let mission = handover_transport();
+        assert_eq!(picked_at(&mission), Some("P-1"));
+        assert_eq!(put_down_at(&mission), Some("P-4"));
+
+        let go = Task::new("navigate").with_target("N-4");
+        let drop = Task::new("drop")
+            .with_target("P-4")
+            .with_dependency(go.id());
+        let dag = TaskDag::new(vec![go, drop]).unwrap();
+        let mission = Mission::new(MissionSpec::new("m"), dag);
+        assert_eq!(picked_at(&mission), None);
+        assert_eq!(put_down_at(&mission), Some("P-4"));
+
+        let mission = transport();
+        assert_eq!(picked_at(&mission), Some("P-1"));
+        assert_eq!(put_down_at(&mission), Some("P-4"));
     }
 
     /// A pick the robot reported done put the payload aboard, whether or not
