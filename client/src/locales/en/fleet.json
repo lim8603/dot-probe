@@ -731,7 +731,7 @@
       },
       "other": "It could not go to the put-away port",
       "redirect": "Clearing the reason does not send the robot off — press “Send elsewhere”",
-      "settle": "Clearing the reason does not send the robot off — move the payload, then press “Settle”"
+      "settle": "Clearing the reason does not send the robot off — see where the payload is, then press “Settle”"
     },
     "causes": {
       "task_failed": "Task failed",

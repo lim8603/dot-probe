@@ -9,7 +9,7 @@
  */
 import type { APIRequestContext, Page } from '@playwright/test';
 
-import { apiToken, clickMapUntil, selectTool, waitForNodeHitTestable } from './helpers';
+import { isKernelFile, apiToken, clickMapUntil, selectTool, waitForNodeHitTestable } from './helpers';
 import { expect, forceDeletePath, test } from './fixtures';
 import { SEED } from './seed-data';
 
@@ -1321,6 +1321,28 @@ test('layout editor - a curved link draws along its curve, shows its length and 
   const points = doc.data.links[0].trajectory.control_points;
   expect([points[0].x, points[0].y]).toEqual([200, 100]);
   expect([points[2].x, points[2].y]).toEqual([400, 350]);
+});
+
+/**
+ * The first screen does not wait long for the curve kernel. The editor does: a node moved without it would
+ * leave the curves of its links behind.
+ */
+test('layout editor - with the curve kernel late the console is drawn, and the editor opens once it is here', async ({ page }) => {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(isKernelFile, async (route) => {
+    await released;
+    await route.continue().catch(() => undefined);
+  });
+  await page.goto('/fleet');
+  await expect(page.getByRole('banner')).toBeVisible({ timeout: 6_000 });
+
+  await page.goto('/solutions/00000000-0000-0000-0000-000000000000/layout');
+  const failed = page.getByRole('alert').filter({ has: page.getByRole('button', { name: '다시 시도' }) });
+  await expect(failed).toBeVisible();
+  release();
+  await page.getByRole('button', { name: '다시 시도' }).click();
+  await expect(failed).toHaveCount(0);
 });
 
 /**

@@ -1,36 +1,45 @@
 import { createElement, lazy, type ComponentType } from 'react';
 
+import { SILENT_AFTER_MS, ServerSilent } from '../lib/fetchFile';
+import { importLater } from './laterFiles';
+
 /** How long after the start the later screens are fetched, once the first one has what it asked for, ms. */
 const FETCH_AFTER_MS = 5_000;
-/** How long a server may take to answer before it counts as silent, ms. */
-const ANSWER_WITHIN_MS = 10_000;
 
-type Load = () => Promise<{ default: ComponentType }>;
+/** Brings a screen; `anew` asks for its files now, whatever is on its way. */
+type Load = (anew?: boolean) => Promise<{ default: ComponentType }>;
 
 const fetches: Load[] = [];
 
 /** A later screen's files did not come: the network was down, or an update of the server took them away. */
 export class ScreenNotFetched extends Error {
-  /** Asks for the files again. */
-  readonly load: Load;
+  /** Asks for the files anew. */
+  readonly load: () => ReturnType<Load>;
   /** Forgets the failure, so that the next render of the screen asks again. */
   readonly renew: () => void;
 
   constructor(load: Load, renew: () => void, cause: unknown) {
     super('a screen could not be fetched', { cause });
     this.name = 'ScreenNotFetched';
-    this.load = load;
+    this.load = () => load(true);
     this.renew = renew;
   }
 }
 
 /**
- * A screen that is not part of the first download. Fails with {@link ScreenNotFetched}.
+ * A screen that is not part of the first download, imported by `imported` from the path `part`. Fails with
+ * {@link ScreenNotFetched}. `also` is what the screen cannot do without besides its files.
  *
  * `lazy` keeps a failure for good, so a screen that failed is given a new one. That is left to whoever
  * shows the failure: a new one made as the old one fails would be asked for at once, over and over.
  */
-export function later(load: Load): ComponentType {
+export function later(
+  part: string,
+  imported: () => ReturnType<Load>,
+  also?: (anew: boolean) => Promise<unknown>,
+): ComponentType {
+  const load: Load = async (anew = false) =>
+    (await Promise.all([importLater(part, imported, { anew }), also?.(anew)]))[0];
   fetches.push(load);
   const ask = () =>
     lazy(() =>
@@ -52,7 +61,7 @@ async function serverAnswers(): Promise<boolean> {
   try {
     const answer = await fetch(import.meta.env.BASE_URL, {
       cache: 'no-store',
-      signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
+      signal: AbortSignal.timeout(SILENT_AFTER_MS),
     });
     return answer.ok;
   } catch {
@@ -75,7 +84,8 @@ export async function fetchAgain(
   try {
     await load();
     return 'fetched';
-  } catch {
+  } catch (error) {
+    if (error instanceof ServerSilent) return 'silent';
     return (await answers()) ? 'reload' : 'silent';
   }
 }
