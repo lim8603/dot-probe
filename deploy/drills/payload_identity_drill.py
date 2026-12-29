@@ -22,6 +22,10 @@ Seed once, then start the stack (again) and run the scenes:
   restart       another payload, with the fleet alone started again while it is held
   spaced        the payload the order names, its id sent with blanks on either side: it is that
                 payload, carried and completed
+  nul           an order with a NUL in its own id or in a place is refused as such by the order
+                service, and one with it in a place by the console's door, not as by a ledger that
+                is not ready; the ledger holds nothing of them, and the next order is carried and
+                completed
 
 Transfers that fail, on the fork at the conveyors of its cell (--robot CONDUIT-02 for the
 conveyor robot). The ports are told how to behave as the scene goes, and a person's hands on
@@ -293,6 +297,53 @@ def spaced(w: World) -> None:
     w.check("completed", end.get("state") == "ORDER_COMPLETED", end.get("state"))
     w.check("read as the payload it names", identity(end) == "PAYLOAD_IDENTITY_MATCH", identity(end))
     w.closes(order)
+
+
+def refused_by_service(body: dict) -> str:
+    """How the order service refuses the order `body`: its code and words, empty where it takes it."""
+    try:
+        answer = grpc("SubmitOrder", body)
+    except subprocess.CalledProcessError as e:
+        return " ".join((e.stderr or "").split())
+    return "" if answer.get("success") else f"answered {answer}"
+
+
+def refused_by_console(body: dict) -> str:
+    """The same of the door the console sends an order by."""
+    try:
+        http("POST", f"{FLEET_HTTP}/orders", token(), body)
+    except urllib.error.HTTPError as e:
+        return f"{e.code} {e.read().decode('utf-8', 'replace')}"
+    return ""
+
+
+def judge_refused(said: str, code: str) -> list[str]:
+    """What failed of the refusal `said` of an order with a NUL, which is to carry `code`."""
+    if not said:
+        return ["the order was taken"]
+    return [f"it says no {word}: {said[:200]}" for word in (code, "NUL") if word not in said]
+
+
+def orders_kept() -> int:
+    return int(psql("probe-timescale", "probe_fleet", "SELECT count(*) FROM ledger.orders") or -1)
+
+
+def nul(w: World) -> None:
+    kept = orders_kept()
+    order = {"order_source": "MES", "envelope": {"message_id": str(uuid.uuid4())}, "robot": FORK,
+             "source_zone_id": RACK, "dest_zone_id": UPPER, "payload_type": "drill-tote"}
+    named = order | {"envelope": {"message_id": str(uuid.uuid4()), "correlation_id": "NUL\0-1"}}
+    asked = {"kind": "transport", "origin": RACK, "destination": f"{UPPER}\0", "payload_type": "drill-tote",
+             "robot": FORK}
+    for what, said, code in (
+            ("the order service refuses one in its id", refused_by_service(named), "InvalidArgument"),
+            ("the order service refuses one in a place", refused_by_service(order | {"dest_zone_id": f"{UPPER}\0"}),
+             "InvalidArgument"),
+            ("the console's door refuses one in a place", refused_by_console(asked), "400")):
+        failed = judge_refused(said, code)
+        w.check(what, not failed, "; ".join(failed) or said[:160])
+    w.check("the ledger holds nothing of them", orders_kept() == kept >= 0, (kept, orders_kept()))
+    match(w)
 
 
 def mismatched(w: World) -> tuple[str, dict]:
@@ -810,7 +861,7 @@ SCENES = {
     "instances": instances, "instances-restart": instances_restart, "hold": hold, "near-dock": near_dock,
     "near-dock-drop": near_dock_drop, "drop-wrong": drop_wrong,
     "drop-wrong-away": lambda w: drop_wrong(w, "W1"), "id-in-dock": id_in_dock,
-    "withdrawn-away": withdrawn_away, "silent-hold": silent_hold, "spaced": spaced,
+    "withdrawn-away": withdrawn_away, "silent-hold": silent_hold, "spaced": spaced, "nul": nul,
     "drop-robot": lambda w: failed(w, "drop", "midway", "robot", "on_robot"),
     "drop-equipment": lambda w: failed(w, "drop", "midway", "port", "at_equipment"),
     "failed-robot": lambda w: failed(w, "pick", "error:6", None, "on_robot"),
