@@ -751,6 +751,14 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('names both reasons a drive has no way: what is switched off, and a robot askew in its dock', () => {
+    const reasons = { ko: ['꺼진 노드', '비껴 서 있으면', '수동으로'], en: ['switched off', 'askew in the dock', 'by hand'], zh: ['被关闭', '停偏', '手动'] };
+    for (const [lng, words] of Object.entries(reasons)) {
+      const said = alarmSentence(tOf(lng), 'fleet_route_unavailable', {}, 'server text');
+      for (const word of words) expect(said, lng).toContain(word);
+    }
+  });
+
   it('names the robot two paused for each other stand with', () => {
     for (const lng of ['ko', 'en', 'zh']) {
       const headOn = alarmSentence(tOf(lng), 'traffic_shadow_head_on', { holders: 'R-2' }, 'fallback');
