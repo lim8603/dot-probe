@@ -760,19 +760,9 @@ impl FleetCore {
         if tasks.iter().any(|t| t.state() == TaskState::Completed) {
             return None;
         }
-        Some(
-            tasks
-                .iter()
-                .flat_map(|t| t.required_capabilities().iter().cloned())
-                .chain(self.mission_pio(mission).into_iter().map(CapabilityId::new))
-                .chain(
-                    self.mission_docks(mission)
-                        .into_iter()
-                        .map(CapabilityId::new),
-                )
-                .chain(self.mission_payload(mission).map(CapabilityId::new))
-                .collect(),
-        )
+        let mut needs = self.needs_of(mission);
+        needs.extend(self.not_kept_off(id));
+        Some(needs)
     }
 
     /// Puts `task` back to go out again, as `robot` answered that it let this try go. Its

@@ -100,6 +100,7 @@ import {
   type DiscBody,
 } from './statusMark';
 import type { OverlayLayerKey } from './editorTools';
+import SignalLayer, { type SignalMarks } from './signalLayer';
 import { readMinimapCollapsed, writeMinimapCollapsed } from './minimapPreference';
 import type {
   OverlayDocument,
@@ -385,6 +386,8 @@ export interface LayoutCanvasProps {
    * placeholder vectors, since the editor must open for a background not imported yet.
    */
   backgroundTiles?: BackgroundTileSource;
+  /** The map of the robots' wireless, under everything but the background; absent = not shown. */
+  signal?: SignalMarks | null;
   /** Live robot markers; only the fleet view passes them (undefined in the editor). */
   robots?: RobotMarker[];
   /** Selected robot; its marker is highlighted. */
@@ -825,6 +828,7 @@ export default function LayoutCanvas({
   readOnly,
   moveLocked = false,
   visibility,
+  signal = null,
   extent = DEFAULT_SITE_EXTENT,
   backgroundTiles,
   robots,
@@ -890,6 +894,7 @@ export default function LayoutCanvas({
     measure: VectorSource;
   } | null>(null);
   const layersRef = useRef<Record<OverlayLayerKey, VectorLayer<VectorSource>> | null>(null);
+  const signalLayerRef = useRef<SignalLayer | null>(null);
   const tileLayerRef = useRef<TileLayer<TileImage> | null>(null);
   const placeholderLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
   const robotLayerRef = useRef<RobotLayer | null>(null);
@@ -1036,6 +1041,8 @@ export default function LayoutCanvas({
     const overviewTileLayer = new TileLayer<TileImage>();
     overviewTileLayerRef.current = overviewTileLayer;
     const placeholderLayer = new VectorLayer({ source: sources.background });
+    const signalLayer = new SignalLayer();
+    signalLayerRef.current = signalLayer;
     placeholderLayerRef.current = placeholderLayer;
     // Robots above the overlay, below the edit handles, so they never hide handles while editing.
     const robotLayer = new RobotLayer({ source: sources.robots });
@@ -1094,6 +1101,7 @@ export default function LayoutCanvas({
       layers: [
         tileLayer,
         placeholderLayer,
+        signalLayer,
         overlayLayers.zones,
         new VectorLayer({ source: sources.liveZones }),
         overlayLayers.links,
@@ -1153,6 +1161,7 @@ export default function LayoutCanvas({
         // Lets fleet E2E count the route and robot features actually on the canvas.
         route: sources.route,
         robots: sources.robots,
+        signal: signalLayer,
       };
     }
 
@@ -1505,6 +1514,7 @@ export default function LayoutCanvas({
       map.dispose();
       mapRef.current = null;
       sourcesRef.current = null;
+      signalLayerRef.current = null;
       layersRef.current = null;
       if (import.meta.env.DEV) {
         delete (window as unknown as { __probeLayoutTest?: unknown }).__probeLayoutTest;
@@ -2365,6 +2375,14 @@ export default function LayoutCanvas({
     apply();
     return () => window.clearTimeout(settleTimer);
   }, [followOn, followX, followY, followTheta, followHeadingUp, followPaused, followBelow]);
+
+  useEffect(() => {
+    signalLayerRef.current?.show(signal, {
+      ink: theme.palette.text.primary,
+      paper: theme.palette.background.paper,
+      pick: theme.palette.primary.main,
+    });
+  }, [signal, extent, theme]);
 
   // Layer visibility mirrors the panel toggles.
   useEffect(() => {

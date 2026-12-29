@@ -318,9 +318,13 @@
       "EQUIPMENT_PAUSED": "设备暂停了进行中的交握步骤",
       "PERCEPTION_TARGET_DETECTED": "感知检测到目标，机器人降速并发出警告",
       "FLEET_LINK_LOST": "与管控服务器的连接已中断数秒以上（中断期间降速，在已放行区段末端停车等待重新连接）",
+      "signal_dead_zone_found": "发现新的无线盲区 — {{medium}} · 位置 {{x}}, {{y}} m · 面积 {{area_m2}} m²",
       "order_deadline_exceeded": "订单 {{order}} 已超过载荷暴露期限",
       "order_partially_completed": "订单 {{order}} 仅部分完成",
+      "order_partially_completed_robots": "订单 {{order}} 仅部分完成 — {{failed_by}}",
       "order_failed": "订单 {{order}} 失败",
+      "order_failed_robots": "订单 {{order}} 失败 — {{failed_by}}",
+      "order_given_again": "订单 {{order}} 的任务重新分派（第 {{times}} 次）— 在装上载荷前于 {{robot}} 中断：{{reason}}",
       "order_payload_held": "订单 {{order}} 的机器人在可能载有载荷的状态下停止 — 请在「异常等待」中确认并处理",
       "order_payload_held_restart_suspect": "订单 {{order}} 在前几次管控运行反复崩溃时正在执行 — 请确认后恢复或处理",
       "fleet_handover_overdue": "管控已等待方案交接超过 {{secs}} 秒 — 交接前不接收订单，也不分配任务",
@@ -331,7 +335,7 @@
       "fleet_failover": "活动管控已从主机 {{from}} 转移到主机 {{to}} — 无活动管控约 {{idle_secs}} 秒 · 接管订单 {{taken_over}} 个 · 异常等待 {{held}} 个 · 未被认领而失败 {{failed}} 个",
       "fleet_standby_lost": "主机 {{host}} 上的活动管控在没有同步备库的情况下运行 — 提交仅存在于此主机，该对不会自动切换",
       "fleet_ledger_shared": "主机 {{other_host}} 上的另一个管控与本管控（主机 {{host}}）使用同一账本运行，两个管控同时驱动机器人 — 请停止其中一个，并将两台主机的自动切换设为相同",
-      "fleet_pair_both_drive": "已确认停止的主机 {{other_host}} 上的管控仍在运行，与主机 {{host}} 上的管控同时驱动机器人 — 请立即停止其中一个",
+      "fleet_pair_both_drive": "已确认停止的主机 {{other_host}} 上的管控仍在运行，与主机 {{host}} 上的管控同时驱动机器人 — 请立即停止其中一个。以后重新启动保留的管控时，可能需要确认另一方已停止",
       "fleet_db_rejoined": "主机 {{host}} 上的旧主库已作为备库重新加入（{{how}}）— 切换后丢弃了 {{bytes}} 字节 WAL（仅为未获提交确认的写入）",
       "fleet_db_rejoined_person": "主机 {{host}} 上的成对数据库需要人工处理 — 保留哪一方的写入不会自动决定：{{detail}}",
       "fleet_db_rejoined_failed": "主机 {{host}} 上的数据库未能作为备库重新加入 — 在人工处理之前该对无保护运行：{{detail}}",
@@ -364,7 +368,7 @@
       "robot_system_reset_refused_no_agent": "没有可重新启动该机器人的代理设置，未接受系统重置 — 请负责人检查机器人的代理设置",
       "robot_system_reset": "机器人因面板上请求的系统重置而重新启动",
       "robot_comms_lost_system_reset": "机器人因面板上请求的系统重置正在重新启动 — 若未恢复，请检查代理和电源；其任务将保留到机器人恢复",
-      "robot_comms_lost_holding": "机器人持有作业时报告已中断超过 {{after_min}} 分钟 — 即使取消订单也要等待机器人的答复，因此其作业和行驶区段不会转交给其他机器人。请检查其电源和网络。若无法恢复，请确认安全并将其移出现场，然后在解决方案的机器人分配中移除该机器人。载有载荷的订单请在「异常等待」中处理，其他订单请取消，占用的区段才会释放",
+      "robot_comms_lost_holding": "机器人持有作业时报告已中断超过 {{after_min}} 分钟 — 即使取消订单也要等待机器人的答复，因此其作业和行驶区段不会转交给其他机器人。请检查其电源和网络。若无法恢复，请确认安全并将其移出现场，然后在解决方案的机器人分配中移除该机器人。之后，尚未装上载荷的作业由其他机器人接手，其余由人员在「异常等待」中处理",
       "robot_contract_unsupported": "机器人使用的 conduit 合约版本 {{contract}} 不在本管控接受的范围内（接受 {{accepted}}）— 不再分配新任务。请使机器人与管控的软件一致",
       "robot_clock_off": "机器人时钟与管控相差 {{offset_ms}} ms — 请检查机器人主机的时间同步",
       "robot_clock_off_warn": "机器人时钟与管控相差 {{offset_ms}} ms — 仍继续接收任务。请检查机器人主机的时间同步",
@@ -502,6 +506,12 @@
     "onChargersStuck": "其中有管控无法移动的机器人：{{stuck}}。请排除原因或人工移开；若已移出现场，请在解决方案的机器人分配中移除它。",
     "stuckByAlarm": "机器人报警 {{code}}",
     "lastGaveWay": "最后一次让路给 {{holders}}。",
+    "failedBy": {
+      "one": "同一台机器人反复失败（{{detail}}）",
+      "many": "{{robot_count}} 台机器人相继失败（{{detail}}）。请检查出发端口及前往该端口的路径",
+      "times": "重新分派 {{times}} 次",
+      "last": "最后原因：{{reason}}"
+    },
     "stuckAt": {
       "nodes": "在节点 {{nodes}} 前",
       "zones": "等待区域 {{zones}} 时"
@@ -648,7 +658,43 @@
     "BeforeStart": "开始前",
     "InFlight": "执行中"
   },
+  "signalMap": {
+    "title": "无线信号地图",
+    "close": "关闭无线信号地图",
+    "fold": "说明和列表",
+    "period": "期间",
+    "days": "{{count}} 天",
+    "medium": "介质",
+    "media": {
+      "wifi": "Wi-Fi",
+      "cellular": "蜂窝",
+      "unknown": "介质未知"
+    },
+    "grade": {
+      "good": "良好",
+      "weak": "弱",
+      "bad": "差",
+      "dead": "盲区",
+      "unknown": "信号未知"
+    },
+    "bare": "没有标记的地方是机器人未到过的地方",
+    "leftOut": "单元格过多，未绘制信号良好的 {{n}} 格",
+    "since": "自 {{since}} 起收集 · 每 {{minutes}} 分钟更新",
+    "nothingYet": "尚未收集到信号 · 每 {{minutes}} 分钟更新",
+    "drops": "报告中断的位置",
+    "dropsNewest": "报告中断的位置（最新 {{n}} 个）",
+    "zones": "盲区 {{n}}",
+    "noZones": "没有盲区",
+    "zonesUnknown": "收集到信号后显示在此处",
+    "zoneDrops": "每小时中断 {{rate}} 次 · {{robots}} 台机器人",
+    "zoneBySignal": "未曾中断 · 信号极弱",
+    "loading": "加载中…",
+    "noAnswer": "管控未应答",
+    "noSession": "没有可用于查询管控的登录信息",
+    "stale": "无法重新读取，显示的是之前读取的地图：{{reason}}"
+  },
   "orderList": {
+    "givenAgain": "第 {{times}} 次重新分派 · 上一台 {{robot}}：{{reason}}",
     "priority": "优先级",
     "level": {
       "0": "低",
@@ -736,6 +782,7 @@
       "settle": "即使消除原因，机器人也不会自行离开 — 请确认载荷所在位置后点击「处理」"
     },
     "causes": {
+      "dispatch_refused": "机器人持续拒绝",
       "task_failed": "任务失败",
       "emergency_stop": "急停",
       "circuit_breaker": "连续失败熔断",

@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import alarmsSource from '../../../servers/fleet/src/fleet_core/alarms.rs?raw';
 import coreSource from '../../../servers/fleet/src/fleet_core.rs?raw';
+import givenAgainSource from '../../../servers/fleet/src/fleet_core/given_again.rs?raw';
+import scansSource from '../../../servers/fleet/src/fleet_core/scans.rs?raw';
 import ledgerSource from '../../../servers/fleet/src/ledger.rs?raw';
 import ledgerRestoreSource from '../../../servers/fleet/src/ledger_restore.rs?raw';
+import otherRunSource from '../../../servers/fleet/src/other_run.rs?raw';
 import replicationSource from '../../../servers/fleet/src/replication.rs?raw';
 import runtimeSource from '../../../servers/fleet/src/runtime.rs?raw';
+import signalSource from '../../../servers/fleet/src/signal_map/keeper.rs?raw';
 
 import koFleet from './ko/fleet.json';
 import enFleet from './en/fleet.json';
@@ -70,12 +74,25 @@ function alarmCodes(sinkSource: string, ...sourceTexts: string[]): string[] {
 }
 
 describe('fleet alarm wording', () => {
-  const codes = alarmCodes(alarmsSource, coreSource, ledgerSource, ledgerRestoreSource, replicationSource, runtimeSource);
+  const codes = alarmCodes(
+    alarmsSource,
+    coreSource,
+    givenAgainSource,
+    ledgerSource,
+    ledgerRestoreSource,
+    otherRunSource,
+    replicationSource,
+    runtimeSource,
+    scansSource,
+    signalSource,
+  );
 
   it('reads the codes', () => {
     expect(codes.length).toBeGreaterThan(50);
     expect(codes).toContain('fleet_ledger_stalled');
     expect(codes).toContain('fleet_recording_stalled');
+    expect(codes).toContain('order_given_again');
+    expect(codes).toContain('signal_dead_zone_found');
   });
 
   for (const [lng, fleet] of [

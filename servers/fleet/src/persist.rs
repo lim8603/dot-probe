@@ -81,6 +81,9 @@ pub struct FleetPersistSnapshot {
     pub to_turn: Vec<MissionId>,
     /// Missions that went on from a hold, given here, with an order not wanted any more.
     pub winding_up: BTreeMap<MissionId, crate::payload_hold::Hold>,
+    /// By mission that was given out again: how often, who failed it and who is left out of
+    /// it, as the fleet core shaped it.
+    pub given_again: Vec<(MissionId, serde_json::Value)>,
     /// By order: why it began to end and where its payload was, as the fleet
     /// core shaped it, for an order whose first mission ended with others
     /// still going.
@@ -161,7 +164,7 @@ pub struct StoredOrder {
     /// {id: robot}}`, with holds and redirects, the missions taken away that wait for their
     /// robots (`withdrawn`), those that are to wait for a new destination (`to_wait`) or to
     /// turn to one (`to_turn`), those that went on with an order not wanted any more
-    /// (`winding_up`) and the order's `ending`.
+    /// (`winding_up`), those given out again (`given_again`) and the order's `ending`.
     pub bindings: serde_json::Value,
 }
 
@@ -253,15 +256,15 @@ impl FleetPersistSnapshot {
                 }
             }
         }
-        let withdrawn = bindings
-            .get("withdrawn")
-            .and_then(serde_json::Value::as_object)
-            .into_iter()
-            .flatten();
-        for (mission, row) in withdrawn {
-            if let Ok(mission) = Uuid::parse_str(mission) {
-                self.withdrawn
-                    .push((MissionId::from_uuid(mission), row.clone()));
+        for (kind, into) in [
+            ("withdrawn", &mut self.withdrawn),
+            ("given_again", &mut self.given_again),
+        ] {
+            let rows = bindings.get(kind).and_then(serde_json::Value::as_object);
+            for (mission, row) in rows.into_iter().flatten() {
+                if let Ok(mission) = Uuid::parse_str(mission) {
+                    into.push((MissionId::from_uuid(mission), row.clone()));
+                }
             }
         }
         for (kind, into) in [

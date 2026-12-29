@@ -240,6 +240,10 @@ fn shown(
             "withdrawn",
             sorted(holds.withdrawn.iter().map(|(m, w)| (m.as_uuid(), w))),
         ),
+        (
+            "given_again",
+            sorted(holds.given_again.iter().map(|(m, g)| (m.as_uuid(), g))),
+        ),
         ("endings", json!(holds.endings)),
         ("received", json!(format!("{:?}", holds.received))),
         (
@@ -339,9 +343,9 @@ async fn a_restart_reads_from_the_bench_ledger_what_it_reads_from_the_database()
         }
     }
     clean(&ledger, &robots).await;
-    // Nobody's word, a payload sent on and an order of several missions are not on the
-    // bench.
-    let never = ["confirmed_empty", "redirects", "endings"];
+    // Nobody's word, a payload sent on, an order of several missions and work that breaks
+    // off before its pickup are not on the bench.
+    let never = ["confirmed_empty", "redirects", "endings", "given_again"];
     for (field, runs) in held_some {
         assert_eq!(runs == 0, never.contains(&field), "{field}: in {runs} runs");
     }
@@ -379,6 +383,8 @@ impl FleetPersistSnapshot {
         self.redirects
             .retain(|m, _| missions.contains(&m.as_uuid()));
         self.withdrawn
+            .retain(|(m, _)| missions.contains(&m.as_uuid()));
+        self.given_again
             .retain(|(m, _)| missions.contains(&m.as_uuid()));
         self.endings.retain(|(order, _)| ours.contains_key(order));
         self.received

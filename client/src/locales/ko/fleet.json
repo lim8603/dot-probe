@@ -318,9 +318,13 @@
       "EQUIPMENT_PAUSED": "설비가 신호 교환 단계를 일시정지했습니다",
       "PERCEPTION_TARGET_DETECTED": "인식이 경로 위 물체를 감지해 속도를 낮춥니다",
       "FLEET_LINK_LOST": "관제와 몇 초 넘게 연결되지 않습니다(끊긴 동안 감속 · 허가받은 구간 끝에서 멈춰 다시 연결을 기다림)",
+      "signal_dead_zone_found": "새 무선 음영 구역이 생겼습니다 — {{medium}} · 위치 {{x}}, {{y}} m · 넓이 {{area_m2}} m²",
       "order_deadline_exceeded": "주문 {{order}} 이(가) 운반물 노출 기한을 넘겼습니다",
       "order_partially_completed": "주문 {{order}} 이(가) 일부만 완료됐습니다",
+      "order_partially_completed_robots": "주문 {{order}} 이(가) 일부만 완료됐습니다 — {{failed_by}}",
       "order_failed": "주문 {{order}} 이(가) 실패했습니다",
+      "order_failed_robots": "주문 {{order}} 이(가) 실패했습니다 — {{failed_by}}",
+      "order_given_again": "주문 {{order}} 의 작업을 다시 맡깁니다({{times}}번째) — 운반물을 싣기 전에 {{robot}} 에서 끊겼습니다: {{reason}}",
       "order_payload_held": "주문 {{order}} 의 로봇이 운반물을 실었을 수 있는 채로 멈췄습니다 — 예외 대기에서 확인하고 처리해 주세요",
       "order_payload_held_restart_suspect": "주문 {{order}} 은(는) 직전 관제 실행들이 죽을 때 움직이던 주문입니다 — 확인한 뒤 재개하거나 정리해 주세요",
       "fleet_handover_overdue": "관제가 솔루션 인계를 {{secs}}초 넘게 기다리고 있습니다 — 인계 전에는 주문을 받지 않고 작업을 할당하지 않습니다",
@@ -331,7 +335,7 @@
       "fleet_failover": "활성 관제가 호스트 {{from}}에서 {{to}}(으)로 넘어왔습니다 — 활성 관제 없이 약 {{idle_secs}}초 · 이어받은 주문 {{taken_over}}건 · 예외 대기 {{held}}건 · 되찾지 못해 실패 {{failed}}건",
       "fleet_standby_lost": "호스트 {{host}}의 활성 관제가 대기 짝 없이 돌고 있습니다 — 기록이 이 호스트에만 남고, 짝은 스스로 전환하지 않습니다",
       "fleet_ledger_shared": "호스트 {{other_host}}의 다른 관제가 이 관제(호스트 {{host}})와 같은 원장으로 돌아, 두 관제가 함께 로봇을 몹니다 — 둘 중 하나를 정지하고, 두 호스트의 자동 전환 설정을 같게 맞추십시오",
-      "fleet_pair_both_drive": "멈췄다고 확인한 호스트 {{other_host}}의 관제가 돌고 있어, 호스트 {{host}}의 관제와 함께 로봇을 몹니다 — 둘 중 하나를 바로 정지하십시오",
+      "fleet_pair_both_drive": "멈췄다고 확인한 호스트 {{other_host}}의 관제가 돌고 있어, 호스트 {{host}}의 관제와 함께 로봇을 몹니다 — 둘 중 하나를 바로 정지하십시오. 남긴 관제를 나중에 다시 시작할 때, 다른 쪽이 멈췄는지 확인해야 할 수 있습니다",
       "fleet_db_rejoined": "호스트 {{host}}의 옛 주 DB 가 대기로 다시 붙었습니다({{how}}) — 전환 뒤 기록 {{bytes}} 바이트를 버렸습니다(저장 확인을 받지 못한 쓰기뿐입니다)",
       "fleet_db_rejoined_person": "호스트 {{host}}의 짝 DB 를 사람이 정해야 합니다 — 어느 쪽 쓰기를 남길지 자동으로 정하지 않습니다: {{detail}}",
       "fleet_db_rejoined_failed": "호스트 {{host}}의 DB 가 대기로 다시 붙지 못했습니다 — 사람이 붙이기 전까지 짝은 보호 없이 돕니다: {{detail}}",
@@ -364,7 +368,7 @@
       "robot_system_reset_refused_no_agent": "이 로봇을 다시 띄워 줄 에이전트 설정이 없어 시스템 리셋을 받지 않았습니다 — 담당자가 로봇의 에이전트 설정을 확인하세요",
       "robot_system_reset": "패널에서 요청한 시스템 리셋으로 로봇이 다시 켜집니다",
       "robot_comms_lost_system_reset": "패널에서 요청한 시스템 리셋으로 로봇이 다시 켜지는 중입니다 — 돌아오지 않으면 에이전트와 전원을 확인하십시오. 들고 있던 작업은 로봇이 돌아올 때까지 그대로 둡니다",
-      "robot_comms_lost_holding": "로봇이 일을 쥔 채 보고가 {{after_min}}분 넘게 끊겨 있습니다 — 주문을 취소해도 로봇의 답을 기다리므로, 그 작업과 주행 구간은 다른 로봇에 넘어가지 않습니다. 전원과 네트워크를 확인하십시오. 돌아오지 못하면 안전한지 확인하고 주행 구역에서 치운 뒤, 솔루션의 로봇 배정에서 그 로봇을 빼십시오. 운반물을 실은 주문은 「예외 대기」에서 정리하고 나머지 주문은 취소해야 그 구간이 풀립니다",
+      "robot_comms_lost_holding": "로봇이 일을 쥔 채 보고가 {{after_min}}분 넘게 끊겨 있습니다 — 주문을 취소해도 로봇의 답을 기다리므로, 그 작업과 주행 구간은 다른 로봇에 넘어가지 않습니다. 전원과 네트워크를 확인하십시오. 돌아오지 못하면 안전한지 확인하고 주행 구역에서 치운 뒤, 솔루션의 로봇 배정에서 그 로봇을 빼십시오. 그러면 운반물을 싣기 전의 작업은 다른 로봇이 이어받고, 나머지는 「예외 대기」에서 사람이 정리합니다",
       "robot_contract_unsupported": "로봇이 이 관제가 일을 주지 않는 통신 규약 판 {{contract}}을(를) 씁니다(받는 판 {{accepted}}) — 새 일을 주지 않습니다. 로봇과 관제의 SW 를 맞추십시오",
       "robot_clock_off": "로봇 시계가 관제와 {{offset_ms}} ms 어긋나 있습니다 — 로봇 호스트의 시간 동기화를 확인하십시오",
       "robot_clock_off_warn": "로봇 시계가 관제와 {{offset_ms}} ms 어긋나 있습니다 — 일은 계속 받습니다. 로봇 호스트의 시간 동기화를 확인하십시오",
@@ -502,6 +506,12 @@
     "onChargersStuck": " 그 가운데 관제가 옮길 수 없는 로봇이 있습니다: {{stuck}}. 원인을 해결하거나 직접 옮기고, 이미 주행 구역에서 치웠으면 솔루션의 로봇 배정에서 빼십시오.",
     "stuckByAlarm": "로봇 알람 {{code}}",
     "lastGaveWay": "마지막으로 비켜 준 로봇은 {{holders}}입니다. ",
+    "failedBy": {
+      "one": "한 로봇이 거듭 실패했습니다 ({{detail}})",
+      "many": "로봇 {{robot_count}}대가 이어서 실패했습니다 ({{detail}}). 출발 포트와 그리로 가는 길을 확인하십시오",
+      "times": "다시 맡김 {{times}}번",
+      "last": "마지막 까닭: {{reason}}"
+    },
     "stuckAt": {
       "nodes": "노드 {{nodes}} 앞에서 ",
       "zones": "구역 {{zones}}을(를) 기다리며 "
@@ -648,7 +658,43 @@
     "BeforeStart": "시작 전",
     "InFlight": "작업 중"
   },
+  "signalMap": {
+    "title": "무선 신호 지도",
+    "close": "무선 신호 지도 끄기",
+    "fold": "설명과 목록",
+    "period": "기간",
+    "days": "{{count}}일",
+    "medium": "매체",
+    "media": {
+      "wifi": "Wi-Fi",
+      "cellular": "셀룰러",
+      "unknown": "매체 모름"
+    },
+    "grade": {
+      "good": "양호",
+      "weak": "약함",
+      "bad": "나쁨",
+      "dead": "음영",
+      "unknown": "신호 모름"
+    },
+    "bare": "표식이 없는 곳은 로봇이 가지 않은 곳입니다",
+    "leftOut": "칸이 너무 많아 신호가 좋은 {{n}}칸은 그리지 않았습니다",
+    "since": "{{since}}부터 모음 · {{minutes}}분마다 더해짐",
+    "nothingYet": "아직 모은 신호가 없습니다 · {{minutes}}분마다 더해짐",
+    "drops": "보고가 끊긴 자리",
+    "dropsNewest": "보고가 끊긴 자리 (새것부터 {{n}}개)",
+    "zones": "음영 구역 {{n}}",
+    "noZones": "음영 구역이 없습니다",
+    "zonesUnknown": "신호가 모이면 여기에 나옵니다",
+    "zoneDrops": "시간당 {{rate}}번 끊김 · 로봇 {{robots}}대",
+    "zoneBySignal": "끊긴 적 없음 · 신호가 매우 약함",
+    "loading": "불러오는 중…",
+    "noAnswer": "관제가 답하지 않습니다",
+    "noSession": "관제에 물을 로그인 정보가 없습니다",
+    "stale": "새로 읽지 못해 앞서 읽은 지도입니다: {{reason}}"
+  },
   "orderList": {
+    "givenAgain": "{{times}}번째 다시 맡김 · 앞 로봇 {{robot}}: {{reason}}",
     "priority": "우선순위",
     "level": {
       "0": "낮음",
@@ -736,6 +782,7 @@
       "settle": "원인을 풀어도 로봇이 스스로 떠나지 않습니다 — 운반물이 있는 곳을 확인하고 「정리」를 누르세요"
     },
     "causes": {
+      "dispatch_refused": "로봇이 계속 거절",
       "task_failed": "태스크 실패",
       "emergency_stop": "비상정지",
       "circuit_breaker": "연속 실패 차단",

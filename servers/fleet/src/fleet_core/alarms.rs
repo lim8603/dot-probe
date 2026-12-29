@@ -430,7 +430,7 @@ impl FleetCore {
                     Alarm::new(
                         COMMS_LOST_CODE,
                         AlarmGrade::Danger,
-                        "no report from the robot past the danger threshold while it holds work — its work and the ground it holds go to no other robot, cancelled or not; if it cannot come back, take it off the roster once it is safe and cancel the order it is on",
+                        "no report from the robot past the danger threshold while it holds work — its work and the ground it holds go to no other robot, cancelled or not; if it cannot come back, take it off the roster once it is safe: work with nothing aboard goes to another robot then, and the rest is held for a person",
                         &source,
                         now_ms,
                     )
@@ -820,7 +820,8 @@ impl FleetCore {
     /// its session, where only a person clears it while the robot is quiet.
     pub(super) fn signal_breakers(&mut self, inputs: &[RobotInput]) {
         for input in inputs {
-            let text = input.tripped.then(|| {
+            let trips = input.tripped && !self.fails_work_for_the_last_time(input);
+            let text = trips.then(|| {
                 (
                     "the robot failed its work too many times in a row and is given no new \
                      work, work ordered for it included — find why, then release its breaker"

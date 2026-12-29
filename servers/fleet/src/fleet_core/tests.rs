@@ -252,6 +252,25 @@ pub(super) fn noted(core: &FleetCore, wanted: &str, robot: Uuid) -> Vec<BTreeMap
         .collect()
 }
 
+/// The timeline notes of `wanted`, about any order, each by its params. Every one must stand
+/// as no alarm.
+pub(super) fn noted_of_order(core: &FleetCore, wanted: &str) -> Vec<BTreeMap<String, String>> {
+    let events = core.event_log().events().iter();
+    let notes = events.filter_map(|e| match e {
+        ProbeEvent::AlarmRaised {
+            alarm_code,
+            params,
+            standing,
+            ..
+        } if alarm_code == wanted => Some((params.clone(), *standing)),
+        _ => None,
+    });
+    notes
+        .inspect(|(_, standing)| assert!(!standing, "{wanted} stands as no alarm"))
+        .map(|(params, _)| params)
+        .collect()
+}
+
 /// `robot` on `boot`, its frames carrying the refusal `seq` for `reason`.
 pub(super) fn refusing(
     robot: Uuid,

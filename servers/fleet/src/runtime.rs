@@ -30,6 +30,7 @@
 //! the port contract (ADR-001/006).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -63,6 +64,7 @@ use crate::order_retention_config::OrderRetentionConfig;
 use crate::place_check::{Known, Placing, Stretch};
 use crate::robot_handover::{InitIntent, SettingsNotice, SettingsTracker};
 use crate::session::RobotSession;
+use crate::signal_map::SignalNote;
 use crate::site_policy::{LadenCancel, OnMismatch};
 use crate::snapshot::RobotSnapshot;
 use crate::tick_times::{Lap, Phase, TickTimes};
@@ -180,6 +182,9 @@ const COUNTERS_BUFFER: usize = 4096;
 /// Link drops on their way to the ledger. Each ends a gap of seconds, so even
 /// every robot dropping at once fits with room to spare.
 const LINK_DROPS_BUFFER: usize = 4096;
+/// Reports on their way to the signal map. Its keeper only adds them up, so a
+/// few seconds of a large fleet's reports are more than it ever leaves waiting.
+const SIGNAL_BUFFER: usize = 8192;
 const SAFETY_BUFFER: usize = 256;
 
 /// Bound on how long an interrupt send may wait on a saturated Actor command
@@ -255,6 +260,8 @@ enum Command {
     Traffic(u64, Interrupt),
     /// Clear the circuit breaker: a person resumed or settled the work held on this robot.
     ResetBreaker,
+    /// Take a failure off the circuit breaker's count: that work is laid to its place.
+    ForgiveFailure(Uuid),
     /// A person has seen to where the robot says it is: its place is taken again.
     TrustPlace,
     /// Where the fleet knows the robot to have been, more being known now than as it was
@@ -573,6 +580,9 @@ struct RobotActor {
     safety_tx: mpsc::Sender<SafetyEvent>,
     counters_tx: mpsc::Sender<probe_fleet_interface::RobotCounters>,
     link_drops_tx: mpsc::Sender<crate::link_drops::LinkDrop>,
+    signal_notes_tx: mpsc::Sender<SignalNote>,
+    /// Notes for the signal map that found no room, for its keeper to log.
+    signal_lost: Arc<AtomicU64>,
     command_rx: mpsc::Receiver<Command>,
     /// The way the robot is let drive.
     way_rx: watch::Receiver<Vec<Stretch>>,
@@ -671,6 +681,7 @@ impl RobotActor {
                     }
                     Some(Command::Traffic(number, interrupt)) => self.send_traffic(number, interrupt),
                     Some(Command::ResetBreaker) => self.session.reset_failures(),
+                    Some(Command::ForgiveFailure(task)) => self.session.forgive_failure(task),
                     Some(Command::TrustPlace) => {
                         self.session.trust_place();
                         self.publish_report();
@@ -882,7 +893,14 @@ impl RobotActor {
 
         self.tend_stop();
 
+        for note in self.session.take_signal_notes() {
+            self.note_signal(note);
+        }
+
         for drop in self.session.take_link_drops() {
+            if let Some(note) = SignalNote::of_drop(&drop) {
+                self.note_signal(note);
+            }
             // A drop lost here is a gap missing from the dead-spot map, a
             // statistic; a closed channel is a fleet that keeps none.
             if let Err(mpsc::error::TrySendError::Full(drop)) = self.link_drops_tx.try_send(drop) {
@@ -919,6 +937,15 @@ impl RobotActor {
         }
 
         self.publish_report();
+    }
+
+    /// Hands `note` to the keeper of the signal map. One that finds no room is
+    /// counted: the map is a statistic, and the robot does not wait for it.
+    fn note_signal(&self, note: SignalNote) {
+        // A closed channel is a fleet that keeps no map.
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.signal_notes_tx.try_send(note) {
+            self.signal_lost.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     fn publish_report(&self) {
@@ -1049,11 +1076,15 @@ pub struct FleetRuntime {
     /// Written by whoever keeps the counters, read by the tick for the alarm.
     counters_backlog_tx: Option<watch::Sender<crate::fleet_core::CountersBacklog>>,
     counters_backlog_rx: watch::Receiver<crate::fleet_core::CountersBacklog>,
-    /// The map the fleet runs on, for the robots' Actors.
+    /// The map the fleet runs on, for the robots' Actors and the signal map.
     map_tx: watch::Sender<Option<String>>,
     link_drops_tx: mpsc::Sender<crate::link_drops::LinkDrop>,
     /// Taken once by whoever keeps the link drops for the dead-spot map.
     link_drops_rx: Option<mpsc::Receiver<crate::link_drops::LinkDrop>>,
+    signal_notes_tx: mpsc::Sender<SignalNote>,
+    /// Taken once by whoever keeps the signal map.
+    signal_notes_rx: Option<mpsc::Receiver<SignalNote>>,
+    signal_lost: Arc<AtomicU64>,
     /// Fleet-wide Fast Path interrupt bus — Actors subscribe, the Fast Path
     /// broadcasts an emergency stop on it.
     estop_tx: broadcast::Sender<Interrupt>,
@@ -1663,6 +1694,7 @@ impl FleetRuntime {
         let (counters_backlog_tx, counters_backlog_rx) =
             watch::channel(crate::fleet_core::CountersBacklog::default());
         let (link_drops_tx, link_drops_rx) = mpsc::channel(LINK_DROPS_BUFFER);
+        let (signal_notes_tx, signal_notes_rx) = mpsc::channel(SIGNAL_BUFFER);
         let estop_latch = Arc::new(EstopLatch::default());
         let fast_path = tokio::spawn(fast_path_loop(safety_rx, Arc::clone(&safety_log)));
 
@@ -1687,6 +1719,9 @@ impl FleetRuntime {
             map_tx: watch::channel(None).0,
             link_drops_tx,
             link_drops_rx: Some(link_drops_rx),
+            signal_notes_tx,
+            signal_notes_rx: Some(signal_notes_rx),
+            signal_lost: Arc::default(),
             estop_tx,
             estop_latch,
             standing: Box::default(),
@@ -1803,7 +1838,8 @@ impl FleetRuntime {
         }
     }
 
-    /// Tells each robot's Actor the map the fleet runs on, where that changed.
+    /// Tells each robot's Actor and the signal map the map the fleet runs on,
+    /// where that changed.
     fn tell_map(&self) {
         let map = self.core.layout().map(|layout| layout.map.clone());
         self.map_tx.send_if_modified(|told| {
@@ -1811,6 +1847,12 @@ impl FleetRuntime {
             *told = map;
             changed
         });
+    }
+
+    /// The map the fleet runs on, now and as it changes.
+    #[must_use]
+    pub fn map_told(&self) -> watch::Receiver<Option<String>> {
+        self.map_tx.subscribe()
     }
 
     /// Drop a reserved swap and keep the current world. Returns the hash that was
@@ -3448,10 +3490,15 @@ impl FleetRuntime {
     /// [`Self::reset_breaker`] for a caller that cannot wait: a full command
     /// queue leaves the breaker as it is and says so.
     fn clear_breaker_now(&self, robot: Uuid) {
+        self.tell_breaker(robot, Command::ResetBreaker);
+    }
+
+    /// Gives `robot`'s actor `command` for its breaker, unless its queue is full.
+    fn tell_breaker(&self, robot: Uuid, command: Command) {
         let Some(handle) = self.handles.iter().find(|h| h.robot_id == robot) else {
             return;
         };
-        if handle.command_tx.try_send(Command::ResetBreaker).is_err() {
+        if handle.command_tx.try_send(command).is_err() {
             tracing::warn!(%robot, "circuit breaker not cleared: the robot's actor did not take the command");
         }
     }
@@ -3972,6 +4019,8 @@ impl FleetRuntime {
             safety_tx: self.safety_tx.clone(),
             counters_tx: self.counters_tx.clone(),
             link_drops_tx: self.link_drops_tx.clone(),
+            signal_notes_tx: self.signal_notes_tx.clone(),
+            signal_lost: Arc::clone(&self.signal_lost),
             command_rx,
             way_rx,
             map_rx,
@@ -4348,6 +4397,15 @@ impl FleetRuntime {
         self.core.cancel_waits_for(record)
     }
 
+    /// See [`FleetCore::given_again`].
+    #[must_use]
+    pub fn given_again(
+        &self,
+        record: &crate::order_manager::OrderRecord,
+    ) -> Option<crate::wire::GivenAgain> {
+        self.core.given_again(record.missions())
+    }
+
     /// See [`FleetCore::retire_on_commit`].
     pub fn retire_on_commit(&mut self) {
         self.core.retire_on_commit();
@@ -4364,6 +4422,13 @@ impl FleetRuntime {
     /// reads them. Dropping the receiver keeps none. See ADR-110.
     pub fn take_link_drops_rx(&mut self) -> Option<mpsc::Receiver<crate::link_drops::LinkDrop>> {
         self.link_drops_rx.take()
+    }
+
+    /// Takes what the robot actors note for the signal map: the notes, and how many
+    /// found no room on the way. `None` after the first call.
+    pub fn take_signal_notes_rx(&mut self) -> Option<(mpsc::Receiver<SignalNote>, Arc<AtomicU64>)> {
+        let notes = self.signal_notes_rx.take()?;
+        Some((notes, Arc::clone(&self.signal_lost)))
     }
 
     /// The robots' counter rows as they come, taken once by whoever keeps the
@@ -4886,6 +4951,9 @@ impl FleetRuntime {
         let missions_completed = self.core.finish_tick();
         for robot in self.core.take_mission_successes() {
             self.clear_breaker_now(robot);
+        }
+        for (robot, task) in self.core.take_failures_forgiven() {
+            self.tell_breaker(robot, Command::ForgiveFailure(task));
         }
         tick_lap.end(Phase::Tick);
 

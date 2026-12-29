@@ -1343,11 +1343,11 @@ pub const PORT_PROTOCOL_MISSING_CODE: &str = "fleet_port_protocol_missing";
 pub const ROBOT_PIO_MISSING_CODE: &str = "fleet_robot_pio_missing";
 
 /// Raised for a robot that has kept refusing work sent to it for
-/// [`REFUSAL_ALARM_AFTER_MS`]: the work waits, and its order stays open, until the
-/// robot takes it or the upstream withdraws the order. Work whose payload the robot
-/// has, or may have, the upstream may not withdraw: that is held for a person once the
-/// robot has refused it for [`REFUSAL_HOLD_AFTER_MS`], and the hold's alarm takes this
-/// one's place. Clears once nothing it refused is still offered to it.
+/// [`REFUSAL_ALARM_AFTER_MS`]: the work goes to another robot that can do it, and
+/// otherwise waits, its order open, until the robot takes it or the upstream withdraws the
+/// order. Work whose payload the robot has, or may have, the upstream may not withdraw: that
+/// is held for a person once the robot has refused it for [`REFUSAL_HOLD_AFTER_MS`], and the
+/// hold's alarm takes this one's place. Clears once nothing it refused is still offered to it.
 pub const DISPATCH_REFUSED_CODE: &str = "fleet_dispatch_refused";
 
 /// A restore left unfinished orders in the ledger that this fleet version could
@@ -2752,7 +2752,7 @@ pub struct FleetCore {
     /// legs cannot be split across robots. Nothing in [`AllocationContext`] can
     /// say "this task, that robot", so the binding is honoured here — the same
     /// place and for the same reason the charge cycle pins its robot.
-    /// Cleared when the mission reaches a terminal state.
+    /// Cleared when the mission reaches a terminal state, or is given out again.
     mission_robot: HashMap<MissionId, Uuid>,
     /// Robots that finish a transfer from midway, as they announce it; see
     /// [`features::TRANSFER_MIDWAY`](probe_fleet_interface::handover::features::TRANSFER_MIDWAY).
@@ -2767,6 +2767,19 @@ pub struct FleetCore {
     /// circuit breakers start counting again. A task completed on the way is
     /// not this.
     mission_successes: Vec<Uuid>,
+    /// Work that broke off before its payload was taken on and was given out again, or whose
+    /// robot kept refusing it, until its mission leaves. See [`given_again`].
+    given_again: BTreeMap<MissionId, given_again::GivenAgain>,
+    /// By mission of [`Self::given_again`] that waits for a robot: those it is not given to
+    /// this tick.
+    kept_off: BTreeMap<MissionId, BTreeSet<Uuid>>,
+    /// By robot of [`Self::kept_off`]: the capability all but that one have, named once a tick.
+    all_but: BTreeMap<Uuid, CapabilityId>,
+    /// Since when (sim ms) the robot each of these missions' orders name is neither on the
+    /// roster nor heard.
+    robot_absent_since: HashMap<MissionId, u64>,
+    /// See [`Self::take_failures_forgiven`].
+    failures_forgiven: Vec<(Uuid, Uuid)>,
     /// Missions held because their robot may carry the payload. A
     /// held mission stays `Running`, its order stays open and its robot takes
     /// no other work.
@@ -3249,6 +3262,7 @@ pub use destination::{DestinationChange, DestinationRefusal};
 mod dispatch;
 mod estops;
 mod give_way;
+mod given_again;
 mod holds;
 mod interrupts;
 mod lifecycle;

@@ -337,13 +337,15 @@ function Standing({
       {/* On one shared database a pair on two lease lengths still fails over; on one each it does not. */}
       {(rollout.kind !== 'inTurn' || pair.settings.ha_db === 'replicated') && (
         <Typography data-pair-rollout-risk sx={{ fontSize: fs.body }}>
-          {t(
-            rollout.kind === 'turnOff'
-              ? 'fleetPairs.rollout.riskOff'
-              : started
-                ? 'fleetPairs.rollout.riskOn'
-                : 'fleetPairs.rollout.risk',
-          )}
+          {rollout.kind === 'goOnAlone'
+            ? t('fleetPairs.rollout.riskAlone', { other: hostOf(pair, otherSide(rollout.steps[0].sides[0])) })
+            : t(
+                rollout.kind === 'turnOff'
+                  ? 'fleetPairs.rollout.riskOff'
+                  : started
+                    ? 'fleetPairs.rollout.riskOn'
+                    : 'fleetPairs.rollout.risk',
+              )}
         </Typography>
       )}
       {rollout.steps.some((step) => step.sides.length === 0) && (
@@ -441,8 +443,13 @@ function StepLine({
 }) {
   const { t } = useTranslation('solution');
   const hosts = step.sides.map((side) => hostOf(pair, side)).join(', ');
-  const words = hosts ? t(`fleetPairs.rollout.${step.kind}`, { hosts }) : t(`fleetPairs.rollout.${step.kind}Untold`);
-  const stops = step.kind === 'stop' || step.kind === 'stopStandby';
+  const words =
+    step.kind === 'stopLeft' || step.kind === 'startLeft'
+      ? t(`fleetPairs.rollout.${step.kind}`, { hosts, other: hostOf(pair, otherSide(step.sides[0])) })
+      : hosts
+        ? t(`fleetPairs.rollout.${step.kind}`, { hosts })
+        : t(`fleetPairs.rollout.${step.kind}Untold`);
+  const stops = step.kind === 'stop' || step.kind === 'stopStandby' || step.kind === 'stopLeft';
   // A host that does not answer carries out neither a stop nor an install.
   const silent = step.done || step.kind === 'leaveStopped' ? [] : step.sides.filter((side) => outOfReach(facts[side]));
   return (

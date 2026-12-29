@@ -884,6 +884,8 @@ async fn a_link_drop_is_written_with_its_place_and_last_link() {
                 attach_id: Some("AP2".into()),
                 ..Default::default()
             }),
+            map: None,
+            rebooted: false,
         })
         .await
         .unwrap();

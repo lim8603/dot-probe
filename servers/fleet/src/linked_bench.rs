@@ -65,6 +65,7 @@ use crate::site_policy::AppliedPolicy;
 use crate::wire::HeldMission;
 pub(crate) use ledger::MemoryLedger;
 use ledger::UnderWay;
+pub(crate) use ledger::tasks_of;
 use wire::{BenchRobot, STEP};
 use witness::{WatchedPort, Witness};
 
