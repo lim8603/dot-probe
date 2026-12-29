@@ -12,7 +12,9 @@ Each time the standby takes over while the old one stands. Woken, the old one en
 one is killed and started again: every order that had ended has ended the same way still, none is
 gone, and every order either fleet said yes to comes to an end.
 
-  python deploy/drills/frozen_fleet_drill.py [--no-build]
+  python deploy/drills/frozen_fleet_drill.py [--no-build] [--fleet <fleet-serve>]
+
+--fleet runs another build of the fleet, to see that the drill fails one without the fence.
 
 It needs the Docker data tier and `grpcurl` on PATH, and no stack: it makes a database of its own
 in the data tier, uses ports of its own, no Redis and no Solution, and ends only what it started.
@@ -39,6 +41,7 @@ import sys
 import threading
 import time
 import uuid
+from pathlib import Path
 
 from drill_common import BIN, REPO, Harness, psql
 
@@ -50,6 +53,7 @@ PORTS = {"A": {"grpc": 21361, "http": 8381, "peer": 21362},
          "B": {"grpc": 21461, "http": 8481, "peer": 21462}}
 TTL_S = 5
 FROZEN_S = 3 * TTL_S  # at the least: well past the lease
+FLEET = BIN / ("fleet-serve.exe" if os.name == "nt" else "fleet-serve")
 CLAIM_S = 10  # how long an order waits for a robot the new fleet does not hear
 LIVE = 4  # the orders under way at a time: two robots do no more
 EXIT_LEASE_LOST = 3
@@ -116,7 +120,7 @@ def fleet_env(side: str, key: str) -> dict[str, str]:
 def start(side: str, key: str, says: str, within: float = 60) -> None:
     """Starts the fleet of `side` and waits until it says `says`."""
     at = HARNESS.mark(who(side))
-    HARNESS.launch(who(side), BIN / "fleet-serve.exe", fleet_env(side, key))
+    HARNESS.launch(who(side), FLEET, fleet_env(side, key))
     if not wait(f"{side}: {says}", lambda: HARNESS.saw(who(side), says, at), within):
         raise NotReached(f"the fleet of {side} did not say {says!r}")
 
@@ -318,15 +322,18 @@ def run() -> None:
 
 
 def main() -> int:
+    global FLEET
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--no-build", action="store_true", help="use target/debug/fleet-serve as it is")
+    parser.add_argument("--fleet", type=Path, default=FLEET, help="the fleet-serve to run, built with insecure-plaintext")
     args = parser.parse_args()
+    given, FLEET = args.fleet != FLEET, args.fleet
     RUN.mkdir(parents=True, exist_ok=True)
     for old in RUN.glob("*.log"):
         old.unlink()
     missed = None
     try:
-        if not args.no_build:
+        if not (args.no_build or given):
             HARNESS.build()
         run()
     except NotReached as e:
