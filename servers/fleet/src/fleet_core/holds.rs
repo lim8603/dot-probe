@@ -764,7 +764,7 @@ impl FleetCore {
                     resumable: hold.resumable,
                     can_resume: hold.may_go_on()
                         || self
-                            .pick_in_doubt(*mission, hold.robot)
+                            .pick_to_make_again(*mission, hold.robot)
                             .is_some_and(|_| hold.may_go_on_but_for_its_id()),
                     refused_reason: hold.refused.as_ref().map(|r| r.reason.clone()),
                     blocked_by: hold.blocked_by.clone(),
@@ -847,7 +847,8 @@ impl FleetCore {
     /// step done over, and found there the drive goes out again. With nobody saying, the drive
     /// goes out again as well, but for a drop whose payload the hold knows to be aboard: that
     /// is done over. A robot not at its drop any more drives back to it first, as `inputs` have
-    /// it. A payload nobody could identify is not waited for once it is to be picked again.
+    /// it. A payload nobody could identify is not waited for once it is to be picked again: by
+    /// a pick done over, or by one that stopped whose payload a person finds at the equipment.
     /// Nor does one put on the robot for a pick that never went out go on unidentified, where
     /// the fleet reads its type ([`Self::note_done_unsent`]).
     ///
@@ -887,7 +888,12 @@ impl FleetCore {
             Some((step, pick, true, Some(false))) => Some((step, pick)),
             _ => None,
         };
-        let picks_again = over.is_some_and(|(_, pick)| pick);
+        // Between the two, or with nobody saying, a pick that stopped may go on with the
+        // payload that was not read. At the equipment, it takes that up and reads it anew.
+        let picks_again = match stopped {
+            Some((_, true, false, _)) => found == Some(PayloadFound::AtEquipment),
+            _ => over.is_some_and(|(_, pick)| pick),
+        };
         if !(hold.may_go_on() || picks_again && hold.may_go_on_but_for_its_id()) {
             return Err(why_not(hold));
         }
@@ -1019,9 +1025,10 @@ impl FleetCore {
         Some(id)
     }
 
-    /// [`Self::step_in_doubt`], where that is a pick.
-    fn pick_in_doubt(&self, mission: MissionId, robot: Uuid) -> Option<&Task> {
-        let step = self.step_in_doubt(mission, robot);
+    /// The pick of held `mission` that is made again where a person finds its payload at the
+    /// equipment: the one it stopped in, or the one done last while that is in doubt.
+    fn pick_to_make_again(&self, mission: MissionId, robot: Uuid) -> Option<&Task> {
+        let step = self.stopped_step(mission, robot);
         step.filter(|step| step.task_type() == "pick")
     }
 

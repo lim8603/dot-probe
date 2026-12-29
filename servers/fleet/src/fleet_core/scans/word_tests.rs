@@ -1341,6 +1341,63 @@ fn an_unread_payload_found_at_the_equipment_after_all_is_picked_and_read_again()
     }
 }
 
+/// Seated and not read, and the pick failed after that. Said to be at the equipment, the payload
+/// is picked again and read anew. Nothing else said of it answers for its identifier, and one
+/// known to be another payload is not picked again.
+#[test]
+fn an_unread_payload_of_a_failed_pick_is_picked_again_from_the_equipment() {
+    for (restarts, known_wrong) in [(false, false), (true, false), (false, true)] {
+        let mut run = running(&PICK_AND_DROP);
+        run.reads_labels = true;
+        let pick = on_the_pick(&mut run);
+        run.reads = Some(reading(pick, None));
+        run.tick();
+        fails_at(&mut run, TransferPhase::During, PayloadHolder::Unknown);
+        assert!(hold(&run).unread);
+        if restarts {
+            restarted(&mut run, policy(OnMismatch::Wait, LadenCancel::default()));
+            run.tick();
+        }
+        let mission = run.mission();
+        if known_wrong {
+            let entered = run.core.confirm_payload_id(mission, "C-2", None);
+            entered.expect("taken");
+        }
+        let row = run.core.held_missions().remove(0);
+        assert_eq!(row.can_resume, !known_wrong);
+        let refusal = if known_wrong {
+            HoldError::PayloadMismatched
+        } else {
+            HoldError::PayloadUnread
+        };
+        for found in [
+            None,
+            Some(PayloadFound::OnRobot),
+            Some(PayloadFound::Between),
+        ] {
+            let refused = run.core.resume_from(mission, found, &[]);
+            assert_eq!(refused, Err(refusal), "{found:?}");
+        }
+        let found = Some(PayloadFound::AtEquipment);
+        let resumed = run.core.resume_from(mission, found, &[]);
+        if known_wrong {
+            assert_eq!(resumed, Err(refusal));
+            continue;
+        }
+        assert_eq!(resumed, Ok(run.robot));
+        assert!(run.core.held().is_empty());
+        let sent = (0..4).find_map(|_| run.tick().dispatches.pop());
+        let again = sent.expect("the pick goes out").spec;
+        assert_eq!((again.task_type.as_str(), again.attempt), ("pick", 2));
+        assert!(again.scan.is_some());
+        run.reads = Some(read_on_try(again.task_id, 2, NAMED));
+        let end = run.runs_to_its_end();
+        assert_eq!(end.state, HostOrderState::Completed);
+        let read = identity(NAMED, NAMED, HostIdentityState::Match);
+        assert_eq!(end.payload_identity, read);
+    }
+}
+
 /// The robot that took the drive to the wait node comes out of the dock with the payload:
 /// there is nothing to take back, though it stands there still.
 #[test]
