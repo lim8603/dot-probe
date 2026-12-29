@@ -36,12 +36,21 @@ export function robotKind(
   return entry ? (kindOfModel.get(entry.modelId) ?? null) : null;
 }
 
+/** The serials the live frame gives, by robot id: `null` for a robot it reports without one. */
+type LiveSerials = ReadonlyMap<string, string | null>;
+
 /**
- * Display name of a robot known only by id. A robot in the frame goes by what the frame says, also
- * when that is no name: the records are read once, and the name they hold may be another robot's by
- * now. Only a robot that is not in the frame goes by its record.
+ * Name of a robot known only by id, or `null` where nothing names it, as for an id that is no
+ * robot's. A robot in the frame goes by what the frame says, also when that is no name: the records
+ * are read once, and the name they hold may be another robot's by now. Only a robot that is not in
+ * the frame, as one taken off the solution, goes by its record.
  */
-export function robotNameOf(robotId: string, robots: readonly Robot[], entries: Entries): string {
-  const live = robots.find((r) => r.robotId === robotId);
-  return robotLabel(live ?? { robotId, serialNumber: entries.get(robotId)?.serialNumber ?? null });
+export function knownRobotName(robotId: string, live: LiveSerials, entries: Entries): string | null {
+  const serial = live.get(robotId);
+  return serial === undefined ? (entries.get(robotId)?.serialNumber ?? null) : serial;
+}
+
+/** The same, with the start of the id for a robot nothing names. */
+export function robotNameOf(robotId: string, live: LiveSerials, entries: Entries): string {
+  return robotLabel({ robotId, serialNumber: knownRobotName(robotId, live, entries) });
 }

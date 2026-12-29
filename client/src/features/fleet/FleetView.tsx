@@ -131,7 +131,7 @@ import { storeWindow, storedWindow } from './throughputWindow';
 import { loadPickedLive, pickLive, savePickedLive, useLiveSolutions } from './useLiveSolutions';
 import RunningSolutionPicker from './RunningSolutionPicker';
 import { useSeedPoses } from './useSeedPoses';
-import { robotKind, robotNameOf, seedsToApply } from './robotRecords';
+import { knownRobotName, robotKind, robotNameOf, seedsToApply } from './robotRecords';
 import { robotTopAlarm, topAlarmGrades } from './robotStatus';
 import { payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
 import { speedCapMark } from './speedCap';
@@ -1063,9 +1063,9 @@ export default function FleetView() {
     },
     [toWall],
   );
-  const stripRobotName = useCallback(
-    (robotId: string) => robotSerialById.get(robotId) ?? null,
-    [robotSerialById],
+  const robotNameIfKnown = useCallback(
+    (robotId: string) => knownRobotName(robotId, robotSerialById, seedStore.entries),
+    [robotSerialById, seedStore.entries],
   );
   // A robot the fleet has no row for has not been heard since the fleet started; before the first
   // frame nothing is known of any robot.
@@ -1109,8 +1109,8 @@ export default function FleetView() {
   const cancelSeeding = useCallback(() => setSeeding(null), []);
 
   const robotName = useCallback(
-    (robotId: string) => robotNameOf(robotId, displayRobots, seedStore.entries),
-    [displayRobots, seedStore.entries],
+    (robotId: string) => robotNameOf(robotId, robotSerialById, seedStore.entries),
+    [robotSerialById, seedStore.entries],
   );
 
   const saveSeed = seedStore.save;
@@ -1558,7 +1558,7 @@ export default function FleetView() {
                 alarms={standingCritical}
                 rewindAt={playClock}
                 timeOf={stripTimeOf}
-                robotName={stripRobotName}
+                robotName={robotNameIfKnown}
                 held={heldSummary}
                 onOpenHeld={openHeld}
                 onPickRobot={pickRobotOnMap}
@@ -1601,7 +1601,7 @@ export default function FleetView() {
           {!inRewind && live && world?.reserved && (
             <WorldSwapBand
               status={world}
-              robotName={stripRobotName}
+              robotName={robotNameIfKnown}
               robotOffline={robotOffline}
               onSelectRobot={handleSelectRobot}
               onWithdraw={withdrawSwap}
@@ -1692,7 +1692,7 @@ export default function FleetView() {
               spans={inRewind ? rewind.spans : (track?.spans ?? [])}
               atSpanEnd={rewind.atSpanEnd}
               connected={connectionStatus === 'connected'}
-              robotName={stripRobotName}
+              robotName={robotNameIfKnown}
               marks={trackMarks}
               showEventMarks={rewind.showEventMarks}
               loading={rewind.loading}
@@ -1737,6 +1737,7 @@ export default function FleetView() {
             allEvents={displayTimeline}
             robots={visibleRobots}
             allRobots={displayRobots}
+            robotName={robotNameIfKnown}
             missions={displayMissions}
             orders={displayOrders}
             onChangePriority={canChangePriority ? changePriority : undefined}

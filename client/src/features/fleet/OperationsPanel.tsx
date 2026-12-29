@@ -125,6 +125,8 @@ export interface OperationsPanelProps {
   robots: Robot[];
   /** All robots, for the status distribution in the stat row. */
   allRobots: Robot[];
+  /** Name of a robot by its id, one off the roster included; `null` for an id nothing names. */
+  robotName: (robotId: string) => string | null;
   missions: MissionLive[];
   /** Orders, the source of the order tab's stats and of the lists its cells open. */
   orders: OrderLive[];
@@ -225,6 +227,7 @@ export default function OperationsPanel({
   allEvents,
   robots,
   allRobots,
+  robotName,
   missions,
   orders,
   onChangePriority,
@@ -316,11 +319,6 @@ export default function OperationsPanel({
     return (order: OrderLive) => order.mission_ids.find((id) => holdable.has(id)) ?? null;
   }, [missions]);
 
-  // Material for one-line timeline messages: "who" resolves through the roster's serial.
-  const robotName = useMemo(() => {
-    const names = new Map(allRobots.map((r) => [r.robotId, r.serialNumber]));
-    return (robotId: string) => names.get(robotId) ?? null;
-  }, [allRobots]);
   const timeOf = useCallback(
     (simMs: number, recordedWall: number | null = null) => {
       const wall = recordedWall ?? toWall?.(simMs) ?? null;

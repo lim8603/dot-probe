@@ -218,6 +218,7 @@ const WORDED_VALUES: Readonly<Record<string, (t: FleetT, params: Params) => Para
   fleet_route_unavailable: waitingOrders,
   order_failed: failedBy,
   order_given_again: breakReason,
+  order_keeps_breaking_off: breakReason,
   order_partially_completed: failedBy,
   robot_charge_failed: chargeFailReason,
   robot_charge_trip_late: tripDrain,

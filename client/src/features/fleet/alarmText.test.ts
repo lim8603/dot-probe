@@ -753,6 +753,18 @@ describe('work given out again', () => {
     }
   });
 
+  it('names the robot work keeps breaking off at, and the one an order waits for that is off the roster', () => {
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const keeps = alarmSentence(tOf(lng), 'order_keeps_breaking_off', { order: 'WMS-1', times: '3', robot: a, reason: 'restored_unclaimed' }, 'server words', nameOf)!;
+      const why = eventDetail(tOf(lng), { kind: 'OrderFailed', detail: '', end_reason: 'restored_unclaimed' })!;
+      expect(keeps, lng).toMatch(/WMS-1.*3.*AMR-1/);
+      expect(keeps, lng).toContain(why);
+      const absent = alarmSentence(tOf(lng), 'order_robot_absent', { order: 'WMS-1', robot: b }, 'server words', nameOf)!;
+      expect(absent, lng).toMatch(/WMS-1.*AMR-2/);
+      for (const text of [keeps, absent]) expect(text, lng).not.toMatch(/_|\{\{|server words/);
+    }
+  });
+
   it('adds who failed to an order that failed for good, and leaves any other as it was', () => {
     for (const lng of ['ko', 'en', 'zh'] as const) {
       for (const code of ['order_failed', 'order_partially_completed']) {
