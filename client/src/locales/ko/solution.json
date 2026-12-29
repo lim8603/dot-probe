@@ -2819,7 +2819,10 @@
     "form": {
       "createTitle": "작업양식 추가",
       "name": "이름",
-      "description": "설명"
+      "description": "설명",
+      "payload": "운반물",
+      "payloadNone": "정하지 않음",
+      "payloadHint": "이 작업양식의 주문이 싣는 운반물 — 정하면 관제가 그 운반물을 실을 수 있는 로봇에만 맡기고, 정하지 않으면 운반물을 따지지 않습니다"
     },
     "add": {
       "source": "원본",
@@ -2829,6 +2832,8 @@
       "descriptionPlaceholder": "이 양식이 무엇을 하는지 한 줄",
       "file": "파일",
       "blankFoot": "빈 골격이 v1 로 섭니다 — 스텝은 카드의 「편집」에서",
+      "filePayload": "운반물 {{name}}",
+      "filePayloadUnknown": "운반물 「{{name}}」이(가) 등록되어 있지 않아 비워 둡니다",
       "errors": {
         "notJson": "JSON 으로 읽을 수 없는 파일입니다",
         "notSkeleton": "골격 꼴이 아닙니다 — { mission_skeleton } 또는 스텝 배열이어야 합니다",
@@ -2839,6 +2844,7 @@
       "required": "필수 항목입니다"
     },
     "versions": {
+      "payloadGone": "이 버전의 운반물이 지워져 되돌릴 수 없습니다",
       "title": "작업양식 버전"
     },
     "steps": {
@@ -3848,7 +3854,7 @@
         "sections": {
           "s1": {
             "title": "골격과 주문",
-            "body": "작업양식은 임무의 골격이다. 빈 자리는 주문이 채운다 — 자리는 스텝의 노드에서 나오고, 칩에 종류가 적혀 있다."
+            "body": "작업양식은 임무의 골격이다. 빈 자리는 주문이 채운다 — 자리는 스텝의 노드에서 나오고, 칩에 종류가 적혀 있다. 운반물을 정하면 관제가 그 운반물을 실을 수 있는 로봇에만 맡기고, 솔루션도 그 운반물을 선언해야 승격된다. 정하지 않으면 운반물을 따지지 않는다."
           },
           "s2": {
             "title": "추가",
@@ -4046,6 +4052,8 @@
     "record": {
       "duplicate": "같은 값이 이미 있어 저장할 수 없습니다 (제약 {{constraint}})",
       "reference_invalid": "다른 데이터와의 참조가 맞지 않습니다 — 고른 대상이 지워졌거나 다른 데이터가 이 항목을 쓰고 있습니다 (제약 {{constraint}})",
+      "reference_invalid_payload_held": "작업양식이 싣는 운반물이라 지울 수 없습니다 — 이 운반물을 고른 작업양식에서 먼저 빼세요",
+      "reference_invalid_payload_gone": "고른 운반물이 지워졌습니다 — 다른 운반물을 고르세요",
       "check_violated": "값이 허용 범위를 벗어났습니다 (제약 {{constraint}})"
     },
     "equipment_type": {
@@ -4371,9 +4379,12 @@
       "too_few_spare_batteries": "예비 배터리 {{spares}}개 < 필요 {{need}}개 (로봇 {{units}}대 × 충전 시간 ÷ 가동 시간의 합) — 교체장치의 예비 배터리 수를 늘리거나 로봇 모델의 시간값을 확인하세요",
       "policy_unread": "정책을 읽을 수 없어 검사하지 않았습니다",
       "payloads_gone": "선언한 운반물 {{count}}개가 등록되어 있지 않습니다 — 구성 탭 「운반물」에서 선언을 고치세요",
+      "job_template_payload_undeclared": "선언하지 않은 운반물을 싣는 작업양식 {{count}}개: {{names}} — 관제가 이 작업양식의 주문을 모두 거절합니다. 구성 탭 「운반물」에서 그 운반물을 선언하거나 작업양식의 운반물을 바꾸세요",
       "payloads_uncarried": "배정 로봇이 나를 수 없는 운반물 {{count}}개: {{payloads}} — 그 운반물을 다루는 로봇 모델을 배정하거나 선언에서 빼세요",
       "payload_no_forklift": "「{{name}}」(팔레트 — 포크 로봇 없음)",
       "payload_no_slot": "「{{name}}」(적재 자리가 있는 로봇 없음)",
+      "payload_no_slot_takes": "「{{name}}」(이 운반물을 받는 적재 칸 없음)",
+      "payload_too_heavy": "「{{name}}」({{weight}} kg — 이 운반물을 받는 로봇의 정격 하중을 넘음)",
       "payload_handling_missing": "적재 방식이 없는 운반물 {{count}}개: {{names}} — 「운반물」 화면에서 적재 방식을 입력하세요",
       "too_few_wait_nodes": "대기 가능 노드 {{nodes}}개 < 배정 로봇 {{robots}}대 — 노드 카드에서 「정비 · 대기 지점」을 켜거나 대기 영역을 그리세요",
       "links_duplicated": "같은 노드쌍에 링크가 둘 이상입니다 ({{count}}건): {{links}} — 하나만 남기세요",

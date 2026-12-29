@@ -959,9 +959,10 @@ fn payload_handling_covered(
 ) -> CheckResult {
     if !templates_undeclared.is_empty() {
         let names = listed(templates_undeclared);
-        // TODO: a detail code, once the console has the words for one.
-        return CheckResult::failed(
+        return CheckResult::failed_with_code(
             cat::PAYLOAD_HANDLING_COVERED,
+            code::JOB_TEMPLATE_PAYLOAD_UNDECLARED,
+            json!({ "count": templates_undeclared.len(), "names": names.value }),
             format!(
                 "{} job template(s) carry a payload this solution does not declare: {} — declare \
                  it under the composition tab's payloads or change the template",
@@ -1028,6 +1029,11 @@ fn payload_handling_covered(
 /// sentence does; `None` when one does, or when only its missing handling code keeps
 /// that from being known.
 fn why_uncarried(p: &DeclaredPayload, models: &[AssignedModel]) -> Option<(Item, String)> {
+    let because = |code: &'static str, params: Value, why: &str| {
+        let message = Message::new(code, params, format!("{} ({why})", p.name));
+        let words = message.to_string();
+        Some((message.into(), words))
+    };
     let handling = p.handling.as_deref();
     let handles = |m: &&AssignedModel| match handling {
         Some(FORK_STACKED) => m.kind == FORKLIFT,
@@ -1045,29 +1051,28 @@ fn why_uncarried(p: &DeclaredPayload, models: &[AssignedModel]) -> Option<(Item,
             Some(_) => (code::PAYLOAD_NO_SLOT, "no robot with a load slot"),
             None => return None,
         };
-        let why = Message::new(
-            code,
-            json!({ "name": p.name }),
-            format!("{} ({why})", p.name),
-        );
-        let words = why.to_string();
-        return Some((why.into(), words));
+        return because(code, json!({ "name": p.name }), why);
     }
     let mut takers = able
         .iter()
         .filter(|m| m.accepts.as_ref().is_none_or(|ids| ids.contains(&p.id)))
         .peekable();
-    // TODO: detail codes for these two, once the console has the words for them.
-    let why = if takers.peek().is_none() {
-        "no slot takes it".to_owned()
-    } else {
-        let weight = p.weight_kg?;
-        if takers.any(|m| m.max_payload_kg.is_none_or(|rated| weight <= rated)) {
-            return None;
-        }
-        format!("too heavy at {weight} kg for the robots whose slot takes it")
-    };
-    Some((p.name.as_str().into(), format!("{} ({why})", p.name)))
+    if takers.peek().is_none() {
+        return because(
+            code::PAYLOAD_NO_SLOT_TAKES,
+            json!({ "name": p.name }),
+            "no slot takes it",
+        );
+    }
+    let weight = p.weight_kg?;
+    if takers.any(|m| m.max_payload_kg.is_none_or(|rated| weight <= rated)) {
+        return None;
+    }
+    because(
+        code::PAYLOAD_TOO_HEAVY,
+        json!({ "name": p.name, "weight": weight }),
+        &format!("too heavy at {weight} kg for the robots whose slot takes it"),
+    )
 }
 
 /// An idle robot needs somewhere to stand that is not a lane.
@@ -3255,6 +3260,7 @@ mod tests {
             ..model("amr", 1)
         };
         let (takes, other) = (Some(roll.id), Some(Uuid::from_u128(8)));
+        let too_heavy = Some((code::PAYLOAD_TOO_HEAVY, "too heavy at 800 kg"));
         for (robots, why) in [
             (vec![robot(None, None)], None),
             (vec![robot(takes, Some(800.0))], None),
@@ -3266,25 +3272,25 @@ mod tests {
                 ],
                 None,
             ),
-            (vec![robot(other, Some(1500.0))], Some("no slot takes it")),
-            (vec![robot(takes, Some(600.0))], Some("too heavy at 800 kg")),
+            (
+                vec![robot(other, Some(1500.0))],
+                Some((code::PAYLOAD_NO_SLOT_TAKES, "no slot takes it")),
+            ),
+            (vec![robot(takes, Some(600.0))], too_heavy),
             // One takes it and another bears it: neither carries it.
             (
                 vec![robot(takes, Some(600.0)), robot(other, Some(1500.0))],
-                Some("too heavy at 800 kg"),
+                too_heavy,
             ),
         ] {
             let c = run_handling(std::slice::from_ref(&roll), &robots);
-            let Some(why) = why else {
+            let Some((reason, why)) = why else {
                 assert_eq!(c.status, CheckStatus::Passed, "{robots:?}: {c:?}");
                 continue;
             };
             assert_eq!(c.status, CheckStatus::Failed, "{robots:?}: {c:?}");
             assert_eq!(coded(&c).0, Some(code::PAYLOADS_UNCARRIED));
-            assert_eq!(
-                coded(&c).1,
-                Some(&json!({ "count": 1, "payloads": ["roll"] }))
-            );
+            assert_eq!(entry_codes(&c, "payloads"), [reason], "{robots:?}");
             assert!(c.detail.as_deref().unwrap().contains(why), "{c:?}");
         }
 
@@ -3329,6 +3335,13 @@ mod tests {
         for payloads in [&[][..], &[payload("box", Some("standard_single"))][..]] {
             let c = payload_handling_covered(payloads, 0, &templates, &[model("amr", 1)]);
             assert_eq!(c.status, CheckStatus::Failed, "{c:?}");
+            assert_eq!(
+                coded(&c),
+                (
+                    Some(code::JOB_TEMPLATE_PAYLOAD_UNDECLARED),
+                    Some(&json!({ "count": 1, "names": ["Feed line 2"] }))
+                )
+            );
             assert!(
                 c.detail.as_deref().unwrap().contains("Feed line 2"),
                 "{c:?}"

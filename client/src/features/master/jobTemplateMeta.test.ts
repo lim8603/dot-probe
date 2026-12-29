@@ -6,6 +6,7 @@ import {
   isStepValid,
   parseSkeleton,
   parseTemplateFile,
+  payloadSaid,
   serializeSkeleton,
   targetHasEmptyPlaceholder,
 } from './jobTemplateMeta';
@@ -99,7 +100,18 @@ describe('parseTemplateFile: template file (JSON) round trip', () => {
 
   it('accepts a bare skeleton array, including an empty one', () => {
     expect(parseTemplateFile('[{"kind":"Primitive","action":"pick"}]').skeleton).toHaveLength(1);
-    expect(parseTemplateFile('[]')).toEqual({ name: null, description: null, skeleton: [] });
+    expect(parseTemplateFile('[]')).toEqual({ name: null, description: null, skeleton: [], payload: null });
+  });
+
+  it('takes the payload type by the name an export gives, or by the id the server gives', () => {
+    const cart = { id: '11111111-2222-3333-4444-555555555555', name: 'cart' };
+    const said = (fields: object) => parseTemplateFile(JSON.stringify({ mission_skeleton: [], ...fields })).payload;
+    expect(said({ payload: 'cart' })).toBe('cart');
+    expect(said({ payload_id: cart.id })).toBe(cart.id);
+    expect(said({ payload: null, payload_id: null })).toBeNull();
+    expect(payloadSaid('cart', [cart])).toBe(cart);
+    expect(payloadSaid(cart.id, [cart])).toBe(cart);
+    expect(payloadSaid('crate', [cart])).toBeNull();
   });
 
   it('tells apart not JSON, not a skeleton and rule violations', () => {

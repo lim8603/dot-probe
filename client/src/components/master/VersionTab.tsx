@@ -38,6 +38,8 @@ export interface VersionTabProps {
   restoreOutcome: { bump: true; next: number } | { bump: false; head: number };
   /** Runs the restore. The caller shows failure toasts; the dialog closes on success. */
   onRestore: (row: VersionRow) => Promise<void>;
+  /** Why the server would refuse to restore a version, shown on its disabled icon; `null` where it would not. */
+  restoreBlocked?: (row: VersionRow) => string | null;
   /**
    * Row "edit" action, for domains with an editor that starts from a version (backgrounds).
    * When `blocked` returns a reason, the icon is disabled with that reason as tooltip.
@@ -59,6 +61,7 @@ export default function VersionTab({
   canRestore,
   restoreOutcome,
   onRestore,
+  restoreBlocked,
   rowEdit,
 }: VersionTabProps) {
   const { t } = useTranslation('common');
@@ -146,7 +149,12 @@ export default function VersionTab({
                     </RowIconButton>
                   )}
                   {canRestore && !current && (
-                    <RowIconButton title={t('versions.restore')} onClick={() => setTarget(row)}>
+                    <RowIconButton
+                      title={t('versions.restore')}
+                      tooltip={restoreBlocked?.(row) ?? undefined}
+                      disabled={!!restoreBlocked?.(row)}
+                      onClick={() => setTarget(row)}
+                    >
                       <RestoreIcon />
                     </RowIconButton>
                   )}

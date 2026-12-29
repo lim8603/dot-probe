@@ -39,6 +39,20 @@ describe('problemText', () => {
     expect(problemText(tOf('ko'), { reason_code: 'gate' })).toBeNull();
   });
 
+  it('tells a payload a job template holds from one that is gone, and names no constraint', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      const said = (constraint: string, deleting: boolean) =>
+        problemText(tOf(lng), { reason_code: 'record.reference_invalid', reason_params: { constraint } }, deleting);
+      const [held, gone] = [true, false].map((deleting) => said('job_templates_payload_id_fkey', deleting));
+      expect(held, lng).not.toBe(gone);
+      for (const text of [held, gone]) {
+        expect(text, lng).toBeTruthy();
+        expect(text, lng).not.toMatch(/fkey|_|\{\{/);
+      }
+      expect(said('other_fkey', true), lng).toContain('other_fkey');
+    }
+  });
+
   it('sends a person to the host of a fleet that is only reported to run, as no stop reaches it', () => {
     const params = { host: 'fleet-1a', other: 'fleet-1b' };
     for (const lng of ['ko', 'en', 'zh']) {

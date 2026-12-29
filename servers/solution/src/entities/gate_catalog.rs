@@ -480,8 +480,13 @@ pub mod detail_codes {
     /// master data. Params: `count`.
     pub const PAYLOADS_GONE: &str = "gate.payloads_gone";
 
+    /// A failed `payload_handling_covered`: job templates whose orders carry a payload
+    /// the solution does not declare. Params: `count`, `names`.
+    pub const JOB_TEMPLATE_PAYLOAD_UNDECLARED: &str = "gate.job_template_payload_undeclared";
+
     /// A failed `payload_handling_covered`. Params: `count`, `payloads` (each a
-    /// [`PAYLOAD_NO_FORKLIFT`] or a [`PAYLOAD_NO_SLOT`]).
+    /// [`PAYLOAD_NO_FORKLIFT`], a [`PAYLOAD_NO_SLOT`], a [`PAYLOAD_NO_SLOT_TAKES`] or a
+    /// [`PAYLOAD_TOO_HEAVY`]).
     pub const PAYLOADS_UNCARRIED: &str = "gate.payloads_uncarried";
 
     /// A pallet with no forklift to take it. Params: `name`.
@@ -489,6 +494,13 @@ pub mod detail_codes {
 
     /// A payload with no robot that has a load slot. Params: `name`.
     pub const PAYLOAD_NO_SLOT: &str = "gate.payload_no_slot";
+
+    /// A payload whose type no slot takes. Params: `name`.
+    pub const PAYLOAD_NO_SLOT_TAKES: &str = "gate.payload_no_slot_takes";
+
+    /// A payload heavier than every robot whose slot takes it is rated for. Params:
+    /// `name`, `weight` (kg).
+    pub const PAYLOAD_TOO_HEAVY: &str = "gate.payload_too_heavy";
 
     /// A skipped `payload_handling_covered`: payloads without their handling.
     /// Params: `count`, `names`.
@@ -769,9 +781,12 @@ pub mod detail_codes {
         TOO_FEW_SPARE_BATTERIES,
         POLICY_UNREAD,
         PAYLOADS_GONE,
+        JOB_TEMPLATE_PAYLOAD_UNDECLARED,
         PAYLOADS_UNCARRIED,
         PAYLOAD_NO_FORKLIFT,
         PAYLOAD_NO_SLOT,
+        PAYLOAD_NO_SLOT_TAKES,
+        PAYLOAD_TOO_HEAVY,
         PAYLOAD_HANDLING_MISSING,
         TOO_FEW_WAIT_NODES,
         LINKS_DUPLICATED,

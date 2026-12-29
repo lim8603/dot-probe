@@ -402,16 +402,29 @@ async fn the_gate_refuses_a_template_whose_payload_is_not_declared() {
     let undeclared = verdict().await;
     assert_eq!(undeclared["status"], json!("failed"), "{undeclared}");
     assert_eq!(undeclared["severity"], json!("blocking"));
+    assert_eq!(
+        undeclared["detail_code"],
+        json!("gate.job_template_payload_undeclared"),
+        "{undeclared}"
+    );
 
     declare(&fx, &id, &[&cart]).await;
     let (crate_id, _) = payload(&fx, "crate").await;
-    for (takes, rated) in [(&crate_id, 20.0), (&cart, 19.0)] {
+    for (takes, rated, why) in [
+        (&crate_id, 20.0, "gate.payload_no_slot_takes"),
+        (&cart, 19.0, "gate.payload_too_heavy"),
+    ] {
         deck(takes, rated).await;
         let uncarried = verdict().await;
         assert_eq!(uncarried["status"], json!("failed"), "{uncarried}");
         assert_eq!(
             uncarried["detail_code"],
             json!("gate.payloads_uncarried"),
+            "{uncarried}"
+        );
+        assert_eq!(
+            uncarried["detail_params"]["payloads"][0]["code"],
+            json!(why),
             "{uncarried}"
         );
     }

@@ -2819,7 +2819,10 @@
     "form": {
       "createTitle": "Add job template",
       "name": "Name",
-      "description": "Description"
+      "description": "Description",
+      "payload": "Payload",
+      "payloadNone": "Not set",
+      "payloadHint": "The payload orders from this template carry — once set, the fleet gives them only to robots that can carry it; left unset, no payload is judged"
     },
     "add": {
       "source": "Source",
@@ -2829,6 +2832,8 @@
       "descriptionPlaceholder": "One line on what this template does",
       "file": "File",
       "blankFoot": "An empty skeleton becomes v1 — steps are edited on the card",
+      "filePayload": "Payload {{name}}",
+      "filePayloadUnknown": "Payload “{{name}}” is not registered, so it is left unset",
       "errors": {
         "notJson": "The file is not readable as JSON",
         "notSkeleton": "Not a skeleton — expected { mission_skeleton } or an array of steps",
@@ -2839,6 +2844,7 @@
       "required": "This field is required"
     },
     "versions": {
+      "payloadGone": "The payload of this version was deleted, so it cannot be restored",
       "title": "Job template versions"
     },
     "steps": {
@@ -3848,7 +3854,7 @@
         "sections": {
           "s1": {
             "title": "Skeleton and orders",
-            "body": "A job template is a mission skeleton. Its empty slots are filled by the order — slots come from step nodes and each chip names its kind."
+            "body": "A job template is a mission skeleton. Its empty slots are filled by the order — slots come from step nodes and each chip names its kind. Once a payload is set, the fleet gives the orders only to robots that can carry it, and the solution must declare that payload to be promoted. Left unset, no payload is judged."
           },
           "s2": {
             "title": "Add",
@@ -4046,6 +4052,8 @@
     "record": {
       "duplicate": "The same value already exists (constraint {{constraint}})",
       "reference_invalid": "A reference does not hold — what was chosen is gone, or other data still uses this (constraint {{constraint}})",
+      "reference_invalid_payload_held": "A job template carries this payload, so it cannot be deleted — take it off that template first",
+      "reference_invalid_payload_gone": "The payload chosen has been deleted — choose another",
       "check_violated": "A value is outside what is allowed (constraint {{constraint}})"
     },
     "equipment_type": {
@@ -4371,9 +4379,12 @@
       "too_few_spare_batteries": "{{spares}} spare battery(ies) < {{need}} needed (charging time ÷ working time, summed over {{units}} robot(s)) — raise the spare count of the swap stations or check the times of the robot models",
       "policy_unread": "Not checked: the policy does not read",
       "payloads_gone": "{{count}} declared payload(s) are not registered — fix the declaration under Composition › Payloads",
+      "job_template_payload_undeclared": "{{count}} job template(s) carry a payload this solution does not declare: {{names}} — the fleet refuses every order from them. Declare it under Composition › Payloads or change the template's payload",
       "payloads_uncarried": "{{count}} payload(s) no assigned robot can carry: {{payloads}} — assign a robot model that takes them or leave them out of the declaration",
       "payload_no_forklift": "{{name}} (pallet — no forklift)",
       "payload_no_slot": "{{name}} (no robot with a load slot)",
+      "payload_no_slot_takes": "{{name}} (no slot takes it)",
+      "payload_too_heavy": "{{name}} ({{weight}} kg — over the rated payload of the robots whose slot takes it)",
       "payload_handling_missing": "{{count}} payload(s) without a handling: {{names}} — enter the handling on the Payloads page",
       "too_few_wait_nodes": "{{nodes}} node(s) a robot may wait on < {{robots}} assigned robot(s) — switch on \"Service · wait point\" on node cards or draw a wait zone",
       "links_duplicated": "{{count}} link(s) repeat a pair of nodes: {{links}} — keep one of each",
