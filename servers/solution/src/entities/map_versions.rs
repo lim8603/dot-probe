@@ -1418,7 +1418,8 @@ async fn get_one(
     Ok(Json(fetch(&state, map_id, version_id).await?))
 }
 
-/// Serves one tile. Missing tiles are empty space, not errors. See ADR-028.
+/// Serves one tile. Missing tiles are empty space, not errors; one that cannot be read is an
+/// error, which a browser asks for again. See ADR-028.
 async fn get_tile(
     State(state): State<AppState>,
     Path((map_id, version_id, z, x, y)): Path<(Uuid, Uuid, u32, u32, u32)>,
@@ -1429,9 +1430,11 @@ async fn get_tile(
         .join(z.to_string())
         .join(x.to_string())
         .join(format!("{y}.png"));
-    let bytes = tokio::fs::read(&path)
-        .await
-        .unwrap_or_else(|_| EMPTY_TILE_PNG.clone());
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => EMPTY_TILE_PNG.clone(),
+        Err(e) => return Err(ApiError::Internal(format!("tile {z}/{x}/{y}: {e}"))),
+    };
     Response::builder()
         .header(header::CONTENT_TYPE, "image/png")
         // Published versions are immutable, so a tile can be cached forever.
