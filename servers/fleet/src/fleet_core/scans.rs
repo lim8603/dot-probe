@@ -451,7 +451,7 @@ impl FleetCore {
                 let sets_off = self.put_away_port().is_some()
                     && hold.is_for_a_word()
                     && !hold.is_of_an_order_over()
-                    && !self.has_more_to_do(mission);
+                    && self.put_down_elsewhere(mission).is_some();
                 Some(if sets_off { says } else { OnMismatch::Wait })
             }
         }
@@ -481,7 +481,12 @@ impl FleetCore {
             t.state() == TaskState::Pending
                 && crate::payload_hold::HANDOVER_STEPS.contains(&t.task_type())
         });
-        self.put_away_port().filter(|_| to_come.count() <= 1)
+        let goes = match to_come.count() {
+            0 => true,
+            1 => self.delivery_of(mission).is_some(),
+            _ => false,
+        };
+        self.put_away_port().filter(|_| goes)
     }
 
     /// Whether a payload of `mission` that is not its order's is put away.
@@ -928,6 +933,8 @@ pub(crate) use move_tests::core_with_a_use;
 mod put_away_tests;
 #[cfg(test)]
 mod stop_tests;
+#[cfg(test)]
+mod template_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

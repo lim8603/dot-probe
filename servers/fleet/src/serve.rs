@@ -1289,18 +1289,20 @@ fn order_live(
         external_id: record.external_id().to_string(),
         source: order.source().as_wire().to_owned(),
         state: order.state().name().to_string(),
-        // `origin` is transport vocabulary (`destination` also serves a move, and
-        // `payload_type` a job template that says one). Other kinds have nothing to fill
-        // them with; empty is correct.
+        // `origin` is transport vocabulary (`destination` also serves a move and any order
+        // that puts one payload down, `payload_type` a job template that says one). Other
+        // kinds have nothing to fill them with; empty is correct.
         origin: spec
             .intent
             .transport_parts()
             .map(|(o, _, _)| o.to_owned())
             .unwrap_or_default(),
-        destination: match &spec.intent {
-            OrderIntent::Transport { destination, .. } | OrderIntent::Move { destination, .. } => {
-                destination.clone()
-            }
+        destination: match (spec.destination(), &spec.intent) {
+            (Some(destination), _) => destination.to_owned(),
+            (
+                None,
+                OrderIntent::Transport { destination, .. } | OrderIntent::Move { destination, .. },
+            ) => destination.clone(),
             _ => String::new(),
         },
         payload_type: spec.payload_type().unwrap_or_default().to_owned(),
@@ -8740,6 +8742,38 @@ mod order_stream_tests {
                 live(&orders)["cancel_refusal"],
                 serde_json::json!({ "reason": name, "at_ms": 1_700_000_000_000_u64 })
             );
+        }
+    }
+
+    /// The console sees where a job template's order puts its payload down, now and before the
+    /// upstream changed it, and nothing where the steps do not tell.
+    #[test]
+    fn a_job_template_order_shows_where_its_payload_goes() {
+        use crate::order::{Order, OrderSource, OrderSpec, OrderStep, StepKind};
+        use crate::order_manager::OrderManager;
+
+        let intent = OrderIntent::JobTemplate {
+            template_id: "JT-01".to_owned(),
+            bindings: std::collections::BTreeMap::new(),
+        };
+        let step = |kind, at: &str| OrderStep::new(kind, at);
+        let steps = vec![step(StepKind::Pick, "P-1"), step(StepKind::Drop, "P-2")];
+        for (steps, goes, went) in [
+            (steps.clone(), "P-3", Some("P-2")),
+            ([steps.clone(), steps].concat(), "", None),
+        ] {
+            let spec = OrderSpec::from_intent(intent.clone()).with_steps(steps);
+            let order = Order::new(OrderSource::Mes, spec);
+            let id = order.id();
+            let mut orders = OrderManager::new();
+            orders.accept(order, "MES-1", None);
+            let live = |orders: &OrderManager| order_live(&orders.records()[0], None, None);
+            assert_eq!(live(&orders).destination, went.unwrap_or_default());
+            orders.set_destination(id, "P-3");
+            let row = live(&orders);
+            assert_eq!(row.destination, goes);
+            assert_eq!(row.destination_changed_from.as_deref(), went);
+            assert_eq!(row.origin, "");
         }
     }
 

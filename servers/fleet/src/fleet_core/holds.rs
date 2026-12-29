@@ -790,7 +790,7 @@ impl FleetCore {
                     blocked_by: hold.blocked_by.clone(),
                     can_redirect: if hold.of_identity() {
                         hold.judgement == PayloadJudgement::Present
-                            && self.what_puts_it_down(*mission).is_some()
+                            && self.put_down_elsewhere(*mission).is_some()
                     } else {
                         self.redirect_leg(*mission).is_some()
                     },
@@ -1291,16 +1291,11 @@ impl FleetCore {
         }
         let left = self.what_puts_it_down(mission);
         let left = left.ok_or(HoldError::NotRedirectable)?;
-        let delivery = if left.drop.is_some() {
-            let delivery = self.delivery_of(mission);
-            let delivery = delivery.ok_or(HoldError::NotRedirectable)?;
-            if self.is_put_down(mission, delivery, inputs) {
-                return Err(HoldError::NotConfirmedAboard.into());
-            }
-            delivery
-        } else {
-            left
-        };
+        let delivery = self.put_down_elsewhere(mission);
+        let delivery = delivery.ok_or(HoldError::NotRedirectable)?;
+        if left.drop.is_some() && self.is_put_down(mission, delivery, inputs) {
+            return Err(HoldError::NotConfirmedAboard.into());
+        }
         self.judge_destination(mission, delivery, &to, inputs)
             .map_err(NotSentOn::There)?;
 
@@ -1520,9 +1515,16 @@ impl FleetCore {
         })
     }
 
-    /// Whether more is left of `mission` than to put the payload it has down somewhere.
-    pub(super) fn has_more_to_do(&self, mission: MissionId) -> bool {
-        self.what_puts_it_down(mission).is_none()
+    /// The tasks by which held `mission` may put its payload down at another place: those
+    /// that take it where its order says, or none where it ends with the payload aboard.
+    /// `None` where more is left to do, or where the order does not tell which payload is put
+    /// down where ([`Self::delivery_of`]).
+    pub(super) fn put_down_elsewhere(&self, mission: MissionId) -> Option<Delivery> {
+        let left = self.what_puts_it_down(mission)?;
+        if left.drop.is_none() {
+            return Some(left);
+        }
+        self.delivery_of(mission)
     }
 
     fn open_tasks(&self, mission: MissionId) -> Vec<&Task> {
@@ -1582,9 +1584,6 @@ impl FleetCore {
     /// Whether `mission` is still to put its payload down elsewhere than its order says, as
     /// a person had it.
     fn drops_elsewhere(&self, mission: MissionId) -> bool {
-        let record = self.orders.record_of_mission(mission);
-        let carries = record
-            .is_some_and(|r| matches!(r.order().spec().intent, OrderIntent::Transport { .. }));
         let Some(dag) = self.missions.of_id(mission).map(Mission::dag) else {
             return false;
         };
@@ -1592,7 +1591,7 @@ impl FleetCore {
         let mut steps = order.iter().rev().filter_map(|id| dag.task(*id));
         let last = steps.find(|t| t.task_type() == "drop");
         let last = last.filter(|t| t.state() != TaskState::Completed);
-        last.is_some_and(|drop| carries && drop.target() != self.own_drop(mission).as_deref())
+        last.is_some_and(|drop| drop.target() != self.own_drop(mission).as_deref())
     }
 
     /// Has held `mission`, its payload known to be aboard, put that down where its order says

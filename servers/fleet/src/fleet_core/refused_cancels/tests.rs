@@ -10,6 +10,7 @@ use super::super::{
 };
 use crate::host_queue::QueuedHost;
 use crate::order::{CancelRefusalReason, CancelRefused};
+use crate::template::{JobTemplate, TemplateRegistry};
 use probe_fleet_interface::LoadAboard;
 use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
 use probe_fleet_interface::handover::features;
@@ -17,7 +18,7 @@ use probe_fleet_interface::{CONTRACT_VERSION, RobotTaskEvent, capability};
 use probe_host_interface::HostStepKind::{Drop, Move, Pick};
 use probe_host_interface::{
     HostCancelRefusal, HostCancelRefusalReason, HostEndReason, HostOrder, HostOrderStep,
-    HostPayloadLocation, HostStepKind, HostSystem, HostWithdrawal, OrderStatusReport,
+    HostPayloadLocation, HostStepKind, HostSystem, HostWithdrawal, OrderIntent, OrderStatusReport,
 };
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -108,6 +109,29 @@ impl Run {
             .with_payload_id(payload_id.map(str::to_owned))
             .with_steps(steps.collect());
         host.submit(order);
+        Self::over(core, host)
+    }
+
+    /// [`Self::naming`] with an order of a job template that has `steps` and carries pallets.
+    pub(in crate::fleet_core) fn by_template(
+        mut core: FleetCore,
+        steps: &[(HostStepKind, &str)],
+        payload_id: Option<&str>,
+    ) -> Self {
+        let steps = steps
+            .iter()
+            .map(|(kind, at)| HostOrderStep::new(*kind, *at));
+        let template =
+            JobTemplate::new(steps.collect()).with_payload_type(Some("pallet".to_owned()));
+        let held = [("JT-01".to_owned(), template)];
+        core.set_templates(TemplateRegistry::from_templates(held));
+        let intent = OrderIntent::JobTemplate {
+            template_id: "JT-01".to_owned(),
+            bindings: std::collections::BTreeMap::new(),
+        };
+        let host = QueuedHost::new("mes", HostSystem::Mes);
+        let order = HostOrder::from_intent(ORDER, intent);
+        host.submit(order.with_payload_id(payload_id.map(str::to_owned)));
         Self::over(core, host)
     }
 
