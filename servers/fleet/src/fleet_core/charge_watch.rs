@@ -337,6 +337,12 @@ impl FleetCore {
                 "the robot needs charging and the fleet has no charger; add a charger to \
                  the site or charge the robot by hand",
             )
+        } else if self.stopping {
+            (
+                "stopped",
+                "the robot needs charging and the solution is stopped, so the fleet sends no \
+                 robot to charge; start the solution or charge the robot by hand",
+            )
         } else if let Some((charger, _)) = self.handed.get(&robot) {
             params.insert("charger".to_owned(), charger.to_string());
             (
@@ -364,7 +370,7 @@ impl FleetCore {
         };
         let on_chargers: Vec<&RobotInput> = inputs
             .iter()
-            .filter(|other| other.robot_id != robot && idle(other))
+            .filter(|other| !self.stopping && other.robot_id != robot && idle(other))
             .filter(|other| self.stands_where_charges(other, input))
             .collect();
         let ids: Vec<Uuid> = on_chargers.iter().map(|other| other.robot_id).collect();
@@ -440,7 +446,8 @@ impl FleetCore {
     /// every charger it fits stands where no robot may be sent, by where they
     /// stand; the alarm says which rather than send someone to refit it. One that
     /// just booted is not judged until it has had the time to say what it has
-    /// fitted.
+    /// fitted, nor any while the fleet stops or is stopped: it sends none to charge, and
+    /// the roster that says what they are fitted with is withdrawn.
     fn unfit_for_chargers(
         &self,
         input: &RobotInput,
@@ -448,7 +455,8 @@ impl FleetCore {
         now: u64,
     ) -> Option<Alarm> {
         let robot = input.robot_id;
-        let needs = input.battery.is_finite()
+        let needs = !self.stopping
+            && input.battery.is_finite()
             && input.battery <= self.low_soc
             && !self.laden.contains(&robot)
             && !self.charge_assignments.contains_key(&robot)
