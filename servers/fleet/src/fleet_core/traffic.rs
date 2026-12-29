@@ -1679,7 +1679,13 @@ impl FleetCore {
                 }
             }
         }
-        &off_nodes(held) | &off_links(holds.stopped_on.into_keys())
+        let shut = holds.stopped_on.into_keys().flat_map(|(from, to)| {
+            // A lane is held both ways, also where its two links are drawn apart.
+            let back = world.lanes.link(&to, &from);
+            let back = back.map(|_| (to.clone(), from.clone()));
+            [Some((from, to)), back]
+        });
+        &off_nodes(held) | &off_links(shut.flatten())
     }
 
     /// Lets `step`'s robot on as far as this tick's traffic allows: to the end

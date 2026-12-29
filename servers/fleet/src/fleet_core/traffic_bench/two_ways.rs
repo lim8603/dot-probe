@@ -639,6 +639,78 @@ fn a_robot_short_of_the_fork_before_a_shut_link_goes_round_it() {
     all_go_round_once(&scene, &["R"]);
 }
 
+/// The two links are drawn apart, and a robot has broken down on the one, clear of the other:
+/// it shuts both, as none is let into a lane another stands in, and one that comes the other
+/// way goes round as well.
+#[test]
+fn a_robot_broken_down_on_one_of_two_links_drawn_apart_shuts_both() {
+    let (mut nodes, mut links) = link_with_a_way_round();
+    nodes.push(node("D", 16.0, -12.0));
+    links.extend([
+        link("ED", "E", "D"),
+        link("DS", "D", "S"),
+        link("WS", "W", "S"),
+    ]);
+    let bow = probe_world::nurbs::Nurbs {
+        degree: 2,
+        knot_vector: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        control_points: [[16.0, 0.0], [8.0, 8.0], [0.0, 0.0]]
+            .iter()
+            .map(|&[x, y]| probe_world::nurbs::ControlPoint::new(x, y))
+            .collect(),
+    };
+    for link in links.iter_mut().filter(|link| link.id == "EW") {
+        link.trajectory = Some(bow.clone());
+    }
+    for (name, way) in [("R", &["W", "E", "N"][..]), ("K", &["E", "W", "S"][..])] {
+        let scene = Scene::new(nodes.clone(), &links, Vec::new())
+            .bodied()
+            .staying()
+            .broken_down_at("H", (8.0, 0.0))
+            .sent(name, way);
+        all_go_round_once(&scene, &[name]);
+    }
+}
+
+/// A lane of three links is shut by a robot broken down on any one of them: whoever would drive
+/// the lane from either end drives that link too, and goes round.
+#[test]
+fn a_lane_of_several_links_is_gone_round_whichever_a_robot_has_broken_down_on() {
+    let (mut nodes, mut links) = link_with_a_way_round();
+    nodes.extend([
+        node("A", 5.0, 0.0),
+        node("B", 11.0, 0.0),
+        node("D", 16.0, -12.0),
+    ]);
+    links.retain(|link| !["WE", "EW"].contains(&link.id.as_str()));
+    links.extend(
+        [
+            two_way("WA", "W", "A"),
+            two_way("AB", "A", "B"),
+            two_way("BE", "B", "E"),
+        ]
+        .concat(),
+    );
+    links.extend([
+        link("ED", "E", "D"),
+        link("DS", "D", "S"),
+        link("WS", "W", "S"),
+    ]);
+    for x in [2.5, 8.0, 13.5] {
+        for (name, way) in [
+            ("R", &["W", "A", "B", "E", "N"][..]),
+            ("K", &["E", "B", "A", "W", "S"][..]),
+        ] {
+            let scene = Scene::new(nodes.clone(), &links, Vec::new())
+                .bodied()
+                .staying()
+                .broken_down_at("H", (x, 0.0))
+                .sent(name, way);
+            all_go_round_once(&scene, &[name]);
+        }
+    }
+}
+
 /// Robots at either end of such a link, each on its way over it, both go round.
 #[test]
 fn robots_at_both_ends_of_a_link_one_has_broken_down_on_go_round() {
