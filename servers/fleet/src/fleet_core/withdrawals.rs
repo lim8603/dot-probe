@@ -594,8 +594,19 @@ impl FleetCore {
         interrupts
     }
 
+    /// Whether the payload `hold` of `mission` is for is, or may be, aboard its robot. Where the
+    /// fleet does not know, a load sensor over it that reads empty says that it is not.
+    fn may_be_aboard(&self, mission: MissionId, hold: &Hold) -> bool {
+        !hold.robot.is_nil()
+            && match hold.judgement {
+                PayloadJudgement::Present => true,
+                PayloadJudgement::Unknown => self.reads_in_hand(hold.robot, mission) != Some(false),
+                PayloadJudgement::Absent => false,
+            }
+    }
+
     /// Ends the held orders the upstream has withdrawn since ([`Self::withdraw_held`]) that
-    /// no robot is at any more and none has the payload of ([`may_be_aboard`]). One whose
+    /// no robot is at any more and none has the payload of ([`Self::may_be_aboard`]). One whose
     /// robot may carry it stays held, its alarm with it: that the work is not wanted says
     /// nothing of where the payload is to go, which is for a person to settle. Returns the
     /// interrupts to deliver.
@@ -610,7 +621,7 @@ impl FleetCore {
             let still = matches!(heard, Heard::Nothing | Heard::OnIt);
             let word_to_come = std::mem::replace(&mut hold.word_to_come, still);
             let settled = matches!(heard, Heard::NeverMore) || !word_to_come;
-            if hold.withdrawn && !still && settled && !may_be_aboard(hold, inputs) {
+            if hold.withdrawn && !still && settled && !self.may_be_aboard(*mission, hold) {
                 over.insert(*mission);
             }
         }
@@ -797,23 +808,6 @@ fn cancel(robot_id: Uuid, task_id: Uuid) -> InterruptIntent {
         robot_id,
         interrupt: Interrupt::CancelTask { task_id },
     }
-}
-
-/// Whether the payload `hold` is for is, or may be, aboard its robot. Where the fleet does not
-/// know, a load sensor that reads empty says that it is not.
-fn may_be_aboard(hold: &Hold, inputs: &[RobotInput]) -> bool {
-    let reads_empty = || {
-        let mut heard = inputs
-            .iter()
-            .filter(|i| i.robot_id == hold.robot && !i.silent);
-        heard.any(|i| i.reported_load == Some(false))
-    };
-    !hold.robot.is_nil()
-        && match hold.judgement {
-            PayloadJudgement::Present => true,
-            PayloadJudgement::Unknown => !reads_empty(),
-            PayloadJudgement::Absent => false,
-        }
 }
 
 /// Whether the place `input`'s robot gives says that it moves.

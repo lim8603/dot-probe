@@ -229,7 +229,8 @@ impl FleetCore {
     /// nothing of it went to the robot, and it is yet to come, its pick was given up
     /// unsent ([`Self::note_pick_given_up`]), or the robot reads empty and the fleet
     /// remembers none. One that reads loaded with what the fleet does not remember may
-    /// carry it, unless that is for work received before.
+    /// carry it, unless that is for work received before. Nor is one its order names, where
+    /// every slot is empty or holds another ([`Self::has_only_others`]).
     pub(super) fn drop_not_aboard(&self, mission: &Mission) -> bool {
         if !crate::payload_hold::starts_laden(mission) || !self.nothing_sent(mission) {
             return false;
@@ -237,6 +238,9 @@ impl FleetCore {
         let Some(robot) = self.mission_robot.get(&mission.id()) else {
             return false;
         };
+        if self.has_only_others(mission.id(), *robot) {
+            return true;
+        }
         match self.loads_read.get(robot) {
             Some(aboard) if !self.remembers_payload(*robot) => {
                 !aboard || self.payload_is_anothers(mission, *robot)

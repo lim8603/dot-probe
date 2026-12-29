@@ -621,6 +621,7 @@ fn a_reading_that_something_is_aboard_is_not_lost() {
     assert_eq!(site.judged(), [Present, Absent]);
 }
 
+mod beside_another;
 #[cfg(feature = "serve")]
 mod ledger;
 mod two_aboard;

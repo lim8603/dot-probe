@@ -524,7 +524,7 @@ impl FleetCore {
             let Some((input, mission)) = input.zip(work) else {
                 continue;
             };
-            if let Some(in_dock) = self.is_for_a_person(mission, refusal, input) {
+            if let Some(in_dock) = self.is_for_a_person(mission, *task, refusal, input) {
                 let reason = refusal.reason.clone();
                 refused.push((mission, RefusedWork { reason, in_dock }));
             }
@@ -538,7 +538,7 @@ impl FleetCore {
         }
     }
 
-    /// Whether `refusal`, of work of `mission`, is a person's matter by now, and with that
+    /// Whether `refusal`, of `task` of `mission`, is a person's matter by now, and with that
     /// whether it is that the robot does not come out of the dock
     /// ([`RefusedWork::in_dock`]). `None` while the robot may take the work by itself yet, or
     /// has no payload of it:
@@ -546,8 +546,8 @@ impl FleetCore {
     /// - The step before is in doubt ([`Self::step_in_doubt`]): once the robot stands under a
     ///   fault or an alarm that keeps work from it, or has refused for
     ///   [`REFUSAL_ALARM_AFTER_MS`], for what puts that step in doubt.
-    /// - Its load sensor is against the work, with none aboard to put down or one aboard as it
-    ///   is to pick: once it has said so for as long, and does not read otherwise now. A
+    /// - Its load sensor, that of the slot it was told, is against the work, with none there to
+    ///   put down or one there as it is to pick: once it has said so for as long, and does not read otherwise now. A
     ///   sensor may read wrong for a moment.
     /// - Anything else: once it has refused for [`REFUSAL_HOLD_AFTER_MS`].
     ///
@@ -561,6 +561,7 @@ impl FleetCore {
     fn is_for_a_person(
         &self,
         mission: MissionId,
+        task: Uuid,
         refusal: &Refusal,
         input: &RobotInput,
     ) -> Option<bool> {
@@ -580,9 +581,15 @@ impl FleetCore {
             let long = lasted_ms >= REFUSAL_ALARM_AFTER_MS;
             return (stopped || long).then_some(true);
         }
+        let load = match self.find_task(task) {
+            Some(task) if self.slots_of(refusal.robot).is_some() => {
+                self.reads_at(refusal.robot, task)
+            }
+            _ => input.reported_load,
+        };
         let reads_against = match reason {
-            NOTHING_TO_HAND_OVER => input.reported_load != Some(true),
-            ALREADY_CARRYING => input.reported_load != Some(false),
+            NOTHING_TO_HAND_OVER => load != Some(true),
+            ALREADY_CARRYING => load != Some(false),
             _ => false,
         };
         let by_sensor = reads_against && refusal.reason_lasted_ms() >= REFUSAL_ALARM_AFTER_MS;
