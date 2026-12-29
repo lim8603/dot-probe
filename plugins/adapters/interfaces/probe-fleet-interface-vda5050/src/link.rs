@@ -1261,10 +1261,18 @@ impl RobotLink {
         out: &mut Vec<Out>,
     ) {
         let own_stop = self.stopped_itself(state);
+        let names_order = self.names_order();
         let Some(job) = self.job.as_mut() else {
             return;
         };
-        let outcome = job.order.read(state);
+        let mut outcome = job.order.read(state);
+        // The robot started one of the fleet's before it late. No cancel gets past that to this
+        // one (see [`Self::send_cancel`]), which the robot takes no more: it is over, and the
+        // one before is taken up from the robot's report.
+        let kept_out = !names_order && !job.order.taken() && on_another_order(state, job);
+        if kept_out && job.ending.is_some() && crate::order::task_of(&state.order_id).is_some() {
+            outcome = Outcome::Cancelled;
+        }
         job.by_hand |= job.went_wrong && by_hand(state);
         if job.order.taken()
             && let Some(answer) = job.answer.take()

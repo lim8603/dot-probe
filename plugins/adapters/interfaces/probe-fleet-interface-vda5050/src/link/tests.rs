@@ -928,6 +928,51 @@ fn a_cancel_that_names_no_order_does_not_go_to_a_robot_on_an_order_of_others() {
     assert_eq!(bench.failure(), CANCELLED);
 }
 
+/// Two orders of this fleet: the first is told to end before it gets to the robot, which starts
+/// it late, with the second lost on its way. Called off, the second is over, and the robot is
+/// told to give up the first.
+#[test]
+fn an_order_the_robot_is_not_on_ends_where_it_starts_an_earlier_one_late() {
+    let (mut bench, work, order) = Bench::on_an_order_it_is_not_told_the_id_of();
+    bench.hold(&order, 4);
+    let sends = |bench: &mut Bench, id| {
+        let mut next = work.clone();
+        next.task_id = Uuid::from_u128(id);
+        next.route = vec!["C".into(), "D".into()];
+        next.released_until = Some(1);
+        let receipt = bench.dispatch(&next);
+        (receipt, bench.orders().remove(0))
+    };
+    let calls_off = |bench: &mut Bench, id| {
+        bench.interrupt(&Interrupt::CancelTask {
+            task_id: Uuid::from_u128(id),
+        })
+    };
+    let (_first, late) = sends(&mut bench, 8);
+    assert!(calls_off(&mut bench, 8));
+    let id = bench.unnamed_cancels().remove(0);
+    bench.lists("cancelOrder", &id, "FAILED");
+    bench.say();
+    assert_eq!(bench.failure(), CANCELLED);
+
+    let (_second, _lost) = sends(&mut bench, 9);
+    bench.hold(&late, 0);
+    assert!(bench.events().is_empty(), "the second may come yet");
+    assert!(calls_off(&mut bench, 9));
+    assert_eq!(bench.unnamed_cancels(), Vec::<String>::new());
+    bench.say();
+    assert_eq!(bench.failure(), CANCELLED);
+    bench.say();
+    assert_eq!(bench.report().executing_task, Some(Uuid::from_u128(8)));
+
+    assert!(calls_off(&mut bench, 8));
+    let id = bench.unnamed_cancels().remove(0);
+    bench.lists("cancelOrder", &id, "FINISHED");
+    bench.clear_order();
+    let _ = bench.events();
+    let (_third, _) = sends(&mut bench, 10);
+}
+
 /// A pause goes out until the robot lists it, and its end does not lift a pause a
 /// person set.
 #[test]
