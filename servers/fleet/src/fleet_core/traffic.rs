@@ -1081,6 +1081,7 @@ impl FleetCore {
         for (robot, _) in self.wait_moves.iter().filter(|(_, to)| to.aside) {
             holds.gives_way(*robot);
         }
+        holds.take_turns_from(&self.turn_wait_since);
         for input in inputs {
             let robot = input.robot_id;
             let spot = self.spot_of(input, world);
@@ -1122,6 +1123,9 @@ impl FleetCore {
             let no_way_on = match (route, range) {
                 (Some(route), Some((from, to))) => {
                     holds.take_route(route, from, to, robot, &world.lanes);
+                    if at == Some(route[to].as_str()) && self.is_let_no_further(input, to) {
+                        holds.waits_at_start(&route[to..], robot, &world.lanes);
+                    }
                     let end = route.last().map(String::as_str);
                     if end == at {
                         end
@@ -1172,16 +1176,7 @@ impl FleetCore {
                     holds.stands_in_lanes_of(spot, robot, world);
                 }
             }
-            // It may be where it says it is as well as where it was last believed to be.
-            if let Some((x, y)) = input.placing.unsure {
-                let spot = world.spot(x, y, true);
-                if let Some(node) = spot.node.as_deref() {
-                    holds.take(node, robot);
-                    holds.take_standing(node, robot, world);
-                } else {
-                    holds.take_links_under(&spot, robot, world);
-                }
-            }
+            hold_where_it_may_be(&mut holds, input, world);
             holds.take_reach(&self.unheld_reach(input, world), robot, world);
             if let Some(entry) = self.unheld_entry(input, world) {
                 holds.take(&entry, robot);
@@ -1195,8 +1190,18 @@ impl FleetCore {
     /// may still drive (see [`Self::only_stands_on_a_link`]): it drives nowhere before the fleet
     /// sends it. One not heard since a restart, or not sure of its place, may be anywhere.
     fn stands_with_no_way(&self, input: &RobotInput) -> bool {
-        self.only_stands_on_a_link(input)
-            && input.heard
+        self.only_stands_on_a_link(input) && self.is_sure_to_stand(input)
+    }
+
+    /// Whether `input`'s robot surely stands and says that it holds no release past the node of
+    /// its route at index `until`: what a fleet started anew knows of it may be less.
+    fn is_let_no_further(&self, input: &RobotInput, until: usize) -> bool {
+        self.is_sure_to_stand(input) && input.released_until().is_some_and(|said| said <= until)
+    }
+
+    /// Whether `input`'s robot is heard to stand, where it says it does.
+    fn is_sure_to_stand(&self, input: &RobotInput) -> bool {
+        input.heard
             && !input.silent
             && input.place_now().is_some()
             && input.placing.unsure.is_none()
@@ -2330,6 +2335,21 @@ pub(super) fn said_next_for(input: &RobotInput, task: Uuid) -> Option<usize> {
         .filter(|_| input.reported_executing == Some(task))
 }
 
+/// Takes in `holds` for `input`'s robot where it says it is and is not believed: it may be there
+/// as well as where it was last believed to be.
+fn hold_where_it_may_be(holds: &mut NodeHolds, input: &RobotInput, world: &WorldContext) {
+    let Some((x, y)) = input.placing.unsure else {
+        return;
+    };
+    let (robot, spot) = (input.robot_id, world.spot(x, y, true));
+    if let Some(node) = spot.node.as_deref() {
+        holds.take(node, robot);
+        holds.take_standing(node, robot, world);
+    } else {
+        holds.take_links_under(&spot, robot, world);
+    }
+}
+
 /// Whether `input`'s robot stands still: slower than [`STANDING_MPS`].
 pub(super) fn stands_still(input: &RobotInput) -> bool {
     input.drive.speed.abs() < STANDING_MPS
@@ -2381,5 +2401,7 @@ impl WaitKind {
     }
 }
 
+#[cfg(test)]
+mod lane_start_tests;
 #[cfg(test)]
 pub(super) mod tests;

@@ -2,11 +2,11 @@
 //! release may reach along its route.
 
 use super::{
-    Arc, BTreeMap, BTreeSet, Cow, DoorSpan, HashSet, Held, Lanes, LinkKey, LinkShape, NodeHolds,
-    Place, ReleaseStep, RobotInput, RouteGraph, RouteNode, RouteProgress, RouteRelease, RouteSent,
-    Shadows, Spot, TaskSpec, TrafficTurn, UNLIMITED_LINK_SPEED_MPS, Uuid, WaitKind, WorldContext,
-    ZONE_BOX_SLACK_M, Zone, ZoneBox, ZoneOccupancy, distance, door_spans, keep_out_of_doors,
-    node_constraint, robot_outline, stopping_way,
+    Arc, BTreeMap, BTreeSet, Cow, DoorSpan, HashMap, HashSet, Held, Lanes, LinkKey, LinkShape,
+    NodeHolds, Place, ReleaseStep, RobotInput, RouteGraph, RouteNode, RouteProgress, RouteRelease,
+    RouteSent, Shadows, Spot, TaskSpec, TrafficTurn, UNLIMITED_LINK_SPEED_MPS, Uuid, WaitKind,
+    WaitedFor, WorldContext, ZONE_BOX_SLACK_M, Zone, ZoneBox, ZoneOccupancy, distance, door_spans,
+    keep_out_of_doors, node_constraint, robot_outline, stopping_way,
 };
 /// How close two zone entries along a robot's way are taken as one crossing,
 /// in metres: edges drawn to meet, apart only by rounding.
@@ -998,6 +998,32 @@ impl NodeHolds {
         self.giving_way.insert(robot);
     }
 
+    /// Notes that `robot` waits at the first node of `way`, the rest of its route, let drive no
+    /// further: where a lane starts there, it has not come into it.
+    pub(super) fn waits_at_start(&mut self, way: &[String], robot: Uuid, lanes: &Lanes) {
+        if let [node, next, ..] = way
+            && let Some((lane, _)) = lanes.link(node, next)
+            && !lanes.inner.contains_key(node)
+        {
+            self.at_start_of.insert(robot, lane);
+        }
+    }
+
+    /// Takes the places of the robots that wait, in the order they began to, from `turns`.
+    pub(super) fn take_turns_from(&mut self, turns: &HashMap<Uuid, (WaitedFor, u64)>) {
+        let places = turns.iter().map(|(robot, (_, place))| (*robot, *place));
+        self.turns = places.collect();
+    }
+
+    /// Whether `other`, which holds `lane`, only waits at its start and began to wait after
+    /// `robot` did. Each time such a robot came back to the lane it would take the node the
+    /// lane ends at before the one that has waited for it all along.
+    fn comes_after(&self, other: Uuid, lane: usize, robot: Uuid) -> bool {
+        let place = |robot| self.turns.get(&robot);
+        self.at_start_of.get(&other) == Some(&lane)
+            && place(robot).is_some_and(|mine| place(other).is_none_or(|its| mine < its))
+    }
+
     /// Takes for `robot` the links `reach`, the nodes they end at, and their
     /// lanes both ways: what a robot may drive whose way the fleet does not
     /// know (see [`FleetCore::unheld_reach`]), taken whole so that none of it
@@ -1032,6 +1058,9 @@ impl NodeHolds {
         lanes: &Lanes,
     ) {
         let to = to.min(route.len().saturating_sub(1));
+        if from < to {
+            self.at_start_of.remove(&robot);
+        }
         for i in from..=to {
             self.take(&route[i], robot);
             if i < to {
@@ -1351,7 +1380,8 @@ impl NodeHolds {
 
     /// The robots other than `robot` that hold a lane the way toward `node`,
     /// as each drives on through it; one holding a lane both ways stands with
-    /// no way on and is not counted.
+    /// no way on and is not counted, nor is one that waits at the lane's start and
+    /// comes after `robot` (see [`Self::comes_after`]).
     fn driving_toward(&self, node: &str, robot: Uuid, lanes: &Lanes) -> Vec<Uuid> {
         let mut others: Vec<Uuid> = lanes
             .toward(node)
@@ -1363,9 +1393,10 @@ impl NodeHolds {
                     .filter(move |(_, held)| {
                         held.is_some_and(|way| toward.is_none_or(|t| t == way))
                     })
+                    .map(move |(other, _)| (*other, lane))
             })
-            .map(|(r, _)| *r)
-            .filter(|r| *r != robot)
+            .filter(|(other, lane)| *other != robot && !self.comes_after(*other, *lane, robot))
+            .map(|(other, _)| other)
             .collect();
         others.sort_unstable();
         others.dedup();

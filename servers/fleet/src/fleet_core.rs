@@ -596,6 +596,12 @@ struct NodeHolds {
     stood_on: HashMap<Uuid, Vec<LinkKey>>,
     /// The robots on their way aside, out of the way of others. See [`Self::leads_away`].
     giving_way: HashSet<Uuid>,
+    /// The lane each robot waits at the start of, let drive no way into it. See
+    /// [`Self::comes_after`].
+    at_start_of: HashMap<Uuid, usize>,
+    /// The place of each robot that waits in the order they began to. See
+    /// [`FleetCore::by_wait`].
+    turns: HashMap<Uuid, u64>,
     /// Node id → the nodes it interferes with, and for which robots.
     partners: Arc<HashMap<String, Vec<crate::node_pairs::Partner>>>,
     /// Link → the nodes off it a robot driving it interferes with, and for
