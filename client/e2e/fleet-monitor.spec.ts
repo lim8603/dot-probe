@@ -4752,7 +4752,14 @@ test('held missions - a robot that refuses to leave the dock says why, and its p
     refused_reason:
       'equipment: the payload may hang between the robot and the port, as their sensors do not both say where it is, so the robot stays in the dock until a person drives it out',
   };
-  const other = { ...HELD_ROWS[1], cause: 'task_failed', outcome: 'mission_failed', can_resume: true, refused_reason: 'battery: too low' };
+  const other = {
+    ...HELD_ROWS[1],
+    cause: 'task_failed',
+    outcome: 'mission_failed',
+    resumable: true,
+    can_resume: true,
+    refused_reason: 'battery: too low',
+  };
   const lift = {
     ...row,
     mission_id: HELD_ROWS[2].mission_id,
@@ -4775,6 +4782,8 @@ test('held missions - a robot that refuses to leave the dock says why, and its p
   // Words the console does not know are the robot's own.
   await expect(page.locator(`[data-held="${other.mission_id}"] [data-held-refused]`)).toHaveText('battery: too low');
   await expect(page.locator(`[data-held="${other.mission_id}"] [data-held-place-first]`)).toHaveCount(0);
+  // Its robot is back, but nothing says that it would take the work now.
+  await expect(page.locator(`[data-held="${other.mission_id}"] [data-held-resolved]`)).toHaveCount(0);
   // Its fork keeps it there whatever is said of the payload: the cause stands, and says what to do.
   const forked = page.locator(`[data-held="${lift.mission_id}"]`);
   await expect(forked.locator('[data-held-refused]')).toHaveText(said.why.lift_between);
@@ -4825,8 +4834,8 @@ test('held missions - a payload whose id was not read resumes only from where it
   const row = {
     ...HELD_ROWS[0],
     cause: 'payload_unread',
-    resumable: true,
     stopped_in: 'pick',
+    stopped_step_done: true,
     evidence: 'person',
     waits_for: 'payload_id',
   };
@@ -4834,9 +4843,13 @@ test('held missions - a payload whose id was not read resumes only from where it
   await mockFleetSocket(page, heldOrderFrame(row, 3));
   await page.goto('/fleet');
   await page.locator('[data-kpi="held"]').click();
-  await page.locator(`[data-held="${row.mission_id}"] [data-held-resume]`).click();
+  const card = page.locator(`[data-held="${row.mission_id}"]`);
+  await expect(card.locator('[data-held-id-in-dock]')).toHaveText(ko.payloadId.inDock);
+  await card.locator('[data-held-resume]').click();
 
+  // Said to be elsewhere, its id is no cause left to clear, so this overrides nothing.
   const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('[data-held-cause-active]')).toHaveCount(0);
   await expect(dialog.getByRole('radio')).toHaveCount(1);
   await expect(dialog.locator('[data-resume-needs-id]')).toHaveText(ko.held.aboardNeedsId);
   await dialog.locator('[data-resume-option="at_equipment"]').click();
@@ -4874,7 +4887,7 @@ test('held missions - a payload stuck between the robot and the equipment is mov
   expect(acts).toEqual([{ path: `/missions/${row.mission_id}/resume`, body: { payload: 'between' } }]);
 });
 
-test('held missions - a failed drop known to be aboard is chosen already, and one at the equipment ends the order', async ({
+test('held missions - a failed drop is placed by the person though the sensor reads it, and one at the equipment ends the order', async ({
   page,
 }) => {
   // Withdrawn since, it ends as cancelled: on arrival, or at once where it is put down already.
@@ -4895,8 +4908,10 @@ test('held missions - a failed drop known to be aboard is chosen already, and on
   const dialog = page.getByRole('dialog');
   const aboard = dialog.locator('[data-resume-option="on_robot"]');
   const atPort = dialog.locator('[data-resume-option="at_equipment"]');
-  await expect(aboard.getByRole('radio')).toBeChecked();
+  await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(dialog.locator('[data-held-grounds="check"]')).toContainText(ko.held.grounds.by.robot_sensor);
   await expect(aboard).toContainText(ko.held.next.drop);
+  await aboard.click();
   await expect(dialog.locator('[data-resume-ends]')).toContainText(ko.held.outcomes.cancelled);
   await expect(atPort).toContainText(ko.held.found.at_drop);
   await expect(atPort).toContainText(ko.held.next.ends.replace('{{outcome}}', ko.held.outcomes.cancelled));
@@ -5028,7 +5043,7 @@ test('held missions - sending a payload elsewhere takes a place the layout has a
 const UNREAD_ROW = {
   ...HELD_ROWS[0],
   cause: 'payload_unread',
-  resumable: true,
+  resumable: false,
   can_resume: false,
   evidence: 'robot_sensor',
   waits_for: 'payload_id',

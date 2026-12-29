@@ -1,5 +1,6 @@
 import type { HeldMission } from './heldApi';
 import { stoppedStep, type FleetT } from './heldText';
+import { awaitsPayloadId } from './payloadIdentity';
 
 /**
  * What robots say, word for word, as they refuse work over the payload or the dock they stand in. The
@@ -42,4 +43,13 @@ export function saysPlaceFirst(row: HeldMission): boolean {
   const key = refusalKey(row.refused_reason);
   if (key !== null && OWN_PARTS.includes(key)) return false;
   return row.stopped_step_done || key === 'payload_between';
+}
+
+/**
+ * Whether the robot stands in the dock with a payload whose id a person has to enter, its pick taken for
+ * done on a word. The id has it go on only where the payload is wholly aboard; one that hangs halfway
+ * needs its place said instead.
+ */
+export function awaitsIdInDock(row: HeldMission): boolean {
+  return awaitsPayloadId(row) && row.stopped_step_done && stoppedStep(row) !== null;
 }

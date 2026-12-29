@@ -4,7 +4,7 @@ import equipmentSource from '../../../../ports/probe-fleet-interface/src/equipme
 import i18n from '../../i18n';
 import { withoutComments } from '../../locales/rustSource';
 import type { HeldMission } from './heldApi';
-import { REFUSALS, refusedWhy, saysPlaceFirst } from './refusedWork';
+import { REFUSALS, awaitsIdInDock, refusedWhy, saysPlaceFirst } from './refusedWork';
 
 const row = (over: Partial<HeldMission>) => ({ resumable: false, stopped_step_done: false, ...over }) as HeldMission;
 
@@ -48,5 +48,12 @@ describe('work a robot refused', () => {
     expect(saysPlaceFirst(row({ ...docked, resumable: true }))).toBe(false);
     expect(saysPlaceFirst(row({ ...docked, stopped_in: null }))).toBe(false);
     expect(saysPlaceFirst(row({ stopped_in: 'pick', stopped_step_done: true }))).toBe(false);
+  });
+
+  it('tells a payload to be identified in the dock from one carried to a wait node', () => {
+    const unread = { waits_for: 'payload_id', cause: 'payload_unread' };
+    expect(awaitsIdInDock(row({ ...unread, stopped_in: 'pick', stopped_step_done: true }))).toBe(true);
+    expect(awaitsIdInDock(row({ ...unread, stopped_in: null }))).toBe(false);
+    expect(awaitsIdInDock(row({ stopped_in: 'pick', stopped_step_done: true }))).toBe(false);
   });
 });
