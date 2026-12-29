@@ -969,10 +969,11 @@ impl FleetCore {
                 task.note_load_agreed(false);
             }
         }
-        // Its signals do not bear out what is in doubt all the same: the robot leaves with a
-        // load that is not known, and is not remembered as empty.
+        // Neither its signals nor what the sensors read as it ended bear out what is in doubt
+        // all the same: the robot leaves with a load that is not known, is not remembered as
+        // empty, and the upstream is told of none of them.
         if let Some(task) = doubted.and_then(|step| self.find_task_mut(step.as_uuid())) {
-            task.note_signalled(false);
+            task.note_borne_out_by_nothing();
         }
         let was_read = picks_again && self.is_read(id);
         if picks_again && let Some(hold) = self.held.get_mut(&id) {

@@ -533,6 +533,13 @@ impl Task {
         self.load_agreed = agreed;
     }
 
+    /// Notes that neither the equipment's signals nor a sensor bears this pick or drop out.
+    pub(crate) fn note_borne_out_by_nothing(&mut self) {
+        self.signalled = false;
+        self.port_senses = false;
+        self.load_agreed = false;
+    }
+
     /// Whether this pick, as it went out last, asked the robot to read the payload.
     #[must_use]
     pub(crate) fn scan_asked(&self) -> bool {
