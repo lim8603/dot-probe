@@ -740,7 +740,7 @@
     },
     "reportedAs": "上报为 {{outcome}}",
     "placeHint": "选择端口或填写位置",
-    "aboardNeedsId": "如果载荷在机器人上，则无法在此恢复 — 需先确认载荷 ID",
+    "aboardNeedsId": "如果载荷在机器人上，则无法在此恢复 — 请先输入载荷 ID",
     "pickWhere": "请选择载荷所在位置",
     "enterPlace": "请填写位置",
     "found": {
@@ -773,9 +773,14 @@
     "lock": "载荷锁定",
     "view": "查看异常等待订单",
     "openInPanel": "在运营面板中打开",
+    "wrong": {
+      "cannotResume": "载荷与订单不符，无法恢复 — 请改送他处或进行处理",
+      "ends": "载荷与订单不符 — 无论放在哪里，订单都将以“{{outcome}}”结束"
+    },
     "redirect": {
       "action": "改送他处",
       "cannot": "该订单仍有取货或放货步骤 — 只能处理",
+      "cannotPutDown": "未确认载荷在机器人上，或机器人无法将其放到其他位置 — 只能处理",
       "place": "改送位置",
       "placeHint": "端口或节点 ID",
       "enterPlace": "请填写改送位置",
@@ -794,6 +799,35 @@
       "confirm": "已在现场确认载荷所在位置",
       "confirmFirst": "请先在现场确认载荷所在位置再勾选",
       "kpi": "无法读取的记录 {{n}}"
+    }
+  },
+  "payloadId": {
+    "label": "载荷 ID",
+    "ordered": "订单",
+    "aboard": "车上",
+    "state": {
+      "not_scanned": "未扫描",
+      "match": "一致",
+      "mismatch": "不同",
+      "unreadable": "未能读取",
+      "person_confirmed": "人员已确认"
+    },
+    "enter": "输入载荷 ID",
+    "submit": "输入",
+    "submitWrong": "判定为其他载荷",
+    "instruct": "请亲自查看机器人上载荷的标签，并按标签原样输入。输入后将与订单的 ID 核对。",
+    "field": "标签上的 ID",
+    "noneOrdered": "该订单没有可核对的 ID，将按输入的 ID 继续",
+    "enterFirst": "请输入标签上的 ID",
+    "tooLong": "不能超过 {{max}} 个字符",
+    "badCharacter": "包含不可使用的字符",
+    "differs": "与订单的 ID 不同。请再次查看标签。若按此输入，将判定为其他载荷且无法撤销，订单将以失败结束。",
+    "looked": "已再次查看标签，输入的 ID 与标签一致",
+    "lookFirst": "请再次查看标签后勾选",
+    "resumesOnceEntered": "输入载荷 ID 后继续",
+    "result": {
+      "match": "{{order}} · 已确认载荷 ID",
+      "mismatch": "{{order}} · 已判定为其他载荷 — 请指定送往位置或进行处理"
     }
   },
   "payload": {

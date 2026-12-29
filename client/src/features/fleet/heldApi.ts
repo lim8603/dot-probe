@@ -44,6 +44,22 @@ export async function resumeHeldMission(missionId: string, found: PayloadFound |
 }
 
 /**
+ * Says which payload is aboard, as a person read it off its label, where the robot could not. The
+ * order's own identifier, or any where it names none, has the work go on; another is a wrong payload
+ * from then on. The same entered twice is taken once.
+ *
+ * @throws `Error` with the server's reason: 400 for one the fleet does not carry, 409 where the
+ *   mission waits for none (it was told already), 404 once it is no longer held.
+ */
+export async function enterPayloadId(missionId: string, payloadId: string, token: string): Promise<void> {
+  await send(`/missions/${encodeURIComponent(missionId)}/payload-id`, token, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ payload_id: payloadId }),
+  });
+}
+
+/**
  * Ends the mission's order the way a person found the payload.
  *
  * @throws `Error` with the server's reason (400 for `elsewhere` without a place, 404 once it is no

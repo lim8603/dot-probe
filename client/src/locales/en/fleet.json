@@ -740,7 +740,7 @@
     },
     "reportedAs": "Reported as {{outcome}}",
     "placeHint": "Pick a port or type a location",
-    "aboardNeedsId": "With the payload on the robot, it cannot resume here — its ID has to be confirmed first",
+    "aboardNeedsId": "With the payload on the robot, it cannot resume here — enter the payload ID first",
     "pickWhere": "Pick where the payload is",
     "enterPlace": "Enter the location",
     "found": {
@@ -773,9 +773,14 @@
     "lock": "Payload hold",
     "view": "View held order",
     "openInPanel": "Open in panel",
+    "wrong": {
+      "cannotResume": "Not the order's payload, so it cannot resume — send it elsewhere or settle it",
+      "ends": "Not the order's payload — wherever it is put down, the order ends as “{{outcome}}”"
+    },
     "redirect": {
       "action": "Send elsewhere",
       "cannot": "This order still has a pick or drop to do — settle it",
+      "cannotPutDown": "The payload is not confirmed to be on the robot, or the robot cannot put it down elsewhere — settle it",
       "place": "Place to send to",
       "placeHint": "Port or node id",
       "enterPlace": "Enter the place to send to",
@@ -794,6 +799,35 @@
       "confirm": "I checked on site where the payload is",
       "confirmFirst": "Check on site where the payload is, then tick the box",
       "kpi": "{{n}} unreadable"
+    }
+  },
+  "payloadId": {
+    "label": "Payload ID",
+    "ordered": "Ordered",
+    "aboard": "Aboard",
+    "state": {
+      "not_scanned": "Not scanned",
+      "match": "Match",
+      "mismatch": "Different",
+      "unreadable": "Not read",
+      "person_confirmed": "Confirmed by a person"
+    },
+    "enter": "Enter payload ID",
+    "submit": "Enter",
+    "submitWrong": "Mark as wrong payload",
+    "instruct": "Look at the label of the payload on the robot and enter exactly what it says. It is then compared with the order's ID.",
+    "field": "ID on the label",
+    "noneOrdered": "This order names no ID to compare with, so it goes on with the one you enter",
+    "enterFirst": "Enter the ID on the label",
+    "tooLong": "No more than {{max}} characters",
+    "badCharacter": "It holds a character that cannot be used",
+    "differs": "This is not the order's ID. Look at the label again. Entered as it is, the payload is taken for a wrong one for good, and the order fails.",
+    "looked": "I looked again, and the ID I entered is the one on the label",
+    "lookFirst": "Look at the label again, then tick the box",
+    "resumesOnceEntered": "It goes on once the payload ID is entered",
+    "result": {
+      "match": "{{order}} · payload ID confirmed",
+      "mismatch": "{{order}} · marked as a wrong payload — send it elsewhere or settle it"
     }
   },
   "payload": {

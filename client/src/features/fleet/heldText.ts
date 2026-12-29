@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 
 import { NIL_ROBOT, type HeldMission, type PayloadFound } from './heldApi';
+import { awaitsPayloadId, hasWrongPayload } from './payloadIdentity';
 
 /** Words and times for held missions (TASK-169), shared by the panel list, its dialogs and the KPI strip. */
 
@@ -35,6 +36,18 @@ export function heldNoResume(t: FleetT, row: HeldMission): string {
   if (row.outcome === 'cancelled' && row.cause !== 'operator_cancel') return heldCause(t, 'upstream_cancel');
   if (row.outcome === 'deadline_exceeded') return heldCause(t, 'deadline_exceeded');
   return heldBecause(t, row);
+}
+
+/** Why the resume button is off, and what there is to do instead. */
+export function heldCannotResume(t: FleetT, row: HeldMission): string {
+  if (awaitsPayloadId(row)) return t('payloadId.resumesOnceEntered');
+  if (hasWrongPayload(row)) return t('held.wrong.cannotResume');
+  return t('held.cannotResume', { cause: heldNoResume(t, row) });
+}
+
+/** What the order is reported as once its payload is at its own destination: a wrong one still fails it. */
+export function heldEndsAtHome(t: FleetT, row: HeldMission): string {
+  return hasWrongPayload(row) ? heldEndsAs(t, row) : heldOutcome(t, 'completed');
 }
 
 /**
@@ -103,7 +116,7 @@ export interface ResumeChoices {
  * was aboard: a robot that does not come out of the dock on that word puts it in doubt.
  */
 export function resumeChoices(row: HeldMission): ResumeChoices {
-  const places: PayloadFound[] = row.waits_for === 'payload_id' ? ['at_equipment'] : ['on_robot', 'at_equipment'];
+  const places: PayloadFound[] = awaitsPayloadId(row) ? ['at_equipment'] : ['on_robot', 'at_equipment'];
   if (row.can_finish_midway) places.push('between');
   const aboard = row.judgement === 'present' && row.evidence === 'robot_sensor';
   return { places, chosen: aboard && places.includes('on_robot') ? 'on_robot' : null };

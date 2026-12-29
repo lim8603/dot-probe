@@ -740,7 +740,7 @@
     },
     "reportedAs": "상위 보고 · {{outcome}}",
     "placeHint": "포트를 고르거나 위치를 적습니다",
-    "aboardNeedsId": "운반물이 로봇에 있으면 여기서 재개할 수 없습니다 — 운반물 ID 확인이 먼저입니다",
+    "aboardNeedsId": "운반물이 로봇에 있으면 여기서 재개할 수 없습니다 — 운반물 ID 를 먼저 넣으세요",
     "pickWhere": "운반물이 있는 곳을 고르세요",
     "enterPlace": "위치를 적으세요",
     "found": {
@@ -773,9 +773,14 @@
     "lock": "운반물 잠금",
     "view": "예외 대기 주문 보기",
     "openInPanel": "운영 패널에서 열기",
+    "wrong": {
+      "cannotResume": "주문과 다른 운반물이라 재개할 수 없습니다 — 다시 운반하거나 정리하세요",
+      "ends": "주문과 다른 운반물입니다 — 어디에 내려놓아도 주문은 「{{outcome}}」(으)로 끝납니다"
+    },
     "redirect": {
       "action": "다시 운반",
       "cannot": "적재 · 하역 단계가 남은 주문입니다 — 정리만 합니다",
+      "cannotPutDown": "운반물이 로봇에 있는지 확인되지 않았거나, 로봇이 다른 곳에 내려놓을 수 없습니다 — 정리만 합니다",
       "place": "보낼 자리",
       "placeHint": "포트 · 노드 id",
       "enterPlace": "보낼 자리를 적으세요",
@@ -794,6 +799,35 @@
       "confirm": "운반물이 있는 곳을 직접 가서 확인했다",
       "confirmFirst": "운반물이 있는 곳을 직접 가서 확인한 뒤 체크하세요",
       "kpi": "읽지 못한 기록 {{n}}"
+    }
+  },
+  "payloadId": {
+    "label": "운반물 ID",
+    "ordered": "주문",
+    "aboard": "실린 것",
+    "state": {
+      "not_scanned": "찍지 않음",
+      "match": "맞음",
+      "mismatch": "다름",
+      "unreadable": "읽지 못함",
+      "person_confirmed": "사람이 확인함"
+    },
+    "enter": "운반물 ID 넣기",
+    "submit": "넣기",
+    "submitWrong": "다른 운반물로 판정",
+    "instruct": "로봇에 실린 운반물의 라벨을 직접 보고, 적힌 그대로 넣으세요. 넣으면 주문의 ID 와 대조합니다.",
+    "field": "라벨에 적힌 ID",
+    "noneOrdered": "이 주문에는 대조할 ID 가 없어 넣은 ID 로 이어 갑니다",
+    "enterFirst": "라벨에 적힌 ID 를 넣으세요",
+    "tooLong": "{{max}}자를 넘을 수 없습니다",
+    "badCharacter": "쓸 수 없는 문자가 들어 있습니다",
+    "differs": "주문의 ID 와 다릅니다. 라벨을 다시 보세요. 이대로 넣으면 다른 운반물로 판정되어 되돌릴 수 없고, 주문은 실패로 끝납니다.",
+    "looked": "라벨을 다시 보았고, 넣은 ID 가 라벨과 같다",
+    "lookFirst": "라벨을 다시 본 뒤 체크하세요",
+    "resumesOnceEntered": "운반물 ID 를 넣으면 이어 갑니다",
+    "result": {
+      "match": "{{order}} · 운반물 ID 를 확인했습니다",
+      "mismatch": "{{order}} · 다른 운반물로 판정했습니다 — 보낼 곳을 정하거나 정리하세요"
     }
   },
   "payload": {

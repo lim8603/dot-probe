@@ -69,6 +69,7 @@ import {
 import { computeFleetKpi, stripAlarms } from './fleetKpi';
 import KpiStrip from './KpiStrip';
 import {
+  enterPayloadId,
   fetchHeldMissions,
   fetchUnreadableOrders,
   redirectHeldMission,
@@ -1305,6 +1306,20 @@ export default function FleetView() {
     },
     [commandToken, refreshOpsSoon],
   );
+  // The answer does not say which it was taken for, which the order's own identifier tells already.
+  const enterHeldPayloadId = useCallback(
+    async (row: HeldMission, payloadId: string, ordered: boolean) => {
+      await enterPayloadId(row.mission_id, payloadId, commandToken());
+      refreshOpsSoon();
+      dispatch(
+        notificationEnqueued(
+          t(`payloadId.result.${ordered ? 'match' : 'mismatch'}`, { order: row.external_id }),
+          ordered ? 'success' : 'warning',
+        ),
+      );
+    },
+    [commandToken, dispatch, refreshOpsSoon, t],
+  );
   // A 404 means the order is no longer unreadable (a fleet that reads it took it back), so there is
   // nothing left to settle: the list is read again and the row leaves, as after a settle.
   const settleUnreadable = useCallback(
@@ -1757,6 +1772,7 @@ export default function FleetView() {
             onResumeHeld={resumeHeld}
             onSettleHeld={settleHeld}
             onRedirectHeld={redirectHeld}
+            onEnterPayloadId={enterHeldPayloadId}
             unreadable={liveUnreadable}
             onSettleUnreadable={settleUnreadable}
             solutionId={live?.id ?? null}
