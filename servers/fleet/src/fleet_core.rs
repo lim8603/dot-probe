@@ -3387,4 +3387,6 @@ mod wait_bench;
 #[cfg(test)]
 mod set_off_tests;
 #[cfg(test)]
+mod stopped_on_link_tests;
+#[cfg(test)]
 pub(crate) mod tests;

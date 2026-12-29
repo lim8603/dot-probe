@@ -228,6 +228,20 @@ impl NodePairs {
         self.built_for.as_ref()?.iter().position(|o| o == outline)
     }
 
+    /// The least distance (m) between the centre of a robot of `footprint` and that of any
+    /// robot the table was worked out for at which neither body is in the other's field,
+    /// whichever way they face.
+    #[must_use]
+    pub fn clear_of(&self, footprint: &Footprint) -> f64 {
+        let reach = |f: &Footprint| f.length_m.hypot(f.width_m) / 2.0;
+        let field = |f: &Footprint| f.field_side_margin_m.max(f.field_front_margin_m);
+        let others = self.built_for.iter().flatten().map(|o| o.footprint);
+        let (far, wide) = others.fold((0.0, field(footprint)), |(far, wide), other| {
+            (reach(&other).max(far), field(&other).max(wide))
+        });
+        reach(footprint) + far + wide
+    }
+
     /// The table as it stands.
     #[must_use]
     pub fn table(&self) -> Arc<HashMap<String, Vec<Partner>>> {

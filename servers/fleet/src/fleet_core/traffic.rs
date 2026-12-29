@@ -1172,10 +1172,7 @@ impl FleetCore {
                 && at.is_none()
                 && let Some(spot) = &spot
             {
-                holds.take_links_under(spot, robot, world);
-                if self.stands_with_no_way(input) {
-                    holds.stands_in_lanes_of(spot, robot, world);
-                }
+                self.hold_on_its_links(&mut holds, input, spot, world);
             }
             hold_where_it_may_be(&mut holds, input, world);
             holds.take_reach(&self.unheld_reach(input, world), robot, world);
@@ -1187,11 +1184,47 @@ impl FleetCore {
         holds
     }
 
+    /// Takes in `holds` what `input`'s robot keeps at `spot`, on a link with no route: both
+    /// ends of the link, which it may yet drive to, or for one that has stopped there only
+    /// what its body reaches (see [`Self::stays_where_it_stopped`]). The drive shadow judges
+    /// its body for those who pass; it cannot for one of no known size, which keeps both.
+    fn hold_on_its_links(
+        &self,
+        holds: &mut NodeHolds,
+        input: &RobotInput,
+        spot: &Spot,
+        world: &WorldContext,
+    ) {
+        let robot = input.robot_id;
+        let body = input.footprint;
+        if let Some(body) = body.filter(|_| self.stays_where_it_stopped(input)) {
+            let clear_m = world.node_pairs.clear_of(&body);
+            holds.take_where_it_stopped(spot, clear_m, robot, world);
+        } else {
+            holds.take_links_under(spot, robot, world);
+        }
+        if self.stands_with_no_way(input) {
+            holds.stands_in_lanes_of(spot, robot, world);
+        }
+    }
+
     /// Whether `input`'s robot is heard to stand still on a link where it says, with nothing it
     /// may still drive (see [`Self::only_stands_on_a_link`]): it drives nowhere before the fleet
     /// sends it. One not heard since a restart, or not sure of its place, may be anywhere.
     fn stands_with_no_way(&self, input: &RobotInput) -> bool {
         self.only_stands_on_a_link(input) && self.is_sure_to_stand(input)
+    }
+
+    /// Whether `input`'s robot has stopped on a link where it cannot drive on by itself (see
+    /// [`Self::has_stopped`]), and nothing but the fleet can have it leave: it says it has no
+    /// work, which it might take up again once it is let go, no person drives it, and it was
+    /// not found moving with no order.
+    fn stays_where_it_stopped(&self, input: &RobotInput) -> bool {
+        self.has_stopped(input.robot_id)
+            && self.stands_with_no_way(input)
+            && input.reported_executing.is_none()
+            && input.automatic
+            && !self.is_stray(input.robot_id)
     }
 
     /// Whether `input`'s robot surely stands and says that it holds no release past the node of
