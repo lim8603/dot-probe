@@ -165,7 +165,7 @@
       "SAFETY_SPEED_MONITOR_TRIP": "The safety controller's speed monitoring cut the drive",
       "PIO_TRANSFER_FAULT": "The PIO handshake failed while the payload was moving (a step timed out, the equipment raised an error or the link dropped)",
       "LIFT_HEIGHT_NOT_REACHED": "The lift did not reach its working height",
-      "TRANSFER_LOAD_MISMATCH": "It is not confirmed whether the payload is on the robot or at the equipment, so the robot stands in the dock — check on site where the payload is, then resume by picking that place, or drive the robot out to the entry node by hand. If the robot's load sensor is broken, only driving it out by hand works",
+      "TRANSFER_LOAD_MISMATCH": "It is not confirmed whether the payload is on the robot or at the equipment, so the robot stands in the dock — check on site where the payload is, then resume by picking that place and reset the robot after that, or drive the robot out to the entry node by hand. If the robot's load sensor is broken, only driving it out by hand works",
       "PIO_HALTED_IN_DOCK": "The handshake ended with the robot still in the dock — check the dock and the robot on site, then reset it on the robot",
       "PATH_LEG_UNDRIVABLE": "The robot cannot drive a leg of its path (it cannot hold the heading the leg asks for, or starts heading wrong where it may not turn)",
       "PRECISE_LEG_MISSED": "The robot stopped at the end of a precise leg with its heading out of tolerance",
@@ -398,6 +398,7 @@
       "robot_charge_trip_late_stalled": "The robot on its way to charge has not got closer to {{charger}} for a while (due in about {{eta_s}} s, at {{arrive_pct}}% battery) — check whether its way is blocked and clear it. No free charger is reached sooner, so it keeps this one. The grade rises as the battery drops; it clears once the robot reaches the charger or its charge cycle ends",
       "robot_charge_handed_over": "Gave charger {{charger}} up to {{to_robot}}, which is lower on battery, and waits for its turn to charge again",
       "robot_charge_waiting": "The robot needs charging (battery {{battery}}%) and has not been sent to charge for {{waiting_s}} s — check the chargers and its way to them.{{on_chargers}} The grade rises as the battery drops; it clears once the robot is sent to charge or no longer needs to",
+      "robot_charge_waiting_stopped": "The robot needs charging (battery {{battery}}%), and the solution is stopped, so the fleet has sent it to no charger for {{waiting_s}} s — start the solution or charge the robot by hand. The alarm grade rises as the battery runs lower, and it clears once the robot is sent to charge or no longer needs to",
       "robot_charge_waiting_no_charger": "The robot needs charging (battery {{battery}}%) and has waited {{waiting_s}} s, but the fleet has no charger at all — add a charger to the site or charge the robot by hand. The grade rises as the battery drops; it clears once the robot no longer needs charging",
       "robot_charge_waiting_no_free_charger": "The robot needs charging (battery {{battery}}%) and has waited {{waiting_s}} s, as every charger it fits is taken — it is sent to the first one freed.{{on_chargers}} If the wait goes on, check the robots charging and the chargers. The grade rises as the battery drops; it clears once the robot is sent to charge or no longer needs to",
       "robot_charge_waiting_handed": "The robot needs charging (battery {{battery}}%) and has waited {{waiting_s}} s for charger {{charger}}, which another robot gave up to it — check what keeps that charger from coming free (a robot standing on it, the charger's state).{{on_chargers}} If it stays taken a while, the robot looks for another free charger. The grade rises as the battery drops; it clears once the robot is sent to charge or no longer needs to",
@@ -433,7 +434,7 @@
       "fleet_world_swap_waiting_moving": "The reserved world has waited {{minutes}} min on {{missions}} mission(s) under way, {{charging}} robot(s) charging and {{moving}} robot(s) being moved or gone quiet — it takes over by itself once none is left to wait for. To swap sooner, end the remaining missions or the charging and moving. A robot gone quiet may still be driving a path the new world changes: check its power and network, and if it cannot come back, make sure it is safe and clear it off the floor, then take it off the solution's Robot assignment tab. To keep the current world, withdraw the reservation",
       "fleet_port_protocol_missing": "A task at an equipment port waits{{waiting_orders}}: the port has the robot run a protocol this world carries no body for — promote the solution again so the body travels with it; it clears once the world carries it",
       "fleet_robot_pio_missing": "A pick or drop waits{{waiting_orders}}: its robot lacks the PIO module the port's protocol asks for — fit the module or settle the order; the payload may be aboard, so the work does not move to another robot",
-      "fleet_dispatch_refused": "A robot keeps refusing work sent to it — the work waits and its order stays open; check the reason the robot gives (still starting up, not on automatic, an emergency stop or an alarm that keeps work away, its handover, its layout or what it can run) or end the order",
+      "fleet_dispatch_refused": "A robot keeps refusing work sent to it — check the reason it gives (still starting up, not on automatic, an emergency stop or an alarm that keeps work away, its handover, its layout or what it can run). Work whose payload may be aboard moves to the held orders shortly: resume or settle it there. For any other, have the upstream cancel the order",
       "fleet_route_unavailable": "A robot's drive has no route to its target and waits{{waiting_orders}} — check nodes and links switched off since the order was taken; it clears once a route is found",
       "robot_passed_switched_off": "Drove on over the switched-off link {{from}} → {{to}} — it was already on it, or too near to stop, when the link was switched off",
       "robot_passed_switched_off_zone": "Drove on into zone {{zone}}, switched on ahead of it ({{from}} → {{to}}) — it was already on its way in, or too near to stop, when the zone was switched on",
@@ -776,6 +777,20 @@
     "wrong": {
       "cannotResume": "Not the order's payload, so it cannot resume — send it elsewhere or settle it",
       "ends": "Not the order's payload — wherever it is put down, the order ends as “{{outcome}}”"
+    },
+    "refused": {
+      "cause": "The robot refused the work",
+      "label": "Refused as",
+      "line": "Why the robot refused · {{why}}",
+      "why": {
+        "device_moves": "It stays in the dock: its transfer device is not at rest · see that the device has stopped, then reset the robot",
+        "lift_between": "It stays in the dock: the height of its fork is not confirmed · a person has to drive it out by hand",
+        "payload_between": "It stays in the dock: the payload may be stuck between it and the equipment",
+        "already_carrying": "Sent to pick, it already has a payload aboard",
+        "nothing_to_hand_over": "Sent to drop, it has no payload aboard"
+      },
+      "placeFirst": "Pick where the payload is and resume first, then reset the robot",
+      "placeFirstWhy": "Pick where the payload is here and resume first, then reset the robot. The other way round it stops again and has to be reset once more."
     },
     "redirect": {
       "action": "Send elsewhere",

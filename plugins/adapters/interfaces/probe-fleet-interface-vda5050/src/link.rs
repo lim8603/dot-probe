@@ -672,9 +672,12 @@ impl RobotLink {
             let _ = answer.send(refused(ROUTE_DIFFERS));
         }
         // An order let go of for a cancel it is still at is not over: the fleet asks for that
-        // cancel once more, and one refused would make it forget why it was sent.
+        // cancel once more, and one refused would make it forget why it was sent. One whose end
+        // was told is: what is left of its cancels is kept beside it (see [`Past`]).
+        let past = self.past.as_ref();
+        let is_past = past.is_some_and(|past| past.order.id() == state.order_id);
         if self.job.is_none()
-            && (under_way(&state) || charges_for_order(&state) || at_cancel_in(&state))
+            && (under_way(&state) || charges_for_order(&state) || at_cancel_in(&state) && !is_past)
             && let Some(order) = OrderBook::resumed(&state)
             && let Some((task, attempt)) = crate::order::task_of(order.id())
         {
@@ -1258,10 +1261,18 @@ impl RobotLink {
         out: &mut Vec<Out>,
     ) {
         let own_stop = self.stopped_itself(state);
+        let names_order = self.names_order();
         let Some(job) = self.job.as_mut() else {
             return;
         };
-        let outcome = job.order.read(state);
+        let mut outcome = job.order.read(state);
+        // The robot started one of the fleet's before it late. No cancel gets past that to this
+        // one (see [`Self::send_cancel`]), which the robot takes no more: it is over, and the
+        // one before is taken up from the robot's report.
+        let kept_out = !names_order && !job.order.taken() && on_another_order(state, job);
+        if kept_out && job.ending.is_some() && crate::order::task_of(&state.order_id).is_some() {
+            outcome = Outcome::Cancelled;
+        }
         job.by_hand |= job.went_wrong && by_hand(state);
         if job.order.taken()
             && let Some(answer) = job.answer.take()

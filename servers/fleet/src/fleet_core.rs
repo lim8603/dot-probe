@@ -1114,8 +1114,8 @@ pub const SOC_UNKNOWN_CODE: &str = "robot_soc_unknown";
 /// [`CHARGE_WAITING_AFTER_MS`], for none of the reasons the other charge alarms
 /// name (a payload aboard, no charger it fits, a stopped or failed charge, a
 /// fault): every charger it fits is taken (`no_free_charger`), it waits for a
-/// charger handed to it (`handed`), or it is moving aside or to a wait node
-/// (`moving_aside`). It is not wrong in itself, as chargers are fewer than
+/// charger handed to it (`handed`), it is moving aside or to a wait node
+/// (`moving_aside`), or the solution is stopped and none is sent (`stopped`). It is not wrong in itself, as chargers are fewer than
 /// robots, but a robot whose battery runs down unseen stops the line it
 /// stands in. It clears once the robot starts a charge cycle or no longer
 /// needs one. Its grade rises with the charge as [`CHARGE_HELD_LADEN_CODE`]'s

@@ -173,7 +173,7 @@ struct Cancel {
 /// MQTT keeps the order of messages on one topic alone, and the standard does not have a robot
 /// ignore an instant action it gets twice: a copy that comes after the robot's next order ends
 /// that. So each ask has an id of its own from there on. Once the robot is through with the
-/// last, those before it have come, or never will.
+/// last and at none before it, those have come, or never will.
 #[derive(Debug, Clone)]
 struct Loose {
     /// The ask sent last.
@@ -925,6 +925,10 @@ impl OrderBook {
             cancel.at_it = [CANCEL, UNCHARGE]
                 .iter()
                 .any(|what| asks(state, &self.id, what).any(|status| !over(status)));
+        }
+        // At one before the last, it may end the order the robot has once it is through.
+        if self.at_loose_cancel() {
+            return;
         }
         let mut listed = state.instant_action_states.iter();
         self.loose
