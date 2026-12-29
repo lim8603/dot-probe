@@ -24,7 +24,9 @@ pub const PRUNE_EVERY: Duration = Duration::from_hours(1);
 const BATCH: i64 = 1_000;
 
 /// Delete every order finished longer ago than `ledger`'s retention period and
-/// forget the statuses `host` holds for them. Returns how many were deleted.
+/// forget the statuses `host` holds for them. The lines about payload instances
+/// nobody took for as long go with them, with an error logged. Returns how many
+/// orders were deleted.
 ///
 /// # Errors
 ///
@@ -41,9 +43,18 @@ pub async fn prune(ledger: &Ledger, host: &QueuedHost) -> Result<usize, sqlx::Er
         }
         total += pruned.len();
         if i64::try_from(pruned.len()).unwrap_or(i64::MAX) < BATCH {
-            return Ok(total);
+            break;
         }
     }
+    let untaken = ledger.prune_payload_moves().await?;
+    if untaken > 0 {
+        tracing::error!(
+            lines = untaken,
+            days = ledger.retention_days(),
+            "no Solution took these lines about payload instances for as long as finished orders are kept; they were deleted, and the places and use counts of those payloads miss them",
+        );
+    }
+    Ok(total)
 }
 
 /// Run the sweep in the background once `reached` holds a ledger, then every

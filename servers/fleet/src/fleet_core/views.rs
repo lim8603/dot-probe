@@ -241,6 +241,9 @@ impl FleetCore {
             let confirmed = !aboard && step.is_signalled();
             let order = self.order_of_mission(mission_id.as_uuid());
             self.remember_payload(robot, aboard, order, confirmed);
+            if aboard {
+                self.remember_which(mission_id, robot);
+            }
         }
     }
 
@@ -267,6 +270,7 @@ impl FleetCore {
         let changed = if aboard {
             self.laden.insert(robot)
         } else {
+            self.aboard_ids.remove(&robot);
             self.laden.remove(&robot)
         };
         if (changed || lost_evidence)

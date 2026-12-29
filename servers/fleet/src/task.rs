@@ -7,6 +7,7 @@ use probe_fleet_interface::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::error::FleetDomainError;
 use crate::ids::TaskId;
@@ -188,6 +189,23 @@ pub struct Task {
     /// of the payload: neither the robot nor a person said that it was.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     taken_for_done: bool,
+    /// The robot this pick or drop was done by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    done_by: Option<Uuid>,
+    /// Whether the fleet reads payloads of the type this pick takes on, as it went out last.
+    /// Unlike [`scan_asked`](Self::scan_asked) it holds for a robot that reads unasked too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    type_read: bool,
+    /// Whether this pick or drop goes to a port, not to a node, as it went out last.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    at_port: bool,
+    /// The identifier of the payload this drop put down, where the robot came to the mission
+    /// with it aboard and it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    brought: Option<String>,
+    /// Whether a try of this pick or drop before this one was taken for done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    done_before: bool,
 }
 
 const fn first_attempt() -> u32 {
@@ -219,6 +237,11 @@ impl Task {
             done_at_ms: None,
             said_done: false,
             taken_for_done: false,
+            done_by: None,
+            type_read: false,
+            at_port: false,
+            brought: None,
+            done_before: false,
         }
     }
 
@@ -243,6 +266,8 @@ impl Task {
             done_at_ms: None,
             said_done: false,
             taken_for_done: false,
+            done_by: None,
+            brought: None,
             ..self.clone()
         }
     }
@@ -256,6 +281,7 @@ impl Task {
     pub(crate) fn not_done_after_all(&self) -> Self {
         Self {
             attempt: self.attempt + 1,
+            done_before: true,
             ..self.anew()
         }
     }
@@ -507,6 +533,57 @@ impl Task {
     /// Notes that the fleet takes this pick or drop for done by what it knows of the payload.
     pub(crate) fn note_taken_for_done(&mut self) {
         self.taken_for_done = true;
+    }
+
+    /// The robot this pick or drop was done by.
+    #[must_use]
+    pub(crate) const fn done_by(&self) -> Option<Uuid> {
+        self.done_by
+    }
+
+    /// Notes which robot did this pick or drop. The first word of it stands.
+    pub(crate) fn note_done_by(&mut self, robot: Uuid) {
+        self.done_by.get_or_insert(robot);
+    }
+
+    /// Whether the fleet read payloads of the type this pick takes on as it went out.
+    #[must_use]
+    pub(crate) const fn is_type_read(&self) -> bool {
+        self.type_read
+    }
+
+    /// Notes whether the fleet reads payloads of the type this pick takes on as it goes out.
+    pub(crate) const fn note_type_read(&mut self, read: bool) {
+        self.type_read = read;
+    }
+
+    /// Whether this pick or drop went to a port, not to a node.
+    #[must_use]
+    pub(crate) const fn is_at_port(&self) -> bool {
+        self.at_port
+    }
+
+    /// Notes whether this pick or drop goes to a port as it goes out.
+    pub(crate) const fn note_at_port(&mut self, at_port: bool) {
+        self.at_port = at_port;
+    }
+
+    /// The identifier of the payload this drop put down, where that was aboard before the
+    /// mission and is known.
+    #[must_use]
+    pub(crate) fn brought(&self) -> Option<&str> {
+        self.brought.as_deref()
+    }
+
+    /// Notes which payload, aboard since before the mission, this drop put down.
+    pub(crate) fn note_brought(&mut self, payload_id: Option<String>) {
+        self.brought = payload_id;
+    }
+
+    /// Whether this pick or drop was taken for done on a try before this one.
+    #[must_use]
+    pub(crate) const fn is_done_before(&self) -> bool {
+        self.done_before
     }
 
     /// Whether the robot is to finish this pick or drop from midway.

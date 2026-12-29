@@ -40,9 +40,10 @@ pub mod ordersim_client;
 /// Whether the fleet has the live override layer, and the worker that re-sends it.
 pub mod override_delivery;
 pub mod page;
-pub mod release_delivery;
 /// Each robot's lifetime counters: pulled from the fleets, checked against the
 /// robot's chain, and served to the console.
+pub mod payload_moves;
+pub mod release_delivery;
 pub mod robot_counters;
 pub mod seed;
 pub mod serve;
@@ -232,7 +233,7 @@ mod tests {
     /// Number of embedded migrations (`migrations/0001` onward). Bump when a
     /// migration is added. Guards against an accidentally dropped or duplicated
     /// migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 27;
+    const MIGRATION_COUNT: usize = 28;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

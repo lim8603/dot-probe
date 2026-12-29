@@ -69,6 +69,15 @@ service FleetService {
   rpc ListRobotCounters(ListRobotCountersRequest)
       returns (ListRobotCountersResponse);
 
+  // Where payloads whose identity is known came to be: every line of the
+  // fleet's work Solution has not yet taken for its record of payload instances,
+  // the first written first (ADR-115). Read, taken and answered as
+  // ListRobotCounters is. A line may come again after it was taken, under the
+  // same id, as a restarted fleet tells the lines of its unfinished orders anew:
+  // Solution acts on an id once.
+  rpc ListPayloadMoves(ListPayloadMovesRequest)
+      returns (ListPayloadMovesResponse);
+
   // Asks a robot for the rows of its counters' report chain after `after_seq`,
   // oldest first: how Solution fills a gap in the chain it holds (ADR-091). The
   // fleet asks the robot and relays its answer; it keeps nothing of it and
@@ -108,6 +117,54 @@ service FleetService {
   // ReplaceRobotPart is.
   rpc RestoreRobotCounters(RestoreRobotCountersRequest)
       returns (RobotCountersWriteResponse);
+}
+
+// ── The record of payload instances (ADR-115) ───────────────────────
+
+message ListPayloadMovesRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The ids of the lines the asker kept from an earlier answer: the fleet
+  // deletes each before it answers. One it does not hold is ignored. An id that
+  // is not a UUID refuses the call INVALID_ARGUMENT.
+  repeated string taken = 2;
+}
+
+message ListPayloadMovesResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  repeated PayloadMove moves = 2;
+  // More lines are held than one answer carries: ask again, naming the lines
+  // kept from this one.
+  bool more = 3;
+}
+
+// A payload came to be at a place.
+message PayloadMove {
+  // The line's own id (UUID), the same however often the fleet tells it.
+  string id = 1;
+  // The payload's identifier, as a robot read it or a person entered it.
+  string payload_id = 2;
+  // The payload type the order names; the payload may be of another. Empty
+  // where the order names none.
+  string payload_type = 3;
+  // `loaded` = a pick ended with it on the robot; `put_down` = a drop ended with
+  // it at the place; `settled` = a person settled held work and said where it
+  // is; `missing` = another payload was found where the order said it is. The
+  // place of that one is where it was not: it takes back only that place.
+  string kind = 4;
+  // `port`, `node`, `robot` or `unknown`.
+  string place_kind = 5;
+  // The place's id. For `unknown`, the words a person gave for a place the site
+  // does not have, or empty.
+  string place_id = 6;
+  // The robot that did it, or had it; empty where that is not known.
+  string robot_id = 7;
+  string order_id = 8;
+  // The solution the fleet served; empty where it served none since it started.
+  string solution_id = 9;
+  // When the fleet learned it, Unix ms by the fleet's clock.
+  int64 at_ms = 10;
+  // It is a use of the payload: a robot carried it and put it down.
+  bool counts = 11;
 }
 
 // ── Robot lifetime counters (ADR-091) ───────────────────────────────

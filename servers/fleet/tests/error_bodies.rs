@@ -1,5 +1,6 @@
 //! Every error the REST surface answers is the JSON error body (ADR-076), the
-//! ones the HTTP framework words itself included.
+//! ones the HTTP framework words itself included. And a browser on another origin may
+//! send every request the API document describes.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -180,4 +181,36 @@ async fn the_frameworks_own_refusals_are_the_error_body_too() {
         let got = refused(port, line, Some("Operator"), "").await;
         assert_eq!(got, (status, None, true), "{line}");
     }
+}
+
+/// A browser asks before it sends a request with a bearer header or a JSON body from another
+/// origin, and sends nothing the answer does not allow. So every path the API document lists
+/// allows its methods, and `content-type` where one of them takes a body.
+#[tokio::test]
+async fn a_browser_may_send_every_request_the_document_describes() {
+    let port = serve_rest().await;
+    let document =
+        serde_json::to_value(<probe_fleet_server::openapi::ApiDoc as utoipa::OpenApi>::openapi())
+            .expect("the document");
+    let mut refused = Vec::new();
+    for (path, operations) in document["paths"].as_object().expect("paths") {
+        let asked = path.replace("{id}", "00000000-0000-0000-0000-000000000001");
+        assert!(!asked.contains('{'), "{path}: a parameter to fill in");
+        let (_, head, _) = ask(port, &format!("OPTIONS {asked}"), None, "").await;
+        let allows = |header: &str, value: &str| {
+            let lines = head.lines().filter_map(|line| line.split_once(": "));
+            let mut of_it = lines.filter(|(name, _)| *name == header);
+            of_it.any(|(_, listed)| listed.split(", ").any(|one| one == value))
+        };
+        for (method, operation) in operations.as_object().expect("operations") {
+            if !allows("access-control-allow-methods", method)
+                || !allows("access-control-allow-headers", "authorization")
+                || operation.get("requestBody").is_some()
+                    && !allows("access-control-allow-headers", "content-type")
+            {
+                refused.push(format!("{method} {path}"));
+            }
+        }
+    }
+    assert!(refused.is_empty(), "a browser may not send {refused:?}");
 }

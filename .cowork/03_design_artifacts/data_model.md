@@ -287,11 +287,15 @@ BC: Solution (INT-001)
 | payload_id | UUID | FK → payloads(id), NOT NULL | 소속 운반물 타입 |
 | serial_number | VARCHAR(100) | UNIQUE, NOT NULL | 시리얼 번호 |
 | state | VARCHAR(20) | NOT NULL, DEFAULT 'Active' | Active / Retired / Lost |
-| usage_count | INT | NOT NULL, DEFAULT 0 | 사용 횟수 |
+| usage_count | INT | NOT NULL, DEFAULT 0 | 사용 횟수. 한 번 = 로봇이 그 짐을 날라 내려놓은 것이 확인된 때 |
 | max_usage | INT | | 최대 사용 횟수 (NULL = 무제한) |
-| last_known_zone_id | VARCHAR(100) | | 마지막 확인 Zone |
-| last_robot_id | UUID | | 마지막 이송 로봇 |
-| last_tracked_at | TIMESTAMPTZ | | 마지막 추적 시각 |
+| max_usage_reached | BOOLEAN | 계산 칸 | `usage_count >= max_usage`. 알리기만 하고 운반을 막지 않는다 |
+| place_kind | TEXT | NOT NULL, DEFAULT 'unknown', CHECK | 자리의 종류: `port` · `node` · `robot` · `unknown` |
+| place_id | TEXT | | 포트 · 노드 · 로봇 개체의 id. `unknown` 이면 사람이 적은 말(현장에 없는 자리)이거나 NULL |
+| place_solution_id | UUID | | 그 자리가 속한 솔루션 |
+| last_known_zone_id | VARCHAR(100) | | 옛 구역 이름. 읽기만 하고 아무도 쓰지 않는다 |
+| last_robot_id | UUID | | 마지막으로 나른 로봇 |
+| last_tracked_at | TIMESTAMPTZ | | 그 자리에 있게 된 때 |
 | created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
 | updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
 
@@ -305,7 +309,25 @@ BC: Solution (INT-001)
 
 **비즈니스 규칙:**
 - `instance_tracking = true`인 운반물 타입에만 인스턴스 생성 가능
-- `usage_count` 와 `last_*` 는 지금 API 로만 바뀐다. 신원이 확정된 짐의 자리가 정해질 때 저절로 고치는 일과 `usage_count >= max_usage` 를 알리는 일은 TASK-218 S4 다
+- 자리(`place_*` · `last_robot_id` · `last_tracked_at`)와 `usage_count` 는 관제가 쌓은 줄(`payload_moves`)을 Solution 이 1 분마다 읽어 고친다([ADR-115](adrs/ADR-115.md) D10). 자리는 `last_tracked_at` 보다 새로운 줄만 덮고, 횟수는 줄이 온 순서와 관계없이 더한다. 이때 `updated_at` 은 바뀌지 않는다(사람의 수정과 겹치지 않는다)
+- `PUT /payload-instances/{id}` 는 등록 정보만 고친다. 본문에 온 횟수 · 자리는 받되 저장하지 않는다. `POST` 는 지금까지의 `usage_count` 만 받는다
+- 사람이 손으로 옮겼거나 횟수가 틀렸으면 `PUT /payload-instances/{id}/tracking` 으로 바로잡는다. 누가 무엇을 무엇으로 고쳤는지 `audit_log`(`payload_instance.tracking`)에 남는다. 바로잡은 자리는 그보다 오래된 줄이 덮지 못한다
+
+**`payload_moves`** — 관제에서 받은 줄. 관제가 다시 시작하면 같은 줄이 또 올 수 있어, 받은 `id` 를 남기고 처음 한 번만 반영한다. 반영과 기록은 한 트랜잭션이다. 지우지 않는다(짐의 이력).
+
+| 필드 | 타입 | 제약 | 설명 |
+|------|------|------|------|
+| id | UUID | PK | 줄의 id. 관제가 스텝 · 무슨 일에서 만들어 다시 말해도 같다 |
+| serial_number | TEXT | NOT NULL | 읽거나 사람이 넣은 개체 id. `payload_instances.serial_number` 로 찾는다 |
+| payload_type | TEXT | | 주문의 운반물 종류. 개체의 등록과 다를 수 있다 |
+| kind | TEXT | NOT NULL | `loaded`(실림) · `put_down`(놓음) · `settled`(사람이 정리함) · `missing`(적힌 포트에 없음 · 자리 = 없었던 그 포트 · 개체의 자리가 그 포트일 때만 「모름」으로 바꿈) |
+| place_kind · place_id | TEXT | place_kind NOT NULL | 자리. 위와 같다 |
+| solution_id | UUID | NOT NULL | 관제가 그때 맡고 있던 솔루션 |
+| robot_id · order_id | UUID | | 나른 로봇 · 주문 |
+| at | TIMESTAMPTZ | NOT NULL | 관제가 안 때(관제의 벽시계) |
+| counts | BOOLEAN | NOT NULL | 1 회로 세는지. `put_down` 만 참이고, 한 번 놓은 것을 다시 하면 거짓 |
+| payload_instance_id | UUID | | 반영한 개체. NULL = 등록되지 않은 id 라 기록만 남음 |
+| taken_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | 받은 때 |
 
 ---
 

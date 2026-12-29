@@ -1114,8 +1114,8 @@ pub const SOC_UNKNOWN_CODE: &str = "robot_soc_unknown";
 /// [`CHARGE_WAITING_AFTER_MS`], for none of the reasons the other charge alarms
 /// name (a payload aboard, no charger it fits, a stopped or failed charge, a
 /// fault): every charger it fits is taken (`no_free_charger`), it waits for a
-/// charger handed to it (`handed`), or it is moving aside or to a wait node
-/// (`moving_aside`). It is not wrong in itself, as chargers are fewer than
+/// charger handed to it (`handed`), it is moving aside or to a wait node
+/// (`moving_aside`), or the solution is stopped and none is sent (`stopped`). It is not wrong in itself, as chargers are fewer than
 /// robots, but a robot whose battery runs down unseen stops the line it
 /// stands in. It clears once the robot starts a charge cycle or no longer
 /// needs one. Its grade rises with the charge as [`CHARGE_HELD_LADEN_CODE`]'s
@@ -1968,6 +1968,10 @@ pub struct OrderLedgerRow {
     /// {mission: robot}` for every robot an order named, and the order's
     /// `"ending"` once a mission of it ended with others still going.
     pub bindings: serde_json::Value,
+    /// Every line the order's work has made so far for the record of payload instances,
+    /// oldest first of each mission. They follow from the rest of the row and are written
+    /// with it, so no ledger holds the work without its lines.
+    pub moves: Vec<crate::payload_moves::PayloadMove>,
 }
 
 /// What tells whether an order's [`OrderLedgerRow`] may have changed since it
@@ -2979,6 +2983,12 @@ pub struct FleetCore {
     /// ran the equipment's handshake, or a person said nothing is aboard. Only
     /// these start a task told they are empty. See ADR-099.
     confirmed_empty: HashSet<Uuid>,
+    /// The identifiers of the payloads that work now over left on its robots, where they
+    /// are known: an order that only puts a payload down does not say which it is.
+    aboard_ids: HashMap<Uuid, String>,
+    /// The solution served, or served last since the start: the last work of one that stops
+    /// is written after it is let go, and is that solution's all the same.
+    served: Option<String>,
     /// This tick's judgement of each robot by what it announced and reports.
     /// See [`judge_readiness`](Self::judge_readiness).
     readiness: HashMap<Uuid, Readiness>,
@@ -3175,6 +3185,7 @@ mod lifecycle;
 mod node_holds;
 mod order_end;
 mod parking;
+mod payload_moves;
 pub use estops::PauseEnds;
 pub(crate) mod pose_requests;
 pub use pose_requests::{PoseRequest, PoseRequestState, PoseSender};
@@ -3186,6 +3197,8 @@ mod rejoin;
 mod restart_state;
 mod scans;
 pub use restart_state::SENT_RECORDS;
+#[cfg(test)]
+pub(crate) use scans::core_with_a_use;
 pub use scans::{IdEntered, PAYLOAD_ID_MISMATCH_CODE, PAYLOAD_ID_UNREAD_CODE};
 mod route_word;
 mod speed_cap;

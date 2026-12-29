@@ -77,6 +77,17 @@ struct LastPlace {
     map: Option<String>,
 }
 
+/// The kind of row holding which payload work now over left on a robot
+/// ([`AboardPayloadId`]).
+pub(super) const PAYLOAD_ABOARD: &str = "payload_aboard";
+
+/// Which payload a robot was left with: the order that puts it down does not say, and the
+/// one that picked it up is over.
+#[derive(Debug, Serialize, Deserialize)]
+struct AboardPayloadId {
+    payload_id: String,
+}
+
 /// The kind of row holding what the fleet remembers of a robot's last
 /// charges ([`ChargeMemory`]).
 pub(super) const CHARGE_MEMORY: &str = "charge_memory";
@@ -363,6 +374,10 @@ impl FleetCore {
             };
             row(*robot, UNCOMMANDED, &kept)
         });
+        let aboard = self.aboard_ids.iter().filter_map(|(robot, id)| {
+            let payload_id = id.clone();
+            row(*robot, PAYLOAD_ABOARD, &AboardPayloadId { payload_id })
+        });
         let mut rows: Vec<FleetStateRow> = own
             .chain(unanswered)
             .chain(cancels)
@@ -372,6 +387,7 @@ impl FleetCore {
             .chain(charges)
             .chain(doubts)
             .chain(strays)
+            .chain(aboard)
             .collect();
         rows.sort_unstable_by(|a, b| (a.robot_id, &a.kind).cmp(&(b.robot_id, &b.kind)));
         rows
@@ -944,6 +960,10 @@ impl FleetCore {
                     }
                     Err(e) => tracing::warn!(%robot, "fleet state: stopped robot unreadable: {e}"),
                 },
+                PAYLOAD_ABOARD => match serde_json::from_value::<AboardPayloadId>(row.body) {
+                    Ok(kept) => self.restore_aboard_id(robot, kept),
+                    Err(e) => tracing::warn!(%robot, "fleet state: payload unreadable: {e}"),
+                },
                 kind => tracing::warn!(%robot, kind, "fleet state: unknown kind passed over"),
             }
         }
@@ -954,6 +974,14 @@ impl FleetCore {
             self.restore_cancel_marks(robot, marks);
         }
         self.assert_charge_commands();
+    }
+
+    /// Takes back which payload `robot` was left with, unless a person has said since that it
+    /// has none aboard.
+    fn restore_aboard_id(&mut self, robot: Uuid, kept: AboardPayloadId) {
+        if !self.confirmed_empty.contains(&robot) {
+            self.aboard_ids.entry(robot).or_insert(kept.payload_id);
+        }
     }
 
     /// Hold again for `robot` the work it may have taken with its answer lost: while the work

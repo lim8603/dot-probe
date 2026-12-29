@@ -95,13 +95,15 @@ describe('held mission words', () => {
       Array(6).fill(null),
     );
     expect(chosen('robot_sensor', 'unknown')).toBeNull();
+    expect(resumeChoices(row({ evidence: 'robot_sensor', stopped_in: 'pick', stopped_step_done: true })).chosen).toBeNull();
   });
 
   it('asks for a look at a payload whose place is a word the robot does not leave the dock on', () => {
     const asks = (evidence: string, stopped_step_done: boolean) =>
       heldGrounds(t, row({ evidence, stopped_in: 'pick', stopped_step_done }), null)?.check;
     expect([asks('person', true), asks('person', false)]).toEqual([true, false]);
-    expect(asks('robot_sensor', true)).toBe(false);
+    // It may hang between the two though the robot's sensor reads it.
+    expect([asks('robot_sensor', true), asks('robot_sensor', false)]).toEqual([true, false]);
   });
 
   it('counts a step done on a word among the steps left, so the drive after it does not end the order', () => {
@@ -115,6 +117,12 @@ describe('held mission words', () => {
     expect(resumeEnds('drop', 'at_equipment', stepsLeftAt(doubted, null))).toBe(false);
     // One that only failed is among them already.
     expect([stepsLeftAt(row({ stopped_in: 'drop' }), 1), stepsLeftAt(row({}), null)]).toEqual([1, null]);
+  });
+
+  it('tells work a robot refused from work that failed', () => {
+    expect(heldBecause(t, row({}))).toBe('태스크 실패');
+    expect(heldBecause(t, row({ refused_reason: 'battery: too low' }))).toBe('로봇이 작업을 거절');
+    expect(heldBecause(t, row({ cause: 'emergency_stop', refused_reason: 'battery: too low' }))).toBe('비상정지');
   });
 
   it('fails the order of a wrong payload at its own destination too', () => {

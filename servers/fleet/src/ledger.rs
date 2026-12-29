@@ -1738,7 +1738,8 @@ impl Ledger {
 
     /// Write the current snapshot of orders a boot changed before its loop runs
     /// (the holds a crash-loop check put on them), so a boot that dies before
-    /// its first tick does not lose them.
+    /// its first tick does not lose them. The lines their work made are left to the loop,
+    /// which offers every order it holds.
     ///
     /// # Errors
     ///

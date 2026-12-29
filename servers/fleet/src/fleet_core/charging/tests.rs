@@ -3386,6 +3386,33 @@ fn a_robot_unfit_for_the_charger_is_not_sent_to_it() {
     assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_none());
 }
 
+/// Once a stop lets the solution go its roster is withdrawn, and what the robots are fitted
+/// with goes with it: a robot of low charge is not told to be unfit for its chargers then.
+/// Served again, one that is unfit is.
+#[test]
+fn a_robot_whose_roster_a_stop_withdrew_is_not_named_unfit() {
+    let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
+    let robot = Uuid::new_v4();
+    core.begin_tick(&[fitted_input(robot, 0.0, 0.0, true, 0.9, vec![])]);
+    core.begin_stop(false);
+    assert!(core.stop_drained());
+
+    let bare = charge_input(robot, 0.0, 0.0, true, 0.2, vec![]);
+    core.begin_tick(std::slice::from_ref(&bare));
+    assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_none());
+    // Why it is not sent to charge is said all the same.
+    let ticks = usize::try_from(CHARGE_WAITING_AFTER_MS / DEFAULT_TICK_DT_MS).expect("ticks") + 2;
+    for _ in 0..ticks {
+        core.begin_tick(std::slice::from_ref(&bare));
+    }
+    let waiting = standing(&core, CHARGE_WAITING_CODE, robot).expect("it needs charging");
+    assert_eq!(waiting.params["variant"], "stopped");
+
+    core.resume_service();
+    core.begin_tick(&[bare]);
+    assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_some());
+}
+
 /// A charger the fleet commands is no use to a robot that says it cannot charge when told
 /// to: it would stand there refusing, and keep the charger from the others.
 #[test]

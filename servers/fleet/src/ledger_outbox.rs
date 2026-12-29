@@ -14,7 +14,8 @@
 //! A person's act on an order ([`OutboxHandle::act`]) commits in the same
 //! transaction as the tick that carried it out, and is confirmed only then; so
 //! does a change to what the fleet remembers aboard a robot
-//! ([`OutboxHandle::payload`]).
+//! ([`OutboxHandle::payload`]), and the lines an order's work made for the
+//! record of payload instances commit with its row.
 //!
 //! The writer also says how far it has got ([`Committed`]): a robot command
 //! waits for that ([`OutboxHandle::settle`]), so nothing is sent to a robot that
@@ -41,6 +42,7 @@ use crate::fleet_core::{
 use crate::host_queue::QueuedHost;
 use crate::ledger::{Actor, EVENT_ORDER_STATUS, Ledger, snake_name};
 use crate::order::{OrderSource, PrioritySetBy};
+use crate::payload_moves::PayloadMove;
 use crate::runtime::Unwritten;
 
 /// Uncommitted messages past which the writer warns (once per crossing).
@@ -253,6 +255,9 @@ pub struct OutboxHandle {
     backlog: Arc<AtomicUsize>,
     /// The snapshot last sent, per order.
     sent: HashMap<Uuid, Sent>,
+    /// The lines about payload instances sent already, by their order: a row brings every
+    /// line of its order each time, and one the Solution has taken is not to come again.
+    moves_sent: HashMap<Uuid, HashSet<Uuid>>,
     /// Each fleet state row last sent, by robot and kind.
     state_sent: HashMap<(Uuid, String), StateSent>,
     /// Finished orders whose final snapshot the writer committed.
@@ -422,7 +427,7 @@ impl OutboxHandle {
         let mut lost = false;
         for (order, stamp, row) in offered {
             let before = self.sent.get(&order).copied();
-            let Some(row) = row else {
+            let Some(mut row) = row else {
                 let stands = before.filter(|sent| stamp.is_some() && sent.stamp == stamp);
                 seen.insert(
                     order,
@@ -447,9 +452,14 @@ impl OutboxHandle {
                     stamp,
                 },
             );
+            if !row.moves.is_empty() {
+                let told = self.moves_sent.entry(order).or_default();
+                row.moves.retain(|line| told.insert(line.id));
+            }
             self.backlog.fetch_add(1, Ordering::Relaxed);
             lost |= self.tx.send(Message::Row(Box::new(row))).is_err();
         }
+        self.moves_sent.retain(|order, _| seen.contains_key(order));
         self.sent = seen;
         self.ticks = tick;
         lost |= self.tx.send(Message::TickEnd(tick)).is_err();
@@ -621,6 +631,7 @@ pub fn spawn_when_connected(
             tx,
             backlog,
             sent: HashMap::new(),
+            moves_sent: HashMap::new(),
             state_sent: HashMap::new(),
             committed,
             ticks: 0,
@@ -642,6 +653,8 @@ struct RowPatch {
     terminal: bool,
     /// `record`, `missions`, `bindings` from the latest snapshot, if any came.
     snapshot: Option<(serde_json::Value, serde_json::Value, serde_json::Value)>,
+    /// The lines about payload instances the snapshots brought.
+    moves: Vec<PayloadMove>,
 }
 
 /// What the writer holds until it commits.
@@ -690,6 +703,7 @@ impl Batch {
                         payload_location: None,
                         terminal: false,
                         snapshot: None,
+                        moves: Vec::new(),
                     });
                 patch.state = snake_name(&report.state);
                 if let Some(kind) = report.cancel_kind {
@@ -734,6 +748,7 @@ impl Batch {
                     record,
                     missions,
                     bindings,
+                    moves,
                 } = *row;
                 let patch = self.rows.entry(order_id).or_insert_with(|| RowPatch {
                     external_id: external_id.clone(),
@@ -744,6 +759,7 @@ impl Batch {
                     payload_location: None,
                     terminal: false,
                     snapshot: None,
+                    moves: Vec::new(),
                 });
                 patch.source = Some(source);
                 patch.state = snake_name(&state);
@@ -752,6 +768,7 @@ impl Batch {
                 }
                 patch.terminal = state.is_terminal();
                 patch.snapshot = Some((record, missions, bindings));
+                patch.moves.extend(moves);
             }
         }
     }
@@ -980,6 +997,7 @@ async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<
         .bind(patch.payload_location.as_ref())
         .execute(&mut *tx)
         .await?;
+        crate::ledger_payload_moves::insert(&mut tx, *order_id, &patch.moves).await?;
     }
     let mut seqs = Vec::with_capacity(batch.events.len());
     for report in &batch.events {
@@ -1332,6 +1350,7 @@ mod tests {
             tx,
             backlog: Arc::new(AtomicUsize::new(0)),
             sent: HashMap::new(),
+            moves_sent: HashMap::new(),
             state_sent: HashMap::new(),
             committed,
             ticks: 0,
@@ -1359,6 +1378,7 @@ mod tests {
             record: serde_json::json!(record),
             missions: serde_json::json!([]),
             bindings: serde_json::json!({}),
+            moves: Vec::new(),
         }
     }
 
