@@ -72,18 +72,18 @@ fn taken_over(
 
 /// People take the robot over between its transfer and its drive out, while the equipment has
 /// yet to let it go. A payload they left half way keeps it in the dock, as one they moved a
-/// moment later does; one they put back whole has the equipment let it go no more.
+/// moment later does. So does one they put back whole, though the equipment lets it go no
+/// more then: the robot says so as it is given back, and does not wait the step out.
 #[test]
 fn a_robot_taken_over_before_it_is_let_go_looks_at_its_payload_before_it_goes() {
     let [transfer, load, _] = seeded_bodies();
     let pick = TransferDirection::Receive;
     let drop = TransferDirection::Deliver;
-    let (astray, unanswered) = (HandshakeCause::LoadMismatch, HandshakeCause::EquipmentDelay);
-    for (direction, own, at_port, why) in [
-        (pick, false, true, unanswered),
-        (pick, false, false, astray),
-        (drop, true, false, unanswered),
-        (drop, true, true, astray),
+    for (direction, own, at_port) in [
+        (pick, false, true),
+        (pick, false, false),
+        (drop, true, false),
+        (drop, true, true),
     ] {
         let case = format!("{direction:?}, robot {own}, port {at_port}");
         let body = if direction == pick { &transfer } else { &load };
@@ -101,7 +101,7 @@ fn a_robot_taken_over_before_it_is_let_go_looks_at_its_payload_before_it_goes() 
             },
         );
         let failure = ended.expect("it ends").expect_err(&case);
-        assert_eq!(failure.cause, Some(why), "{case}");
+        assert_eq!(failure.cause, Some(HandshakeCause::LoadMismatch), "{case}");
         assert!((robot.pose.x - DOCK.0).abs() < 0.01, "{case}: it stays");
         assert_ne!(failure.stage, 0, "{case}: the stage it failed in");
     }
