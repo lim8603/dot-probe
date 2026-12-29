@@ -85,6 +85,7 @@ import {
 import { FleetRequestError } from './fleetRest';
 import { hasRobot, oldestHeldMinutes } from './heldText';
 import { enteredResult } from './payloadIdentity';
+import type { OnMismatch } from './useOnMismatch';
 import WorldSwapBand from './WorldSwapBand';
 import { fetchWorldStatus, withdrawWorld, type WorldSwapStatus } from './worldApi';
 import {
@@ -1318,14 +1319,14 @@ export default function FleetView() {
   );
   // The list read here tells what came of it; the poll's own read may have begun before the entry.
   const enterHeldPayloadId = useCallback(
-    async (row: HeldMission, payloadId: string, ordered: boolean) => {
+    async (row: HeldMission, payloadId: string, ordered: boolean, onMismatch: OnMismatch | null) => {
       const token = commandToken();
       await enterPayloadId(row.mission_id, payloadId, token);
       refreshOpsSoon();
       const held = ordered ? null : await fetchHeldMissions(token).catch(() => null);
       dispatch(
         notificationEnqueued(
-          t(`payloadId.result.${enteredResult(ordered, row.mission_id, held)}`, { order: row.external_id }),
+          t(`payloadId.result.${enteredResult(ordered, row.mission_id, held, onMismatch)}`, { order: row.external_id }),
           ordered ? 'success' : 'warning',
         ),
       );

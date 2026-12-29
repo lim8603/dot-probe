@@ -86,7 +86,7 @@ test('analysis - people stepping in and unfinished orders count by cause, beside
     ko.analysis.unfinished.totals.replace('{{completed}}', '120').replace('{{unfinished}}', '15'),
   );
   await expect(row(page, 'unfinished', 'task_failed').locator('[data-analysis-change]')).toHaveText('+7');
-  await expect(row(page, 'unfinished', 'operator_cancel')).toContainText(ko.analysis.byOperator);
+  await expect(row(page, 'unfinished', 'operator_cancel')).toContainText(ko.held.causes.operator_cancel);
   // Where the payloads were left, in the held list's words: the ones on a robot are to be found.
   const aboard = row(page, 'payload', 'on_robot');
   await expect(aboard).toContainText(ko.held.places.on_robot);

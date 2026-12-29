@@ -55,7 +55,7 @@ import { groupAlarmQueues } from './alarmQueues';
 import AlarmQueueRow, { AlarmGradeChip } from './AlarmQueueRow';
 import { useUserName } from '../auth/userNames';
 import { alarmSubject, eventDetail, eventHeadline, formatElapsed, standingAlarmSentence, stopActor } from './alarmText';
-import { HeldList } from './HeldMissions';
+import { HeldList, type HeldListProps } from './HeldMissions';
 import OrderList from './OrderList';
 import { heldCause } from './heldText';
 import { cancelRefusedWhy, cancelWaitsRobots } from './orderRow';
@@ -188,7 +188,7 @@ export interface OperationsPanelProps {
   onResumeHeld?: (missionId: string, found: PayloadFound | null) => Promise<void>;
   onSettleHeld?: (missionId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
   onRedirectHeld?: (missionId: string, place: string) => Promise<void>;
-  onEnterPayloadId?: (row: HeldMission, payloadId: string, ordered: boolean) => Promise<void>;
+  onEnterPayloadId?: HeldListProps['onEnterPayloadId'];
   /**
    * Orders this fleet version cannot read, which wait on a person like held missions and are
    * counted and listed with them. `null` = not received, or hidden as `held` is.
@@ -294,6 +294,11 @@ export default function OperationsPanel({
   // A held order's own destination, which completes it when its payload is sent there.
   const destinationOf = useMemo(() => {
     const byOrder = new Map(orders.map((o) => [o.order_id, o.destination]));
+    return (orderId: string) => byOrder.get(orderId) ?? null;
+  }, [orders]);
+
+  const payloadTypeOf = useMemo(() => {
+    const byOrder = new Map(orders.map((o) => [o.order_id, o.payload_type ?? '']));
     return (orderId: string) => byOrder.get(orderId) ?? null;
   }, [orders]);
 
@@ -754,6 +759,7 @@ export default function OperationsPanel({
             onSettle={onSettleHeld ?? (() => Promise.resolve())}
             onRedirect={onRedirectHeld ?? (() => Promise.resolve())}
             onEnterPayloadId={onEnterPayloadId ?? (() => Promise.resolve())}
+            payloadTypeOf={payloadTypeOf}
             destinationOf={destinationOf}
             changedDestinationOf={changedDestinationOf}
             stepsLeftOf={stepsLeftOf}

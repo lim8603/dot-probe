@@ -1,6 +1,7 @@
 import type { components } from '../../api/generatedFleet';
 import type { HeldMission } from './heldApi';
 import type { FleetT } from './heldText';
+import type { OnMismatch } from './useOnMismatch';
 
 /** What an order says of which payload it moves, beside what was read or entered on site. See ADR-115. */
 export type PayloadIdentity = components['schemas']['HeldPayloadIdentity'];
@@ -27,18 +28,25 @@ export function hasWrongPayload(row: Pick<HeldMission, 'cause' | 'outcome'>): bo
 }
 
 /** What came of an identifier a person entered, as far as the console can tell. */
-export type EnteredResult = 'match' | 'waits' | 'carried' | 'mismatch';
+export type EnteredResult = 'match' | 'waits' | 'put_away' | 'carried' | 'mismatch';
 
 /**
  * What came of an identifier just entered for `missionId`, by the rows held right after it; null where
  * they could not be read. The fleet's answer does not say: a payload that is not the order's either
- * waits for a place or, where the site has it so, is carried on.
+ * waits for a place or, where `onMismatch` has it so, is put away or carried on and its row is gone.
+ * One to be put away that still stands without a word on why may leave the next moment.
  */
-export function enteredResult(ordered: boolean, missionId: string, held: readonly HeldMission[] | null): EnteredResult {
+export function enteredResult(
+  ordered: boolean,
+  missionId: string,
+  held: readonly HeldMission[] | null,
+  onMismatch: OnMismatch | null,
+): EnteredResult {
   if (ordered) return 'match';
   if (held === null) return 'mismatch';
   const row = held.find((r) => r.mission_id === missionId);
-  if (!row) return 'carried';
+  if (!row) return onMismatch === 'put_away' ? 'put_away' : onMismatch === 'carry_on' ? 'carried' : 'mismatch';
+  if (onMismatch === 'put_away' && !row.not_put_away) return 'mismatch';
   return hasWrongPayload(row) ? 'waits' : 'mismatch';
 }
 

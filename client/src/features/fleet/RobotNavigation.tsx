@@ -37,11 +37,13 @@ function TaskCard({
   origin,
   destination,
   redirectPlace,
+  putAway,
 }: {
   robot: Robot;
   origin: string | null;
   destination: string | null;
   redirectPlace: string | null;
+  putAway: boolean;
 }) {
   const { t } = useTranslation('fleet');
   const redirected = redirectPlace !== null;
@@ -68,7 +70,7 @@ function TaskCard({
             {t('nav.task.from', { place: from })}{' '}
           </Box>
         )}
-        {redirected ? t('nav.task.redirectTo') : moving ? t('nav.task.to') : t('nav.task.title')}
+        {redirected ? t(putAway ? 'nav.task.putAwayTo' : 'nav.task.redirectTo') : moving ? t('nav.task.to') : t('nav.task.title')}
       </Typography>
       <Typography
         data-navigation-destination
@@ -135,6 +137,7 @@ export default function RobotNavigation({
   origin = null,
   destination = null,
   redirectPlace = null,
+  putAway = false,
   onBottomHeight,
   paused = false,
   onResume,
@@ -149,8 +152,10 @@ export default function RobotNavigation({
   origin?: string | null;
   /** Name of the node the robot's route ends at; `null` when it has no route. */
   destination?: string | null;
-  /** Name of the place a person sent the robot's held payload to, while it carries that out. */
+  /** Name of the place the robot's held payload was sent to, while it carries that out. */
   redirectPlace?: string | null;
+  /** The site's setting sent it there, to be put away, and no person did. */
+  putAway?: boolean;
   /** The node nearest the robot and how to bring the robot onto it; `null` when the layout has none. */
   near?: NearestNode | null;
   /** Whether the robot has a position; without one the map stays where it last was, and says so. */
@@ -322,7 +327,7 @@ export default function RobotNavigation({
             }}
           >
             <NearestNodeBand near={poseKnown ? near : null} brief={drivesItself} />
-            <TaskCard robot={robot} origin={origin} destination={destination} redirectPlace={redirectPlace} />
+            <TaskCard robot={robot} origin={origin} destination={destination} redirectPlace={redirectPlace} putAway={putAway} />
             {/* A container: the dashboard shows more once it has the room. */}
             <Paper
               elevation={0}

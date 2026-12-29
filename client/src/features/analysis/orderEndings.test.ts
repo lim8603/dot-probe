@@ -37,7 +37,7 @@ describe('actRows', () => {
     expect(actRows(current, wide)).toEqual([
       { key: 'task_failed', counts: { held: 0, resumed: 4, settled: 5, redirected: 1 }, other: 0, total: 10, previous: 7 },
       { key: 'emergency_stop', counts: { held: 0, resumed: 7, settled: 0, redirected: 0 }, other: 0, total: 7, previous: 2 },
-      { key: 'operator_cancel', counts: { held: 2, resumed: 0, settled: 0, redirected: 0 }, other: 0, total: 2, previous: 0 },
+      { key: 'held_by_person', counts: { held: 2, resumed: 0, settled: 0, redirected: 0 }, other: 0, total: 2, previous: 0 },
       // Seen only in the period before: kept, so a cause that went away shows it.
       { key: 'circuit_breaker', counts: { held: 0, resumed: 0, settled: 0, redirected: 0 }, other: 0, total: 0, previous: 3 },
     ]);
@@ -113,6 +113,20 @@ describe('unfinishedRows', () => {
       },
     ]);
     expect(endingTotals(current)).toEqual({ completed: 120, unfinished: 19, rejected: 0 });
+  });
+
+  it('tells orders a person had held from cancelled ones, in a record without a word for the first too', () => {
+    const current = tally({
+      endings: [
+        { state: 'failed', end_reason: 'held_by_person', orders: 3 },
+        { state: 'failed', end_reason: 'operator_cancel', orders: 1 },
+        { state: 'cancelled', end_reason: 'operator_cancel', orders: 2 },
+      ],
+    });
+    expect(unfinishedRows(current, null).map((r) => [r.key, r.total])).toEqual([
+      ['held_by_person', 4],
+      ['operator_cancel', 2],
+    ]);
   });
 
   it('counts an order refused at intake apart from the unfinished ones, in the period before too', () => {

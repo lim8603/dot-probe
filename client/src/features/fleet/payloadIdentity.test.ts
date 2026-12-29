@@ -24,12 +24,20 @@ describe('payload identity', () => {
 
   it('tells what came of an id by the rows held after it', () => {
     const row = (over: Partial<HeldMission>) => [{ mission_id: 'm', cause: 'payload_unread', ...over } as HeldMission];
-    expect(enteredResult(true, 'm', null)).toBe('match');
-    expect(enteredResult(false, 'm', row({ cause: 'payload_mismatch' }))).toBe('waits');
-    expect(enteredResult(false, 'm', row({ mission_id: 'other' }))).toBe('carried');
+    expect(enteredResult(true, 'm', null, null)).toBe('match');
+    const wrong = row({ cause: 'payload_mismatch' });
+    const gone = row({ mission_id: 'other' });
+    expect(enteredResult(false, 'm', wrong, 'wait')).toBe('waits');
+    expect(enteredResult(false, 'm', gone, 'carry_on')).toBe('carried');
+    expect(enteredResult(false, 'm', gone, 'put_away')).toBe('put_away');
+    // It left, and which way is not known.
+    expect(enteredResult(false, 'm', gone, null)).toBe('mismatch');
+    // It waits for a person only once the fleet says why it was not put away.
+    expect(enteredResult(false, 'm', wrong, 'put_away')).toBe('mismatch');
+    expect(enteredResult(false, 'm', row({ cause: 'payload_mismatch', not_put_away: 'no_way' }), 'put_away')).toBe('waits');
     // Held for something else, or not known: only that it was taken for another payload.
-    expect(enteredResult(false, 'm', row({ cause: 'upstream_cancel' }))).toBe('mismatch');
-    expect(enteredResult(false, 'm', null)).toBe('mismatch');
+    expect(enteredResult(false, 'm', row({ cause: 'upstream_cancel' }), 'wait')).toBe('mismatch');
+    expect(enteredResult(false, 'm', null, 'wait')).toBe('mismatch');
   });
 
   it('takes an id for the order\'s own letter for letter, and any where the order names none', () => {

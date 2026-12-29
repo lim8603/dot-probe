@@ -344,7 +344,7 @@ export function standingAlarmSentence(
 /**
  * Why an order or a mission ended, in the viewer's language; null for a code this console has no words
  * for, whose event then says its own detail. Work that failed after a person had it held was not
- * cancelled, though its code is that of an operator's cancel.
+ * cancelled, though a record from before the fleet had a word for that says an operator's cancel.
  */
 function endReason(t: FleetT, kind: string | undefined, code: string | null | undefined): string | null {
   if (!code) return null;

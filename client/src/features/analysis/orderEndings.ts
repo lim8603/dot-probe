@@ -97,15 +97,23 @@ function rows<C extends string>(
   );
 }
 
+/**
+ * The cause of a count, with work a person had held told from an operator's cancel. A record from before
+ * the fleet had a word for the first says a cancel for both, and only a hold or a failed order (`held`)
+ * is surely the first: a cancel asks for no hold and fails no order.
+ */
+const causeOf = (code: string | null | undefined, held: boolean): string | null =>
+  held && code === 'operator_cancel' ? 'held_by_person' : (code ?? null);
+
 const actEntries = (tally: OrderEndingTally): Counted[] =>
-  tally.acts.map(({ cause, act, count }) => ({ key: cause ?? null, column: act, count }));
+  tally.acts.map(({ cause, act, count }) => ({ key: causeOf(cause, act === 'held'), column: act, count }));
 
 const isUnfinished = ({ state }: { state: string }): boolean => state !== 'completed' && state !== REJECTED;
 
 const unfinishedEntries = (tally: OrderEndingTally): Counted[] =>
   tally.endings
     .filter(isUnfinished)
-    .map(({ end_reason, state, orders }) => ({ key: end_reason ?? null, column: state, count: orders }));
+    .map(({ end_reason, state, orders }) => ({ key: causeOf(end_reason, state === 'failed'), column: state, count: orders }));
 
 const payloadEntries = (tally: OrderEndingTally): Counted[] =>
   tally.endings

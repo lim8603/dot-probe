@@ -608,7 +608,6 @@
     "other": "其他",
     "previousTip": "紧邻其前、长度相同的期间",
     "heldFrom": "订单记录从 {{since}} 起保留，不与前一期间比较",
-    "byOperator": "操作员取消 · 移至异常等待",
     "acts": {
       "title": "操作员处置",
       "tip": "按订单暂停的原因统计人对暂停订单的处置",
@@ -715,6 +714,21 @@
       },
       "again": "进入异常等待时未能下发给机器人 · {{why}}。若情况不变，恢复后仍会等待。"
     },
+    "notPutAway": {
+      "label": "未能运走的原因",
+      "why": {
+        "no_port": "未指定整理端口",
+        "unknown_port": "整理端口不在布局中",
+        "port_unusable": "整理端口已关闭，或机器人不能停在该处",
+        "cannot_put_down": "该机器人无法在整理端口放下载荷",
+        "no_way": "没有通往整理端口的路径",
+        "not_one_drop": "除放下载荷外还有未完成的作业",
+        "not_aboard": "未确认载荷是否在机器人上"
+      },
+      "other": "未能前往整理端口",
+      "redirect": "即使消除原因，机器人也不会自行离开 — 请点击「改送他处」",
+      "settle": "即使消除原因，机器人也不会自行离开 — 请移走载荷后点击「处理」"
+    },
     "causes": {
       "task_failed": "任务失败",
       "emergency_stop": "急停",
@@ -724,6 +738,7 @@
       "restored_unclaimed": "执行机器人未确认",
       "solution_stop": "解决方案立即停止",
       "operator_cancel": "操作员取消",
+      "held_by_person": "由人工移至异常等待",
       "restart_suspect": "管控连续重启",
       "payload_mismatch": "载荷不符",
       "payload_unread": "载荷 ID 读取失败",
@@ -869,7 +884,8 @@
     "differs": "与订单的 ID 不同。请再次查看标签。若按此输入，将判定为其他载荷且无法撤销。",
     "then": {
       "wait": "之后机器人将等待指定放置位置，订单将以失败结束。",
-      "carry_on": "之后将按本管控的策略照常运往原目的地。",
+      "put_away": "之后机器人将把它运到整理端口，订单将以失败结束。无法前往整理端口时，将等待指定放置位置。",
+      "carry_on": "之后将按设定照常运往原目的地。",
       "unknown": "之后将按设定等待指定位置、运到整理端口，或照常运往原目的地。"
     },
     "looked": "已再次查看标签，输入的 ID 与标签一致",
@@ -880,7 +896,8 @@
       "match": "{{order}} · 已确认载荷 ID",
       "mismatch": "{{order}} · 已判定为其他载荷",
       "waits": "{{order}} · 已判定为其他载荷 — 请指定送往位置或进行处理",
-      "carried": "{{order}} · 已判定为其他载荷 — 按策略照常运往原目的地"
+      "put_away": "{{order}} · 已判定为其他载荷 — 正在运往整理端口",
+      "carried": "{{order}} · 已判定为其他载荷 — 按设定照常运往原目的地"
     }
   },
   "payload": {
@@ -1374,6 +1391,7 @@
       "title": "任务",
       "to": "目的地",
       "redirectTo": "改送目的地",
+      "putAwayTo": "正在运往整理端口",
       "from": "从 {{place}} 出发 →",
       "inPlace": "正在原地作业",
       "none": "无任务"
@@ -1410,6 +1428,8 @@
     "speedLimitAtCeiling": "当前限速 {{limit}} m/s · 硬件最高 {{ceiling}} m/s",
     "speedCeilingOnly": "硬件最高 {{ceiling}} m/s · 机器人未上报限速",
     "redirect": "改送 · {{place}}",
+    "putAway": "正在运往整理端口 · {{place}}",
+    "putAwayWhy": "载荷与订单不符，按设定运往整理端口",
     "redirectBy": "发送人 {{name}}",
     "unknownUser": "未知用户",
     "redirectByUnknown": "未记录发送人",

@@ -7,7 +7,7 @@ import { WarningAmber as WarningIcon } from '../../components/icons';
 import { fontFamily, fs } from '../../theme/tokens';
 import type { HeldMission } from './heldApi';
 import { isOrdered, payloadIdRefusal } from './payloadIdentity';
-import { useOnMismatch } from './useOnMismatch';
+import { useOnMismatch, type OnMismatch } from './useOnMismatch';
 
 /**
  * A person reads the label of the payload aboard and enters what it says, where the robot could not.
@@ -21,6 +21,7 @@ export default function EnterPayloadIdDialog({
   row,
   subtitle,
   facts,
+  payloadType,
   onClose,
   onEnter,
 }: {
@@ -28,9 +29,14 @@ export default function EnterPayloadIdDialog({
   subtitle: string;
   /** Where the payload is and how that is known. */
   facts: ReactNode;
+  /** The type of the payload the order names, empty where it names none; null when the order is not known. */
+  payloadType: string | null;
   onClose: () => void;
-  /** Sends the identifier; `ordered` says whether it is the order's own. Rejects with the fleet's reason. */
-  onEnter: (row: HeldMission, payloadId: string, ordered: boolean) => Promise<void>;
+  /**
+   * Sends the identifier; `ordered` says whether it is the order's own, `onMismatch` what the fleet does
+   * with one that is not, where that is known. Rejects with the fleet's reason.
+   */
+  onEnter: (row: HeldMission, payloadId: string, ordered: boolean, onMismatch: OnMismatch | null) => Promise<void>;
 }) {
   const { t } = useTranslation('fleet');
   const [typed, setTyped] = useState('');
@@ -39,7 +45,7 @@ export default function EnterPayloadIdDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
-  const onMismatch = useOnMismatch();
+  const onMismatch = useOnMismatch(payloadType);
 
   const refusal = payloadIdRefusal(t, typed);
   const why = refusal ?? (differs && !looked ? t('payloadId.lookFirst') : null);
@@ -61,7 +67,7 @@ export default function EnterPayloadIdDialog({
         }
         setBusy(true);
         setError(null);
-        onEnter(row, typed.trim(), ordered)
+        onEnter(row, typed.trim(), ordered, onMismatch)
           .then(onClose)
           .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
           .finally(() => setBusy(false));

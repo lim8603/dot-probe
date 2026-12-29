@@ -1775,6 +1775,20 @@ test('monitor - a robot carrying out a redirect says where a person sent it, in 
   await expect(task).toContainText('DROP-9');
 });
 
+test('monitor - a robot putting a wrong payload away says the setting sent it, not an unknown person', async ({ page }) => {
+  const redirect = { place: 'REJECT-1', by: null, put_away: true };
+  await mockFleetSocket(page, frame({ robots: [{ ...READY_ROBOT, ...BELOW_MIDDLE, redirect }] }));
+  await page.goto('/fleet');
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+  const line = page.locator('[data-popup-redirect]');
+  await expect(line).toHaveText(ko.popup.putAway.replace('{{place}}', 'REJECT-1'));
+  await line.hover();
+  await expect(page.getByRole('tooltip')).toHaveText(ko.popup.putAwayWhy);
+  await page.locator('[data-popup-follow]').click();
+  await expect(page.locator('[data-navigation-task="redirect"]')).toContainText(ko.nav.task.putAwayTo);
+});
+
 /** A boot check waiting on two devices' first answer, with two steps still ahead. */
 const BOOT_CHECK_RUNNING = {
   occasion: 'Boot',
@@ -4677,7 +4691,7 @@ test('held missions - an order whose destination the upstream changed says where
 });
 
 /** The frame's order and mission of a held `row`: `left` of its four steps are still to do. */
-function heldOrderFrame(row: (typeof HELD_ROWS)[number], left: number, [origin, destination] = ['P-1', 'P-8']) {
+function heldOrderFrame(row: (typeof HELD_ROWS)[number], left: number, [origin, destination] = ['P-1', 'P-8'], payloadType = '') {
   return frame({
     missions: [{ mission_id: row.mission_id, state: 'Running', total_tasks: 4, completed_tasks: 4 - left, waiting_for_robot: false }],
     orders: [
@@ -4687,6 +4701,7 @@ function heldOrderFrame(row: (typeof HELD_ROWS)[number], left: number, [origin, 
         state: 'Processing',
         origin,
         destination,
+        payload_type: payloadType,
         source: 'WMS',
         priority: 1,
         mission_ids: [row.mission_id],
@@ -4793,7 +4808,7 @@ test('held missions - a word on where the payload is may be taken back while the
 });
 
 test('held missions - work a person had held, and work that could not go out to its robot, say so', async ({ page }) => {
-  const asked = { ...HELD_ROWS[0], cause: 'operator_cancel', resumable: false };
+  const asked = { ...HELD_ROWS[0], cause: 'held_by_person', resumable: false };
   const blocked = {
     ...HELD_ROWS[1],
     cause: 'task_failed',
@@ -4827,7 +4842,7 @@ test('held missions - work a person had held, and work that could not go out to 
 test('held missions - a drop taken for done asks where its payload is once the robot is out of the dock', async ({ page }) => {
   const row = {
     ...HELD_ROWS[0],
-    cause: 'operator_cancel',
+    cause: 'held_by_person',
     judgement: 'unknown',
     place: { kind: 'unknown' },
     can_redirect: false,
@@ -4842,7 +4857,8 @@ test('held missions - a drop taken for done asks where its payload is once the r
   // It has left the dock, so nothing says that it stands there.
   await expect(card.locator('[data-held-place-first]')).toHaveCount(0);
   await card.locator('[data-held-redirect]').locator('..').hover();
-  await expect(page.getByRole('tooltip')).toHaveText(ko.held.redirect.cannotPutDown);
+  // The pointer may have crossed the button beside it, whose tooltip fades meanwhile.
+  await expect(page.getByRole('tooltip').filter({ hasText: ko.held.redirect.cannotPutDown })).toBeVisible();
   await card.locator('[data-held-resume]').click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
@@ -5260,12 +5276,16 @@ test('payload id - a person enters what the label says, and is not shown what th
   expect(acts).toEqual([{ path: `/missions/${UNREAD_ROW.mission_id}/payload-id`, body: { payload_id: 'PLT-0042' } }]);
 });
 
-// What follows is the site's policy: the payload waits for a place and fails its order, or goes on.
-for (const [onMismatch, result] of [
-  ['wait', 'waits'],
-  ['carry_on', 'carried'],
+// What follows is the payload type's own word, or else the site's policy: the payload waits for a place
+// or is put away, and fails its order, or goes on.
+for (const [onMismatch, result, ofType] of [
+  ['wait', 'waits', false],
+  ['carry_on', 'carried', false],
+  ['put_away', 'put_away', false],
+  ['put_away', 'put_away', true],
 ] as const) {
-  test(`payload id - another payload is marked wrong only once the person has looked again, and then ${result}`, async ({ page }) => {
+  const by = ofType ? ' by its type' : '';
+  test(`payload id - another payload is marked wrong only once the person has looked again, and then ${result}${by}`, async ({ page }) => {
     const rows = [UNREAD_ROW];
     const acts = await mockHeld(page, rows);
     await page.route(fleetRoute('policy/applied$'), (route) =>
@@ -5275,10 +5295,14 @@ for (const [onMismatch, result] of [
             status: 200,
             headers: CORS,
             contentType: 'application/json',
-            body: JSON.stringify({ solution: 's', policy: { payload_hold: { on_mismatch: onMismatch } } }),
+            body: JSON.stringify({ solution: 's', policy: { payload_hold: { on_mismatch: ofType ? 'carry_on' : onMismatch } } }),
           }),
     );
-    await mockFleetSocket(page, heldOrderFrame(UNREAD_ROW, 2));
+    const type = { name: 'e2e-tote', on_mismatch: ofType ? onMismatch : null };
+    await page.route(/\/api\/v1\/payloads\?/, (route) =>
+      route.fulfill({ json: { items: [type], page: 0, page_size: 100, total: 1 } }),
+    );
+    await mockFleetSocket(page, heldOrderFrame(UNREAD_ROW, 2, undefined, type.name));
     await page.goto('/fleet');
     await page.locator('[data-kpi="held"]').click();
     await page.locator('[data-held-payload-id]').click();
@@ -5358,6 +5382,28 @@ test('payload id - a wrong payload shows both ids and says before any act that i
   await dialog.getByRole('button', { name: ko.held.redirect.action }).click();
   await expect(dialog).toBeHidden();
   expect(acts).toEqual([{ path: `/missions/${WRONG_ROW.mission_id}/redirect`, body: { place: 'n2' } }]);
+});
+
+test('payload id - a wrong payload that could not be put away says why, and that a person has to send the robot off', async ({ page }) => {
+  const settled = {
+    ...WRONG_ROW,
+    mission_id: HELD_ROWS[1].mission_id,
+    order_id: HELD_ROWS[1].order_id,
+    can_redirect: false,
+    not_put_away: 'not_aboard',
+  };
+  const plain = { ...WRONG_ROW, mission_id: HELD_ROWS[2].mission_id, order_id: HELD_ROWS[2].order_id };
+  await mockHeld(page, [Object.assign({}, WRONG_ROW, { not_put_away: 'no_way' }), settled, plain]);
+  await mockFleetSocket(page, heldOrderFrame(WRONG_ROW, 2));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+  const card = (row: { mission_id: string }) => page.locator(`[data-held="${row.mission_id}"]`);
+  await expect(card(WRONG_ROW).locator('[data-held-not-put-away]')).toHaveText(ko.held.notPutAway.why.no_way);
+  await expect(card(WRONG_ROW).locator('[data-held-put-away-by-hand]')).toHaveText(ko.held.notPutAway.redirect);
+  // One that cannot be sent on is settled instead.
+  await expect(card(settled).locator('[data-held-not-put-away]')).toHaveText(ko.held.notPutAway.why.not_aboard);
+  await expect(card(settled).locator('[data-held-put-away-by-hand]')).toHaveText(ko.held.notPutAway.settle);
+  await expect(card(plain).locator('[data-held-not-put-away]')).toHaveCount(0);
 });
 
 test('payload id - the order list says how what was read compares, in words', async ({ page }) => {

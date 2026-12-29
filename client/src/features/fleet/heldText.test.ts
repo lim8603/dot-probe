@@ -14,6 +14,7 @@ import {
   heldGrounds,
   heldNoResume,
   heldPlace,
+  notPutAwayWhy,
   oldestHeldMinutes,
   resumePlaces,
   resumeEnds,
@@ -90,8 +91,11 @@ describe('held mission words', () => {
   });
 
   it('tells work a person had held from an order they cancelled', () => {
-    const asked = row({ cause: 'operator_cancel' });
+    const asked = row({ cause: 'held_by_person' });
     expect(heldBecause(t, asked)).toBe(ko.held.byPerson);
+    // Held before the fleet had that word for it.
+    expect(heldBecause(t, row({ cause: 'operator_cancel' }))).toBe(ko.held.byPerson);
+    expect(causeState(row({ cause: 'operator_cancel', resumable: false }))).toBeNull();
     expect(heldBecause(t, row({ cause: 'operator_cancel', outcome: 'cancelled' }))).toBe(ko.held.causes.operator_cancel);
     for (const resumable of [false, true]) expect(causeState({ ...asked, resumable })).toBeNull();
   });
@@ -106,6 +110,14 @@ describe('held mission words', () => {
     expect(causeState(blocked)).toBeNull();
     // A person had it held while it lacked the route: that is why it is held.
     expect(heldBecause(t, row({ ...blocked, cause: 'operator_cancel' }))).toBe(ko.held.byPerson);
+  });
+
+  it('says why a wrong payload was not put away, in words for each reason the fleet names', () => {
+    const reasons = ['no_port', 'unknown_port', 'port_unusable', 'cannot_put_down', 'no_way', 'not_one_drop', 'not_aboard'];
+    const said = reasons.map((reason) => notPutAwayWhy(t, row({ not_put_away: reason })));
+    expect(said).toEqual(Object.values(ko.held.notPutAway.why));
+    expect(notPutAwayWhy(t, row({ not_put_away: 'next_year' }))).toBe(ko.held.notPutAway.other);
+    expect(notPutAwayWhy(t, row({}))).toBeNull();
   });
 
   it('says that a cause stands or cleared only where the fleet watches for it', () => {
@@ -201,6 +213,8 @@ describe('held mission words', () => {
     expect(heldNoResume(t, stopped('deadline_exceeded'))).toBe('기한 초과');
     expect(heldNoResume(t, stopped('mission_failed'))).toBe('비상정지');
     expect(heldNoResume(t, row({ cause: 'operator_cancel', outcome: 'cancelled', can_resume: false }))).toBe('운영자 취소');
+    // A person had it held, and the order was withdrawn after that.
+    expect(heldNoResume(t, row({ cause: 'held_by_person', outcome: 'cancelled', can_resume: false }))).toBe('상위 취소');
   });
 
   it('asks where the payload is only of work that stopped in a pick or a drop', () => {

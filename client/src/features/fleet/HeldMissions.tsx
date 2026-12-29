@@ -38,6 +38,7 @@ import {
   heldMinutes,
   heldOutcome,
   heldPlace,
+  notPutAwayWhy,
   resumeEnds,
   resumeNext,
   resumePlaces,
@@ -49,6 +50,7 @@ import {
 import PayloadIdentityMark from './PayloadIdentityMark';
 import { awaitsPayloadId, hasWrongPayload } from './payloadIdentity';
 import { awaitsIdInDock, refusedWhy, saysPlaceFirst } from './refusedWork';
+import type { OnMismatch } from './useOnMismatch';
 import { useSolutionOverrides } from './useSolutionOverrides';
 
 /**
@@ -78,8 +80,13 @@ export interface HeldListProps {
   onSettle: (missionId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
   /** Sends the payload still aboard to another place on the same robot. */
   onRedirect: (missionId: string, place: string) => Promise<void>;
-  /** Says which payload is aboard; `ordered` tells whether it is the order's own. */
-  onEnterPayloadId: (row: HeldMission, payloadId: string, ordered: boolean) => Promise<void>;
+  /**
+   * Says which payload is aboard; `ordered` tells whether it is the order's own, `onMismatch` what the
+   * fleet does with one that is not, where that is known.
+   */
+  onEnterPayloadId: (row: HeldMission, payloadId: string, ordered: boolean, onMismatch: OnMismatch | null) => Promise<void>;
+  /** The payload type an order names, empty where it names none; null when the live frame has the order no more. */
+  payloadTypeOf: (orderId: string) => string | null;
   /** The order's own destination, when the live frame still carries the order. */
   destinationOf: (orderId: string) => string | null;
   /** The same where the upstream changed it since the order was given; null otherwise. */
@@ -108,6 +115,7 @@ export function HeldList({
   onSettle,
   onRedirect,
   onEnterPayloadId,
+  payloadTypeOf,
   destinationOf,
   changedDestinationOf,
   stepsLeftOf,
@@ -145,6 +153,7 @@ export function HeldList({
           const wrong = hasWrongPayload(row);
           const refused = refusedWhy(t, row);
           const blocked = blockedWhy(t, row);
+          const notPutAway = notPutAwayWhy(t, row);
           const placeFirst = saysPlaceFirst(row);
           // Before its payload is placed there is no cause to clear first.
           const cause = placeFirst ? null : causeState(row);
@@ -219,6 +228,14 @@ export function HeldList({
                     </Typography>
                   </>
                 )}
+                {notPutAway && (
+                  <>
+                    <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint', alignSelf: 'start' }}>{t('held.notPutAway.label')}</Typography>
+                    <Typography data-held-not-put-away sx={{ fontSize: fs.help, fontWeight: 600, overflowWrap: 'anywhere' }}>
+                      {notPutAway}
+                    </Typography>
+                  </>
+                )}
                 <PayloadFacts row={row} wallNowMs={wallNowMs} />
                 {changedTo && (
                   <>
@@ -242,6 +259,12 @@ export function HeldList({
               {wrong && (
                 <Typography data-held-wrong sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.warningText' }}>
                   {t('held.wrong.ends', { outcome: heldEndsAs(t, row) })}
+                </Typography>
+              )}
+              {/* It was decided once: putting the port right does not send this robot off. */}
+              {notPutAway && (
+                <Typography data-held-put-away-by-hand sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.warningText' }}>
+                  {t(row.can_redirect ? 'held.notPutAway.redirect' : 'held.notPutAway.settle')}
                 </Typography>
               )}
               {/* What the work stands for comes first; the other acts stay for a payload that is not aboard. */}
@@ -335,6 +358,7 @@ export function HeldList({
           row={dialog.row}
           subtitle={heldSubtitle(t, dialog.row, robotOf(dialog.row))}
           facts={<PayloadGrounds row={dialog.row} wallNowMs={wallNowMs} />}
+          payloadType={payloadTypeOf(dialog.row.order_id)}
           onClose={() => setDialog(null)}
           onEnter={onEnterPayloadId}
         />

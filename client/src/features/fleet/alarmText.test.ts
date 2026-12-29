@@ -753,6 +753,7 @@ describe('why an order or a mission ended', () => {
     const by = { end_reason: 'operator_cancel', detail: 'x' };
     expect(eventDetail(tOf('ko'), { ...by, kind: 'OrderFailed' })).toBe(ko.held.byPerson);
     expect(eventDetail(tOf('ko'), { ...by, kind: 'OrderCancelled' })).toBe(ko.held.causes.operator_cancel);
+    expect(eventDetail(tOf('ko'), { end_reason: 'held_by_person', detail: 'x', kind: 'OrderFailed' })).toBe(ko.held.byPerson);
   });
 
   it('puts it after a mission’s name in place of the server’s words', () => {
