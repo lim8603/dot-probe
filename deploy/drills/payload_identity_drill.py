@@ -41,6 +41,21 @@ the payload are robot-sim's (`/world/ports/{port}/scenario`, `/robots/{id}/move_
   failed-robot      the equipment fails once it handed the payload over: it is on the robot
   failed-equipment  the same, and people put the payload back on the port
 
+Where each unit of drill-tote is and how often it was used, kept by itself (ADR-115), and work
+a person ends, on the robot of --robot (one with a label reader):
+
+  instances         carried once, a registered unit is at the port it was put down at with one use
+                    more; for another payload read, that one is, and the one the order named is
+                    nowhere known only where it was last known at the port of the pick
+  instances-restart the fleet started again right after the payload was put down: it counts once
+  hold              a person holds work whose loaded robot stands between two tasks, and settles
+                    it; one whose robot is at the work is not held
+  drop-wrong        a drop stopped, told it is at the port while the robot has it aboard: the order
+                    does not end so, and told the truth the drop goes once more
+  drop-wrong-away   the same for an order that drives on after the drop
+  id-in-dock        the id entered for a payload that hangs in the dock: the robot refuses to come
+                    out, the mission is held again, and finished from between
+
 Every scene prints what the held row, the alarms, the upstream's stream and the ledger said.
 The drill neither starts nor stops the stack, but `restart` starts the fleet again. Exit 0 = every expectation held.
 """
@@ -54,7 +69,7 @@ import urllib.error
 import uuid
 
 from drill_common import psql
-from drive_limits_drill import FLEET_HTTP, http, token
+from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
 from order_upstream import Upstream
 from pio_step_drill import Stream, held_for
 from robot_sim_orders import ENDED, grpc, stack
@@ -104,7 +119,7 @@ class World:
                 self.robots[robot["serial_number"]] = robot
             self.alarms = frame.get("alarms") or []
             for alarm in self.alarms:
-                key = f"{alarm.get('robot_id') or 'fleet'} {alarm.get('code')}"
+                key = f"{alarm.get('source') or 'fleet'} {alarm.get('code')}"
                 self.raised.setdefault(key, time.monotonic())
 
     def need(self, what: str, ok: bool, saw="") -> None:
@@ -125,7 +140,7 @@ class World:
 
     def codes(self, serial: str | None = None) -> set[str]:
         ours = self.robots.get(serial or "", {}).get("robot_id")
-        return {a["code"] for a in self.alarms if serial is None or a.get("robot_id") == ours}
+        return {a["code"] for a in self.alarms if serial is None or a.get("source") == ours}
 
     def cause(self, serial: str, name: str, body: dict | None) -> None:
         robot = self.robots[serial]["robot_id"]
@@ -150,13 +165,15 @@ class World:
 
     # --- orders ---------------------------------------------------------------------
 
-    def order(self, serial: str, pick: str, drop: str, payload_id: str | None) -> str:
+    def order(self, serial: str, pick: str, drop: str, payload_id: str | None, then: str | None = None) -> str:
         body = {
             "order_source": "MES", "envelope": {"message_id": str(uuid.uuid4())},
             "robot": serial,
             "source_zone_id": pick, "dest_zone_id": drop, "payload_type": "drill-tote",
             "steps": [{"kind": "STEP_PICK", "target": pick}, {"kind": "STEP_DROP", "target": drop}],
         }
+        if then:
+            body["steps"].append({"kind": "STEP_MOVE", "target": then})
         if payload_id:
             body["payload_id"] = payload_id
         answer = grpc("SubmitOrder", body)
@@ -320,10 +337,7 @@ def unread_other(w: World) -> None:
 
 def restart(w: World) -> None:
     order, before = mismatched(w)
-    w.say("the fleet alone is started again")
-    stack("-RestartFleet", "-Conduit", "-Plaintext", "-NoPatrol", "-RobotModels", "scan-fork.toml,scan-conveyor.toml",
-          *(["-SwInstanceId", INSTALL] if INSTALL else []))
-    w.stream = Stream()
+    restart_fleet(w)
 
     def again():
         try:
@@ -344,12 +358,24 @@ def restart(w: World) -> None:
     fails_as_mismatch(w, order)
 
 
-def stuck(w: World, step: str = "pick", how: str = "midway") -> tuple[str, dict]:
+def label(port: str) -> str:
+    """What the simulated reader reads a payload taken from `port` as."""
+    return f"{port.rsplit('-', 1)[0]}/{port}"
+
+
+def reads(w: World, serial: str) -> bool:
+    """Whether the robot has a label reader."""
+    robots = http("GET", f"{ROBOT_SIM}/robots", token())
+    ours = w.robots[serial]["robot_id"]
+    return any(r["robot_id"] == ours and "scan_other_id" in r["accepts"] for r in robots)
+
+
+def stuck(w: World, step: str = "pick", how: str = "midway", then: str | None = None) -> tuple[str, dict]:
     """An order whose `step` fails as the scenario `how` says, once the robot is reset."""
     serial, ports = TRANSFERS, WORKS[TRANSFERS]
     for port in ports:
         w.port(port, how if port == ports[step == "drop"] else None)
-    order = w.order(serial, *ports, "pl-1/pl-1-A1" if serial == FORK else None)
+    order = w.order(serial, *ports, label(ports[0]) if reads(w, serial) else None, then)
     row = w.is_held(order, 180)
     w.pump()
     w.say(f"{serial} at ({w.robots[serial]['x']:.2f}, {w.robots[serial]['y']:.2f}) alarms {sorted(w.codes(serial))}")
@@ -472,11 +498,154 @@ def failed(w: World, step: str, how: str, moved: str | None, found: str) -> None
     goes_on(w, order, row, moved, found)
 
 
+def units() -> dict[str, dict]:
+    rows = http("GET", f"{SOLUTION}/api/v1/payload-instances?page=0&page_size=200", access())["items"]
+    return {row["serial_number"]: row for row in rows}
+
+
+def access() -> str:
+    return http("POST", f"{SOLUTION}/api/v1/auth/login", body={"username": "developer", "password": "developer"})["access_token"]
+
+
+def told_of(w: World, serial: str, uses: int, place: tuple) -> None:
+    """The unit comes to `uses` and `place`, read from the fleet once a minute."""
+    def now():
+        unit = units()[serial]
+        return unit["usage_count"], (unit["place_kind"], unit["place_id"])
+    w.wait(f"{serial} is told of", lambda: now() == (uses, place), 100)
+    w.check(f"{serial} is {place} after {uses} uses", now() == (uses, place), now())
+
+
+def untold() -> int:
+    """The moves of units in the fleet's ledger that Solution has yet to take."""
+    return int(psql("probe-timescale", "probe_fleet", "SELECT count(*) FROM ledger.payload_moves"))
+
+
+def restart_fleet(w: World) -> None:
+    w.say("the fleet alone is started again")
+    models = ["scan-fork.toml", "scan-fork.toml" if reads(w, CONVEYOR) else "scan-conveyor.toml"]
+    stack("-RestartFleet", "-Conduit", "-Plaintext", "-NoPatrol", "-RobotModels", ",".join(models),
+          *(["-SwInstanceId", INSTALL] if INSTALL else []))
+    w.stream = Stream()
+
+
+def instances_restart(w: World) -> None:
+    serial, (pick, drop) = TRANSFERS, WORKS[TRANSFERS]
+    named = label(pick)
+    w.wait("what was moved before is told", lambda: untold() == 0, 100)
+    uses = units()[named]["usage_count"]
+    w.need("completed", w.ended(w.order(serial, pick, drop, named), 240).get("state") == "ORDER_COMPLETED")
+    w.say(f"{untold()} moves are yet to be told")
+    restart_fleet(w)
+    told_of(w, named, uses + 1, ("port", drop))
+    time.sleep(65)
+    w.check("counted once", units()[named]["usage_count"] == uses + 1, units()[named]["usage_count"])
+
+
+def instances(w: World) -> None:
+    serial, (pick, drop) = TRANSFERS, WORKS[TRANSFERS]
+    named = label(pick)
+    tote = next(p for p in http("GET", f"{SOLUTION}/api/v1/payloads?page=0&page_size=200", access())["items"]
+                if p["name"] == "drill-tote")
+    for unit in (named, OTHER):
+        if unit not in units():
+            http("POST", f"{SOLUTION}/api/v1/payload-instances", access(), {"payload_id": tote["id"], "serial_number": unit})
+            w.say(f"{unit} registered")
+    w.wait("what was moved before is told", lambda: untold() == 0, 100)
+    before = {name: unit["usage_count"] for name, unit in units().items()}
+    w.need("completed", w.ended(w.order(serial, pick, drop, named), 240).get("state") == "ORDER_COMPLETED")
+    told_of(w, named, before[named] + 1, ("port", drop))
+    site = units()[named]["place_solution_id"]
+    for round_, (kind, place) in enumerate((("port", drop), ("unknown", None)), 1):
+        if kind == "unknown":
+            http("PUT", f"{SOLUTION}/api/v1/payload-instances/{units()[named]['id']}/tracking", access(),
+                 {"place": {"kind": "port", "id": pick, "solution_id": site}})
+            w.say(f"a person says {named} is at {pick}")
+        w.cause(serial, "scan_other_id", {"id": OTHER})
+        order = w.order(serial, pick, drop, named)
+        row = w.is_held(order, 240)
+        w.cause(serial, "scan_other_id", None)
+        w.need("held for another payload", row.get("cause") == "payload_mismatch", row.get("cause"))
+        w.act(row, "redirect", {"place": drop})
+        w.check("failed as another payload", w.ended(order, 240).get("endReason") == "END_REASON_PAYLOAD_MISMATCH")
+        told_of(w, OTHER, before[OTHER] + round_, ("port", drop))
+        told_of(w, named, before[named] + 1, (kind, place))
+
+
+def hold(w: World) -> None:
+    serial, (pick, drop) = TRANSFERS, WORKS[TRANSFERS]
+    robot = w.robots[serial]["robot_id"]
+    order = w.order(serial, pick, drop, label(pick))
+    mission = {"mission_id": w.wait("planned", lambda: w.status(order).get("linkedMissionIds"), 20)[0]}
+    code, _ = w.act(mission, "hold", None)
+    w.check("work with nothing aboard is not held", code == 409, code)
+    w.need("on its way with the payload", bool(w.wait("it", lambda: w.robots[serial]["load"]
+           and w.robots[serial]["run_state"] == "Navigating" and not w.in_dock(serial), 120)))
+    code, _ = w.act(mission, "hold", None)
+    w.check("work its robot is at is not held", code == 409, code)
+    http("POST", f"{FLEET_HTTP}/robots/{robot}/estop", token(), {})
+    row = w.is_held(order, 30)
+    w.need("the emergency stop holds it", row.get("cause") == "emergency_stop", row.get("cause"))
+    code, _ = w.act(row, "resume", None)
+    w.check("resumed with the stop still on the robot", code == 200, code)
+    time.sleep(5)
+    w.check("nothing holds it now", w.held(order) is None)
+    code, _ = w.act(mission, "hold", None)
+    w.need("a person has it held", code == 200, code)
+    row = w.is_held(order, 5)
+    w.moves_payload("away")
+    code, _ = w.act(row, "settle", {"outcome": "returned_to_origin"})
+    w.check("settled", code == 200, code)
+    w.check("the order failed", w.ended(order, 30).get("state") == "ORDER_FAILED")
+    http("POST", f"{FLEET_HTTP}/estop/release", token(), {})
+    http("POST", f"{FLEET_HTTP}/estop/resume", token(), {})
+    time.sleep(2)
+    w.reset(serial)  # stopped on its way out of a dock, it waits for a person
+    w.closes(order)
+
+
+def drop_wrong(w: World, then: str | None = None) -> None:
+    order, row = stuck(w, "drop", "midway", then)
+    w.port(WORKS[TRANSFERS][1], None)
+    w.moves_payload("robot")
+    time.sleep(1)
+    code, _ = w.act(row, "resume", {"payload": "at_equipment"})
+    w.check("refused while the robot reads it aboard", code == 409, code)
+    if code == 200:
+        time.sleep(1.5)
+        w.pump()
+        if w.robots[TRANSFERS]["fault"] != "None":
+            w.reset(TRANSFERS)
+        w.wait("it ends or is held once more", lambda: w.status(order).get("state") in ENDED
+               or (now := w.held(order)) and now["since_ms"] != row["since_ms"], 90)
+        row = w.held(order) and w.is_held(order, 5)
+    w.need("the order goes on with the payload aboard", w.status(order).get("state") not in ENDED, w.status(order).get("state"))
+    w.need("it is a person's to say", bool(row), (code, (row or {}).get("refused_reason")))
+    w.check("the drop goes once more", again(w, order, row, "on_robot") is None)
+    completes(w, order)
+
+
+def id_in_dock(w: World) -> None:
+    order, row = stuck(w)
+    row = again(w, order, row, None) or {}
+    w.need("held in the dock for its id", row.get("cause") == "payload_unread" and w.in_dock(TRANSFERS), row.get("cause"))
+    if w.robots[TRANSFERS]["fault"] != "None":
+        w.reset(TRANSFERS)
+    code, _ = w.act(row, "payload-id", {"payload_id": row["payload_identity"]["expected"]})
+    w.check("the id is taken", code == 200, code)
+    now = w.wait("held once more", lambda: (r := w.held(order)) and r["since_ms"] != row["since_ms"] and r, 60)
+    w.need("the robot does not come out, and it is held again", bool(now) and w.in_dock(TRANSFERS),
+           now and (now["cause"], now["stopped_in"], now["refused_reason"]))
+    goes_on(w, order, w.is_held(order, 5), None, "between")
+
+
 SCENES = {
     "match": match, "other": other, "redirect": redirect, "unread": unread,
     "unread-other": unread_other, "restart": restart,
     "midway": midway, "midway-unsaid": midway_unsaid, "said-again": said_again, "said-wrong": said_wrong,
     "said-wrong-end": said_wrong_end,
+    "instances": instances, "instances-restart": instances_restart, "hold": hold, "drop-wrong": drop_wrong,
+    "drop-wrong-away": lambda w: drop_wrong(w, "W1"), "id-in-dock": id_in_dock,
     "drop-robot": lambda w: failed(w, "drop", "midway", "robot", "on_robot"),
     "drop-equipment": lambda w: failed(w, "drop", "midway", "port", "at_equipment"),
     "failed-robot": lambda w: failed(w, "pick", "error:6", None, "on_robot"),
