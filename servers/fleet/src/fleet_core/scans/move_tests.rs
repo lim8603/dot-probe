@@ -103,7 +103,7 @@ fn a_payload_carried_once_is_used_once() {
 fn a_wrong_payload_is_on_the_robot_and_the_one_looked_for_is_nowhere_known() {
     let mut run = run();
     picks_and_reads(&mut run, WRONG);
-    assert_eq!(told(&run), ["loaded C-2 robot", "missing C-1 unknown"]);
+    assert_eq!(told(&run), ["loaded C-2 robot", "missing C-1 port:P-SRC"]);
     run.stands_held_at_the_wait_node();
     redirects(&mut run, "P-NEW").expect("sent on");
     run.runs_to_its_end();

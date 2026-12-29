@@ -227,10 +227,20 @@ async fn a_payload_not_found_and_one_a_person_put_away() {
     let unit = site.unit(json!({})).await;
     let carried = carried(serial(&unit), "P-1", T0);
     site.pull(&carried).await;
-    let missing = line(serial(&unit), "missing", ("unknown", ""), T0 + 5_000);
+    let last_robot = site.read(&unit).await["last_robot_id"].clone();
+    // Not at a port says nothing of a payload known to be somewhere else.
+    let elsewhere = line(serial(&unit), "missing", ("port", "P-9"), T0 + 4_000);
+    site.pull(&[elsewhere]).await;
+    let after = site.read(&unit).await;
+    assert_eq!(place(&after), ("port", Some("P-1")));
+    let missing = line(serial(&unit), "missing", ("port", "P-1"), T0 + 5_000);
     site.pull(&[missing]).await;
     let after = site.read(&unit).await;
     assert_eq!(place(&after), ("unknown", None));
+    assert_eq!(
+        after["last_robot_id"], last_robot,
+        "the robot that did not find it had it never"
+    );
     let settled = line(
         serial(&unit),
         "settled",

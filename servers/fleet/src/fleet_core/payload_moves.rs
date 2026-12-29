@@ -19,6 +19,16 @@ fn steps(mission: &Mission) -> impl DoubleEndedIterator<Item = &Task> {
     order.into_iter().filter_map(|id| mission.dag().task(id))
 }
 
+/// Where `step`, a pick or a drop, takes its payload from or to.
+fn place_of(step: &Task) -> Option<MovePlace> {
+    let target = step.target()?.to_owned();
+    Some(if step.is_at_port() {
+        MovePlace::Port(target)
+    } else {
+        MovePlace::Node(target)
+    })
+}
+
 /// Which payload `reading` of a pick says it took on, where that makes it known: a person
 /// said it, or a robot read it and the fleet reads payloads of its type (`type_read`). The
 /// number a robot gives one of another type is its own.
@@ -97,21 +107,15 @@ pub(super) fn moves_of(order: &Order, mission: &Mission) -> Vec<PayloadMove> {
                     lines.tell((MoveKind::Loaded, source), id, on, Some(robot), at_ms);
                 }
                 let wanted = order.spec().payload_id.as_deref();
-                if let Some(wanted) = wanted.filter(|wanted| *wanted != id) {
-                    let nowhere = MovePlace::Unknown(None);
-                    lines.tell((MoveKind::Missing, source), wanted, nowhere, robot, at_ms);
+                let wanted = wanted.filter(|wanted| *wanted != id);
+                if let Some((wanted, sought)) = wanted.zip(place_of(step)) {
+                    lines.tell((MoveKind::Missing, source), wanted, sought, robot, at_ms);
                 }
             }
             "drop" => {
-                let (Some(id), Some(target)) =
-                    (aboard.take().or_else(|| step.brought()), step.target())
-                else {
+                let id = aboard.take().or_else(|| step.brought());
+                let (Some(id), Some(place)) = (id, place_of(step)) else {
                     continue;
-                };
-                let place = if step.is_at_port() {
-                    MovePlace::Port(target.to_owned())
-                } else {
-                    MovePlace::Node(target.to_owned())
                 };
                 let what = (MoveKind::PutDown, source);
                 lines.tell(what, id, place, step.done_by(), done_at_ms);

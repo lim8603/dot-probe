@@ -23,6 +23,10 @@ const PULL_PAGES: usize = 20;
 /// them.
 pub const PLACE_KINDS: [&str; 4] = ["port", "node", "robot", "unknown"];
 
+/// The kind of a line that says where a payload was not, though its order said so. It takes
+/// back that place and no other: one known to be somewhere else since is still there.
+const MISSING: &str = "missing";
+
 /// What taking a line in came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Taken {
@@ -67,6 +71,7 @@ pub async fn take(pool: &PgPool, solution: Uuid, line: &PayloadMove) -> Result<T
     // One told before the fleet served a solution is of the one it serves now.
     let solution = Uuid::parse_str(&line.solution_id).unwrap_or(solution);
     let robot = Uuid::parse_str(&line.robot_id).ok();
+    let missing = line.kind == MISSING;
 
     let mut tx = pool.begin().await?;
     let first = sqlx::query(
@@ -97,13 +102,17 @@ pub async fn take(pool: &PgPool, solution: Uuid, line: &PayloadMove) -> Result<T
     let recorded: Option<(Uuid, i32, Option<i32>)> = sqlx::query_as(
         "UPDATE payload_instances i
             SET usage_count = i.usage_count + $2,
-                place_kind = CASE WHEN n.newer THEN $3 ELSE i.place_kind END,
-                place_id = CASE WHEN n.newer THEN $4 ELSE i.place_id END,
+                place_kind = CASE WHEN n.newer AND $8 THEN 'unknown'
+                                  WHEN n.newer THEN $3 ELSE i.place_kind END,
+                place_id = CASE WHEN n.newer AND $8 THEN NULL
+                                WHEN n.newer THEN $4 ELSE i.place_id END,
                 place_solution_id = CASE WHEN n.newer THEN $5 ELSE i.place_solution_id END,
                 last_robot_id = CASE WHEN n.newer THEN COALESCE($6, i.last_robot_id)
                                      ELSE i.last_robot_id END,
                 last_tracked_at = CASE WHEN n.newer THEN $7 ELSE i.last_tracked_at END
-           FROM (SELECT id, last_tracked_at IS NULL OR last_tracked_at < $7 AS newer
+           FROM (SELECT id, (last_tracked_at IS NULL OR last_tracked_at < $7)
+                            AND (NOT $8 OR (place_kind, place_id, place_solution_id)
+                                           IS NOT DISTINCT FROM ($3, $4, $5)) AS newer
                    FROM payload_instances WHERE serial_number = $1 FOR UPDATE) AS n
           WHERE i.id = n.id
          RETURNING i.id, i.usage_count, i.max_usage",
@@ -113,8 +122,10 @@ pub async fn take(pool: &PgPool, solution: Uuid, line: &PayloadMove) -> Result<T
     .bind(kind)
     .bind(place)
     .bind(solution)
-    .bind(robot)
+    // The robot that did not find it had another payload.
+    .bind(robot.filter(|_| !missing))
     .bind(at)
+    .bind(missing)
     .fetch_optional(&mut *tx)
     .await?;
     let taken = if let Some((instance, uses, highest)) = recorded {

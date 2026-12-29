@@ -148,7 +148,8 @@ message PayloadMove {
   string payload_type = 3;
   // `loaded` = a pick ended with it on the robot; `put_down` = a drop ended with
   // it at the place; `settled` = a person settled held work and said where it
-  // is; `missing` = another payload was found where the order said it is.
+  // is; `missing` = another payload was found where the order said it is. The
+  // place of that one is where it was not: it takes back only that place.
   string kind = 4;
   // `port`, `node`, `robot` or `unknown`.
   string place_kind = 5;

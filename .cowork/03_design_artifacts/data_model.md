@@ -320,7 +320,7 @@ BC: Solution (INT-001)
 | id | UUID | PK | 줄의 id. 관제가 스텝 · 무슨 일에서 만들어 다시 말해도 같다 |
 | serial_number | TEXT | NOT NULL | 읽거나 사람이 넣은 개체 id. `payload_instances.serial_number` 로 찾는다 |
 | payload_type | TEXT | | 주문의 운반물 종류. 개체의 등록과 다를 수 있다 |
-| kind | TEXT | NOT NULL | `loaded`(실림) · `put_down`(놓음) · `settled`(사람이 정리함) · `missing`(적힌 포트에 없음) |
+| kind | TEXT | NOT NULL | `loaded`(실림) · `put_down`(놓음) · `settled`(사람이 정리함) · `missing`(적힌 포트에 없음 · 자리 = 없었던 그 포트 · 개체의 자리가 그 포트일 때만 「모름」으로 바꿈) |
 | place_kind · place_id | TEXT | place_kind NOT NULL | 자리. 위와 같다 |
 | solution_id | UUID | NOT NULL | 관제가 그때 맡고 있던 솔루션 |
 | robot_id · order_id | UUID | | 나른 로봇 · 주문 |
