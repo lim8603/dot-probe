@@ -204,6 +204,21 @@ function failedBy(t: FleetT, params: Params): Params {
   return { ...params, failed_by };
 }
 
+/**
+ * The slots a robot and its model do not both name, in words (`apart`): each side only where it has
+ * some, the fleet writing `-` for none.
+ */
+function slotsApart(t: FleetT, params: Params): Params {
+  const named = (slots: string | undefined) => (slots && slots !== '-' ? slots : null);
+  const robot = named(params?.robot_only);
+  const model = named(params?.model_only);
+  const apart = [
+    ...(robot ? [t('alarm.deckApart.robot', { slots: robot })] : []),
+    ...(model ? [t('alarm.deckApart.model', { slots: model })] : []),
+  ].join(' · ');
+  return { ...params, apart };
+}
+
 /** What robots are connected over, by its name (`medium`). */
 function mediumName(t: FleetT, params: Params): Params {
   if (!params?.medium) return params;
@@ -223,6 +238,7 @@ const WORDED_VALUES: Readonly<Record<string, (t: FleetT, params: Params) => Para
   robot_charge_failed: chargeFailReason,
   robot_charge_trip_late: tripDrain,
   robot_charge_waiting: chargerHolders,
+  robot_deck_mismatch: slotsApart,
   robot_drive_stalled: stallWords,
   robot_settings_refused: settingNames,
   robot_settings_unsupported: settingNames,

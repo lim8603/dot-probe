@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { AlarmLive } from './fleetTypes';
-import { PAYLOAD_MISMATCH_CODE, payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
+import type { AlarmLive, SlotLive } from './fleetTypes';
+import { PAYLOAD_MISMATCH_CODE, deckHolds, ladenSlots, payloadMark, robotPayload, sensorApart, settleRobotPayload } from './payloadMemory';
 
 const recoverFleetSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
 vi.mock('../../api/client', () => ({ recoverFleetSession }));
@@ -27,6 +27,7 @@ describe('robotPayload', () => {
       aboard: true,
       sensor: null,
       mismatch: null,
+      deck: null,
     });
   });
 
@@ -53,10 +54,49 @@ describe('robotPayload', () => {
 
 describe('payloadMark', () => {
   it('puts a mismatch before a remembered payload and marks nothing for an empty robot', () => {
-    expect(payloadMark({ aboard: true, sensor: false, mismatch: 'missing' })).toBe('mismatch');
-    expect(payloadMark({ aboard: true, sensor: true, mismatch: null })).toBe('laden');
-    expect(payloadMark({ aboard: false, sensor: null, mismatch: null })).toBeNull();
+    expect(payloadMark({ aboard: true, sensor: false, mismatch: 'missing', deck: null })).toBe('mismatch');
+    expect(payloadMark({ aboard: true, sensor: true, mismatch: null, deck: null })).toBe('laden');
+    expect(payloadMark({ aboard: false, sensor: null, mismatch: null, deck: null })).toBeNull();
     expect(payloadMark(null)).toBeNull();
+  });
+});
+
+describe('a robot of several slots', () => {
+  const slot = (name: string, carrying: SlotLive['carrying'], payload_aboard = carrying === 'present'): SlotLive => ({
+    slot: name,
+    carrying,
+    payload_aboard,
+  });
+  const of = (payloadAboard: boolean, deck: SlotLive[]) => robotPayload({ robotId: 'r1', payloadAboard, load: null, deck }, []);
+
+  it('counts the slots that hold a payload, picked up by work under way as well', () => {
+    const working = of(false, [slot('A1', 'present', false), slot('A2', 'absent')]);
+    expect(payloadMark(working)).toBe('laden');
+    expect(ladenSlots(working)).toBe('1/2');
+    expect(ladenSlots(robotPayload({ robotId: 'r1', payloadAboard: true, load: null }, []))).toBeNull();
+  });
+
+  it('marks nothing for slots nobody knows of, and has them seen all the same', () => {
+    const noSensors = of(false, [slot('A1', 'unknown'), slot('A2', 'unknown')]);
+    expect(payloadMark(noSensors)).toBeNull();
+    expect(deckHolds(noSensors!.deck!)).toBe(true);
+    expect(deckHolds(of(false, [slot('A1', 'absent')])!.deck!)).toBe(false);
+  });
+
+  it('tells what a sensor reads only where the fleet judges otherwise, or nothing', () => {
+    expect(sensorApart({ ...slot('A1', 'present'), load: true })).toBeNull();
+    expect(sensorApart({ ...slot('A1', 'present'), load: false })).toBe(false);
+    expect(sensorApart({ ...slot('A1', 'unknown'), load: true })).toBe(true);
+    expect(sensorApart({ ...slot('A1', 'unknown'), load: false })).toBe(false);
+    expect(sensorApart({ ...slot('A1', 'unknown'), load: null })).toBeNull();
+  });
+
+  it('says a payload remembered in no slot is aboard without a place', () => {
+    const nowhere = of(true, [slot('A1', 'unknown'), slot('A2', 'unknown')]);
+    expect(nowhere!.deck!.unplaced).toBe(true);
+    expect(payloadMark(nowhere)).toBe('laden');
+    expect(ladenSlots(nowhere)).toBeNull();
+    expect(of(true, [slot('A1', 'present'), slot('A2', 'absent')])!.deck!.unplaced).toBe(false);
   });
 });
 

@@ -416,6 +416,7 @@
       "robot_charge_held_unfit_dock": "The robot needs charging (battery {{battery}}%) but no charger fits it — it is fitted for them, but its model cannot drive into and out of any charger's dock. Check the postures the chargers' entry and back links are drawn with against how the robot drives. The alarm rises as the battery falls",
       "robot_charge_held_unfit_closed": "The robot needs charging (battery {{battery}}%) but no charger can take it — every charger it fits stands on a node switched off, drawn no-stop or inside a safety zone. Switch the node on or redraw it, or move the charger. The alarm rises as the battery falls",
       "robot_charge_held_unfit_model": "The robot needs charging (battery {{battery}}%) but no charger takes its model. Add the model to the robot models a charger type charges, in the equipment type master data, and promote the solution again; a robot whose model the fleet does not know must be registered in the solution's roster. The alarm rises as the battery falls",
+      "robot_deck_mismatch": "The payload slots the robot names are not those of its robot model ({{apart}}) — until they agree the fleet takes it for a robot of one slot and names no slot to it, so it may refuse every pick and drop. Correct the slots of the model on the Robots page, or the robot's own model file. Clears once the two agree",
       "robot_payload_mismatch": "The robot's load sensor disagrees with the payload the fleet expects aboard — it is given no new work until the two agree",
       "robot_payload_mismatch_unexpected": "The robot's load sensor reads a payload the fleet does not know of — it is given no new work. Take the payload off, or send a drop order naming the robot",
       "robot_payload_mismatch_missing": "The fleet expects a payload aboard the robot, but its load sensor reads none — it is given no new work, not even a drop order naming it. Find where the payload went; it clears once the sensor reads it aboard",
@@ -508,6 +509,10 @@
     "onChargersStuck": " Some of them the fleet cannot move: {{stuck}}. Fix the cause or move them by hand; if one was already cleared off the floor, take it off the solution's Robot assignment tab.",
     "stuckByAlarm": "robot alarm {{code}}",
     "lastGaveWay": "it last gave way to {{holders}}; ",
+    "deckApart": {
+      "robot": "only the robot names: {{slots}}",
+      "model": "only the model has: {{slots}}"
+    },
     "failedBy": {
       "one": "one robot failed at it again and again ({{detail}})",
       "many": "{{robot_count}} robots failed at it one after another ({{detail}}). Check the origin port and the way to it",
@@ -956,6 +961,18 @@
     }
   },
   "payload": {
+    "deck": {
+      "unknown": "Unknown",
+      "empty": "Empty slots: {{slots}}",
+      "unplaced": "A payload is aboard, but nobody knows in which slot",
+      "sensorSays": "sensor: {{value}}",
+      "summary": "Laden slots {{laden}} · empty {{empty}} · unknown {{unknown}}",
+      "confirmEmpty": "All slots empty",
+      "confirmEmptyTitle": "Confirm no payload in any slot",
+      "holding": "Laden slots",
+      "emptiesAll": "All {{count}} slots are remembered as empty — do not confirm if you checked only one",
+      "aboardNowhere": "No slot is named — each stays unknown"
+    },
     "title": "Payload",
     "memory": "Fleet memory",
     "sensor": "Robot's load sensor",
@@ -1473,6 +1490,8 @@
     "loadAboard": "Laden",
     "loadEmpty": "Empty",
     "loadHandling": "Handing over",
+    "loadSlots": "{{slots}} slots",
+    "loadUnknown": "Unknown",
     "poseAt": "x {{x}} m · y {{y}} m · heading {{deg}}°",
     "alarm": "Alarm",
     "noAlarm": "No alarm",

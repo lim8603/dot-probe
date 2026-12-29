@@ -21,7 +21,8 @@ import type { HeldMission } from './heldApi';
 import { heldGrounds, heldPlace } from './heldText';
 import OverrideSwitch from './OverrideSwitch';
 import PayloadSettleDialog from './PayloadSettleDialog';
-import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
+import DeckSlots from './DeckSlots';
+import { deckHolds, type PayloadSettleResult, type RobotPayload } from './payloadMemory';
 import IntakeSection from './IntakeSection';
 import BreakerSection from './BreakerSection';
 import HintLabel from '../../components/master/HintLabel';
@@ -273,6 +274,8 @@ export default function RobotPopup({
       ? theme.palette.probe.errorText
       : theme.palette.probe.warningText;
   const mismatch = payload !== null && payload.mismatch !== null;
+  // Which slot holds what is not on the dashboard, so it stays in view while there is anything to say.
+  const payloadInView = mismatch || (payload?.deck != null && deckHolds(payload.deck));
   const heldBy = held && heldGrounds(t, held, wallNowMs);
   // A self-check still running or ended short of a pass explains why the robot is standing, so it
   // stays in view; a passed check, or none, is a detail.
@@ -285,7 +288,7 @@ export default function RobotPopup({
 
   // What the fold holds, named on its row so a person knows whether to open it.
   const folded = [
-    payload && !mismatch ? t('payload.title') : null,
+    payload && !payloadInView ? t('payload.title') : null,
     intake && !intakeInView ? t('intake.title') : null,
     checkInView ? null : t('selfCheck.title'),
     robot.link ? t('link.title') : null,
@@ -455,7 +458,7 @@ export default function RobotPopup({
             onRelease={onReleaseBreaker}
             blockedReason={breakerBlockedReason}
           />
-          {payload && mismatch && (
+          {payload && payloadInView && (
             <PayloadSection
               payload={payload}
               blockedReason={payloadBlockedReason}
@@ -522,7 +525,7 @@ export default function RobotPopup({
             </Stack>
             {detailsOpen && (
               <Stack spacing={1.1} sx={{ px: 1.5, pb: 1.5 }}>
-                {payload && !mismatch && (
+                {payload && !payloadInView && (
                   <PayloadSection
                     payload={payload}
                     blockedReason={payloadBlockedReason}
@@ -736,10 +739,11 @@ function PayloadSection({
   const theme = useTheme();
   const word = (v: boolean) => t(v ? 'payload.aboard' : 'payload.empty');
   const mismatch = payload.mismatch !== null;
+  const { deck } = payload;
   return (
     <Stack
       spacing={0.75}
-      data-popup-payload={payload.mismatch ?? (payload.aboard ? 'laden' : 'empty')}
+      data-popup-payload={payload.mismatch ?? (payload.aboard || (deck?.laden ?? 0) > 0 ? 'laden' : 'empty')}
       // A mismatch waits on a person; a payload that agrees is one more plain section.
       sx={mismatch ? popupNotice(theme) : undefined}
     >
@@ -770,26 +774,29 @@ function PayloadSection({
           </Box>
         )}
       </Stack>
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 1.25, rowGap: 0.375 }}>
-        <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('payload.memory')}</Typography>
-        <Typography sx={{ fontSize: fs.caption, fontWeight: 600, textAlign: 'right' }} data-payload-memory>
-          {word(payload.aboard)}
-        </Typography>
-        <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('payload.sensor')}</Typography>
-        <Tooltip title={payload.sensor === null ? t('payload.noSensorTip') : ''}>
-          <Typography
-            data-payload-sensor
-            sx={{
-              fontSize: fs.caption,
-              fontWeight: 600,
-              textAlign: 'right',
-              color: payload.sensor === null ? 'probe.textFaint' : undefined,
-            }}
-          >
-            {payload.sensor === null ? t('payload.noSensor') : word(payload.sensor)}
+      {deck && <DeckSlots deck={deck} />}
+      {!deck && (
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 1.25, rowGap: 0.375 }}>
+          <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('payload.memory')}</Typography>
+          <Typography sx={{ fontSize: fs.caption, fontWeight: 600, textAlign: 'right' }} data-payload-memory>
+            {word(payload.aboard)}
           </Typography>
-        </Tooltip>
-      </Box>
+          <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('payload.sensor')}</Typography>
+          <Tooltip title={payload.sensor === null ? t('payload.noSensorTip') : ''}>
+            <Typography
+              data-payload-sensor
+              sx={{
+                fontSize: fs.caption,
+                fontWeight: 600,
+                textAlign: 'right',
+                color: payload.sensor === null ? 'probe.textFaint' : undefined,
+              }}
+            >
+              {payload.sensor === null ? t('payload.noSensor') : word(payload.sensor)}
+            </Typography>
+          </Tooltip>
+        </Box>
+      )}
       {payload.mismatch && (
         <Typography sx={{ fontSize: fs.help, fontWeight: 600, color: 'warning.dark' }}>
           {t(payload.mismatch === 'unexpected' ? 'payload.unexpectedLine' : 'payload.missingLine')}
@@ -809,7 +816,8 @@ function PayloadSection({
                 data-payload-confirm={aboard ? 'aboard' : 'empty'}
                 sx={{ fontSize: fs.help, px: 0.5, minWidth: 0, whiteSpace: 'nowrap' }}
               >
-                {t(aboard ? 'payload.confirmAboard' : 'payload.confirmEmpty')}
+                {/* The fleet takes a word on the whole robot only, so the button does not pass for one slot's. */}
+                {t(aboard ? 'payload.confirmAboard' : deck ? 'payload.deck.confirmEmpty' : 'payload.confirmEmpty')}
               </Button>
             ))}
           </Box>

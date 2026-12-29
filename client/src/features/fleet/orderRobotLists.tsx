@@ -10,7 +10,7 @@ import { SearchField } from '../../components/master/FilterField';
 import { fs } from '../../theme/tokens';
 import PayloadChip from './PayloadChip';
 import type { AlarmLive, Robot } from './fleetTypes';
-import { payloadMark, robotPayload } from './payloadMemory';
+import { ladenSlots, payloadMark, robotPayload } from './payloadMemory';
 import { matchingRobots } from './robotSearch';
 import { STATUS_TONE, modeIsTrustworthy, modeMark } from './robotStatus';
 
@@ -104,7 +104,8 @@ function RobotFacts({ robot, alarms, version }: { robot: NamedRobot; alarms: Ala
   const theme = useTheme();
   const tone = robot.status ? (STATUS_TONE[robot.status] ?? 'disabled') : 'disabled';
   const mark = modeIsTrustworthy(robot.runState) ? modeMark(robot.mode) : null;
-  const payload = payloadMark(robotPayload(robot, alarms));
+  const aboard = robotPayload(robot, alarms);
+  const payload = payloadMark(aboard);
   return (
     <>
         <Typography sx={{ fontSize: fs.label, fontWeight: 700, fontVariantNumeric: 'tabular-nums', flex: 'none' }}>
@@ -128,7 +129,7 @@ function RobotFacts({ robot, alarms, version }: { robot: NamedRobot; alarms: Ala
             {t(mark.labelKey)}
           </Box>
         )}
-        {payload && <PayloadChip mark={payload} />}
+        {payload && <PayloadChip mark={payload} slots={ladenSlots(aboard)} />}
         <Box sx={{ flex: 1 }} />
         {version !== undefined && (
           <Typography

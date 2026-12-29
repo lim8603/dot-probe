@@ -1649,6 +1649,92 @@ test('monitor - the load cell reads what the fleet judges a working robot carrie
   await expect(cell).toHaveText(ko.popup.loadEmpty);
 });
 
+test('monitor - a robot of several slots says which holds what, and a word on it is on every slot', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const posts = await stubPayloadSettle(page, 200);
+  const slot = (name: string, carrying: string, more: object = {}) => ({
+    slot: name,
+    carrying,
+    payload_aboard: carrying === 'present',
+    load: null,
+    payload_type: null,
+    payload_id: null,
+    ...more,
+  });
+  const robot = { ...READY_ROBOT, ...BELOW_MIDDLE, payload_aboard: true, carrying: 'present', load: null };
+  let socket: { send(message: string): void } | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(
+      frame({
+        robots: [
+          {
+            ...robot,
+            deck: [
+              slot('A1', 'present', { payload_type: 'pallet', payload_id: 'P-7', load: true }),
+              slot('A2', 'absent', { load: false }),
+              slot('B1', 'unknown', { load: true }),
+              slot('B2', 'present', { payload_type: 'tray', load: false }),
+            ],
+          },
+        ],
+      }),
+    );
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  const row = page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number });
+  const chip = row.locator('[data-payload-chip="laden"]');
+  await expect(chip).toHaveText(`${ko.payload.ladenChip} 2/4`);
+  await row.click();
+
+  // In view without opening the details: the slots that hold a payload or may, then the empty ones.
+  const cell = page.locator('[data-popup-gauge="load"]');
+  await expect(cell).toHaveText(ko.popup.loadSlots.replace('{{slots}}', '2/4'));
+  const section = page.locator('[data-popup-payload="laden"]');
+  const line = (name: string) => section.locator(`[data-deck-slot="${name}"]`);
+  const says = (value: string) => ko.payload.deck.sensorSays.replace('{{value}}', value);
+  await expect(section.locator('[data-deck-slot]')).toHaveCount(3);
+  await expect(line('A1')).toHaveText(`A1${ko.payload.aboard}pallet · P-7`);
+  await expect(line('B1')).toHaveText(`B1${ko.payload.deck.unknown}${says(ko.payload.aboard)}`);
+  await expect(line('B2')).toHaveText(`B2${ko.payload.aboard}tray · ${says(ko.payload.empty)}`);
+  await expect(section.locator('[data-deck-empty]')).toHaveText(ko.payload.deck.empty.replace('{{slots}}', 'A2'));
+  await expect(section.locator('[data-deck-unplaced]')).toHaveCount(0);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/deck.png` });
+
+  // The word a person gives is on the whole robot, and says so before it is sent.
+  await section.locator('[data-payload-confirm="empty"]').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(ko.payload.deck.confirmEmptyTitle);
+  await expect(dialog.locator('[data-payload-holding]')).toHaveText('A1 pallet · P-7, B2 tray');
+  await expect(dialog.locator('[data-payload-deck-line]')).toHaveText(ko.payload.deck.emptiesAll.replace('{{count}}', '4'));
+  await expect(dialog.locator('[data-payload-sensor-line]')).toHaveCount(0);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/deck-settle.png` });
+  await dialog.getByRole('button', { name: ko.payload.confirm }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(posts).toEqual([{ aboard: false }]);
+
+  // A payload the fleet remembers in no slot is said to be aboard, and nowhere.
+  socket!.send(frame({ robots: [{ ...robot, deck: [slot('A1', 'unknown'), slot('A2', 'unknown')] }] }));
+  await expect(section.locator('[data-deck-unplaced]')).toHaveText(ko.payload.deck.unplaced);
+  await expect(cell).toHaveText(ko.popup.loadAboard);
+  await expect(chip).toHaveText(ko.payload.ladenChip);
+
+  // Every slot empty is a detail again, and an unknown one without a memory reads as not known.
+  const empty = { ...robot, payload_aboard: false, carrying: 'absent' };
+  socket!.send(frame({ robots: [{ ...empty, deck: [slot('A1', 'absent'), slot('A2', 'absent')] }] }));
+  await expect(cell).toHaveText(ko.popup.loadEmpty);
+  await expect(page.locator('[data-popup-payload]')).toHaveCount(0);
+  socket!.send(frame({ robots: [{ ...empty, carrying: 'unknown', deck: [slot('A1', 'unknown'), slot('A2', 'absent')] }] }));
+  await expect(cell).toHaveText(ko.popup.loadUnknown);
+  await expect(page.locator('[data-popup-payload="empty"] [data-deck-slot="A1"]')).toBeVisible();
+});
+
 test('monitor - a robot popup reads its drive limits once for the speed gauge, again only unfolded, and names what set each', async ({
   page,
   request,

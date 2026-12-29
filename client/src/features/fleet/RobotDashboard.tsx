@@ -13,7 +13,7 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import type { AlarmLive, Robot } from './fleetTypes';
-import type { RobotPayload } from './payloadMemory';
+import { ladenSlots, type RobotPayload } from './payloadMemory';
 import type { LiveDriveLimits } from './driveLimitsLive';
 import SpeedGauge from './SpeedGauge';
 import {
@@ -150,6 +150,14 @@ function Gauge({
   );
 }
 
+/** The load cell's words, for a robot whose slots are not counted. */
+const LOAD_WORDS = {
+  aboard: 'popup.loadAboard',
+  empty: 'popup.loadEmpty',
+  handling: 'popup.loadHandling',
+  unknown: 'popup.loadUnknown',
+} as const;
+
 /**
  * A robot's dashboard row, read like a car's: the speed half-dial, then battery, localization, load
  * and alarm as four cells. The robot's popup and the navigation mode show the same row, so a person
@@ -177,7 +185,10 @@ export function RobotDashboard({
   // A payload picked or dropped, or an alarm grade raised or cleared, changes the limit: read again.
   const speedScale = useSpeedScale(
     loadDriveLimits,
-    [robot.robotId, robot.payloadAboard, robot.load, robot.carrying, alarm?.grade].map(String).join(':'),
+    [
+      ...[robot.robotId, robot.payloadAboard, robot.load, robot.carrying, alarm?.grade].map(String),
+      ...(robot.deck ?? []).map((slot) => `${slot.carrying} ${slot.payload_type}`),
+    ].join(':'),
   );
   const battery = robot.battery === null ? null : Math.round(robot.battery * 100);
   const batteryColor =
@@ -201,7 +212,16 @@ export function RobotDashboard({
   // The alarm in words: under its cell where there is room, in the cell's tooltip where there is not.
   const sentence = alarm ? standingAlarmSentence(t, alarm, robotName) : null;
   const mismatch = payload !== null && payload.mismatch !== null;
-  const load = loadReading(robot.carrying, payload ? payload.aboard : (robot.payloadAboard ?? robot.load ?? null));
+  const deck = payload?.deck ?? null;
+  // Of several slots "handing over" would be a guess: a slot is not known also where it has no sensor.
+  const load = deck
+    ? deck.laden > 0 || deck.unplaced
+      ? 'aboard'
+      : deck.unknown > 0
+        ? 'unknown'
+        : 'empty'
+    : loadReading(robot.carrying, payload ? payload.aboard : (robot.payloadAboard ?? robot.load ?? null));
+  const slots = ladenSlots(payload);
   // A payload aboard is what a glance looks for, so it alone takes a colour; an empty robot stays faint.
   const loadColor = mismatch
     ? theme.palette.warning.dark
@@ -254,13 +274,19 @@ export function RobotDashboard({
           gauge="load"
           icon={mismatch ? WarningIcon : PackageIcon}
           iconColor={loadColor}
-          label={t('payload.title')}
+          label={
+            deck
+              ? t('payload.deck.summary', { laden: deck.laden, empty: deck.slots.length - deck.laden - deck.unknown, unknown: deck.unknown })
+              : t('payload.title')
+          }
           value={
             mismatch
               ? t('payload.mismatchChip')
               : load === null
                 ? '—'
-                : t(load === 'aboard' ? 'popup.loadAboard' : load === 'empty' ? 'popup.loadEmpty' : 'popup.loadHandling')
+                : load === 'aboard' && slots
+                  ? t('popup.loadSlots', { slots })
+                  : t(LOAD_WORDS[load])
           }
           valueData={{ 'data-load': mismatch ? 'mismatch' : (load ?? 'unknown') }}
           valueColor={mismatch || load === 'aboard' ? loadColor : undefined}
