@@ -3415,6 +3415,8 @@
           "gate.dock_offset_missing",
           "gate.ports_without_protocol",
           "gate.ports_unwitnessed",
+          "gate.ports_alike",
+          "gate.node_ports_alike",
           "gate.targets_unresolved",
           "gate.targets_unresolved_ids",
           "gate.job_template_step",
