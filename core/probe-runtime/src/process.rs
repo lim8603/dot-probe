@@ -539,7 +539,7 @@ impl RobotProcess {
         ),
         RuntimeError,
     > {
-        let inputs = self.assembling()?;
+        let inputs = self.room_to_watch(1)?;
         let shutdown = self.shutdown.clone();
         let mut feed = self.contactor_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("a contactor controller is already attached".into())
@@ -698,7 +698,7 @@ impl RobotProcess {
                 "the model selects field sets and this protective-stop device takes none".into(),
             ));
         }
-        let inputs = self.safety_inputs()?;
+        let inputs = self.room_to_watch(1)?;
         let mut feed = self.field_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("a protective-stop device is already attached".into())
         })?;
@@ -940,7 +940,7 @@ impl RobotProcess {
     where
         D: Connectable + probe_device::PioPort + Send + 'static,
     {
-        let inputs = self.safety_inputs()?;
+        let inputs = self.room_to_watch(1)?;
         if !inputs.fit_pio() {
             return Err(RuntimeError::DeviceFeed(
                 "a PIO module is already attached".into(),
@@ -960,7 +960,7 @@ impl RobotProcess {
     fn fit_brake(
         &self,
     ) -> Result<std::sync::Arc<crate::safety_thread::SafetyInputs>, RuntimeError> {
-        let inputs = self.safety_inputs()?;
+        let inputs = self.room_to_watch(1)?;
         if !inputs.fit_brake() {
             return Err(RuntimeError::DeviceFeed(
                 "a brake controller is already attached".into(),
@@ -1088,7 +1088,7 @@ impl RobotProcess {
         D: Connectable + probe_device::SystemPanelPort + Send + 'static,
     {
         // Checked before the panel is noted as fitted, which a refusal would leave so.
-        let inputs = self.assembling()?;
+        let inputs = self.room_to_watch(1)?;
         if !inputs.fit_panel() {
             return Err(RuntimeError::DeviceFeed(
                 "a system panel is already attached".into(),
@@ -1132,7 +1132,7 @@ impl RobotProcess {
     ) -> Result<impl FnMut(&mut D) + Send + 'static, RuntimeError> {
         // Checked before the switch is noted as fitted: a refusal would leave the mode
         // unknown for good, for a switch nobody reads.
-        let inputs = self.assembling()?;
+        let inputs = self.room_to_watch(1)?;
         if !inputs.fit_switch() {
             return Err(RuntimeError::DeviceFeed(
                 "an operating switch is already attached".into(),
@@ -1172,6 +1172,7 @@ impl RobotProcess {
                 )));
             }
         }
+        self.room_to_watch(slaves.len())?;
         if slaves.iter().any(SlaveBinding::confirms_field_sets) {
             self.fit_field_confirm(config.cycle_interval_ms)?;
         }
@@ -1247,7 +1248,7 @@ impl RobotProcess {
         L: FnMut() + Send + 'static,
     {
         // Refused before its thread starts, which nothing would then watch.
-        self.assembling()?;
+        self.room_to_watch(1)?;
         let name = config.device_id.clone();
         let boot = self.device_boot(&name, Some(driver.first_answer_deadline()));
         let index = self
@@ -1293,6 +1294,21 @@ impl RobotProcess {
                 .unwrap_or(probe_device::DEFAULT_FIRST_ANSWER_DEADLINE),
             set.map(|b| b.rail).unwrap_or_default(),
         )
+    }
+
+    /// [`assembling`](Self::assembling) where the safety thread can watch `more` devices yet.
+    fn room_to_watch(
+        &self,
+        more: usize,
+    ) -> Result<std::sync::Arc<crate::safety_thread::SafetyInputs>, RuntimeError> {
+        let inputs = self.assembling()?;
+        if inputs.watched_count() + more > crate::safety_thread::MAX_WATCHED_DEVICES {
+            return Err(RuntimeError::DeviceFeed(format!(
+                "the safety thread watches at most {} devices",
+                crate::safety_thread::MAX_WATCHED_DEVICES
+            )));
+        }
+        Ok(inputs)
     }
 
     fn watch_heartbeat(
@@ -2449,6 +2465,59 @@ mod tests {
         fn reset_pressed(&self) -> Option<bool> {
             probe_device::SystemPanelPort::reset_pressed(&self.inner)
         }
+    }
+
+    /// A device past those the safety thread can watch is refused before anything of it is
+    /// kept: no thread runs for it, and the robot is not taken to have the switch or panel.
+    #[tokio::test]
+    async fn a_device_there_is_no_room_to_watch_leaves_nothing_behind() {
+        let mut process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let named = |id: String| DeviceTaskConfig {
+            device_id: id,
+            ..bms_task()
+        };
+        for n in 0..crate::safety_thread::MAX_WATCHED_DEVICES {
+            let sensor = TestPayloadSensor {
+                inner: probe_device::StubPayloadSensor::new("load", None),
+                set: std::sync::Arc::default(),
+                connected: false,
+            };
+            process
+                .attach_payload_sensor(sensor, named(format!("load-{n}")))
+                .expect("there is room");
+        }
+        let devices = process.device_manager.device_count();
+        let panel = TestPanel {
+            inner: probe_device::StubSystemPanel::new("panel", None),
+            button: TestButton::default(),
+            connected: false,
+        };
+        let switch = TestSwitch {
+            inner: probe_device::StubOperatingSwitch::new("switch", None),
+            turned: std::sync::Arc::default(),
+            silent: std::sync::Arc::default(),
+            connected: false,
+        };
+        let refused = [
+            process.attach_system_panel(panel, named("panel".into())),
+            process.attach_operating_switch(switch, named("switch".into())),
+            process.attach_brake(TestBrake::new(), named("brake".into())),
+        ];
+        assert!(refused.iter().all(Result::is_err));
+        let inputs = process.safety_inputs().expect("running");
+        assert!(inputs.fit_panel(), "no panel was noted as fitted");
+        assert!(inputs.fit_switch(), "no switch was noted as fitted");
+        assert!(inputs.fit_brake(), "no brake was noted as fitted");
+        assert_eq!(
+            process.device_manager.device_count(),
+            devices,
+            "no thread was started"
+        );
     }
 
     /// A process with a panel whose long press is `long_press_ms`; `agent` says an
