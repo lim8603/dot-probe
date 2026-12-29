@@ -61,6 +61,7 @@ mod settings;
 pub use settings::{FirstPose, ModelInForce};
 
 use probe_device::PioMedium;
+use probe_fleet_interface::equipment::dock_refusal::{ALREADY_CARRYING, NOTHING_TO_HAND_OVER};
 use probe_fleet_interface::equipment::{
     DoorFailure, DoorLeftOpen, DoorPass, EquipmentStep, HandshakeFailure, TransferDirection,
 };
@@ -1527,10 +1528,10 @@ impl Link {
                 // part way may read either way.
                 match (kind, self.load.filter(|_| !step.midway)) {
                     ("pick", Some(true)) => {
-                        return Err("load: the robot already carries a payload".to_owned());
+                        return Err(ALREADY_CARRYING.to_owned());
                     }
                     ("drop", Some(false)) => {
-                        return Err("load: the robot carries no payload to hand over".to_owned());
+                        return Err(NOTHING_TO_HAND_OVER.to_owned());
                     }
                     _ => {}
                 }

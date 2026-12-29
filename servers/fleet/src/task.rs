@@ -184,6 +184,10 @@ pub struct Task {
     /// Whether a person, not the robot's report, said that this pick or drop was done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     said_done: bool,
+    /// Whether the fleet took this pick or drop, which had stopped, for done by what it knew
+    /// of the payload: neither the robot nor a person said that it was.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    taken_for_done: bool,
 }
 
 const fn first_attempt() -> u32 {
@@ -214,6 +218,7 @@ impl Task {
             aboard_again: None,
             done_at_ms: None,
             said_done: false,
+            taken_for_done: false,
         }
     }
 
@@ -237,6 +242,7 @@ impl Task {
             aboard_again: None,
             done_at_ms: None,
             said_done: false,
+            taken_for_done: false,
             ..self.clone()
         }
     }
@@ -480,6 +486,13 @@ impl Task {
         self.said_done
     }
 
+    /// Whether this pick or drop was taken for done with no word of the robot's: a person said
+    /// so, or the fleet knew where the payload was.
+    #[must_use]
+    pub(crate) fn is_done_unreported(&self) -> bool {
+        self.said_done || self.taken_for_done
+    }
+
     /// Notes that the fleet learned at `at_ms` that this pick or drop was done. The first
     /// word of it stands.
     pub(crate) fn note_done(&mut self, at_ms: u64) {
@@ -489,6 +502,11 @@ impl Task {
     /// Notes that it is a person who says this pick or drop was done.
     pub(crate) fn note_said_done(&mut self) {
         self.said_done = true;
+    }
+
+    /// Notes that the fleet takes this pick or drop for done by what it knows of the payload.
+    pub(crate) fn note_taken_for_done(&mut self) {
+        self.taken_for_done = true;
     }
 
     /// Whether the robot is to finish this pick or drop from midway.

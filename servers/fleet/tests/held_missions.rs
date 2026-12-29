@@ -111,6 +111,7 @@ async fn stand_in_tick(
                     stopped_in: Some("pick".to_owned()),
                     stopped_step_done: false,
                     can_finish_midway: false,
+                    refused_reason: None,
                 }]);
             }
             ServerCommand::ResumeHeld {

@@ -16,6 +16,7 @@ use super::{
     whole_link,
 };
 use crate::task::RouteSent;
+use probe_fleet_interface::equipment::dock_refusal::{DEVICE_MOVES, LIFT_BETWEEN, PAYLOAD_BETWEEN};
 use probe_fleet_interface::{Capabilities, ROUTE_DIFFERS, capability};
 
 /// How many of the orders that wait an alarm over all of them names.
@@ -1537,21 +1538,33 @@ impl FleetCore {
             return;
         }
         let now = self.clock.sim_time_ms();
-        let refusal = match self.refusals.get(&task_uuid) {
-            Some(r) if r.robot == robot_id => Refusal {
+        let before = self.refusals.remove(&task_uuid);
+        // After a stop of its own, only the same reason again is the same refusal.
+        let goes_on = |r: &Refusal| r.robot == robot_id && (!r.unasked || r.reason == reason);
+        let refusal = if let Some(r) = before.filter(goes_on) {
+            let same = r.reason == reason;
+            let longer = (r.wait_ms * 2).min(REFUSAL_RETRY_MAX_MS);
+            Refusal {
                 reason: reason.to_owned(),
-                wait_ms: (r.wait_ms * 2).min(REFUSAL_RETRY_MAX_MS),
-                ..r.clone()
-            },
-            _ => {
-                tracing::warn!(robot = %robot_id, task = %task_uuid, %reason, "the robot refused the dispatch; offered again later");
-                Refusal {
-                    robot: robot_id,
-                    reason: reason.to_owned(),
-                    since_ms: now,
-                    wait_ms: REFUSAL_RETRY_FIRST_MS,
-                    next_ms: 0,
-                }
+                reason_since_ms: if same { r.reason_since_ms } else { now },
+                wait_ms: if r.unasked {
+                    REFUSAL_RETRY_FIRST_MS
+                } else {
+                    longer
+                },
+                unasked: false,
+                ..r
+            }
+        } else {
+            tracing::warn!(robot = %robot_id, task = %task_uuid, %reason, "the robot refused the dispatch; offered again later");
+            Refusal {
+                robot: robot_id,
+                reason: reason.to_owned(),
+                since_ms: now,
+                reason_since_ms: now,
+                wait_ms: REFUSAL_RETRY_FIRST_MS,
+                next_ms: 0,
+                unasked: false,
             }
         };
         let next_ms = now + refusal.wait_ms;
@@ -1576,7 +1589,7 @@ impl FleetCore {
 
     fn is_refused_yet(&self, task: Uuid, robot: Uuid) -> bool {
         let refusal = self.refusals.get(&task).filter(|r| r.robot == robot);
-        refusal.is_some_and(|r| self.clock.sim_time_ms() < r.next_ms)
+        refusal.is_some_and(|r| !r.unasked && self.clock.sim_time_ms() < r.next_ms)
     }
 
     /// The robots given something this tick: those of `dispatches`, and those that wait out
@@ -1588,22 +1601,32 @@ impl FleetCore {
 
     /// Holds back this tick's dispatches of work a robot refused until its
     /// wait is over, and keeps [`DISPATCH_REFUSED_CODE`]. A refusal is forgotten
-    /// once its work is no longer offered to that robot: it went out, ended, or
-    /// went to another robot.
+    /// once its work went out, ended or went to another robot, and as
+    /// [`Self::outlasts_a_pause`] says while it is not offered.
     ///
     /// What is held back here drives no way: work that does was kept from being planned (see
     /// [`Self::waits_out_refusal`]).
-    pub(super) fn pace_refused(&mut self, dispatches: &mut Vec<DispatchIntent>) {
+    pub(super) fn pace_refused(
+        &mut self,
+        inputs: &[RobotInput],
+        dispatches: &mut Vec<DispatchIntent>,
+    ) {
         let now = self.clock.sim_time_ms();
         let mut offered = std::mem::take(&mut self.offered_refused);
         offered.extend(dispatches.iter().map(|d| (d.task_uuid, d.robot_id)));
-        self.refusals
-            .retain(|task, r| offered.get(task) == Some(&r.robot));
+        // Sent again, its answer still to come, it is offered all the same.
+        offered.extend(self.awaited_answers.iter().map(|(t, r)| (*t, *r)));
+        let mut refusals = std::mem::take(&mut self.refusals);
+        refusals.retain(|task, r| {
+            offered.get(task) == Some(&r.robot) || self.outlasts_a_pause(*task, r, inputs)
+        });
+        self.refusals = refusals;
         dispatches.retain(|d| !self.is_refused_yet(d.task_uuid, d.robot_id));
 
         let mut refusing: BTreeMap<Uuid, (Uuid, String)> = BTreeMap::new();
         for (task, r) in &self.refusals {
-            if now.saturating_sub(r.since_ms) >= REFUSAL_ALARM_AFTER_MS {
+            let asked = offered.contains_key(task) && !r.unasked;
+            if asked && now.saturating_sub(r.since_ms) >= REFUSAL_ALARM_AFTER_MS {
                 refusing.insert(r.robot, (*task, r.reason.clone()));
             }
         }
@@ -1627,8 +1650,9 @@ impl FleetCore {
                 Alarm::new(
                     DISPATCH_REFUSED_CODE,
                     AlarmGrade::Warning,
-                    "the robot keeps refusing work sent to it — the work waits and its \
-                     order stays open until the robot takes it or a person ends the order",
+                    "the robot keeps refusing work sent to it — the work waits until the \
+                     robot takes it or its order is withdrawn, and is held for a person where \
+                     the payload may be aboard",
                     robot.to_string(),
                     now,
                 )
@@ -1643,6 +1667,36 @@ impl FleetCore {
             }
         }
         self.refusing = refusing.into_keys().collect();
+    }
+
+    /// Whether `refusal` of `task` stands though the work is not offered this tick: only for
+    /// work under way that still waits for its robot.
+    ///
+    /// A robot that could be offered it, as while its way is not free, is not asked, and the
+    /// time does not count. One that cannot, as under an emergency stop, may take the work
+    /// when it is back, so its refusals begin anew then. But a robot that does not come out
+    /// of a dock stops itself by that very refusal, and is offered nothing until a person
+    /// resets it: begun anew by each reset, the refusal would never last.
+    fn outlasts_a_pause(&self, task: Uuid, refusal: &mut Refusal, inputs: &[RobotInput]) -> bool {
+        let robot = refusal.robot;
+        let bound = self.mission_of_task(task).is_some_and(|m| {
+            self.mission_robot.get(&m) == Some(&robot)
+                && !self.held.contains_key(&m)
+                && !self.withdrawn.contains_key(&m)
+        });
+        if !bound || !self.waits_to_start(task) {
+            return false;
+        }
+        let mut free = inputs.iter().filter(|i| i.available);
+        if free.any(|i| i.robot_id == robot) && self.takes_work(robot) {
+            let tick = self.clock.tick_interval_ms();
+            refusal.since_ms += tick;
+            refusal.reason_since_ms += tick;
+            return true;
+        }
+        refusal.unasked = true;
+        refusal.since_ms = refusal.reason_since_ms;
+        [DEVICE_MOVES, LIFT_BETWEEN, PAYLOAD_BETWEEN].contains(&refusal.reason.as_str())
     }
 }
 

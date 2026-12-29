@@ -306,6 +306,18 @@ pub enum HeldOutcome {
     PayloadMismatch,
 }
 
+/// Work held because its robot kept refusing it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefusedWork {
+    /// The robot's reason, as it last gave it.
+    pub reason: String,
+    /// The robot refused to drive out of the dock its last pick or drop ended in, and that
+    /// step may not be done after all. Otherwise nothing tells the fleet what would have the
+    /// robot take the work, which goes on for a person only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_dock: bool,
+}
+
 /// A held mission.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[allow(
@@ -356,6 +368,9 @@ pub struct Hold {
     /// does. Asked through [`is_wrong`](Self::is_wrong).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mismatched: bool,
+    /// What the robot kept refusing, where that is what held the work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<RefusedWork>,
     /// The robot was on the work, or not heard, as of the latest tick. How its step
     /// ended may come a tick behind the state that shows it off the work.
     #[serde(skip)]
@@ -746,28 +761,25 @@ pub(crate) fn goes_on_alone(mission: &Mission) -> bool {
 }
 
 /// The pick or drop a held `mission` stopped in: the next one it would do, where that went
-/// out already.
-pub(crate) fn stopped_handover(mission: &Mission) -> Option<&Task> {
+/// out already or its robot `refused` it.
+pub(crate) fn stopped_handover(mission: &Mission, refused: bool) -> Option<&Task> {
     let ordered = in_order(mission);
     let next = ordered
         .into_iter()
         .find(|t| t.state() != TaskState::Completed)?;
     let went_out = next.state() != TaskState::Pending || next.went_out_before();
-    (went_out && HANDOVER_STEPS.contains(&next.task_type())).then_some(next)
+    ((went_out || refused) && HANDOVER_STEPS.contains(&next.task_type())).then_some(next)
 }
 
-/// The pick or drop a person said was done, where the drive right after it is what `mission`
-/// is to do next.
-pub(crate) fn said_done_before_a_drive(mission: &Mission) -> Option<&Task> {
+/// The pick or drop done last, where the drive right after it is what `mission` is to do next.
+pub(crate) fn done_before_a_drive(mission: &Mission) -> Option<&Task> {
     let ordered = in_order(mission);
     let next = ordered
         .iter()
         .position(|t| t.state() != TaskState::Completed)?;
     let step = *ordered[..next].last()?;
-    (ordered[next].task_type() == NAVIGATE
-        && step.is_said_done()
-        && HANDOVER_STEPS.contains(&step.task_type()))
-    .then_some(step)
+    let drives = ordered[next].task_type() == NAVIGATE;
+    (drives && HANDOVER_STEPS.contains(&step.task_type())).then_some(step)
 }
 
 /// The failed handshake `mission` stopped in, if its robot reported one: the
