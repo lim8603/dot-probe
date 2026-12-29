@@ -1189,10 +1189,11 @@ pub struct MissionLive {
     pub total_tasks: u32,
     /// Tasks completed so far.
     pub completed_tasks: u32,
-    /// The mission stands waiting for a robot: a task whose dependencies are
-    /// done is not yet allocated to any robot. An order becomes the fleet's
-    /// the moment it arrives, so this, not the order's state, is what an
-    /// unassigned count reads.
+    /// The mission waits to be given to a robot: none is chosen for it. One whose robot
+    /// stands between two of its tasks does not, and a held one waits for a person. Work whose
+    /// order names its robot waits until that robot is sent the first of it. An order becomes
+    /// the fleet's the moment it arrives, so this, not the order's state, is what an unassigned
+    /// count reads, and while it is set the order takes another priority.
     pub waiting_for_robot: bool,
     /// Whether to offer `POST /missions/{id}/hold`: its robot has the payload, or may have, is
     /// not at the work, and that has lasted a few seconds. What changes since is refused there.

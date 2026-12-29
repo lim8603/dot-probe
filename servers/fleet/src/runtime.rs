@@ -2515,6 +2515,12 @@ impl FleetRuntime {
             .settle_unreadable(order_id, external_id, settlement)
     }
 
+    /// See [`FleetCore::awaits_robot`].
+    #[must_use]
+    pub fn awaits_robot(&self, mission: &Mission) -> bool {
+        self.core.awaits_robot(mission)
+    }
+
     /// See [`FleetCore::can_hold`].
     #[must_use]
     pub fn can_hold(&self, mission: crate::ids::MissionId) -> bool {

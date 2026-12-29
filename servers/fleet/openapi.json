@@ -5489,7 +5489,7 @@
           },
           "waiting_for_robot": {
             "type": "boolean",
-            "description": "The mission stands waiting for a robot: a task whose dependencies are\ndone is not yet allocated to any robot. An order becomes the fleet's\nthe moment it arrives, so this, not the order's state, is what an\nunassigned count reads."
+            "description": "The mission waits to be given to a robot: none is chosen for it. One whose robot\nstands between two of its tasks does not, and a held one waits for a person. Work whose\norder names its robot waits until that robot is sent the first of it. An order becomes\nthe fleet's the moment it arrives, so this, not the order's state, is what an unassigned\ncount reads, and while it is set the order takes another priority."
           }
         }
       },

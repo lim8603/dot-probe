@@ -2403,10 +2403,11 @@ export interface components {
              */
             total_tasks: number;
             /**
-             * @description The mission stands waiting for a robot: a task whose dependencies are
-             *     done is not yet allocated to any robot. An order becomes the fleet's
-             *     the moment it arrives, so this, not the order's state, is what an
-             *     unassigned count reads.
+             * @description The mission waits to be given to a robot: none is chosen for it. One whose robot
+             *     stands between two of its tasks does not, and a held one waits for a person. Work whose
+             *     order names its robot waits until that robot is sent the first of it. An order becomes
+             *     the fleet's the moment it arrives, so this, not the order's state, is what an unassigned
+             *     count reads, and while it is set the order takes another priority.
              */
             waiting_for_robot: boolean;
         };

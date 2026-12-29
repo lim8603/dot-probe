@@ -98,10 +98,15 @@ impl FleetCore {
             .collect()
     }
 
-    /// Whether nothing of `mission` has gone to a robot. A dispatch the robot has
-    /// yet to answer has gone out, and so has a drive taken back to go another way:
-    /// the mission stays with its robot.
-    fn awaits_robot(&self, mission: &Mission) -> bool {
+    /// Whether nothing of `mission` has gone to a robot, and none was chosen for it but by its
+    /// order. A dispatch the robot has yet to answer has gone out, and so has a drive taken
+    /// back to go another way: the mission stays with its robot. Work offered anew, as that of
+    /// a robot taken off the roster, waits again. Held work waits for a person.
+    ///
+    /// The one judgement of it: what the console counts as unassigned is what takes another
+    /// priority.
+    #[must_use]
+    pub fn awaits_robot(&self, mission: &Mission) -> bool {
         let id = mission.id();
         let named = self.named_missions.contains(&id);
         !mission.state().is_terminal()

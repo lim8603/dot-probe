@@ -1210,10 +1210,7 @@ pub(crate) fn build_update(
         .missions()
         .iter()
         .filter(|m| !m.state().is_terminal())
-        .map(|m| {
-            let held = runtime.held().contains_key(&m.id());
-            mission_live(m, held, runtime.can_hold(m.id()))
-        })
+        .map(|m| mission_live(m, runtime.awaits_robot(m), runtime.can_hold(m.id())))
         .collect();
 
     // Terminal orders ride along (the core caps how many): the order lane must
@@ -1317,39 +1314,18 @@ fn order_live(
     }
 }
 
-/// Flatten an active mission for the fanout's mission lane. A `held` mission
-/// waits for a person's decision on its payload, not for a robot. `can_hold` as the core
-/// says.
-fn mission_live(mission: &Mission, held: bool, can_hold: bool) -> MissionLive {
+/// Flatten an active mission for the fanout's mission lane. `waiting_for_robot` and
+/// `can_hold` as the core says.
+fn mission_live(mission: &Mission, waiting_for_robot: bool, can_hold: bool) -> MissionLive {
     let summary = mission_summary(mission);
     MissionLive {
         mission_id: summary.id,
         state: format!("{:?}", summary.state),
         total_tasks: u32::try_from(summary.total_tasks).unwrap_or(u32::MAX),
         completed_tasks: u32::try_from(summary.completed_tasks).unwrap_or(u32::MAX),
-        waiting_for_robot: !held && waits_for_robot(mission),
+        waiting_for_robot,
         can_hold,
     }
-}
-
-/// Whether `mission` stands waiting for a robot: not over, with a task whose
-/// dependencies are all done still not allocated to any robot. A task waiting
-/// on an earlier one is not waiting for a robot, so a mission between its
-/// steps on one robot does not count.
-fn waits_for_robot(mission: &Mission) -> bool {
-    use crate::task::TaskState;
-    if mission.state().is_terminal() {
-        return false;
-    }
-    let tasks = mission.dag().tasks();
-    let done = |id: &crate::TaskId| {
-        tasks
-            .iter()
-            .any(|t| t.id() == *id && t.state() == TaskState::Completed)
-    };
-    tasks
-        .iter()
-        .any(|t| t.state() == TaskState::Pending && t.dependencies().iter().all(done))
 }
 
 /// An act on an order or a robot, for the ledger: who acts, and who hears once
@@ -9671,53 +9647,6 @@ mod tests {
             rolling_window(60, 1_000),
             (0, 1_001),
             "no window before the epoch"
-        );
-    }
-
-    #[test]
-    fn a_mission_waits_for_a_robot_only_while_a_ready_task_has_none() {
-        let pick = Task::new("pick");
-        let drop = Task::new("drop").with_dependency(pick.id());
-        let (pick_id, drop_id) = (pick.id(), drop.id());
-        let mut mission = Mission::new(
-            MissionSpec::new("m"),
-            TaskDag::new(vec![pick, drop]).unwrap(),
-        );
-        mission.start().unwrap();
-        assert!(
-            mission_live(&mission, false, false).waiting_for_robot,
-            "the pick has no robot yet"
-        );
-
-        let pick = mission.dag_mut().task_mut(pick_id).unwrap();
-        pick.assign().unwrap();
-        assert!(
-            !mission_live(&mission, false, false).waiting_for_robot,
-            "the drop waits on the pick, not on a robot"
-        );
-
-        let pick = mission.dag_mut().task_mut(pick_id).unwrap();
-        pick.dispatch().unwrap();
-        pick.start().unwrap();
-        pick.complete().unwrap();
-        assert!(
-            mission_live(&mission, false, false).waiting_for_robot,
-            "the drop is ready, robotless"
-        );
-
-        assert!(
-            !mission_live(&mission, true, false).waiting_for_robot,
-            "a held mission waits for a person, not a robot"
-        );
-
-        let drop = mission.dag_mut().task_mut(drop_id).unwrap();
-        drop.assign().unwrap();
-        assert!(!mission_live(&mission, false, false).waiting_for_robot);
-
-        mission.cancel().unwrap();
-        assert!(
-            !mission_live(&mission, false, false).waiting_for_robot,
-            "an ended mission waits for none"
         );
     }
 
