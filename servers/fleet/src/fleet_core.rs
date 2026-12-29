@@ -1341,6 +1341,10 @@ const REFUSAL_ALARM_AFTER_MS: u64 = 10_000;
 /// would take it, so what passes by itself is given the time to.
 const REFUSAL_HOLD_AFTER_MS: u64 = 60_000;
 
+/// How long a person could have had work held before it is said that they may
+/// ([`FleetCore::can_hold`]): work passes through that for a moment between any two steps.
+const HOLD_OFFERED_AFTER_MS: u64 = 3_000;
+
 /// The wait before work a robot refused is sent to it again, doubling on each
 /// refusal up to [`REFUSAL_RETRY_MAX_MS`]: a robot that refuses for good is not
 /// asked several times a second.
@@ -2930,6 +2934,9 @@ pub struct FleetCore {
     /// The work that waits for what does not come by itself, by task. See
     /// [`hold_blocked_work`](Self::hold_blocked_work).
     blocked_work: BTreeMap<Uuid, BlockedWork>,
+    /// Since when (sim ms) a person could have each of these held, as of the last tick.
+    /// See [`can_hold`](Self::can_hold).
+    may_be_held_since: BTreeMap<MissionId, u64>,
     /// Picks and drops held back last tick because their robot lacks the PIO
     /// module the port asks for.
     unequipped: HashSet<Uuid>,

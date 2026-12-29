@@ -349,6 +349,31 @@ fn a_way_found_in_between_begins_the_count_anew() {
 
 // ── What a person asks for ──────────────────────────────────────────────
 
+/// Whether the console is told to offer the hold.
+fn offered(run: &Run) -> bool {
+    let mission = run.core.missions()[0].id();
+    run.core.can_hold(mission)
+}
+
+/// Work that goes on is never offered to be held, between two of its steps neither.
+#[test]
+fn work_that_goes_on_is_not_offered_to_be_held() {
+    let mut run = Run::of(core(), &PICK_AND_DROP);
+    let mut done = 0;
+    for _ in 0..40 {
+        run.tick();
+        if run.core.missions().is_empty() {
+            break;
+        }
+        assert!(!offered(&run), "after {done} steps");
+        if run.on.is_some() {
+            run.does_it();
+            done += 1;
+        }
+    }
+    assert!(done >= 4, "there, the pick, there, the drop: {done}");
+}
+
 /// Nothing holds the work by itself where its robot may come back to it, and a person who will
 /// not wait has it held. It does not go on by itself then, whatever the robot says.
 #[test]
@@ -385,11 +410,14 @@ fn whatever_keeps_loaded_work_waiting_a_person_may_have_it_held() {
             });
             assert_eq!(stands(&mut run, 10 * MINUTE_MS, robot), 0, "{name}");
             assert!(!is_held(&run), "{name}: it may go on by itself");
+            assert!(offered(&run), "{name}");
             may_not_be_withdrawn(&mut run, robot);
 
             assert_eq!(asks(&mut run, robot), Ok(0), "{name}");
             assert_eq!(row(&run).cause, "operator_cancel", "{name}");
             assert_eq!(asks(&mut run, robot), Err(HoldRefusal::AlreadyHeld));
+            assert_eq!(stands(&mut run, 1_000, robot), 0, "{name}");
+            assert!(!offered(&run), "{name}: it is held");
             let blocked = (name == "no protocol").then_some(PORT_PROTOCOL_MISSING_CODE);
             assert_eq!(row(&run).blocked_by.as_deref(), blocked, "{name}");
             run.core.set_overrides(Overrides::default());

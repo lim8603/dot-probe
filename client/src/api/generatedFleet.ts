@@ -2372,6 +2372,11 @@ export interface components {
         /** @description One active mission, as the console's mission lane lists it. */
         MissionLive: {
             /**
+             * @description Whether to offer `POST /missions/{id}/hold`: its robot has the payload, or may have, is
+             *     not at the work, and that has lasted a few seconds. What changes since is refused there.
+             */
+            can_hold: boolean;
+            /**
              * Format: int32
              * @description Tasks completed so far.
              */
