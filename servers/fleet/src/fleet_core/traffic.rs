@@ -323,7 +323,8 @@ impl FleetCore {
     /// [`NodeHolds::ahead_where_it_turns_back`]); or the robots it would pass too close to
     /// on the rest of the link it stands on (see [`Shadows::near`]). `None` where the way is
     /// free, for a robot at that node already, and for one that does not drive by releases,
-    /// which traffic stops where it is.
+    /// which traffic stops where it is. One that is to drive onto the node along a link is not
+    /// at it, however near: it backs out of the dock it is to work at.
     /// For one that said it speaks another contract, the whole route is judged so,
     /// wherever it stands: nothing holds it short of a node of it.
     ///
@@ -348,7 +349,7 @@ impl FleetCore {
         let world = self.world.as_ref()?;
         let node = route.get(first).filter(|_| drives_by_release(input))?;
         let at = input.place()?;
-        if world.reached(node, at.0, at.1) {
+        if first == 0 && world.reached(node, at.0, at.1) {
             return None;
         }
         let current = world.zones_of(at.0, at.1);

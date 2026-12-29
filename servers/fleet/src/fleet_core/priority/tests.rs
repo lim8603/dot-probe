@@ -442,6 +442,42 @@ fn work_waits_for_a_robot_until_one_has_something_of_it() {
     assert!(!core.awaits_robot(&core.missions()[0]));
 }
 
+/// Work being cancelled waits for no robot any more, though its order is not over until another
+/// robot has let go of its part.
+#[test]
+fn work_being_cancelled_waits_for_no_robot() {
+    use probe_host_interface::OrderIntent;
+    let (mut core, host) = core_with(&[]);
+    host.submit(HostOrder::from_intent(
+        "SW",
+        OrderIntent::SoftwareUpdate {
+            release_id: "rel-9".to_owned(),
+            robots: vec!["R-1".to_owned(), "R-2".to_owned()],
+        },
+    ));
+    let robots = [
+        with_serial(input(Uuid::from_u128(1), 10.0, 0.0, true), "R-1"),
+        with_serial(input(Uuid::from_u128(2), 0.0, 0.0, false), "R-2"),
+    ];
+    let sent = tick(&mut core, &robots);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    core.confirm_dispatch(sent[0].task_uuid, sent[0].robot_id);
+    let waiting = |core: &FleetCore| {
+        let missions = core.missions().iter();
+        missions.filter(|m| core.awaits_robot(m)).count()
+    };
+    assert_eq!(waiting(&core), 1, "the other robot is busy");
+
+    host.cancel_request("SW", "m-1");
+    let mut robots = robots;
+    robots[0].available = false;
+    robots[0].reported_task = Some(sent[0].task_uuid);
+    robots[0].reported_executing = Some(sent[0].task_uuid);
+    tick(&mut core, &robots);
+    assert!(!core.missions().is_empty(), "a robot has part of it still");
+    assert_eq!(waiting(&core), 0);
+}
+
 /// The one robot of a site, idle or not.
 fn input_of(available: bool) -> RobotInput {
     input(Uuid::from_u128(1), 10.0, 0.0, available)

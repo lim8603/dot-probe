@@ -585,7 +585,7 @@ impl FleetCore {
         self.trip_left.remove(&input.robot_id);
         let (dock_node, dock_xy) = self.charger_stand(&charger, step.as_ref());
         // On the charger already: it charges there, with no drive. See ADR-095.
-        let in_place = self.stands_on(input, dock_node.as_deref(), dock_xy);
+        let in_place = self.charges_in_place(input, dock_node.as_deref(), dock_xy, step.as_ref());
         let assignment = ChargeAssignment {
             charger,
             stage: if in_place {
@@ -670,6 +670,22 @@ impl FleetCore {
             (Some(node), Some(world)) => world.reached(node, x, y),
             _ => (x - xy.0).hypot(y - xy.1) <= CHARGER_STAND_M,
         }
+    }
+
+    /// Whether `input`'s robot charges where it stands at a charger whose stand is `node`, or
+    /// `xy`: it [stands on](Self::stands_on) it, and docked where it runs the charger's `step`
+    /// itself. In the dock short of that it comes in again by the entry node, as for any work
+    /// there ([`WorldContext::in_its_dock`]).
+    fn charges_in_place(
+        &self,
+        input: &RobotInput,
+        node: Option<&str>,
+        xy: (f64, f64),
+        step: Option<&EquipmentStep>,
+    ) -> bool {
+        let dock = self.world.as_ref().zip(node).filter(|_| step.is_some());
+        self.stands_on(input, node, xy)
+            && !dock.is_some_and(|(world, node)| world.in_its_dock(input, node))
     }
 
     /// Whether `input`'s robot keeps a place from other robots: `node` is one of the
@@ -843,7 +859,7 @@ impl FleetCore {
                 let taken = inputs.iter().any(|other| {
                     other.robot_id != input.robot_id && self.keeps(other, node.as_deref(), xy)
                 }) || node.as_deref().is_some_and(beside_taken);
-                let here = self.stands_on(input, node.as_deref(), xy);
+                let here = self.charges_in_place(input, node.as_deref(), xy, step.as_ref());
                 (!taken
                     && self.charger_fits(input, c.id(), step.as_ref())
                     && self.charger_open(c.id(), step.as_ref()))
@@ -1455,7 +1471,7 @@ impl FleetCore {
     ) -> bool {
         let (node, xy) = self.charger_stand(charger, step);
         self.world.is_none()
-            || self.stands_on(input, node.as_deref(), xy)
+            || self.charges_in_place(input, node.as_deref(), xy, step)
             || node.is_some_and(|node| self.drive_time_to(input, &node).is_some())
     }
 

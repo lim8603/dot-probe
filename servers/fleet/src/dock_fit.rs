@@ -4,7 +4,9 @@
 use std::f64::consts::PI;
 
 use probe_fleet_interface::{AnnouncedDrive, Kinematics};
-use probe_world::{LinkDrive, OrientationType, RouteGraph, node_constraint};
+use probe_world::{LinkDrive, OrientationType, RouteGraph, RouteNode, node_constraint};
+
+use crate::fleet_core::NODE_AT_SLACK_M;
 
 /// The capability a task into the dock at `contact` asks for, and a robot that
 /// can drive that dock is given for the allocation. Never declared by a robot.
@@ -14,11 +16,14 @@ pub fn capability(contact: &str) -> String {
 }
 
 /// A dock as the layout draws it: the entry node outside, the contact node
-/// inside, and the rules of the link in and of the link back out.
+/// inside, how near a robot must come to either to have reached it (m), and the
+/// rules of the link in and of the link back out.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Dock {
     pub entry: (f64, f64),
     pub contact: (f64, f64),
+    pub entry_radius: f64,
+    pub contact_radius: f64,
     pub into: Option<LinkDrive>,
     pub back: Option<LinkDrive>,
 }
@@ -47,12 +52,50 @@ impl Dock {
             .iter()
             .find(|l| l.enabled && l.from == contact && l.to == into.from)?;
         let entry = graph.get_node(&into.from)?;
+        let radius = |node: &RouteNode| {
+            let own = node.arrival_radius;
+            own.unwrap_or_else(|| graph.node_arrival_radius())
+        };
         Some(Self {
             entry: (entry.position.x, entry.position.y),
             contact: (node.position.x, node.position.y),
+            entry_radius: radius(entry),
+            contact_radius: radius(node),
             into: into.drive,
             back: back.drive,
         })
+    }
+
+    /// Whether a robot at `at` facing `theta`, which drives as `drive` says, stands in the
+    /// dock without standing docked: past the entry node's arrival radius, and off the contact
+    /// node or turned there. The robot refuses work at the dock from there until it has driven
+    /// back out, and judges it by the same rule, so no slack is given.
+    ///
+    /// The robot asks this only at a dock. Asked of one anywhere, it holds as far beside the
+    /// line between the two nodes, and past the contact node, as a robot counts as at either.
+    #[must_use]
+    pub fn holds_undocked(&self, drive: &AnnouncedDrive, at: (f64, f64), theta: f64) -> bool {
+        let (dx, dy) = (self.contact.0 - self.entry.0, self.contact.1 - self.entry.1);
+        let length = dx.hypot(dy);
+        if length <= 0.0 {
+            return false;
+        }
+        let (ox, oy) = (at.0 - self.entry.0, at.1 - self.entry.1);
+        let ahead = (ox * dx + oy * dy) / length;
+        let aside = (ox * dy - oy * dx).abs() / length;
+        // Drawn to reach the contact node, the entry node's radius counts only short of it.
+        let out = self
+            .entry_radius
+            .min((length - self.contact_radius).max(0.0));
+        let about = self.entry_radius.max(self.contact_radius) + NODE_AT_SLACK_M;
+        if ahead <= out || ahead > length + about || aside > about {
+            return false;
+        }
+        let depart = f64::from(drive.depart_mrad) / 1000.0;
+        let turned = arrival_heading(drive, self)
+            .is_some_and(|heading| wrapped(theta - heading).abs() > depart);
+        let off = (at.0 - self.contact.0).hypot(at.1 - self.contact.1);
+        off > self.contact_radius || turned
     }
 }
 
@@ -170,6 +213,8 @@ mod tests {
         Dock {
             entry: (14.0, 30.0),
             contact: (12.5, 30.0),
+            entry_radius: 0.2,
+            contact_radius: 0.2,
             into,
             back: Some(back),
         }
@@ -181,6 +226,45 @@ mod tests {
             precise: true,
             ..LinkDrive::default()
         }
+    }
+
+    /// Read as the robot reads itself: in the dock from the entry node's radius on, and docked
+    /// within the contact node's, headed as it arrives. A robot elsewhere is in no dock, though
+    /// it may be farther along the way into it.
+    #[test]
+    fn a_robot_is_in_the_dock_from_the_entry_nodes_radius_on() {
+        let front = drive(Kinematics::Differential, &[]);
+        let rear = drive(Kinematics::Differential, &[3142]);
+        let backwards = dock(Some(tangential(PI)));
+        for (x, y, theta, held) in [
+            (14.0, 30.0, PI, false),
+            (14.3, 30.0, PI, false),
+            (14.0, 30.22, PI, false),
+            (13.81, 30.0, PI, false),
+            (13.79, 30.0, PI, true),
+            (13.79, 30.0, 0.0, true),
+            (13.2, 30.1, PI, true),
+            (13.2, 30.6, PI, false),
+            (12.71, 30.0, PI, true),
+            (12.69, 30.0, PI, false),
+            (12.5, 30.22, PI, true),
+            (12.5, 30.0, PI - 0.08, false),
+            (12.5, 30.0, PI - 0.1, true),
+            (12.35, 30.0, PI, false),
+            (5.0, 30.0, PI, false),
+        ] {
+            let at = (x, y);
+            assert_eq!(dock(None).holds_undocked(&front, at, theta), held, "{at:?}");
+            // Driven into backwards it is the other heading that is docked.
+            let turned = theta - PI;
+            assert_eq!(backwards.holds_undocked(&rear, at, turned), held, "{at:?}");
+        }
+        let wide = Dock {
+            contact_radius: 1.45,
+            ..dock(None)
+        };
+        assert!(!wide.holds_undocked(&front, (13.9, 30.0), PI), "docked");
+        assert!(wide.holds_undocked(&front, (13.94, 30.05), 0.0), "turned");
     }
 
     #[test]

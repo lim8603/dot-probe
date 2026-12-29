@@ -6,7 +6,7 @@
 //! the fleet reads its type, or named by a person. One nobody could read has none.
 
 use super::scans::{Reading, reading_at, reading_of};
-use super::{FleetCore, MissionId, Settlement, Uuid};
+use super::{FleetCore, MissionId, PayloadPlace, Uuid};
 use crate::mission::{Mission, PayloadSettlement};
 use crate::order::Order;
 use crate::payload_hold::{HANDOVER_STEPS, starts_laden};
@@ -212,16 +212,16 @@ impl FleetCore {
         };
     }
 
-    /// Keeps on `mission` where the person who settled it says that its payload,
-    /// `payload_id` held on `robot`, is.
+    /// Keeps on `mission`, which a person settled, that its payload, `payload_id` held on
+    /// `robot`, is at `place`.
     pub(super) fn note_settlement(
         &mut self,
         mission: MissionId,
         payload_id: String,
         robot: Uuid,
-        settlement: &Settlement,
+        place: PayloadPlace,
     ) {
-        let place = self.place_settled(mission, settlement);
+        let place = self.place_settled(place);
         let at_ms = self.wall_ms();
         if let Some(mission) = self.missions.of_id_mut(mission) {
             mission.keep_settlement(PayloadSettlement {
@@ -233,28 +233,21 @@ impl FleetCore {
         }
     }
 
-    /// Where `settlement` of `mission` has the payload: the port the order's payload goes to
-    /// or was picked at, or what a person named, where the site has that.
-    fn place_settled(&self, mission: MissionId, settlement: &Settlement) -> MovePlace {
-        let place = match settlement {
-            Settlement::Delivered => {
-                let record = self.orders.record_of_mission(mission);
-                record.and_then(|r| r.order().spec().destination())
-            }
-            Settlement::ReturnedToOrigin => {
-                let found = self.missions.of_id(mission);
-                found.and_then(crate::payload_hold::picked_at)
-            }
-            Settlement::Elsewhere { place } => Some(place.as_str()),
-            Settlement::Unknown => None,
+    /// `place`, where a person settled a payload to be and the upstream is told that it is, as
+    /// what the site has there.
+    fn place_settled(&self, place: PayloadPlace) -> MovePlace {
+        let place = match place {
+            PayloadPlace::Origin { target } | PayloadPlace::Destination { target } => target,
+            PayloadPlace::Named { place } => Some(place),
+            PayloadPlace::OnRobot { .. } | PayloadPlace::Unknown => None,
         };
         let Some(place) = place else {
             return MovePlace::Unknown(None);
         };
         let Some(world) = &self.world else {
-            return MovePlace::Unknown(Some(place.to_owned()));
+            return MovePlace::Unknown(Some(place));
         };
-        let place = world.canonical_place(place, self.site.order_targets);
+        let place = world.canonical_place(&place, self.site.order_targets);
         if world.is_port(place) {
             MovePlace::Port(place.to_owned())
         } else if world.is_node(place) {
