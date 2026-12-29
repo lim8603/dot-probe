@@ -179,6 +179,89 @@ test('payload type to instance master-detail, tracking gate and type swap', asyn
   await expect(rowByName(page, untracked)).toHaveCount(0);
 });
 
+test('payload unit - its place and uses are listed, and a person corrects each apart from the other', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const type = 'e2e-carrier';
+  const serial = 'e2e-CR-0001';
+  cleanup.track('payload-instances', serial);
+  cleanup.track('payloads', type);
+  await cleanup.reclaim();
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const typeRes = await request.post('/api/v1/payloads', { ...auth, data: { name: type, instance_tracking: true } });
+  expect(typeRes.status()).toBe(201);
+  const { id: payload_id } = (await typeRes.json()) as { id: string };
+  const unitRes = await request.post('/api/v1/payload-instances', {
+    ...auth,
+    data: { payload_id, serial_number: serial, max_usage: 3 },
+  });
+  expect(unitRes.status()).toBe(201);
+  const { id } = (await unitRes.json()) as { id: string };
+  const unit = async () =>
+    (await (await request.get(`/api/v1/payload-instances/${id}`, auth)).json()) as Record<string, unknown>;
+
+  await page.goto('/master/payloads');
+  await page.getByPlaceholder('이름으로 검색…').fill(type);
+  await page.getByRole('gridcell', { name: type, exact: true }).click();
+  const row = rowByName(page, serial);
+  await expect(row).toContainText('위치 미확인');
+  await expect(row).toContainText('0 / 3');
+  await expect(row.locator('[data-max-usage-reached]')).toHaveCount(0);
+
+  // A place the site does not have, in a person's words, and a count that comes to the maximum.
+  const correct = row.getByRole('button', { name: '위치 · 사용횟수 바로잡기' });
+  await correct.click();
+  const dialog = page.getByRole('dialog');
+  const submit = dialog.getByRole('button', { name: '바로잡기', exact: true });
+  await expect(submit).toBeDisabled();
+  await dialog.locator('[data-usage-count]').fill('2.5');
+  await expect(dialog.getByText('0 이상의 정수만 입력할 수 있습니다')).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await dialog.locator('[data-usage-count]').fill('3');
+  await dialog.locator('[data-place-id]').fill('창고 뒤편');
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  await expect(row).toContainText('창고 뒤편');
+  await expect(row.locator('[data-max-usage-reached]')).toHaveText('최대에 닿음');
+
+  // A corrected count goes alone: a fleet may have moved the unit since the dialog was opened.
+  await correct.click();
+  await expect(dialog.locator('[data-usage-count]')).toHaveValue('3');
+  await dialog.locator('[data-usage-count]').fill('1');
+  const sent = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith(`/${id}/tracking`));
+  await submit.click();
+  expect((await sent).postDataJSON()).toEqual({ usage_count: 1 });
+  await expect(dialog).toBeHidden();
+  expect(await unit()).toMatchObject({ usage_count: 1, place_kind: 'unknown', place_id: '창고 뒤편' });
+
+  // A port is picked from the site of a solution.
+  await correct.click();
+  await dialog.getByRole('combobox', { name: '위치' }).click();
+  await page.getByRole('option', { name: '포트', exact: true }).click();
+  await expect(submit).toBeDisabled();
+  await dialog.locator('[data-place-solution]').click();
+  await page.getByRole('option').filter({ hasText: 'BATT-50' }).first().click();
+  await dialog.locator('[data-place-id]').click();
+  const port = page.getByRole('option').first();
+  const label = (await port.innerText()).split(' · ')[0];
+  await port.click();
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  await expect(row).toContainText(`포트 ${label}`);
+  await expect(row.getByTitle(new RegExp(`^포트 ${label} · .*BATT-50`))).toBeVisible();
+  expect(await unit()).toMatchObject({ usage_count: 1, place_kind: 'port', place_id: label });
+
+  // Saving the registration sends neither.
+  await row.getByRole('button', { name: '편집' }).click();
+  await dialog.getByLabel('최대 사용횟수').fill('9');
+  await dialog.getByRole('button', { name: '저장' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(row).toContainText('1 / 9');
+  expect(await unit()).toMatchObject({ usage_count: 1, place_kind: 'port', place_id: label, max_usage: 9 });
+});
+
 test('payload type - a save keeps what the screen did not change, and the exposure limit and the answer to a cancel are set and cleared', async ({
   page,
   request,

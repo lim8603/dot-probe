@@ -1680,6 +1680,32 @@
     "instances": {
       "title": "个体",
       "notTracked": "该类型不追踪个体",
+      "maxReached": "已达上限",
+      "place": {
+        "kind": {
+          "port": "端口",
+          "node": "节点",
+          "robot": "机器人上",
+          "unknown": "未知 · 手动填写"
+        },
+        "at": {
+          "port": "端口 {{id}}",
+          "node": "节点 {{id}}",
+          "robot": "机器人 {{id}} 上"
+        },
+        "solution": "解决方案",
+        "words": "所在位置",
+        "wordsHint": "留空为位置未确认"
+      },
+      "correct": {
+        "title": "更正位置和使用次数",
+        "tip": "载荷被人工移动或次数与实际不符时",
+        "submit": "更正",
+        "usageHelp": "至今的使用次数。此后机器人每次放下时在此基础上累加",
+        "givePlace": "请选择所在位置",
+        "unchanged": "没有更改",
+        "done": "{{serial}} · 已更正"
+      },
       "columns": {
         "serial": "序列号",
         "organization": "组织",
@@ -1687,7 +1713,8 @@
         "registeredAt": "登记日期",
         "location": "位置",
         "locationUnknown": "位置未确认",
-        "locationSeenAt": "最近 {{time}}"
+        "locationSeenAt": "最近 {{time}}",
+        "usage": "使用次数"
       },
       "states": {
         "Active": "启用",
@@ -1700,7 +1727,7 @@
         "serial": "序列号",
         "state": "状态",
         "maxUsage": "最大使用次数",
-        "maxUsageHelp": "留空为无限制 — 目前仅作记录，达到次数时不会提醒"
+        "maxUsageHelp": "留空为无限制。达到次数时在列表中标示，不会阻止搬运"
       },
       "validation": {
         "serialRequired": "此项为必填项",
@@ -3733,7 +3760,7 @@
         "sections": {
           "s1": {
             "title": "类型与个体",
-            "body": "仅开启个体追踪的类型登记个体。同一现场 RFID 载具追踪，托盘仅按类型运营。使用次数、最后位置和最后机器人目前不会自动填写。载荷被搬运后，列表中的位置也不会改变。"
+            "body": "仅开启个体追踪的类型登记个体。同一现场 RFID 载具追踪，托盘仅按类型运营。机器人读取标签或人工输入 ID、确认是哪个个体之后，机器人每次取放时，位置和最后机器人会在 1 分钟内更新，每次放下计为使用 1 次。未确认的载荷，位置和次数都不会改变。人工搬动不计入次数。与实际不符时，请在个体列表中用「更正位置和使用次数」修改。"
           },
           "s2": {
             "title": "添加个体",
