@@ -251,7 +251,8 @@ impl FleetCore {
     /// once per task and try, and tells the upstream. A report repeats a reading
     /// until its robot's next dispatch. One of a task the fleet does not hold is
     /// dropped, and looked at again while it comes: missions may still be on their
-    /// way back after a restart.
+    /// way back after a restart. Every kind of robot's readings come in here, so here they
+    /// are [`cleaned`](ScanReport::cleaned) of what their readers put around them.
     pub(super) fn take_scans(&mut self, inputs: &[RobotInput]) {
         for input in inputs {
             let Some(report) = &input.last_scan else {
@@ -275,7 +276,7 @@ impl FleetCore {
             }
             let mission = mission.id();
             let scan = TaskScan {
-                report: report.clone(),
+                report: report.cleaned(),
                 robot_id: input.robot_id,
                 at_ms: self.wall_ms(),
             };

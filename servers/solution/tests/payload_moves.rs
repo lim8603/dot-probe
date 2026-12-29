@@ -159,6 +159,62 @@ fn place(unit: &Value) -> (&str, Option<&str>) {
     )
 }
 
+/// A unit is registered under what a robot can read of it: the blanks around its serial
+/// number go, whichever way it is registered, and one no label can say is refused.
+#[tokio::test]
+async fn a_serial_number_is_kept_as_a_reading_would_name_it() {
+    let Some(mut site) = Site::new().await else {
+        return;
+    };
+    let plain = name("unit");
+    let unit = site
+        .unit(json!({ "serial_number": format!(" {plain}\r\n") }))
+        .await;
+    assert_eq!(serial(&unit), plain);
+    site.pull(&carried(&plain, "P-1", T0)).await;
+    assert_eq!(site.read(&unit).await["usage_count"], 1);
+
+    let of = |serial: &str| json!({ "payload_id": unit["payload_id"], "serial_number": serial });
+    let renamed = name("unit");
+    let (status, saved) = site
+        .call("PUT", &path(&unit), Some(of(&format!("{renamed}  "))))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(serial(&saved), renamed);
+
+    let batch = |prefix: &str| {
+        json!({ "payload_id": unit["payload_id"], "serial_prefix": prefix,
+                "start_no": 1, "count": 2 })
+    };
+    let prefix = name("lot");
+    let (status, made) = site
+        .call(
+            "POST",
+            "/payload-instances/batch",
+            Some(batch(&format!("\u{2}{prefix}-"))),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(serial(&made[0]), format!("{prefix}-1"));
+
+    for bad in ["", "   ", "U\t1", &"7".repeat(101)] {
+        for (method, to) in [("POST", "/payload-instances"), ("PUT", &*path(&unit))] {
+            let (status, said) = site.call(method, to, Some(of(bad))).await;
+            assert_eq!(
+                status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{method} {bad:?}: {said}"
+            );
+        }
+    }
+    for bad in ["U\t1-", &"7".repeat(100)] {
+        let (status, said) = site
+            .call("POST", "/payload-instances/batch", Some(batch(bad)))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad:?}: {said}");
+    }
+}
+
 #[tokio::test]
 async fn a_carry_is_one_use_however_often_its_lines_come() {
     let Some(mut site) = Site::new().await else {

@@ -8462,7 +8462,7 @@
           },
           "payload_id": {
             "type": "string",
-            "description": "The identifier of the one payload the order moves, as its label or tag\nreads. Empty = none. At most 100 characters and none of them a control\ncharacter."
+            "description": "The identifier of the one payload the order moves, as its label or tag\nreads. Empty = none. Blanks and control characters around it are left out; what is\nleft has at most 100 characters and no control character."
           },
           "payload_type": {
             "type": "string",

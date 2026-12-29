@@ -8733,7 +8733,8 @@
             "description": "An instance-tracked payload type. On update it must be the unit's current\ntype; moving a unit to another type is `PUT /payload-instances/{id}/type`."
           },
           "serial_number": {
-            "type": "string"
+            "type": "string",
+            "description": "The unit's identifier as its label or tag reads. Blanks and control characters around\nit are not kept: robots read the label without them."
           },
           "state": {
             "type": "string"

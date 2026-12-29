@@ -322,6 +322,38 @@ fn the_named_payload_and_one_nothing_is_compared_with_go_as_before() {
     }
 }
 
+/// A reader frames and pads what it sends, and another vendor's robot passes that on: what
+/// is left without it is the identifier, and what no order could name is no reading.
+#[test]
+fn what_a_robot_says_it_read_is_taken_as_an_order_names_it() {
+    for framed in ["C-1\r\n", "C-1\0", "\u{2} C-1  "] {
+        let mut run = run();
+        picks_and_reads(&mut run, Some(framed));
+        assert!(run.core.held().is_empty(), "{framed:?}");
+        let kept = &run.core.missions()[0].scans()[0].report;
+        assert_eq!(kept.id.as_deref(), NAMED, "{framed:?}");
+    }
+    for none in ["  ", "\0", "C\t1", &"7".repeat(101)] {
+        let mut run = run();
+        picks_and_reads(&mut run, Some(none));
+        assert_eq!(hold(&run).cause, EndReason::PayloadUnread, "{none:?}");
+        assert_eq!(run.core.missions()[0].scans()[0].report.id, None);
+    }
+    for (said, kept) in [("A1\0", Some("A1")), ("A\u{0}1", None)] {
+        let mut run = run();
+        run.until("pick", 1);
+        let pick = run.on.as_ref().expect("on the pick").0;
+        run.reads = Some(ScanReport {
+            slot: Some(said.to_owned()),
+            ..reading(pick, NAMED)
+        });
+        run.does_it();
+        run.tick();
+        let report = &run.core.missions()[0].scans()[0].report;
+        assert_eq!(report.slot.as_deref(), kept, "{said:?}");
+    }
+}
+
 #[test]
 fn a_reading_that_comes_after_the_drop_is_only_recorded() {
     let mut run = run();

@@ -372,9 +372,10 @@ message SubmitOrderRequest {
 
   // The identifier of the one payload the order moves, as its label or tag reads.
   // Empty = none. An order moves one payload, so it is said once for the order,
-  // whatever steps it takes it through. At most 100 characters and none of them a
-  // control character, else INVALID_ARGUMENT. Where the payload type is not
-  // tracked by instance, or no robot reads it, it is carried and reported as given.
+  // whatever steps it takes it through. Blanks and control characters around it are
+  // left out, as readers leave them out of a code; what is left has at most 100
+  // characters and no control character, else INVALID_ARGUMENT. Where the payload type
+  // is not tracked by instance, or no robot reads it, it is carried and reported so.
   string payload_id = 15;
 }
 

@@ -4319,6 +4319,10 @@ export interface components {
              *     type; moving a unit to another type is `PUT /payload-instances/{id}/type`.
              */
             payload_id: string;
+            /**
+             * @description The unit's identifier as its label or tag reads. Blanks and control characters around
+             *     it are not kept: robots read the label without them.
+             */
             serial_number: string;
             state?: string;
             /**
