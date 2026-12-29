@@ -469,7 +469,7 @@ test('a robot model slot keeps and takes its place on the body and its loading s
 
   await edit();
   await page.getByRole('button', { name: 'A1', exact: true }).click();
-  await expect(page.getByText('몸체 중심', { exact: true })).toBeVisible();
+  await expect(page.getByText('비우면 몸체 중심', { exact: true })).toBeVisible();
   await expect(faces).toHaveAttribute('placeholder', '모델의 이재 쪽 모두');
   await axis('x').pressSequentially('-350');
   await expect(axis('x')).toHaveValue('-350');
