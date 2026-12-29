@@ -178,6 +178,7 @@ pub(super) fn input(robot_id: Uuid, x: f64, y: f64, available: bool) -> RobotInp
         heard: true,
         ending_for_system_reset: false,
         awaits_route: false,
+        work_left: false,
         field_violation: false,
         automatic: true,
         mode_unsaid: false,
@@ -599,6 +600,7 @@ pub(super) fn charge_input(
         heard: true,
         ending_for_system_reset: false,
         awaits_route: false,
+        work_left: false,
         field_violation: false,
         automatic: true,
         mode_unsaid: false,
@@ -1363,6 +1365,15 @@ pub(super) fn cancellation_of(core: &FleetCore, external_id: &str) -> Option<Can
 /// ledger, through JSON text as the database stores them, shaped the way the
 /// ledger restore shapes them.
 pub(super) fn through_the_ledger(core: &FleetCore, inputs: &[RobotInput]) -> FleetPersistSnapshot {
+    through_a_ledger_that_kept(core, inputs, |json| json)
+}
+
+/// [`through_the_ledger`] of a build that kept the JSON of its rows as `kept` has it.
+pub(super) fn through_a_ledger_that_kept(
+    core: &FleetCore,
+    inputs: &[RobotInput],
+    kept: impl Fn(String) -> String,
+) -> FleetPersistSnapshot {
     let rows = core
         .order_ledger_rows(inputs)
         .into_iter()
@@ -1374,7 +1385,7 @@ pub(super) fn through_the_ledger(core: &FleetCore, inputs: &[RobotInput]) -> Fle
                 &mut stored.missions,
                 &mut stored.bindings,
             ] {
-                *value = serde_json::from_str(&value.to_string()).unwrap();
+                *value = serde_json::from_str(&kept(value.to_string())).unwrap();
             }
             stored
         });
@@ -1384,7 +1395,7 @@ pub(super) fn through_the_ledger(core: &FleetCore, inputs: &[RobotInput]) -> Fle
         .fleet_state_rows()
         .into_iter()
         .map(|mut row| {
-            row.body = serde_json::from_str(&row.body.to_string()).unwrap();
+            row.body = serde_json::from_str(&kept(row.body.to_string())).unwrap();
             row
         })
         .collect();

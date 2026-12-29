@@ -17,6 +17,11 @@
 //! ([`OutboxHandle::payload`]), and the lines an order's work made for the
 //! record of payload instances commit with its row.
 //!
+//! A pair that shares its ledger writes each batch under the lease. Once the lease
+//! is another run's the writer commits nothing more, publishes nothing and stops, as
+//! what it holds is older than what the new holder goes by; the lease's keeper ends
+//! the run. See ADR-081.
+//!
 //! The writer also says how far it has got ([`Committed`]): a robot command
 //! waits for that ([`OutboxHandle::settle`]), so nothing is sent to a robot that
 //! the ledger does not hold yet (ADR-077 Amendment 2).
@@ -31,7 +36,6 @@ use probe_host_interface::{
     HostInterfaceError, HostInterfacePort, HostOrder, HostPayloadGrounds, HostPayloadLocation,
     HostSystem, HostWithdrawal, OrderStatusReport,
 };
-use sqlx::PgPool;
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
@@ -40,7 +44,9 @@ use crate::fleet_core::{
     SENT_RECORDS, SentToPutAway, SlotMark,
 };
 use crate::host_queue::QueuedHost;
-use crate::ledger::{Actor, EVENT_ORDER_STATUS, Ledger, snake_name};
+use crate::ledger::{
+    Actor, EVENT_ORDER_STATUS, Ledger, not_the_holder, snake_name, text_without_nul, without_nul,
+};
 use crate::order::{OrderSource, PrioritySetBy};
 use crate::payload_moves::PayloadMove;
 use crate::runtime::Unwritten;
@@ -760,7 +766,9 @@ impl Batch {
                     }
                     if let Some(location) = &report.payload_location {
                         let grounds = report.payload_grounds.as_ref();
-                        patch.payload_location = Some(location_json(location, grounds));
+                        let mut place = location_json(location, grounds);
+                        without_nul(&mut place);
+                        patch.payload_location = Some(place);
                     }
                 }
                 self.events.push(*report);
@@ -1006,20 +1014,6 @@ impl Written {
     }
 }
 
-/// Takes every NUL out of the text in `json`: `PostgreSQL` keeps none, and refuses the row.
-///
-/// Robots put words of their own into the rows (why they refuse work, the map they are on),
-/// and a refused row does more than wait: the writer pauses after each failure, and every
-/// robot's next command waits for the ledger.
-fn without_nul(json: &mut serde_json::Value) {
-    match json {
-        serde_json::Value::String(text) if text.contains('\0') => text.retain(|c| c != '\0'),
-        serde_json::Value::Array(items) => items.iter_mut().for_each(without_nul),
-        serde_json::Value::Object(fields) => fields.values_mut().for_each(without_nul),
-        _ => {}
-    }
-}
-
 /// A payload location as the ledger column holds it: `kind` in snake case
 /// beside the one field that kind carries, and what is said of how it is known.
 fn location_json(
@@ -1052,12 +1046,16 @@ fn location_json(
     json
 }
 
-/// Commit `batch` in one transaction. Returns the event sequence numbers in
-/// report order.
-async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<i64>, sqlx::Error> {
+/// Commit `batch` in one transaction, under the lease where the ledger is
+/// fenced. Returns the event sequence numbers in report order.
+async fn commit(
+    ledger: &Ledger,
+    batch: &Batch,
+    system: HostSystem,
+) -> Result<Vec<i64>, sqlx::Error> {
     let upstream_host = snake_name(&system);
     let upstream_source = snake_name(&OrderSource::from(system));
-    let mut tx = pool.begin().await?;
+    let mut tx = ledger.begin_fenced().await?;
     for (order_id, patch) in &batch.rows {
         // A row missing here entered without the intake handler; it is written
         // whole rather than lost.
@@ -1092,7 +1090,7 @@ async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<
         )
         .bind(order_id)
         .bind(&host_system)
-        .bind(&patch.external_id)
+        .bind(text_without_nul(&patch.external_id))
         .bind(&source)
         .bind(&patch.state)
         .bind(patch.cancel_kind.as_deref())
@@ -1139,7 +1137,7 @@ async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<
         write_payload(&mut tx, row, batch.slots_only.contains(made)).await?;
     }
     write_states(&mut tx, &batch.states).await?;
-    tx.commit().await?;
+    ledger.commit_fenced(tx).await?;
     Ok(seqs)
 }
 
@@ -1203,19 +1201,14 @@ async fn write_states(
 }
 
 /// Publish committed reports in order, then mark them sent.
-async fn publish(pool: &PgPool, host: &QueuedHost, batch: &Batch, seqs: &[i64]) {
+async fn publish(ledger: &Ledger, host: &QueuedHost, batch: &Batch, seqs: &[i64]) {
     for (report, seq) in batch.events.iter().zip(seqs) {
         host.publish_committed(report, *seq);
     }
     if seqs.is_empty() {
         return;
     }
-    if let Err(e) =
-        sqlx::query("UPDATE ledger.order_events SET upstream_sent_at = now() WHERE seq = ANY($1)")
-            .bind(seqs)
-            .execute(pool)
-            .await
-    {
+    if let Err(e) = ledger.mark_sent(seqs).await {
         tracing::warn!(
             "order ledger: could not mark {} events sent: {e}",
             seqs.len()
@@ -1225,17 +1218,18 @@ async fn publish(pool: &PgPool, host: &QueuedHost, batch: &Batch, seqs: &[i64]) 
 
 /// Commit what `batch` holds. On a statement error with the database up, each
 /// order is retried alone so one bad row does not hold back the others; what
-/// still fails stays in `batch`.
+/// still fails stays in `batch`. Once the lease is another run's
+/// ([`not_the_holder`]) nothing more is tried.
 async fn flush(
-    pool: &PgPool,
+    ledger: &Ledger,
     host: &QueuedHost,
     batch: &mut Batch,
     system: HostSystem,
     finished: &mpsc::UnboundedSender<Uuid>,
 ) -> Result<(), sqlx::Error> {
-    match commit(pool, batch, system).await {
+    match commit(ledger, batch, system).await {
         Ok(seqs) => {
-            publish(pool, host, batch, &seqs).await;
+            publish(ledger, host, batch, &seqs).await;
             batch.announce_finished(finished);
             batch.confirm_acts();
             *batch = Batch::default();
@@ -1250,13 +1244,14 @@ async fn flush(
             let mut written = Written::default();
             for (id, mut part) in batch.take_apart() {
                 part.drop_superseded(&written);
-                match commit(pool, &part, system).await {
+                match commit(ledger, &part, system).await {
                     Ok(seqs) => {
                         written.note(&part.payloads);
-                        publish(pool, host, &part, &seqs).await;
+                        publish(ledger, host, &part, &seqs).await;
                         part.announce_finished(finished);
                         part.confirm_acts();
                     }
+                    Err(e) if not_the_holder(&e) => return Err(e),
                     Err(e) => {
                         if let Some(id) = id {
                             tracing::error!(
@@ -1306,7 +1301,6 @@ async fn run_writer(
     finished: mpsc::UnboundedSender<Uuid>,
     marks: watch::Sender<Committed>,
 ) {
-    let pool = ledger.pool().clone();
     let system = host.system();
     // Whole ticks, waiting to commit; and what arrived since the last tick end.
     let mut batch = Batch::default();
@@ -1347,7 +1341,7 @@ async fn run_writer(
         }
         backlogged = held >= BACKLOG_WARN;
 
-        match flush(&pool, &host, &mut batch, system, &finished).await {
+        match flush(&ledger, &host, &mut batch, system, &finished).await {
             Ok(()) => {
                 mark(&marks, ended, Refused::default());
                 if stalled {
@@ -1356,6 +1350,16 @@ async fn run_writer(
                 stalled = false;
                 ledger.health().writer_failing(false);
                 backoff = MIN_BACKOFF;
+            }
+            Err(e) if not_the_holder(&e) => {
+                tracing::error!(
+                    "order ledger: {e}; what it had not written is dropped and nothing more is \
+                     written — the fleet that holds the lease goes by its own"
+                );
+                // The ledger answered. Read as one that takes no writes, it would have
+                // the robots' own moves sent without it.
+                ledger.health().writer_failing(false);
+                return;
             }
             Err(e) => {
                 // With the database up, what is left is what it refuses; the

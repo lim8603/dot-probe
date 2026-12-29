@@ -2074,8 +2074,8 @@ pub struct SignalWindow {
     pub days: u32,
     /// Where they start, in ms since the Unix epoch.
     pub from_ms: u64,
-    /// The first sample or link drop within them; `null` where there is none. Later than
-    /// `from_ms` on a map newer than the days asked for.
+    /// The first sample or link drop within them, over the medium asked for or any; `null`
+    /// where there is none. Later than `from_ms` on a map newer than the days asked for.
     pub observed_since_ms: Option<u64>,
     /// The last one written to the map; `null` where there is none.
     pub last_ms: Option<u64>,
@@ -2151,7 +2151,8 @@ pub struct SignalZone {
     pub drops: u64,
     /// How long they lasted together, in ms.
     pub drop_ms: u64,
-    /// `drops` over the hours since the window's `observed_since_ms`, one hour at least.
+    /// `drops` over the hours since the first sample or link drop over its medium in the
+    /// window, one hour at least.
     pub drops_per_hour: f64,
     /// Robots those drops were of.
     pub robots: u64,

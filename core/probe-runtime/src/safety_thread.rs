@@ -484,11 +484,9 @@ fn decode_host_memory(byte: u8) -> Option<AlarmGrade> {
     }
 }
 
-/// How many devices the safety thread can watch for silence.
-pub const MAX_WATCHED_DEVICES: usize = 8;
-
-// A start-up check names the devices it waits for by their place among the watched.
-const _: () = assert!(MAX_WATCHED_DEVICES <= 8, "a DeviceSet holds eight places");
+/// How many devices the safety thread can watch for silence: as many as a start-up check can
+/// name, which it does by their place among the watched. A fork with a label reader has nine.
+pub const MAX_WATCHED_DEVICES: usize = DeviceSet::PLACES;
 
 /// A device the safety thread watches: when its heartbeat stops for `stale_ms`, the
 /// values it published are no longer the device's and `code` is raised.
@@ -1381,7 +1379,7 @@ impl SafetyInputs {
         );
     }
 
-    fn watched_count(&self) -> usize {
+    pub(crate) fn watched_count(&self) -> usize {
         self.watched
             .iter()
             .filter(|slot| slot.get().is_some())

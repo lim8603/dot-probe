@@ -62,17 +62,20 @@ pub enum StepState {
 }
 
 /// Devices a step names, one bit for each device the robot watches, by its place
-/// among them. The robot watches at most eight.
+/// among them. The robot watches at most [`DeviceSet::PLACES`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct DeviceSet(u8);
+pub struct DeviceSet(u16);
 
 impl DeviceSet {
     pub const NONE: Self = Self(0);
 
-    /// The set with the device at `place` added. A place past eight adds nothing.
+    /// How many devices it can tell apart.
+    pub const PLACES: usize = u16::BITS as usize;
+
+    /// The set with the device at `place` added. A place past the last adds nothing.
     #[must_use]
     pub const fn with(self, place: usize) -> Self {
-        if place < 8 {
+        if place < Self::PLACES {
             Self(self.0 | (1 << place))
         } else {
             self
@@ -81,7 +84,7 @@ impl DeviceSet {
 
     #[must_use]
     pub const fn contains(self, place: usize) -> bool {
-        place < 8 && self.0 & (1 << place) != 0
+        place < Self::PLACES && self.0 & (1 << place) != 0
     }
 
     #[must_use]
@@ -91,7 +94,7 @@ impl DeviceSet {
 
     /// The places in the set, lowest first.
     pub fn places(self) -> impl Iterator<Item = usize> {
-        (0..8).filter(move |&place| self.contains(place))
+        (0..Self::PLACES).filter(move |&place| self.contains(place))
     }
 }
 
@@ -226,9 +229,9 @@ mod tests {
 
     #[test]
     fn a_device_set_names_its_places() {
-        let set = DeviceSet::NONE.with(0).with(5).with(8);
-        assert_eq!(set.places().collect::<Vec<_>>(), [0, 5]);
-        assert!(!set.contains(8), "a place past eight is not held");
+        let set = DeviceSet::NONE.with(0).with(5).with(15).with(16);
+        assert_eq!(set.places().collect::<Vec<_>>(), [0, 5, 15]);
+        assert!(!set.contains(16), "a place past the last is not held");
         assert!(DeviceSet::NONE.is_empty());
     }
 

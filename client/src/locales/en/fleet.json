@@ -455,7 +455,7 @@
       "fleet_port_protocol_missing": "A task at an equipment port waits{{waiting_orders}}: the port has the robot run a protocol this world carries no body for — promote the solution again so the body travels with it; it clears once the world carries it",
       "fleet_robot_pio_missing": "A pick or drop waits{{waiting_orders}}: its robot lacks the PIO module the port's protocol asks for — fit the module or settle the order; the payload may be aboard, so the work does not move to another robot",
       "fleet_dispatch_refused": "A robot keeps refusing work sent to it — check the reason it gives (still starting up, not on automatic, an emergency stop or an alarm that keeps work away, its handover, its layout or what it can run). The work goes to another robot that can do it, and where there is none it waits until one can. Work whose payload may be aboard goes to no other robot: it moves to the held orders shortly, so resume or settle it there",
-      "fleet_route_unavailable": "A robot's drive has no route to its target and waits{{waiting_orders}} — check nodes and links switched off since the order was taken; it clears once a route is found",
+      "fleet_route_unavailable": "A robot's drive has no route to its target, or the robot stands askew in the dock, and it waits{{waiting_orders}} — check nodes and links switched off since the order was taken; if the robot stands askew in the dock, drive it out by hand. It clears once the robot can go",
       "robot_passed_switched_off": "Drove on over the switched-off link {{from}} → {{to}} — it was already on it, or too near to stop, when the link was switched off",
       "robot_passed_switched_off_zone": "Drove on into zone {{zone}}, switched on ahead of it ({{from}} → {{to}}) — it was already on its way in, or too near to stop, when the zone was switched on",
       "robot_route_changed": "The fleet changed the robot's route on its way",
@@ -768,7 +768,7 @@
       "label": "Not sent because",
       "why": {
         "fleet_robot_pio_missing": "The robot lacks the PIO module the port's protocol needs",
-        "fleet_route_unavailable": "No route reaches the destination",
+        "fleet_route_unavailable": "No route reaches the destination, or the robot stands askew in the dock",
         "fleet_port_protocol_missing": "The fleet does not have the port's protocol · promote the solution again"
       },
       "again": "It could not go out to the robot when it came to be held · {{why}}. With that as it was, it waits again once resumed."

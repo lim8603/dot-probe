@@ -5,6 +5,12 @@ use probe_host_interface::{HostOrder, HostOrderStep, HostSystem, OrderIntent};
 
 use super::*;
 
+/// What the screen is told of the robot as a whole.
+fn shown(site: &Site) -> Option<PayloadJudgement> {
+    let decks = site.core.decks_shown();
+    site.core.payloads_shown(&decks).get(&site.robot).copied()
+}
+
 /// A slot of `robot` as the ledger holds it, said by a person where it is empty.
 fn row(robot: Uuid, slot: Option<&str>, aboard: bool) -> SlotPayloadRow {
     SlotPayloadRow {
@@ -288,7 +294,6 @@ fn a_hold_settled_before_its_drop_went_out_empties_the_slot_of_its_payload() {
 #[test]
 fn the_screen_is_told_of_a_robot_what_its_slots_say() {
     let mut site = Site::new();
-    let shown = |site: &Site| site.core.payloads_shown().get(&site.robot).copied();
     for (one, two, told) in [
         (Some(false), Some(false), Absent),
         (Some(false), None, Unknown),
@@ -385,4 +390,109 @@ fn a_robot_put_back_on_the_roster_has_what_was_in_its_slots() {
     site.declare(deck(&["A1", "A2"], &[]));
     site.tick();
     assert_eq!(site.judged(), [Present, Absent]);
+}
+
+/// A drop through one slot says nothing of a payload remembered in another, or in none, where the
+/// robot is not known to work by slots as it ends, as while it names others than its model has:
+/// that payload stays, and is not the one that was put down.
+#[test]
+fn a_drop_through_a_slot_leaves_the_payload_in_another_while_the_deck_is_not_known() {
+    for slot in [Some("A1"), None] {
+        let mut site = Site::new();
+        site.tick();
+        let robot_id = site.robot;
+        if let Some(slot) = slot {
+            site.runs("ONE", vec![(Pick, "M")], slot, None);
+            let id = "C-1".to_owned();
+            site.core.keep_id_in_slot(robot_id, slot, id, None);
+        } else {
+            site.core.settle_payload(robot_id, true).expect("idle");
+            site.core.aboard_ids.insert(robot_id, "C-1".to_owned());
+        }
+        let (sent, _host) = site.runs("OFF", vec![(Drop, "B")], "A2", Some("drop"));
+        let task_id = sent.last().expect("the drop").task_uuid;
+        site.core.confirm_dispatch(task_id, robot_id);
+        let drop = site.core.find_task(task_id).expect("the drop");
+        assert_eq!(drop.slot(), Some("A2"));
+        site.names = vec!["A1"];
+        site.pending = vec![
+            RobotTaskEvent::TaskStarted { robot_id, task_id },
+            RobotTaskEvent::TaskCompleted { robot_id, task_id },
+        ];
+        site.tick();
+        assert!(site.core.deck_of(robot_id).is_empty());
+        site.names = vec!["A1", "A2"];
+        site.tick();
+        let over = site.core.missions().iter();
+        assert!(over.into_iter().all(|m| m.state().is_terminal()));
+        assert!(site.core.remembers_payload(robot_id), "{slot:?}");
+        let id = site.core.id_aboard(robot_id, slot);
+        assert_eq!(id.map(String::as_str), Some("C-1"), "{slot:?}");
+    }
+}
+
+/// A drop the equipment confirmed, done with no slot told, says of a robot of several that one
+/// payload is off and not that there is no other: an older one a ledger reached late tells of is
+/// aboard still, and the robot is not known to be empty once it no longer works by its slots.
+#[test]
+fn a_confirmed_drop_told_no_slot_does_not_empty_a_robot_of_several() {
+    for restores in [true, false] {
+        let mut site = Site::new();
+        site.signalled = true;
+        site.tick();
+        site.runs("BOTH", vec![(Pick, "M"), (Drop, "B")], "", None);
+        assert_eq!(site.judged(), [Unknown, Unknown]);
+        if restores {
+            site.core.restore(FleetPersistSnapshot {
+                laden: vec![site.robot],
+                slots: vec![row(site.robot, None, true)],
+                ..FleetPersistSnapshot::default()
+            });
+            assert!(site.core.remembers_payload(site.robot), "the older one");
+        } else {
+            site.rolled_back = true;
+            site.tick();
+            assert!(!site.core.is_known_empty(site.robot));
+        }
+    }
+}
+
+/// An order that puts down what the robot has is a word that there is a payload, before anything
+/// of it went out and while it is held, as it is for a robot of one slot: a sensor that reads none
+/// then leaves it unknown. Not where every slot read empty all along, nor where the fleet knows
+/// what the robot has.
+#[test]
+fn the_screen_is_told_of_the_payload_of_a_drop_that_has_not_gone_out() {
+    let empty = || vec![("A1", Some(false)), ("A2", Some(false))];
+    let waits = |site: &mut Site| {
+        site.unfit = true;
+        let steps = vec![(Drop, "B")];
+        let host = pinned_steps_order(&mut site.core, "OFF", "R-1", steps);
+        assert!(site.tick().is_empty());
+        host
+    };
+    let mut site = Site::new();
+    site.reads = empty();
+    site.tick();
+    let _host = waits(&mut site);
+    assert_eq!(shown(&site), Some(Absent), "its sensors say so");
+
+    let mut site = Site::new();
+    site.runs("ONE", vec![(Pick, "M")], "A1", None);
+    site.reads = vec![("A2", Some(false))];
+    let _host = waits(&mut site);
+    assert_eq!(site.judged(), [Present, Absent], "it is the one in A1");
+
+    let (mut site, _) = said_empty();
+    let _host = waits(&mut site);
+    assert_eq!(shown(&site), Some(Present), "it waits");
+    assert_eq!(site.judged(), [Unknown, Unknown]);
+    let mission = site.core.missions()[0].id().as_uuid();
+    let held = site.core.hold_by_person(mission, &[site.input()]);
+    assert!(held.is_ok(), "{held:?}");
+    let judged = |site: &Site| site.core.held().values().next().expect("held").judgement;
+    assert_eq!((shown(&site), judged(&site)), (Some(Present), Present));
+    site.reads = empty();
+    site.tick();
+    assert_eq!((shown(&site), judged(&site)), (Some(Unknown), Unknown));
 }

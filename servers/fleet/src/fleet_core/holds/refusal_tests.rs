@@ -8,13 +8,14 @@ use super::super::tests::{
 };
 use super::super::{
     Alarm, DISPATCH_REFUSED_CODE, EvidenceGrade, FleetCore, HoldError, HostOrderState, LadenCancel,
-    Overrides, REFUSAL_ALARM_AFTER_MS, RobotFaultState, RobotInput, Settlement, SitePolicy,
+    Overrides, REFUSAL_ALARM_AFTER_MS, RobotFaultState, RobotInput, Settlement, SitePolicy, Task,
     TaskState, Uuid, order_alarm,
 };
 use super::word_tests::{
     AND_AWAY, PICK_AND_DROP, completes, next, row, said_aboard, says, step, stopped_in,
 };
 use crate::payload_hold::PayloadFound::{AtEquipment, Between, OnRobot};
+use crate::payload_hold::{Grounds, PayloadEvidence};
 use probe_fleet_interface::equipment::dock_refusal::{
     ALREADY_CARRYING, DEVICE_MOVES, LIFT_BETWEEN, NOTHING_TO_HAND_OVER, PAYLOAD_BETWEEN,
 };
@@ -293,6 +294,37 @@ fn a_confirmed_drop_in_doubt_does_not_have_the_robot_leave_as_empty_unsaid() {
         assert_eq!(sent.load, load, "{found:?}");
         completes(&mut run);
         assert_eq!(run.core.is_known_empty(run.robot), found.is_some());
+    }
+}
+
+/// Nothing the fleet noted as that drop ended bears it out any more, neither the equipment nor a
+/// sensor: the upstream is told no more than that the work ran its course.
+#[test]
+fn a_drop_in_doubt_gone_on_with_unsaid_rests_on_no_evidence_of_its_own() {
+    type Note = fn(&mut Task);
+    let cases: [(&str, Note); 3] = [
+        ("its signals", |drop| drop.note_signalled(true)),
+        ("the port", |drop| drop.note_port_senses(true)),
+        ("the robot", |drop| drop.note_load_agreed(true)),
+    ];
+    for (what, note) in cases {
+        for (found, stays) in [(None, false), (Some(AtEquipment), true)] {
+            let mut run = Run::of(core(), &AND_AWAY);
+            run.until("drop", 1);
+            let (drop, _) = run.on.clone().expect("on it");
+            run.does_it();
+            assert_eq!(refuses(&mut run, PAYLOAD_BETWEEN, WELL), 1);
+            note(run.core.find_task_mut(drop).expect("the drop"));
+            refuses(&mut run, PAYLOAD_BETWEEN, STOPPED);
+            let mission = run.mission();
+            let input = run.input();
+            let resumed = run.core.resume_from(mission, found, &[input]);
+            assert_eq!(resumed, Ok(run.robot));
+            let drop = run.core.find_task(drop).expect("the drop");
+            let grounds = Grounds::of_handover(drop).evidence;
+            let own = grounds != PayloadEvidence::Progress;
+            assert_eq!(own, stays, "{what} {found:?}: {grounds:?}");
+        }
     }
 }
 

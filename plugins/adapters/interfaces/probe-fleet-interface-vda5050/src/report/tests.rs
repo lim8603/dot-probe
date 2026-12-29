@@ -138,6 +138,37 @@ fn a_robot_done_with_its_order_carries_out_no_task() {
     assert_eq!(read(&state).executing_task, Some(task));
 }
 
+/// Work the fleet did not give, and a cancel the robot is not through with, whoever sent it,
+/// have the robot drive on by itself, though it carries out no task of the fleet's.
+#[test]
+fn work_that_is_no_task_of_the_fleets_is_told_of() {
+    let node = crate::messages::NodeState {
+        node_id: "n1".into(),
+        sequence_id: 2,
+        released: true,
+    };
+    assert!(!read(&least()).work_left);
+    for order in [
+        "",
+        "another-master-7",
+        &order_id(Uuid::from_u128(5), 1, 2, "C"),
+    ] {
+        let mut state = least();
+        state.order_id = order.into();
+        assert!(!read(&state).work_left, "done with {order:?}");
+        state.node_states = vec![node.clone()];
+        assert!(read(&state).work_left, "at {order:?}");
+    }
+    for (status, left) in [("WAITING", true), ("RUNNING", true), ("FINISHED", false)] {
+        let mut state = least();
+        let cancel = serde_json::json!({
+            "actionId": "theirs", "actionType": "cancelOrder", "actionStatus": status
+        });
+        state.instant_action_states = vec![serde_json::from_value(cancel).unwrap()];
+        assert_eq!(read(&state).work_left, left, "{status}");
+    }
+}
+
 #[test]
 fn a_robot_has_a_map_it_switched_on_or_stands_on() {
     let mut state = least();

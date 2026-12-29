@@ -1,0 +1,645 @@
+//! A robot at a fork whose ways are closed: which of them counts as closed for good, which it
+//! goes back to, and that it is not sent from the one to the other without end.
+
+use super::*;
+
+/// The body of a robot too large to pass where two of [`BODY`] do.
+const LARGE: crate::node_pairs::Footprint = crate::node_pairs::Footprint {
+    length_m: 2.4,
+    width_m: 1.6,
+    ..BODY
+};
+
+/// `P` parts to `E` and to `O`, and both lead on to `G`. `N` is beside `E`, near enough that a
+/// robot at the one keeps others off the other, and leads to `P` alone; past `P` a way leads
+/// off to `Z`, and one to the wait node `D` and back.
+fn fork_with_a_node_beside_one_way() -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let nodes = vec![
+        node("P", 0.0, 0.0),
+        node("E", 6.0, 0.0),
+        node("N", 6.0, 1.0),
+        node("O", 6.0, -6.0),
+        node("G", 12.0, 0.0),
+        node("Z", -6.0, 0.0),
+        RouteNode {
+            service_point: true,
+            wait_models: Vec::new(),
+            ..node("D", 0.0, 6.0)
+        },
+    ];
+    let mut links = vec![
+        link("PE", "P", "E"),
+        link("EG", "E", "G"),
+        link("PO", "P", "O"),
+        link("OG", "O", "G"),
+        link("NP", "N", "P"),
+        link("PZ", "P", "Z"),
+    ];
+    links.extend(two_way("PD", "P", "D"));
+    (nodes, links)
+}
+
+/// `R` meets `W`, which waits for it in turn, goes round by the other way, and finds a robot
+/// there that has faulted for good. The first way is closed only for as long as `R` stands in
+/// `W`'s: `R` goes back to it, one of the two gives way, and both get on.
+#[test]
+fn a_way_closed_by_a_robot_that_waits_for_this_one_is_gone_back_to() {
+    let (nodes, links) = fork_with_a_node_beside_one_way();
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .sent("R", &["P", "E", "G"])
+        .sent("W", &["N", "P", "Z"])
+        .idle("H", "O")
+        .faulted("H", 0, LIMIT);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.stuck.is_empty(), "{outcome:#?}");
+        assert_eq!(outcome.aside, BTreeSet::from(["R"]), "{outcome:#?}");
+    }
+}
+
+/// Both ways are closed by robots that wait for `R` in turn. It is not sent from the one to the
+/// other and back: once it has met both, one of a ring gives way, and all get on.
+#[test]
+fn two_ways_closed_by_robots_that_wait_for_this_one_are_each_tried_once() {
+    let (mut nodes, mut links) = fork_with_a_node_beside_one_way();
+    nodes.extend([node("M", 6.0, -7.0), node("Y", -6.0, 6.0)]);
+    links.extend([link("MP", "M", "P"), link("PY", "P", "Y")]);
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .sent("R", &["P", "E", "G"])
+        .sent("W", &["N", "P", "Z"])
+        .sent("V", &["M", "P", "Y"]);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.stuck.is_empty(), "{outcome:#?}");
+        let sent = outcome.cancels.get("R").copied().unwrap_or_default();
+        assert!(sent <= 2, "sent off {sent} times: {outcome:#?}");
+    }
+}
+
+/// Two ways lead on from `P`, each along a link an idle robot with nowhere to go stands beside,
+/// at a node of its own. The robot at `P` is not sent from the one to the other and back.
+#[test]
+fn a_robot_is_not_sent_to_and_fro_between_two_links_robots_stand_beside() {
+    let nodes = vec![
+        node("P", 0.0, 0.0),
+        node("X", 16.0, 0.0),
+        node("Y", 0.0, -16.0),
+        node("G", 16.0, -16.0),
+        node("V", 12.0, 1.1),
+        node("V0", 12.0, 7.0),
+        node("W", -1.1, -12.0),
+        node("W0", -7.0, -12.0),
+    ];
+    let links = vec![
+        link("PX", "P", "X"),
+        link("XG", "X", "G"),
+        link("PY", "P", "Y"),
+        link("YG", "Y", "G"),
+        link("V0V", "V0", "V"),
+        link("W0W", "W0", "W"),
+    ];
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .sent("R", &["P", "X", "G"])
+        .idle("V", "V")
+        .idle("W", "W");
+    not_sent_to_and_fro(&scene);
+}
+
+/// As [`a_robot_is_not_sent_to_and_fro_between_two_links_robots_stand_beside`], the second way
+/// parting a node further on: the robot would drive there and back.
+#[test]
+fn a_robot_is_not_driven_to_and_fro_between_two_forks() {
+    let nodes = vec![
+        node("P", 0.0, 0.0),
+        node("Q", 0.0, -8.0),
+        node("X", 16.0, 0.0),
+        node("Y", 16.0, -8.0),
+        node("G", 24.0, 0.0),
+        node("V", 12.0, 1.1),
+        node("V0", 12.0, 7.0),
+        node("W", 12.0, -9.1),
+        node("W0", 12.0, -15.0),
+    ];
+    let mut links = vec![
+        link("PX", "P", "X"),
+        link("XG", "X", "G"),
+        link("QY", "Q", "Y"),
+        link("YG", "Y", "G"),
+        link("V0V", "V0", "V"),
+        link("W0W", "W0", "W"),
+    ];
+    links.extend(two_way("PQ", "P", "Q"));
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .sent("R", &["P", "X", "G"])
+        .idle("V", "V")
+        .idle("W", "W");
+    not_sent_to_and_fro(&scene);
+}
+
+fn not_sent_to_and_fro(scene: &Scene) {
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.stuck.contains_key("R"), "{outcome:#?}");
+        let sent = outcome.cancels.get("R").copied().unwrap_or_default();
+        assert!(sent <= 1, "sent round {sent} times: {outcome:#?}");
+    }
+}
+
+/// `R`, at `P`, was sent round `X`. A robot that has stopped at `B` closes the node beside it,
+/// and not `X` beside that one again.
+#[test]
+fn a_stopped_robot_closes_no_node_past_those_beside_it() {
+    let nodes = vec![
+        node("P", 0.0, 0.0),
+        node("X", 6.0, 0.0),
+        node("M", 6.0, 1.1),
+        node("B", 6.0, 2.2),
+        node("B0", 6.0, 8.0),
+        node("O", 6.0, -6.0),
+        node("G", 12.0, 0.0),
+    ];
+    let links = vec![
+        link("PX", "P", "X"),
+        link("PM", "P", "M"),
+        link("B0B", "B0", "B"),
+        link("PO", "P", "O"),
+        link("XG", "X", "G"),
+        link("OG", "O", "G"),
+    ];
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .sent("R", &["P", "O", "G"])
+        .idle("H", "B");
+    assert_eq!(closed_of(&scene, "H", &["X", "M"], |_, _| ()), ["M"]);
+}
+
+/// `R` stands in a zone one robot at a time drives, and one that has stopped was brought into
+/// it by hand: the zone keeps `R` off no node in it, as it is in there already.
+#[test]
+fn a_zone_the_robot_stands_in_closes_no_way_to_it() {
+    let nodes = vec![
+        node("P", 0.0, 0.0),
+        node("X", 6.0, 0.0),
+        node("O", 6.0, -6.0),
+        node("B", 0.0, 6.0),
+        node("G", 12.0, 0.0),
+    ];
+    let links = vec![
+        link("PX", "P", "X"),
+        link("PO", "P", "O"),
+        link("XG", "X", "G"),
+        link("OG", "O", "G"),
+    ];
+    let zone = Zone {
+        polygon: Polygon::new(vec![[-2.0, -2.0], [8.0, -2.0], [8.0, 8.0], [-2.0, 8.0]]),
+        ..square_zone("Z", 0.0, 0.0)
+    };
+    let scene = Scene::new(nodes, &links, vec![zone])
+        .bodied()
+        .sent("R", &["P", "O", "G"])
+        .idle("H", "B");
+    assert_eq!(
+        closed_of(&scene, "H", &["X"], |_, _| ()),
+        Vec::<String>::new()
+    );
+}
+
+/// A large robot elsewhere makes nodes interfere that do not for two small ones: a small one
+/// that has stopped at the one keeps a small one off no other.
+#[test]
+fn a_node_beside_a_stopped_robot_is_closed_by_the_size_of_the_two() {
+    let nodes = vec![
+        node("P", 0.0, 0.0),
+        node("X", 6.0, 0.0),
+        node("B", 6.0, 1.6),
+        node("B0", 6.0, 8.0),
+        node("O", 6.0, -6.0),
+        node("G", 12.0, 0.0),
+        node("L", 30.0, 30.0),
+    ];
+    let links = vec![
+        link("PX", "P", "X"),
+        link("B0B", "B0", "B"),
+        link("PO", "P", "O"),
+        link("XG", "X", "G"),
+        link("OG", "O", "G"),
+    ];
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .sent("R", &["P", "O", "G"])
+        .idle("H", "B")
+        .idle("L", "L");
+    for (which, closed) in [("L", vec![]), ("H", vec!["X"])] {
+        let grown = |name: &str, robot: &mut RobotInput| {
+            if name == which {
+                robot.footprint = Some(LARGE);
+            }
+        };
+        assert_eq!(closed_of(&scene, "H", &["X"], grown), closed, "{which}");
+    }
+}
+
+/// A robot that has stopped on a link, at no node, closes the way of the link beside it.
+#[test]
+fn a_robot_stopped_on_a_link_closes_the_link_beside_it() {
+    let nodes = vec![
+        node("P", 0.0, 0.0),
+        node("X", 16.0, 0.0),
+        node("O", 6.0, -6.0),
+        node("G", 22.0, 0.0),
+        node("V", 4.0, 0.95),
+        node("V0", 14.0, 0.95),
+    ];
+    let links = vec![
+        link("PX", "P", "X"),
+        link("PO", "P", "O"),
+        link("XG", "X", "G"),
+        link("OG", "O", "G"),
+        link("V0V", "V0", "V"),
+    ];
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .sent("R", &["P", "O", "G"])
+        .idle("H", "V");
+    for (at, closed) in [((9.0, 0.95), vec!["X"]), ((9.0, 6.0), vec![])] {
+        let put = |name: &str, robot: &mut RobotInput| {
+            if name == "H" {
+                robot.position = at;
+            }
+        };
+        assert_eq!(closed_of(&scene, "H", &["X"], put), closed, "{at:?}");
+    }
+}
+
+/// `R`, sent round a zone a faulted robot stood in and held at the next one for another, is
+/// sent back once the first robot has driven out of its zone.
+#[test]
+fn a_zone_that_opens_again_is_gone_back_to() {
+    let (mut nodes, mut links) = two_lines_side_by_side(&[1, 2, 5]);
+    nodes.extend([
+        at("X0", 3.0, -1.0),
+        at("X1", 3.0, -3.0),
+        at("Y0", 3.0, 2.0),
+        at("Y1", 3.0, 4.0),
+    ]);
+    links.extend([link("X0X1", "X0", "X1"), link("Y0Y1", "Y0", "Y1")]);
+    let zone = |id: &str, from: f64, to: f64| Zone {
+        polygon: Polygon::new(vec![[10.0, from], [14.0, from], [14.0, to], [10.0, to]]),
+        ..square_zone(id, 0.0, 0.0)
+    };
+    let zones = vec![zone("Z", -6.0, 1.5), zone("Y", 2.5, 10.0)];
+    let scene = Scene::new(nodes, &links, zones)
+        .staying()
+        .sent("H", &["X0", "X1"])
+        .sent("K", &["Y0", "Y1"])
+        .sent("R", &["N0", "N1", "N2", "N3", "N4", "N5"])
+        .faulted("H", 0, 100)
+        .faulted("K", 0, LIMIT);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.finished.contains_key("R"), "{outcome:#?}");
+        assert_eq!(outcome.cancels.get("R"), Some(&2), "{outcome:#?}");
+    }
+}
+
+/// `I` stands at the wait node `E` with nowhere to be moved to, and past `O` a robot has faulted for good:
+/// `R` finds both ways closed and stands. Once `K` leaves the wait node `D`, `I` can be moved
+/// there, and `R` goes back to `E` for it.
+#[test]
+fn a_way_closed_by_an_idle_robot_is_gone_back_to_once_that_one_can_be_moved() {
+    let nodes = vec![
+        node("P", 0.0, 0.0),
+        RouteNode {
+            service_point: true,
+            wait_models: Vec::new(),
+            ..node("E", 6.0, 0.0)
+        },
+        node("O", 6.0, -6.0),
+        node("G", 12.0, 0.0),
+        RouteNode {
+            service_point: true,
+            wait_models: Vec::new(),
+            ..node("D", 6.0, 6.0)
+        },
+        node("Y", 6.0, 12.0),
+    ];
+    let links = vec![
+        link("PE", "P", "E"),
+        link("EG", "E", "G"),
+        link("PO", "P", "O"),
+        link("OG", "O", "G"),
+        link("ED", "E", "D"),
+        link("DY", "D", "Y"),
+    ];
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .aside_to_wait_nodes_only()
+        .sent("R", &["P", "E", "G"])
+        .idle("I", "E")
+        .idle("K", "D")
+        .idle("H", "O")
+        .faulted("H", 0, LIMIT)
+        .order("K to Y", 70, "Y");
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.finished.contains_key("K to Y"), "{outcome:#?}");
+        assert!(outcome.finished.contains_key("R"), "{outcome:#?}");
+        let sent = outcome.cancels.get("R").copied().unwrap_or_default();
+        assert!(sent <= 2, "sent off {sent} times: {outcome:#?}");
+    }
+}
+
+/// The way round leads by a node beside a robot that has stopped, where a large robot would
+/// interfere with it and a small one does not: a small robot is sent that way, though a large
+/// one is on the floor.
+#[test]
+fn a_small_robot_is_sent_round_by_a_node_only_a_large_one_could_not_pass() {
+    let nodes = vec![
+        node("P", 0.0, 0.0),
+        node("X", 6.0, 0.0),
+        node("B", 6.0, 1.6),
+        node("B0", 6.0, 8.0),
+        node("O", 6.0, -6.0),
+        node("G", 12.0, 0.0),
+        node("L", 30.0, 30.0),
+    ];
+    let links = vec![
+        link("PX", "P", "X"),
+        link("B0B", "B0", "B"),
+        link("PO", "P", "O"),
+        link("XG", "X", "G"),
+        link("OG", "O", "G"),
+    ];
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .sent("R", &["P", "O", "G"])
+        .idle("H", "B")
+        .idle("K", "O")
+        .idle("L", "L");
+    for (which, goes) in [("L", true), ("H", false)] {
+        let mut core = scene.core();
+        let places = scene.places();
+        let mut bots = scene.bots(false);
+        scene.set_up_whole(&mut core, &mut bots, &places, &mut HashMap::new());
+        let mut inputs: Vec<RobotInput> = bots.iter().map(|bot| bot.report(&places)).collect();
+        for (bot, robot) in bots.iter().zip(&mut inputs) {
+            robot.available = false;
+            if bot.name == which {
+                robot.footprint = Some(LARGE);
+            }
+            if bot.name == "H" {
+                robot.reported_fault = RobotFaultState::Fault;
+            }
+        }
+        let rerouted = |core: &mut FleetCore| {
+            let interrupts = core.begin_tick(&inputs).interrupts;
+            core.finish_tick();
+            let cancelled =
+                |i: &InterruptIntent| matches!(i.interrupt, Interrupt::CancelTask { .. });
+            interrupts.iter().any(cancelled)
+        };
+        core.site.reroute_after_ms = STOPPED_AFTER_MS + 2_000;
+        let ticks = 2 * STOPPED_AFTER_MS / DEFAULT_TICK_DT_MS;
+        assert_eq!(
+            (0..ticks).any(|_| rerouted(&mut core)),
+            goes,
+            "{which} is large"
+        );
+    }
+}
+
+/// `W` stands with no way round behind `H`, which has stopped: a robot behind `W` keeps off
+/// what the two hold and the nodes beside that, and not off those beside these again.
+#[test]
+fn a_robot_stuck_behind_a_stopped_one_closes_no_node_past_those_beside_what_they_hold() {
+    let nodes = vec![
+        node("P", 0.0, 0.0),
+        node("X", 6.0, 0.0),
+        node("M", 6.0, 1.1),
+        node("B", 6.0, 2.2),
+        node("B0", 6.0, 8.0),
+        node("N", 14.0, 2.2),
+        node("G", 12.0, 0.0),
+    ];
+    let links = vec![
+        link("PX", "P", "X"),
+        link("PM", "P", "M"),
+        link("B0B", "B0", "B"),
+        link("XG", "X", "G"),
+        link("NB", "N", "B"),
+        link("PN", "P", "N"),
+    ];
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .sent("R", &["P", "N", "B"])
+        .idle("W", "N")
+        .idle("H", "B");
+    let mut core = scene.core();
+    let places = scene.places();
+    let mut bots = scene.bots(false);
+    scene.set_up_whole(&mut core, &mut bots, &places, &mut HashMap::new());
+    let inputs: Vec<RobotInput> = bots.iter().map(|bot| bot.report(&places)).collect();
+    core.read_spots(&inputs);
+    core.traffic(&inputs);
+    core.clock.advance(60_000).expect("a clock");
+    let [r, w, h] = ["R", "W", "H"].map(|name| {
+        let bot = bots.iter().find(|bot| bot.name == name);
+        bot.expect("a robot").id
+    });
+    let waits = |node: &str, holder: Uuid| NodeWait {
+        node: node.to_owned(),
+        holders: vec![holder],
+        kind: WaitKind::Node,
+    };
+    core.stopped_since.insert(h, 0);
+    core.node_waits = HashMap::from([(w, waits("B", h)), (r, waits("N", w))]);
+    core.no_way_round.insert(w);
+    core.find_stuck_behind_stopped(&inputs);
+    let off = core.standing_in_the_way(r, &inputs).expect("they stand");
+    assert_eq!(Vec::from_iter(&off), ["B", "M", "N"]);
+}
+
+/// `W` and `E`, 16 m apart with a link each way, and two ways from `W` to `N`: by `E`, or by
+/// `V`. `S` leads to `W`.
+fn link_with_a_way_round() -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let nodes = vec![
+        node("W", 0.0, 0.0),
+        node("E", 16.0, 0.0),
+        node("V", 0.0, 12.0),
+        node("N", 16.0, 12.0),
+        node("S", 0.0, -12.0),
+    ];
+    let links = vec![
+        link("WE", "W", "E"),
+        link("EW", "E", "W"),
+        link("EN", "E", "N"),
+        link("WV", "W", "V"),
+        link("VN", "V", "N"),
+        link("SW", "S", "W"),
+    ];
+    (nodes, links)
+}
+
+/// Runs `scene` with its robots in either order: no two meet, and each of `robots` gets where
+/// it was sent, sent round once.
+fn all_go_round_once(scene: &Scene, robots: &[&str]) {
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        for robot in robots {
+            let done = outcome.finished.contains_key(robot);
+            assert!(done, "{robot}: {outcome:#?}");
+            let sent = outcome.cancels.get(robot).copied();
+            assert_eq!(sent, Some(1), "{robot}: {outcome:#?}");
+        }
+    }
+}
+
+/// A robot broken down on a link driven both ways shuts it, by an end or midway between the
+/// two: one that waits at its start goes round.
+#[test]
+fn a_link_a_robot_has_broken_down_on_is_gone_round() {
+    let (nodes, links) = link_with_a_way_round();
+    for x in [2.5, 8.0, 14.5] {
+        let scene = Scene::new(nodes.clone(), &links, Vec::new())
+            .bodied()
+            .staying()
+            .broken_down_at("H", (x, 0.0))
+            .sent("R", &["W", "E", "N"]);
+        all_go_round_once(&scene, &["R"]);
+    }
+}
+
+/// Robots at either end of such a link, each on its way over it, both go round.
+#[test]
+fn robots_at_both_ends_of_a_link_one_has_broken_down_on_go_round() {
+    let (mut nodes, mut links) = link_with_a_way_round();
+    nodes.extend([node("D", 16.0, -12.0), node("S0", -12.0, -12.0)]);
+    links.extend([
+        link("ED", "E", "D"),
+        link("DS", "D", "S"),
+        link("WS", "W", "S"),
+        link("SS0", "S", "S0"),
+    ]);
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .broken_down_at("H", (8.0, 0.0))
+        .sent("R", &["W", "E", "N"])
+        .sent("K", &["E", "W", "S", "S0"]);
+    all_go_round_once(&scene, &["R", "K"]);
+}
+
+/// `R` can get where it is sent by nothing but the link a robot has broken down on, and waits
+/// at its start. `K`, whose way leads past `R`, goes round them both.
+#[test]
+fn a_robot_behind_one_that_waits_for_a_broken_down_one_goes_round() {
+    let nodes = vec![
+        node("P", 0.0, -12.0),
+        node("W", 0.0, 0.0),
+        node("E", 16.0, 0.0),
+        node("V", 0.0, 12.0),
+        node("Q", -12.0, -12.0),
+        node("O", -12.0, 12.0),
+    ];
+    let links = vec![
+        link("PW", "P", "W"),
+        link("WE", "W", "E"),
+        link("EW", "E", "W"),
+        link("WV", "W", "V"),
+        link("PQ", "P", "Q"),
+        link("QO", "Q", "O"),
+        link("OV", "O", "V"),
+    ];
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .broken_down_at("H", (8.0, 0.0))
+        .sent("R", &["W", "E"])
+        .sent("K", &["P", "W", "V"]);
+    all_go_round_once(&scene, &["K"]);
+}
+
+/// A robot sent round another is not sent by the link one has broken down on, the shorter way.
+#[test]
+fn no_way_round_leads_over_a_link_a_robot_has_broken_down_on() {
+    let nodes = vec![
+        node("P", 0.0, -12.0),
+        node("X", 16.0, -12.0),
+        node("W", 0.0, 0.0),
+        node("E", 16.0, 0.0),
+        node("G", 28.0, -12.0),
+        node("V", 0.0, -40.0),
+        node("U", 28.0, -40.0),
+    ];
+    let links = vec![
+        link("PX", "P", "X"),
+        link("XG", "X", "G"),
+        link("PW", "P", "W"),
+        link("WE", "W", "E"),
+        link("EW", "E", "W"),
+        link("EG", "E", "G"),
+        link("PV", "P", "V"),
+        link("VU", "V", "U"),
+        link("UG", "U", "G"),
+    ];
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .broken_down_at("H", (8.0, 0.0))
+        .idle("I", "X")
+        .faulted("I", 0, LIMIT)
+        .rerouting_after(STOPPED_AFTER_MS / DEFAULT_TICK_DT_MS + 10)
+        .sent("R", &["P", "X", "G"]);
+    all_go_round_once(&scene, &["R"]);
+}
+
+/// Of `sent`, the nodes that count as closed for `R` as `scene` begins, `stopped` having
+/// stopped for good and each robot's report changed as `change` has it, by its name.
+fn closed_of(
+    scene: &Scene,
+    stopped: &str,
+    sent: &[&str],
+    change: impl Fn(&str, &mut RobotInput),
+) -> Vec<String> {
+    let mut core = scene.core();
+    let places = scene.places();
+    let mut bots = scene.bots(false);
+    scene.set_up_whole(&mut core, &mut bots, &places, &mut HashMap::new());
+    let id = |name: &str| {
+        bots.iter()
+            .find(|bot| bot.name == name)
+            .expect("a robot")
+            .id
+    };
+    let mut inputs: Vec<RobotInput> = bots.iter().map(|bot| bot.report(&places)).collect();
+    for (bot, robot) in bots.iter().zip(&mut inputs) {
+        change(bot.name, robot);
+    }
+    core.read_spots(&inputs);
+    // The second reads the robots by the link stretch table the first asks for.
+    core.traffic(&inputs);
+    core.traffic(&inputs);
+    core.clock.advance(60_000).expect("a clock");
+    core.stopped_since.insert(id(stopped), 0);
+    let robot = inputs.iter().find(|i| i.robot_id == id("R")).expect("R");
+    let sent = sent.iter().map(|node| (*node).to_owned()).collect();
+    let idle = core.idle_with_nowhere(&inputs);
+    let closers = core.closers(&inputs, &idle);
+    let closed = core.closed_yet(robot, &sent, &WaysTried::default(), &inputs, &closers);
+    closed.into_keys().collect()
+}

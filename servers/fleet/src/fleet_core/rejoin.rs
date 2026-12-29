@@ -590,7 +590,8 @@ impl FleetCore {
     ///
     /// As with the first drive of a robot on a link, one that only stands off the node is no
     /// bar, or two stranded on either side of it would keep each other from it for good. Its
-    /// body is: it must be clear of all of the way there. See ADR-103.
+    /// body is: it must be clear of all of the way there, also that of one that has stopped
+    /// for good and holds the node no more. See ADR-103.
     fn rejoin_node_free(
         &mut self,
         robot: Uuid,
@@ -604,10 +605,14 @@ impl FleetCore {
         let mut holds = self.holds_of_others(robot, inputs);
         if let Some(input) = inputs.iter().find(|i| i.robot_id == robot) {
             let mut no_bar = self.no_bar_to(input, std::slice::from_ref(&node.to_owned()), inputs);
-            no_bar.retain(|other| {
+            let clear = |other: &Uuid| {
                 let other = inputs.iter().find(|i| i.robot_id == *other);
                 other.is_some_and(|other| self.clear_of_the_way(input, node, other))
-            });
+            };
+            if !holds.stopped_by(node, robot).all(|other| clear(&other)) {
+                return false;
+            }
+            no_bar.retain(clear);
             holds.without(&no_bar);
         }
         holds.holders_of(node, robot).is_empty()

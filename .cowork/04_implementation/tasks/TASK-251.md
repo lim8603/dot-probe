@@ -38,7 +38,7 @@
   - **읽는 곳** = `/signal/cells`(칸) · `/signal/zones`(목록) · `/signal/drops`(끊긴 자리의 점 · 선 `from` → `to`). 등급의 뜻 · 거르기 · 한도 = `interface_contract.md` §5.3.9. 자리는 모두 지도 m 이고, 칸의 `x` · `y` 는 칸의 가운데 · 한 변 = `window.cell_m`. 시각은 Unix ms.
   - **빈 값** — 목록에 없는 칸 = 로봇이 간 적 없음(자료 없음). `grade: unknown` 과 `median_dbm` · `low_dbm` 의 `null` = 갔으나 신호를 말한 로봇이 없음. 둘 다 「약함」으로 그리지 않는다. `window.observed_since_ms` 의 `null` = 이 지도에서 모은 것이 아직 없음, `window.map_id` 의 `null` = 켠 배치 없음.
   - **매체** — 빼고 부르면 같은 자리에 매체마다 칸이 따로 온다. 문턱이 달라 섞어 그리지 않고 하나를 고르게 한다. `unknown` = 링크를 보고하지 않는 로봇.
-  - **값의 굵기** — dBm · dB 는 5 dB 칸에서 어림한 값이다. `samples` 는 로봇이 머문 시간(초)에 가깝다. `drops_per_hour` 는 `observed_since_ms` 부터 지금까지(적어도 한 시간)로 나눈 것이다. 구역의 `drops: 0` = 신호만으로 음영인 곳.
+  - **값의 굵기** — dBm · dB 는 5 dB 칸에서 어림한 값이다. `samples` 는 로봇이 머문 시간(초)에 가깝다. `drops_per_hour` 는 그 구역의 매체가 기간 안에 처음 들린 때부터 지금까지(적어도 한 시간)로 나눈 것이다. 구역의 `drops: 0` = 신호만으로 음영인 곳.
   - **때** — 배치를 고쳐도 같은 지도면 값이 이어진다. 다른 지도로 바꾼 날은 비어 있는 것이 맞다. `observed_since_ms` 로 「언제부터 모은 지도」를 보인다. 10 분마다 바뀌므로 자주 다시 부르지 않는다.
   - **문구** — 운영 이력 사건 `signal_dead_zone_found`(인자 `medium` · `x` · `y` · `area_m2`)의 세 언어 문구가 필요하다. 없는 동안은 관제의 영문 한 줄이 그대로 보인다.
 - **E 드릴**: robot-sim 주입으로 끊김 장면(이동 중 · 작업 중 · 간헐) 끝에서 끝. **Done (#472)** — `link_loss_drill.py` 장면 1 – 5 · across PASS(23:20 – 23:37 · 드릴 집 W1 · W2 · 관제 고침 `ca90acc3` · `16d28f2d` · `ecb61429` · `21072496` · 로봇 고침 `ac98fdcc` · `a63a4637`).

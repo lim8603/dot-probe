@@ -951,6 +951,26 @@ fn robots_that_give_way_round_one_node_all_get_on() {
     assert!(!ends.keys().any(|end| end.starts_with("stuck")), "{ends:?}");
 }
 
+/// A robot at a fork finds both ways held by robots that stand elsewhere and may not be moved.
+/// It is not sent from the one to the other and back for as long as they stand.
+#[test]
+fn a_robot_whose_two_ways_are_held_is_not_sent_to_and_fro() {
+    for seed in [5_782, 7_990] {
+        let (_, lines) = play(seed, Duration::ZERO);
+        let mut changes: BTreeMap<&str, usize> = BTreeMap::new();
+        for line in lines.lines() {
+            let raised = line.contains("robot_route_changed") && line.contains("AlarmRaised");
+            let source = line.split("\"source\":\"").nth(1);
+            if let Some(source) = source.filter(|_| raised) {
+                let robot = source.split('"').next().unwrap_or_default();
+                *changes.entry(robot).or_default() += 1;
+            }
+        }
+        let most = changes.values().max().copied().unwrap_or_default();
+        assert!(most <= 8, "seed {seed}: {changes:?}");
+    }
+}
+
 #[test]
 fn a_seed_is_one_run() {
     for seed in [2, 4] {

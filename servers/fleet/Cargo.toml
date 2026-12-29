@@ -136,6 +136,8 @@ insecure-plaintext = ["probe-tls/insecure-plaintext"]
 test-support = []
 
 [dev-dependencies]
+# The standard protocols, for the tests that have a robot judge work at a port.
+probe-world = { path = "../../core/probe-world", features = ["seeded-protocols"] }
 # `test-util`: the fleet runs on a paused clock in its own tests.
 tokio = { workspace = true, features = ["test-util"] }
 proptest.workspace = true

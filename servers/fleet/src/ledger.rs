@@ -4,6 +4,7 @@
 //! of every order the fleet took. The Solution database is never used for it,
 //! so a stopped Solution does not stop order intake. See ADR-077.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::str::FromStr as _;
 use std::sync::Arc;
@@ -170,6 +171,22 @@ pub struct Ledger {
 /// Why a fenced write was refused: the lease is no longer this run's. Stable:
 /// the order is answered unavailable and the upstream sends it to the other fleet.
 pub const NOT_THE_HOLDER: &str = "this run no longer holds the active lease";
+
+/// Whether `error` is a fenced write refused as the lease is no longer this run's, not a
+/// ledger that failed: trying it again never works.
+#[must_use]
+pub fn not_the_holder(error: &sqlx::Error) -> bool {
+    matches!(error, sqlx::Error::Protocol(why) if why == NOT_THE_HOLDER)
+}
+
+/// How long the database waits for the next word of a fenced write before it ends the
+/// write's transaction, as `idle_in_transaction_session_timeout` takes it.
+///
+/// A run that freezes in the middle of one would otherwise keep every row it touched, the
+/// lease row among them, until its connection is found dead, and the new holder would wait
+/// for them that long. Shorter than the shortest lease, so they are free by the time the
+/// lease passes on. A live run says its next word at once.
+const FENCED_IDLE: &str = "2s";
 
 /// How often [`Ledger::spawn_check`] asks the database whether it answers.
 pub const HEALTH_CHECK: Duration = Duration::from_secs(5);
@@ -645,15 +662,16 @@ impl Ledger {
         &self.retention
     }
 
-    /// Write every order and withdrawal under `holder`'s lease: the write's
-    /// transaction first takes the lease row with a shared lock and is refused
-    /// with [`NOT_THE_HOLDER`] when the lease is another run's.
+    /// Write what a restart reads back under `holder`'s lease: the write's
+    /// transaction takes the lease row with a shared lock and is refused with
+    /// [`NOT_THE_HOLDER`] when the lease is another run's.
     ///
     /// For a pair that shares this ledger, whose lease is a row in it. A run
     /// that stopped past its lease — its process frozen, its host paused or
     /// asleep, its monotonic clock with it — believes it holds the lease until
-    /// its next renewal is refused, and an order it acknowledged meanwhile would
-    /// sit in a ledger the new active fleet has already restored, run by no one.
+    /// its next renewal is refused. An order it acknowledged meanwhile would
+    /// sit in a ledger the new active fleet has already restored, run by no one,
+    /// and what it still held to write would put older rows over the new fleet's.
     /// The shared lock makes the new holder's taking of the row wait for that
     /// commit, so its restore sees every order acknowledged before it. A pair
     /// with a database each is fenced by synchronous replication instead: the
@@ -667,19 +685,80 @@ impl Ledger {
     /// In `tx`, hold the lease row until the transaction ends, or refuse when
     /// the ledger is fenced and the lease is not the fence's.
     async fn hold_fence(&self, tx: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
-        let Some(holder) = self.fence else {
-            return Ok(());
-        };
-        let held: Option<(i32,)> = sqlx::query_as(
-            "SELECT 1 FROM ledger.fleet_lease \
+        self.ask_fence(
+            tx,
+            "SELECT set_config('idle_in_transaction_session_timeout', $2, true) \
+               FROM ledger.fleet_lease \
               WHERE id = 1 AND holder = $1 AND NOT released \
                 FOR SHARE",
         )
-        .bind(holder)
-        .fetch_optional(&mut *tx)
-        .await?;
+        .await
+    }
+
+    /// Runs `statement`, which bounds `tx` by [`FENCED_IDLE`] on the lease row of the
+    /// fence's run, and refuses when it finds none.
+    async fn ask_fence(
+        &self,
+        tx: &mut sqlx::PgConnection,
+        statement: &'static str,
+    ) -> Result<(), sqlx::Error> {
+        let Some(holder) = self.fence else {
+            return Ok(());
+        };
+        let held: Option<(String,)> = sqlx::query_as(statement)
+            .bind(holder)
+            .bind(FENCED_IDLE)
+            .fetch_optional(&mut *tx)
+            .await?;
         held.map(drop)
             .ok_or_else(|| sqlx::Error::Protocol(NOT_THE_HOLDER.to_owned()))
+    }
+
+    /// Begin a write of what a restart reads back, to be ended with
+    /// [`commit_fenced`](Self::commit_fenced). On a fenced ledger whose lease is another
+    /// run's it is refused here, before it takes a row the new holder may be writing.
+    pub(crate) async fn begin_fenced(
+        &self,
+    ) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        self.ask_fence(
+            &mut tx,
+            "SELECT set_config('idle_in_transaction_session_timeout', $2, true) \
+               FROM ledger.fleet_lease \
+              WHERE id = 1 AND holder = $1 AND NOT released",
+        )
+        .await?;
+        Ok(tx)
+    }
+
+    /// Commit `tx` if the lease is still the fence's, and nothing of it otherwise.
+    ///
+    /// The lease row is held from here to the commit alone: held for the whole of a long
+    /// batch, it would keep the lease's own renewal waiting until the lease ran out.
+    pub(crate) async fn commit_fenced(
+        &self,
+        mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error> {
+        self.hold_fence(&mut tx).await?;
+        tx.commit().await
+    }
+
+    /// Marks the events `seqs` as sent to the upstream, so no restart sends them again.
+    /// On a fenced ledger whose lease is another run's it marks none: which of them the
+    /// upstream is still owed is the new holder's to say.
+    pub(crate) async fn mark_sent(&self, seqs: &[i64]) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE ledger.order_events SET upstream_sent_at = now() \
+              WHERE seq = ANY($1) \
+                AND ($2::uuid IS NULL OR EXISTS ( \
+                     SELECT 1 FROM ledger.fleet_lease \
+                      WHERE id = 1 AND holder = $2 AND NOT released))",
+        )
+        .bind(seqs)
+        .bind(self.fence)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// Days a finished order is kept and answered for.
@@ -915,6 +994,64 @@ fn submitted_json(order: &HostOrder) -> serde_json::Value {
     let mut submitted = order.clone();
     submitted.order_id = None;
     serde_json::to_value(submitted).unwrap_or_default()
+}
+
+/// Whether `held`, an order as the ledger has it, was submitted as `body` is. Its payload is
+/// named as every door takes it now, whichever build wrote it down.
+fn is_submitted_as(held: &serde_json::Value, body: &serde_json::Value) -> bool {
+    let mut held = held.clone();
+    if let Some(fields) = held.as_object_mut()
+        && let Some(serde_json::Value::String(kept)) = fields.remove("payload_id")
+        && let Some(id) = crate::persist::payload_id_kept(kept)
+    {
+        fields.insert("payload_id".to_owned(), id.into());
+    }
+    held == *body
+}
+
+/// `text` without a NUL, which `PostgreSQL` keeps in no text and refuses the row for.
+///
+/// People and robots put words of their own into the rows (where a payload is, why a robot
+/// refuses work, what it calls its slots), and a refused row does more than wait: the order
+/// writer pauses after each failure, and every robot's next command waits for the ledger.
+/// So whatever is not the ledger's own word goes through here, or [`without_nul`], as it is
+/// written.
+pub(crate) fn text_without_nul(text: &str) -> Cow<'_, str> {
+    if text.contains('\0') {
+        Cow::Owned(text.replace('\0', ""))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// Takes every NUL out of the text in `json`, the names of its fields among it; see
+/// [`text_without_nul`].
+pub(crate) fn without_nul(json: &mut serde_json::Value) {
+    match json {
+        serde_json::Value::String(text) if text.contains('\0') => text.retain(|c| c != '\0'),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(without_nul),
+        serde_json::Value::Object(fields) => {
+            if fields.keys().any(|name| name.contains('\0')) {
+                let named = std::mem::take(fields).into_iter();
+                fields.extend(named.map(|(name, of)| (name.replace('\0', ""), of)));
+            }
+            fields.values_mut().for_each(without_nul);
+        }
+        _ => {}
+    }
+}
+
+/// Whether a NUL stands in the text in `json`, the names of its fields among it: the ledger
+/// could not hold it as it was given.
+pub(crate) fn holds_nul(json: &serde_json::Value) -> bool {
+    match json {
+        serde_json::Value::String(text) => text.contains('\0'),
+        serde_json::Value::Array(items) => items.iter().any(holds_nul),
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .any(|(name, of)| name.contains('\0') || holds_nul(of)),
+        _ => false,
+    }
 }
 
 /// Writes an act on an order, a person's when `actor` is given; see
@@ -1175,8 +1312,8 @@ impl Ledger {
         .bind(medium)
         .bind(link.and_then(|l| l.signal_dbm))
         .bind(link.and_then(|l| l.quality_db))
-        .bind(link.and_then(|l| l.attach_id.clone()))
-        .bind(drop.map.as_deref())
+        .bind(link.and_then(|l| l.attach_id.as_deref().map(text_without_nul)))
+        .bind(drop.map.as_deref().map(text_without_nul))
         .bind(drop.rebooted)
         .execute(&self.pool)
         .await?;
@@ -1221,7 +1358,7 @@ impl Ledger {
         sqlx::query(
             "INSERT INTO ledger.door_closures (door_id, actor_sub, actor_role) VALUES ($1, $2, $3)",
         )
-        .bind(door)
+        .bind(text_without_nul(door))
         .bind(&actor.sub)
         .bind(&actor.role)
         .execute(&self.pool)
@@ -1306,7 +1443,7 @@ impl Ledger {
             .fetch_optional(&self.pool)
             .await?;
             match held {
-                Some((held_id, Some(held_body), open)) if held_body == body => {
+                Some((held_id, Some(held_body), open)) if is_submitted_as(&held_body, &body) => {
                     return Ok(Admission::Resubmitted {
                         order_id: held_id,
                         open,
@@ -1749,12 +1886,13 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// Any database error; nothing is written then.
+    /// Any database error, or [`NOT_THE_HOLDER`] on a fenced ledger whose lease
+    /// is another run's; nothing is written then.
     pub async fn save_snapshots(
         &self,
         rows: &[crate::fleet_core::OrderLedgerRow],
     ) -> Result<(), sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_fenced().await?;
         for row in rows {
             sqlx::query(
                 "UPDATE ledger.orders
@@ -1768,7 +1906,7 @@ impl Ledger {
             .execute(&mut *tx)
             .await?;
         }
-        tx.commit().await
+        self.commit_fenced(tx).await
     }
 
     /// Record that run `epoch` finished its shutdown sequence.

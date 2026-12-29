@@ -203,7 +203,11 @@ pub struct Task {
     at_port: bool,
     /// The identifier of the payload this drop put down, where the robot came to the mission
     /// with it aboard and it is known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::persist::read_payload_id_if_any"
+    )]
     brought: Option<String>,
     /// Whether a try of this pick or drop before this one was taken for done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -531,6 +535,13 @@ impl Task {
     /// Notes whether the robot's load sensor bears this pick or drop out.
     pub(crate) fn note_load_agreed(&mut self, agreed: bool) {
         self.load_agreed = agreed;
+    }
+
+    /// Notes that neither the equipment's signals nor a sensor bears this pick or drop out.
+    pub(crate) fn note_borne_out_by_nothing(&mut self) {
+        self.signalled = false;
+        self.port_senses = false;
+        self.load_agreed = false;
     }
 
     /// Whether this pick, as it went out last, asked the robot to read the payload.

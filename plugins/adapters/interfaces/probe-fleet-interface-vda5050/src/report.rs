@@ -14,7 +14,7 @@ use probe_fleet_interface::state::{
 use uuid::Uuid;
 
 use crate::messages::{ActiveEmergencyStop, ErrorLevel, MapStatus, OperatingMode, State};
-use crate::order::task_of;
+use crate::order::{open_cancel_in, task_of};
 
 /// How far the robot is with the order the adapter sent it. The state itself
 /// counts nodes of the order, which only the sender can place on the route.
@@ -79,6 +79,7 @@ pub fn robot_state(state: &State, robot_id: Uuid, progress: Progress) -> RobotSt
         z: None,
         speed_cap: None,
         awaits_route: false,
+        work_left: has_work_left(state) || open_cancel_in(state).is_some(),
         alarms: alarms(state),
         doors_left_open: Vec::new(),
         system_reset_refusals: Vec::new(),
@@ -99,16 +100,21 @@ pub fn robot_state(state: &State, robot_id: Uuid, progress: Progress) -> RobotSt
 /// it is done with, so the id alone does not say it is at work.
 fn task_under_way(state: &State) -> Option<Uuid> {
     let (task, _) = task_of(&state.order_id)?;
+    has_work_left(state).then_some(task)
+}
+
+/// Whether the robot has nodes, links or actions of an order left, whoever gave it.
+pub(crate) fn has_work_left(state: &State) -> bool {
     let ended = |a: &crate::messages::ActionState| {
         matches!(
             a.action_status,
             crate::messages::ActionStatus::Finished | crate::messages::ActionStatus::Failed
         )
     };
-    let idle = state.node_states.is_empty()
+    let over = state.node_states.is_empty()
         && state.edge_states.is_empty()
         && state.action_states.iter().all(ended);
-    (!idle).then_some(task)
+    !over
 }
 
 /// The map the robot is on, or the one it has switched on when it does not say

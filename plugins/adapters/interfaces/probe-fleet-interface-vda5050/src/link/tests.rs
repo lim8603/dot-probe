@@ -1025,6 +1025,48 @@ fn a_late_cancel_by_name_does_not_bring_back_an_order_that_is_over() {
     }
 }
 
+/// The end of an order is told once, whatever becomes of the ones after it: one that never got
+/// to the robot and is called off leaves it naming the order before, and at a cancel of that
+/// one it comes to late.
+#[test]
+fn an_order_lost_on_its_way_does_not_have_the_end_before_it_told_again() {
+    for lost in [1, 3, 12] {
+        let mut bench = Bench::ready();
+        let work = task(&["A", "B", "C"], 2);
+        let _ = bench.dispatch(&work);
+        let order = bench.orders().remove(0);
+        bench.hold(&order, 0);
+        bench.interrupt(&Interrupt::CancelTask {
+            task_id: work.task_id,
+        });
+        let id = bench.instant_of("cancelOrder");
+        bench.clear_order();
+        assert_eq!(bench.failure(), CANCELLED);
+
+        for n in 0..lost {
+            let mut next = task(&["A", "B"], 1);
+            next.task_id = Uuid::from_u128(8 + n);
+            let _ = bench.dispatch(&next);
+            assert_eq!(bench.orders().len(), 1);
+            bench.interrupt(&Interrupt::CancelTask {
+                task_id: next.task_id,
+            });
+            let refused = bench.instant_of("cancelOrder");
+            bench.lists("cancelOrder", &refused, "FAILED");
+            bench.say();
+            let ended: Vec<Uuid> = bench.events().iter().map(RobotTaskEvent::task_id).collect();
+            assert_eq!(ended, [next.task_id], "the end of the one before was told");
+        }
+
+        bench.lists("cancelOrder", &id, "RUNNING");
+        bench.say();
+        assert_eq!(bench.report().executing_task, None);
+        bench.state["instantActionStates"] = json!([]);
+        bench.say();
+        assert!(bench.events().is_empty());
+    }
+}
+
 /// An order that is called off and over for the fleet is taken up all the same when the robot
 /// starts it late, with the cancel it is at by then.
 #[test]

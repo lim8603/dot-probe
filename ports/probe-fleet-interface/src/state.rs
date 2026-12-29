@@ -394,6 +394,11 @@ pub struct RobotStateUpdated {
     /// it is. Only the robot judges that; `false` on one that does not say. See ADR-018.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub awaits_route: bool,
+    /// The robot has work left that [`executing_task`](Self::executing_task) may not name, an
+    /// order somebody else gave it or a cancel it is not through with: free to go again, it may
+    /// drive on for that by itself. `false` on a robot that takes work from the fleet alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub work_left: bool,
     /// The map `x` / `y` / `theta` are in, by the name a layout carries
     /// ([`LayoutRef::map`](crate::LayoutRef::map)). `None` on a robot that does
     /// not say. See ADR-113.
@@ -536,6 +541,7 @@ impl RobotStateUpdated {
             z: None,
             speed_cap: None,
             awaits_route: false,
+            work_left: false,
             alarms: Vec::new(),
             doors_left_open: Vec::new(),
             system_reset_refusals: Vec::new(),

@@ -127,6 +127,7 @@ pub struct Mission {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PayloadSettlement {
     /// The payload's identifier.
+    #[serde(deserialize_with = "crate::persist::read_payload_id")]
     pub payload_id: String,
     /// The robot the work was held on.
     pub robot_id: Uuid,
@@ -144,6 +145,7 @@ pub struct PayloadConfirmation {
     /// And its try.
     pub attempt: u32,
     /// The identifier the person entered.
+    #[serde(deserialize_with = "crate::persist::read_payload_id")]
     pub payload_id: String,
     /// Who: the access token's subject. `None` where that is not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,7 +158,7 @@ pub struct PayloadConfirmation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskScan {
     /// What the robot reported.
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "crate::persist::read_scan")]
     pub report: ScanReport,
     /// The robot that reported it.
     pub robot_id: Uuid,

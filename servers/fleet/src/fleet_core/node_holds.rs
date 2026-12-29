@@ -6,7 +6,7 @@ use super::{
     NodeHolds, Place, ReleaseStep, RobotInput, RouteGraph, RouteNode, RouteProgress, RouteRelease,
     RouteSent, Shadows, Spot, TaskSpec, TrafficTurn, UNLIMITED_LINK_SPEED_MPS, Uuid, WaitKind,
     WaitedFor, WorldContext, ZONE_BOX_SLACK_M, Zone, ZoneBox, ZoneOccupancy, distance, door_spans,
-    keep_out_of_doors, node_constraint, robot_outline, stopping_way,
+    keep_out_of_doors, node_constraint, robot_outline, standing_on, stopping_way,
 };
 /// How close two zone entries along a robot's way are taken as one crossing,
 /// in metres: edges drawn to meet, apart only by rounding.
@@ -825,7 +825,7 @@ impl NodeHolds {
         }
     }
 
-    /// Lets go what the robots `gone` hold.
+    /// Lets go what the robots `gone` hold, but the links they have stopped on.
     pub(super) fn without(&mut self, gone: &HashSet<Uuid>) {
         let stays = |robot: &Uuid| !gone.contains(robot);
         for holders in self.nodes.values_mut().chain(self.kept_clear.values_mut()) {
@@ -927,7 +927,7 @@ impl NodeHolds {
     /// that its way reaches with its centre within `along_m` of the link (m
     /// from `from`), where the two would interfere: on such a node or let
     /// drive to it, a robot stands in the way of one driving that stretch. One
-    /// it has passed no longer does.
+    /// it has passed no longer does. So does one that has stopped on that stretch of the link.
     pub(super) fn across_link(
         &self,
         from: &str,
@@ -948,7 +948,23 @@ impl NodeHolds {
                 }
             }
         }
+        for (other, at) in self.stopped_on.get(&link).into_iter().flatten() {
+            let ahead = along_m.0 <= at.to_m && at.from_m <= along_m.1;
+            if *other != robot && ahead && !holders.contains(other) {
+                holders.push(*other);
+            }
+        }
         holders
+    }
+
+    /// The robots other than `robot` that have stopped on a link that ends at `node`, whether
+    /// they hold it or not.
+    pub(super) fn stopped_by(&self, node: &str, robot: Uuid) -> impl Iterator<Item = Uuid> {
+        let links = self.stopped_on.iter();
+        links
+            .filter(move |((from, to), _)| from == node || to == node)
+            .flat_map(|(_, stopped)| stopped.iter().map(|(other, _)| *other))
+            .filter(move |other| *other != robot)
     }
 
     /// The robots other than `robot` that hold the node at the end of the link of `place`,
@@ -981,6 +997,45 @@ impl NodeHolds {
             self.take(from, robot);
             self.take(to, robot);
             self.take_link(from, to, robot);
+            if let Some((lane, _)) = world.lanes.link(from, to) {
+                self.take_lane(lane, robot, None);
+            }
+        }
+    }
+
+    /// Takes for `robot`, stopped at `spot` on a link for a person to see to, what its body
+    /// keeps others from: the link where it stands, each end of it nearer than `clear_m`, the
+    /// nodes beside it there, and the lanes of its links both ways, which it bars. The ends it
+    /// stands clear of are free: it sets off for one only once nobody holds it.
+    pub(super) fn take_where_it_stopped(
+        &mut self,
+        spot: &Spot,
+        clear_m: f64,
+        robot: Uuid,
+        world: &WorldContext,
+    ) {
+        let (x, y) = spot.position;
+        let own = self.outlines.get(&robot).copied();
+        for link in &world.links_under(spot) {
+            let (from, to) = link;
+            for end in [from, to] {
+                let clear = world
+                    .drawn()
+                    .get_node(end)
+                    .is_some_and(|node| (x - node.position.x).hypot(y - node.position.y) > clear_m);
+                if !clear {
+                    self.take(end, robot);
+                }
+            }
+            let at = standing_on(world.drawn(), link, x, y).unwrap_or_else(|| Place {
+                link: link.clone(),
+                from_m: f64::NEG_INFINITY,
+                to_m: f64::INFINITY,
+            });
+            let along_m = (at.from_m, at.to_m);
+            self.take_beside(link, robot, |partner| partner.within(own, None, along_m));
+            let stopped = self.stopped_on.entry(link.clone()).or_default();
+            stopped.push((robot, at));
             if let Some((lane, _)) = world.lanes.link(from, to) {
                 self.take_lane(lane, robot, None);
             }

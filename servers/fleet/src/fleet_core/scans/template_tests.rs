@@ -189,6 +189,35 @@ fn a_payload_of_a_template_stopped_where_it_was_sent_turns_back() {
     assert_eq!(settled, Ok(PayloadPlace::Destination { target }));
 }
 
+/// One to be left aboard has no place of its own to turn back to, whatever was put down
+/// before it: stopped on the way a person sent it, it goes nowhere by itself.
+#[test]
+fn a_last_payload_with_no_drop_stopped_where_it_was_sent_goes_nowhere() {
+    for run_by in [Run::by_template, Run::naming] {
+        let mut run = run_by(core(), &TWICE[..3], NAMED);
+        run.until("pick", 2);
+        let pick = run.on.as_ref().expect("on the pick").0;
+        run.reads = Some(reading(pick, WRONG));
+        run.does_it();
+        run.tick();
+        run.stands_held_at_the_wait_node();
+        redirects(&mut run, "P-NEW").expect("sent on");
+        run.until("drop", 1);
+        let mission = run.mission();
+        run.core.cancel_mission(mission).expect("taken");
+        let (drop, _) = run.on.take().expect("the drop");
+        run.fails(drop, probe_fleet_interface::CANCELLED, None);
+        let mut loaded = run.input();
+        loaded.reported_load = Some(true);
+        run.core.begin_tick(&[loaded]);
+        run.core.finish_tick();
+        let tasks = run.core.missions()[0].dag().tasks().iter();
+        let left = tasks.filter(|t| t.state() != TaskState::Completed);
+        let left: Vec<_> = left.map(|t| (t.task_type(), t.target())).collect();
+        assert_eq!(left, [], "by its order it is put down nowhere");
+    }
+}
+
 /// Told before the payload is aboard, or on the way with the right one, the order completes
 /// at the new place. A move told its steps does too, and says where it goes in its own intent.
 #[test]

@@ -597,7 +597,7 @@ impl FleetCore {
     /// from where it stands is no case of it: an alarm of its own tells of that.
     fn has_no_way(&self, robot: Uuid, spec: &TaskSpec, inputs: &[RobotInput]) -> bool {
         let input = inputs.iter().find(|i| i.robot_id == robot && i.localized);
-        let to = spec.target.as_ref().map(TaskBinding::place);
+        let to = bound_for(spec);
         let world = self.world.as_ref();
         world
             .zip(input)
@@ -611,7 +611,7 @@ impl FleetCore {
     /// at none of the dock's nodes, and sent the work without one it would fail it.
     fn needs_a_way_to_its_dock(&self, robot: Uuid, spec: &TaskSpec, inputs: &[RobotInput]) -> bool {
         let input = inputs.iter().find(|i| i.robot_id == robot);
-        let to = spec.target.as_ref().map(TaskBinding::place);
+        let to = bound_for(spec);
         let world = self.world.as_ref();
         world
             .zip(input)
@@ -714,7 +714,8 @@ impl FleetCore {
                     ROUTE_UNAVAILABLE_CODE,
                     AlarmGrade::Warning,
                     "a robot's drive has no route to its target and waits — check nodes and \
-                     links switched off since the order was taken; it clears once a route is found",
+                     links switched off since the order was taken, and whether the robot stands \
+                     askew in the dock, to be driven out by hand; it clears once a route is found",
                     "fleet",
                     now_ms,
                 )
@@ -1042,7 +1043,7 @@ impl FleetCore {
             let Some(world) = self.world.as_ref() else {
                 return Routed::Planned(spec);
             };
-            let Some(target) = spec.target.as_ref().map(|t| t.place().to_owned()) else {
+            let Some(target) = bound_for(&spec).map(str::to_owned) else {
                 return Routed::Planned(spec);
             };
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id) else {
@@ -1062,7 +1063,7 @@ impl FleetCore {
                 return Routed::Failed(
                     spec,
                     PlanError::UnknownNode(format!(
-                        "where robot {robot_id} stands, it can set off for no node without turning"
+                        "where robot {robot_id} stands, no way to its target begins"
                     )),
                 );
             };
@@ -1871,6 +1872,16 @@ fn stands_by_refusing(input: &RobotInput, reason: &str) -> bool {
     !input.silent
         && own.any(|(_, code)| raises(code))
         && !EMERGENCY_STOPPED_BY.iter().any(|code| raises(code))
+}
+
+/// Where `spec` takes its robot: the port it is to pick or drop at, for the drive that leads to
+/// that work as well, or else its target. A robot may stand so at the node of both that it can
+/// charge there, or go on, and not begin that work.
+fn bound_for(spec: &TaskSpec) -> Option<&str> {
+    let step = spec.equipment.as_ref();
+    let port = step.filter(|step| step.direction.is_some());
+    let port = port.map(|step| step.port.as_str());
+    port.or_else(|| spec.target.as_ref().map(TaskBinding::place))
 }
 
 #[cfg(test)]

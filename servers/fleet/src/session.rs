@@ -103,8 +103,9 @@ pub struct RobotSession {
     link_drops: Vec<LinkDrop>,
     /// The map the fleet runs on.
     map: Option<Arc<str>>,
-    /// The one it ran on when the last report came.
-    heard_on: Option<Arc<str>>,
+    /// The one the robot's last place ([`RobotSnapshot::last_place`]) is on; `None` where that
+    /// is not known.
+    placed_on: Option<Arc<str>>,
     /// Reports for the signal map since the last [`Self::take_signal_notes`].
     signal_notes: Vec<SignalNote>,
     place_check: PlaceCheck,
@@ -175,7 +176,7 @@ impl RobotSession {
             link_drop_gap: Duration::from_secs(LinkNotes::default().link_drop_gap_secs),
             link_drops: Vec::new(),
             map: None,
-            heard_on: None,
+            placed_on: None,
             signal_notes: Vec::new(),
             place_check: PlaceCheck::default(),
         }
@@ -270,7 +271,11 @@ impl RobotSession {
         if let Some(doubt) = &known.doubt {
             self.snapshot.doubt_place(doubt.clone());
         }
+        let on = known.map.as_deref().map(Arc::from);
         let taken = self.place_check.was_on(known, new_place_after);
+        if taken {
+            self.placed_on = on;
+        }
         // Held at its own word until now, it is held there from now on.
         if taken && self.snapshot.placing.unsure.is_some() {
             self.snapshot.last_place = self.place_check.stands();
@@ -373,6 +378,9 @@ impl RobotSession {
         let placing = self.place_check.take(&said, clock::now());
         let at = said.at.filter(|_| !placing.elsewhere);
         self.note_link_drop(at, state);
+        if at.is_some() && (!placing.settling || placing.at_its_word) {
+            self.placed_on.clone_from(&self.map);
+        }
         self.note_signal(at.filter(|_| !placing.settling), state);
         self.snapshot.apply_checked(state, placing);
         self.take_completions(&state.completed_tasks);
@@ -532,7 +540,7 @@ impl RobotSession {
             from,
             to: at.unwrap_or(from),
             link_before: self.snapshot.link.clone(),
-            map: self.heard_on.clone(),
+            map: self.placed_on.clone(),
             rebooted: self.booted_before(state),
         });
     }
@@ -551,7 +559,6 @@ impl RobotSession {
     /// noted too: how long robots were heard from a place is what its drops are
     /// measured by.
     fn note_signal(&mut self, at: Option<(f64, f64)>, state: &RobotStateUpdated) {
-        self.heard_on.clone_from(&self.map);
         let (Some(at), Some(map)) = (at, &self.map) else {
             return;
         };
@@ -1789,6 +1796,69 @@ mod tests {
                 (Some("floor"), rebooted),
                 "{after}"
             );
+        }
+    }
+
+    /// A place goes with the map it was believed on. A robot not localized since the fleet
+    /// changed its map was last seen on the one before: a drop of its link then marks no spot
+    /// of the new one, whether the robot names its map or not.
+    #[test]
+    fn a_link_drop_of_a_robot_not_placed_on_the_new_map_is_none_of_it() {
+        for names in [false, true] {
+            let (mut session, _events, states) = session();
+            let robot = session.robot_id();
+            let hears = |session: &mut RobotSession, on: &str, x: f64, localized: bool| {
+                let run_state = probe_fleet_interface::RobotRunState::Idle;
+                let mut state = RobotStateUpdated::new(robot, x, 1.0, 0.0, run_state);
+                state.localized = localized;
+                state.map_id = names.then(|| on.to_owned());
+                states.send(state).unwrap();
+                session.reconcile();
+                let drops = session.take_link_drops();
+                let told = |d: &LinkDrop| (d.from.0, d.map.as_deref().map(str::to_owned));
+                drops.iter().map(told).collect::<Vec<_>>()
+            };
+            let quiet = |session: &mut RobotSession| {
+                session.last_heard = Instant::now().checked_sub(2 * DROP_GAP);
+            };
+            let was = |x: f64, map: &str| [(x, Some(map.to_owned()))];
+
+            session.set_map(Some("floor".to_owned()));
+            assert_eq!(hears(&mut session, "floor", 5.0, true), []);
+            session.set_map(Some("upper".to_owned()));
+            assert_eq!(hears(&mut session, "upper", 0.0, false), []);
+            quiet(&mut session);
+            let drops = hears(&mut session, "upper", 0.0, false);
+            assert_eq!(drops, was(5.0, "floor"), "names its map: {names}");
+            quiet(&mut session);
+            let drops = hears(&mut session, "upper", 7.0, true);
+            assert_eq!(drops, was(5.0, "floor"), "names its map: {names}");
+        }
+    }
+
+    /// A robot whose first place on the map has yet to hold is on it all the same: at its own
+    /// word, or where the fleet run before knew it to be.
+    #[test]
+    fn a_link_drop_of_a_robot_not_believed_yet_is_on_its_map() {
+        for (known, from) in [(None, 5.0), (Some((90.0, 0.0)), 90.0)] {
+            let (mut session, _events, states) = session();
+            session = session.with_first_place_checked();
+            session.set_map(Some("floor".to_owned()));
+            if known.is_some() {
+                let known = Known {
+                    place: known,
+                    map: Some("floor".to_owned()),
+                    ..Known::default()
+                };
+                session.was_on(known, Duration::from_mins(1));
+            }
+            hears_it_on(&mut session, &states, Some("floor"));
+            assert!(session.snapshot().placing.settling);
+            session.last_heard = Instant::now().checked_sub(2 * DROP_GAP);
+            hears_it_on(&mut session, &states, Some("floor"));
+            let drops = session.take_link_drops();
+            let told = drops.iter().map(|d| (d.from.0, d.map.as_deref()));
+            assert_eq!(told.collect::<Vec<_>>(), [(from, Some("floor"))]);
         }
     }
 

@@ -40,6 +40,7 @@ use speed::Rolling;
 mod let_on_beside;
 mod seed;
 mod speed;
+mod two_ways;
 
 /// Ticks with nobody moving after which a run counts as stuck.
 const PATIENCE: u32 = 40;
@@ -448,6 +449,8 @@ struct Scene {
     speed_cap: SpeedCapMode,
     /// The robots whose model the fleet knows, each with it.
     models: Vec<(&'static str, &'static str)>,
+    /// The robots that stand at no node, each with where (m).
+    off_nodes: Vec<(&'static str, (f64, f64))>,
 }
 
 impl Scene {
@@ -472,6 +475,7 @@ impl Scene {
             tops: Vec::new(),
             speed_cap: SpeedCapMode::Off,
             models: Vec::new(),
+            off_nodes: Vec::new(),
         }
     }
 
@@ -597,6 +601,11 @@ impl Scene {
         self.graph
             .nodes()
             .map(|n| (n.id.clone(), (n.position.x, n.position.y)))
+            .chain(
+                self.off_nodes
+                    .iter()
+                    .map(|(name, at)| ((*name).to_owned(), *at)),
+            )
             .collect()
     }
 
@@ -668,6 +677,14 @@ impl Scene {
     fn idle(mut self, name: &'static str, node: &'static str) -> Self {
         self.robots.push((name, vec![(LIMIT, vec![node])]));
         self
+    }
+
+    /// A robot that stands faulted for good at the point `at` (m), off every node, under its
+    /// own name as its place.
+    fn broken_down_at(self, name: &'static str, at: (f64, f64)) -> Self {
+        let mut scene = self.idle(name, name).faulted(name, 0, LIMIT);
+        scene.off_nodes.push((name, at));
+        scene
     }
 
     fn run(&self, reversed: bool) -> Outcome {
@@ -5254,6 +5271,40 @@ fn a_zone_a_faulted_robot_stands_in_is_gone_round() {
         let outcome = scene.run_whole(reversed);
         assert!(outcome.clash.is_none(), "{outcome:#?}");
         assert!(outcome.finished.contains_key("R"), "{outcome:#?}");
+    }
+}
+
+/// Both ways on lead through a zone one robot at a time drives, and in each a robot has
+/// faulted beside the way. The robot that waits is not sent from the one zone to the other
+/// and back: it stands, and says what holds it.
+#[test]
+fn a_robot_is_not_sent_to_and_fro_between_two_zones_with_a_faulted_robot_in_each() {
+    let (mut nodes, mut links) = two_lines_side_by_side(&[1, 2, 5]);
+    nodes.extend([
+        at("X0", 3.0, -1.0),
+        at("X1", 3.0, -3.0),
+        at("Y0", 3.0, 2.0),
+        at("Y1", 3.0, 4.0),
+    ]);
+    links.extend([link("X0X1", "X0", "X1"), link("Y0Y1", "Y0", "Y1")]);
+    let zone = |id: &str, from: f64, to: f64| Zone {
+        polygon: Polygon::new(vec![[10.0, from], [14.0, from], [14.0, to], [10.0, to]]),
+        ..square_zone(id, 0.0, 0.0)
+    };
+    let zones = vec![zone("Z", -6.0, 1.5), zone("Y", 2.5, 10.0)];
+    let scene = Scene::new(nodes, &links, zones)
+        .staying()
+        .sent("H", &["X0", "X1"])
+        .sent("K", &["Y0", "Y1"])
+        .sent("R", &["N0", "N1", "N2", "N3", "N4", "N5"])
+        .faulted("H", 0, LIMIT)
+        .faulted("K", 0, LIMIT);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.stuck.contains_key("R"), "{outcome:#?}");
+        let sent = outcome.cancels.get("R").copied().unwrap_or_default();
+        assert!(sent <= 1, "{outcome:#?}");
     }
 }
 

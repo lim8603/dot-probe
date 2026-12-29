@@ -7,7 +7,7 @@ use super::super::super::{
     DEFAULT_CLAIM_WINDOW_MS, GiveWayTo, HostOrderState, RobotFaultState, SitePolicy,
 };
 use super::bench::{PICK_AND_DROP, Site};
-use probe_fleet_interface::EMERGENCY_STOP;
+use probe_fleet_interface::{AlarmGrade, AlarmRecovery, EMERGENCY_STOP, ReportedAlarm};
 use probe_host_interface::HostStepKind::{Drop, Pick, WorkInstruction};
 use probe_host_interface::{
     HostEndReason, HostOrder, HostOrderStep, HostPayloadLocation, OrderIntent,
@@ -37,6 +37,30 @@ fn a_robot_that_waits_with_a_payload_is_no_other_robot_for_the_work() {
         let own = site.sent.iter().filter(|s| s.robot == site.bots[0].id);
         let times = if has_its_drop { 1 } else { 2 };
         assert_eq!(own.count(), times, "has its drop: {has_its_drop}");
+    }
+}
+
+/// A robot at other work under an alarm that has it take none is no other robot for this one: what
+/// it does ends by itself, and its alarm does not. An alarm that keeps no work from it is no such.
+#[test]
+fn a_robot_whose_alarm_refuses_work_is_no_other_robot_for_the_work() {
+    for (grade, times) in [(AlarmGrade::Danger, 2), (AlarmGrade::Warning, 1)] {
+        let mut site = Site::new(PICK_AND_DROP);
+        site.first_on_its_way();
+        assert!(site.bots[1].on.is_some(), "at other work");
+        site.bots[1].alarms = vec![ReportedAlarm {
+            code: "LIFT_STUCK".to_owned(),
+            grade,
+            message: String::new(),
+            recovery: AlarmRecovery::default(),
+            blocks_work: None,
+            category: None,
+            params: std::collections::BTreeMap::new(),
+        }];
+        site.bots[0].fails("path_failed");
+        site.wait(30_000);
+        let own = site.sent.iter().filter(|s| s.robot == site.bots[0].id);
+        assert_eq!(own.count(), times, "{grade:?}");
     }
 }
 

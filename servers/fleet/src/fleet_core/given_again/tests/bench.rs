@@ -9,6 +9,7 @@ use super::super::super::{
     RobotTaskEvent, TickDecision, Uuid, capability,
 };
 use crate::host_queue::QueuedHost;
+use probe_fleet_interface::ReportedAlarm;
 use probe_host_interface::HostStepKind::{Drop, Pick};
 use probe_host_interface::{
     HostOrder, HostOrderStep, HostStepKind, HostSystem, OrderIntent, OrderStatusReport,
@@ -51,6 +52,7 @@ pub(super) struct Bot {
     pub(super) load: Option<bool>,
     /// Why it refuses what it is sent.
     pub(super) refuses: Option<&'static str>,
+    pub(super) alarms: Vec<ReportedAlarm>,
 }
 
 /// One task of the order as it went to a robot that took it.
@@ -92,6 +94,7 @@ impl Bot {
             fault: RobotFaultState::None,
             load: None,
             refuses: None,
+            alarms: Vec::new(),
         }
     }
 
@@ -105,7 +108,8 @@ impl Bot {
         }
         let on = self.on.as_ref().map(|(task, _)| *task);
         let on = on.filter(|_| !self.unheard);
-        let fit = self.fault == RobotFaultState::None && !self.silent && !self.unheard;
+        let refuses = self.alarms.iter().any(ReportedAlarm::refuses_work);
+        let fit = self.fault == RobotFaultState::None && !self.silent && !self.unheard && !refuses;
         RobotInput {
             position: self.at,
             available: (self.free || self.takes_busy) && on.is_none() && fit,
@@ -118,6 +122,7 @@ impl Bot {
             reported_completed: self.completed.clone(),
             reported_fault: self.fault,
             reported_load: self.load,
+            reported_alarms: self.alarms.clone(),
             task_events: if self.silent {
                 Vec::new()
             } else {

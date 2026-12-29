@@ -341,7 +341,7 @@ struct ClosedHop {
 /// may take it into ([`WorldContext::exits`]).
 #[derive(Debug, Clone, Copy)]
 enum Bound<'a> {
-    /// To this node: a restricted zone holding it lets the robot in.
+    /// To this node, or to work at this port: a restricted zone holding it lets the robot in.
     To(&'a str),
     /// To a node outside every zone routes keep out of: no restricted zone lets
     /// it in.
@@ -591,8 +591,12 @@ struct NodeHolds {
     /// with there.
     beside_links: HashMap<String, Vec<(Uuid, LinkEnds)>>,
     lanes: HashMap<usize, Vec<(Uuid, Option<bool>)>>,
+    /// Link → the robots that have stopped on it, each with where along it. Any other on a
+    /// link holds the nodes at its ends, which keeps the rest off the link; these do not (see
+    /// [`Self::take_where_it_stopped`]).
+    stopped_on: HashMap<LinkKey, Vec<(Uuid, Place)>>,
     /// The links each robot stands on with no route, for which alone it holds their lanes both
-    /// ways: it sets off by a node at an end of such a link, which it holds as well.
+    /// ways: it sets off by a node at an end of such a link, and only once nobody holds that.
     stood_on: HashMap<Uuid, Vec<LinkKey>>,
     /// The robots on their way aside, out of the way of others. See [`Self::leads_away`].
     giving_way: HashSet<Uuid>,
@@ -663,6 +667,7 @@ struct SentOff {
     /// The least of that way it has had left to drive, m.
     left_m: f64,
     /// For how long it has come no nearer, ms, but for the time it stood for a reason of its own.
+    /// Of no meaning before it is called off again, with [`times`](Self::times) at none.
     no_nearer_ms: u64,
     /// Up to when that is counted, sim ms.
     counted_to: u64,
@@ -1759,6 +1764,10 @@ pub struct RobotInput {
     /// route, as a person moved it, and waits for another. Its own word alone: the fleet
     /// does not judge it by where the robot stands. See ADR-018.
     pub awaits_route: bool,
+    /// Whether the robot says that it has work left which
+    /// [`reported_executing`](Self::reported_executing) may not name: free to go again, it may
+    /// drive on for that by itself.
+    pub work_left: bool,
     /// Whether the robot reports a protective field breached: it stands until
     /// the field stays clear. An observation, not a fault. See ADR-097.
     pub field_violation: bool,
@@ -2375,6 +2384,58 @@ enum WaitKind {
     Shadow(crate::drive_shadow::LinkKey),
 }
 
+/// How a robot that does not drive on closes a node to another (see
+/// [`FleetCore::closed_yet`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Closes {
+    /// Until the other goes, or it is moved aside.
+    ForNow,
+    /// Until a person sees to it.
+    ForGood,
+}
+
+/// The nodes robots hold, by robot.
+type KeptBy = BTreeMap<Uuid, BTreeSet<String>>;
+
+/// The robots that hold a node, each with where it could be moved aside to.
+type HeldFrom = BTreeMap<Uuid, Option<String>>;
+
+/// What a robot sent round others was held by on the ways it has tried.
+#[derive(Debug, Clone, Default)]
+struct WaysTried {
+    /// The task it tried them for.
+    task: Uuid,
+    /// The links it was held short of.
+    held_on: BTreeSet<LinkKey>,
+    /// The nodes it was sent back to though a robot held them, and those an idle robot
+    /// holds that could not be moved, each with the robots that held it then. It goes back
+    /// to none of them while one of those holds it still and could be moved aside to nowhere
+    /// else than then: held by another, or by one there is a place for now, it is worth a try.
+    in_vain: BTreeMap<String, HeldFrom>,
+}
+
+/// What closes nodes to robots in a tick (see [`FleetCore::closed_yet`]).
+struct Closers {
+    holds: NodeHolds,
+    occupancy: Vec<ZoneOccupancy>,
+    /// The robots that are not to be moved aside.
+    busy: HashSet<Uuid>,
+    /// The idle robots with nowhere to be moved to.
+    nowhere: HashSet<Uuid>,
+}
+
+/// What shuts ways round this tick (see [`FleetCore::reroute_blocked`]).
+struct Shut {
+    /// The nodes robots stand on.
+    stood_on: HashSet<String>,
+    /// The nodes the robots that have stopped hold.
+    stopped: KeptBy,
+    /// The nodes the idle robots with nowhere to go stand on, read once it is asked for.
+    idle: Option<BTreeMap<String, Uuid>>,
+    /// Read for the first robot held again that was sent round before.
+    closers: Option<Closers>,
+}
+
 /// Where and when the fleet last changed a robot's course of its own accord.
 /// See ADR-106.
 #[derive(Debug, Clone)]
@@ -2819,10 +2880,12 @@ pub struct FleetCore {
     /// The doors a task's robot failed to open in front of, by task id: the
     /// task's next route keeps round them. See ADR-102.
     door_detours: HashMap<Uuid, BTreeSet<String>>,
-    /// The nodes a task was sent round, by task id: robots stood on them with
-    /// no way on while the task's robot waited for them. Its robot let the
-    /// task go for it, and its next route keeps off them. See ADR-103.
+    /// The nodes a task was sent round, by task id: robots with no way on stood on them,
+    /// held them from elsewhere or kept its robot out of the zone they are in. Its robot
+    /// let the task go for it, and its next route keeps off them. See ADR-103.
     reroutes: HashMap<Uuid, BTreeSet<String>>,
+    /// What each robot sent round met on the ways it tried for its task, read for no other.
+    ways_tried: HashMap<Uuid, WaysTried>,
     /// The cancels out to send a task round, by task id, each with the nodes
     /// the task is to keep off once its robot answers. One that did not reach
     /// the robot is dropped, so the next tick's judgement sends it again: kept,
@@ -2844,9 +2907,9 @@ pub struct FleetCore {
     /// itself. See [`FleetCore::cannot_drive_on`].
     stopped_since: HashMap<Uuid, u64>,
     /// The robots [`FleetCore::reroute_blocked`] found last held, with no way
-    /// round, by a robot that has stopped or by one of these, each with the nodes
-    /// to keep off so as to go round it and all it stands behind.
-    stuck_behind_stopped: HashMap<Uuid, BTreeSet<String>>,
+    /// round, by a robot that has stopped or by one of these, each with what it and
+    /// all it stands behind hold: to go round it is to keep off those nodes.
+    stuck_behind_stopped: HashMap<Uuid, KeptBy>,
     /// The rings [`FleetCore::give_way`] found this tick with no robot that
     /// can give way: none moves first, so each robot's stall alarm stands at
     /// once, not once the drive-stall limit has passed.
@@ -3057,6 +3120,8 @@ pub struct FleetCore {
     /// What the sensor of each of those slots reads this tick. A slot without a reading is
     /// not in it.
     slots_read: HashMap<Uuid, HashMap<String, bool>>,
+    /// The robots of those that report a slot their model has not, and not that it is empty.
+    read_beside_slots: HashSet<Uuid>,
     /// What work now over, or a person, left in each slot of the robots that work by slots,
     /// or did when it was left there. One of a slot not in it is not known.
     slots_left: HashMap<Uuid, BTreeMap<String, slots::SlotLeft>>,
@@ -3332,5 +3397,7 @@ mod wait_bench;
 
 #[cfg(test)]
 mod set_off_tests;
+#[cfg(test)]
+mod stopped_on_link_tests;
 #[cfg(test)]
 pub(crate) mod tests;

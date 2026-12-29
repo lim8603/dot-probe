@@ -455,7 +455,7 @@
       "fleet_port_protocol_missing": "设备端口的任务正在等待{{waiting_orders}} — 端口交给机器人执行的协议在当前世界中没有协议内容。请重新发布解决方案以携带协议内容；世界包含该内容后自动解除",
       "fleet_robot_pio_missing": "取放任务正在等待{{waiting_orders}} — 负责该任务的机器人缺少端口协议要求的 PIO 模块。请安装该模块或结束订单；载荷可能在该机器人上，因此任务不会转交给其他机器人",
       "fleet_dispatch_refused": "机器人持续拒绝发送给它的任务 — 请检查机器人给出的拒绝原因（仍在启动、未处于自动模式、急停或阻止任务的报警、交接、布局或可执行的任务）。若有其他能执行的机器人，任务会转交给它；若没有，则等待到有机器人能执行为止。载荷可能在机器人上的任务不会转交给其他机器人，很快会转入异常等待，请在那里恢复或处理",
-      "fleet_route_unavailable": "机器人的行驶路线无法到达目标，暂缓出发{{waiting_orders}} — 请检查接单后被关闭的节点和连线；找到路线后自动解除",
+      "fleet_route_unavailable": "机器人的行驶路线无法到达目标，或机器人在停靠位内停偏，暂缓出发{{waiting_orders}} — 请检查接单后被关闭的节点和连线；若机器人在停靠位内停偏，请由人员手动将其驶出。可以出发后自动解除",
       "robot_passed_switched_off": "继续通过了已关闭的路径 {{from}} → {{to}} — 关闭时机器人已在该路径上，或距离太近来不及停下",
       "robot_passed_switched_off_zone": "继续驶入了已开启的区域 {{zone}}（{{from}} → {{to}}）— 开启时机器人已在驶入，或距离太近来不及停下",
       "robot_route_changed": "管控更改了机器人行驶中的路线",
@@ -768,7 +768,7 @@
       "label": "未下发原因",
       "why": {
         "fleet_robot_pio_missing": "机器人没有端口协议要求的 PIO 模块",
-        "fleet_route_unavailable": "没有可到达目的地的路径",
+        "fleet_route_unavailable": "没有可到达目的地的路径，或机器人在停靠位内停偏",
         "fleet_port_protocol_missing": "管控中没有该端口的协议内容 · 请重新发布解决方案"
       },
       "again": "进入异常等待时未能下发给机器人 · {{why}}。若情况不变，恢复后仍会等待。"
