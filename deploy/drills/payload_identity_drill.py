@@ -68,7 +68,7 @@ import time
 import urllib.error
 import uuid
 
-from drill_common import psql
+from drill_common import psql, solution_sql
 from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
 from order_upstream import Upstream
 from pio_step_drill import Stream, held_for
@@ -521,6 +521,13 @@ def untold() -> int:
     return int(psql("probe-timescale", "probe_fleet", "SELECT count(*) FROM ledger.payload_moves"))
 
 
+def put_down(w: World, order: str) -> int:
+    """How often the unit of `order` is told to be put down, in the fleet's ledger or taken from it."""
+    query = f"SELECT id FROM %s WHERE order_id = '{w.status(order)['orderId']}' AND kind = 'put_down'"
+    rows = psql("probe-timescale", "probe_fleet", query % "ledger.payload_moves").split()
+    return len({*rows, *solution_sql(query % "payload_moves").split()})
+
+
 def restart_fleet(w: World) -> None:
     w.say("the fleet alone is started again")
     models = ["scan-fork.toml", "scan-fork.toml" if reads(w, CONVEYOR) else "scan-conveyor.toml"]
@@ -611,6 +618,8 @@ def drop_wrong(w: World, then: str | None = None) -> None:
     time.sleep(1)
     code, _ = w.act(row, "resume", {"payload": "at_equipment"})
     w.check("refused while the robot reads it aboard", code == 409, code)
+    time.sleep(3)
+    w.check("the unit is not told to be put down", put_down(w, order) == 0, put_down(w, order))
     if code == 200:
         time.sleep(1.5)
         w.pump()
@@ -623,6 +632,7 @@ def drop_wrong(w: World, then: str | None = None) -> None:
     w.need("it is a person's to say", bool(row), (code, (row or {}).get("refused_reason")))
     w.check("the drop goes once more", again(w, order, row, "on_robot") is None)
     completes(w, order)
+    w.check("the unit is put down once", put_down(w, order) == 1, put_down(w, order))
 
 
 def id_in_dock(w: World) -> None:
