@@ -290,21 +290,28 @@ impl FleetCore {
 
     /// Ends the wait of `mission` for a robot that was taken off the roster and is not heard any
     /// more, where its payload is not known to be aboard: given out again, or reported where the
-    /// work may not be done anew. Not begun, it is any robot's as it is, and work an order names
-    /// a robot for waits for that one, on the roster or not.
+    /// work may not be done anew. Not begun, or its first drive let go to go out again, it is
+    /// any robot's as it is. Work an order names a robot for waits for that one, on the roster
+    /// or not.
     pub(super) fn end_wait_for_a_robot_gone(&mut self, mission: MissionId, inputs: &[RobotInput]) {
         let robot = self.mission_robot.get(&mission).copied();
         let waits = self.missions.of_id(mission).is_some_and(|m| {
             let mut tasks = m.dag().tasks().iter();
-            Self::under_way(m)
-                && !Self::updates_software(m)
+            !Self::updates_software(m)
                 && !tasks.any(|t| self.sent_unanswered(t.id().as_uuid()).is_some())
         });
-        if waits
-            && !self.named_missions.contains(&mission)
-            && self.orders.record_of_mission(mission).is_some()
+        if !waits
+            || self.named_missions.contains(&mission)
+            || self.orders.record_of_mission(mission).is_none()
         {
+            return;
+        }
+        if self.missions.of_id(mission).is_some_and(Self::under_way) {
             self.end_unclaimed_mission(mission, robot, inputs, GONE);
+        } else {
+            tracing::warn!(%mission, ?robot, "a robot taken off the roster is not heard any more: work it had not begun is offered again");
+            self.mission_robot.remove(&mission);
+            self.kept_for_robot.remove(&mission);
         }
     }
 

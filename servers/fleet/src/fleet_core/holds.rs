@@ -1573,12 +1573,13 @@ impl FleetCore {
         }
     }
 
-    /// Where the order of `mission` has its payload put down last, by its own steps.
+    /// Where the order of `mission` has its last payload put down, by its own steps; `None`
+    /// where that one stays aboard, whatever was put down before it.
     fn own_drop(&self, mission: MissionId) -> Option<String> {
         let spec = self.orders.record_of_mission(mission)?.order().spec();
         let mut steps = spec.steps.iter().rev();
-        let last = steps.find(|step| step.kind == StepKind::Drop)?;
-        Some(last.target.clone())
+        let last = steps.find(|step| matches!(step.kind, StepKind::Pick | StepKind::Drop))?;
+        (last.kind == StepKind::Drop).then(|| last.target.clone())
     }
 
     /// Whether `mission` is still to put its payload down elsewhere than its order says, as
