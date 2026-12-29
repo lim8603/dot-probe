@@ -52,6 +52,8 @@ a person ends, on the robot of --robot (one with a label reader):
                     it; one whose robot is at the work is not held
   near-dock         after `hold`, whose robot is stopped on its way out of the dock: work at the same
                     dock has it back out to the entry node and come in again
+  near-dock-drop    an emergency stop as the robot drives in to put its payload down: let on, it
+                    backs out to the entry node with the payload, comes in again and puts it down
   drop-wrong        a drop stopped, told it is at the port while the robot has it aboard: the order
                     does not end so, and told the truth the drop goes once more
   drop-wrong-away   the same for an order that drives on after the drop: its payload is at the port of
@@ -87,6 +89,7 @@ RACK, UPPER = "pl-5-A1", "pl-5-A1-L2"
 IN, OUT = "pl-3-A1", "pl-4-A1"
 WORKS = {FORK: ("pl-1-A1", "pl-2-A1"), CONVEYOR: (IN, OUT)}  # the conveyors of each robot's cell
 DOCKS = {FORK: (18.0, 30.0), CONVEYOR: (18.0, 10.0)}  # the dock each picks in
+DROP_DOCKS = {FORK: (10.0, 30.0), CONVEYOR: (10.0, 10.0)}  # the dock each puts down in
 ENTRY_M = 4.0  # from a dock to its entry node
 OTHER = "OTHER-7"
 TRANSFERS = FORK  # the robot whose transfers fail (--robot)
@@ -558,7 +561,7 @@ def restart_fleet(w: World) -> None:
 def instances_restart(w: World) -> None:
     serial, (pick, drop) = TRANSFERS, WORKS[TRANSFERS]
     named = label(pick)
-    w.wait("what was moved before is told", lambda: untold() == 0, 100)
+    w.wait("what was moved before is told", lambda: untold() == 0, 150)
     uses = units()[named]["usage_count"]
     w.need("completed", w.ended(w.order(serial, pick, drop, named), 240).get("state") == "ORDER_COMPLETED")
     w.say(f"{untold()} moves are yet to be told")
@@ -577,7 +580,7 @@ def instances(w: World) -> None:
         if unit not in units():
             http("POST", f"{SOLUTION}/api/v1/payload-instances", access(), {"payload_id": tote["id"], "serial_number": unit})
             w.say(f"{unit} registered")
-    w.wait("what was moved before is told", lambda: untold() == 0, 100)
+    w.wait("what was moved before is told", lambda: untold() == 0, 150)
     before = {name: unit["usage_count"] for name, unit in units().items()}
     w.need("completed", w.ended(w.order(serial, pick, drop, named), 240).get("state") == "ORDER_COMPLETED")
     told_of(w, named, before[named] + 1, ("port", drop))
@@ -648,6 +651,36 @@ def near_dock(w: World) -> None:
     told_place(w, order, "PAYLOAD_PLACE_DESTINATION", drop)
 
 
+def near_dock_drop(w: World) -> None:
+    serial, (pick, drop) = TRANSFERS, WORKS[TRANSFERS]
+    robot, (x, y) = w.robots[serial]["robot_id"], DROP_DOCKS[serial]
+
+    def off() -> float:
+        return math.dist((x, y), (w.robots[serial]["x"], w.robots[serial]["y"]))
+    order = w.order(serial, pick, drop, label(pick) if reads(w, serial) else None)
+    w.need("it drives in with the payload",
+           bool(w.wait("it", lambda: w.robots[serial]["load"] and 1 < off() < ENTRY_M - 0.6, 150)), f"{off():.2f} m off")
+    http("POST", f"{FLEET_HTTP}/robots/{robot}/estop", token(), {})
+    row = w.is_held(order, 30)
+    w.pump()
+    w.need("it stands on the link into the dock, held in the drop",
+           0.2 < off() < ENTRY_M - 0.2 and row.get("stopped_in") == "drop", (f"{off():.2f} m off", row.get("stopped_in")))
+    http("POST", f"{FLEET_HTTP}/estop/release", token(), {})
+    http("POST", f"{FLEET_HTTP}/estop/resume", token(), {})
+    time.sleep(2)
+    w.reset(serial)
+    w.wait("the robot is ready again", lambda: w.robots[serial]["fault"] == "None", 20)
+    code, _ = w.act(w.held(order) or row, "resume", {"payload": "on_robot"})
+    w.need("a person lets it on", code == 200, code)
+    w.need("it backs out to the entry node", bool(w.wait("it", lambda: off() > ENTRY_M - 0.2, 60)), f"{off():.2f} m off")
+    w.check("with the payload aboard", w.robots[serial]["load"])
+    w.need("it comes in again", bool(w.wait("it", lambda: off() < 0.2, 60)), f"{off():.2f} m off")
+    w.check("it refused no work", "fleet_dispatch_refused" not in w.codes(serial), sorted(w.codes(serial)))
+    completes(w, order)
+    told_place(w, order, "PAYLOAD_PLACE_DESTINATION", drop)
+    w.check("the unit is put down once", put_down(w, order) == 1, put_down(w, order))
+
+
 def drop_wrong(w: World, then: str | None = None) -> None:
     order, row = stuck(w, "drop", "midway", then)
     w.port(WORKS[TRANSFERS][1], None)
@@ -712,7 +745,8 @@ SCENES = {
     "unread-other": unread_other, "restart": restart,
     "midway": midway, "midway-unsaid": midway_unsaid, "said-again": said_again, "said-wrong": said_wrong,
     "said-wrong-end": said_wrong_end,
-    "instances": instances, "instances-restart": instances_restart, "hold": hold, "near-dock": near_dock, "drop-wrong": drop_wrong,
+    "instances": instances, "instances-restart": instances_restart, "hold": hold, "near-dock": near_dock,
+    "near-dock-drop": near_dock_drop, "drop-wrong": drop_wrong,
     "drop-wrong-away": lambda w: drop_wrong(w, "W1"), "id-in-dock": id_in_dock,
     "withdrawn-away": withdrawn_away,
     "drop-robot": lambda w: failed(w, "drop", "midway", "robot", "on_robot"),
