@@ -14,7 +14,13 @@ gone, and every order either fleet said yes to comes to an end.
 
   python deploy/drills/frozen_fleet_drill.py [--no-build] [--fleet <fleet-serve>]
 
---fleet runs another build of the fleet, to see that the drill fails one without the fence.
+--fleet runs another build of the fleet, to compare the two.
+
+Seen here: the standby taking over, the old one's exit code 3, no row written by it after it lost
+the lease, and the orders once the new one has started again.
+Not seen here: a write made before the freeze and committed after waking. The old fleet ends
+before that commit goes out, so a build without the fence passes too; the fleet's own integration
+tests on the ledger cover that order of events.
 
 It needs the Docker data tier and `grpcurl` on PATH, and no stack: it makes a database of its own
 in the data tier, uses ports of its own, no Redis and no Solution, and ends only what it started.
