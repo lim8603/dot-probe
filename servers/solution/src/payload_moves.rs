@@ -48,9 +48,11 @@ pub enum Taken {
 ///
 /// A use is counted whatever order lines come in. The place changes only by a line newer
 /// than what it is known by, so neither a line that comes late nor one from before a
-/// person's correction moves it back. The payload type is not compared with the
-/// instance's: what was read is a fact all the same. `updated_at` stays, as it is what an
-/// edit of the registration is checked against, and no edit touches what changes here.
+/// person's correction moves it back. A time still to come, by the database's clock, is no
+/// time the unit was anywhere: a line that says one is of now, as from a fleet whose clock is
+/// ahead, and a place known by one gives way to any line. The payload type is not compared
+/// with the instance's: what was read is a fact all the same. `updated_at` stays, as it is
+/// what an edit of the registration is checked against, and no edit touches what changes here.
 ///
 /// # Errors
 /// The database's; nothing is kept then. A line whose id or time is unreadable is
@@ -99,6 +101,8 @@ pub async fn take(pool: &PgPool, solution: Uuid, line: &PayloadMove) -> Result<T
     if !first {
         return Ok(Taken::Before);
     }
+    // The clock, not the start of the transaction: a correction made while this waited for the
+    // row would read as still to come.
     let recorded: Option<(Uuid, i32, Option<i32>)> = sqlx::query_as(
         "UPDATE payload_instances i
             SET usage_count = i.usage_count + $2,
@@ -109,8 +113,10 @@ pub async fn take(pool: &PgPool, solution: Uuid, line: &PayloadMove) -> Result<T
                 place_solution_id = CASE WHEN n.newer THEN $5 ELSE i.place_solution_id END,
                 last_robot_id = CASE WHEN n.newer THEN COALESCE($6, i.last_robot_id)
                                      ELSE i.last_robot_id END,
-                last_tracked_at = CASE WHEN n.newer THEN $7 ELSE i.last_tracked_at END
-           FROM (SELECT id, (last_tracked_at IS NULL OR last_tracked_at < $7)
+                last_tracked_at = CASE WHEN n.newer THEN LEAST($7, clock_timestamp())
+                                       ELSE i.last_tracked_at END
+           FROM (SELECT id, (last_tracked_at IS NULL OR last_tracked_at > clock_timestamp()
+                             OR last_tracked_at < LEAST($7, clock_timestamp()))
                             AND (NOT $8 OR (place_kind, place_id, place_solution_id)
                                            IS NOT DISTINCT FROM ($3, $4, $5)) AS newer
                    FROM payload_instances WHERE serial_number = $1 FOR UPDATE) AS n

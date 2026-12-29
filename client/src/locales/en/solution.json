@@ -4040,7 +4040,8 @@
       "type_not_tracked": "This payload type is not instance-tracked — turn instance tracking on for the type first",
       "already_this_type": "The unit already points at this payload type",
       "target_not_tracked": "\"{{name}}\" is not instance-tracked — turn instance tracking on for it first",
-      "type_changes_by_swap": "The payload type of a unit changes through \"Swap type\" — if it changed in the meantime, reload and save again"
+      "type_changes_by_swap": "The payload type of a unit changes through \"Swap type\" — if it changed in the meantime, reload and save again",
+      "tracking_changed": "A robot has moved the unit since it was loaded, and its place or usage count changed — reload it and correct it again"
     },
     "robot_instance": {
       "serial_taken": "A robot with this serial number already exists",

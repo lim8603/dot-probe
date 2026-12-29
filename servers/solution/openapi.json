@@ -1140,7 +1140,7 @@
       },
       "CorrectPayloadTracking": {
         "type": "object",
-        "description": "`PUT /payload-instances/{id}/tracking` body: what a person corrects, each part by\nitself. One of the two is required.",
+        "description": "`PUT /payload-instances/{id}/tracking` body: what a person corrects, each part by\nitself. One of the two is required, each with what the person read of it before: the\nfleets change both with no change of `updated_at`, so an `If-Match` does not tell of it.",
         "properties": {
           "place": {
             "oneOf": [
@@ -1153,13 +1153,29 @@
               }
             ]
           },
+          "seen_last_tracked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The unit's `last_tracked_at` as it was read, unchanged to its last digit, `null` where it\nhad none. Required with `place`."
+          },
+          "seen_usage_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The unit's `usage_count` as it was read. Required with `usage_count`."
+          },
           "usage_count": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int32",
-            "description": "How often the unit was used in all; not negative. Uses the fleets tell from here on are\nadded to it, one that happened before and is told later among them."
+            "description": "How often the unit was used in all; 0 to 1,000,000,000. Uses the fleets tell from here on\nare added to it, one that happened before and is told later among them."
           }
         }
       },
@@ -3240,6 +3256,7 @@
           "payload_instance.already_this_type",
           "payload_instance.target_not_tracked",
           "payload_instance.type_changes_by_swap",
+          "payload_instance.tracking_changed",
           "payload_tag.in_use",
           "payload.cog_above_height",
           "payload.tags_missing",
@@ -4306,7 +4323,7 @@
               "string",
               "null"
             ],
-            "description": "The id of the port, node or robot instance; required for those three. For `unknown`,\nwords for the place if there are any."
+            "description": "The id of the port, node or robot instance; required for those three. A robot has to be\nregistered; a port or node is taken as it is given, as a layout may change. For\n`unknown`, words for the place if there are any."
           },
           "kind": {
             "type": "string",
@@ -4318,7 +4335,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The solution whose site the port or node belongs to; required for those two."
+            "description": "The solution whose site the port or node belongs to, one there is; required for those\ntwo."
           }
         }
       },
@@ -8648,7 +8665,7 @@
           "usage_count": {
             "type": "integer",
             "format": "int32",
-            "description": "The uses the unit had before it is registered; not negative. An update takes the field\nand does not store it: `PUT /payload-instances/{id}/tracking` corrects the count."
+            "description": "The uses the unit had before it is registered; 0 to 1,000,000,000. An update takes the field\nand does not store it: `PUT /payload-instances/{id}/tracking` corrects the count."
           }
         }
       },
