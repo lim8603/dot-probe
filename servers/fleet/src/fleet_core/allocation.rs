@@ -55,6 +55,7 @@ impl FleetCore {
         for place in places {
             let goal = world.ports.node_of(place).to_owned();
             let admitted = world.admits_toward(&goal);
+            let entry = world.dock_entry(&goal);
             let mut estimated = Vec::new();
             for (input, reach, outside) in &candidates {
                 let key = (goal.clone(), reach.clone());
@@ -72,7 +73,14 @@ impl FleetCore {
                     checked.insert(key.clone());
                 }
                 let toward;
-                let exits = if admitted {
+                // Work in a dock begins at its entry node, which a robot in it backs out to.
+                let by_the_dock = entry.is_some_and(|entry| {
+                    let nodes = [entry, goal.as_str()];
+                    outside
+                        .iter()
+                        .any(|(to, _, _)| nodes.contains(&to.as_str()))
+                });
+                let exits = if admitted || by_the_dock {
                     toward = world.exits(input, Bound::To(&goal));
                     &toward
                 } else {
