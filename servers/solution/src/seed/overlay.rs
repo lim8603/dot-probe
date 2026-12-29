@@ -301,6 +301,7 @@ pub fn judge(
             height_m: number(&p.height),
             cog_height_m: None,
             on_mismatch: None,
+            is_read: false,
         })
         .collect();
     let envelopes: Vec<RobotEnvelope> = site

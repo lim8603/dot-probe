@@ -114,3 +114,48 @@ async fn a_policy_is_checked_when_it_is_saved() {
         .await
         .unwrap();
 }
+
+/// The promotion gate asks for a put-away port only where a declared payload type is read: it
+/// is tracked by instance, by a label a robot can read.
+#[tokio::test]
+async fn a_put_away_port_is_asked_for_only_where_a_payload_is_read() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+    let map_id: Uuid = sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
+        .bind(common::name("put-away-map"))
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    for (tracked, label_rule, code) in [
+        (false, json!("qr"), "gate.nothing_put_away"),
+        (true, json!("none"), "gate.nothing_put_away"),
+        (true, Value::Null, "gate.nothing_put_away"),
+        (true, json!("qr"), "gate.put_away_port_unnamed"),
+    ] {
+        let type_of = json!({
+            "name": common::name("put-away"), "instance_tracking": tracked, "label_rule": label_rule
+        });
+        let (status, payload) = send(app, "POST", "/api/v1/payloads", Some(type_of)).await;
+        assert_eq!(status, StatusCode::CREATED, "{payload}");
+        let solution = json!({
+            "name": common::name("put-away-sol"),
+            "map_id": map_id,
+            "payload_ids": [payload["id"]],
+            "policy_json": { "payload_hold": { "on_mismatch": "put_away" } },
+        });
+        let (status, solution) = send(app, "POST", "/api/v1/solutions", Some(solution)).await;
+        assert_eq!(status, StatusCode::CREATED, "{solution}");
+        let id = solution["id"].as_str().unwrap();
+        let promote = format!("/api/v1/solutions/{id}/promote");
+        let (status, body) = send(app, "POST", &promote, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let mut checks = body["gate"]["checks"].as_array().unwrap().iter();
+        let check = checks.find(|check| check["key"] == "put_away_port_usable");
+        let case = format!("{tracked} {label_rule}");
+        assert_eq!(check.unwrap()["detail_code"], code, "{case}");
+        assert_eq!(check.unwrap()["severity"], "advisory", "{case}");
+    }
+}

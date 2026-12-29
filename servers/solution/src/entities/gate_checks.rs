@@ -63,6 +63,9 @@ pub(crate) struct DeclaredPayload {
     pub cog_height_m: Option<f64>,
     /// What becomes of one that is not its order's; `None` = by the policy.
     pub on_mismatch: Option<OnMismatch>,
+    /// Whether the fleet reads its identifier: it is tracked by instance, with a way to read
+    /// it.
+    pub is_read: bool,
 }
 
 /// One assigned robot model's handling facts and battery cycle.
@@ -232,7 +235,9 @@ pub(crate) fn policy_checks(policy: Option<&Value>) -> [CheckResult; 2] {
 /// Where the policy, or a declared payload type above it, has a payload that is not its
 /// order's put away, the site needs a port for that: one the policy names by its id, switched
 /// on, whose protocol takes payloads from a robot (`protocols` are the bodies this promotion
-/// pins; a rollback pins none, and the way of its ports is not judged). Advisory, as the robot waits with the payload where the fleet cannot send it there.
+/// pins; a rollback pins none, and the way of its ports is not judged). Only a type whose
+/// identifier is read counts, as no other is ever found to be another payload. Advisory, as
+/// the robot waits with the payload where the fleet cannot send it there.
 pub(crate) fn put_away_check(
     policy: Option<&Value>,
     payloads: &[DeclaredPayload],
@@ -252,14 +257,15 @@ pub(crate) fn put_away_check(
             "the policy does not read",
         );
     };
-    let by_type = payloads.iter().map(|payload| payload.on_mismatch);
+    let read = payloads.iter().filter(|payload| payload.is_read);
+    let by_type = read.map(|payload| payload.on_mismatch);
     let mut says = by_type.map(|of_type| of_type.unwrap_or(payload_hold.on_mismatch));
     if !says.any(|says| says == OnMismatch::PutAway) {
         return CheckResult::skipped_with_code(
             KEY,
             code::NOTHING_PUT_AWAY,
             json!({}),
-            "no payload that is not its order's is put away",
+            "no declared payload type whose identifier is read is put away",
         );
     }
     let Some(port) = payload_hold.put_away_at else {
@@ -2271,6 +2277,7 @@ mod tests {
             height_m: Some(0.15),
             cog_height_m: None,
             on_mismatch: None,
+            is_read: true,
         }
     }
 
@@ -2591,6 +2598,22 @@ mod tests {
         ] {
             let check = judge(policy.clone(), of_type, Some(&overlay));
             assert_eq!(check.detail_code.as_deref(), code, "{policy} {of_type:?}");
+        }
+
+        // A type nobody reads is never found to be another payload, whatever it says.
+        let unread = |of_type| DeclaredPayload {
+            on_mismatch: of_type,
+            is_read: false,
+            ..payload("bin", None)
+        };
+        let says = json!({ "payload_hold": { "on_mismatch": "put_away" } });
+        for types in [
+            vec![],
+            vec![unread(None), unread(Some(OnMismatch::PutAway))],
+        ] {
+            let check = put_away_check(Some(&says), &types, Some(&overlay), &protocols);
+            assert_eq!(check.status, CheckStatus::Skipped);
+            assert_eq!(check.detail_code.as_deref(), nothing);
         }
         let undrawn = judge(at("P-OK"), None, None);
         assert_eq!(undrawn.status, CheckStatus::Skipped);

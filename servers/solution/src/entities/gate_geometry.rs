@@ -849,6 +849,7 @@ mod tests {
             height_m: Some(0.15),
             cog_height_m: None,
             on_mismatch: None,
+            is_read: false,
         }
     }
 
