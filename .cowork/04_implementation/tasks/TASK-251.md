@@ -47,5 +47,5 @@
 
 - A1 · A2 = 끊긴 로봇 장면의 순수 코어 시험이 고치기 전 실패 · 고친 뒤 통과 · 관제 스위트 · clippy.
 - B · C = 계약 판 대조 시험 · robot-sim 주입 드릴에서 끊김 사건 · 셀 지도가 나온다.
-- S2 의 드릴(대본 #713 · 아직 돌리지 않음) = `deploy/drills/signal_map_drill.py` + 신호장 `deploy/robot-sim/signal-shade.toml`: 끊긴 자리 · 음영 구역 하나 · 약한 칸 · 정상 칸이 신호장대로 나온다.
+- S2 의 드릴(대본 #713 · **실제 스택 합격 #714**) = `deploy/drills/signal_map_drill.py` + 신호장 `deploy/robot-sim/signal-shade.toml`: 끊긴 자리 · 음영 구역 하나 · 약한 칸 · 정상 칸이 신호장대로 나온다.
 - E = 끊김 드릴에서 점유 이중 할당 0 · 이중 수행 0 · 무언정지 0.

@@ -106,9 +106,14 @@ def params(w: World, code: str) -> dict:
     return alarm(w, code).get("params") or {}
 
 
+def uses_so_far(w: World) -> int:
+    """How often the other payload was used, once all that was moved before is told."""
+    w.wait("what was moved before is told", lambda: base.untold() == 0, 150)
+    return base.units()[OTHER]["usage_count"]
+
+
 def picks_other(w: World) -> str:
     """An order whose robot reads another payload than the one it names."""
-    w.wait("what was moved before is told", lambda: base.untold() == 0, 150)
     w.cause(FORK, "scan_other_id", {"id": OTHER})
     return w.order(FORK, RACK, UPPER, NAMED)
 
@@ -142,7 +147,7 @@ def is_put_away(w: World, order: str, uses: int) -> None:
 
 
 def put_away(w: World) -> None:
-    uses = base.units()[OTHER]["usage_count"]
+    uses = uses_so_far(w)
     order = picks_other(w)
     goes_away(w)
     w.check("no person is waited for", w.held(order) is None)
@@ -150,7 +155,7 @@ def put_away(w: World) -> None:
 
 
 def put_away_restart(w: World) -> None:
-    uses = base.units()[OTHER]["usage_count"]
+    uses = uses_so_far(w)
     order = picks_other(w)
     goes_away(w)
     w.wait("on its way", lambda: w.robots[FORK]["load"] and w.robots[FORK]["run_state"] == "Navigating", 60)
@@ -180,7 +185,7 @@ def held_by_a_stop(w: World) -> str:
 
 
 def put_away_started(w: World) -> None:
-    uses = base.units()[OTHER]["usage_count"]
+    uses = uses_so_far(w)
     order = held_by_a_stop(w)
     solution(w, "start", "Running")
     goes_away(w)
@@ -188,7 +193,7 @@ def put_away_started(w: World) -> None:
 
 
 def put_away_silent(w: World) -> None:
-    uses = base.units()[OTHER]["usage_count"]
+    uses = uses_so_far(w)
     order = held_by_a_stop(w)
     w.cause(FORK, "fleet_link_lost", {"mode": "silent"})
     try:
@@ -207,7 +212,7 @@ def put_away_silent(w: World) -> None:
 
 
 def put_away_stopped(w: World) -> None:
-    uses = base.units()[OTHER]["usage_count"]
+    uses = uses_so_far(w)
     order = held_by_a_stop(w)
     http("POST", f"{base.ROBOT_SIM}/robots/{w.robots[FORK]['robot_id']}/move_payload", token(), {"to": "away"})
     w.wait("the robot reads empty", lambda: not w.robots[FORK]["load"], 10)

@@ -1,7 +1,8 @@
 # The payload identity drill's fork with a label reader (deploy/drills/payload_identity_drill.py):
 # dev-fork.toml with a system panel, so a person's reset after a transfer that failed can be
 # pressed through robot-sim's entrance (POST /robots/{id}/reset). Its key turned to manual lets a
-# person have it and move its lift (move_lift), and its scanner has the emergency stop button.
+# person have it and move its lift (move_lift), and its scanner has the emergency stop button. It has
+# no gyro: with one it would have nine devices, and the safety thread watches eight.
 
 [robot]
 name = "scan-fork"
@@ -60,11 +61,6 @@ type = "virtual_fork_seat"
 [[devices]]
 id = "reader"
 type = "virtual_identifier_reader"
-
-# Level and still; the localization reads it.
-[[devices]]
-id = "imu"
-type = "virtual_imu"
 
 # The panel whose button a person resets the robot with after a fault.
 [[devices]]

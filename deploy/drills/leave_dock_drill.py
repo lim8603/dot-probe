@@ -39,6 +39,10 @@ DOCKED_M = 0.05
 STOOD_M = 0.05
 # How long a robot given back is watched for a move it may not make, s: past its start warning.
 WATCH_S = 10
+# Where a pick at the conveyor leaves the lift, mm, and how far people lower it: well past the 4 mm
+# it may stand off, and short of the port's surface, 50 mm below, where the simulated lift would give
+# the payload back to the port.
+LIFT_WORK_MM, LOWERED_MM = 670, 25
 LIFT = "LIFT_HEIGHT_NOT_REACHED"
 MISMATCH = "TRANSFER_LOAD_MISMATCH"
 
@@ -67,6 +71,10 @@ def ready(w: World) -> None:
 
 def carry(w: World) -> str:
     pick, drop = base.WORKS[base.TRANSFERS]
+    robot = w.robots[base.TRANSFERS]
+    w.need("it stands idle, with nothing aboard and no fault",
+           robot["run_state"] == "Idle" and not robot["load"] and robot["fault"] == "None",
+           (robot["run_state"], robot["load"], robot["fault"]))
     return w.order(base.TRANSFERS, pick, drop, label(pick) if reads(w, base.TRANSFERS) else None)
 
 
@@ -82,11 +90,25 @@ def loaded(w: World, when) -> bool:
     return False
 
 
+def let_go(w: World, log) -> bool:
+    """Waits until the robot's own log says that it is to drive out. Its load sensor reads a payload
+    that is still changing hands, and one taken over then stops the transfer: another scene."""
+    ours, until = w.robots[base.TRANSFERS]["robot_id"], time.monotonic() + 150
+    while time.monotonic() < until:
+        if any(ours in line and "(Undock)" in line for line in log.read().splitlines()):
+            w.pump()
+            return True
+        time.sleep(0.03)
+    return False
+
+
 def taken_over_docked(w: World) -> str:
     """An order whose robot is taken over in the dock, its payload just aboard."""
     for _ in range(TRIES):
+        log = base.ROBOT_LOG.open(encoding="utf-8", errors="replace")
+        log.seek(0, 2)
         order, bearer = carry(w), token()
-        w.need("the payload is aboard, the robot docked", loaded(w, lambda m: m < DOCKED_M))
+        w.need("the payload is aboard and the robot let go, docked", let_go(w, log) and off(w) < DOCKED_M)
         key(w, True, bearer)
         time.sleep(1.5)
         w.pump()
@@ -132,7 +154,8 @@ def goes_on(w: World, order: str, row: dict, found: str) -> None:
         raise Stopped("it is held once more")
     base.completes(w, order)
     base.told_place(w, order, "PAYLOAD_PLACE_DESTINATION", base.WORKS[base.TRANSFERS][1])
-    w.check("the payload is put down once", base.put_down(w, order) == 1, base.put_down(w, order))
+    count = base.put_down(w, order) if reads(w, base.TRANSFERS) else base.drops_done(w, order)
+    w.check("the payload is put down once", count == 1, count)
 
 
 def taken_over(w: World) -> None:
@@ -172,12 +195,16 @@ def lift_moved(w: World) -> None:
     key(w, True, bearer)
     w.wait("it is on manual and stands", lambda: w.robots[FORK]["mode"] == "Manual" and not w.robots[FORK]["velocity"], 10)
     w.need("it stands on the link out of the dock", 0.2 < off(w) < base.ENTRY_M - 0.2, f"{off(w):.2f} m off the dock")
-    stood = on_robot(w, "move_lift", {"height_mm": 200})["stood_mm"]
-    w.say(f"people lower the lift from {stood} mm to 200 mm")
+    low = LIFT_WORK_MM - LOWERED_MM
+    stood = on_robot(w, "move_lift", {"height_mm": low})["stood_mm"]
+    w.say(f"people lower the lift from {stood} mm to {low} mm")
+    w.need("it stood where the transfer left it", stood == LIFT_WORK_MM, stood)
     key(w, False)
     row = stays(w, order, LIFT)
     key(w, True)
     time.sleep(1)
+    # Its stop latched, the robot moves nothing, for people either.
+    ready(w)
     on_robot(w, "move_lift", {"height_mm": stood})
     w.say(f"people put the lift back at {stood} mm")
     key(w, False)

@@ -46,7 +46,7 @@
 
 ## 6. 기록
 
-- (#713) S3 의 대본 = `deploy/drills/given_again_drill.py`(`stopped` · `in-the-way`). 관제가 건 비상정지로는 받기 전의 주문이 끝나지 않게 된 것에 맞춰 `hands_drill.py` 장면 6 의 기대도 고쳤다. 실제 스택에서는 아직 돌리지 않았다.
+- (#713) S3 의 대본 = `deploy/drills/given_again_drill.py`(`stopped` · `in-the-way`). 관제가 건 비상정지로는 받기 전의 주문이 끝나지 않게 된 것에 맞춰 `hands_drill.py` 장면 6 의 기대도 고쳤다. **실제 스택(#714 · `6c222213a`)**: `in-the-way` 합격 · `stopped` = 넘겨받기와 주문의 말은 합격, 완료의 시한은 알려진 결함(TASK-237 S15 · 링크 위에 선 로봇이 먼 끝 노드까지 쥠)에 걸림.
 - (#706) S1 = 관제의 구현과 교차 검토의 처리. 정한 것은 ADR-116 D1 · D2 · D5 · D6 에 더했다. 콘솔이 받을 코드와 값 = `interface_contract.md` 의 `given_again` 절.
 - (#706) S0 = 주문이 끝나거나 멈추는 길 42 를 세어 ADR-116 으로 정함.
 - (#675) 등재. 묶음 2 의 드릴을 준비하다 Pulse 가 물은 것에서 나옴.

@@ -98,7 +98,7 @@ class Orders(World):
             if "robots" not in frame:
                 continue
             self.robots |= {r["serial_number"]: r for r in frame["robots"]}
-            self.orders |= {o["order_id"]: o for o in frame.get("orders") or []}
+            self.orders |= {o["external_id"]: o for o in frame.get("orders") or []}
             self.alarms = frame.get("alarms") or []
 
 

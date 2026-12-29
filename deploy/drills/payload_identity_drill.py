@@ -86,9 +86,10 @@ from drill_common import psql, solution_sql
 from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
 from order_upstream import Upstream
 from pio_step_drill import Stream, held_for
-from robot_sim_orders import ENDED, grpc, stack
+from robot_sim_orders import ENDED, REPO, grpc, stack
 
 ROBOT_SIM = "http://127.0.0.1:21111"
+ROBOT_LOG = REPO / "storages" / "local-stack" / "robot-sim.log"
 FORK, CONVEYOR = "CONDUIT-01", "CONDUIT-02"
 RACK, UPPER = "pl-5-A1", "pl-5-A1-L2"
 IN, OUT = "pl-3-A1", "pl-4-A1"
@@ -565,6 +566,17 @@ def put_down(w: World, order: str) -> int:
     return len({*rows, *solution_sql(query % "payload_moves").split()})
 
 
+def drops_done(w: World, order: str) -> int:
+    """How many drops of `order` its robot ended well, by the robot's own log: a payload nobody read
+    is no unit whose moves are told of."""
+    missions = w.status(order).get("linkedMissionIds") or []
+    with ROBOT_LOG.open(encoding="utf-8", errors="replace") as log:
+        lines = log.readlines()
+    drops = {line.split("took task ")[1].split()[0] for line in lines
+             if "(drop) of mission" in line and any(m in line for m in missions)}
+    return sum(f"task {drop} done" in line for drop in drops for line in lines)
+
+
 def restart_fleet(w: World) -> None:
     w.say("the fleet alone is started again")
     models = ["scan-fork.toml", "scan-fork.toml" if reads(w, CONVEYOR) else "scan-conveyor.toml"]
@@ -602,8 +614,10 @@ def instances(w: World) -> None:
     site = units()[named]["place_solution_id"]
     for round_, (kind, place) in enumerate((("port", drop), ("unknown", None)), 1):
         if kind == "unknown":
-            http("PUT", f"{SOLUTION}/api/v1/payload-instances/{units()[named]['id']}/tracking", access(),
-                 {"place": {"kind": "port", "id": pick, "solution_id": site}})
+            unit = units()[named]
+            http("PUT", f"{SOLUTION}/api/v1/payload-instances/{unit['id']}/tracking", access(),
+                 {"place": {"kind": "port", "id": pick, "solution_id": site},
+                  "seen_last_tracked_at": unit["last_tracked_at"]})
             w.say(f"a person says {named} is at {pick}")
         w.cause(serial, "scan_other_id", {"id": OTHER})
         order = w.order(serial, pick, drop, named)
@@ -693,7 +707,8 @@ def near_dock_drop(w: World) -> None:
     w.check("it refused no work", "fleet_dispatch_refused" not in w.codes(serial), sorted(w.codes(serial)))
     completes(w, order)
     told_place(w, order, "PAYLOAD_PLACE_DESTINATION", drop)
-    w.check("the unit is put down once", put_down(w, order) == 1, put_down(w, order))
+    count = put_down(w, order) if reads(w, serial) else drops_done(w, order)
+    w.check("the unit is put down once", count == 1, count)
 
 
 def drop_wrong(w: World, then: str | None = None) -> None:
