@@ -591,6 +591,10 @@ struct NodeHolds {
     /// with there.
     beside_links: HashMap<String, Vec<(Uuid, LinkEnds)>>,
     lanes: HashMap<usize, Vec<(Uuid, Option<bool>)>>,
+    /// Link → the robots that have stopped on it, each with where along it. Any other on a
+    /// link holds the nodes at its ends, which keeps the rest off the link; these do not (see
+    /// [`Self::take_where_it_stopped`]).
+    stopped_on: HashMap<LinkKey, Vec<(Uuid, Place)>>,
     /// The links each robot stands on with no route, for which alone it holds their lanes both
     /// ways: it sets off by a node at an end of such a link, which it holds as well.
     stood_on: HashMap<Uuid, Vec<LinkKey>>,

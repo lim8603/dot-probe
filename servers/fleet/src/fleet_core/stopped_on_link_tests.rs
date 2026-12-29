@@ -10,6 +10,7 @@ use super::{
     RouteGraph, RouteSent, STOPPED_AFTER_MS, UnheardWay, Uuid,
 };
 use crate::node_pairs::Footprint;
+use probe_world::RouteLink;
 
 const BODY: Footprint = Footprint {
     length_m: 1.2,
@@ -26,6 +27,18 @@ const ON_A_WAY: &str = "may be on a way it was let drive";
 /// robot stands faulted `at` m along the link from `W`, with no work; another is on its way
 /// from `S` to `N`, let on nowhere yet.
 fn stopped_on_the_link(at: f64) -> (FleetCore, [RobotInput; 2]) {
+    let links = two_way("WE", "W", "E").to_vec();
+    stopped_on(links, at, &["S", "E", "N"], (15.0, -12.0))
+}
+
+/// [`stopped_on_the_link`] with `links` between `W` and `E`, the other robot at `from` on its
+/// way along `way`.
+fn stopped_on(
+    links: Vec<RouteLink>,
+    at: f64,
+    way: &[&str],
+    from: (f64, f64),
+) -> (FleetCore, [RobotInput; 2]) {
     let graph = RouteGraph::from_nodes_and_links(
         vec![
             node("W", 0.0, 0.0),
@@ -33,11 +46,7 @@ fn stopped_on_the_link(at: f64) -> (FleetCore, [RobotInput; 2]) {
             node("S", 15.0, -12.0),
             node("N", 15.0, 12.0),
         ],
-        &[
-            two_way("WE", "W", "E").to_vec(),
-            vec![link("SE", "S", "E"), link("EN", "E", "N")],
-        ]
-        .concat(),
+        &[links, vec![link("SE", "S", "E"), link("EN", "E", "N")]].concat(),
     );
     let mut core = core_on_line(&graph, Vec::new());
     let robot = |x, y| RobotInput {
@@ -46,8 +55,8 @@ fn stopped_on_the_link(at: f64) -> (FleetCore, [RobotInput; 2]) {
     };
     let mut stopped = robot(at, 0.0);
     stopped.reported_fault = RobotFaultState::Fault;
-    let (mut goes, to) = (robot(15.0, -12.0), move_to("N", true));
-    let way = ["S", "E", "N"].map(str::to_owned).to_vec();
+    let (mut goes, to) = (robot(from.0, from.1), move_to("N", true));
+    let way = way.iter().map(|node| (*node).to_owned()).collect();
     hold_release(&mut core, goes.robot_id, to.task, way, 0);
     core.releases
         .get_mut(&goes.robot_id)
@@ -84,6 +93,24 @@ fn a_robot_stopped_on_a_link_keeps_only_the_end_it_stands_by() {
         let kept = core.nodes_held_ahead(&robots[0], &robots);
         let near = if let_on { vec![] } else { vec!["E"] };
         assert_eq!(Vec::from_iter(&kept), near, "{at} m along");
+    }
+}
+
+/// None is let onto the link it stands on, one driven both ways or one way alone, though the
+/// node past it is free.
+#[test]
+fn no_robot_is_let_onto_a_link_another_has_stopped_on() {
+    for one_way in [false, true] {
+        let links = if one_way {
+            vec![link("WE", "W", "E")]
+        } else {
+            two_way("WE", "W", "E").to_vec()
+        };
+        let (mut core, robots) = stopped_on(links, 7.5, &["W", "E", "N"], (0.0, 0.0));
+        assert!(!is_let_on(&mut core, &robots), "one way {one_way}");
+        let wait = core.node_waits.get(&robots[1].robot_id);
+        let holders = wait.map(|wait| wait.holders.clone());
+        assert_eq!(holders, Some(vec![robots[0].robot_id]), "one way {one_way}");
     }
 }
 
