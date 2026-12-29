@@ -40,7 +40,7 @@ run read the robot's late answer as giving way and move it to its wait node.
 fleet is killed with CONDUIT-01 driving cell 1's pick, past its first node, and
 started again on the same ledger (See ADR-051, ADR-113):
 
-  9 not in the ledger  the task's route is taken out of the ledger while the
+  9 not in the ledger  the task's route is taken out of the ledger, wherever it is kept, while the
                 fleet is down, as a kill between the dispatch and its commit
                 leaves it: the new run asks CONDUIT-01 for its route, takes
                 it back from the answer and holds the very route it was sent,
@@ -910,11 +910,21 @@ RETURNING o.order_id
 """
 
 
+# The way each robot may be driving, which the fleet keeps by the robot as well, in the
+# same tick: left there, the new run has the route from it and asks nobody.
+STRIP_WAY = """
+DELETE FROM ledger.fleet_state WHERE kind = 'unheard_way' AND body->>'task' = '{task}' RETURNING robot_id
+"""
+
+
 def strip_route(task: str) -> int:
-    """Takes `task`'s route out of the stack's fleet ledger; the orders changed.
-    Only with the fleet down: a running fleet writes the route back."""
-    query = STRIP_ROUTE.format(task=uuid.UUID(task))
-    return len([line for line in psql("probe-timescale", "probe_fleet", query).splitlines() if line])
+    """Takes `task`'s route out of the stack's fleet ledger; the places it was in, 0 unless it was
+    in both. Only with the fleet down: a running fleet writes the route back."""
+    def taken(query: str) -> int:
+        done = psql("probe-timescale", "probe_fleet", query.format(task=uuid.UUID(task)))
+        return len([line for line in done.splitlines() if re.fullmatch(r"[0-9a-f-]{36}", line)])
+    orders, ways = taken(STRIP_ROUTE), taken(STRIP_WAY)
+    return orders + ways if orders and ways else 0
 
 
 def route_verdict(strip: bool, stripped: int, before: list[str], after: list[str] | None,

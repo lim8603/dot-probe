@@ -38,6 +38,8 @@ CLEAR_M = (2.0, 5.0)
 IN_THE_WAY_M = (0.8, 3.0)
 # How long nobody else may set out for a pick that a stopped robot bars, s.
 BARRED_S = 45
+# What a robot stopped by its button says, whatever else stands on it.
+STOPPED = {"EMERGENCY_STOP_INPUT", "INTERLOCK_ESTOP_INPUT", "STOP_LATCHED"}
 # How near the gate another robot may come while one stands in it, m.
 KEPT_OFF_M = 1.5
 
@@ -60,7 +62,7 @@ class Orders(World):
                 self.robots[robot["serial_number"]] = robot
                 if self.watched and robot.get("carrying") == "present":
                     self.carried.setdefault(self.watched, set()).add(robot["serial_number"])
-            self.orders |= {o["order_id"]: o for o in frame.get("orders") or []}
+            self.orders |= {o["external_id"]: o for o in frame.get("orders") or []}
             self.alarms = frame.get("alarms") or []
 
     def off(self, serial: str, place: tuple[float, float]) -> float:
@@ -170,7 +172,7 @@ def in_the_way(w: Orders) -> None:
             time.sleep(0.3)
         state = w.status(order).get("state")
         w.check("the order stays open", state not in ENDED, state)
-        w.check("an alarm says that the robot stands", bool(w.codes(FORK)), sorted(w.codes(FORK)))
+        w.check("an alarm says that the robot is stopped", bool(STOPPED & w.codes(FORK)), sorted(w.codes(FORK)))
         w.check(f"{CONVEYOR} keeps off it", nearest > KEPT_OFF_M, f"{nearest:.1f} m off the gate at the nearest")
     finally:
         let_go(w)
