@@ -107,7 +107,8 @@ export const TAKEN_OVER = ['error', 'wait'] as const satisfies readonly componen
 
 /**
  * Whether a stage, shared or of a branch, moves a payload. Only such a protocol can have a transfer
- * finished from midway; the server refuses that choice anywhere else. See ADR-085.
+ * finished from midway or followed by another with the robot still docked; the server refuses those
+ * choices anywhere else. See ADR-085.
  */
 export function movesPayload(body: ProtocolBody): boolean {
   const stages = [...body.stages, ...(body.branches ?? []).flatMap((b) => b.stages)];
@@ -125,11 +126,14 @@ export function canWaitForPerson(medium: string, body: ProtocolBody): boolean {
 /** The body to save over `medium`: a choice goes where it cannot be, as its field is not shown there. */
 export function bodyToSave(medium: string, body: ProtocolBody): ProtocolBody {
   const noWait = body.taken_over !== undefined && !canWaitForPerson(medium, body);
-  const noMidway = body.finish_midway !== undefined && !movesPayload(body);
-  if (!noWait && !noMidway) return body;
+  const noTransfer = !movesPayload(body);
+  const noMidway = body.finish_midway !== undefined && noTransfer;
+  const noFollowOn = body.follow_on !== undefined && noTransfer;
+  if (!noWait && !noMidway && !noFollowOn) return body;
   const saved = { ...body };
   if (noWait) delete saved.taken_over;
   if (noMidway) delete saved.finish_midway;
+  if (noFollowOn) delete saved.follow_on;
   return saved;
 }
 

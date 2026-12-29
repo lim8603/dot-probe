@@ -124,6 +124,18 @@ describe('a transfer finished from midway', () => {
   });
 });
 
+describe('a transfer that follows another with the robot still docked', () => {
+  const stage = { name: 's', output: [], expect: [], timeout_s: 10 };
+  const transfers = { ...EMPTY_PROTOCOL_BODY, stages: [{ ...stage, action: 'transfer' as const }], follow_on: true };
+
+  it('is kept where a payload moves and through a copy, and left out where the server would refuse it', () => {
+    expect(bodyToSave('RF', cloneBody(transfers)).follow_on).toBe(true);
+    expect(bodyToSave('NONE', transfers).follow_on).toBe(true);
+    const passes = { ...transfers, stages: [{ ...stage, action: 'pass' as const }] };
+    expect(bodyToSave('RF', passes)).not.toHaveProperty('follow_on');
+  });
+});
+
 describe('an equipment-to-robot chart cell', () => {
   const stage = { name: 's', output: [], expect: ['READY'], timeout_s: 10 };
 

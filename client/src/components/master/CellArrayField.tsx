@@ -19,12 +19,14 @@ import {
   resizeList,
   setAllPayloads,
   setCellMode,
+  slotFacesText,
   summarizeCellArray,
   updateCell,
 } from './cellArray';
 import PortLayout from './PortLayout';
 import { PortDirectionField, PortOffsetField } from './portFields';
 import SlotPayloadField, { type PayloadOption } from './SlotPayloadField';
+import SlotPlaceFields from './SlotPlaceFields';
 
 const DIMS = ['rows', 'cols', 'levels'] as const;
 type Dim = (typeof DIMS)[number];
@@ -39,7 +41,8 @@ type Dim = (typeof DIMS)[number];
  *
  * `cellKind="port"` edits an equipment type's port array: each cell also declares direction
  * and offset, copied to an instance's ports when it is registered. Robot load slots instead
- * name the payload types they take when `payloadOptions` is given. See ADR-066, ADR-086.
+ * name the payload types they take when `payloadOptions` is given, and say where they sit on the
+ * body and which sides they are loaded through. See ADR-066, ADR-086, ADR-115.
  */
 export default function CellArrayField({
   value,
@@ -75,6 +78,7 @@ export default function CellArrayField({
   const payloadsMixed = many && new Set(selectedIds.map(payloadKey)).size > 1;
   /** Whether every slot already names what the representative slot names. */
   const payloadsUniform = selected !== null && new Set(value.cells.map((c) => payloadKey(c.id))).size === 1;
+  const facesMixed = many && new Set(value.cells.filter((c) => selectedIds.includes(c.id)).map(slotFacesText)).size > 1;
   const editable = !readOnly && !!onChange;
   const isPort = cellKind === 'port';
   const isList = value.mode === 'list';
@@ -256,6 +260,15 @@ export default function CellArrayField({
                 </Button>
               )}
             </Stack>
+          )}
+          {!isPort && (
+            <SlotPlaceFields
+              slot={selected}
+              many={many}
+              facesMixed={facesMixed}
+              readOnly={!editable}
+              onChange={patchSelected}
+            />
           )}
         </Stack>
       )}

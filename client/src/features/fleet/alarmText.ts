@@ -118,12 +118,15 @@ function stuckRobots(t: FleetT, params: Params): Params {
 }
 
 /**
- * A stall behind robots that cannot be told to move, in words: where the robot stands (`at`, none
- * when the fleet names no node or zone) and who is in its way (`in_way`). The others in the way are
- * named only where there are some, so a single robot is not named twice.
+ * What keeps a robot from getting on, in words. Behind robots that cannot be told to move: where it
+ * stands (`at`, none when the fleet names no node or zone) and who is in its way (`in_way`), the
+ * others in the way only where there are some, so a single robot is not named twice. For one that
+ * moves and gets no nearer: the robot it last gave way to (`gave_way`), none when the fleet names none.
  */
-function stuckStall(t: FleetT, params: Params): Params {
-  if (!params?.stuck) return params;
+function stallWords(t: FleetT, params: Params): Params {
+  if (!params?.stuck) {
+    return { ...params, gave_way: params?.holders ? t('alarm.lastGaveWay', { holders: params.holders }) : '' };
+  }
   const { nodes, zones, holders = '' } = params;
   const stuck = stuckRobots(t, params)?.stuck ?? params.stuck;
   const at = nodes ? t('alarm.stuckAt.nodes', { nodes }) : zones ? t('alarm.stuckAt.zones', { zones }) : '';
@@ -186,7 +189,7 @@ const WORDED_VALUES: Readonly<Record<string, (t: FleetT, params: Params) => Para
   robot_charge_failed: chargeFailReason,
   robot_charge_trip_late: tripDrain,
   robot_charge_waiting: chargerHolders,
-  robot_drive_stalled: stuckStall,
+  robot_drive_stalled: stallWords,
   robot_settings_refused: settingNames,
   robot_settings_unsupported: settingNames,
 };

@@ -829,6 +829,17 @@
     "outdatedHint": "Fixed below the latest v{{latest}} — change it from the solution detail"
   },
   "protocols": {
+    "followOn": {
+      "label": "When another transfer follows",
+      "no": {
+        "name": "Drive out and in again",
+        "then": "The robot leaves the dock and comes back in to start the next transfer."
+      },
+      "yes": {
+        "name": "Go on while docked",
+        "then": "Choose this only if the equipment can start the next transfer from the first stage with the robot still docked."
+      }
+    },
     "midway": {
       "label": "When a transfer stops midway",
       "no": {
@@ -1055,7 +1066,18 @@
     "disabledText": "Not in use",
     "payloads": "Accepted payloads",
     "anyPayload": "Any payload",
-    "sameForAll": "Same for every slot"
+    "sameForAll": "Same for every slot",
+    "place": "Position on the body",
+    "placeHint": "From the centre of the body to the surface the payload rests on. Ahead and left are positive, and the height is from the floor. Empty is read as the centre of the body",
+    "placeAxis": { "x_mm": "Ahead", "y_mm": "Left", "z_mm": "Height" },
+    "placeCenter": "Centre of the body",
+    "placeValue": "Ahead {{x_mm}} · left {{y_mm}} · height {{z_mm}} mm",
+    "placeFold": "Position and loading sides",
+    "faces": "Loading sides",
+    "facesHint": "The sides the payload passes through. Front is 0, left 90 and right -90, with commas between several. Empty means every transfer side of the model",
+    "facesAll": "All transfer sides",
+    "facesInvalid": "Enter up to {{max}} angles from -180 to 180, with commas between them",
+    "facesInvalidAt": "{{slot}}: correct the loading sides before saving"
   },
   "settings": {
     "title": "Settings",

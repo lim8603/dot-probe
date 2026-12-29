@@ -829,6 +829,17 @@
     "outdatedHint": "固定版本低于最新 v{{latest}} — 请在解决方案详情中重新固定"
   },
   "protocols": {
+    "followOn": {
+      "label": "接着进行下一次移载时",
+      "no": {
+        "name": "驶出后重新进入",
+        "then": "机器人驶出对接位后重新进入，再开始下一次移载。"
+      },
+      "yes": {
+        "name": "保持对接继续",
+        "then": "仅在设备能够与保持对接的机器人从第一阶段开始下一次移载时选择。"
+      }
+    },
     "midway": {
       "label": "移载中途停止时",
       "no": {
@@ -1055,7 +1066,18 @@
     "disabledText": "停用",
     "payloads": "可装载荷",
     "anyPayload": "任意载荷",
-    "sameForAll": "所有载货位相同"
+    "sameForAll": "所有载货位相同",
+    "place": "在车体上的位置",
+    "placeHint": "从车体中心到载荷放置面的距离。前方和左侧为正，高度从地面算起。留空则视为车体中心",
+    "placeAxis": { "x_mm": "前", "y_mm": "左", "z_mm": "高度" },
+    "placeCenter": "车体中心",
+    "placeValue": "前 {{x_mm}} · 左 {{y_mm}} · 高度 {{z_mm}} mm",
+    "placeFold": "位置和进出侧",
+    "faces": "载荷进出侧",
+    "facesHint": "前为 0，左为 90，右为 -90，多个用逗号分隔。留空则为型号的全部移载侧",
+    "facesAll": "型号的全部移载侧",
+    "facesInvalid": "请输入 -180 到 180 之间的角度，用逗号分隔，最多 {{max}} 个",
+    "facesInvalidAt": "{{slot}}：请先更正载荷进出侧再保存"
   },
   "settings": {
     "title": "设置",

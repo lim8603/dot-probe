@@ -2,6 +2,8 @@ import type { AlarmLive } from './fleetTypes';
 
 /** The alarm of a robot that holds a move and stands still. */
 const DRIVE_STALLED_CODE = 'robot_drive_stalled';
+/** Its variant for a robot that keeps moving and gets no nearer: it stands behind nobody. */
+const NO_NEARER = 'no_nearer';
 
 /** Robots standing one behind another, or in a ring of waits, with an alarm each. */
 export interface AlarmQueue {
@@ -39,8 +41,8 @@ function namesIn(value: string | undefined): string[] {
  *
  * A stalled robot's alarm names only the robots right in front of it, and the one at the front usually
  * has no alarm at all, so on a list of rows a person has to follow the names to find whom to go to.
- * This follows them, by the first name where there are several. An alarm that names nobody in front, or
- * a queue of one, stays a row of its own. Every alarm given is in exactly one entry; an entry stands
+ * This follows them, by the first name where there are several. An alarm that names nobody in front, one
+ * of a robot that moves, or a queue of one, stays a row of its own. Every alarm given is in exactly one entry; an entry stands
  * where its first alarm stood.
  */
 export function groupAlarmQueues(
@@ -49,7 +51,9 @@ export function groupAlarmQueues(
 ): AlarmEntry[] {
   /** The name the fleet writes into other robots' alarms for this one. */
   const nameOf = (alarm: AlarmLive) =>
-    alarm.code === DRIVE_STALLED_CODE ? (robotName(alarm.source) ?? alarm.source) : null;
+    alarm.code === DRIVE_STALLED_CODE && alarm.params?.variant !== NO_NEARER
+      ? (robotName(alarm.source) ?? alarm.source)
+      : null;
 
   const stalls = new Map<string, { holders: string[]; ring: string[] }>();
   for (const alarm of alarms) {

@@ -671,6 +671,20 @@ describe('alarmSentence', () => {
     );
   });
 
+  it('words work that comes no nearer as a robot that moves, naming whom it gave way to where the fleet does', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      const said = (params: Record<string, string>) =>
+        alarmSentence(tOf(lng), 'robot_drive_stalled', { limit_s: '180', variant: 'no_nearer', nodes: 'N-7', ...params }, 'server words')!;
+      expect(said({ holders: 'R-2' }), lng).toContain('R-2');
+      for (const text of [said({ holders: 'R-2' }), said({})]) {
+        expect(text, lng).toContain('180');
+        expect(text, lng).not.toBe('server words');
+        expect(text, lng).not.toContain('{{');
+        expect(text, lng).not.toMatch(/서 있|has stood|已停留/);
+      }
+    }
+  });
+
   it('names the idle robots a held drive waits behind', () => {
     for (const lng of ['ko', 'en', 'zh']) {
       const held = alarmSentence(tOf(lng), 'fleet_order_behind_idle', { limit_s: '30', holders: 'R-2, R-5' }, 'x');
