@@ -39,6 +39,7 @@ use probe_traffic_basic::BasicTrafficManager;
 use probe_world::{RouteGraph, Zone};
 use uuid::Uuid;
 
+use common::reports::first_reports;
 use common::scripted::{PortHandles, scripted_port};
 use common::sync_fleet::SyncFleet;
 use common::world::{count_event, event_names, line_world, nav_caps, nav_mission};
@@ -647,6 +648,7 @@ async fn async_an_unroutable_order_is_refused_through_the_runtime() {
         probe_host_interface::HostSystem::Simulator,
     );
     rt.set_host(Box::new(host.clone()));
+    first_reports(&rt).await;
 
     // `PLATFORM-9` is not in this world — the order names a place we do not have.
     host.submit(probe_host_interface::HostOrder::new(
@@ -689,6 +691,7 @@ async fn async_a_cancelled_order_stops_the_robot_carrying_it() {
         probe_host_interface::HostSystem::Simulator,
     );
     rt.set_host(Box::new(host.clone()));
+    first_reports(&rt).await;
     host.submit(probe_host_interface::HostOrder::new(
         "MES-E2E-2",
         "M",

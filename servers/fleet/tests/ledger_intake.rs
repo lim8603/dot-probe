@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use probe_fleet_interface::{Capabilities, capability};
+use probe_fleet_interface::{Capabilities, Interrupt, capability};
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::host_queue::QueuedHost;
 use probe_fleet_server::ledger::{Admission, Intake, Ledger};
@@ -51,6 +51,7 @@ use uuid::Uuid;
 use common::auth::{SECRET, token};
 use common::db::database_url;
 use common::ledger::{WAIT, external_id, transport, wait_until};
+use common::reports::first_reports;
 use common::world::{link, node, zone};
 
 const PREFIX: &str = "t-intake-";
@@ -107,6 +108,20 @@ fn runtime(with_robot: bool) -> FleetRuntime {
     rt
 }
 
+/// [`runtime`] with its robot in emergency stop: it takes orders in, and they wait for a robot
+/// for as long as the test lasts.
+async fn runtime_with_its_robot_stopped() -> FleetRuntime {
+    let rt = runtime(true);
+    first_reports(&rt).await;
+    let robot = rt.robot_snapshots()[0].robot_id;
+    assert!(rt.interrupt_robot(robot, Interrupt::EmergencyStop).await);
+    wait_until("the robot to stop", || {
+        !rt.robot_snapshots()[0].is_available()
+    })
+    .await;
+    rt
+}
+
 struct Fleet {
     host: QueuedHost,
     grpc: OrderGrpc,
@@ -115,12 +130,13 @@ struct Fleet {
 }
 
 /// A running fleet whose intake and reports go through the ledger at `pool`.
-fn fleet(pool: &PgPool, with_robot: bool) -> Fleet {
-    fleet_with(pool, runtime(with_robot))
+async fn fleet(pool: &PgPool, with_robot: bool) -> Fleet {
+    fleet_with(pool, runtime(with_robot)).await
 }
 
 /// [`fleet`] around a runtime the caller prepared.
-fn fleet_with(pool: &PgPool, mut rt: FleetRuntime) -> Fleet {
+async fn fleet_with(pool: &PgPool, mut rt: FleetRuntime) -> Fleet {
+    first_reports(&rt).await;
     let host = QueuedHost::new("order-sim", HostSystem::Simulator);
     let ledger = Ledger::from_pool(pool.clone());
     let (port, outbox) = ledger_outbox::spawn(&ledger, host.clone());
@@ -276,11 +292,11 @@ async fn a_different_order_under_a_live_id_is_refused_and_the_held_one_keeps_its
     let Some((_, pool)) = ledger().await else {
         return;
     };
-    let fleet = fleet(&pool, true);
+    let fleet = fleet_with(&pool, runtime_with_its_robot_stopped().await).await;
     let ext = external_id(PREFIX);
 
     assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
-    wait_until("the order to be under way", || {
+    wait_until("the order to be taken in", || {
         fleet.host.status_of(&ext).is_some()
     })
     .await;
@@ -315,7 +331,7 @@ async fn an_order_the_tick_refused_frees_its_external_id() {
         return;
     };
     // No robots: every order is refused `FleetNotReady`.
-    let fleet = fleet(&pool, false);
+    let fleet = fleet(&pool, false).await;
     let ext = external_id(PREFIX);
 
     assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
@@ -483,7 +499,7 @@ async fn a_full_lifecycle_is_written_in_order_and_published_after_commit() {
     let Some((_, pool)) = ledger().await else {
         return;
     };
-    let fleet = fleet(&pool, true);
+    let fleet = fleet(&pool, true).await;
     let ext = external_id(PREFIX);
 
     assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
@@ -548,7 +564,7 @@ async fn a_finished_order_is_answered_from_the_ledger_once_memory_lets_go() {
     let Some((_, pool)) = ledger().await else {
         return;
     };
-    let fleet = fleet(&pool, true);
+    let fleet = fleet(&pool, true).await;
     let ext = external_id(PREFIX);
     assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
     wait_until("completion", || {
@@ -648,7 +664,7 @@ async fn a_stream_resumes_after_its_cursor() {
     let Some((_, pool)) = ledger().await else {
         return;
     };
-    let fleet = fleet(&pool, true);
+    let fleet = fleet(&pool, true).await;
     let ext = external_id(PREFIX);
     assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
     wait_until("completion", || {
@@ -2118,7 +2134,7 @@ async fn a_console_order_is_written_with_who_placed_it() {
     let Some((_, pool)) = ledger().await else {
         return;
     };
-    let fleet = fleet(&pool, true);
+    let fleet = fleet(&pool, true).await;
     let app = ws_router(
         fleet.handle.frames.clone(),
         Arc::new(WsAuth::from_secret(SECRET)),
@@ -2203,7 +2219,7 @@ async fn an_order_the_tick_cannot_stand_up_is_closed_and_reported() {
             "JT-EMPTY".to_owned(),
             probe_fleet_server::JobTemplate::new(Vec::new()),
         )]));
-    let fleet = fleet_with(&pool, rt);
+    let fleet = fleet_with(&pool, rt).await;
     let ext = external_id(PREFIX);
     let request = SubmitOrderRequest {
         envelope: Some(MessageEnvelope {
@@ -2315,7 +2331,7 @@ async fn a_task_reaches_a_robot_only_once_the_ledger_holds_it() {
     let (port, mut outbox) = ledger_outbox::spawn(&Ledger::from_pool(proxied), host.clone());
     let mut rt = runtime(true);
     rt.set_host(Box::new(port));
-    // The robot reports first: an order taken before that finds no robot for it.
+    first_reports(&rt).await;
     for _ in 0..5 {
         rt.tick_gated(Some(&mut outbox)).await;
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -2379,6 +2395,7 @@ async fn a_payload_put_away_is_on_record_with_nobody_named() {
     let (port, mut outbox) = ledger_outbox::spawn(&Ledger::from_pool(pool.clone()), host.clone());
     let mut rt = runtime(true);
     rt.set_host(Box::new(port));
+    first_reports(&rt).await;
     let ext = external_id(PREFIX);
     host.submit(probe_host_interface::HostOrder::new(&ext, "A", "B", "tote"));
     whole_tick(&mut rt, &mut outbox).await;
@@ -2440,6 +2457,7 @@ async fn work_of_an_order_held_long_before_waits_for_a_ledger_that_is_away() {
     let (port, mut outbox) = ledger_outbox::spawn(&Ledger::from_pool(proxied), host.clone());
     let mut rt = runtime(true);
     rt.set_host(Box::new(port));
+    first_reports(&rt).await;
     for _ in 0..5 {
         whole_tick(&mut rt, &mut outbox).await;
     }
@@ -2522,6 +2540,7 @@ async fn a_ledger_that_is_away_costs_the_tick_one_wait() {
     let (port, mut outbox) = ledger_outbox::spawn(&Ledger::from_pool(proxied), host.clone());
     let mut rt = runtime(true);
     rt.set_host(Box::new(port));
+    first_reports(&rt).await;
     for _ in 0..5 {
         rt.tick_gated(Some(&mut outbox)).await;
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -2725,14 +2744,12 @@ async fn a_changed_priority_is_written_with_who_before_it_is_answered() {
     let Some((_, pool)) = ledger().await else {
         return;
     };
-    let fleet = fleet(&pool, true);
+    let fleet = fleet_with(&pool, runtime_with_its_robot_stopped().await).await;
     let grpc = fleet.grpc.with_commands(fleet.handle.commands.clone());
-    let (taken, waiting) = (external_id(PREFIX), external_id(PREFIX));
-    for ext in [&taken, &waiting] {
-        assert!(submit(&grpc, transport(ext, "B")).await.success);
-    }
-    wait_until("both orders to be taken in", || {
-        fleet.host.status_of(&taken).is_some() && fleet.host.status_of(&waiting).is_some()
+    let waiting = external_id(PREFIX);
+    assert!(submit(&grpc, transport(&waiting, "B")).await.success);
+    wait_until("the order to be taken in", || {
+        fleet.host.status_of(&waiting).is_some()
     })
     .await;
     let order_id = fleet.host.status_of(&waiting).unwrap().order_id;
@@ -2823,7 +2840,7 @@ async fn a_priority_change_tells_an_order_on_its_way_in_from_an_unknown_one() {
     let Some((_, pool)) = ledger().await else {
         return;
     };
-    let fleet = fleet(&pool, true);
+    let fleet = fleet(&pool, true).await;
     // Its orders are written to the ledger and queued where no tick drains them.
     let grpc = OrderGrpc::new(
         QueuedHost::new("order-sim", HostSystem::Simulator),
@@ -2864,7 +2881,7 @@ async fn a_refused_orders_id_taken_again_is_not_told_as_ended() {
         return;
     };
     // No robots: the first order is refused `FleetNotReady`.
-    let fleet = fleet(&pool, false);
+    let fleet = fleet(&pool, false).await;
     let ext = external_id(PREFIX);
     assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
     wait_until("the refusal", || fleet.host.status_of(&ext).is_some()).await;
