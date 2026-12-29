@@ -1,14 +1,14 @@
 //! Work that breaks off before its payload is taken on, and who does it then.
 
 mod bench;
+mod late;
 mod limits;
 mod meets;
+mod others;
 mod restarts;
 
 use super::super::tests::{alarm_on, task_mismatch};
-use super::super::{
-    DEFAULT_CLAIM_WINDOW_MS, DISPATCH_REFUSED_CODE, HostOrderState, Interrupt, RobotFaultState,
-};
+use super::super::{DISPATCH_REFUSED_CODE, HostOrderState, Interrupt, RobotFaultState};
 use bench::{PICK_AND_DROP, Site};
 use probe_fleet_interface::EMERGENCY_STOP;
 use probe_host_interface::HostEndReason;
@@ -53,7 +53,7 @@ fn work_broken_off_on_the_way_to_the_pickup_is_done_by_another_robot() {
 fn the_robot_that_failed_is_not_given_the_work_while_another_can_do_it() {
     let mut site = Site::new(PICK_AND_DROP);
     site.first_on_its_way();
-    site.bots[0].at = (9.0, 0.0);
+    site.bots[0].at = (4.0, 0.0);
     site.bots[0].fails("path_failed");
     site.wait(300_000);
     assert_eq!(site.sent.len(), 1, "the other is busy, and is waited for");
@@ -120,26 +120,6 @@ fn work_of_a_robot_off_the_roster_is_done_by_another() {
     site.ticks(20);
     assert_eq!(site.sent.len(), 1, "the order names it");
     assert_eq!(site.last_told(), Some(HostOrderState::Processing));
-}
-
-/// A robot that comes back without its work gives it up, and may have it again where it is
-/// the only one, however often that happens.
-#[test]
-fn forgotten_work_goes_out_again_and_is_never_counted() {
-    let mut site = Site::new(PICK_AND_DROP);
-    site.bots.truncate(1);
-    site.bots[0].full_fidelity = true;
-    for times in 1..=5 {
-        if site.bots[0].on.is_none() {
-            site.until_on("navigate");
-        }
-        site.bots[0].on = None;
-        site.wait(DEFAULT_CLAIM_WINDOW_MS);
-        assert_eq!(site.notes().len(), times);
-        assert_eq!(site.last_told(), Some(HostOrderState::Processing));
-    }
-    let told = site.runs_to_its_end();
-    assert_eq!(told.state, HostOrderState::Completed);
 }
 
 /// A move takes no payload on, so it is given again from anywhere on its way, whole.

@@ -989,6 +989,26 @@ fn a_late_word_of_the_old_drive_is_not_taken_for_the_new_one() {
     }
 }
 
+/// The drive to the old place is among the tasks a restart reads of the order once that is
+/// done: a robot that names it then is told to stop, and is no stranger.
+#[test]
+fn the_old_drive_is_ended_work_once_the_order_is_done() {
+    let mut run = run_of(LadenCancel::RefuseContinue, &PICK_AND_DROP);
+    run.until(NAVIGATE, 2);
+    let (old, _) = run.on.clone().expect("the drive");
+    ask(&mut run, "P-ALT", "r-1").expect("taken");
+    completes_at(&mut run, "P-ALT");
+    let rows = run.core.order_ledger_rows(&[]);
+    let missions = run.core.missions().iter();
+    let mut now = missions.flat_map(|m| m.dag().tasks());
+    assert!(
+        now.all(|t| t.id().as_uuid() != old),
+        "another took its place"
+    );
+    let ended = crate::linked_bench::tasks_of(&rows[0].missions);
+    assert!(ended.contains(&old), "{old} of {ended:?}");
+}
+
 /// A robot that lists the drives it finished, as ours do, stops short of its drop to wait: the
 /// one that brought it there is still on its list as it is to come back.
 #[test]

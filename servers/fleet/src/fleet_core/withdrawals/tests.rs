@@ -1363,24 +1363,39 @@ fn a_robot_held_by_traffic_is_told_to_stop_its_work_before_it_is_let_go() {
     assert!(stop < go, "{:?}", told.interrupts);
 }
 
-/// An order past its deadline whose robot is gone for good ends in the tick that finds it so.
-/// The timeline says why, once, as it does of one that waited for its robot.
+/// An order past its deadline that no robot has ends at once, and one whose robot is gone for
+/// good in the tick that finds it so. The timeline says why, once.
 #[test]
 fn an_overdue_order_that_ends_at_once_is_noted_as_overdue() {
     for waits in [false, true] {
-        let mut sent = sent(By::Deadline);
-        let (robot, task) = (sent.robot, sent.task);
-        if waits {
+        let (mut ends, place) = if waits {
+            let mut sent = sent(By::Deadline);
+            let (robot, task) = (sent.robot, sent.task);
             sent.take_away(By::Deadline, &unheard(robot, task));
             assert!(sent.deadline_alarm_stands());
-        }
-        sent.core.robot_taken_off(robot, 0);
+            sent.core.robot_taken_off(robot, 0);
+            (sent, HostPayloadLocation::Unknown)
+        } else {
+            let mut core = core_of(By::Deadline);
+            let host = with_upstream(&mut core, ORDER);
+            let (robot, task) = (Uuid::new_v4(), Uuid::nil());
+            let mut busy = full_fidelity(robot, 0.0);
+            busy.available = false;
+            tick(&mut core, &[busy]);
+            let none = Sent {
+                core,
+                host,
+                robot,
+                task,
+            };
+            (none, at_the_pickup())
+        };
         for _ in 0..2_600 / DEFAULT_TICK_DT_MS {
-            tick(&mut sent.core, &[]);
+            tick(&mut ends.core, &[]);
         }
-        sent.ended(By::Deadline, &HostPayloadLocation::Unknown);
+        ends.ended(By::Deadline, &place);
         let mut noted = 0;
-        for event in sent.core.event_log().events() {
+        for event in ends.core.event_log().events() {
             noted += usize::from(matches!(event, ProbeEvent::AlarmRaised { alarm_code, .. }
                 if alarm_code == order_alarm::DEADLINE_CODE));
         }

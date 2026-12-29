@@ -195,7 +195,7 @@ impl FleetCore {
             // on it would take a robot from other work.
             .filter(|view| !self.awaited_answers.contains_key(&view.task_id))
             .filter(|view| !self.held_for_giving_way(view.task_id))
-            .filter(|view| !self.waits_out_failure(view.task_id))
+            .filter(|view| !self.waits_out_break_off(view.task_id))
             .filter(|view| !self.still_behind_idle(view.task_id, &idle, now_ms))
             .partition(|view| self.pinned_robot(view.task_id).is_some());
         // Work is offered in this order, so the most urgent has the first pick of

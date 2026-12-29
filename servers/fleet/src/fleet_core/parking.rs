@@ -1054,7 +1054,8 @@ impl FleetCore {
     ///
     /// Only a drive whose mission has done none of its work and was not named
     /// for its robot is taken back, and only when one of the idle robots can do
-    /// it: a robot carrying the payload, or named, is the only one that can,
+    /// it now, one that broke it off itself once it has waited (ADR-116): a robot carrying the
+    /// payload, or named, is the only one that can,
     /// and taken back with no robot to take it on, it would only go back to the
     /// robot it came from. See ADR-104.
     pub(super) fn take_back_behind_idle(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
@@ -1111,9 +1112,10 @@ impl FleetCore {
                 continue;
             };
             let can = |h: &Uuid| {
-                views.iter().any(|v| {
-                    v.robot_id == *h && needs.iter().all(|cap| v.capabilities.has(cap.as_str()))
-                })
+                !self.waits_for_work_again(task, *h)
+                    && views.iter().any(|v| {
+                        v.robot_id == *h && needs.iter().all(|cap| v.capabilities.has(cap.as_str()))
+                    })
             };
             if !holders.iter().any(can)
                 || !self.may_change_course(input, true)

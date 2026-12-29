@@ -1782,9 +1782,9 @@ impl FleetCore {
                 Alarm::new(
                     DISPATCH_REFUSED_CODE,
                     AlarmGrade::Warning,
-                    "the robot keeps refusing work sent to it — the work waits until the \
-                     robot takes it or its order is withdrawn, and is held for a person where \
-                     the payload may be aboard",
+                    "the robot keeps refusing work sent to it — the work goes to another robot that \
+                     can do it, waits for this one or for its order to be withdrawn where none \
+                     can, and is held for a person where the payload may be aboard",
                     robot.to_string(),
                     now,
                 )

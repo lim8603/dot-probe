@@ -229,7 +229,7 @@ impl FleetCore {
         let mut stop_interrupts = self.end_updates_on_stop();
         stop_interrupts.extend(self.settle_work_taken_away(inputs));
         self.watch_holds(inputs);
-        self.signal_order_holds();
+        self.signal_orders(inputs);
         lap.end(Phase::CoreEvents);
 
         // Per-hop traffic gating for robots already moving along a route, after

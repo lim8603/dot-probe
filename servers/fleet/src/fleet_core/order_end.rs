@@ -419,6 +419,12 @@ impl FleetCore {
         });
     }
 
+    /// Keeps the alarms that stand on orders for what became of their work.
+    pub(super) fn signal_orders(&mut self, inputs: &[RobotInput]) {
+        self.signal_order_holds();
+        self.signal_work_not_done(inputs);
+    }
+
     /// Stand one alarm per order with a held mission, and the deadline alarm
     /// for one that overran and is held, or waits for its robot's word; clear them once
     /// nothing of the order is held (resumed, settled, withdrawn or sent on) or waits.

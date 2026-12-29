@@ -107,7 +107,8 @@ fn a_failure_the_run_before_left_is_judged() {
     let input = site.bots[0].input();
     site.core.begin_tick(&[input]);
     site.restarts();
-    tick_n(&mut site.core, 1, &[]);
+    let other = site.bots[1].input();
+    tick_n(&mut site.core, 1, &[other]);
     assert_eq!(site.last_told(), Some(HostOrderState::Processing));
     assert_eq!(site.notes().len(), 1);
 }

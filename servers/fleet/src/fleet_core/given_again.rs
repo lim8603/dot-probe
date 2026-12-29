@@ -1,14 +1,16 @@
 //! Work that broke off before its payload was taken on: it goes out again, to another robot
 //! while one can do it, and its order ends only once that is no use. See ADR-116.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::views::KeptFromWork;
 use super::{
-    BTreeMap, Capabilities, CapabilityId, EndReason, FleetCore, Mission, MissionId, MissionState,
-    NAVIGATE, OrderId, OrderIntent, PayloadJudgement, PayloadPlace, ProbeEvent, RobotFaultState,
-    RobotInput, RobotTaskEvent, StepKind, Task, TaskId, TaskState, Uuid, alarm_params,
+    Alarm, AlarmGrade, AlarmRecovery, BTreeMap, Capabilities, CapabilityId, EndReason, FleetCore,
+    Mission, MissionId, MissionState, NAVIGATE, OrderId, OrderIntent, PayloadJudgement,
+    PayloadPlace, ProbeEvent, RobotInput, RobotTaskEvent, StepKind, Task, TaskId, TaskState, Uuid,
+    alarm_params,
 };
 
 /// Work of an order that broke off before its payload was taken on goes out again: `times`, how
@@ -19,15 +21,33 @@ const GIVEN_AGAIN_CODE: &str = "order_given_again";
 /// Any other is an [`EndReason`]'s code.
 const REFUSED: &str = "dispatch_refused";
 
+/// Why the work of a robot taken off the roster failed.
+const GONE: &str = "its robot was taken off the roster and is not heard";
+
 /// The robots that fail one work before that is laid to the place: no more are sent there.
 const ROBOTS_AT_MOST: usize = 2;
 
 /// The failures of one work before it is reported, where one robot alone can do it.
 const FAILURES_AT_MOST: usize = 3;
 
-/// How long a robot waits after its first failure of a work before it has that again (sim ms),
-/// doubling with each.
+/// How long a robot that breaks a work off waits before it has that again (sim ms), doubling
+/// each time a robot of it is to wait, up to [`WAIT_MAX_MS`].
 const WAIT_FIRST_MS: u64 = 30_000;
+const WAIT_MAX_MS: u64 = 5 * 60 * 1000;
+
+/// How often a work is given out again before a person is told of it.
+const TIMES_TOLD_AFTER: u32 = 3;
+
+/// Alarm code standing on an order whose work was given out again [`TIMES_TOLD_AFTER`] times,
+/// for whatever reasons: `times`, the `robot` it broke off at last and the `reason` say where to
+/// look. The order goes on, as robots that forget work or do not come back say nothing against
+/// it, but without this it could do so for good with nobody told. Lets go once a drive of the
+/// work is done, or its order ends.
+const KEEPS_BREAKING_OFF_CODE: &str = "order_keeps_breaking_off";
+
+/// Alarm code standing on an order that waits for the robot it names, which is not on the
+/// roster and not heard: nothing else says so of a robot nobody expects.
+const ROBOT_ABSENT_CODE: &str = "order_robot_absent";
 
 /// What the fleet keeps of work that broke off: how often it was given out again, who failed
 /// it and who is left out of it. The ledger keeps it with the order, so the next run of the
@@ -40,12 +60,17 @@ pub(super) struct GivenAgain {
     /// The failures that count, the oldest first. Work a robot forgot, never came back with
     /// or was stopped at by the fleet failed nowhere.
     failures: Vec<Failure>,
-    /// The robots that broke it off or keep refusing it. None of them has it while another
-    /// can do it, nor binds it by naming its mission.
+    /// The robots that broke it off or keep refusing it: none of them has it while another can
+    /// do it. Not one the fleet stopped, which did nothing against it.
     left_out: BTreeSet<Uuid>,
-    /// When the last of `failures` came (sim ms), or this run of the fleet read them back.
+    /// The robots that had it and let it go. One of them names its mission on, and does not
+    /// have it for that.
+    let_go: BTreeSet<Uuid>,
+    /// The robot that waits before it has the work again, and which such wait of the work it is, the first being 1.
+    waits: Option<(Uuid, u32)>,
+    /// When it began to wait (sim ms), or this run of the fleet read that back.
     #[serde(skip)]
-    failed_ms: u64,
+    waits_since_ms: u64,
 }
 
 /// One failure of a work.
@@ -53,6 +78,17 @@ pub(super) struct GivenAgain {
 struct Failure {
     robot: Uuid,
     task: Uuid,
+}
+
+/// What a break-off means for the robot it came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Then {
+    /// It did nothing against the work: the fleet stopped it.
+    NothingToIt,
+    /// It is left out of the work while another can do it.
+    LeftOut,
+    /// So it is, and waits before it has the work again.
+    Waits,
 }
 
 impl GivenAgain {
@@ -72,11 +108,12 @@ impl GivenAgain {
         robots.collect::<BTreeSet<_>>().len()
     }
 
-    /// Whether the robot that failed it last is yet to wait before it has it again.
-    fn rests(&self, now_ms: u64) -> bool {
-        let doubled = self.failures.len().saturating_sub(1);
-        !self.failures.is_empty()
-            && now_ms.saturating_sub(self.failed_ms) < WAIT_FIRST_MS << doubled.min(8)
+    /// The robot that is yet to wait before it has it again.
+    fn waiting(&self, now_ms: u64) -> Option<Uuid> {
+        let (robot, nth) = self.waits?;
+        let wait_ms = WAIT_FIRST_MS << nth.saturating_sub(1).min(8);
+        let waited_ms = now_ms.saturating_sub(self.waits_since_ms);
+        (waited_ms < wait_ms.min(WAIT_MAX_MS)).then_some(robot)
     }
 }
 
@@ -99,21 +136,21 @@ impl FleetCore {
             self.take_away_alone(mission, EndReason::SolutionStop);
             return true;
         }
-        let stopped_by_fleet = cause == EndReason::EmergencyStop && self.is_stopped(robot);
-        let failed = said || cause == EndReason::CircuitBreaker;
-        if failed && !stopped_by_fleet {
+        if cause == EndReason::EmergencyStop && self.is_stopped(robot) {
+            self.go_out_again(mission, robot, &cause.code(), Then::NothingToIt);
+            return true;
+        }
+        if said || cause == EndReason::CircuitBreaker {
             let task = self.failed_task_of(mission);
-            let now = self.clock.sim_time_ms();
             let given = self.given_again.entry(mission).or_default();
             given.failures.push(Failure { robot, task });
-            given.failed_ms = now;
             if given.is_used_up() {
                 let failures = given.failures.iter().map(|f| (f.robot, f.task));
                 self.failures_forgiven.extend(failures);
                 return false;
             }
         }
-        self.go_out_again(mission, robot, &cause.code());
+        self.go_out_again(mission, robot, &cause.code(), Then::Waits);
         true
     }
 
@@ -164,21 +201,30 @@ impl FleetCore {
         (only_drove && (carries_nothing || waits_there())).then_some(robot)
     }
 
-    /// Lets `mission`, whose payload stands at its pickup, go out from its start: to any robot
-    /// but `robot`, which broke it off for `reason`, while another can do it, or to the one its
-    /// order names.
-    fn go_out_again(&mut self, mission: MissionId, robot: Uuid, reason: &str) {
+    /// Lets `mission`, whose payload stands at its pickup, go out from its start: to any robot,
+    /// or to the one its order names. It broke off at `robot` for `reason`, which has `then` for
+    /// that robot.
+    fn go_out_again(&mut self, mission: MissionId, robot: Uuid, reason: &str, then: Then) {
         self.put_back(mission);
         let named = self.named_missions.contains(&mission);
         if !named {
             self.mission_robot.remove(&mission);
             self.kept_for_robot.remove(&mission);
         }
+        let now = self.clock.sim_time_ms();
         let given = self.given_again.entry(mission).or_default();
         given.times += 1;
         given.last = Some((robot, reason.to_owned()));
         if !named {
-            given.left_out.insert(robot);
+            given.let_go.insert(robot);
+            if then != Then::NothingToIt {
+                given.left_out.insert(robot);
+            }
+        }
+        if then == Then::Waits {
+            let before = given.waits.map_or(0, |(_, nth)| nth);
+            given.waits = Some((robot, before + 1));
+            given.waits_since_ms = now;
         }
         let times = given.times;
         let Some(record) = self.orders.record_of_mission(mission) else {
@@ -242,19 +288,42 @@ impl FleetCore {
             .map_or_else(Uuid::nil, |t| t.id().as_uuid())
     }
 
-    /// Gives the work of `mission`, whose robot was taken off the roster and is not heard any
-    /// more, out again where its payload stands at its pickup. Work an order names a robot for
-    /// waits for that one, on the roster or not.
-    pub(super) fn give_work_of_a_robot_gone(&mut self, mission: MissionId) {
-        let under_way = self.missions.of_id(mission).is_some_and(Self::under_way);
-        if !under_way
-            || self.named_missions.contains(&mission)
-            || self.robot_yet_to_pick(mission, false).is_none()
+    /// Ends the wait of `mission` for a robot that was taken off the roster and is not heard any
+    /// more, where its payload is not known to be aboard: given out again, or reported where the
+    /// work may not be done anew. Not begun, it is any robot's as it is, and work an order names
+    /// a robot for waits for that one, on the roster or not.
+    pub(super) fn end_wait_for_a_robot_gone(&mut self, mission: MissionId, inputs: &[RobotInput]) {
+        let robot = self.mission_robot.get(&mission).copied();
+        let waits = self.missions.of_id(mission).is_some_and(|m| {
+            let mut tasks = m.dag().tasks().iter();
+            Self::under_way(m)
+                && !Self::updates_software(m)
+                && !tasks.any(|t| self.sent_unanswered(t.id().as_uuid()).is_some())
+        });
+        if waits
+            && !self.named_missions.contains(&mission)
+            && self.orders.record_of_mission(mission).is_some()
         {
-            return;
+            self.end_unclaimed_mission(mission, robot, inputs, GONE);
         }
-        self.fail_tasks_out(mission, "its robot was taken off the roster");
-        self.give_again(mission, EndReason::RestoredUnclaimed);
+    }
+
+    /// The robot of `mission`, taken off the roster and not heard on its way to where people load
+    /// it: they may have by now, and only it could say.
+    pub(super) fn may_be_loaded_unheard(&self, mission: MissionId) -> Option<Uuid> {
+        let robot = *self.mission_robot.get(&mission)?;
+        let intent = &self
+            .orders
+            .record_of_mission(mission)?
+            .order()
+            .spec()
+            .intent;
+        let live = self.missions.of_id(mission)?;
+        let gone = self.taken_off.contains_key(&robot);
+        let people_load_it = !matches!(intent, OrderIntent::Move { .. })
+            && !Self::updates_software(live)
+            && !crate::payload_hold::hands_over(live);
+        (gone && people_load_it && Self::under_way(live)).then_some(robot)
     }
 
     /// Fails the tasks of `mission` that are out with a robot nothing more is awaited of, `why`
@@ -313,14 +382,15 @@ impl FleetCore {
         if self.robot_yet_to_pick(id, false) == Some(robot)
             && self.another_can(id, &left_out, &self.fit_for_work(inputs))
         {
-            self.go_out_again(id, robot, REFUSED);
+            self.go_out_again(id, robot, REFUSED, Then::LeftOut);
         }
     }
 
     /// Judges anew which robots are kept off which work ([`Self::kept_off`]): those left out of
-    /// it while another can do it, and one that failed it until it has waited.
+    /// it while another can do it, and one that broke it off until it has waited.
     pub(super) fn judge_left_out(&mut self, inputs: &[RobotInput]) {
         self.kept_off.clear();
+        self.all_but.clear();
         let waits = |id: &MissionId| {
             let mission = self.missions.of_id(*id);
             mission.is_some_and(|m| m.state() == MissionState::Running)
@@ -340,38 +410,69 @@ impl FleetCore {
         let mut kept_off = BTreeMap::new();
         for (id, given) in waiting {
             let another = self.another_can(*id, &given.left_out, &fit);
-            let last = given.failures.last().filter(|_| given.rests(now));
+            let still = given.waiting(now);
             let mut off = given.left_out.clone();
-            off.retain(|robot| another || last.is_some_and(|f| f.robot == *robot));
+            off.retain(|robot| another || still == Some(*robot));
             if !off.is_empty() {
                 kept_off.insert(*id, off);
             }
         }
+        let robots = kept_off.values().flatten().copied();
+        self.all_but = robots.map(|robot| (robot, all_but(robot))).collect();
         self.kept_off = kept_off;
     }
 
-    /// The robots that take work now or once they are done with what they do, with what each can
-    /// do. One that waits for a person takes none.
+    /// The robots that take work now, or once what they do is done, with what each can do: as
+    /// work is given ([`Self::kept_from_work`]), but for what passes by itself.
     fn fit_for_work(&self, inputs: &[RobotInput]) -> Vec<(Uuid, Capabilities)> {
         let (docks, payloads) = (self.wanted_docks(), self.wanted_payloads());
-        let held = self.held_robots();
+        let (carrying, begun) = (self.carrying_robots(), self.robots_begun());
+        let puts_down = self.robots_left_empty();
         let fit = inputs.iter().filter(|i| {
+            let robot = i.robot_id;
+            let on_something = match self.kept_from_work(i, false, &carrying, &begun) {
+                None => i.reported_executing.is_some(),
+                Some(KeptFromWork::UntilDone) => true,
+                Some(KeptFromWork::Carrying) if puts_down.contains(&robot) => true,
+                Some(KeptFromWork::Carrying | KeptFromWork::Standing) => return false,
+            };
+            // What it says of itself holds beside its work, which is all else that has it not
+            // available.
             !i.silent
                 && i.heard
                 && i.localized
                 && i.automatic
-                && !i.tripped
-                && i.reported_fault == RobotFaultState::None
-                && !held.contains(&i.robot_id)
-                && self.robot_in_service(i)
-                && self.takes_work(i.robot_id)
+                && i.reported_fault.is_clear()
+                && !self.kept_stopped.keeps(robot)
+                && (i.available || on_something)
         });
         fit.map(|i| (i.robot_id, self.work_capabilities(i, &docks, &payloads)))
             .collect()
     }
 
-    /// Whether a robot of `fit` that is none of `left_out` can do `mission`. While no way leads
-    /// to its place from those asked, they do not count: none of them may ever come there.
+    /// The robots whose work, as it stands, ends with nothing aboard them.
+    fn robots_left_empty(&self) -> HashSet<Uuid> {
+        let mut empty = HashMap::new();
+        for mission in &self.missions {
+            let id = mission.id();
+            let waits = self.held.contains_key(&id) || self.withdrawn.contains_key(&id);
+            let robot = self.mission_robot.get(&id);
+            let Some(robot) = robot.filter(|_| !waits && !mission.state().is_terminal()) else {
+                continue;
+            };
+            if crate::payload_hold::hands_over(mission) {
+                empty.insert(*robot, !crate::payload_hold::ends_laden(mission));
+            } else if Self::under_way(mission) && !self.known_or_read_laden(*robot) {
+                empty.entry(*robot).or_insert(true);
+            }
+        }
+        empty.retain(|_, empty| *empty);
+        empty.into_keys().collect()
+    }
+
+    /// Whether a robot of `fit` that is none of `left_out` can do `mission`. Not while no way
+    /// leads to its place from those asked, nor while one of `left_out` stands in that way with
+    /// nowhere to go: none of them may ever come there.
     fn another_can(
         &self,
         mission: MissionId,
@@ -381,8 +482,12 @@ impl FleetCore {
         let Some(mission) = self.missions.of_id(mission) else {
             return false;
         };
-        let mut tasks = mission.dag().tasks().iter();
-        if tasks.any(|t| self.unroutable.contains(&t.id().as_uuid())) {
+        let mut tasks = mission.dag().tasks().iter().map(|t| t.id().as_uuid());
+        let in_the_way = |task: &Uuid| {
+            let behind = self.behind_idle.get(task);
+            behind.is_some_and(|behind| behind.robots.iter().any(|r| left_out.contains(r)))
+        };
+        if tasks.any(|task| self.unroutable.contains(&task) || in_the_way(&task)) {
             return false;
         }
         let needs = self.needs_of(mission);
@@ -391,45 +496,172 @@ impl FleetCore {
         })
     }
 
-    /// What only the robots not kept off `mission` can do, as a capability it asks for; `None`
-    /// where none is kept off. Asked for so, every part of the fleet that gives work goes by it.
-    pub(super) fn not_kept_off(&self, mission: MissionId) -> Option<CapabilityId> {
-        let kept_off = self.kept_off.contains_key(&mission);
-        kept_off.then(|| CapabilityId::new(taking(mission)))
+    /// What only the robots not kept off `mission` can do, as capabilities it asks for: one for
+    /// each that is kept off, which all but that one have. Asked for so, every part of the fleet
+    /// that gives work goes by it.
+    pub(super) fn not_kept_off(
+        &self,
+        mission: MissionId,
+    ) -> impl Iterator<Item = CapabilityId> + '_ {
+        let off = self.kept_off.get(&mission).into_iter().flatten();
+        off.filter_map(|robot| self.all_but.get(robot).cloned())
     }
 
-    /// Adds to `can`, what `robot` can do, the work it is not kept off
+    /// Adds to `can`, what `robot` can do, what it has as none of those kept off some work
     /// ([`Self::not_kept_off`]).
     pub(super) fn add_work_not_kept_off(&self, can: &mut Capabilities, robot: Uuid) {
-        for (mission, off) in &self.kept_off {
-            if !off.contains(&robot) {
-                can.add(taking(*mission));
-            }
-        }
+        let others = self.all_but.iter().filter(|(off, _)| **off != robot);
+        can.entries.extend(others.map(|(_, name)| name.clone()));
     }
 
-    /// Whether `task`, of a mission that names its robot, waits out that robot's failure.
-    pub(super) fn waits_out_failure(&self, task: Uuid) -> bool {
+    /// Whether `task`, of a mission that names its robot, waits out that robot's break-off.
+    pub(super) fn waits_out_break_off(&self, task: Uuid) -> bool {
         if self.given_again.is_empty() {
             return false;
         }
-        let named = |m: &&Mission| self.named_missions.contains(&m.id()) && !Self::under_way(m);
-        let mission = self.mission_of(task).filter(named);
-        let given = mission.and_then(|m| self.given_again.get(&m.id()));
-        given.is_some_and(|given| given.rests(self.clock.sim_time_ms()))
+        let mission = self.mission_of_task(task);
+        let mission = mission.filter(|m| self.named_missions.contains(m));
+        let given = mission.and_then(|m| self.given_again.get(&m).map(|given| (m, given)));
+        given.is_some_and(|(mission, given)| {
+            given.waiting(self.clock.sim_time_ms()).is_some()
+                && !self.missions.of_id(mission).is_some_and(Self::under_way)
+        })
     }
 
-    /// Whether `robot` broke `mission` off or refused it, and has not taken it since.
-    pub(super) fn is_left_out(&self, mission: MissionId, robot: Uuid) -> bool {
+    /// Whether `robot` let `mission` go, or keeps refusing it, and has not taken it since.
+    pub(super) fn has_let_go(&self, mission: MissionId, robot: Uuid) -> bool {
         let given = self.given_again.get(&mission);
-        given.is_some_and(|given| given.left_out.contains(&robot))
+        given.is_some_and(|g| g.let_go.contains(&robot) || g.left_out.contains(&robot))
+    }
+
+    /// Whether `robot` broke the mission of `task` off and is yet to wait before it may have it
+    /// again: taken back for it, the work would wait for it still.
+    pub(super) fn waits_for_work_again(&self, task: Uuid, robot: Uuid) -> bool {
+        let mission = self.mission_of_task(task);
+        let given = mission.and_then(|m| self.given_again.get(&m));
+        given.is_some_and(|given| given.waiting(self.clock.sim_time_ms()) == Some(robot))
     }
 
     /// Notes that `robot` took `mission`: it is that robot's as any work is.
     pub(super) fn note_taken_again(&mut self, mission: MissionId, robot: Uuid) {
         if let Some(given) = self.given_again.get_mut(&mission) {
             given.left_out.remove(&robot);
+            given.let_go.remove(&robot);
         }
+    }
+
+    /// Stands [`KEEPS_BREAKING_OFF_CODE`] and [`ROBOT_ABSENT_CODE`] on the orders they are true
+    /// of, and lets them down on the others.
+    pub(super) fn signal_work_not_done(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        let mut standing: BTreeMap<(&'static str, String), Alarm> = BTreeMap::new();
+        for (mission, given) in &self.given_again {
+            let gets_on = |m: &Mission| {
+                let mut tasks = m.dag().tasks().iter();
+                tasks.any(|t| t.state() == TaskState::Completed)
+            };
+            let Some((robot, reason)) = given.last.as_ref().filter(|_| {
+                given.times >= TIMES_TOLD_AFTER && self.is_open(*mission, |m| !gets_on(m))
+            }) else {
+                continue;
+            };
+            let Some(record) = self.orders.record_of_mission(*mission) else {
+                continue;
+            };
+            let (order, times) = (record.external_id(), given.times);
+            let alarm = Alarm::new(
+                KEEPS_BREAKING_OFF_CODE,
+                AlarmGrade::Warning,
+                format!(
+                    "The work of order {order} broke off {times} times before its payload was taken on, and is given out again — check the robot it broke off at last"
+                ),
+                record.order().id().to_string(),
+                now,
+            );
+            let params = alarm_params([
+                ("order", order.to_owned()),
+                ("times", times.to_string()),
+                ("robot", robot.to_string()),
+                ("reason", reason.clone()),
+            ]);
+            standing.insert(
+                (KEEPS_BREAKING_OFF_CODE, alarm.source.clone()),
+                alarm.with_params(params),
+            );
+        }
+        for (mission, robot) in self.waits_for_robots_absent(inputs) {
+            let Some(record) = self.orders.record_of_mission(mission) else {
+                continue;
+            };
+            let order = record.external_id();
+            let alarm = Alarm::new(
+                ROBOT_ABSENT_CODE,
+                AlarmGrade::Warning,
+                format!(
+                    "Order {order} waits for the robot it names, which is not on the roster and not heard — put the robot back on the roster, or withdraw the order"
+                ),
+                record.order().id().to_string(),
+                now,
+            );
+            let params = alarm_params([("order", order.to_owned()), ("robot", robot.to_string())]);
+            standing.insert(
+                (ROBOT_ABSENT_CODE, alarm.source.clone()),
+                alarm.with_params(params),
+            );
+        }
+        let stale: Vec<(&'static str, String)> = self
+            .alarms
+            .active_alarms()
+            .filter_map(|a| {
+                let codes = [KEEPS_BREAKING_OFF_CODE, ROBOT_ABSENT_CODE];
+                let code = codes.into_iter().find(|code| a.code.as_str() == *code)?;
+                Some((code, a.source.clone()))
+            })
+            .filter(|of| !standing.contains_key(of))
+            .collect();
+        for (code, source) in stale {
+            self.stand_alarm(code, &source, None);
+        }
+        for ((code, source), alarm) in standing {
+            let alarm = alarm.with_recovery(AlarmRecovery::Auto);
+            self.stand_alarm(code, &source, Some(alarm));
+        }
+    }
+
+    /// Whether `mission` goes on, held for nobody and taken away by nobody, and is as `so` says.
+    fn is_open(&self, mission: MissionId, so: impl Fn(&Mission) -> bool) -> bool {
+        let live = self.missions.of_id(mission);
+        live.is_some_and(|m| !m.state().is_terminal() && so(m))
+            && !self.held.contains_key(&mission)
+            && !self.withdrawn.contains_key(&mission)
+    }
+
+    /// The missions whose order names a robot that has been neither on the roster nor heard for
+    /// the claim window, each with that robot. Before the hand-over there is no roster to go by.
+    fn waits_for_robots_absent(&mut self, inputs: &[RobotInput]) -> Vec<(MissionId, Uuid)> {
+        let input_of = |robot: Uuid| inputs.iter().find(|i| i.robot_id == robot);
+        let absent = |mission: &MissionId| {
+            let robot = *self.mission_robot.get(mission)?;
+            let input = input_of(robot);
+            let gone = input.is_none() || self.is_gone(robot, input);
+            let waits = !self.awaiting_handover
+                && gone
+                && self.is_open(*mission, |m| !Self::updates_software(m));
+            waits.then_some((*mission, robot))
+        };
+        let waiting: Vec<_> = self.named_missions.iter().filter_map(absent).collect();
+        let now = self.clock.sim_time_ms();
+        self.robot_absent_since
+            .retain(|mission, _| waiting.iter().any(|(m, _)| m == mission));
+        let mut long: Vec<(MissionId, Uuid)> = waiting
+            .into_iter()
+            .filter(|(mission, _)| {
+                let since = *self.robot_absent_since.entry(*mission).or_insert(now);
+                now.saturating_sub(since) >= self.claim_window_ms
+            })
+            .collect();
+        long.sort_unstable_by_key(|(mission, _)| mission.as_uuid());
+        long
     }
 
     /// Whether the failure `input`'s robot reports now is the last of work that is then
@@ -503,13 +735,24 @@ impl FleetCore {
         given.failures = vec![Failure { robot, task }];
     }
 
+    /// Has `robot` have broken the only mission off at `since` (sim ms).
+    #[cfg(test)]
+    pub(super) fn broke_off_at(&mut self, robot: Uuid, since: u64) {
+        let mission = self.missions[0].id();
+        let given = self.given_again.entry(mission).or_default();
+        given.times += 1;
+        given.left_out.insert(robot);
+        given.waits = Some((robot, 1));
+        given.waits_since_ms = since;
+    }
+
     /// Takes back what a restart read of work given out again. A robot that is to wait before
     /// it has the work again waits that out anew.
     pub(super) fn restore_given_again(&mut self, rows: Vec<(MissionId, serde_json::Value)>) {
         for (mission, row) in rows {
             match serde_json::from_value::<GivenAgain>(row) {
                 Ok(mut given) => {
-                    given.failed_ms = self.clock.sim_time_ms();
+                    given.waits_since_ms = self.clock.sim_time_ms();
                     self.given_again.entry(mission).or_insert(given);
                 }
                 Err(e) => tracing::warn!(
@@ -534,9 +777,9 @@ impl FleetCore {
     }
 }
 
-/// The capability that stands for taking `mission` ([`FleetCore::not_kept_off`]).
-fn taking(mission: MissionId) -> String {
-    format!("take_mission:{mission}")
+/// The capability every robot but `robot` has ([`FleetCore::not_kept_off`]).
+fn all_but(robot: Uuid) -> CapabilityId {
+    CapabilityId::new(format!("all_but:{robot}"))
 }
 
 #[cfg(test)]

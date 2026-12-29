@@ -126,6 +126,8 @@ impl FleetCore {
             mission_successes: Vec::new(),
             given_again: BTreeMap::new(),
             kept_off: BTreeMap::new(),
+            all_but: BTreeMap::new(),
+            robot_absent_since: HashMap::new(),
             failures_forgiven: Vec::new(),
             held: BTreeMap::new(),
             redirects: BTreeMap::new(),

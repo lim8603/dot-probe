@@ -1314,9 +1314,9 @@ pub const ROBOT_PIO_MISSING_CODE: &str = "fleet_robot_pio_missing";
 /// Raised for a robot that has kept refusing work sent to it for
 /// [`REFUSAL_ALARM_AFTER_MS`]: the work goes to another robot that can do it, and
 /// otherwise waits, its order open, until the robot takes it or the upstream withdraws the
-/// order. Work whose payload the robot has, or may have, the upstream may not withdraw: that is held for a person once the
-/// robot has refused it for [`REFUSAL_HOLD_AFTER_MS`], and the hold's alarm takes this
-/// one's place. Clears once nothing it refused is still offered to it.
+/// order. Work whose payload the robot has, or may have, the upstream may not withdraw: that
+/// is held for a person once the robot has refused it for [`REFUSAL_HOLD_AFTER_MS`], and the
+/// hold's alarm takes this one's place. Clears once nothing it refused is still offered to it.
 pub const DISPATCH_REFUSED_CODE: &str = "fleet_dispatch_refused";
 
 /// A restore left unfinished orders in the ledger that this fleet version could
@@ -2742,6 +2742,11 @@ pub struct FleetCore {
     /// By mission of [`Self::given_again`] that waits for a robot: those it is not given to
     /// this tick.
     kept_off: BTreeMap<MissionId, BTreeSet<Uuid>>,
+    /// By robot of [`Self::kept_off`]: the capability all but that one have, named once a tick.
+    all_but: BTreeMap<Uuid, CapabilityId>,
+    /// Since when (sim ms) the robot each of these missions' orders name is neither on the
+    /// roster nor heard.
+    robot_absent_since: HashMap<MissionId, u64>,
     /// See [`Self::take_failures_forgiven`].
     failures_forgiven: Vec<(Uuid, Uuid)>,
     /// Missions held because their robot may carry the payload. A

@@ -78,7 +78,12 @@ impl FleetCore {
         });
         let carried = self
             .may_carry(mission_id)
-            .or_else(|| self.may_carry_after_all(mission_id, cause, refused.as_ref()));
+            .or_else(|| self.may_carry_after_all(mission_id, cause, refused.as_ref()))
+            .or_else(|| {
+                let robot = self.may_be_loaded_unheard(mission_id);
+                let lost = cause == EndReason::RestoredUnclaimed;
+                Some((robot.filter(|_| lost)?, Judged::unknown()))
+            });
         let Some((robot, Judged { judgement, at })) = carried else {
             // The payload put down where a person sent it, the order still ends the way the
             // work was held for: the caller ends the mission, and that says how.
@@ -172,7 +177,7 @@ impl FleetCore {
     /// roster and is not heard any more ([`Self::is_gone`]). It would wait for that robot for
     /// good, and keep the others off its way; held, a person settles where the payload is, or
     /// has the work go on once the robot is back. Held as work a robot came back without is.
-    /// One whose payload stands at its pickup is given out again.
+    /// Any other ends its wait too ([`Self::end_wait_for_a_robot_gone`]).
     /// Returns the cancels to deliver.
     pub(super) fn hold_work_of_robots_gone(
         &mut self,
@@ -196,7 +201,7 @@ impl FleetCore {
         for mission in work {
             let (cause, outcome) = (EndReason::RestoredUnclaimed, HeldOutcome::MissionFailed);
             let Some(pairs) = self.try_hold(mission, cause, outcome) else {
-                self.give_work_of_a_robot_gone(mission);
+                self.end_wait_for_a_robot_gone(mission, inputs);
                 continue;
             };
             tracing::warn!(%mission, "a robot taken off the roster is not heard any more: the payload it may carry is for a person to see to");

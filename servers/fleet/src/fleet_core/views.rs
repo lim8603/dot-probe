@@ -732,6 +732,57 @@ impl FleetCore {
         self.robot_views_of(inputs, waiting, &docks, &payloads, |_| true)
     }
 
+    /// The robots bound to a mission under way.
+    pub(super) fn robots_begun(&self) -> HashSet<Uuid> {
+        let begun = self.missions.iter().filter(|m| Self::under_way(m));
+        let robots = begun.filter_map(|m| self.mission_robot.get(&m.id()));
+        robots.copied().collect()
+    }
+
+    /// Why `input`'s robot is given no work that is not pinned to it; `None` where it is, as far
+    /// as the fleet's own judgement goes: whether it is available is its own to say. With
+    /// `waiting`, one on its way to a wait node may be called back for it (ADR-095). `carrying`
+    /// are the [robots that may carry a payload](Self::carrying_robots), `begun` those with a
+    /// [mission under way](Self::robots_begun).
+    ///
+    /// Everything that gives work, or counts on a robot for it, asks this, so none counts on a
+    /// robot that the others would not give it to.
+    pub(super) fn kept_from_work(
+        &self,
+        input: &RobotInput,
+        waiting: bool,
+        carrying: &HashSet<Uuid>,
+        begun: &HashSet<Uuid>,
+    ) -> Option<KeptFromWork> {
+        let robot = input.robot_id;
+        // One still running work it was told to stop takes new work once it says it is done.
+        let standing = input.tripped
+            || self.ended_stops.keys().any(|(told, _)| *told == robot)
+            || self.charge_unknown(input)
+            || !self.robot_in_service(input)
+            || !self.takes_work(robot)
+            || !may_be_sent(input);
+        if standing {
+            return Some(KeptFromWork::Standing);
+        }
+        // A robot that may carry a payload takes only work pinned to it: one a finished order
+        // left carrying, and one a drop yet to go out says is loaded.
+        if carrying.contains(&robot) {
+            return Some(KeptFromWork::Carrying);
+        }
+        // One whose mission is ending takes none either: what that leaves aboard is known, and
+        // the robot free for all, only once it has ended. One in a charge cycle is reserved for
+        // charging.
+        let until_done = begun.contains(&robot)
+            || self.charge_assignments.contains_key(&robot)
+            || self.park_moves.contains_key(&robot)
+            || self.rejoin_moves.contains_key(&robot)
+            || !waiting && self.wait_moves.contains_key(&robot)
+            || self.has_work_out(robot)
+            || self.needs_charging(input);
+        until_done.then_some(KeptFromWork::UntilDone)
+    }
+
     /// [`robot_views`](Self::robot_views) of the robots `among` keeps, with
     /// the docks and payloads work asks for worked out already.
     pub(super) fn robot_views_of(
@@ -742,37 +793,13 @@ impl FleetCore {
         payloads: &[(String, String)],
         among: impl Fn(&RobotInput) -> bool,
     ) -> Vec<RobotView> {
-        // A robot that may carry a payload takes only work pinned to it: one a
-        // finished order left carrying, and one a drop yet to go out says is loaded.
-        // So does one whose mission is ending: what that leaves aboard is known, and
-        // the robot free for all, only once it has ended.
-        let mut locked = self.carrying_robots();
-        let begun = self.missions.iter().filter(|m| Self::under_way(m));
-        locked.extend(begun.filter_map(|m| self.mission_robot.get(&m.id())));
+        let (carrying, begun) = (self.carrying_robots(), self.robots_begun());
         inputs
             .iter()
             .filter(|input| among(input))
-            // Exclude tripped robots, any robot in a fleet-managed charge cycle
-            // (it is reserved for charging, not operator work), any the site
-            // has taken out of service (ADR-068), and any still running work it
-            // was told to stop: it takes new work once it says it is done.
             .filter(|input| {
-                !input.tripped
-                    && !self
-                        .ended_stops
-                        .keys()
-                        .any(|(robot, _)| *robot == input.robot_id)
-                    && !self.charge_assignments.contains_key(&input.robot_id)
-                    && !self.park_moves.contains_key(&input.robot_id)
-                    && !self.rejoin_moves.contains_key(&input.robot_id)
-                    && (waiting || !self.wait_moves.contains_key(&input.robot_id))
-                    && !locked.contains(&input.robot_id)
-                    && !self.has_work_out(input.robot_id)
-                    && !self.needs_charging(input)
-                    && !self.charge_unknown(input)
-                    && self.robot_in_service(input)
-                    && self.takes_work(input.robot_id)
-                    && may_be_sent(input)
+                let kept = self.kept_from_work(input, waiting, &carrying, &begun);
+                kept.is_none()
             })
             .map(|input| RobotView {
                 robot_id: input.robot_id,
@@ -781,6 +808,18 @@ impl FleetCore {
             })
             .collect()
     }
+}
+
+/// Why a robot is given no work that is not pinned to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeptFromWork {
+    /// It is at work, on a move of the fleet's or to charge, which ends by itself.
+    UntilDone,
+    /// It has a payload, or may have. That ends by itself only where work of its own puts it
+    /// down.
+    Carrying,
+    /// It waits for a person, or for its own word.
+    Standing,
 }
 
 impl PayloadBusy {

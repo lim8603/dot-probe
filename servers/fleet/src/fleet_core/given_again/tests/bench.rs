@@ -5,14 +5,17 @@ use std::collections::BTreeMap;
 use super::super::super::refused_cancels::tests::{ORDER, core_of};
 use super::super::super::tests::{loader, noted_of_order, through_the_ledger, with_serial};
 use super::super::super::{
-    FleetCore, HostOrderState, Interrupt, LadenCancel, RobotFaultState, RobotInput, RobotTaskEvent,
-    TickDecision, Uuid, capability,
+    Alarm, FleetCore, HostOrderState, Interrupt, LadenCancel, RobotFaultState, RobotInput,
+    RobotTaskEvent, TickDecision, Uuid, capability,
 };
 use crate::host_queue::QueuedHost;
 use probe_host_interface::HostStepKind::{Drop, Pick};
 use probe_host_interface::{
     HostOrder, HostOrderStep, HostStepKind, HostSystem, OrderIntent, OrderStatusReport,
 };
+
+/// The order `R-2` is on until the test frees it: it stays where it is.
+const BUSY: &str = "MES-BUSY";
 
 /// Picked up at `P-SRC` (node M) and put down at `P-DST` (node B).
 pub(super) const PICK_AND_DROP: &[(HostStepKind, &str)] = &[(Pick, "P-SRC"), (Drop, "P-DST")];
@@ -26,13 +29,17 @@ pub(super) struct Bot {
     serial: &'static str,
     /// Where it stands (m).
     pub(super) at: (f64, f64),
-    /// Whether it takes work once it is on none.
+    /// Whether it takes work once it is on none. `R-2` is done with [`BUSY`] then.
     pub(super) free: bool,
+    /// Whether [`BUSY`] is yet to be sent to it.
+    takes_busy: bool,
     /// The task it is on, and its kind.
     pub(super) on: Option<(Uuid, String)>,
     /// The mission it says it is on.
     pub(super) mission: Option<Uuid>,
     says: Vec<RobotTaskEvent>,
+    /// The tasks it lists as finished.
+    pub(super) completed: Vec<Uuid>,
     /// Whether it lets go of a drive it is told to stop.
     pub(super) obeys: bool,
     pub(super) silent: bool,
@@ -61,6 +68,8 @@ pub(super) struct Site {
     /// `R-1` at A, free, and `R-2` at B, busy with something else.
     pub(super) bots: Vec<Bot>,
     pub(super) sent: Vec<Sent>,
+    /// The task of [`BUSY`] while `R-2` is on it.
+    busy_with: Option<Uuid>,
 }
 
 impl Bot {
@@ -70,9 +79,11 @@ impl Bot {
             serial,
             at: (x, 0.0),
             free,
+            takes_busy: !free,
             on: None,
             mission: None,
             says: Vec::new(),
+            completed: Vec::new(),
             obeys: true,
             silent: false,
             unheard: false,
@@ -97,13 +108,14 @@ impl Bot {
         let fit = self.fault == RobotFaultState::None && !self.silent && !self.unheard;
         RobotInput {
             position: self.at,
-            available: self.free && on.is_none() && fit,
+            available: (self.free || self.takes_busy) && on.is_none() && fit,
             silent: self.silent || self.unheard,
             heard: !self.unheard,
             tripped: self.tripped,
             reported_task: on,
             reported_executing: on,
             reported_mission: self.mission.filter(|_| !self.unheard),
+            reported_completed: self.completed.clone(),
             reported_fault: self.fault,
             reported_load: self.load,
             task_events: if self.silent {
@@ -121,7 +133,11 @@ impl Bot {
         self.ends_with(task_id, error);
     }
 
-    fn ends_with(&mut self, task_id: Uuid, error: &str) {
+    pub(super) fn say(&mut self, event: RobotTaskEvent) {
+        self.says.push(event);
+    }
+
+    pub(super) fn ends_with(&mut self, task_id: Uuid, error: &str) {
         self.says.push(RobotTaskEvent::TaskFailed {
             door: None,
             robot_id: self.id,
@@ -164,15 +180,39 @@ impl Site {
             .iter()
             .map(|(kind, at)| HostOrderStep::new(*kind, *at));
         host.submit(order.with_steps(steps.collect()));
+        let stays = OrderIntent::Move {
+            destination: "P-DST".to_owned(),
+            robot: Some("R-2".to_owned()),
+        };
+        host.submit(HostOrder::from_intent(BUSY, stays));
         Self {
             core,
             host,
             bots: vec![Bot::new("R-1", 0.0, true), Bot::new("R-2", 20.0, false)],
+            busy_with: None,
             sent: Vec::new(),
         }
     }
 
+    /// A tick, after one in which `R-2` ends [`BUSY`] where the test has freed it.
     pub(super) fn tick(&mut self) -> TickDecision {
+        let Some(bot) = self.bots.get_mut(1).filter(|b| b.free) else {
+            return self.one_tick();
+        };
+        let Some(task_id) = self.busy_with.take() else {
+            return self.one_tick();
+        };
+        bot.on = None;
+        bot.mission = None;
+        let robot_id = bot.id;
+        bot.say(RobotTaskEvent::TaskCompleted { robot_id, task_id });
+        let first = self.one_tick();
+        let mut second = self.one_tick();
+        second.interrupts.extend(first.interrupts);
+        second
+    }
+
+    fn one_tick(&mut self) -> TickDecision {
         let inputs: Vec<RobotInput> = self.bots.iter_mut().map(Bot::input).collect();
         let decision = self.core.begin_tick(&inputs);
         for stop in &decision.interrupts {
@@ -205,6 +245,11 @@ impl Site {
                 robot_id: bot.id,
                 task_id: sent.task_uuid,
             });
+            if sent.spec.external_id.as_deref() == Some(BUSY) {
+                bot.takes_busy = false;
+                self.busy_with = Some(sent.task_uuid);
+                continue;
+            }
             if let Some(task) = self.core.find_task(sent.task_uuid) {
                 self.sent.push(Sent {
                     robot: bot.id,
@@ -231,9 +276,15 @@ impl Site {
         self.ticks(3);
     }
 
-    /// The first robot that is on something does it to its end.
+    /// Whether `bot` is at work it goes on with, that of [`BUSY`] aside.
+    fn at_work(&self, bot: &Bot) -> bool {
+        let on = bot.on.as_ref().map(|(task, _)| *task);
+        bot.obeys && on.is_some() && on != self.busy_with
+    }
+
+    /// The first robot that is at work does it to its end.
     pub(super) fn does(&mut self) {
-        let at = self.bots.iter().position(|b| b.on.is_some() && b.obeys);
+        let at = self.bots.iter().position(|b| self.at_work(b));
         let bot = &mut self.bots[at.expect("one is on something")];
         let (task_id, kind) = bot.on.take().expect("it is on something");
         if kind == "navigate"
@@ -281,10 +332,10 @@ impl Site {
     pub(super) fn runs_to_its_end(&mut self) -> OrderStatusReport {
         for _ in 0..60 {
             self.tick();
-            if self.bots.iter().any(|b| b.on.is_some() && b.obeys) {
+            if self.bots.iter().any(|b| self.at_work(b)) {
                 self.tick();
             }
-            if self.bots.iter().any(|b| b.on.is_some() && b.obeys) {
+            if self.bots.iter().any(|b| self.at_work(b)) {
                 self.does();
             }
             if let Some(told) = self.host.status_of(ORDER).filter(|r| r.state.is_final()) {
@@ -306,14 +357,14 @@ impl Site {
         self.host.status_of(ORDER).map(|r| r.state)
     }
 
-    pub(super) fn mission(&self) -> Uuid {
-        self.core.missions()[0].id().as_uuid()
-    }
-
-    /// The robot the mission is bound to.
+    /// The robot the mission of the order is bound to.
     pub(super) fn bound(&self) -> Option<Uuid> {
-        let mission = crate::ids::MissionId::from_uuid(self.mission());
-        self.core.mission_robot.get(&mission).copied()
+        let mut orders = self.core.orders().iter();
+        let order = orders.find(|r| r.external_id() == ORDER)?;
+        self.core
+            .mission_robot
+            .get(order.missions().first()?)
+            .copied()
     }
 
     /// The places `robot` was sent to drive to, in order.
@@ -334,6 +385,12 @@ impl Site {
     /// The notes on the timeline that the order's work was given out again, by their params.
     pub(super) fn notes(&self) -> Vec<BTreeMap<String, String>> {
         noted_of_order(&self.core, "order_given_again")
+    }
+
+    /// The alarm that stands under `code`, whatever it is about.
+    pub(super) fn alarm(&self, code: &str) -> Option<&Alarm> {
+        let mut standing = self.core.active_alarms();
+        standing.find(|alarm| alarm.code.as_str() == code)
     }
 
     /// The fleet started anew on what the ledger holds, the robots as they are.

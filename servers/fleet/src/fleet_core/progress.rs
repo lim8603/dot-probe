@@ -848,7 +848,7 @@ impl FleetCore {
             let mut missions = self.missions.iter();
             if missions.any(|m| m.id() == mission_id && !m.state().is_terminal())
                 && !self.mission_robot.contains_key(&mission_id)
-                && !self.is_left_out(mission_id, robot_id)
+                && !self.has_let_go(mission_id, robot_id)
             {
                 self.mission_robot.insert(mission_id, robot_id);
                 changed = true;
