@@ -5,7 +5,7 @@ use super::super::tests::{
 };
 use super::super::{
     AlarmGrade, AlarmRecovery, BTreeMap, DEFAULT_TICK_DT_MS, DRIVE_STALLED_CODE, FleetCore,
-    HashMap, Interrupt, NodeWait, ProbeEvent, ReportedAlarm, RobotFaultState, RobotInput,
+    HashMap, Interrupt, NodeWait, ParkMove, ProbeEvent, ReportedAlarm, RobotFaultState, RobotInput,
     RobotRunState, Uuid, WaitKind, ZoneWait,
 };
 use super::SENT_OFF_FOR_GOOD;
@@ -508,6 +508,19 @@ fn a_new_task_and_a_time_unwatched_start_the_blocked_time_over() {
     assert_eq!(grade(&core, robot), Some(AlarmGrade::Warning), "unwatched");
 }
 
+/// The alarm of a robot stopped by its software protective field.
+fn by_its_field(grade: WireAlarmGrade) -> ReportedAlarm {
+    ReportedAlarm {
+        code: "SAFETY_FIELD_SW_PROTECTIVE".to_owned(),
+        grade,
+        message: String::new(),
+        recovery: WireAlarmRecovery::Auto,
+        blocks_work: None,
+        category: None,
+        params: BTreeMap::new(),
+    }
+}
+
 /// A robot that reports its software protective field names its own stop,
 /// whatever grade it gives it: the stall alarm does not stand over it, but
 /// for a ring of waits no robot can give way in.
@@ -516,15 +529,7 @@ fn a_robot_stopped_by_its_software_protective_field_stalls_only_in_a_ring() {
     for field_grade in [WireAlarmGrade::Warning, WireAlarmGrade::Danger] {
         let (mut core, robot) = blocked_core();
         let in_field = [RobotInput {
-            reported_alarms: vec![ReportedAlarm {
-                code: "SAFETY_FIELD_SW_PROTECTIVE".to_owned(),
-                grade: field_grade,
-                message: String::new(),
-                recovery: WireAlarmRecovery::Auto,
-                blocks_work: None,
-                category: None,
-                params: BTreeMap::new(),
-            }],
+            reported_alarms: vec![by_its_field(field_grade)],
             field_violation: true,
             ..input(robot, 1.0, 0.0, false)
         }];
@@ -671,10 +676,10 @@ fn a_robot_sent_off_again_and_again_keeps_its_time() {
 }
 
 /// It is not watched so where the fleet sent it off less often, as one that drives a long way
-/// round or stands in a queue there, nor once its work has ended. Its time starts over while
-/// people have it or it stands for a reason of its own.
+/// round or stands in a queue there, nor once its work has ended or goes elsewhere. Its time
+/// starts over while people have the robot.
 #[test]
-fn a_robot_that_was_not_sent_off_or_does_not_drive_is_not_taken_to_come_no_nearer() {
+fn a_robot_not_sent_off_or_whose_work_is_over_is_not_taken_to_come_no_nearer() {
     let long = ticks_in(8_000);
     let (mut core, robot, work) = sent_off_times(SENT_OFF_FOR_GOOD - 1);
     assert_eq!(
@@ -701,20 +706,115 @@ fn a_robot_that_was_not_sent_off_or_does_not_drive_is_not_taken_to_come_no_neare
         None
     );
 
-    for by_hand in [true, false] {
-        let (mut core, robot, work) = sent_off_core();
-        let mut at = at_x(robot, 0.0, work);
-        if by_hand {
-            at.automatic = false;
-        } else {
-            at.reported_fault = RobotFaultState::Fault;
-        }
-        assert_eq!(to_and_fro(&mut core, &at, 2.0, long), None, "{by_hand}");
-        let at = at_x(robot, 0.0, work);
-        for _ in 0..SENT_OFF_FOR_GOOD {
-            core.change_route(&at, work, for_another());
-        }
-        let since = to_and_fro(&mut core, &at, 2.0, ticks_in(2_500));
-        assert_eq!(since, None, "{by_hand}: given back a moment ago");
+    // What it had left to drive was the way to another place.
+    let (mut core, robot, work) = sent_off_core();
+    core.find_task_mut(work).unwrap().retarget("M");
+    let at = at_x(robot, 0.0, work);
+    core.change_route(&at, work, for_another());
+    assert_eq!(to_and_fro(&mut core, &at, 2.0, long), None);
+
+    let (mut core, robot, work) = sent_off_core();
+    let mut by_hand = at_x(robot, 0.0, work);
+    by_hand.automatic = false;
+    assert_eq!(to_and_fro(&mut core, &by_hand, 2.0, long), None);
+    let at = at_x(robot, 0.0, work);
+    for _ in 0..SENT_OFF_FOR_GOOD {
+        core.change_route(&at, work, for_another());
     }
+    let since = to_and_fro(&mut core, &at, 2.0, ticks_in(2_500));
+    assert_eq!(since, None, "given back a moment ago");
+}
+
+/// A stop of the robot's own, or a time it says nothing, brings its work no nearer: neither how
+/// often it was sent off nor its time starts over, and an alarm that stands stays. While it says
+/// nothing or is faulted it does not drive, so that is no time of its own to come nearer in.
+#[test]
+fn a_stop_of_its_own_does_not_start_the_time_of_a_robot_over() {
+    type Change = fn(&mut RobotInput);
+    let no_nearer = Some("no_nearer".to_owned());
+    let cases: [(&str, bool, Change); 3] = [
+        ("stops on its protective field", true, |robot| {
+            robot.reported_alarms = vec![by_its_field(WireAlarmGrade::Danger)];
+        }),
+        ("is silent", false, |robot| robot.silent = true),
+        ("is faulted", false, |robot| {
+            robot.reported_fault = RobotFaultState::Fault;
+        }),
+    ];
+    for (what, counts, change) in cases {
+        let (mut core, robot, work) = sent_off_core();
+        let at = at_x(robot, 0.0, work);
+        let mut stops = at.clone();
+        change(&mut stops);
+        let half = ticks_in(1_500);
+        assert_eq!(to_and_fro(&mut core, &at, 2.0, half), None, "{what}");
+        assert_eq!(to_and_fro(&mut core, &stops, 2.0, 1), None, "{what}");
+        assert_eq!(to_and_fro(&mut core, &at, 2.0, half), no_nearer, "{what}");
+        stall_events(&mut core);
+        assert_eq!(to_and_fro(&mut core, &stops, 2.0, 1), no_nearer, "{what}");
+        assert_eq!(to_and_fro(&mut core, &at, 2.0, 1), no_nearer, "{what}");
+        let events = stall_events(&mut core);
+        assert_eq!(events, (Vec::new(), 0), "{what}: it does not come and go");
+
+        let (mut core, robot, work) = sent_off_core();
+        let (at, mut stops) = (at_x(robot, 0.0, work), at_x(robot, 0.0, work));
+        change(&mut stops);
+        let long = to_and_fro(&mut core, &stops, 2.0, ticks_in(8_000));
+        assert_eq!(long.is_some(), counts, "{what}");
+        let after = to_and_fro(&mut core, &at, 2.0, ticks_in(2_500));
+        assert_eq!(after.is_some(), counts, "{what}: back a moment ago");
+        let after = to_and_fro(&mut core, &at, 2.0, ticks_in(1_000));
+        assert_eq!(after, no_nearer, "{what}");
+    }
+}
+
+/// Only a robot that let its work go for other robots counts as sent off: not one a cancel did
+/// not reach, nor one kept off a way that was switched off, which leaves named the robots it was
+/// last sent off for.
+#[test]
+fn a_cancel_that_did_not_reach_the_robot_or_was_for_no_robot_is_not_counted() {
+    let long = ticks_in(8_000);
+    let switched_off = || BTreeMap::from([("variant".to_owned(), "link".to_owned())]);
+    let (mut core, robot, work) = sent_off_times(1);
+    let at = at_x(robot, 0.0, work);
+    let cancel = Interrupt::CancelTask { task_id: work };
+    for _ in 1..SENT_OFF_FOR_GOOD {
+        core.change_route(&at, work, for_another());
+        core.interrupt_undelivered(robot, &cancel);
+        core.change_route(&at, work, switched_off());
+    }
+    assert_eq!(to_and_fro(&mut core, &at, 2.0, long), None);
+    for _ in 1..SENT_OFF_FOR_GOOD {
+        // Lost, a cancel that sends it off for no robot takes none of the others back.
+        core.change_route(&at, work, switched_off());
+        core.interrupt_undelivered(robot, &cancel);
+        core.change_route(&at, work, for_another());
+    }
+    core.change_route(&at, work, switched_off());
+    let stands = to_and_fro(&mut core, &at, 2.0, 2);
+    assert_eq!(stands.as_deref(), Some("no_nearer"));
+}
+
+/// Sent off again on its way aside, before it got there, a robot is sent off the way of the work
+/// it gives way with once more.
+#[test]
+fn a_robot_sent_off_on_its_way_aside_is_sent_off_its_work() {
+    let (mut core, robot, work) = sent_off_times(1);
+    let aside = Uuid::new_v4();
+    core.giving_way.insert(robot, work);
+    let to_m = ParkMove {
+        task: aside,
+        node: "M".to_owned(),
+        accepted: true,
+        keeps_off_ends: false,
+        aside: true,
+    };
+    core.wait_moves.insert(robot, to_m);
+    core.route_heads.get_mut(&robot).unwrap().task = aside;
+    let there = at_x(robot, 0.0, aside);
+    for _ in 1..SENT_OFF_FOR_GOOD {
+        core.change_route(&there, aside, for_another());
+    }
+    let stands = to_and_fro(&mut core, &there, 2.0, ticks_in(8_000));
+    assert_eq!(stands.as_deref(), Some("no_nearer"));
 }

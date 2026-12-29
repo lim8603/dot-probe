@@ -12,7 +12,9 @@ use super::super::{
 use crate::node_pairs::Footprint;
 use crate::place_check::PlaceMotion;
 use probe_fleet_interface::{CANCELLED, Interrupt, ReleaseHeld, RobotRunState, capability};
-use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind, HostSystem, OrderIntent};
+use probe_host_interface::{
+    HostOrder, HostOrderStep, HostStepKind, HostSystem, OrderIntent, OrderPriority,
+};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
@@ -278,6 +280,54 @@ fn order_both(
     }
 }
 
+/// Has the fleet decide on what `robots` say and each robot do as it is told and drive a step.
+/// What they are told goes to `log`, as of tick `at`.
+fn run_tick(core: &mut FleetCore, robots: &mut [Robot], at: usize, log: &mut Vec<String>) {
+    let said: Vec<RobotInput> = robots.iter_mut().map(Robot::report).collect();
+    let decision = tick(core, &said);
+    for sent in decision.dispatches {
+        core.confirm_dispatch(sent.task_uuid, sent.robot_id);
+        let mut to = robots.iter_mut();
+        let robot = to.find(|r| r.input.robot_id == sent.robot_id);
+        let robot = robot.expect("a robot");
+        let spec = sent.spec;
+        let serial = robot.input.serial_number.clone();
+        log.push(format!(
+            "{at}: {serial:?} at {:?} {} {:?} until {:?}",
+            robot.input.position, spec.task_type, spec.route, spec.released_until
+        ));
+        robot.under = Some(Under {
+            task: spec.task_id,
+            attempt: spec.attempt,
+            next: usize::from(spec.starts_on_link),
+            until: spec.released_until.map_or(usize::MAX, |n| n as usize),
+            in_dock: spec.task_type == "pick",
+            route: spec.route,
+            worked: false,
+        });
+        if spec.task_type == "drop" {
+            robot.input.reported_load = Some(false);
+        }
+    }
+    for asked in decision.interrupts {
+        let mut to = robots.iter_mut();
+        let robot = to.find(|r| r.input.robot_id == asked.robot_id);
+        let robot = robot.expect("a robot");
+        log.push(format!("{at}: {:?}", asked.interrupt));
+        let Some(under) = robot.under.as_mut() else {
+            continue;
+        };
+        match asked.interrupt {
+            Interrupt::Release { released_until, .. } => {
+                under.until = under.until.max(released_until as usize);
+            }
+            Interrupt::CancelTask { task_id } if task_id == under.task => robot.end(false),
+            _ => {}
+        }
+    }
+    robots.iter_mut().for_each(Robot::step);
+}
+
 /// Runs two robots with an order each, one on the link between `B` and `D` at `within_at`
 /// and the other at `other_at`, until both are done or an alarm says that they wait for each other. Fails where
 /// neither comes about. With a dock both pick in it and take the payload to a place of their
@@ -305,49 +355,7 @@ fn both_go_to_work(
     let touching = BODY.length_m.min((within_at - other_at).abs() - 0.01);
     let mut log = Vec::new();
     for at in 0..PATIENCE {
-        let said: Vec<RobotInput> = robots.iter_mut().map(Robot::report).collect();
-        let decision = tick(&mut core, &said);
-        for sent in decision.dispatches {
-            core.confirm_dispatch(sent.task_uuid, sent.robot_id);
-            let mut to = robots.iter_mut();
-            let robot = to.find(|r| r.input.robot_id == sent.robot_id);
-            let robot = robot.expect("a robot");
-            let spec = sent.spec;
-            let serial = robot.input.serial_number.clone();
-            log.push(format!(
-                "{at}: {serial:?} at {:?} {} {:?} until {:?}",
-                robot.input.position, spec.task_type, spec.route, spec.released_until
-            ));
-            robot.under = Some(Under {
-                task: spec.task_id,
-                attempt: spec.attempt,
-                next: usize::from(spec.starts_on_link),
-                until: spec.released_until.map_or(usize::MAX, |n| n as usize),
-                in_dock: spec.task_type == "pick",
-                route: spec.route,
-                worked: false,
-            });
-            if spec.task_type == "drop" {
-                robot.input.reported_load = Some(false);
-            }
-        }
-        for asked in decision.interrupts {
-            let mut to = robots.iter_mut();
-            let robot = to.find(|r| r.input.robot_id == asked.robot_id);
-            let robot = robot.expect("a robot");
-            log.push(format!("{at}: {:?}", asked.interrupt));
-            let Some(under) = robot.under.as_mut() else {
-                continue;
-            };
-            match asked.interrupt {
-                Interrupt::Release { released_until, .. } => {
-                    under.until = under.until.max(released_until as usize);
-                }
-                Interrupt::CancelTask { task_id } if task_id == under.task => robot.end(false),
-                _ => {}
-            }
-        }
-        robots.iter_mut().for_each(Robot::step);
+        run_tick(&mut core, &mut robots, at, &mut log);
         let [a, b] = robots.each_ref().map(|r| r.input.position);
         let apart = (a.0 - b.0).hypot(a.1 - b.1);
         assert!(
@@ -463,6 +471,57 @@ fn a_robot_that_touches_the_one_on_the_link_does_not_leave() {
         let went = both_go_to_work(WAY, (20.9, 20.0), PAST, other_first);
         assert!(matches!(went, Went::Told), "{other_first}: {went:?}");
     }
+}
+
+/// One that gives way to robot after robot, each come upon its way since the last, drives to and
+/// fro and its order gets no nearer. The stall alarm calls a person once it has done so for the
+/// danger limit, and names the robot it gave way to last.
+#[test]
+fn a_robot_that_gives_way_over_and_over_calls_a_person() {
+    let mut core = core(WAY);
+    core.set_drive_stall_danger_after_ms(20_000);
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    core.set_host(Box::new(host.clone()));
+    let order = |robot: &str, to: &str, priority: OrderPriority| {
+        let intent = OrderIntent::Move {
+            destination: to.to_owned(),
+            robot: Some(robot.to_owned()),
+        };
+        let mut order = HostOrder::from_intent(format!("O-{robot}"), intent);
+        order.priority = priority;
+        host.submit(order);
+    };
+    order("OTHER", "D", OrderPriority::Normal);
+    let mut robots = vec![Robot::new("OTHER", 1, 10.0, WAY)];
+    let (mut met, mut log) = (0, Vec::new());
+    for at in 0..PATIENCE {
+        // It has got aside and is back at `M` as the one it made way for has gone and the next
+        // comes on its way from `D`.
+        let aside = robots[0].under.is_none() && robots[0].input.position == WAY.place("S");
+        if aside || at == 0 {
+            robots[0].input.position = WAY.place("M");
+            robots.truncate(1);
+            met += 1;
+            let serial = format!("R{met}");
+            order(&serial, "A", OrderPriority::High);
+            let mut next = Robot::new(&serial, 1 + met, PART_WAY, WAY);
+            next.input.theta = std::f64::consts::PI;
+            robots.push(next);
+        }
+        run_tick(&mut core, &mut robots, at, &mut log);
+        // While it stands and waits, the alarm says for what.
+        let called = core.active_alarms().find(|a| {
+            let variant = a.params.get("variant").map(String::as_str);
+            a.code.as_str() == DRIVE_STALLED_CODE && variant == Some("no_nearer")
+        });
+        if let Some(alarm) = called {
+            assert_eq!(alarm.source, Uuid::from_u128(1).to_string());
+            assert_eq!(alarm.params["holders"], format!("R{met}"), "{log:#?}");
+            assert_eq!(met, 4, "{log:#?}");
+            return;
+        }
+    }
+    panic!("no person is called, {met} came by\n{log:#?}");
 }
 
 /// The one that stands on a link, and the one that gives way.

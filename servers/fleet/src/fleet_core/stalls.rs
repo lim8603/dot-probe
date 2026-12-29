@@ -5,8 +5,7 @@ use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeMap, BTreeSet, Blocked,
     DRIVE_STALLED_CODE, DriveWatch, FIELD_STOP_PUSH_AFTER_MS, FleetCore, HashMap, HashSet,
     LONG_WAIT_AFTER_MS, RobotFaultState, RobotInput, RobotRunState, RouteHead, STOP_WAITING_CODE,
-    SentOff, TaskState, Uuid, WORLD_SWAP_WAITING_CODE, WaitKind, alarm_params, body_reach,
-    wait_rings,
+    SentOff, Task, Uuid, WORLD_SWAP_WAITING_CODE, WaitKind, alarm_params, body_reach, wait_rings,
 };
 use crate::drive_shadow::whole_link;
 use crate::snapshot::{CIRCUIT_BREAKER, NOT_LOCALIZED, SILENT, UNCOMMANDED};
@@ -334,6 +333,7 @@ impl FleetCore {
         let gone: Vec<Uuid> = self
             .drive_watch
             .keys()
+            .chain(self.sent_off.keys())
             .filter(|robot| !names.contains_key(robot))
             .copied()
             .collect();
@@ -406,21 +406,24 @@ impl FleetCore {
     }
 
     /// Keeps how near `input`'s robot has come to the end of its way for `task`, work of an
-    /// order the fleet calls off now to send the robot aside or round, and that it does so for
-    /// `holders`. Called off again before it has come nearer, the work keeps the time it has
-    /// come no nearer since.
-    pub(super) fn keep_way_made(
-        &mut self,
-        input: &RobotInput,
-        task: Uuid,
-        holders: Option<&String>,
-    ) {
+    /// order the fleet calls off now to send the robot aside or round for `holders`. Called off
+    /// again before it has come nearer, the work keeps the time it has come no nearer for. So it
+    /// does where `task` is the robot's move aside: it gives way with that work, and is no nearer
+    /// to taking it up.
+    pub(super) fn keep_way_made(&mut self, input: &RobotInput, task: Uuid, holders: &str) {
         let robot = input.robot_id;
+        let moves = self.wait_moves.get(&robot);
+        let work = match self.giving_way.get(&robot) {
+            Some(work) if moves.is_some_and(|aside| aside.task == task) => *work,
+            _ => task,
+        };
+        let to = self.goes_to(work);
         if let Some(kept) = self.sent_off.get_mut(&robot)
-            && kept.task == task
+            && kept.task == work
+            && kept.to == to
         {
             kept.times += 1;
-            kept.holders = holders.cloned();
+            holders.clone_into(&mut kept.holders);
             return;
         }
         if self.driving_task(task).is_none() {
@@ -433,33 +436,47 @@ impl FleetCore {
         let stopped = self.drive_watch.get(&robot);
         let kept = SentOff {
             task,
+            to,
             left_m,
-            since_ms: stopped.map_or(now, |watch| watch.since_ms),
+            no_nearer_ms: stopped.map_or(0, |watch| now.saturating_sub(watch.since_ms)),
+            counted_to: now,
             times: 1,
-            holders: holders.cloned(),
+            holders: holders.to_owned(),
         };
         self.sent_off.insert(robot, kept);
     }
 
+    /// Takes back that `robot` was sent off the way of its work: the cancel did not reach it.
+    pub(super) fn was_not_sent_off(&mut self, robot: Uuid) {
+        if let Some(kept) = self.sent_off.get_mut(&robot) {
+            kept.times = kept.times.saturating_sub(1);
+        }
+    }
+
+    /// Where the work `task` goes.
+    fn goes_to(&self, task: Uuid) -> Option<String> {
+        self.find_task(task)?.target().map(str::to_owned)
+    }
+
     /// Whether `input`'s robot, sent aside or round off the way of its work
     /// [`SENT_OFF_FOR_GOOD`] times, has come no nearer the end of that way for the danger limit,
-    /// by more than [`STALL_CLEAR_M`]. The time runs on while it drives aside and on every way it
-    /// is sent again. It starts over, and so do the times, while people have the robot, or it
-    /// stands for a reason of its own. A robot is no longer watched so once that work has ended,
-    /// or is another robot's.
+    /// by more than [`STALL_CLEAR_M`]. The time runs on while it drives aside, on every way it
+    /// is sent again and while its protective field stops it for a robot it meets. While it
+    /// stands for another reason of its own (see [`Self::left_to_drive`]) the time stands too,
+    /// and neither it nor the times start over: a moment's silence brings the work no nearer.
+    /// They do once people have the robot. A robot is no longer watched so once that work has
+    /// ended, goes elsewhere, or is another robot's.
     fn comes_no_nearer(&mut self, input: &RobotInput) -> bool {
         let robot = input.robot_id;
-        let Some(task) = self.sent_off.get(&robot).map(|kept| kept.task) else {
+        let Some(kept) = self.sent_off.get(&robot) else {
             return false;
         };
-        let under_way = |state: TaskState| !state.is_terminal();
+        let task = kept.task;
         let mission = self.mission_of_task(task);
         let its_own = mission.and_then(|mission| self.mission_robot.get(&mission)) == Some(&robot);
-        if !its_own
-            || !self
-                .find_task(task)
-                .is_some_and(|task| under_way(task.state()))
-        {
+        let goes_on =
+            |work: &Task| !work.state().is_terminal() && work.target() == kept.to.as_deref();
+        if !its_own || !self.find_task(task).is_some_and(goes_on) {
             self.sent_off.remove(&robot);
             return false;
         }
@@ -472,20 +489,24 @@ impl FleetCore {
             .then(|| self.way_left_m(input))
             .flatten();
         let taken_over = !input.automatic && !input.mode_unsaid;
-        let starts_over = taken_over || !self.left_to_drive(input, false);
+        let drives = self.left_to_drive(input, true);
         let limit_ms = self.drive_stall_danger_after_ms;
         let Some(kept) = self.sent_off.get_mut(&robot) else {
             return false;
         };
+        if drives {
+            kept.no_nearer_ms += now.saturating_sub(kept.counted_to);
+        }
+        kept.counted_to = now;
         let nearer = left_m.filter(|left| *left < kept.left_m - STALL_CLEAR_M);
         if let Some(left_m) = nearer {
             kept.left_m = left_m;
         }
-        if nearer.is_some() || starts_over {
-            kept.since_ms = now;
+        if nearer.is_some() || taken_over {
+            kept.no_nearer_ms = 0;
             kept.times = 0;
         }
-        kept.times >= SENT_OFF_FOR_GOOD && now.saturating_sub(kept.since_ms) >= limit_ms
+        kept.times >= SENT_OFF_FOR_GOOD && kept.no_nearer_ms >= limit_ms
     }
 
     /// How far (m) `input`'s robot has still to drive on its route, from where it stands to the
@@ -513,9 +534,8 @@ impl FleetCore {
             ),
             ("variant", "no_nearer".to_owned()),
         ]);
-        let kept = self.sent_off.get(&robot);
-        if let Some(holders) = kept.and_then(|kept| kept.holders.clone()) {
-            params.insert("holders".to_owned(), holders);
+        if let Some(kept) = self.sent_off.get(&robot) {
+            params.insert("holders".to_owned(), kept.holders.clone());
         }
         Alarm::new(
             DRIVE_STALLED_CODE,

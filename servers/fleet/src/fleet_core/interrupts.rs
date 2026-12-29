@@ -318,7 +318,9 @@ impl FleetCore {
         why: BTreeMap<String, String>,
     ) {
         self.note_course_change(input, Some(task));
-        self.keep_way_made(input, task, why.get("holders"));
+        if let Some(holders) = why.get("holders") {
+            self.keep_way_made(input, task, holders);
+        }
         if let Some(change) = self.changed_at.get_mut(&input.robot_id) {
             change.why = Some(why);
         }
@@ -445,12 +447,12 @@ impl FleetCore {
                 // `settle_course_change`), and a cancel of the task that goes
                 // out after, a stop of the ended task or of a later try, is
                 // another.
-                if self
-                    .changed_at
-                    .get(&robot_id)
-                    .is_some_and(|change| change.by == Some(*task_id))
+                let made = |change: &CourseChange| change.by == Some(*task_id);
+                if self.changed_at.get(&robot_id).is_some_and(made)
+                    && let Some(change) = self.changed_at.remove(&robot_id)
+                    && change.why.is_some_and(|why| why.contains_key("holders"))
                 {
-                    self.changed_at.remove(&robot_id);
+                    self.was_not_sent_off(robot_id);
                 }
             }
             Interrupt::Pause => {

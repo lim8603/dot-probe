@@ -1194,9 +1194,14 @@ impl FleetCore {
     }
 
     /// Whether `input`'s robot surely stands and says that it holds no release past the node of
-    /// its route at index `until`: what a fleet started anew knows of it may be less.
+    /// its route at index `until`, nor part of the way on from it: what a fleet started anew
+    /// knows of it may be less.
     fn is_let_no_further(&self, input: &RobotInput, until: usize) -> bool {
-        self.is_sure_to_stand(input) && input.released_until().is_some_and(|said| said <= until)
+        let no_further = |until: u32| {
+            let said = input.release;
+            said.is_some_and(|said| said.reach() <= (until, 0))
+        };
+        self.is_sure_to_stand(input) && u32::try_from(until).is_ok_and(no_further)
     }
 
     /// Whether `input`'s robot is heard to stand, where it says it does.

@@ -1,6 +1,8 @@
 //! Whether a robot that only waits at the start of a lane keeps the node the lane ends at.
 
-use super::super::tests::{core_on_line, hold_release, input, lane_graph, released, releasing};
+use super::super::tests::{
+    core_on_line, hold_release, input, lane_graph, lanes_that_meet, released, releasing,
+};
 use super::super::{FleetCore, RobotInput, Uuid, WaitedFor};
 use probe_fleet_interface::ReleaseHeld;
 
@@ -90,6 +92,56 @@ fn a_robot_not_let_into_a_lane_keeps_its_end_from_none_that_waited_longer() {
     }
 }
 
+/// Where two lanes end at one node, robots at the start of either and one that comes there by
+/// neither are let there in the order they came to wait, whichever is told of first.
+#[test]
+fn robots_at_the_starts_of_two_lanes_with_one_end_go_there_in_turn() {
+    let places = [(12.0, -1.0), (0.0, 0.0), (12.0, 9.0)];
+    let ways = [
+        ["S", "N12"].map(str::to_owned).to_vec(),
+        (0..13).map(|i| format!("N{i}")).collect(),
+        ["K0", "K1", "K2", "N12"].map(str::to_owned).to_vec(),
+    ];
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        for told in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+            let mut core = core_on_line(&lanes_that_meet(), Vec::new());
+            let robots: Vec<RobotInput> = (1..)
+                .zip(places.iter().zip(&ways))
+                .map(|(id, (place, way))| {
+                    let (robot, task) = (Uuid::from_u128(id), Uuid::new_v4());
+                    hold_release(&mut core, robot, task, way.clone(), 0);
+                    let mut robot = releasing(robot, place.0, 1, task);
+                    robot.position = *place;
+                    robot.release = Some(ReleaseHeld::dispatched(0));
+                    robot
+                })
+                .collect();
+            let mut said = vec![input(Uuid::from_u128(9), 12.0, 0.0, true)];
+            // A robot has its place from the tick after the one it was first held in.
+            for n in order.map(Some).into_iter().chain([None]) {
+                said.extend(n.map(|n| robots[n].clone()));
+                let verdicts = core.gate_traffic(&said);
+                assert!(verdicts.is_empty(), "{order:?} {told:?}: {verdicts:?}");
+            }
+            let verdicts = core.gate_traffic(&told.map(|n| robots[n].clone()));
+            let let_on = |n: &usize| !released(&verdicts, robots[*n].robot_id).is_empty();
+            let first: Vec<usize> = (0..3).filter(let_on).collect();
+            assert!(first.contains(&order[0]), "{order:?} {told:?}: {first:?}");
+            // Into a lane of its own another may drive meanwhile, short of its end.
+            let alone = order[0] == 0;
+            assert_eq!(first.contains(&0), alone, "{order:?} {told:?}: {first:?}");
+            assert!(!alone || first.len() == 1, "{order:?} {told:?}: {first:?}");
+        }
+    }
+}
+
 /// One that came to wait later is kept from the end of the lane as before, also while the robot
 /// at its start is not let in.
 #[test]
@@ -121,7 +173,7 @@ fn a_robot_let_into_a_lane_this_tick_keeps_its_end_from_the_rest() {
 #[test]
 fn a_robot_that_may_be_in_a_lane_keeps_its_end_from_one_that_waited_longer() {
     type Change = fn(&mut Merge, &mut RobotInput);
-    let cases: [(&str, Change); 10] = [
+    let cases: [(&str, Change); 11] = [
         ("stands in it", |merge, robot| {
             let release = merge.core.releases.get_mut(&merge.through);
             release.expect("a release").until = 3;
@@ -139,6 +191,12 @@ fn a_robot_that_may_be_in_a_lane_keeps_its_end_from_one_that_waited_longer() {
         }),
         ("says it was let in", |_, robot| {
             robot.release = Some(ReleaseHeld::dispatched(2));
+        }),
+        ("says it was let part of the first link", |_, robot| {
+            robot.release = Some(ReleaseHeld {
+                beyond_mm: 500,
+                ..ReleaseHeld::dispatched(0)
+            });
         }),
         ("does not say what it holds", |_, robot| {
             robot.release = None;
