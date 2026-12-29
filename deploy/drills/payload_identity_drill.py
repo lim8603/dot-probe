@@ -27,13 +27,15 @@ the payload are robot-sim's (`/world/ports/{port}/scenario`, `/robots/{id}/move_
 
   midway            stuck halfway: told it is between, the robot finishes the pick from
                     there, and the drop the same way
-  midway-unsaid     the same, resumed with no word of where the payload is: the robot stays
-                    in the dock. A person drives it out by hand from there: start the stack
-                    again after it
+  midway-unsaid     the same, resumed with no word of where the payload is: the robot refuses
+                    to leave the dock, the mission is held again, and told it is between the
+                    robot finishes the pick from there
   said-again        told a payload stuck in the pick is on the robot, it does not come out of
                     the dock; told it is at the port after all, the pick goes out once more
   said-wrong        told it is at the port while the robot still reads it aboard: the robot
-                    refuses the pick, and the mission is held again
+                    refuses the pick, the mission is held again, and told it is on the robot
+                    it goes on
+  said-wrong-end    the same, and a person settles the order instead
   drop-robot        the drop is stuck, and people put the payload back on the robot
   drop-equipment    the same, and they put it on the port
   failed-robot      the equipment fails once it handed the payload over: it is on the robot
@@ -187,7 +189,7 @@ class World:
 
     def is_held(self, order: str, within: float = 90) -> dict:
         row = self.wait("the mission is held", lambda: self.held(order), within) or {}
-        keys = ("cause", "judgement", "evidence", "outcome", "place", "stopped_in", "waits_for",
+        keys = ("cause", "judgement", "evidence", "outcome", "place", "stopped_in", "refused_reason", "waits_for",
                 "can_resume", "can_redirect", "can_finish_midway", "payload_identity")
         self.say("held: " + json.dumps({k: row.get(k) for k in keys}))
         return row
@@ -366,6 +368,12 @@ def again(w: World, order: str, row: dict, found: str | None) -> dict | None:
         w.wait("the robot is ready again", lambda: w.robots[serial]["fault"] == "None", 20)
     code, _ = w.act(row, "resume", {"payload": found} if found else None)
     w.need(f"resumed as {found or 'nothing said'}", code == 200, code)
+    if found:
+        # Reset before the word came, it was sent out of the dock again and stopped again.
+        time.sleep(1.5)
+        w.pump()
+        if w.robots[serial]["fault"] != "None":
+            w.reset(serial)
 
     def over():
         # The row it had stands until the fleet has the robot go on.
@@ -388,14 +396,10 @@ def completes(w: World, order: str) -> None:
 
 def midway_unsaid(w: World) -> None:
     order, row = stuck(w)
-    code, _ = w.act(row, "resume", None)
-    w.check("resumed with nothing said", code == 200, code)
-    w.wait("alarm TRANSFER_LOAD_MISMATCH", lambda: "TRANSFER_LOAD_MISMATCH" in w.codes(), 30)
-    time.sleep(10)
-    w.pump()
-    w.check("it stays in the dock", w.in_dock(TRANSFERS), (w.robots[TRANSFERS]["x"], w.robots[TRANSFERS]["y"]))
-    w.say(f"held once more: {w.held(order) is not None} · alarms {sorted(w.codes())}")
-    w.closes(order)
+    row = again(w, order, row, None) or {}
+    w.need("it stays in the dock, held again", row.get("stopped_in") == "pick" and w.in_dock(TRANSFERS),
+           (row.get("stopped_in"), row.get("refused_reason")))
+    goes_on(w, order, row, None, "between")
 
 
 def midway(w: World) -> None:
@@ -414,7 +418,13 @@ def goes_on(w: World, order: str, row: dict, moved: str | None, found: str) -> N
     w.port(WORKS[TRANSFERS][row["stopped_in"] == "drop"], None)
     if moved:
         w.moves_payload(moved)
-    w.check("held no more", again(w, order, row, found) is None)
+    now = again(w, order, row, found)
+    if now and now.get("cause") == "payload_unread":
+        # The pick failed before the reader was asked: a person reads the label.
+        code, _ = w.act(now, "payload-id", {"payload_id": now["payload_identity"]["expected"]})
+        w.need("the id a person entered is taken", code == 200, code)
+        now = None
+    w.check("held no more", now is None)
     completes(w, order)
 
 
@@ -432,11 +442,29 @@ def said_again(w: World) -> None:
     goes_on(w, order, row, "port", "at_equipment")
 
 
-def said_wrong(w: World) -> None:
+def refused_pick(w: World) -> tuple[str, dict]:
+    """Told the payload is at the port, which the robot reads aboard: it refuses the pick."""
     order, row = not_aboard_after_all(w)
     row = again(w, order, row, "at_equipment") or {}
-    w.need("the robot refuses the pick, and the mission is held again", bool(row), row.get("cause"))
-    goes_on(w, order, row, "port", "at_equipment")
+    w.need("the robot refuses the pick, and the mission is held again", bool(row.get("refused_reason")),
+           row.get("refused_reason"))
+    return order, row
+
+
+def said_wrong(w: World) -> None:
+    order, row = refused_pick(w)
+    goes_on(w, order, row, "robot", "on_robot")
+
+
+def said_wrong_end(w: World) -> None:
+    order, row = refused_pick(w)
+    w.port(WORKS[TRANSFERS][0], None)
+    w.moves_payload("away")
+    code, _ = w.act(row, "settle", {"outcome": "returned_to_origin"})
+    w.check("a person settles it", code == 200, code)
+    end = w.ended(order, 30)
+    w.check("the order failed", end.get("state") == "ORDER_FAILED", end.get("state"))
+    w.closes(order)
 
 
 def failed(w: World, step: str, how: str, moved: str | None, found: str) -> None:
@@ -448,6 +476,7 @@ SCENES = {
     "match": match, "other": other, "redirect": redirect, "unread": unread,
     "unread-other": unread_other, "restart": restart,
     "midway": midway, "midway-unsaid": midway_unsaid, "said-again": said_again, "said-wrong": said_wrong,
+    "said-wrong-end": said_wrong_end,
     "drop-robot": lambda w: failed(w, "drop", "midway", "robot", "on_robot"),
     "drop-equipment": lambda w: failed(w, "drop", "midway", "port", "at_equipment"),
     "failed-robot": lambda w: failed(w, "pick", "error:6", None, "on_robot"),
