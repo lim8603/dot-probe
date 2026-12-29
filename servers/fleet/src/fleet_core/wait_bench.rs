@@ -1027,7 +1027,9 @@ fn ticks_answered(
 }
 
 /// A tick stays under its ceiling while many of 300 robots are held by robots broken down on
-/// links, are sent round them, and are judged again on the way they were sent.
+/// links, are sent round them, and are judged again on the way they were sent. The ceiling
+/// catches a tick that runs away, not one that takes a few times as long: how much a change
+/// costs is told by timing a release build before and after it.
 #[test]
 #[ignore = "timing: run alone, see the module"]
 fn a_tick_of_300_robots_sent_round_shut_links_stays_under_its_ceiling() {

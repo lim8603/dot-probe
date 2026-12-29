@@ -2956,6 +2956,24 @@ fn why_a_task_was_cancelled_is_known_after_two_restarts() {
     }
 }
 
+/// Where a robot that gives way goes, and the nodes and links its move keeps off, are known
+/// after a restart that comes before its answer.
+#[test]
+fn what_a_robot_giving_way_keeps_off_is_known_after_a_restart() {
+    let (mut before, _host, carrier, delivery) = transport_past_the_pickup();
+    let mut off = off_at(&["B"]);
+    off.insert(off_link("M", "B"));
+    let way = GiveWay {
+        node: "A".to_owned(),
+        off,
+    };
+    before.yield_cancels.insert(delivery, way.clone());
+    let robot = [full_fidelity(carrier, 10.0)];
+    let mut core = core_with_world();
+    core.restore(through_the_ledger(&before, &robot));
+    assert_eq!(core.yield_cancels.get(&delivery), Some(&way));
+}
+
 /// Another robot's word on a task is no claim to the mission of the robot it is bound to.
 #[test]
 fn only_the_bound_robots_word_claims_its_work() {

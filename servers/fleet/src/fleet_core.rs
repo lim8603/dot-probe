@@ -2440,6 +2440,9 @@ struct Shut {
     stood_on: HashSet<String>,
     /// What the robots that have stopped hold and shut.
     stopped: KeptBy,
+    /// What a robot keeps off for `stopped` (see [`FleetCore::off_with_beside`]), by its
+    /// outline: read once for all of one size.
+    off_stopped: Vec<(Option<crate::node_pairs::RobotOutline>, KeepOff)>,
     /// The nodes the idle robots with nowhere to go stand on, read once it is asked for.
     idle: Option<BTreeMap<String, Uuid>>,
     /// Read for the first robot that may be sent round.

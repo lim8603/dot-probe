@@ -1,7 +1,8 @@
 //! What a robot that stands on or beside links bars to one sent round it: every link its body
 //! shuts, whatever the other waits at and whatever it is sent round for.
 
-use super::two_ways::all_go_round_once;
+use super::super::tests::off_link;
+use super::two_ways::{all_go_round_once, closed_having_tried};
 use super::*;
 
 /// `scene` with `name` standing idle and sound at the point `at` (m), off every node.
@@ -267,4 +268,102 @@ fn a_robot_whose_place_the_shut_link_leads_to_waits_for_one_that_can_go() {
     }
     let stands = robot_beside_a_link_that_can_go(&["P", "X"]).faulted("V", 0, LIMIT);
     all_go_round_once(&stands, &["R"]);
+}
+
+/// `R` waits at `P` for the node `X`, which `V` keeps it from without standing on the link there,
+/// and `V` shuts another link out of `P`. Both are kept off: `X` is not open for that.
+#[test]
+fn a_node_a_robot_waits_for_stays_closed_where_the_link_to_it_is_not_shut() {
+    let (nodes, links) = (
+        vec![
+            node("P", 0.0, 0.0),
+            node("X", 16.0, 0.0),
+            node("Z", 8.0, -12.0),
+            node("V", 4.915, -5.39),
+            node("V0", 12.0, -4.0),
+        ],
+        vec![
+            link("PX", "P", "X"),
+            link("PZ", "P", "Z"),
+            link("ZX", "Z", "X"),
+            link("V0V", "V0", "V"),
+        ],
+    );
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .sent("R", &["P", "X"])
+        .idle("V", "V");
+    let mut core = scene.core();
+    let places = scene.places();
+    let mut bots = scene.bots(false);
+    scene.set_up_whole(&mut core, &mut bots, &places, &mut HashMap::new());
+    let inputs: Vec<RobotInput> = bots.iter().map(|bot| bot.report(&places)).collect();
+    core.read_spots(&inputs);
+    // The second reads the robots by the link stretch table the first asks for.
+    core.traffic(&inputs);
+    core.traffic(&inputs);
+    let [r, v] = ["R", "V"].map(|name| {
+        let bot = bots.iter().find(|bot| bot.name == name);
+        bot.expect("a robot").id
+    });
+    let wait = NodeWait {
+        node: "X".to_owned(),
+        holders: vec![v],
+        kind: WaitKind::Node,
+    };
+    core.node_waits.insert(r, wait);
+    core.releases.remove(&r);
+    let mut shut = Shut {
+        stood_on: HashSet::new(),
+        stopped: KeptBy::new(),
+        off_stopped: Vec::new(),
+        idle: None,
+        closers: None,
+    };
+    let off = core.links_for_ends(r, off_at(&["X"]), &mut shut, &inputs);
+    assert_eq!(named_off(&off), ["X", "P-Z"]);
+}
+
+/// `R` was sent round the link `V` stands on, a little off its line, and is judged again further
+/// on: the link is closed for as long as `V` stands there.
+#[test]
+fn the_link_a_robot_stands_on_stays_closed_to_one_sent_round_it() {
+    let scene = robot_by_the_end_of_two_links(true, (0.45, 1.4), &["P", "O", "O1", "G"]);
+    let sent = std::iter::once(off_link("A", "X")).collect();
+    for (at, closed) in [((16.45, -1.4), vec!["A-X"]), ((24.0, -8.0), vec![])] {
+        let put = |name: &str, robot: &mut RobotInput| {
+            if name == "V" {
+                robot.position = at;
+            }
+        };
+        let found = closed_having_tried(&scene, "V", &sent, &WaysTried::default(), put);
+        assert_eq!(found, closed, "{at:?}");
+    }
+}
+
+/// A robot that takes no work and shows no fault, as one just heard again or in a person's hands,
+/// may be out of the way in a moment. `R`, whose place is past the link it shuts, waits for as
+/// long as a robot stands before it counts as stopped, and goes another way then.
+#[test]
+fn a_robot_whose_place_the_shut_link_leads_to_does_not_wait_for_ever() {
+    let scene = robot_beside_a_link_that_can_go(&["P", "X"]);
+    let mut core = scene.core();
+    let places = scene.places();
+    let mut bots = scene.bots(false);
+    scene.set_up_whole(&mut core, &mut bots, &places, &mut HashMap::new());
+    let mut inputs: Vec<RobotInput> = bots.iter().map(|bot| bot.report(&places)).collect();
+    for robot in &mut inputs {
+        robot.available = false;
+    }
+    let sent_round = (0..2 * STOPPED_AFTER_MS / DEFAULT_TICK_DT_MS).find(|_| {
+        let interrupts = core.begin_tick(&inputs).interrupts;
+        core.finish_tick();
+        let mut asked = interrupts.iter().map(|i| &i.interrupt);
+        asked.any(|asked| matches!(asked, Interrupt::CancelTask { .. }))
+    });
+    let waited = sent_round.expect("sent round in the end") * DEFAULT_TICK_DT_MS;
+    assert!(
+        (STOPPED_AFTER_MS..STOPPED_AFTER_MS + 2_000).contains(&waited),
+        "after {waited} ms"
+    );
 }

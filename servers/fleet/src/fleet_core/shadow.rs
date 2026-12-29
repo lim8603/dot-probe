@@ -202,8 +202,8 @@ impl FleetCore {
         world.shadow.work_out_again()
     }
 
-    /// The links the body of `other` keeps `robot` off: the one it stands on, both ways, and
-    /// each it stands too close beside. See ADR-103.
+    /// The links the body of `other` keeps `robot` off: the one it stands on and each it stands
+    /// too close beside, the way back of its own among them. See ADR-103.
     pub(super) fn links_shut_by_body(&self, other: Uuid, robot: Uuid) -> Vec<LinkKey> {
         let (Some(world), Some(at)) = (self.world.as_ref(), self.robot_places.get(&other)) else {
             return Vec::new();
@@ -213,10 +213,7 @@ impl FleetCore {
         let mut links: Vec<LinkKey> = shut_from(&spans, &at.body, at.outline, me)
             .cloned()
             .collect();
-        for Place { link, .. } in &at.body {
-            links.extend([link.clone(), (link.1.clone(), link.0.clone())]);
-        }
-        links.retain(|(from, to)| world.drives(from, to));
+        links.extend(at.body.iter().map(|place| place.link.clone()));
         links
     }
 

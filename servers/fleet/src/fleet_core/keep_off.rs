@@ -74,3 +74,6 @@ impl WorldContext {
         (nodes_of(off).cloned().collect(), links)
     }
 }
+
+#[cfg(test)]
+mod tests;

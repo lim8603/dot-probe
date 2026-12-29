@@ -494,6 +494,26 @@ fn link_shut_with_another_to_its_end() -> (Vec<RouteNode>, Vec<RouteLink>) {
     (nodes, links)
 }
 
+/// `R` was sent round `X`, held short of it on the link from `P`, and has gone on from there. The
+/// robot that held `X` shuts that link alone now: the way there is closed all the same.
+#[test]
+fn the_link_a_robot_was_held_on_stays_closed_once_it_has_gone_on() {
+    let (nodes, links) = link_shut_with_another_to_its_end();
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .idle("R", "G")
+        .idle("V", "V");
+    let held_on = ("P".to_owned(), "X".to_owned());
+    for (held_on, closed) in [(Some(held_on), vec!["P-X"]), (None, vec![])] {
+        let tried = WaysTried {
+            held_on: held_on.into_iter().collect(),
+            ..WaysTried::default()
+        };
+        let found = closed_having_tried(&scene, "V", &off_at(&["X"]), &tried, |_, _| ());
+        assert_eq!(found, closed);
+    }
+}
+
 /// A robot beside a link shuts the link, not the node at its end: that is reached by another
 /// way, to drive on from or as where the work is.
 #[test]
@@ -834,6 +854,17 @@ fn closed_of(
     sent: &[&str],
     change: impl Fn(&str, &mut RobotInput),
 ) -> Vec<String> {
+    closed_having_tried(scene, stopped, &off_at(sent), &WaysTried::default(), change)
+}
+
+/// [`closed_of`] for `R` once it has tried the ways of `tried`.
+pub(super) fn closed_having_tried(
+    scene: &Scene,
+    stopped: &str,
+    sent: &KeepOff,
+    tried: &WaysTried,
+    change: impl Fn(&str, &mut RobotInput),
+) -> Vec<String> {
     let mut core = scene.core();
     let places = scene.places();
     let mut bots = scene.bots(false);
@@ -855,9 +886,8 @@ fn closed_of(
     core.clock.advance(60_000).expect("a clock");
     core.stopped_since.insert(id(stopped), 0);
     let robot = inputs.iter().find(|i| i.robot_id == id("R")).expect("R");
-    let sent = off_at(sent);
     let idle = core.idle_with_nowhere(&inputs);
     let closers = core.closers(&inputs, &idle);
-    let closed = core.closed_yet(robot, &sent, &WaysTried::default(), &inputs, &closers);
+    let closed = core.closed_yet(robot, sent, tried, &inputs, &closers);
     named_off(closed.keys())
 }

@@ -9,7 +9,7 @@ use super::{
     MissionId, ON_LINK_HEADING_TOLERANCE_RAD, ParkMove, RELEASE_DECEL_MPS2, ROUTE_CHANGED_CODE,
     RobotInput, RobotTaskEvent, RouteProgress, SAME_NODE_CHANGE_AFTER_MS, SWITCHED_OFF_PASSED_CODE,
     Shut, Task, TaskId, TaskState, Uuid, WaitedFor, WaysTried, alarm_params, drives_by_release,
-    stopping_way_by,
+    robot_outline, stopping_way_by,
 };
 
 /// Where a robot lets go of its drive for the fleet to change its course.
@@ -997,6 +997,7 @@ impl FleetCore {
         let mut shut = Shut {
             stood_on: self.nodes_stood_on(inputs),
             stopped: self.kept_by_all_stopped(inputs),
+            off_stopped: Vec::new(),
             idle: None,
             closers: None,
         };
@@ -1140,7 +1141,13 @@ impl FleetCore {
             }
         }
         // A way round a robot that leads up to one that has stopped is none.
-        let mut keep_off = off | &self.off_with_beside(&shut.stopped, robot, inputs);
+        let outline = robot_outline(input);
+        if !shut.off_stopped.iter().any(|(size, _)| *size == outline) {
+            let read = self.off_with_beside(&shut.stopped, robot, inputs);
+            shut.off_stopped.push((outline, read));
+        }
+        let known = shut.off_stopped.iter().find(|(size, _)| *size == outline);
+        let mut keep_off = known.map_or_else(|| off.clone(), |(_, stopped)| off | stopped);
         let for_good = closed
             .iter()
             .filter(|(_, (how, _))| *how == Closes::ForGood);
