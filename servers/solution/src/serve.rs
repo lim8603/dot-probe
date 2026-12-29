@@ -189,6 +189,20 @@ fn mount_console(app: axum::Router) -> axum::Router {
     serve_console(app, &dir)
 }
 
+/// For a file that never changes under its name.
+const KEPT: &str = "public, max-age=31536000, immutable";
+
+/// What a browser is told of keeping an answer with `status` to a request for the console,
+/// one for a file a build names by its content (`of_a_build`) or for anything else.
+fn kept_by_a_browser(of_a_build: bool, status: axum::http::StatusCode) -> &'static str {
+    let is_the_file = status.is_success() || status == axum::http::StatusCode::NOT_MODIFIED;
+    match (of_a_build, is_the_file) {
+        (true, true) => KEPT,
+        (true, false) => "no-store",
+        (false, _) => "no-cache",
+    }
+}
+
 /// The files of `dir`, and its `index.html` for any other path. A browser that takes gzip is
 /// sent the `.gz` the console's build leaves beside a file: the first screen is a third of
 /// the size, and nothing is compressed while serving. One without a `.gz` goes out as it is.
@@ -212,12 +226,7 @@ fn serve_console(app: axum::Router, dir: &std::path::Path) -> axum::Router {
             |request: Request, next: Next| async move {
                 let of_a_build = request.uri().path().starts_with("/assets/");
                 let mut answer = next.run(request).await;
-                let gone = answer.status().is_client_error();
-                let keeps = match (of_a_build, gone) {
-                    (true, false) => "public, max-age=31536000, immutable",
-                    (true, true) => "no-store",
-                    (false, _) => "no-cache",
-                };
+                let keeps = kept_by_a_browser(of_a_build, answer.status());
                 let headers = answer.headers_mut();
                 headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
                 headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(keeps));
@@ -493,6 +502,44 @@ mod tests {
             let said = answer.headers().get(header::CACHE_CONTROL);
             let said = said.map(|value| value.to_str().unwrap());
             assert_eq!(said, Some(keeps), "{path}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Only a file itself is kept for good, or that the one kept still stands. A redirect, and
+    /// a failure to read a file that is there, pass: kept, they would outlast what caused them.
+    #[tokio::test]
+    async fn what_is_no_file_of_a_build_is_not_kept() {
+        let dir = std::env::temp_dir().join(format!("probe-console-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("assets").join("fonts")).unwrap();
+        for name in ["index.html", "assets/app-1f2e.js"] {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        let app = serve_console(axum::Router::new(), &dir);
+        let ask = async |path: &str, since: Option<&header::HeaderValue>| {
+            let mut request = Request::get(path);
+            if let Some(since) = since {
+                request = request.header(header::IF_MODIFIED_SINCE, since);
+            }
+            let request = request.body(Body::empty()).unwrap();
+            app.clone().oneshot(request).await.unwrap()
+        };
+        let keeps = |answer: &axum::response::Response| {
+            let said = answer.headers()[header::CACHE_CONTROL].to_str().unwrap();
+            (answer.status(), said.to_owned())
+        };
+        let (status, said) = keeps(&ask("/assets/fonts", None).await);
+        assert!(status.is_redirection(), "{status}");
+        assert_eq!(said, "no-store");
+
+        let file = ask("/assets/app-1f2e.js", None).await;
+        let made = file.headers().get(header::LAST_MODIFIED).cloned();
+        assert!(made.is_some());
+        let again = ask("/assets/app-1f2e.js", made.as_ref()).await;
+        assert_eq!(keeps(&again), (StatusCode::NOT_MODIFIED, KEPT.to_owned()));
+        for failed in [500, 503, 404, 307] {
+            let status = StatusCode::from_u16(failed).unwrap();
+            assert_eq!(kept_by_a_browser(true, status), "no-store", "{failed}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
