@@ -1442,3 +1442,18 @@ fn a_robot_whose_rejoin_waits_for_the_ledger_stands_under_its_alarm() {
     tick(&mut core, std::slice::from_ref(&at));
     assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
 }
+
+/// The alarms the fleet tells a robot's own stop by are those the robot has.
+#[test]
+fn the_alarms_a_robot_stands_by_keep_their_names() {
+    use probe_robot::alarm::{AlarmCode, codes};
+    let own = super::STOPS_ITSELF_BY.map(|(_, code)| code);
+    let robots = [
+        codes::PIO_HALTED_IN_DOCK,
+        codes::LIFT_HEIGHT_NOT_REACHED,
+        codes::TRANSFER_LOAD_MISMATCH,
+    ];
+    assert_eq!(own, robots.map(AlarmCode::name));
+    let stops = [codes::ESTOP_REQUESTED, codes::INTERLOCK_ESTOP_INPUT];
+    assert_eq!(super::EMERGENCY_STOPPED_BY, stops.map(AlarmCode::name));
+}

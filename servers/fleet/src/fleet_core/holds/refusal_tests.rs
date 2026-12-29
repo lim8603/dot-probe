@@ -19,7 +19,9 @@ use probe_fleet_interface::equipment::dock_refusal::{
     ALREADY_CARRYING, DEVICE_MOVES, LIFT_BETWEEN, NOTHING_TO_HAND_OVER, PAYLOAD_BETWEEN,
 };
 use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
-use probe_fleet_interface::{BUSY, HANDSHAKE, LoadAboard};
+use probe_fleet_interface::{
+    AlarmGrade, AlarmRecovery, BUSY, HANDSHAKE, LoadAboard, ReportedAlarm,
+};
 use probe_host_interface::{
     HostCancelRefusalReason, HostEndReason, HostPayloadLocation, HostStepKind,
 };
@@ -50,6 +52,19 @@ fn at_the_drop() -> Run {
     run
 }
 
+/// An alarm of the robot's that stops it.
+fn stops(code: &str) -> ReportedAlarm {
+    ReportedAlarm {
+        code: code.to_owned(),
+        grade: AlarmGrade::Emergency,
+        message: String::new(),
+        recovery: AlarmRecovery::default(),
+        blocks_work: None,
+        category: None,
+        params: std::collections::BTreeMap::new(),
+    }
+}
+
 /// How the robot reports itself in a tick.
 type As = fn(RobotInput) -> RobotInput;
 
@@ -58,6 +73,21 @@ const STOPPED: As = |input| RobotInput {
     available: false,
     reported_fault: RobotFaultState::EmergencyStop,
     ..input
+};
+/// Stopped by the alarm the robot raises as it refuses to come out of a dock.
+const HALTED: As = |input| RobotInput {
+    reported_alarms: vec![stops("PIO_HALTED_IN_DOCK")],
+    ..STOPPED(input)
+};
+/// Stopped by a person's emergency stop.
+const STOPPED_BY_HAND: As = |input| RobotInput {
+    reported_alarms: vec![stops("INTERLOCK_ESTOP_INPUT")],
+    ..STOPPED(input)
+};
+/// Both at once.
+const HALTED_AND_STOPPED: As = |input| RobotInput {
+    reported_alarms: vec![stops("PIO_HALTED_IN_DOCK"), stops("INTERLOCK_ESTOP_INPUT")],
+    ..STOPPED(input)
 };
 const EMPTY: As = |input| RobotInput {
     reported_load: Some(false),
@@ -223,7 +253,9 @@ fn a_drop_the_robot_finished_is_in_doubt_once_its_payload_may_hang() {
         assert_eq!(stopped_in(&run).as_deref(), Some("drop"));
         assert_eq!(row(&run).judgement, "unknown");
         let mission = run.mission();
-        assert_eq!(run.core.resume_from(mission, found, &[]), Ok(run.robot));
+        let input = run.input();
+        let resumed = run.core.resume_from(mission, found, &[input]);
+        assert_eq!(resumed, Ok(run.robot));
         let sent = next(&mut run).spec;
         if found == Some(OnRobot) {
             assert_eq!((sent.task_type.as_str(), sent.attempt), ("drop", 2));
@@ -286,21 +318,39 @@ fn a_robot_that_finished_its_pick_is_waited_for() {
 fn a_robot_stopped_by_its_own_refusal_is_not_counted_anew() {
     let mut run = picked(&PICK_AND_DROP);
     assert_eq!(refuses(&mut run, DEVICE_MOVES, WELL), 1);
-    goes_on_refusing(&mut run, 2 * MINUTE_MS, DEVICE_MOVES, STOPPED);
+    goes_on_refusing(&mut run, 2 * MINUTE_MS, DEVICE_MOVES, HALTED);
     assert!(!is_held(&run), "it may come out once it is reset");
     assert!(!refusal_alarm(&run), "nothing is offered to it");
     let mut other = picked(&PICK_AND_DROP);
     refuses(&mut other, DEVICE_MOVES, WELL);
-    goes_on_refusing(&mut other, 2 * MINUTE_MS, DEVICE_MOVES, STOPPED);
+    goes_on_refusing(&mut other, 2 * MINUTE_MS, DEVICE_MOVES, HALTED);
 
     assert_eq!(refuses(&mut run, DEVICE_MOVES, WELL), 1, "offered at once");
-    refuses(&mut run, DEVICE_MOVES, STOPPED);
+    refuses(&mut run, DEVICE_MOVES, HALTED);
     assert!(is_held(&run));
     settles(&mut run);
 
     assert_eq!(refuses(&mut other, BUSY, WELL), 1);
     refuses(&mut other, BUSY, WELL);
     assert!(!is_held(&other), "another reason is another refusal");
+}
+
+/// Time it stands for something else, or is not heard, is none it refuses: back from that it
+/// is asked again, and has its minute to come out.
+#[test]
+fn a_robot_in_a_dock_stopped_by_something_else_is_not_refusing() {
+    for away in [SILENT, STOPPED_BY_HAND, HALTED_AND_STOPPED] {
+        let mut run = picked(&PICK_AND_DROP);
+        refuses(&mut run, DEVICE_MOVES, WELL);
+        goes_on_refusing(&mut run, 5 * MINUTE_MS, DEVICE_MOVES, away);
+        assert_eq!(refuses(&mut run, DEVICE_MOVES, WELL), 1, "offered at once");
+        refuses(&mut run, DEVICE_MOVES, HALTED);
+        assert!(!is_held(&run));
+        goes_on_refusing(&mut run, 2 * MINUTE_MS, DEVICE_MOVES, HALTED);
+        refuses(&mut run, DEVICE_MOVES, WELL);
+        refuses(&mut run, DEVICE_MOVES, HALTED);
+        assert!(is_held(&run), "it stood by its own refusal since");
+    }
 }
 
 // ── An empty robot is told to drop ──────────────────────────────────────

@@ -177,17 +177,7 @@ impl FleetCore {
         if !crate::payload_hold::HANDOVER_STEPS.contains(&task.task_type()) {
             return;
         }
-        let picks = Some(task.task_type()) == StepKind::Pick.action_task_type();
-        let read = picks
-            && spec
-                .payload
-                .as_deref()
-                .is_some_and(|payload| self.payload_facts.scan_by(payload).is_some());
-        let at_port = self
-            .world
-            .as_ref()
-            .zip(task.target())
-            .is_some_and(|(world, place)| world.is_port(place));
+        let (read, at_port) = self.type_read_and_port(task, spec.payload.as_deref());
         let new = (spec.scan.is_some(), read, at_port);
         if new == (task.scan_asked(), task.is_type_read(), task.is_at_port()) {
             return;
@@ -196,6 +186,38 @@ impl FleetCore {
             task.note_scan_asked(new.0);
             task.note_type_read(new.1);
             task.note_at_port(new.2);
+        }
+    }
+
+    /// Whether the pick or drop `task` takes on a payload of a type the fleet reads,
+    /// `payload`, and whether its place is a port.
+    fn type_read_and_port(&self, task: &Task, payload: Option<&str>) -> (bool, bool) {
+        let picks = Some(task.task_type()) == StepKind::Pick.action_task_type();
+        let read = payload.is_some_and(|payload| self.payload_facts.scan_by(payload).is_some());
+        let place = self.world.as_ref().zip(task.target());
+        let at_port = place.is_some_and(|(world, place)| world.is_port(place));
+        (picks && read, at_port)
+    }
+
+    /// Keeps on the pick or drop `task`, which a person says is done though this try of it
+    /// never went out, what [`Self::note_sent_out`] would have.
+    ///
+    /// A pick of a type that is read counts as one that asked for a reading and brought none,
+    /// whether or not its robot reads: people have put the payload on it by hand, and nobody
+    /// has said which one it is.
+    pub(super) fn note_done_unsent(&mut self, task: Uuid) {
+        let Some(found) = self.find_task(task).filter(|task| {
+            task.state() == TaskState::Pending && (!task.went_out_before() || task.is_done_before())
+        }) else {
+            return;
+        };
+        let payload = self.mission_of_task(task);
+        let payload = payload.and_then(|mission| self.payload_type_of(mission));
+        let (read, at_port) = self.type_read_and_port(found, payload.as_deref());
+        if let Some(task) = self.find_task_mut(task) {
+            task.note_scan_asked(read);
+            task.note_type_read(read);
+            task.note_at_port(at_port);
         }
     }
 

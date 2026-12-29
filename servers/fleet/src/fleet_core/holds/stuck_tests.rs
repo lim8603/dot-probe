@@ -9,16 +9,18 @@ use super::super::tests::{
 };
 use super::super::{
     AlarmGrade, DRIVE_STALLED_CODE, EndReason, EvidenceGrade, FleetCore, HostOrderState, Interrupt,
-    LadenCancel, ORDER_BEHIND_IDLE_CODE, Overrides, PORT_PROTOCOL_MISSING_CODE, ProtocolExecutor,
-    ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, RobotFaultState, RobotInput, Settlement,
-    SitePolicy, Uuid, WorldContext,
+    LadenCancel, ORDER_BEHIND_IDLE_CODE, Overrides, PORT_PROTOCOL_MISSING_CODE, ParkMove,
+    ProtocolExecutor, ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, RobotFaultState, RobotInput,
+    Settlement, SitePolicy, Uuid, WorldContext,
 };
 use super::word_tests::{AND_AWAY, PICK_AND_DROP, completes, next, row, says, stopped_in};
 use crate::payload_hold::HoldRefusal;
 use crate::payload_hold::PayloadFound::{AtEquipment, OnRobot};
 use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
 use probe_fleet_interface::{HANDSHAKE, capability};
-use probe_host_interface::{HostCancelRefusalReason, HostEndReason, HostStepKind};
+use probe_host_interface::{
+    HostCancelRefusalReason, HostEndReason, HostPayloadLocation, HostStepKind,
+};
 
 const MINUTE_MS: u64 = 60_000;
 /// The clock moves on by a second a step, the tick's own time included.
@@ -496,6 +498,14 @@ fn work_of_a_robot_nobody_hears_is_held_while_it_may_be_at_it() {
             let input = run.input();
             tick(&mut run.core, &[input]);
             assert!(!is_held(&run), "its payload is put down");
+            let end = run.host.status_of(ORDER).expect("told");
+            assert_eq!(end.state, HostOrderState::Failed);
+            assert_eq!(end.end_reason, Some(HostEndReason::OperatorCancel));
+            let at_the_destination = matches!(
+                &end.payload_location,
+                Some(HostPayloadLocation::Destination { target }) if target.as_deref() == Some("P-DST")
+            );
+            assert!(at_the_destination, "{:?}", end.payload_location);
             continue;
         }
         let input = run.input();
@@ -587,4 +597,26 @@ fn a_loaded_robot_whose_work_is_held_is_not_told_of_twice() {
     assert_eq!(asks(&mut run, BY_HAND), Ok(0));
     stands(&mut run, STEP_MS, BY_HAND);
     assert_eq!(standing(&run, DRIVE_STALLED_CODE), None);
+}
+
+/// A loaded robot on a move of the fleet's own, out of the way of others, takes no work either.
+/// It has a way all the same, and blocked on it for long it is in danger as any other.
+#[test]
+fn a_loaded_robot_blocked_on_the_fleets_own_move_rises_to_danger() {
+    let mut run = picked();
+    let task = Uuid::new_v4();
+    let way = vec!["M".to_owned(), "W".to_owned()];
+    run.core.take_route(run.robot, task, way, (10.0, 0.0));
+    let aside = ParkMove {
+        task,
+        node: "W".to_owned(),
+        accepted: true,
+        keeps_off_ends: false,
+        aside: true,
+    };
+    run.core.wait_moves.insert(run.robot, aside);
+    run.on = Some((task, "navigate".to_owned()));
+    stands(&mut run, 30 * MINUTE_MS, WELL);
+    let grade = standing(&run, DRIVE_STALLED_CODE);
+    assert_eq!(grade, Some(AlarmGrade::Danger));
 }

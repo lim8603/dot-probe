@@ -4372,10 +4372,9 @@ impl FleetService for FleetGrpc {
         ))
     }
 
-    /// Deletes the counters rows the asker took, then lists the rows of each
-    /// robot asked for that it has not taken, and the controller each is
-    /// connected with now. Not session-checked: it deletes only rows the asker
-    /// names. See ADR-091.
+    /// Deletes the lines on payloads the asker took, then lists the oldest it has not, a
+    /// page of them. Not session-checked: it deletes only lines the asker names. See
+    /// ADR-115.
     async fn list_payload_moves(
         &self,
         request: Request<ListPayloadMovesRequest>,
@@ -4414,6 +4413,10 @@ impl FleetService for FleetGrpc {
         }))
     }
 
+    /// Deletes the counters rows the asker took, then lists the rows of each
+    /// robot asked for that it has not taken, and the controller each is
+    /// connected with now. Not session-checked: it deletes only rows the asker
+    /// names. See ADR-091.
     async fn list_robot_counters(
         &self,
         request: Request<ListRobotCountersRequest>,
@@ -5527,7 +5530,9 @@ async fn recorded_status(recorded: Option<oneshot::Receiver<()>>, id: Uuid) -> S
 
 /// `POST /missions/{id}/hold` — a person has work held whose payload is, or may be, aboard
 /// a robot that is not at it: nobody else may end its order, and held it is resumed, sent
-/// elsewhere or settled. Any access token.
+/// elsewhere or settled. Where a robot not heard meanwhile comes back with the drop done, the
+/// order ends all the same as failed (`operator_cancel`), its payload at the destination. Any
+/// access token.
 async fn hold_mission_handler(
     State(state): State<WsState>,
     axum::extract::Path(mission_id): axum::extract::Path<Uuid>,

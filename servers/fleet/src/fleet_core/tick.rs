@@ -150,6 +150,7 @@ impl FleetCore {
         interrupts.extend(self.hold_those_to_wait(inputs));
         self.hold_refused_work(inputs);
         self.hold_blocked_work();
+        self.forget_ids_taken_off();
         interrupts.extend(self.turn_to_new_destinations(inputs));
         interrupts
     }

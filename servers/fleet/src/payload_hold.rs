@@ -597,9 +597,11 @@ pub enum HoldError {
     /// The work left carries on a payload a person found off the robot.
     #[error("the payload is not aboard for the work that is left; settle it instead")]
     PayloadNotAboard,
-    /// A person found the payload put down, and the robot, away from the port, reads it aboard.
+    /// A person found the payload put down, and the robot reads it aboard. In the dock the fork
+    /// may stand under a payload that is down all the same: driven out, the robot reads empty.
+    /// Taken by the person's word, one that is on the robot would have its order completed.
     #[error(
-        "the robot's load sensor reads a payload aboard; have the drop done again, or settle it"
+        "the robot's load sensor reads a payload aboard; if it is at the equipment, drive the robot out of the dock so that it reads empty, or settle the order"
     )]
     PayloadReadAboard,
     /// A person found the payload stuck between the robot and the equipment, and the robot

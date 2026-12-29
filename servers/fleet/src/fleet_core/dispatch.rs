@@ -1776,9 +1776,10 @@ impl FleetCore {
     /// from where it was ([`Self::refuse_dispatch`]). Forgotten instead, the refusals of a
     /// robot that is out of reach for a moment now and then would never last.
     ///
-    /// The time does count for a robot that does not come out of a dock. It stops itself by
-    /// that very refusal and is offered nothing until a person resets it, so that what it
-    /// refuses between the resets alone would never add up.
+    /// The time does count for a robot that does not come out of a dock, while it stands by
+    /// that very refusal ([`stands_by_refusing`]): it is offered nothing until a person resets
+    /// it, so that what it refuses between the resets alone would never add up. Stopped by an
+    /// emergency stop, or not heard, it does not stand for that.
     fn outlasts_a_pause(&self, task: Uuid, refusal: &mut Refusal, inputs: &[RobotInput]) -> bool {
         let robot = refusal.robot;
         let bound = self.mission_of_task(task).is_some_and(|m| {
@@ -1789,18 +1790,38 @@ impl FleetCore {
         if !bound || !self.waits_to_start(task) {
             return false;
         }
-        let mut free = inputs.iter().filter(|i| i.available);
-        let stays = [DEVICE_MOVES, LIFT_BETWEEN, PAYLOAD_BETWEEN];
-        let could = free.any(|i| i.robot_id == robot) && self.takes_work(robot);
+        let input = inputs.iter().find(|i| i.robot_id == robot);
+        let could = input.is_some_and(|i| i.available) && self.takes_work(robot);
         if !could {
             refusal.unasked = true;
             refusal.since_ms = refusal.reason_since_ms;
         }
-        if could || !stays.contains(&refusal.reason.as_str()) {
+        if could || !input.is_some_and(|i| stands_by_refusing(i, &refusal.reason)) {
             refusal.pass_over(self.clock.sim_time_ms());
         }
         true
     }
+}
+
+/// The alarm a robot stops itself by as it refuses, for each reason, to drive out of a dock.
+/// Robots in the field raise these very codes.
+const STOPS_ITSELF_BY: [(&str, &str); 3] = [
+    (DEVICE_MOVES, "PIO_HALTED_IN_DOCK"),
+    (LIFT_BETWEEN, "LIFT_HEIGHT_NOT_REACHED"),
+    (PAYLOAD_BETWEEN, "TRANSFER_LOAD_MISMATCH"),
+];
+
+/// The alarms of an emergency stop, a person's or the fleet's.
+const EMERGENCY_STOPPED_BY: [&str; 2] = ["ESTOP_REQUESTED", "INTERLOCK_ESTOP_INPUT"];
+
+/// Whether `input`'s robot stands for nothing but that it refused, for `reason`, to drive out
+/// of a dock. Its alarms tell and its fault does not: that says emergency stop for either.
+fn stands_by_refusing(input: &RobotInput, reason: &str) -> bool {
+    let raises = |code: &str| input.reported_alarms.iter().any(|a| a.code == code);
+    let mut own = STOPS_ITSELF_BY.iter().filter(|(why, _)| *why == reason);
+    !input.silent
+        && own.any(|(_, code)| raises(code))
+        && !EMERGENCY_STOPPED_BY.iter().any(|code| raises(code))
 }
 
 #[cfg(test)]
