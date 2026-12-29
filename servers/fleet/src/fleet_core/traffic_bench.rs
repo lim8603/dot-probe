@@ -5257,6 +5257,40 @@ fn a_zone_a_faulted_robot_stands_in_is_gone_round() {
     }
 }
 
+/// Both ways on lead through a zone one robot at a time drives, and in each a robot has
+/// faulted beside the way. The robot that waits is not sent from the one zone to the other
+/// and back: it stands, and says what holds it.
+#[test]
+fn a_robot_is_not_sent_to_and_fro_between_two_zones_with_a_faulted_robot_in_each() {
+    let (mut nodes, mut links) = two_lines_side_by_side(&[1, 2, 5]);
+    nodes.extend([
+        at("X0", 3.0, -1.0),
+        at("X1", 3.0, -3.0),
+        at("Y0", 3.0, 2.0),
+        at("Y1", 3.0, 4.0),
+    ]);
+    links.extend([link("X0X1", "X0", "X1"), link("Y0Y1", "Y0", "Y1")]);
+    let zone = |id: &str, from: f64, to: f64| Zone {
+        polygon: Polygon::new(vec![[10.0, from], [14.0, from], [14.0, to], [10.0, to]]),
+        ..square_zone(id, 0.0, 0.0)
+    };
+    let zones = vec![zone("Z", -6.0, 1.5), zone("Y", 2.5, 10.0)];
+    let scene = Scene::new(nodes, &links, zones)
+        .staying()
+        .sent("H", &["X0", "X1"])
+        .sent("K", &["Y0", "Y1"])
+        .sent("R", &["N0", "N1", "N2", "N3", "N4", "N5"])
+        .faulted("H", 0, LIMIT)
+        .faulted("K", 0, LIMIT);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.stuck.contains_key("R"), "{outcome:#?}");
+        let sent = outcome.cancels.get("R").copied().unwrap_or_default();
+        assert!(sent <= 1, "{outcome:#?}");
+    }
+}
+
 /// Two robots face each other with no way round, one of them faulted: the other
 /// is not asked to give way, as the faulted one would not drive on past it, nor
 /// is the faulted one, which could not. The ring stands for a person.
