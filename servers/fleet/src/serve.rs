@@ -1168,7 +1168,8 @@ pub(crate) fn build_update(
     // The charge cycle lives in the core, not in a robot's reported state, so
     // the roster status has to be joined here.
     let charging: std::collections::HashSet<Uuid> = runtime.charging_robots().into_iter().collect();
-    let carrying = runtime.payloads_shown();
+    let mut decks = runtime.decks_shown();
+    let carrying = runtime.payloads_shown(&decks);
     let snapshots = runtime.robot_snapshots_with_serial();
     let positions: Vec<(Uuid, f64, f64)> = snapshots
         .iter()
@@ -1206,7 +1207,7 @@ pub(crate) fn build_update(
                         .copied()
                         .map_or(crate::wire::CarryingLive::Absent, Into::into),
                 )
-                .with_deck(runtime.deck_of(snapshot.robot_id))
+                .with_deck(decks.remove(&snapshot.robot_id).unwrap_or_default())
                 .with_redirect(runtime.redirect_of(snapshot.robot_id).map(|r| {
                     crate::wire::RedirectLive {
                         place: r.place.clone(),

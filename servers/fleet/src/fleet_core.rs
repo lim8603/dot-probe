@@ -3057,6 +3057,8 @@ pub struct FleetCore {
     /// What the sensor of each of those slots reads this tick. A slot without a reading is
     /// not in it.
     slots_read: HashMap<Uuid, HashMap<String, bool>>,
+    /// The robots of those that report a slot their model has not, and not that it is empty.
+    read_beside_slots: HashSet<Uuid>,
     /// What work now over, or a person, left in each slot of the robots that work by slots,
     /// or did when it was left there. One of a slot not in it is not known.
     slots_left: HashMap<Uuid, BTreeMap<String, slots::SlotLeft>>,

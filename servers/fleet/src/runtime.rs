@@ -2752,10 +2752,13 @@ impl FleetRuntime {
         self.core.take_payload_marks()
     }
 
-    /// What each slot of `robot` holds. See [`FleetCore::deck_of`].
+    /// What the slots of each robot that works by slots hold. See
+    /// [`FleetCore::decks_shown`].
     #[must_use]
-    pub fn deck_of(&self, robot: Uuid) -> Vec<crate::fleet_core::SlotAboard> {
-        self.core.deck_of(robot)
+    pub fn decks_shown(
+        &self,
+    ) -> std::collections::HashMap<Uuid, Vec<crate::fleet_core::SlotAboard>> {
+        self.core.decks_shown()
     }
 
     /// A person says whether `robot` carries a payload, and what each of its slots holds by
@@ -4345,8 +4348,9 @@ impl FleetRuntime {
     #[must_use]
     pub fn payloads_shown(
         &self,
+        decks: &std::collections::HashMap<Uuid, Vec<crate::fleet_core::SlotAboard>>,
     ) -> std::collections::HashMap<Uuid, crate::payload_hold::PayloadJudgement> {
-        self.core.payloads_shown()
+        self.core.payloads_shown(decks)
     }
 
     /// The planned node chain for a robot's in-flight routed task, for the fanout.
@@ -10227,8 +10231,11 @@ mod tests {
         robot.announce_slots("boot-2", &[PAYLOAD_SLOTS], &["A1", "A2"]);
         reads(&robot);
         ticks(&mut robot.runtime).await;
-        let shown = robot.runtime.deck_of(robot.id);
-        let read: Vec<_> = shown.iter().map(|s| (s.slot.as_str(), s.reads)).collect();
+        let shown = robot.runtime.decks_shown();
+        let read: Vec<_> = shown[&robot.id]
+            .iter()
+            .map(|s| (s.slot.as_str(), s.reads))
+            .collect();
         assert_eq!(read, [("A1", Some(false)), ("A2", Some(true))]);
         let states = robot.runtime.robot_states();
         assert_eq!(states[0].reported_load, Some(true), "one of them is full");
@@ -10236,7 +10243,7 @@ mod tests {
 
         robot.announce_slots("boot-2", &[PAYLOAD_SLOTS], &["A1"]);
         ticks(&mut robot.runtime).await;
-        assert!(robot.runtime.deck_of(robot.id).is_empty());
+        assert!(robot.runtime.decks_shown().is_empty());
         let params = robot.alarm(DECK_MISMATCH_CODE).expect("the slots differ");
         assert_eq!(params["model_only"], "A2");
         robot.runtime.shutdown().await;
