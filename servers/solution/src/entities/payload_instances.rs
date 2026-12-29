@@ -1,8 +1,11 @@
 //! `payload_instances` — tracked payload units (`data_model.md` §2.8).
 //!
 //! Instances are meaningful only for payload types with `instance_tracking = true`.
-//! `usage_count` and the `last_*` fields are written through this API only;
-//! no task-completion path advances them.
+//!
+//! How often a unit was used and where it is are kept up from what the fleets tell of it
+//! ([`crate::payload_moves`]). An edit of the registration leaves both alone; a person who
+//! moved a unit by hand or finds the count wrong corrects them through
+//! `PUT /payload-instances/{id}/tracking`, which is audited. See ADR-115.
 
 use std::collections::HashMap;
 
@@ -13,19 +16,20 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::prelude::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, ClientIp};
 use crate::error::{ApiError, ApiResult};
 use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
     stale_or_missing,
 };
+use crate::payload_moves::PLACE_KINDS;
 
 const SPEC: ListSpec = ListSpec {
     table: "payload_instances",
@@ -50,10 +54,25 @@ pub struct PayloadInstance {
     pub payload_id: Uuid,
     pub serial_number: String,
     pub state: String,
+    /// How often it was used: one for each time a robot carried it and put it down.
     pub usage_count: i32,
     pub max_usage: Option<i32>,
+    /// `usage_count` has come to `max_usage`. It tells and stops nothing: orders still
+    /// move the unit. Always `false` without a `max_usage`.
+    pub max_usage_reached: bool,
+    /// What `place_id` names: `port`, `node`, `robot` or `unknown`.
+    pub place_kind: String,
+    /// Where it is: the id of the port, node or robot instance. For `unknown`, the words a
+    /// person gave for a place the site does not have, or `null`.
+    pub place_id: Option<String>,
+    /// The solution whose site the place belongs to.
+    pub place_solution_id: Option<Uuid>,
+    /// A zone recorded before places were kept as `place_kind` and `place_id`. Nothing
+    /// writes it any more.
     pub last_known_zone_id: Option<String>,
+    /// The robot that carried it last.
     pub last_robot_id: Option<Uuid>,
+    /// When it came to be at its place, as far as is known.
     pub last_tracked_at: Option<DateTime<Utc>>,
     /// Organization label (ADR-030). Instances carry it, payload types do not.
     pub organization_id: Option<Uuid>,
@@ -82,14 +101,77 @@ pub struct UpsertPayloadInstance {
     pub serial_number: String,
     #[serde(default = "default_active")]
     pub state: String,
+    /// The uses the unit had before it is registered; not negative. An update takes the field
+    /// and does not store it: `PUT /payload-instances/{id}/tracking` corrects the count.
     #[serde(default)]
     pub usage_count: i32,
     pub max_usage: Option<i32>,
+    /// Taken for older clients and never stored, as the two fields after it: where a unit is
+    /// follows from what the fleets tell and from `PUT /payload-instances/{id}/tracking`.
     pub last_known_zone_id: Option<String>,
+    /// Taken and never stored.
     pub last_robot_id: Option<Uuid>,
+    /// Taken and never stored.
     pub last_tracked_at: Option<DateTime<Utc>>,
     /// Organization label; `null` clears it.
     pub organization_id: Option<Uuid>,
+}
+
+/// `PUT /payload-instances/{id}/tracking` body: what a person corrects, each part by
+/// itself. One of the two is required.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CorrectPayloadTracking {
+    /// Where the unit is now. A fleet's line from before the correction that comes later does
+    /// not change it; the next move does.
+    pub place: Option<PayloadPlace>,
+    /// How often the unit was used in all; not negative. Uses the fleets tell from here on are
+    /// added to it, one that happened before and is told later among them.
+    pub usage_count: Option<i32>,
+}
+
+/// Where a unit is, by what a fleet knows places as.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+pub struct PayloadPlace {
+    /// `port`, `node`, `robot` or `unknown`.
+    pub kind: String,
+    /// The id of the port, node or robot instance; required for those three. For `unknown`,
+    /// words for the place if there are any.
+    pub id: Option<String>,
+    /// The solution whose site the port or node belongs to; required for those two.
+    pub solution_id: Option<Uuid>,
+}
+
+impl PayloadPlace {
+    /// The place with its blanks off, where it names one.
+    fn checked(self) -> ApiResult<Self> {
+        let invalid = |why: &str| Err(ApiError::Validation(why.to_owned()));
+        let id = self.id.map(|id| id.trim().to_owned());
+        let id = id.filter(|id| !id.is_empty());
+        let kind = self.kind.as_str();
+        if !PLACE_KINDS.contains(&kind) {
+            return invalid("place.kind is port, node, robot or unknown");
+        }
+        if kind != "unknown" && id.is_none() {
+            return invalid("place.id is required for a port, node or robot");
+        }
+        if matches!(kind, "port" | "node") && self.solution_id.is_none() {
+            return invalid("place.solution_id is required for a port or node");
+        }
+        if kind == "robot" && id.as_deref().is_some_and(|id| Uuid::parse_str(id).is_err()) {
+            return invalid("place.id of a robot is the id of a robot instance");
+        }
+        Ok(Self { id, ..self })
+    }
+}
+
+/// Refuses a number of uses below zero (422).
+fn check_uses(count: i32) -> ApiResult<()> {
+    if count < 0 {
+        return Err(ApiError::Validation(
+            "usage_count must not be negative".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 fn default_active() -> String {
@@ -106,6 +188,7 @@ pub fn routes() -> Router<AppState> {
             get(get_one).put(update).delete(delete),
         )
         .route("/payload-instances/{id}/type", put(swap_type))
+        .route("/payload-instances/{id}/tracking", put(correct_tracking))
 }
 
 /// What a swap reads off a payload type.
@@ -217,6 +300,97 @@ async fn swap_type(
     Ok(json_with_etag(row.updated_at, row))
 }
 
+/// `PUT /payload-instances/{id}/tracking` — a person corrects where the unit is, how often
+/// it was used, or both, and the audit trail keeps who did and what stood before. 422 for a
+/// body that corrects nothing, a place that names none and a negative count.
+///
+/// The place is as of now, so it stands against any line of a fleet from before.
+async fn correct_tracking(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    user: AuthUser,
+    ClientIp(ip): ClientIp,
+    Json(body): Json<CorrectPayloadTracking>,
+) -> ApiResult<Response> {
+    let expected = expected_updated_at(&headers)?;
+    let place = body.place.map(PayloadPlace::checked).transpose()?;
+    if let Some(count) = body.usage_count {
+        check_uses(count)?;
+    }
+    if place.is_none() && body.usage_count.is_none() {
+        return Err(ApiError::Validation(
+            "place or usage_count is required".to_owned(),
+        ));
+    }
+    let mut tx = state.pool.begin().await?;
+    let before = sqlx::query_as::<_, PayloadInstance>(
+        "SELECT * FROM payload_instances WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    if expected.is_some_and(|at| at != before.updated_at) {
+        return Err(ApiError::PreconditionFailed);
+    }
+    let mut changed = serde_json::Map::new();
+    if let Some(count) = body.usage_count {
+        let count = json!({ "from": before.usage_count, "to": count });
+        changed.insert("usage_count".to_owned(), count);
+    }
+    if let Some(place) = &place {
+        let stood = PayloadPlace {
+            kind: before.place_kind,
+            id: before.place_id,
+            solution_id: before.place_solution_id,
+        };
+        changed.insert("place".to_owned(), json!({ "from": stood, "to": place }));
+    }
+    let row = sqlx::query_as::<_, PayloadInstance>(
+        "UPDATE payload_instances
+         SET usage_count = COALESCE($2, usage_count), updated_at = now()
+         WHERE id = $1
+         RETURNING *",
+    )
+    .bind(id)
+    .bind(body.usage_count)
+    .fetch_one(&mut *tx)
+    .await?;
+    let row = if let Some(place) = place {
+        let carrier = place.id.as_deref().filter(|_| place.kind == "robot");
+        let carrier = carrier.and_then(|robot| Uuid::parse_str(robot).ok());
+        sqlx::query_as::<_, PayloadInstance>(
+            "UPDATE payload_instances
+             SET place_kind = $2, place_id = $3, place_solution_id = $4,
+                 last_robot_id = COALESCE($5, last_robot_id), last_tracked_at = now()
+             WHERE id = $1
+             RETURNING *",
+        )
+        .bind(id)
+        .bind(&place.kind)
+        .bind(&place.id)
+        .bind(place.solution_id)
+        .bind(carrier)
+        .fetch_one(&mut *tx)
+        .await?
+    } else {
+        row
+    };
+    super::audit::record(
+        &mut *tx,
+        user.user_id,
+        "payload_instance.tracking",
+        "payload_instance",
+        id,
+        Value::Object(changed),
+        ip.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(json_with_etag(row.updated_at, row))
+}
+
 async fn list(
     State(state): State<AppState>,
     Query(raw): Query<HashMap<String, String>>,
@@ -289,13 +463,13 @@ async fn create(
     State(state): State<AppState>,
     Json(body): Json<UpsertPayloadInstance>,
 ) -> ApiResult<(StatusCode, Json<PayloadInstance>)> {
+    check_uses(body.usage_count)?;
     let mut conn = state.pool.acquire().await?;
     require_tracked(&mut conn, body.payload_id).await?;
     let row = sqlx::query_as::<_, PayloadInstance>(
         "INSERT INTO payload_instances
-            (payload_id, serial_number, state, usage_count, max_usage,
-             last_known_zone_id, last_robot_id, last_tracked_at, organization_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            (payload_id, serial_number, state, usage_count, max_usage, organization_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING *",
     )
     .bind(body.payload_id)
@@ -303,15 +477,14 @@ async fn create(
     .bind(&body.state)
     .bind(body.usage_count)
     .bind(body.max_usage)
-    .bind(&body.last_known_zone_id)
-    .bind(body.last_robot_id)
-    .bind(body.last_tracked_at)
     .bind(body.organization_id)
     .fetch_one(&mut *conn)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
 }
 
+/// Saves the registration of a unit. The count, the place, the robot and the time a client
+/// sends back as it read them are not stored: the fleets may have told more since.
 async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -337,21 +510,16 @@ async fn update(
     }
     let row = sqlx::query_as::<_, PayloadInstance>(
         "UPDATE payload_instances SET
-            payload_id = $2, serial_number = $3, state = $4, usage_count = $5,
-            max_usage = $6, last_known_zone_id = $7, last_robot_id = $8,
-            last_tracked_at = $9, organization_id = $11, updated_at = now()
-         WHERE id = $1 AND ($10::timestamptz IS NULL OR updated_at = $10)
+            payload_id = $2, serial_number = $3, state = $4, max_usage = $5,
+            organization_id = $7, updated_at = now()
+         WHERE id = $1 AND ($6::timestamptz IS NULL OR updated_at = $6)
          RETURNING *",
     )
     .bind(id)
     .bind(body.payload_id)
     .bind(&body.serial_number)
     .bind(&body.state)
-    .bind(body.usage_count)
     .bind(body.max_usage)
-    .bind(&body.last_known_zone_id)
-    .bind(body.last_robot_id)
-    .bind(body.last_tracked_at)
     .bind(expected)
     .bind(body.organization_id)
     .fetch_optional(&mut *tx)

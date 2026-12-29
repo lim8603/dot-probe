@@ -169,6 +169,12 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("PUT", "/payload-instances/{id}", Tier::Administrator),
     // Payload type swap (ADR-069): an instance edit with its own rules, same tier.
     ("PUT", "/payload-instances/{id}/type", Tier::Administrator),
+    // Correcting where a unit is and how often it was used: an edit of the same row.
+    (
+        "PUT",
+        "/payload-instances/{id}/tracking",
+        Tier::Administrator,
+    ),
     ("DELETE", "/payload-instances/{id}", Tier::Administrator),
     ("POST", "/payloads", Tier::Administrator),
     ("PUT", "/payloads/{id}", Tier::Administrator),
@@ -554,6 +560,7 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         })),
         ("PUT", "/robot-instances/{id}/model") => Some(json!({ "model_id": Uuid::new_v4() })),
         ("PUT", "/payload-instances/{id}/type") => Some(json!({ "payload_id": Uuid::new_v4() })),
+        ("PUT", "/payload-instances/{id}/tracking") => Some(json!({ "usage_count": 1 })),
         ("POST", "/equipments/batch") => Some(json!({
             "type_id": Uuid::new_v4(), "serial_prefix": "authz-", "start_no": 1, "count": 1
         })),

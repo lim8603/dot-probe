@@ -212,6 +212,8 @@ impl FleetCore {
             awaited_answers: HashMap::new(),
             held_for_ledger: HashMap::new(),
             confirmed_empty: HashSet::new(),
+            aboard_ids: HashMap::new(),
+            served: None,
             readiness: HashMap::new(),
             clock_tolerance: ClockTolerance::default(),
             clock_frames: HashMap::new(),

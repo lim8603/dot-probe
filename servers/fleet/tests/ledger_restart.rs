@@ -1665,6 +1665,7 @@ async fn saved_snapshots_carry_the_holds_a_boot_put_on() {
             record,
             missions,
             bindings: bindings.clone(),
+            moves: Vec::new(),
         }])
         .await
         .unwrap();
@@ -1717,6 +1718,7 @@ async fn holds_the_ledger_refuses_are_written_before_the_boot_goes_on() {
         record,
         missions,
         bindings: bindings.clone(),
+        moves: Vec::new(),
     }];
 
     // The candidates were read; only the write of their holds fails.

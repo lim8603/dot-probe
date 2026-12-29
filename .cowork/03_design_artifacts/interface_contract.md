@@ -214,8 +214,19 @@ service FleetService {
 
   // Work Instruction Pack — 관제는 지금 UNIMPLEMENTED 로 답한다(§3.3.1 「작업지시서 팩」)
   rpc FetchWorkInstructionPack(FetchPackRequest) returns (FetchPackResponse);
+
+  // 짐 개체의 자리와 사용(ADR-115 D10) — 아래 「짐 개체의 줄」
+  rpc ListPayloadMoves(ListPayloadMovesRequest) returns (ListPayloadMovesResponse);
 }
 ```
+
+(로봇 누적값 RPC 는 정본 `fleet.proto` 와 ADR-091 을 본다.)
+
+**짐 개체의 줄(`ListPayloadMoves`)** — 신원이 확정된 짐의 자리가 정해질 때마다 관제가 `ledger.payload_moves` 에 한 줄을 쌓는다. 그 일이 적히는 주문 행과 같은 트랜잭션이다. Solution 이 1 분마다 읽고, 받은 줄의 `id` 를 다음 요청의 `taken` 에 적으면 관제가 지운다. 오래된 것부터 한 번에 1,000 줄이고, 더 있으면 `more` 다. 세션을 보지 않는다. 원장이 없는 관제는 `UNAVAILABLE`, `taken` 에 UUID 가 아닌 것이 있으면 `INVALID_ARGUMENT` 다.
+
+- 다시 시작한 관제는 끝나지 않은 주문의 줄을 같은 `id` 로 다시 말한다. 받는 쪽은 `id` 하나를 한 번만 반영한다.
+- 신원이 정해지지 않은 짐(찍지 않음 · 읽지 못함 · 관제가 읽지 않는 종류)은 줄이 없다.
+- 아무도 가져가지 않은 줄은 끝난 주문과 같은 보존 기간(기본 90 일) 뒤에 지우고 오류 로그를 남긴다.
 
 외부에서 일을 넣는 입구는 `OrderService`(§3.6) 하나다. 미션 제출 · 취소 · 상태 조회 RPC(`SubmitMission` · `CancelMission` · `GetFleetStatus` · `GetMissionStatus`)는 오더 원장을 건너뛰는 입구라서 걷었다(#215 PROP-003 D5). 미션은 Fleet 이 오더를 풀어낸 내부 단위이고, 관제의 미션 조작(재스케줄링)은 Fleet 내부 함수 위에 얹는다(이월 B89). 상태는 WS 팬아웃과 `GetOrderStatus` 가 보인다.
 
@@ -1023,7 +1034,9 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | POST | `/api/v1/payloads` | 운반물 타입 생성 |
 | GET | `/api/v1/payloads` | 운반물 타입 목록 |
 | PUT | `/api/v1/payloads/{id}` | 운반물 타입 수정 |
-| POST | `/api/v1/payloads/{id}/instances` | 운반물 인스턴스 생성 |
+| POST | `/api/v1/payload-instances` | 운반물 개체 등록. `usage_count` = 지금까지 쓴 횟수. 자리는 받지 않는다 |
+| PUT | `/api/v1/payload-instances/{id}` | 등록 정보 수정. 본문의 `usage_count` · `last_known_zone_id` · `last_robot_id` · `last_tracked_at` 은 받되 저장하지 않는다 |
+| PUT | `/api/v1/payload-instances/{id}/tracking` | 자리 · 횟수 바로잡기. `{ "place": { "kind", "id", "solution_id" }, "usage_count" }` — 둘 중 하나는 있어야 한다. 포트 · 노드는 `id` 와 `solution_id`, 로봇은 로봇 개체의 `id` 가 필요하다. 빈 요청 · 없는 종류 · 음수는 422. 감사 기록을 남긴다 |
 
 #### 5.2.7 작업지시서 관리
 

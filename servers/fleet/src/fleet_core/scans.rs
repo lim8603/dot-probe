@@ -20,7 +20,7 @@ use crate::order::StepKind;
 use crate::order_manager::OrderRecord;
 use crate::payload_hold::{EndReason, HeldOutcome};
 use crate::site_policy::OnMismatch;
-use crate::task::TaskState;
+use crate::task::{Task, TaskState};
 
 /// How many readings a robot makes of an identifier before it gives up.
 const SCAN_TRIES: u8 = 3;
@@ -80,26 +80,23 @@ pub struct IdEntered {
 }
 
 /// What is known of which payload a pick took on.
-struct Reading<'a> {
+pub(super) struct Reading<'a> {
     /// The pick.
     task: Uuid,
     /// And its try.
     attempt: u32,
     /// The identifier; `None` where nobody could read it.
-    id: Option<&'a str>,
+    pub(super) id: Option<&'a str>,
     /// A person said it, not the robot.
-    said: bool,
+    pub(super) said: bool,
+    /// The robot that read it.
+    pub(super) robot: Option<Uuid>,
     /// Wall clock, Unix ms, the fleet learned it.
-    at_ms: u64,
+    pub(super) at_ms: u64,
 }
 
 /// What is known of the payload the last pick of `mission` that went out took on.
-///
-/// Only the last try of that pick speaks: one before it may have taken on another
-/// payload. A pick done that asked for a reading and brought none left its payload
-/// unread: the robot was stopped as it read, and a person found the payload aboard. One
-/// that asked for none says nothing.
-fn reading_of(mission: &Mission) -> Option<Reading<'_>> {
+pub(super) fn reading_of(mission: &Mission) -> Option<Reading<'_>> {
     let dag = mission.dag();
     let order = dag.topological_order().ok()?;
     let mut steps = order.iter().rev().filter_map(|id| dag.task(*id));
@@ -107,26 +104,44 @@ fn reading_of(mission: &Mission) -> Option<Reading<'_>> {
         Some(t.task_type()) == StepKind::Pick.action_task_type()
             && (t.state() != TaskState::Pending || t.went_out_before())
     })?;
+    reading_at(mission, pick)
+}
+
+/// What is known of the payload `pick`, a step of `mission`, took on.
+///
+/// Only the last try of the pick speaks: one before it may have taken on another
+/// payload. A pick done that asked for a reading and brought none left its payload
+/// unread: the robot was stopped as it read, and a person found the payload aboard. One
+/// that asked for none says nothing.
+pub(super) fn reading_at<'a>(mission: &'a Mission, pick: &Task) -> Option<Reading<'a>> {
     let (task, attempt) = (pick.id().as_uuid(), pick.attempt());
-    let reading = |id, said, at_ms| Reading {
+    let reading = |id, robot, at_ms| Reading {
         task,
         attempt,
         id,
-        said,
+        said: false,
+        robot,
         at_ms,
     };
     let said = mission.confirmed();
     if let Some(said) = said.filter(|said| (said.task_id, said.attempt) == (task, attempt)) {
-        return Some(reading(Some(said.payload_id.as_str()), true, said.at_ms));
+        return Some(Reading {
+            said: true,
+            ..reading(Some(said.payload_id.as_str()), None, said.at_ms)
+        });
     }
     let mut scans = mission.scans().iter();
     if let Some(scan) =
         scans.find(|scan| (scan.report.task_id, scan.report.attempt) == (task, attempt))
     {
-        return Some(reading(scan.report.id.as_deref(), false, scan.at_ms));
+        return Some(reading(
+            scan.report.id.as_deref(),
+            Some(scan.robot_id),
+            scan.at_ms,
+        ));
     }
     let unread = pick.state() == TaskState::Completed && pick.scan_asked();
-    unread.then(|| reading(None, false, pick.done_at_ms().unwrap_or_default()))
+    unread.then(|| reading(None, None, pick.done_at_ms().unwrap_or_default()))
 }
 
 impl FleetCore {
@@ -151,16 +166,36 @@ impl FleetCore {
         })
     }
 
-    /// Keeps on the task whether the pick `spec` asks for a reading as it goes out: one
-    /// that ends without it has left its payload unread.
-    pub(super) fn note_scan_asked(&mut self, spec: &TaskSpec) {
-        let asked = spec.scan.is_some();
-        if self
-            .find_task(spec.task_id)
-            .is_some_and(|t| t.scan_asked() != asked)
-            && let Some(task) = self.find_task_mut(spec.task_id)
-        {
-            task.note_scan_asked(asked);
+    /// Keeps on the pick or drop `spec`, as it goes out, what its end is judged by: whether
+    /// it asks for a reading, as a pick that ends without the one it asked for has left its
+    /// payload unread; and whether its payload type is read and its place a port, which a
+    /// restarted fleet knows only from the handover on.
+    pub(super) fn note_sent_out(&mut self, spec: &TaskSpec) {
+        let Some(task) = self.find_task(spec.task_id) else {
+            return;
+        };
+        if !crate::payload_hold::HANDOVER_STEPS.contains(&task.task_type()) {
+            return;
+        }
+        let picks = Some(task.task_type()) == StepKind::Pick.action_task_type();
+        let read = picks
+            && spec
+                .payload
+                .as_deref()
+                .is_some_and(|payload| self.payload_facts.scan_by(payload).is_some());
+        let at_port = self
+            .world
+            .as_ref()
+            .zip(task.target())
+            .is_some_and(|(world, place)| world.is_port(place));
+        let new = (spec.scan.is_some(), read, at_port);
+        if new == (task.scan_asked(), task.is_type_read(), task.is_at_port()) {
+            return;
+        }
+        if let Some(task) = self.find_task_mut(spec.task_id) {
+            task.note_scan_asked(new.0);
+            task.note_type_read(new.1);
+            task.note_at_port(new.2);
         }
     }
 
@@ -636,6 +671,10 @@ impl FleetCore {
     }
 }
 
+#[cfg(test)]
+mod move_tests;
+#[cfg(test)]
+pub(crate) use move_tests::core_with_a_use;
 #[cfg(test)]
 mod stop_tests;
 #[cfg(test)]

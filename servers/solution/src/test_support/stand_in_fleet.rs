@@ -117,6 +117,13 @@ pub struct StandIn {
     counters_fail_from: Arc<Mutex<Option<usize>>>,
     /// The `taken` of each `ListRobotCounters` request, in order.
     counters_taken: Arc<Mutex<Vec<Vec<pb::RobotCountersTaken>>>>,
+    /// The lines `ListPayloadMoves` answers with, held until a request names them.
+    moves: Arc<Mutex<Vec<pb::PayloadMove>>>,
+    /// How many lines one `ListPayloadMoves` answer carries at most; `None` is no
+    /// limit.
+    moves_page: Arc<Mutex<Option<usize>>>,
+    /// The `taken` of each `ListPayloadMoves` request, in order.
+    moves_taken: Arc<Mutex<Vec<Vec<String>>>>,
     /// Each robot's whole chain, as the robot keeps it: `RobotCountersAfter`
     /// answers from it. A robot with none is answered as not heard.
     chains: Arc<Mutex<std::collections::HashMap<String, Vec<pb::RobotCountersRow>>>>,
@@ -184,6 +191,21 @@ impl StandIn {
     /// request first.
     pub fn counters_taken(&self) -> Vec<Vec<pb::RobotCountersTaken>> {
         self.counters_taken.lock().unwrap().clone()
+    }
+
+    /// Answer `ListPayloadMoves` with `lines` from now on.
+    pub fn hold_moves(&self, lines: Vec<pb::PayloadMove>) {
+        *self.moves.lock().unwrap() = lines;
+    }
+
+    /// Carry at most `lines` lines in one `ListPayloadMoves` answer from now on.
+    pub fn hold_moves_page(&self, lines: usize) {
+        *self.moves_page.lock().unwrap() = Some(lines);
+    }
+
+    /// The ids each `ListPayloadMoves` request named as taken, oldest request first.
+    pub fn moves_taken(&self) -> Vec<Vec<String>> {
+        self.moves_taken.lock().unwrap().clone()
     }
 
     /// Answer `RobotCountersAfter` for `robot` from `chain` from now on, as the
@@ -581,6 +603,23 @@ impl FleetService for StandIn {
             rows: after.into_iter().take(limit).collect(),
             more,
             ..Default::default()
+        }))
+    }
+
+    async fn list_payload_moves(
+        &self,
+        request: Request<pb::ListPayloadMovesRequest>,
+    ) -> Result<Response<pb::ListPayloadMovesResponse>, Status> {
+        let request = request.into_inner();
+        let mut held = self.moves.lock().unwrap();
+        // As the fleet does: a line named as taken is let go before the answer.
+        held.retain(|line| !request.taken.contains(&line.id));
+        self.moves_taken.lock().unwrap().push(request.taken);
+        let page = self.moves_page.lock().unwrap().unwrap_or(usize::MAX);
+        Ok(Response::new(pb::ListPayloadMovesResponse {
+            envelope: None,
+            more: held.len() > page,
+            moves: held.iter().take(page).cloned().collect(),
         }))
     }
 

@@ -611,6 +611,19 @@ export interface components {
             /** @description `Start`, `Stop` or `Restart`. */
             verb: string;
         };
+        /**
+         * @description `PUT /payload-instances/{id}/tracking` body: what a person corrects, each part by
+         *     itself. One of the two is required.
+         */
+        CorrectPayloadTracking: {
+            place?: null | components["schemas"]["PayloadPlace"];
+            /**
+             * Format: int32
+             * @description How often the unit was used in all; not negative. Uses the fleets tell from here on are
+             *     added to it, one that happened before and is told later among them.
+             */
+            usage_count?: number | null;
+        };
         /** @description One counter as the robot names it. */
         CounterValue: {
             item: string;
@@ -1933,13 +1946,28 @@ export interface components {
             created_at: string;
             /** Format: uuid */
             id: string;
+            /**
+             * @description A zone recorded before places were kept as `place_kind` and `place_id`. Nothing
+             *     writes it any more.
+             */
             last_known_zone_id?: string | null;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description The robot that carried it last.
+             */
             last_robot_id?: string | null;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When it came to be at its place, as far as is known.
+             */
             last_tracked_at?: string | null;
             /** Format: int32 */
             max_usage?: number | null;
+            /**
+             * @description `usage_count` has come to `max_usage`. It tells and stops nothing: orders still
+             *     move the unit. Always `false` without a `max_usage`.
+             */
+            max_usage_reached: boolean;
             /**
              * Format: uuid
              * @description Organization label (ADR-030). Instances carry it, payload types do not.
@@ -1947,6 +1975,18 @@ export interface components {
             organization_id?: string | null;
             /** Format: uuid */
             payload_id: string;
+            /**
+             * @description Where it is: the id of the port, node or robot instance. For `unknown`, the words a
+             *     person gave for a place the site does not have, or `null`.
+             */
+            place_id?: string | null;
+            /** @description What `place_id` names: `port`, `node`, `robot` or `unknown`. */
+            place_kind: string;
+            /**
+             * Format: uuid
+             * @description The solution whose site the place belongs to.
+             */
+            place_solution_id?: string | null;
             serial_number: string;
             state: string;
             /**
@@ -1957,7 +1997,10 @@ export interface components {
             type_swapped_from?: Record<string, never> | null;
             /** Format: date-time */
             updated_at: string;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description How often it was used: one for each time a robot carried it and put it down.
+             */
             usage_count: number;
         };
         /**
@@ -1976,6 +2019,21 @@ export interface components {
             robot_model_id: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description Where a unit is, by what a fleet knows places as. */
+        PayloadPlace: {
+            /**
+             * @description The id of the port, node or robot instance; required for those three. For `unknown`,
+             *     words for the place if there are any.
+             */
+            id?: string | null;
+            /** @description `port`, `node`, `robot` or `unknown`. */
+            kind: string;
+            /**
+             * Format: uuid
+             * @description The solution whose site the port or node belongs to; required for those two.
+             */
+            solution_id?: string | null;
         };
         PayloadTag: {
             /** Format: date-time */
@@ -4175,10 +4233,20 @@ export interface components {
             width_mm?: number | null;
         };
         UpsertPayloadInstance: {
+            /**
+             * @description Taken for older clients and never stored, as the two fields after it: where a unit is
+             *     follows from what the fleets tell and from `PUT /payload-instances/{id}/tracking`.
+             */
             last_known_zone_id?: string | null;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description Taken and never stored.
+             */
             last_robot_id?: string | null;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Taken and never stored.
+             */
             last_tracked_at?: string | null;
             /** Format: int32 */
             max_usage?: number | null;
@@ -4195,7 +4263,11 @@ export interface components {
             payload_id: string;
             serial_number: string;
             state?: string;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description The uses the unit had before it is registered; not negative. An update takes the field
+             *     and does not store it: `PUT /payload-instances/{id}/tracking` corrects the count.
+             */
             usage_count?: number;
         };
         /** @description Body of `PUT /robot-models/{id}/payload-limits/{payload_id}`. */

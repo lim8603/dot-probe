@@ -91,6 +91,7 @@ fn row(order_id: Uuid, external_id: &str, state: OrderState) -> OrderLedgerRow {
         record: serde_json::json!({"order": {"state": format!("{state:?}")}}),
         missions: serde_json::json!([]),
         bindings: serde_json::json!({}),
+        moves: Vec::new(),
     }
 }
 

@@ -55,6 +55,8 @@ pub mod ledger;
 #[cfg(feature = "serve")]
 pub mod ledger_outbox;
 #[cfg(feature = "serve")]
+pub mod ledger_payload_moves;
+#[cfg(feature = "serve")]
 pub mod ledger_restore;
 #[cfg(feature = "serve")]
 pub mod ledger_retention;
@@ -83,6 +85,7 @@ pub mod overrides;
 pub mod pair;
 pub mod payload_fit;
 pub mod payload_hold;
+pub mod payload_moves;
 pub mod persist;
 pub mod place_check;
 pub mod readiness;

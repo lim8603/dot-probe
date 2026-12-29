@@ -25,7 +25,7 @@ use crate::site_policy::OnMismatch;
 pub(super) const WRONG: Option<&str> = Some("C-2");
 pub(super) const NAMED: Option<&str> = Some("C-1");
 
-fn core_with(on_mismatch: OnMismatch, waits: bool) -> FleetCore {
+pub(super) fn core_with(on_mismatch: OnMismatch, waits: bool) -> FleetCore {
     let mut core = core_of(LadenCancel::RefuseContinue, waits);
     let ports = [port("P-SRC", "M"), port("P-DST", "B"), port("P-NEW", "A")];
     core.set_world_with_ports(floor(waits), Vec::new(), &ports);
@@ -449,7 +449,7 @@ fn an_id_is_taken_only_by_a_hold_that_awaits_one() {
 }
 
 /// What another fleet takes back from the ledger of this one.
-fn restarted(run: &mut Run) {
+pub(super) fn restarted(run: &mut Run) {
     let snapshot = through_the_ledger(&run.core, &[]);
     let mut core = core_with(OnMismatch::Wait, true);
     core.set_host(Box::new(run.host.clone()));

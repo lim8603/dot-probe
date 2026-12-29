@@ -1118,6 +1118,9 @@ impl FleetCore {
             }
             task.note_done(now);
         }
+        if hands_over {
+            self.note_handover_done(task_uuid, robot);
+        }
         let envelope = self.envelope();
         self.append(ProbeEvent::TaskCompleted {
             envelope,

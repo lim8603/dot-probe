@@ -1138,6 +1138,31 @@
           }
         }
       },
+      "CorrectPayloadTracking": {
+        "type": "object",
+        "description": "`PUT /payload-instances/{id}/tracking` body: what a person corrects, each part by\nitself. One of the two is required.",
+        "properties": {
+          "place": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PayloadPlace",
+                "description": "Where the unit is now. A fleet's line from before the correction that comes later does\nnot change it; the next move does."
+              }
+            ]
+          },
+          "usage_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How often the unit was used in all; not negative. Uses the fleets tell from here on are\nadded to it, one that happened before and is told later among them."
+          }
+        }
+      },
       "CounterValue": {
         "type": "object",
         "description": "One counter as the robot names it.",
@@ -4133,6 +4158,8 @@
           "serial_number",
           "state",
           "usage_count",
+          "max_usage_reached",
+          "place_kind",
           "created_at",
           "updated_at"
         ],
@@ -4149,21 +4176,24 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "A zone recorded before places were kept as `place_kind` and `place_id`. Nothing\nwrites it any more."
           },
           "last_robot_id": {
             "type": [
               "string",
               "null"
             ],
-            "format": "uuid"
+            "format": "uuid",
+            "description": "The robot that carried it last."
           },
           "last_tracked_at": {
             "type": [
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When it came to be at its place, as far as is known."
           },
           "max_usage": {
             "type": [
@@ -4171,6 +4201,10 @@
               "null"
             ],
             "format": "int32"
+          },
+          "max_usage_reached": {
+            "type": "boolean",
+            "description": "`usage_count` has come to `max_usage`. It tells and stops nothing: orders still\nmove the unit. Always `false` without a `max_usage`."
           },
           "organization_id": {
             "type": [
@@ -4183,6 +4217,25 @@
           "payload_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "place_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it is: the id of the port, node or robot instance. For `unknown`, the words a\nperson gave for a place the site does not have, or `null`."
+          },
+          "place_kind": {
+            "type": "string",
+            "description": "What `place_id` names: `port`, `node`, `robot` or `unknown`."
+          },
+          "place_solution_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The solution whose site the place belongs to."
           },
           "serial_number": {
             "type": "string"
@@ -4203,7 +4256,8 @@
           },
           "usage_count": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "How often it was used: one for each time a robot carried it and put it down."
           }
         }
       },
@@ -4237,6 +4291,34 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "PayloadPlace": {
+        "type": "object",
+        "description": "Where a unit is, by what a fleet knows places as.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the port, node or robot instance; required for those three. For `unknown`,\nwords for the place if there are any."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`port`, `node`, `robot` or `unknown`."
+          },
+          "solution_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The solution whose site the port or node belongs to; required for those two."
           }
         }
       },
@@ -8518,21 +8600,24 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Taken for older clients and never stored, as the two fields after it: where a unit is\nfollows from what the fleets tell and from `PUT /payload-instances/{id}/tracking`."
           },
           "last_robot_id": {
             "type": [
               "string",
               "null"
             ],
-            "format": "uuid"
+            "format": "uuid",
+            "description": "Taken and never stored."
           },
           "last_tracked_at": {
             "type": [
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "Taken and never stored."
           },
           "max_usage": {
             "type": [
@@ -8562,7 +8647,8 @@
           },
           "usage_count": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "The uses the unit had before it is registered; not negative. An update takes the field\nand does not store it: `PUT /payload-instances/{id}/tracking` corrects the count."
           }
         }
       },

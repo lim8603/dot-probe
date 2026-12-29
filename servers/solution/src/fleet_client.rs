@@ -1245,6 +1245,39 @@ pub async fn list_robot_counters(
         .unwrap_or_else(|| Err(format!("fleet at {addresses} did not answer in time")))
 }
 
+/// Asks the fleet at `addresses` for the lines about payload instances it holds,
+/// telling it which it may let go: `taken`, the ids of the lines kept from an
+/// earlier answer. One answer may carry a part of them (`more`). See ADR-115.
+///
+/// # Errors
+/// As [`list_robot_counters`].
+pub async fn list_payload_moves(
+    addresses: &str,
+    taken: &[String],
+) -> Result<probe_proto::fleet::ListPayloadMovesResponse, String> {
+    let request = probe_proto::fleet::ListPayloadMovesRequest {
+        envelope: Some(envelope()),
+        taken: taken.to_vec(),
+    };
+    let call = async {
+        let mut client = connect(addresses).await?;
+        client
+            .list_payload_moves(request)
+            .await
+            .map(tonic::Response::into_inner)
+            .map_err(|status| {
+                format!(
+                    "fleet at {addresses} did not list payload moves: {:?} {}",
+                    status.code(),
+                    status.message()
+                )
+            })
+    };
+    within_deadline(call)
+        .await
+        .unwrap_or_else(|| Err(format!("fleet at {addresses} did not answer in time")))
+}
+
 /// The distinct fleets of the solutions running or stopping, and why any other
 /// of those solutions' fleets has no address to reach it at.
 async fn fleets_at_work(pool: &PgPool) -> Result<(Vec<String>, Vec<String>), String> {
