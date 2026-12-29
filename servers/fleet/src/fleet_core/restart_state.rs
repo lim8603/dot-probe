@@ -85,6 +85,7 @@ pub(super) const PAYLOAD_ABOARD: &str = "payload_aboard";
 /// one that picked it up is over.
 #[derive(Debug, Serialize, Deserialize)]
 struct AboardPayloadId {
+    #[serde(deserialize_with = "crate::persist::read_payload_id")]
     payload_id: String,
 }
 

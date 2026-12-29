@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use probe_host_interface::{HostOrder, HostWithdrawal};
+use serde::Deserialize as _;
 use uuid::Uuid;
 
 use crate::ids::MissionId;
@@ -156,6 +157,42 @@ pub struct SlotPayloadRow {
     pub payload_id: Option<String>,
 }
 
+/// The identifier of a payload that a row keeps as `raw`, as every door takes one now
+/// ([`payload_identifier`](probe_fleet_interface::payload_identifier)): an earlier build kept
+/// the blanks around it, and by them it would be another payload than the one a robot reads.
+/// One no door would take stands as it was kept, so that what names a payload does not come
+/// back naming none.
+pub(crate) fn payload_id_kept(raw: String) -> Option<String> {
+    match probe_fleet_interface::payload_identifier(&raw) {
+        Ok(id) => id.map(str::to_owned),
+        Err(_) => Some(raw),
+    }
+}
+
+/// `deserialize_with` of a field that holds a payload's identifier; see [`payload_id_kept`].
+pub(crate) fn read_payload_id<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<String, D::Error> {
+    let raw = String::deserialize(from)?;
+    Ok(payload_id_kept(raw.clone()).unwrap_or(raw))
+}
+
+/// [`read_payload_id`] of one that may hold none.
+pub(crate) fn read_payload_id_if_any<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(Option::<String>::deserialize(from)?.and_then(payload_id_kept))
+}
+
+/// [`read_payload_id`] of what a robot read.
+pub(crate) fn read_scan<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<probe_fleet_interface::ScanReport, D::Error> {
+    let mut scan = probe_fleet_interface::ScanReport::deserialize(from)?;
+    scan.id = scan.id.and_then(payload_id_kept);
+    Ok(scan)
+}
+
 /// One thing the fleet decided about a robot that the robot cannot say back
 /// after a restart, as `ledger.fleet_state` holds it: its own moves, the work
 /// it holds for a robot it did not hear answer, the cancels whose answer it
@@ -227,7 +264,8 @@ impl FleetPersistSnapshot {
                 snapshot.orders.push(record);
                 snapshot.missions.extend(missions);
                 snapshot.absorb_bindings(row.order_id, &row.bindings);
-            } else if let Ok(order) = serde_json::from_value::<HostOrder>(row.record) {
+            } else if let Ok(mut order) = serde_json::from_value::<HostOrder>(row.record) {
+                order.payload_id = order.payload_id.and_then(payload_id_kept);
                 snapshot
                     .received
                     .push((row.source, order.with_order_id(row.order_id)));
@@ -375,6 +413,43 @@ mod from_stored_tests {
         assert_eq!(*source, OrderSource::Console);
         assert_eq!(queued.order_id, Some(id));
         assert_eq!(queued.external_id, "X-1");
+    }
+
+    /// An order not taken in yet names its payload as every door takes it now, whatever an
+    /// earlier build kept around it. What no door would take stays: the order names a payload.
+    #[test]
+    fn a_submitted_order_names_its_payload_without_the_blanks_around_it() {
+        let long = "7".repeat(101);
+        for (kept, named) in [
+            (" C-1\r\n", Some("C-1")),
+            ("C-1", Some("C-1")),
+            ("  ", None),
+            ("C\t1", Some("C\t1")),
+            (&*long, Some(&*long)),
+        ] {
+            let mut order = HostOrder::new("X-1", "A", "B", "tote");
+            order.payload_id = Some(kept.to_owned());
+            let row = stored(serde_json::to_value(&order).unwrap());
+            let (snapshot, _) = FleetPersistSnapshot::from_stored([row]);
+            let queued = &snapshot.received[0].1;
+            assert_eq!(queued.payload_id.as_deref(), named, "{kept:?}");
+        }
+    }
+
+    /// So does what a person said of a payload.
+    #[test]
+    fn a_persons_word_of_a_payload_names_it_without_the_blanks_around_it() {
+        let said = serde_json::json!({
+            "task_id": Uuid::nil(), "attempt": 1, "payload_id": " C-1 ", "at_ms": 1,
+        });
+        let said: crate::mission::PayloadConfirmation = serde_json::from_value(said).unwrap();
+        assert_eq!(said.payload_id, "C-1");
+        let place = crate::payload_moves::MovePlace::Unknown(None);
+        let settled = serde_json::json!({
+            "payload_id": " C-1 ", "robot_id": Uuid::nil(), "place": place, "at_ms": 1,
+        });
+        let settled: crate::mission::PayloadSettlement = serde_json::from_value(settled).unwrap();
+        assert_eq!(settled.payload_id, "C-1");
     }
 
     #[test]

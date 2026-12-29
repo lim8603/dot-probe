@@ -918,6 +918,19 @@ fn submitted_json(order: &HostOrder) -> serde_json::Value {
     serde_json::to_value(submitted).unwrap_or_default()
 }
 
+/// Whether `held`, an order as the ledger has it, was submitted as `body` is. Its payload is
+/// named as every door takes it now, whichever build wrote it down.
+fn is_submitted_as(held: &serde_json::Value, body: &serde_json::Value) -> bool {
+    let mut held = held.clone();
+    if let Some(fields) = held.as_object_mut()
+        && let Some(serde_json::Value::String(kept)) = fields.remove("payload_id")
+        && let Some(id) = crate::persist::payload_id_kept(kept)
+    {
+        fields.insert("payload_id".to_owned(), id.into());
+    }
+    held == *body
+}
+
 /// `text` without a NUL, which `PostgreSQL` keeps in no text and refuses the row for.
 ///
 /// People and robots put words of their own into the rows (where a payload is, why a robot
@@ -1352,7 +1365,7 @@ impl Ledger {
             .fetch_optional(&self.pool)
             .await?;
             match held {
-                Some((held_id, Some(held_body), open)) if held_body == body => {
+                Some((held_id, Some(held_body), open)) if is_submitted_as(&held_body, &body) => {
                     return Ok(Admission::Resubmitted {
                         order_id: held_id,
                         open,

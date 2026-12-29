@@ -21,7 +21,7 @@ use std::time::Duration;
 use probe_fleet_interface::{Capabilities, capability};
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::host_queue::QueuedHost;
-use probe_fleet_server::ledger::{Intake, Ledger};
+use probe_fleet_server::ledger::{Admission, Intake, Ledger};
 use probe_fleet_server::ledger_outbox;
 use probe_fleet_server::serve::{
     EXTERNAL_ID_CONFLICT_MESSAGE, FleetServerHandle, OrderGrpc, ReplaySources, spawn_fleet_loop,
@@ -30,7 +30,7 @@ use probe_fleet_server::serve::{
 use probe_fleet_server::ws_auth::WsAuth;
 use probe_fleet_server::{FleetRuntime, RobotSession};
 use probe_host_interface::{
-    HostInterfacePort, HostOrderState, HostSystem, HostWithdrawal, OrderStatusReport,
+    HostInterfacePort, HostOrder, HostOrderState, HostSystem, HostWithdrawal, OrderStatusReport,
 };
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_server::OrderService;
@@ -858,6 +858,37 @@ async fn a_breaker_release_is_written_with_who() {
     .await
     .unwrap();
     assert!(held_for.is_empty());
+}
+
+/// An order an earlier build took with the blanks around its payload's identifier, and one
+/// whose answer was lost on the way as the fleet was updated, is the same order sent again:
+/// refused as another under a taken id, the upstream would take it for one nobody carries out.
+#[tokio::test]
+async fn an_order_kept_with_blanks_around_its_payload_is_the_same_sent_again() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let name = external_id(PREFIX);
+    let order = |payload: &str| {
+        let mut order = HostOrder::new(&name, "A", "B", "tote");
+        order.payload_id = Some(payload.to_owned());
+        order
+    };
+    let record = async |payload: &str| {
+        let order = order(payload);
+        let taken = ledger.record_order(&order, "simulator", "order_simulator", None);
+        taken.await.unwrap()
+    };
+    let Admission::Recorded(first) = record(" C-1 ").await else {
+        panic!("a new order");
+    };
+    let again = record("C-1").await;
+    assert!(
+        matches!(again, Admission::Resubmitted { order_id, .. } if order_id == first),
+        "{again:?}"
+    );
+    assert!(matches!(record("C-2").await, Admission::Conflict));
 }
 
 /// What a robot calls its access point is written without a NUL, which the database refuses:

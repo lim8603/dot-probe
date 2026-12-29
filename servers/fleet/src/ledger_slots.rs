@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::fleet_core::SlotMark;
 use crate::ledger::{Actor, Ledger, text_without_nul};
-use crate::persist::SlotPayloadRow;
+use crate::persist::{SlotPayloadRow, payload_id_kept};
 
 /// Writes what `marks` say of the slots of `robot`, beside its summary `summary_id` of the
 /// same change; `None` = a later change wrote the last one already.
@@ -71,13 +71,13 @@ impl Ledger {
         )
         .fetch_all(self.pool())
         .await?;
-        let row = |(robot_id, slot, aboard, said, payload_type, payload_id)| SlotPayloadRow {
+        let row = |(robot_id, slot, aboard, said, payload_type, payload_id): Row| SlotPayloadRow {
             robot_id,
             slot,
             aboard,
             said,
             payload_type,
-            payload_id,
+            payload_id: payload_id.and_then(payload_id_kept),
         };
         Ok(last.into_iter().map(row).collect())
     }

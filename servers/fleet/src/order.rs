@@ -432,7 +432,11 @@ pub struct OrderSpec {
     /// The identifier of the one payload the order moves, when the upstream names
     /// it. On the order rather than a step: an order moves one payload, whatever
     /// steps it takes it through. See ADR-115.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::persist::read_payload_id_if_any"
+    )]
     pub payload_id: Option<String>,
     /// The payload type a job template's order carries, as its template said when the
     /// order was taken in: a template changed since changes nothing of it. A transport

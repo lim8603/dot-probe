@@ -278,6 +278,35 @@ async fn a_nul_in_a_place_or_a_slot_holds_nothing_back() {
     assert_eq!(slot.payload_type.as_deref(), Some("tote"));
 }
 
+/// A slot's payload that an earlier build named with the blanks around it is read back
+/// without them: a robot reads its label so.
+#[tokio::test]
+async fn a_slots_payload_is_read_back_without_the_blanks_around_it() {
+    let Some((_serial, ledger)) = ledger().await else {
+        return;
+    };
+    let (_port, mut outbox) = ledger_outbox::spawn(&ledger, queue());
+    let robot = Uuid::new_v4();
+    outbox.payload(ledger_outbox::PayloadRow {
+        robot_id: robot,
+        aboard: true,
+        slots: vec![probe_fleet_server::fleet_core::SlotMark {
+            slot: Some("left".to_owned()),
+            aboard: true,
+            payload_type: None,
+            payload_id: Some(" C-1 ".to_owned()),
+        }],
+        order_id: None,
+        actor: None,
+        done: None,
+    });
+    outbox.offer(Vec::new());
+    written(&outbox).await;
+    let slots = ledger.slot_payloads().await.unwrap();
+    let slot = slots.iter().find(|row| row.robot_id == robot).unwrap();
+    assert_eq!(slot.payload_id.as_deref(), Some("C-1"));
+}
+
 /// The oldest come first, a page at a time.
 #[tokio::test]
 async fn more_lines_than_a_page_are_read_page_by_page() {
