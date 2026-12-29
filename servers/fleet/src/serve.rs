@@ -5512,7 +5512,7 @@ async fn recorded_status(recorded: Option<oneshot::Receiver<()>>, id: Uuid) -> S
 /// `POST /missions/{id}/hold` — a person has work held whose payload is, or may be, aboard
 /// a robot that is not at it: nobody else may end its order, and held it is resumed, sent
 /// elsewhere or settled. Where a robot not heard meanwhile comes back with the drop done, the
-/// order ends all the same as failed (`operator_cancel`), its payload at the destination. Any
+/// order ends all the same as failed (`held_by_person`), its payload at the destination. Any
 /// access token.
 async fn hold_mission_handler(
     State(state): State<WsState>,
@@ -8962,6 +8962,23 @@ mod order_stream_tests {
         }
         let ended = wire(&|report| report.end_reason = Some(HostEndReason::PayloadMismatch));
         assert_eq!(ended.end_reason, Why::PayloadMismatch as i32);
+    }
+
+    /// The upstream is told why an order ended in its own words alone: the fleet's own reason
+    /// is for the fleet's ledger, and changes nothing of what goes out.
+    #[test]
+    fn the_fleets_own_reason_does_not_go_to_the_upstream() {
+        use probe_host_interface::HostEndReason;
+        let mut ended = report("MES-1", HostOrderState::Failed);
+        ended.end_reason = Some(HostEndReason::OperatorCancel);
+        let wire = |own: Option<&str>| {
+            let report = ended.clone().with_fleet_reason(own.map(str::to_owned));
+            proto_status(&crate::host_queue::Published { report, seq: None })
+        };
+        let own = "held_by_person";
+        let told = wire(Some(own));
+        assert_eq!(told, wire(None));
+        assert!(!format!("{told:?}").contains(own), "{told:?}");
     }
 
     /// The gRPC wire for a `JobTemplate` order: kind + `template_id` + bindings

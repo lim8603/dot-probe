@@ -422,6 +422,8 @@
       "order_payload_id_mismatch_no_way": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 没有通往整理端口 {{put_away_at}} 的路径，机器人正在等待。请指定送往处或进行处理",
       "order_payload_id_mismatch_not_one_drop": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 该订单还有其他作业，无法运到整理端口，机器人正在等待。请指定送往处或进行处理",
       "order_payload_id_mismatch_not_aboard": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 无法确定载荷是否在机器人上，不能运到整理端口，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_mismatch_held_otherwise": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 机器人因其他原因停下，不会自行前往整理端口。请指定送往处或进行处理",
+      "order_payload_id_mismatch_stopped_on_the_way": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 在运往整理端口 {{put_away_at}} 的途中停下。请指定送往处或进行处理",
       "order_payload_id_unread_carried_on": "未能读取订单 {{order}} 的载荷 ID，正照常运往原目的地 — 完成报告中将记为「无法读取」",
       "order_payload_id_unread": "无法读取订单 {{order}} 的载荷 ID — 请确认后输入 ID、指定送往处或进行处理",
       "fleet_ledger_stalled": "无法写入管控数据库 — 不接收新订单，未写入订单的机器人指令暂缓；数据库恢复响应后自动解除",

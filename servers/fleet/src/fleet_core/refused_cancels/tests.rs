@@ -40,6 +40,8 @@ pub(in crate::fleet_core) struct Run {
     heard: tokio::sync::broadcast::Receiver<crate::host_queue::Published>,
     /// The reading it repeats in every report, as a robot does until its next.
     pub(in crate::fleet_core) reads: Option<probe_fleet_interface::ScanReport>,
+    /// What its load sensor reads; `None` for a robot without one.
+    pub(in crate::fleet_core) load: Option<bool>,
     /// Whether it says that it reads payloads, and so is asked to.
     pub(in crate::fleet_core) reads_labels: bool,
 }
@@ -115,6 +117,7 @@ impl Run {
             on: None,
             says: Vec::new(),
             reads: None,
+            load: None,
             reads_labels: false,
         }
     }
@@ -135,6 +138,7 @@ impl Run {
             reported_executing: on,
             task_events: std::mem::take(&mut self.says),
             last_scan: self.reads.clone(),
+            reported_load: self.load.or(robot.reported_load),
             ..robot
         }
     }

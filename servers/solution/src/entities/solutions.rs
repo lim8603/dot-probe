@@ -47,6 +47,7 @@ use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
     stale_or_missing,
 };
+use probe_fleet_interface::ScanSource;
 use probe_fleet_interface::policy::{OnMismatch, PolicyError};
 
 const SPEC: ListSpec = ListSpec {
@@ -2384,7 +2385,8 @@ type EnvelopeRow = (
 );
 
 /// `(id, name, handling, length_mm, width_mm, weight_kg, height_mm, cog_height_mm,
-/// on_mismatch)` of one payload type.
+/// on_mismatch, label_rule)` of one payload type; the last is `None` too for a type not
+/// tracked by instance.
 type PayloadRow = (
     Uuid,
     String,
@@ -2394,6 +2396,7 @@ type PayloadRow = (
     Option<f64>,
     Option<i32>,
     Option<i32>,
+    Option<String>,
     Option<String>,
 );
 
@@ -2421,7 +2424,7 @@ async fn declared_payloads(
     }
     let rows: Vec<PayloadRow> = sqlx::query_as(
         "SELECT id, name, handling, length_mm, width_mm, weight_kg, height_mm, cog_height_mm,
-                on_mismatch
+                on_mismatch, CASE WHEN instance_tracking THEN label_rule END
            FROM payloads WHERE id = ANY($1) ORDER BY name",
     )
     .bind(&ids)
@@ -2432,7 +2435,18 @@ async fn declared_payloads(
     Ok((
         rows.into_iter()
             .map(
-                |(id, name, handling, length, width, weight_kg, height, cog, on_mismatch)| {
+                |(
+                    id,
+                    name,
+                    handling,
+                    length,
+                    width,
+                    weight_kg,
+                    height,
+                    cog,
+                    on_mismatch,
+                    label_rule,
+                )| {
                     super::gate_checks::DeclaredPayload {
                         id,
                         name,
@@ -2443,6 +2457,10 @@ async fn declared_payloads(
                         height_m: metres(height),
                         cog_height_m: metres(cog),
                         on_mismatch: on_mismatch.as_deref().and_then(OnMismatch::from_word),
+                        is_read: label_rule
+                            .as_deref()
+                            .and_then(ScanSource::from_word)
+                            .is_some(),
                     }
                 },
             )

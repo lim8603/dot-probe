@@ -448,6 +448,17 @@ impl FleetCore {
         true
     }
 
+    /// Notes that `robot` is gone and never said what became of `task`: an order that waits for
+    /// its word ends with where its payload is not known.
+    pub(super) fn never_hear_of_withdrawn(&mut self, robot: Uuid, task: Uuid) {
+        for withdrawn in self.withdrawn.values_mut() {
+            if withdrawn.out.get(&task).is_some_and(|o| o.robot == robot) {
+                withdrawn.out.remove(&task);
+                withdrawn.unsaid = true;
+            }
+        }
+    }
+
     /// Notes that `robot` does not have `task` any more, or never had it. Returns whether
     /// an order waited for that.
     pub(super) fn let_go_withdrawn(&mut self, robot: Uuid, task: Uuid) -> bool {
@@ -740,9 +751,12 @@ impl FleetCore {
         self.end_at_once(mission, cause)
     }
 
-    /// Whether a robot took any of `missions`.
+    /// How far the work of `missions` got: in flight once anything of it went to a robot
+    /// ([`Self::nothing_sent`]). Being bound to a robot says nothing of that, as an order may
+    /// name its robot. Asked before the tasks are cancelled.
     pub(super) fn stage_of(&self, missions: &[MissionId]) -> CancelKind {
-        if missions.iter().any(|m| self.mission_robot.contains_key(m)) {
+        let mut missions = missions.iter().filter_map(|m| self.missions.of_id(*m));
+        if missions.any(|m| !self.nothing_sent(m)) {
             CancelKind::InFlight
         } else {
             CancelKind::BeforeStart

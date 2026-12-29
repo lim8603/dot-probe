@@ -311,7 +311,7 @@ export interface paths {
          * `POST /missions/{id}/hold` — a person has work held whose payload is, or may be, aboard a
          *     robot that is not at it, or is not heard. It does not go on by itself then: it is resumed,
          *     sent elsewhere or settled. Where a robot not heard meanwhile comes back with the drop done,
-         *     the order ends all the same as failed (`operator_cancel`), its payload at the destination.
+         *     the order ends all the same as failed (`held_by_person`), its payload at the destination.
          *     Any access token.
          */
         post: operations["hold_mission_doc"];
@@ -1821,8 +1821,7 @@ export interface components {
             detail?: string | null;
             /**
              * @description Why the order or mission of an event that says one ended did so, by the codes of
-             *     [`OrderEndingCount::end_reason`] and `payload_unread`, which the upstream is not told
-             *     of. Absent for any other event, a plain completion, and an end the fleet has no code
+             *     [`OrderEndingCount::end_reason`]. Absent for any other event, a plain completion, and an end the fleet has no code
              *     for: `detail` alone says that.
              */
             end_reason?: string | null;
@@ -2062,8 +2061,8 @@ export interface components {
             /**
              * @description What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·
              *     `upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·
-             *     `solution_stop` · `operator_cancel` · `restart_suspect` · `payload_mismatch` ·
-             *     `payload_unread`.
+             *     `solution_stop` · `operator_cancel` · `held_by_person` (a person had it held, not
+             *     cancelled) · `restart_suspect` · `payload_mismatch` · `payload_unread`.
              */
             cause: string;
             /**
@@ -2088,10 +2087,19 @@ export interface components {
              *     the site or the payload type has it put away: `no_port` (the site names none) ·
              *     `unknown_port` · `port_unusable` (switched off, or no robot may stand there) ·
              *     `cannot_put_down` (the port takes no payloads, or not from this robot) · `no_way` ·
-             *     `not_one_drop` (more is left of the work) · `not_aboard`. The robot waits with it until
-             *     it is said where it goes. Absent otherwise.
+             *     `not_one_drop` (more is left of the work) · `not_aboard` (it is not known to be aboard,
+             *     or to be aboard still after the robot stood with it) · `held_otherwise` (the robot stands
+             *     for something else, which `cause` says) · `stopped_on_the_way`. The robot waits with it
+             *     until it is said where it goes. Absent otherwise.
              */
             not_put_away?: string | null;
+            /**
+             * @description What becomes of the payload once a person enters another identifier than the order's:
+             *     `wait` (the robot waits to be told where it goes) · `put_away` (it takes the payload to
+             *     the site's put-away port, or waits where it cannot) · `carry_on` (it goes on as ordered).
+             *     The payload type's word stands above the site's. Only where `waits_for` is `payload_id`.
+             */
+            on_mismatch?: string | null;
             /** @description Its Probe order. */
             order_id: string;
             /**
@@ -2576,7 +2584,10 @@ export interface components {
             cancel_kind?: string | null;
             /**
              * @description Why it ended (`task_failed`, `emergency_stop`, `settled_by_person`, …);
-             *     absent for a plain completion.
+             *     absent for a plain completion. The fleet's own reason: `held_by_person`, which the
+             *     upstream hears as cancelled by an operator, and `payload_unread`, which it is not told,
+             *     are among them. An order that ended before the fleet kept those has the one the
+             *     upstream heard, or none.
              */
             end_reason?: string | null;
             /**

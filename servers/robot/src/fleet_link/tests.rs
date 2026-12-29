@@ -4451,3 +4451,39 @@ fn work_offered_part_way_into_the_dock_is_refused_as_in_the_dock() {
     };
     assert_eq!(refusal(&mut link, &work), crate::port_work::IN_THE_DOCK);
 }
+
+/// Part way into the dock the robot is sent out to the entry node and in again: it leaves as
+/// any drive out of a dock does, kept in by whatever keeps that in, and stops at the entry node
+/// for the handshake.
+#[test]
+fn work_given_part_way_into_the_dock_is_taken_by_the_way_out_and_in_again() {
+    use crate::port_work::StaysInDock;
+
+    let on = docked("f1");
+    let mut link = ready(&on);
+    link.sense_pose(Pose::new(1.0, 0.0, 0.0));
+    let work = pick(&task(1), Some(rf_protocol()), &on.0);
+    let drive = pb::DispatchRequest {
+        equipment: work.equipment.clone(),
+        ..navigate(&task(2), MISSION, &[], &on.0)
+    };
+    for msg in [work, drive, charge(&task(3), &on.0)] {
+        let kind = msg.task_type.clone();
+        let msg = pb::DispatchRequest {
+            route: ["B", "A", "B"].map(str::to_owned).into(),
+            starts_on_link: true,
+            ..msg
+        };
+        link.sense_dock(Some(StaysInDock::PayloadBetween));
+        let kept = StaysInDock::PayloadBetween.to_string();
+        assert_eq!(refusal(&mut link, &msg), kept, "{kind}");
+        link.sense_dock(None);
+        let Dispatch::Take(job) = link.offer(&msg) else {
+            panic!("{kind} is taken");
+        };
+        assert!(job.undocks, "{kind}");
+        let to: Vec<(f64, f64)> = job.path.iter().map(|w| (w.x, w.y)).collect();
+        assert_eq!(to, [(0.0, 0.0)], "{kind}: no farther than the entry node");
+        assert!(link.completed(job.run));
+    }
+}

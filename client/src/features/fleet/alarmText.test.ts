@@ -41,6 +41,7 @@ describe('alarmSentence', () => {
     // The words of `NotPutAway` in the fleet, and that it is on its way.
     const variants = [
       'put_away', 'no_port', 'unknown_port', 'port_unusable', 'cannot_put_down', 'no_way', 'not_one_drop', 'not_aboard',
+      'held_otherwise', 'stopped_on_the_way',
     ];
     const values = { order: 'W-1', robot: 'AMR-1', expected: 'C-1', read: 'C-2' };
     for (const lng of ['ko', 'en', 'zh']) {

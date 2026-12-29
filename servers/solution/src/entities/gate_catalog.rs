@@ -568,8 +568,8 @@ pub mod detail_codes {
     /// `ports`.
     pub const NODE_PORTS_ALIKE: &str = "gate.node_ports_alike";
 
-    /// A skipped `put_away_port_usable`: neither the policy nor a declared payload type has
-    /// a payload that is not its order's put away.
+    /// A skipped `put_away_port_usable`: no declared payload type whose identifier is read is
+    /// put away, by its own word or the policy's.
     pub const NOTHING_PUT_AWAY: &str = "gate.nothing_put_away";
 
     /// A failed `put_away_port_usable`: the policy names no port.

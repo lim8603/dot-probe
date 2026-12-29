@@ -511,7 +511,7 @@ fn held_missions_doc() {}
 /// `POST /missions/{id}/hold` — a person has work held whose payload is, or may be, aboard a
 /// robot that is not at it, or is not heard. It does not go on by itself then: it is resumed,
 /// sent elsewhere or settled. Where a robot not heard meanwhile comes back with the drop done,
-/// the order ends all the same as failed (`operator_cancel`), its payload at the destination.
+/// the order ends all the same as failed (`held_by_person`), its payload at the destination.
 /// Any access token.
 #[utoipa::path(
     post,

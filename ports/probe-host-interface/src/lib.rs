@@ -775,6 +775,10 @@ pub struct OrderStatusReport {
     pub mission_ids: Vec<Uuid>,
     /// Why it ended, once it has; see [`HostEndReason`].
     pub end_reason: Option<HostEndReason>,
+    /// Why it ended by the fleet's own code, for the fleet's ledger: it tells apart what the
+    /// upstream hears as one, and says what the upstream is not told. No adapter sends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fleet_reason: Option<String>,
     /// Where its payload is, once it has ended or a request to withdraw it is refused.
     pub payload_location: Option<HostPayloadLocation>,
     /// How [`payload_location`](Self::payload_location) is known, and where the robot
@@ -812,6 +816,7 @@ impl OrderStatusReport {
             cancel_kind: None,
             mission_ids: Vec::new(),
             end_reason: None,
+            fleet_reason: None,
             payload_location: None,
             payload_grounds: None,
             equipment_failure: None,
@@ -870,6 +875,13 @@ impl OrderStatusReport {
     ) -> Self {
         self.end_reason = reason;
         self.payload_location = location;
+        self
+    }
+
+    /// Say why the order ended by the fleet's own code.
+    #[must_use]
+    pub fn with_fleet_reason(mut self, code: Option<String>) -> Self {
+        self.fleet_reason = code;
         self
     }
 

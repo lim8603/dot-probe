@@ -12,7 +12,7 @@ use super::super::refused_cancels::tests::{ORDER, Run};
 use super::super::tests::tick;
 use super::super::{
     DestinationRefusal, EndReason, ExceptionReport, FleetCore, HoldError, LadenCancel, OrderKey,
-    PayloadJudgement, SentToPutAway, SitePolicy,
+    PayloadJudgement, ProbeEvent, RobotFaultState, SentToPutAway, SitePolicy,
 };
 use super::stop_tests::{
     NAMED, WRONG, hold, identity, picks_and_reads, reading, redirects, sends_to, standing,
@@ -22,9 +22,8 @@ use super::{PAYLOAD_ID_MISMATCH_CODE, PAYLOAD_ID_UNREAD_CODE};
 use crate::order::OrderSource;
 use crate::overrides::Overrides;
 use crate::payload_fit::{DeclaredPayload, PayloadFacts};
-use crate::payload_hold::PutAway;
 use crate::payload_moves::{MoveKind, MovePlace};
-use crate::site_policy::OnMismatch;
+use crate::site_policy::{EvidenceGrade, HeldOnStop, OnMismatch};
 
 const PICK_AND_DROP: [(HostStepKind, &str); 2] = [(Pick, "P-SRC"), (Drop, "P-DST")];
 
@@ -337,6 +336,7 @@ fn a_robot_held_for_a_failure_does_not_put_it_away() {
     }
     assert!(hold(&run).is_wrong());
     assert_eq!(hold(&run).cause, EndReason::TaskFailed);
+    stands_and_says(&mut run, "held_otherwise");
 }
 
 // ── What the upstream says ──────────────────────────────────────────────
@@ -431,7 +431,7 @@ fn a_put_away_that_fails_is_left_to_a_person() {
             }
         }
         assert!(run.core.take_put_aways().is_empty(), "{withdrawn}");
-        assert_eq!(hold(&run).put_away, None);
+        stands_and_says(&mut run, "stopped_on_the_way");
         redirects(&mut run, "P-NEW").expect("a person sends it");
         ends_wrong_at(&mut run, "P-NEW");
     }
@@ -481,35 +481,326 @@ fn a_reading_before_the_handover_is_put_away_after_it() {
     ends_wrong_at(&mut run, "P-NEW");
 }
 
-/// A robot not heard since a restart cannot be judged: the payload waits to be put away, over
-/// another restart too, and goes once the robot is heard.
-#[test]
-fn a_robot_not_heard_yet_puts_it_away_once_it_is() {
-    let mut run = running(puts_away());
-    let pick = on_the_pick(&mut run);
-    run.reads = Some(reading(pick, WRONG));
-    run.does_it();
-    let mut unheard = run.input();
-    unheard.heard = false;
-    unheard.available = false;
-    tick(&mut run.core, &[unheard]);
-    assert_eq!(hold(&run).put_away, Some(PutAway::Due));
-    restarted(&mut run, puts_away());
-    run.tick();
-    assert!(is_put_away(&run), "{:?}", run.core.held());
-    ends_wrong_at(&mut run, "P-NEW");
+/// What keeps a payload that was found wrong from being put away at once.
+#[derive(Debug, Clone, Copy)]
+enum PutOff {
+    /// The robot is not heard as it is held.
+    Unheard,
+    /// The same, and the fleet ends before it is.
+    UnheardOverARestart,
+    /// The solution stops, and leaves held work to the next one.
+    Stop,
+    /// The same, over a restart.
+    StopOverARestart,
 }
 
-/// A stop that does not wait for held work leaves it where it stands.
+/// A robot of `site` holds a wrong payload that is still to be put away, and by now may be.
+fn put_off(why: PutOff, site: &SitePolicy) -> Run {
+    let mut run = running(site.clone());
+    let pick = on_the_pick(&mut run);
+    match why {
+        PutOff::Unheard | PutOff::UnheardOverARestart => {
+            run.reads = Some(reading(pick, WRONG));
+            run.does_it();
+            let mut unheard = run.input();
+            unheard.heard = false;
+            unheard.available = false;
+            tick(&mut run.core, &[unheard]);
+        }
+        PutOff::Stop | PutOff::StopOverARestart => {
+            run.core.begin_stop(false);
+            picks_wrong(&mut run);
+        }
+    }
+    assert_eq!(run.core.held().len(), 1, "{why:?}");
+    assert!(!is_put_away(&run), "{why:?}");
+    match why {
+        PutOff::UnheardOverARestart | PutOff::StopOverARestart => {
+            restarted(&mut run, site.clone());
+        }
+        PutOff::Stop => run.core.resume_service(),
+        PutOff::Unheard => {}
+    }
+    run
+}
+
+const PUT_OFF: [PutOff; 4] = [
+    PutOff::Unheard,
+    PutOff::UnheardOverARestart,
+    PutOff::Stop,
+    PutOff::StopOverARestart,
+];
+
+/// People may have taken the payload off a robot that stood with it since: without a sensor
+/// that reads it aboard, the robot does not set off by itself, and a person says where it goes.
 #[test]
-fn a_solution_that_stops_sets_nothing_off() {
-    let mut run = running(puts_away());
+fn a_put_away_that_was_put_off_is_left_to_a_person_where_the_payload_may_be_gone() {
+    for why in PUT_OFF {
+        let mut run = put_off(why, &puts_away());
+        run.tick();
+        assert!(!is_put_away(&run), "{why:?}: it does not set off");
+        waits_and_says(&mut run, "not_aboard");
+        redirects(&mut run, "P-NEW").expect("a person sends it");
+        ends_wrong_at(&mut run, "P-NEW");
+    }
+}
+
+/// Read aboard by the robot's own sensor, or taken to be by a site that goes by the progress
+/// of the work, it goes as it would have at once.
+#[test]
+fn a_put_away_that_was_put_off_goes_where_the_payload_is_still_aboard() {
+    let by_progress = SitePolicy {
+        min_grade: EvidenceGrade::L3,
+        ..puts_away()
+    };
+    for why in PUT_OFF {
+        for (site, load) in [(puts_away(), Some(true)), (by_progress.clone(), None)] {
+            let mut run = put_off(why, &site);
+            run.load = load;
+            run.tick();
+            assert!(is_put_away(&run), "{why:?} {load:?}: {:?}", run.core.held());
+            run.load = None;
+            ends_wrong_at(&mut run, "P-NEW");
+        }
+    }
+}
+
+/// A sensor that reads empty says that the payload is gone, wherever the site goes by less.
+#[test]
+fn a_put_away_that_was_put_off_does_not_go_with_a_payload_read_gone() {
+    let by_progress = SitePolicy {
+        min_grade: EvidenceGrade::L3,
+        ..puts_away()
+    };
+    for why in PUT_OFF {
+        let mut run = put_off(why, &by_progress);
+        run.load = Some(false);
+        for _ in 0..3 {
+            run.tick();
+        }
+        assert!(!is_put_away(&run), "{why:?}");
+        let told = variant(&run, PAYLOAD_ID_MISMATCH_CODE);
+        assert_eq!(told.as_deref(), Some("not_aboard"), "{why:?}");
+    }
+}
+
+/// A stop that waits for held work has it put away meanwhile.
+#[test]
+fn a_stop_that_waits_for_held_work_has_it_put_away() {
+    let mut run = running(SitePolicy {
+        on_stop: HeldOnStop::Wait,
+        ..puts_away()
+    });
     on_the_pick(&mut run);
     run.core.begin_stop(false);
     picks_wrong(&mut run);
-    run.tick();
-    assert_eq!(run.core.held().len(), 1);
-    assert!(!is_put_away(&run));
+    assert!(is_put_away(&run));
+}
+
+// ── Where the robot stands for something else ───────────────────────────
+
+/// The robot does not set off by itself, and the alarm and the row say that this is why.
+fn stands_and_says(run: &mut Run, why: &str) {
+    for _ in 0..4 {
+        run.tick();
+        assert!(!is_put_away(run), "{why}");
+    }
+    let told = variant(run, PAYLOAD_ID_MISMATCH_CODE);
+    assert_eq!(told.as_deref(), Some(why));
+    let row = run.core.held_missions().remove(0);
+    assert_eq!(row.not_put_away.as_deref(), Some(why));
+}
+
+/// Its withdrawal accepted, or its limit passed, while it was picked: the order is not wanted
+/// any more, and a person says where its payload goes, wrong or not.
+#[test]
+fn a_wrong_payload_of_an_order_over_by_then_says_that_the_robot_stands_for_that() {
+    for accepted in [true, false] {
+        let mut run = running(SitePolicy {
+            on_cancel: LadenCancel::AcceptHold,
+            ..puts_away()
+        });
+        if !accepted {
+            super::stop_tests::declare(&mut run.core, Some(ScanSource::Barcode), Some(3_600));
+        }
+        let pick = on_the_pick(&mut run);
+        run.reads = Some(reading(pick, WRONG));
+        if accepted {
+            run.withdraw("m-1");
+        } else {
+            run.core.clock.advance(3_600_000).expect("the limit passes");
+            run.tick();
+        }
+        if run.on.is_some() {
+            run.does_it();
+        }
+        run.tick();
+        assert!(hold(&run).is_wrong());
+        stands_and_says(&mut run, "held_otherwise");
+    }
+}
+
+/// Stopped on its way there by what stops any drive, it is not set off again by itself.
+#[test]
+fn a_put_away_stopped_on_its_way_says_so() {
+    #[derive(Debug, Clone, Copy)]
+    enum Stopped {
+        Failure,
+        EmergencyStop,
+        Person,
+        Withdrawal,
+    }
+    for by in [
+        Stopped::Failure,
+        Stopped::EmergencyStop,
+        Stopped::Person,
+        Stopped::Withdrawal,
+    ] {
+        let mut run = running(SitePolicy {
+            on_cancel: LadenCancel::AcceptHold,
+            ..puts_away()
+        });
+        picks_and_reads(&mut run, WRONG);
+        run.tick();
+        assert!(is_put_away(&run) && run.on.is_some(), "{by:?}");
+        match by {
+            Stopped::Failure => {
+                let drive = run.on.take().expect("on its way").0;
+                run.fails(drive, "blocked", None);
+            }
+            Stopped::EmergencyStop => {
+                let drive = run.on.take().expect("on its way").0;
+                run.fails(drive, "emergency stop", None);
+                let mut stopped = run.input();
+                stopped.reported_fault = RobotFaultState::EmergencyStop;
+                stopped.available = false;
+                tick(&mut run.core, &[stopped]);
+                assert_eq!(hold(&run).cause, EndReason::EmergencyStop);
+            }
+            Stopped::Person => {
+                let mission = run.mission();
+                run.core.cancel_mission(mission).expect("taken");
+            }
+            Stopped::Withdrawal => {
+                run.withdraw("m-1");
+            }
+        }
+        run.tick();
+        let params = standing(&run, PAYLOAD_ID_MISMATCH_CODE).expect("it stands");
+        assert_eq!(params["put_away_at"], "P-NEW", "{by:?}");
+        stands_and_says(&mut run, "stopped_on_the_way");
+    }
+}
+
+/// A withdrawal that is refused, and a limit that passes, change nothing of its way.
+#[test]
+fn a_put_away_under_way_goes_on_through_a_refused_withdrawal_and_a_limit() {
+    for withdrawn in [true, false] {
+        let mut run = running(SitePolicy {
+            on_cancel: LadenCancel::RefuseWait,
+            ..puts_away()
+        });
+        super::stop_tests::declare(&mut run.core, Some(ScanSource::Barcode), Some(3_600));
+        picks_and_reads(&mut run, WRONG);
+        run.tick();
+        if withdrawn {
+            run.withdraw("m-1");
+        } else {
+            run.core.clock.advance(3_600_000).expect("the limit passes");
+        }
+        run.tick();
+        assert!(is_put_away(&run), "{withdrawn}");
+        ends_wrong_at(&mut run, "P-NEW");
+    }
+}
+
+/// The alarm says the port the payload was to go to as that was judged, whatever the site
+/// names since.
+#[test]
+fn a_reason_is_told_with_the_port_it_was_found_for() {
+    for (port, why) in [(None, "no_port"), (Some("P-FAR"), "no_way")] {
+        let mut run = running(puts_away_at(port));
+        picks_and_reads(&mut run, WRONG);
+        run.core.set_site_policy(puts_away());
+        run.tick();
+        let params = standing(&run, PAYLOAD_ID_MISMATCH_CODE).expect("it stands");
+        assert_eq!(params["variant"], why);
+        assert_eq!(params["put_away_at"], port.unwrap_or_default());
+    }
+}
+
+/// The timeline says that the payload was put away, and names no person. Where a person sent
+/// it there it is as before.
+#[test]
+fn the_end_of_a_put_away_names_no_person() {
+    let ends = |run: &mut Run| {
+        run.core.take_events();
+        ends_wrong_at(run, "P-NEW");
+        let events = run.core.take_events();
+        let failed = events.into_iter().find_map(|event| match event {
+            ProbeEvent::MissionFailed {
+                error, end_reason, ..
+            } => Some((error, end_reason)),
+            _ => None,
+        });
+        failed.expect("the mission failed")
+    };
+    let mismatch = || Some("payload_mismatch".to_owned());
+    let mut run = running(puts_away());
+    picks_and_reads(&mut run, WRONG);
+    let put_away = "put away at the site's port";
+    assert_eq!(ends(&mut run), (put_away.to_owned(), mismatch()));
+
+    // Told to stop as it puts the payload down, the robot ends that there all the same.
+    let mut run = running(puts_away());
+    picks_and_reads(&mut run, WRONG);
+    run.until("drop", 1);
+    let mission = run.mission();
+    run.core.cancel_mission(mission).expect("taken");
+    assert_eq!(ends(&mut run), (put_away.to_owned(), mismatch()));
+
+    let mut run = running(SitePolicy::default());
+    picks_and_reads(&mut run, WRONG);
+    redirects(&mut run, "P-NEW").expect("sent on");
+    let by_person = "settled by a person".to_owned();
+    assert_eq!(ends(&mut run), (by_person, mismatch()));
+}
+
+/// A robot that waits for the identifier says what an identifier not the order's has it do: as
+/// the type says, or else the site, and as it can.
+#[test]
+fn a_row_that_waits_for_an_identifier_says_what_another_one_does() {
+    use OnMismatch::{CarryOn, PutAway, Wait};
+    for (site, port, of_type, says) in [
+        (Wait, Some("P-NEW"), None, "wait"),
+        (Wait, Some("P-NEW"), Some(PutAway), "put_away"),
+        (PutAway, Some("P-NEW"), Some(Wait), "wait"),
+        (PutAway, Some("P-NEW"), None, "put_away"),
+        (PutAway, None, None, "wait"),
+        (PutAway, Some("NOWHERE"), None, "wait"),
+        (PutAway, Some("P-NEW"), Some(CarryOn), "carry_on"),
+    ] {
+        let mut run = running(SitePolicy {
+            on_mismatch: site,
+            ..puts_away_at(port)
+        });
+        declare(&mut run.core, of_type, false);
+        picks_and_reads(&mut run, None);
+        let row = run.core.held_missions().remove(0);
+        let case = format!("{site:?} {port:?} {of_type:?}");
+        assert_eq!(row.on_mismatch.as_deref(), Some(says), "{case}");
+        let mission = run.mission();
+        let entered = run.core.confirm_payload_id(mission, "C-2", Some("kim"));
+        entered.expect("taken");
+        run.tick();
+        assert_eq!(is_put_away(&run), says == "put_away", "{case}");
+        let waits = !run.core.held().is_empty();
+        assert_eq!(waits, says == "wait", "{case}");
+        if waits {
+            let row = run.core.held_missions().remove(0);
+            assert_eq!(row.on_mismatch, None, "it waits for no identifier");
+        }
+    }
 }
 
 // ── One nobody could read, carried on ───────────────────────────────────

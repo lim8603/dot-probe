@@ -153,7 +153,9 @@ enum OrderKind {
 // How far an order had got when it was withdrawn.
 enum CancelKind {
   CANCEL_KIND_UNSPECIFIED = 0;
+  // Nothing of it had gone to a robot, also where the order names one.
   CANCEL_BEFORE_START = 1;
+  // Work of it had gone to a robot, which may have answered or not.
   CANCEL_IN_FLIGHT = 2;
 }
 

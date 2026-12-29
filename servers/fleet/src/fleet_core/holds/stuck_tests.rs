@@ -416,7 +416,7 @@ fn whatever_keeps_loaded_work_waiting_a_person_may_have_it_held() {
             may_not_be_withdrawn(&mut run, robot);
 
             assert_eq!(asks(&mut run, robot), Ok(0), "{name}");
-            assert_eq!(row(&run).cause, "operator_cancel", "{name}");
+            assert_eq!(row(&run).cause, "held_by_person", "{name}");
             assert_eq!(asks(&mut run, robot), Err(HoldRefusal::AlreadyHeld));
             assert_eq!(stands(&mut run, 1_000, robot), 0, "{name}");
             assert!(!offered(&run), "{name}: it is held");
@@ -535,7 +535,7 @@ fn a_hold_a_person_asked_for_outlives_the_fleet() {
     assert_eq!(row(&run).cause, before.cause);
     assert_eq!(stands(&mut run, MINUTE_MS, WELL), 0);
     let hold = run.core.held().values().next().expect("held");
-    assert_eq!(hold.cause, EndReason::OperatorCancel);
+    assert_eq!(hold.cause, EndReason::HeldByPerson);
     settles(&mut run, HostEndReason::OperatorCancel);
 
     let mut run = without_a_way();

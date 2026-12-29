@@ -382,6 +382,24 @@ impl FleetCore {
         of_type.unwrap_or(self.site.on_mismatch)
     }
 
+    /// What becomes of the payload of held `mission`, whose identifier is awaited, once a person
+    /// enters another than the order's. Where it would be put away and the site has no port to
+    /// use, or the robot stands for something else, that is to wait.
+    pub(super) fn on_other_id(&self, mission: MissionId, hold: &Hold) -> OnMismatch {
+        let says = self.on_mismatch_of(mission);
+        if says != OnMismatch::PutAway {
+            return says;
+        }
+        let port = self.world.as_ref().zip(self.site.put_away_at.as_deref());
+        let usable = port
+            .is_some_and(|(world, port)| world.is_port(port) && world.place_node(port).is_some());
+        if usable && hold.is_for_a_word() && !self.has_more_to_do(mission) {
+            says
+        } else {
+            OnMismatch::Wait
+        }
+    }
+
     /// Whether a payload of `mission` that is not its order's is put away.
     pub(super) fn is_to_be_put_away(&self, mission: MissionId) -> bool {
         self.on_mismatch_of(mission) == OnMismatch::PutAway
@@ -562,11 +580,8 @@ impl FleetCore {
         if let Some(sent_on) = sent_on.filter(|sent_on| sent_on.put_away) {
             return Some((PUT_AWAY, sent_on.place.clone()));
         }
-        let PutAway::Not(why) = self.held.get(&mission)?.put_away? else {
-            return None;
-        };
-        let port = self.site.put_away_at.clone();
-        Some((why.as_str(), port.unwrap_or_default()))
+        let (why, port) = self.held.get(&mission)?.not_put_away()?;
+        Some((why.as_str(), port.unwrap_or_default().to_owned()))
     }
 
     /// Whether the payload of `mission`, which nobody could read, goes on all the same: its

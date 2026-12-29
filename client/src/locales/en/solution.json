@@ -4372,7 +4372,7 @@
       "ports_unwitnessed": "{{count}} signal-less transfer port(s) with nothing to confirm the payload: {{names}} — mark payload detection on the port or assign a robot with a payload sensor. A site that runs on the upstream report alone waives this check",
       "ports_alike": "{{count}} contact node(s) with ports no level tells apart: {{nodes}} — a robot that takes no port name in its orders may work the wrong one. Give each port a contact node of its own, or make them levels of one equipment type",
       "node_ports_alike": "{{node}} ({{ports}})",
-      "nothing_put_away": "Not checked: nothing is set to put a payload away",
+      "nothing_put_away": "Not checked: no payload type whose identifier is read is put away",
       "put_away_port_unnamed": "Payloads that are not their order’s are to be put away, and no put-away port is set — choose one on the policies tab. Until then the robot waits with the payload",
       "put_away_port_absent": "The put-away port {{port}} is not in the layout, or is switched off — correct it on the policies tab or in the layout. Until then the robot waits with the payload",
       "put_away_port_takes_none": "No robot can put a payload down at the put-away port {{port}} — choose a port that takes payloads. Until then the robot waits with the payload",

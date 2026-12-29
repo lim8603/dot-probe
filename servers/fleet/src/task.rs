@@ -208,6 +208,10 @@ pub struct Task {
     /// Whether a try of this pick or drop before this one was taken for done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     done_before: bool,
+    /// Whether the task was called off while its answer was still to come, and its robot turned
+    /// out not to have taken it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    never_had: bool,
 }
 
 const fn first_attempt() -> u32 {
@@ -244,6 +248,7 @@ impl Task {
             at_port: false,
             brought: None,
             done_before: false,
+            never_had: false,
         }
     }
 
@@ -270,6 +275,7 @@ impl Task {
             taken_for_done: false,
             done_by: None,
             brought: None,
+            never_had: false,
             ..self.clone()
         }
     }
@@ -455,6 +461,23 @@ impl Task {
     #[must_use]
     pub fn went_out_before(&self) -> bool {
         self.attempt > 1 || !self.instead_of.is_empty()
+    }
+
+    /// Whether some of it went to a robot: it did, or was sent to one before. One called off
+    /// that its robot never took did not.
+    #[must_use]
+    pub(crate) fn went_out(&self) -> bool {
+        let never = match self.state {
+            TaskState::Pending => true,
+            TaskState::Cancelled => self.never_had,
+            _ => false,
+        };
+        self.went_out_before() || !never
+    }
+
+    /// Notes whether the robot it was sent to never took it.
+    pub(crate) const fn note_never_had(&mut self, never_had: bool) {
+        self.never_had = never_had;
     }
 
     /// Whether the equipment confirms this pick or drop: it went out to a port that trades
@@ -696,12 +719,19 @@ impl Task {
     ///
     /// [`FleetCore::reconcile_mission_progress`]: crate::fleet_core::FleetCore::reconcile_mission_progress
     pub fn reconcile_state(&mut self, state: TaskState) {
+        self.set_state(state);
+    }
+
+    /// Takes `state`. A task that is out, or done, is with a robot whatever its last try came
+    /// to.
+    fn set_state(&mut self, state: TaskState) {
+        self.never_had &= matches!(state, TaskState::Pending | TaskState::Cancelled);
         self.state = state;
     }
 
     fn transition(&mut self, to: TaskState) -> Result<(), FleetDomainError> {
         if self.state.can_transition_to(to) {
-            self.state = to;
+            self.set_state(to);
             Ok(())
         } else {
             Err(FleetDomainError::InvalidTaskTransition {
@@ -951,6 +981,31 @@ impl TaskDag {
 
 #[cfg(test)]
 mod tests {
+    /// That a robot never took a task is said of its last try: sent once more it is not known
+    /// again. It is kept with the task.
+    #[test]
+    fn a_task_sent_again_may_be_had_again() {
+        let mut task = Task::new("navigate");
+        let mut called_off = task.clone();
+        called_off.assign().unwrap();
+        called_off.cancel().unwrap();
+        assert!(called_off.went_out(), "its answer is yet to come");
+        called_off.note_never_had(true);
+        let kept = serde_json::to_value(&called_off).unwrap();
+        let kept: Task = serde_json::from_value(kept).unwrap();
+        assert!(!kept.went_out());
+
+        task.note_never_had(true);
+        let mut again = task.clone();
+        again.assign().unwrap();
+        again.cancel().unwrap();
+        assert!(again.went_out(), "counted as sent");
+        let mut runs = task;
+        runs.reconcile_state(TaskState::InProgress);
+        runs.cancel().unwrap();
+        assert!(runs.went_out(), "its robot was heard on it");
+    }
+
     /// The next dispatch is the next try only once the task went out: a task put
     /// back before it ever went keeps its first, and reassigning a failed one
     /// takes the next.
