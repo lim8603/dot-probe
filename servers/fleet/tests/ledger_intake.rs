@@ -860,6 +860,41 @@ async fn a_breaker_release_is_written_with_who() {
     assert!(held_for.is_empty());
 }
 
+/// What a robot calls its access point is written without a NUL, which the database refuses:
+/// the drops after it would wait behind it for good.
+#[tokio::test]
+async fn a_link_drop_is_written_without_a_nul_in_its_access_point() {
+    use probe_fleet_interface::LinkSample;
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let robot = Uuid::new_v4();
+    let drop = probe_fleet_server::link_drops::LinkDrop {
+        robot_id: robot,
+        started_wall_ms: 1_795_000_000_000,
+        duration: std::time::Duration::from_millis(4_200),
+        from: (12.5, 3.0),
+        to: (14.0, 3.0),
+        link_before: Some(LinkSample {
+            attach_id: Some("AP\0-2".into()),
+            ..Default::default()
+        }),
+        map: None,
+        rebooted: false,
+    };
+    Ledger::from_pool(pool.clone())
+        .record_link_drop(&drop)
+        .await
+        .unwrap();
+    let attach: Option<String> =
+        sqlx::query_scalar("SELECT attach_id FROM ledger.link_drops WHERE robot_id = $1")
+            .bind(robot)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(attach.as_deref(), Some("AP-2"));
+}
+
 /// A gap in a robot's reports is written with where it was last heard and
 /// heard again and the link it last reported (ADR-110).
 #[tokio::test]

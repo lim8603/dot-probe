@@ -4,7 +4,7 @@
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use crate::ledger::Ledger;
+use crate::ledger::{Ledger, text_without_nul};
 use crate::payload_moves::PayloadMove;
 
 /// Lines one answer carries at most; the asker reads the rest by asking again.
@@ -75,14 +75,14 @@ pub(crate) async fn insert(
              ON CONFLICT (id) DO NOTHING",
         )
         .bind(line.id)
-        .bind(&line.payload_id)
-        .bind(line.payload_type.as_deref())
+        .bind(text_without_nul(&line.payload_id))
+        .bind(line.payload_type.as_deref().map(text_without_nul))
         .bind(line.kind.as_str())
         .bind(line.place.kind())
-        .bind(line.place.id())
+        .bind(line.place.id().as_deref().map(text_without_nul))
         .bind(line.robot_id)
         .bind(order_id)
-        .bind(line.solution_id.as_deref())
+        .bind(line.solution_id.as_deref().map(text_without_nul))
         .bind(at)
         .bind(line.counts)
         .execute(&mut *conn)

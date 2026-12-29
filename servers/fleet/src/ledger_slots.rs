@@ -5,7 +5,7 @@
 use uuid::Uuid;
 
 use crate::fleet_core::SlotMark;
-use crate::ledger::{Actor, Ledger};
+use crate::ledger::{Actor, Ledger, text_without_nul};
 use crate::persist::SlotPayloadRow;
 
 /// Writes what `marks` say of the slots of `robot`, beside its summary `summary_id` of the
@@ -27,10 +27,10 @@ pub(crate) async fn insert(
                                     WHERE robot_id = $1), 0))",
         )
         .bind(robot)
-        .bind(mark.slot.as_deref())
+        .bind(mark.slot.as_deref().map(text_without_nul))
         .bind(mark.aboard)
-        .bind(mark.payload_type.as_deref())
-        .bind(mark.payload_id.as_deref())
+        .bind(mark.payload_type.as_deref().map(text_without_nul))
+        .bind(mark.payload_id.as_deref().map(text_without_nul))
         .bind(order_id)
         .bind(actor.map(|a| a.sub.as_str()))
         .bind(actor.map(|a| a.role.as_str()))

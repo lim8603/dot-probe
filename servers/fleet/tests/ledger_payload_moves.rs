@@ -195,9 +195,12 @@ async fn an_order_the_ledger_refuses_leaves_no_line() {
     };
     let (_port, mut outbox) = ledger_outbox::spawn(&ledger, queue());
     let (refused, taken) = (put_down(1), put_down(2));
+    let held = row(Uuid::new_v4(), 1, &[]);
+    outbox.offer(vec![held.clone()]);
+    written(&outbox).await;
     let mut bad = row(Uuid::new_v4(), 1, std::slice::from_ref(&refused));
-    // No text to a database.
-    bad.external_id.push('\0');
+    // An upstream has one order of a name.
+    bad.external_id = held.external_id;
     let good = row(Uuid::new_v4(), 1, std::slice::from_ref(&taken));
     let good_order = good.order_id;
     outbox.offer(vec![bad, good]);
@@ -205,6 +208,74 @@ async fn an_order_the_ledger_refuses_leaves_no_line() {
     let (kept, _) = ledger.take_and_list_payload_moves(&[], 10).await.unwrap();
     let kept: Vec<Uuid> = kept.iter().map(|line| line.id).collect();
     assert_eq!(kept, [taken.id]);
+}
+
+/// A NUL is no text to the database: the words a person gave for a place, and the names a
+/// robot gives its slots, are written without it wherever they are kept.
+#[tokio::test]
+async fn a_nul_in_a_place_or_a_slot_holds_nothing_back() {
+    use probe_host_interface::{
+        HostEndReason, HostInterfacePort as _, HostOrderState, HostPayloadLocation,
+        OrderStatusReport,
+    };
+    let Some((_serial, ledger)) = ledger().await else {
+        return;
+    };
+    let (mut port, mut outbox) = ledger_outbox::spawn(&ledger, queue());
+    let words = "RACK\0-1".to_owned();
+    let mut settled = line(
+        MoveKind::Settled,
+        MovePlace::Unknown(Some(words.clone())),
+        1,
+    );
+    settled.payload_type = Some("to\0te".to_owned());
+    let order = row(Uuid::new_v4(), 1, std::slice::from_ref(&settled));
+    port.report_status(
+        &OrderStatusReport::new(
+            &order.external_id,
+            order.order_id,
+            HostOrderState::Failed,
+            1,
+        )
+        .with_ending(
+            Some(HostEndReason::TaskFailed),
+            Some(HostPayloadLocation::Named { place: words }),
+        ),
+    )
+    .unwrap();
+    let robot = Uuid::new_v4();
+    outbox.payload(ledger_outbox::PayloadRow {
+        robot_id: robot,
+        aboard: true,
+        slots: vec![probe_fleet_server::fleet_core::SlotMark {
+            slot: Some("le\0ft".to_owned()),
+            aboard: true,
+            payload_type: Some("to\0te".to_owned()),
+            payload_id: None,
+        }],
+        order_id: Some(order.order_id),
+        actor: None,
+        done: None,
+    });
+    let order_id = order.order_id;
+    outbox.offer(vec![order]);
+    written(&outbox).await;
+
+    let (kept, _) = ledger.take_and_list_payload_moves(&[], 10).await.unwrap();
+    assert_eq!(kept[0].place_id.as_deref(), Some("RACK-1"));
+    assert_eq!(kept[0].payload_type.as_deref(), Some("tote"));
+    let place: Option<String> = sqlx::query_scalar(
+        "SELECT payload_location->>'place' FROM ledger.orders WHERE order_id = $1",
+    )
+    .bind(order_id)
+    .fetch_one(ledger.pool())
+    .await
+    .unwrap();
+    assert_eq!(place.as_deref(), Some("RACK-1"));
+    let slots = ledger.slot_payloads().await.unwrap();
+    let slot = slots.iter().find(|row| row.robot_id == robot).unwrap();
+    assert_eq!(slot.slot.as_deref(), Some("left"));
+    assert_eq!(slot.payload_type.as_deref(), Some("tote"));
 }
 
 /// The oldest come first, a page at a time.

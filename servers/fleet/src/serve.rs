@@ -2241,10 +2241,29 @@ fn external_id_conflict() -> SubmitOrderResponse {
 /// them with the order, and a UUID takes 36.
 const MAX_MESSAGE_ID: usize = 64;
 
-/// Refuses a `message_id` longer than [`MAX_MESSAGE_ID`].
+/// Refuses a `message_id` longer than [`MAX_MESSAGE_ID`], or with a NUL.
 fn message_id_fits(message_id: &str) -> Result<(), Status> {
     if message_id.len() > MAX_MESSAGE_ID {
         return Err(Status::invalid_argument("message_id is too long"));
+    }
+    no_nul("message_id", message_id)
+}
+
+/// Why an order with a NUL in it is not taken.
+const ORDER_HOLDS_NUL: &str = "the order holds a NUL character, which is no text";
+
+/// Whether a NUL stands anywhere in `order`. The ledger keeps none and would refuse the order
+/// each time, and its upstream, told that the ledger is not ready, would send it for good.
+fn order_holds_nul(order: &probe_host_interface::HostOrder) -> bool {
+    serde_json::to_value(order).is_ok_and(|order| crate::ledger::holds_nul(&order))
+}
+
+/// Refuses a `field` with a NUL in it: no order is kept under such a name.
+fn no_nul(field: &str, value: &str) -> Result<(), Status> {
+    if value.contains('\0') {
+        return Err(Status::invalid_argument(format!(
+            "{field} holds a NUL character"
+        )));
     }
     Ok(())
 }
@@ -2563,6 +2582,9 @@ impl OrderService for OrderGrpc {
             .with_payload_id(payload_id.map(str::to_owned));
         order.extra_json = order_extra_json(&req.extra_json)?;
         order.steps = order_steps(req.steps)?;
+        if order_holds_nul(&order) {
+            return Err(Status::invalid_argument(ORDER_HOLDS_NUL));
+        }
 
         // Written before accepted (ADR-077): an order the fleet said yes to is in
         // the ledger, and one it could not write is the upstream's to resend.
@@ -2794,6 +2816,7 @@ impl OrderService for OrderGrpc {
         if req.external_id.is_empty() {
             return Err(Status::invalid_argument("external_id is required"));
         }
+        no_nul("external_id", &req.external_id)?;
         // Queued, not judged: whether that order is still cancellable is
         // decided by the tick that acts on it, and answered through the status
         // report. Judging here would read a world one tick stale (ADR-034).
@@ -3014,6 +3037,7 @@ impl OrderGrpc {
             .map(|envelope| envelope.message_id)
             .filter(|id| !id.is_empty());
         message_id_fits(request.as_deref().unwrap_or_default())?;
+        no_nul("external_id", external_id)?;
         let ledger = match self.intake.current() {
             crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
                 return Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE));
@@ -6167,6 +6191,11 @@ fn settlement_of(
     match (body.outcome.as_str(), body.place.as_deref().map(str::trim)) {
         ("delivered", _) => Ok(Settlement::Delivered),
         ("returned_to_origin", _) => Ok(Settlement::ReturnedToOrigin),
+        // The ledger keeps the words as they are given, and a NUL is no text to it.
+        ("elsewhere", Some(place)) if place.contains('\0') => Err(refuse(
+            StatusCode::BAD_REQUEST,
+            ErrorBody::new("`place` holds a NUL character"),
+        )),
         ("elsewhere", Some(place)) if !place.is_empty() => Ok(Settlement::Elsewhere {
             place: place.to_owned(),
         }),
@@ -6577,11 +6606,13 @@ fn build_console_order(
             }
         }
     };
-    Ok(
-        probe_host_interface::HostOrder::from_intent(Uuid::new_v4().to_string(), intent)
-            .pinned_to(pin)
-            .with_payload_id(payload_id),
-    )
+    let order = probe_host_interface::HostOrder::from_intent(Uuid::new_v4().to_string(), intent)
+        .pinned_to(pin)
+        .with_payload_id(payload_id);
+    if order_holds_nul(&order) {
+        return Err(ORDER_HOLDS_NUL);
+    }
+    Ok(order)
 }
 
 /// The console's refusal of an order the ledger cannot take now: the same
@@ -8927,6 +8958,103 @@ mod order_stream_tests {
         phase.send_modify(|s| s.phase = crate::wire::BootPhase::Reclaiming);
         service.submit_order(order()).await.expect("taken");
         assert_eq!(host.clone().poll_orders().expect("poll").len(), 1);
+    }
+
+    /// A NUL is no text to the ledger. An order with one anywhere is refused as such at both
+    /// doors: told that the ledger is not ready, its upstream would send it again for good.
+    /// So is a request about an order.
+    #[tokio::test]
+    async fn an_order_with_a_nul_is_refused_at_both_doors() {
+        let (host, service) = service();
+        let order = || SubmitOrderRequest {
+            kind: ProtoOrderKind::Transport as i32,
+            source_zone_id: "A".to_owned(),
+            dest_zone_id: "B".to_owned(),
+            payload_type: "tote".to_owned(),
+            ..SubmitOrderRequest::default()
+        };
+        let named = |id: &str| {
+            Some(probe_proto::common::MessageEnvelope {
+                correlation_id: id.to_owned(),
+                message_id: id.to_owned(),
+                ..probe_proto::common::MessageEnvelope::default()
+            })
+        };
+        for (what, sent) in [
+            (
+                "its id",
+                SubmitOrderRequest {
+                    envelope: named("MES\0-1"),
+                    ..order()
+                },
+            ),
+            (
+                "a place",
+                SubmitOrderRequest {
+                    dest_zone_id: "B\0".to_owned(),
+                    ..order()
+                },
+            ),
+            (
+                "extra data",
+                SubmitOrderRequest {
+                    extra_json: r#"{"lot":["7\u0000"]}"#.to_owned(),
+                    ..order()
+                },
+            ),
+            (
+                "the name of extra data",
+                SubmitOrderRequest {
+                    extra_json: r#"{"lot\u0000":7}"#.to_owned(),
+                    ..order()
+                },
+            ),
+        ] {
+            let refused = service.submit_order(Request::new(sent)).await;
+            let refused = refused.expect_err(what);
+            assert_eq!(refused.code(), tonic::Code::InvalidArgument, "{what}");
+            assert!(host.clone().poll_orders().expect("poll").is_empty());
+        }
+        // The two characters that write one in JSON are text like any other.
+        let written = SubmitOrderRequest {
+            extra_json: r#"{"path":"C:\\u0000"}"#.to_owned(),
+            ..order()
+        };
+        service
+            .submit_order(Request::new(written))
+            .await
+            .expect("taken");
+
+        let console: SubmitOrderBody = serde_json::from_value(serde_json::json!({
+            "kind": "transport", "origin": "A", "destination": "B\0", "payload_type": "tote",
+        }))
+        .expect("a body");
+        assert!(build_console_order(console).is_err());
+
+        for (external_id, message_id) in [("MES\0-1", "m-1"), ("MES-1", "m\0-1")] {
+            let envelope = || named(message_id);
+            let cancel = CancelOrderRequest {
+                envelope: envelope(),
+                external_id: external_id.to_owned(),
+            };
+            let refused = service.cancel_order(Request::new(cancel)).await;
+            assert_eq!(
+                refused.expect_err("refused").code(),
+                tonic::Code::InvalidArgument
+            );
+            let sent_on = ChangeOrderDestinationRequest {
+                envelope: envelope(),
+                external_id: external_id.to_owned(),
+                destination: "B".to_owned(),
+            };
+            let refused = service
+                .change_order_destination(Request::new(sent_on))
+                .await;
+            assert_eq!(
+                refused.expect_err("refused").code(),
+                tonic::Code::InvalidArgument
+            );
+        }
     }
 
     /// The order's payload id comes through the gRPC intake and the console's body as
