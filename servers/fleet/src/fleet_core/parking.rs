@@ -702,7 +702,7 @@ impl FleetCore {
                 || !input.localized
                 || input.reported_executing.is_some()
                 || input.reported_load == Some(true)
-                || self.laden.contains(&input.robot_id)
+                || self.remembers_payload(input.robot_id)
                 || self.wait_retry.contains_key(&input.robot_id)
                 || self.on_a_charger(input)
                 || self.on_a_wait_node(input)
@@ -828,7 +828,7 @@ impl FleetCore {
                     && Self::park_candidate(other, busy)
                     && !given.contains(&other.robot_id)
                     && other.reported_load != Some(true)
-                    && !self.laden.contains(&other.robot_id)
+                    && !self.remembers_payload(other.robot_id)
             })
             .filter_map(|other| {
                 let (x, y) = other.place_now()?;
@@ -1054,7 +1054,8 @@ impl FleetCore {
     ///
     /// Only a drive whose mission has done none of its work and was not named
     /// for its robot is taken back, and only when one of the idle robots can do
-    /// it: a robot carrying the payload, or named, is the only one that can,
+    /// it now, one that broke it off itself once it has waited (ADR-116): a robot carrying the
+    /// payload, or named, is the only one that can,
     /// and taken back with no robot to take it on, it would only go back to the
     /// robot it came from. See ADR-104.
     pub(super) fn take_back_behind_idle(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
@@ -1102,7 +1103,7 @@ impl FleetCore {
                 || !holders.iter().all(|h| nowhere.contains(h))
                 || waited < self.drive_stall_timeout_ms
                 || self.cancel_out(task)
-                || self.laden.contains(&robot)
+                || self.remembers_payload(robot)
                 || input.reported_load == Some(true)
             {
                 continue;
@@ -1111,9 +1112,10 @@ impl FleetCore {
                 continue;
             };
             let can = |h: &Uuid| {
-                views.iter().any(|v| {
-                    v.robot_id == *h && needs.iter().all(|cap| v.capabilities.has(cap.as_str()))
-                })
+                !self.waits_for_work_again(task, *h)
+                    && views.iter().any(|v| {
+                        v.robot_id == *h && needs.iter().all(|cap| v.capabilities.has(cap.as_str()))
+                    })
             };
             if !holders.iter().any(can)
                 || !self.may_change_course(input, true)

@@ -318,6 +318,9 @@ impl FleetCore {
         why: BTreeMap<String, String>,
     ) {
         self.note_course_change(input, Some(task));
+        if let Some(holders) = why.get("holders") {
+            self.keep_way_made(input, task, holders);
+        }
         if let Some(change) = self.changed_at.get_mut(&input.robot_id) {
             change.why = Some(why);
         }
@@ -444,12 +447,12 @@ impl FleetCore {
                 // `settle_course_change`), and a cancel of the task that goes
                 // out after, a stop of the ended task or of a later try, is
                 // another.
-                if self
-                    .changed_at
-                    .get(&robot_id)
-                    .is_some_and(|change| change.by == Some(*task_id))
+                let made = |change: &CourseChange| change.by == Some(*task_id);
+                if self.changed_at.get(&robot_id).is_some_and(made)
+                    && let Some(change) = self.changed_at.remove(&robot_id)
+                    && change.why.is_some_and(|why| why.contains_key("holders"))
                 {
-                    self.changed_at.remove(&robot_id);
+                    self.was_not_sent_off(robot_id);
                 }
             }
             Interrupt::Pause => {
@@ -757,19 +760,9 @@ impl FleetCore {
         if tasks.iter().any(|t| t.state() == TaskState::Completed) {
             return None;
         }
-        Some(
-            tasks
-                .iter()
-                .flat_map(|t| t.required_capabilities().iter().cloned())
-                .chain(self.mission_pio(mission).into_iter().map(CapabilityId::new))
-                .chain(
-                    self.mission_docks(mission)
-                        .into_iter()
-                        .map(CapabilityId::new),
-                )
-                .chain(self.mission_payload(mission).map(CapabilityId::new))
-                .collect(),
-        )
+        let mut needs = self.needs_of(mission);
+        needs.extend(self.not_kept_off(id));
+        Some(needs)
     }
 
     /// Puts `task` back to go out again, as `robot` answered that it let this try go. Its

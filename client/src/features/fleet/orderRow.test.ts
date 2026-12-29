@@ -4,7 +4,7 @@ import type { TFunction } from 'i18next';
 import i18n from '../../i18n';
 import ko from '../../locales/ko/fleet.json';
 import type { OrderLive } from './fleetTypes';
-import { cancelRefusedWhy, cancelWaitsWhy, drawsAlike } from './orderRow';
+import { cancelRefusedWhy, cancelWaitsWhy, drawsAlike, givenAgainLine } from './orderRow';
 
 /** A `t` over the Korean fleet bundle, enough for these words. */
 const t = ((key: string, opts?: { defaultValue?: string }) => {
@@ -70,6 +70,15 @@ describe('order row', () => {
       expect(drawsAlike(order({ payload_identity: ordered }), order({ payload_identity: now }))).toBe(false);
     }
     expect(drawsAlike(order({ payload_identity: { scanned: 'A' } }), order({ payload_identity: { scanned: 'B' } }))).toBe(false);
+  });
+
+  it('says how often its work was given out again, and at which robot and why it broke off last', () => {
+    const name = (id: string) => (id === 'r1' ? 'AMR-01' : null);
+    const said = (lng: string, reason: string, robot_id = 'r1') =>
+      givenAgainLine(i18n.getFixedT(lng, 'fleet'), { times: 2, reason, robot_id }, name);
+    expect(said('ko', 'task_failed')).toBe('2번째 다시 맡김 · 앞 로봇 AMR-01: 태스크 실패');
+    expect(said('ko', 'task_failed', '0195c1d2-0000-7000-8000-000000000001')).toContain('0195c1d2:');
+    for (const lng of ['ko', 'en', 'zh']) expect(said(lng, 'dispatch_refused'), lng).not.toMatch(/dispatch_refused|\{\{/);
   });
 
   it('is not drawn again for what it does not show', () => {

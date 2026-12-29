@@ -57,6 +57,47 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('asks nothing of a person for a payload that is not the order’s once it is settled where it goes', () => {
+    const asks = { ko: /정해 주세요|정리해 주세요|정하거나/, en: /send it|settle it/, zh: /请/ } as const;
+    const values = { order: 'W-1', robot: 'AMR-1', expected: 'C-1', read: 'C-2' };
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const said = (more: Record<string, string>) =>
+        alarmSentence(tOf(lng), 'order_payload_id_mismatch', { ...values, ...more }, 'server text')!;
+      const [carried, sent] = [said({ variant: 'carried_on' }), said({ variant: 'sent_on', goes_to: 'P-9' })];
+      expect(said({}), lng).toMatch(asks[lng]);
+      expect(sent, lng).toContain('P-9');
+      expect(carried, lng).not.toBe(sent);
+      for (const text of [carried, sent]) {
+        expect(text, lng).toMatch(/W-1.*C-1.*C-2/);
+        expect(text, lng).not.toMatch(asks[lng]);
+        expect(text, lng).not.toMatch(/server text|\{\{/);
+      }
+    }
+  });
+
+  it('has a payload of an order of several settled first, and sent elsewhere only where that can be pressed', () => {
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const t = tOf(lng);
+      const params = { order: 'W-1', expected: 'C-1', read: 'C-2', variant: 'not_one_drop', put_away_at: 'P-9' };
+      const said = alarmSentence(t, 'order_payload_id_mismatch', params, 'server text')!;
+      const [settle, send] = [{ ko: '정리해 주세요', en: 'settle it', zh: '中处理' }[lng], t('held.redirect.action')];
+      expect(said.indexOf(settle), lng).toBeGreaterThan(-1);
+      expect(said.indexOf(send), lng).toBeGreaterThan(said.indexOf(settle));
+      expect(said, lng).toContain({ ko: '여럿', en: 'several payloads', zh: '多个载荷' }[lng]);
+    }
+  });
+
+  it('says a robot is still at an earlier cancel, whoever sent it and whenever', () => {
+    const restart = { ko: /다시 켜|재시작/, en: /restart/, zh: /重新启动/ } as const;
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const said = (more: Record<string, string>) => alarmSentence(tOf(lng), 'VDA5050_CANCEL_UNANSWERED', more, 'server text');
+      const ours = said({ variant: 'before_restart', task: 't-1' });
+      expect(ours, lng).toBe(said({ variant: 'before_restart', cancel: 'theirs.7' }));
+      expect(ours, lng).not.toMatch(restart[lng]);
+      expect(new Set([ours, said({}), 'server text']).size, lng).toBe(3);
+    }
+  });
+
   it('words an alarm in the viewer’s language from its code and values', () => {
     expect(alarmSentence(tOf('ko'), 'off_graph', offGraph, 'server text')).toContain('경로망에서 3.2 m');
     expect(alarmSentence(tOf('en'), 'off_graph', offGraph, 'server text')).toContain('3.2 m off the route network');
@@ -671,6 +712,20 @@ describe('alarmSentence', () => {
     );
   });
 
+  it('words work that comes no nearer as a robot that moves, naming whom it gave way to where the fleet does', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      const said = (params: Record<string, string>) =>
+        alarmSentence(tOf(lng), 'robot_drive_stalled', { limit_s: '180', variant: 'no_nearer', nodes: 'N-7', ...params }, 'server words')!;
+      expect(said({ holders: 'R-2' }), lng).toContain('R-2');
+      for (const text of [said({ holders: 'R-2' }), said({})]) {
+        expect(text, lng).toContain('180');
+        expect(text, lng).not.toBe('server words');
+        expect(text, lng).not.toContain('{{');
+        expect(text, lng).not.toMatch(/서 있|has stood|已停留/);
+      }
+    }
+  });
+
   it('names the idle robots a held drive waits behind', () => {
     for (const lng of ['ko', 'en', 'zh']) {
       const held = alarmSentence(tOf(lng), 'fleet_order_behind_idle', { limit_s: '30', holders: 'R-2, R-5' }, 'x');
@@ -718,6 +773,70 @@ describe('alarmSentence', () => {
 
   it('leaves a non-alarm event’s detail alone', () => {
     expect(eventDetail(tOf('ko'), { detail: 'zone A' })).toBe('zone A');
+  });
+});
+
+describe('slots a robot and its model do not both name', () => {
+  it('says each side only where it has some', () => {
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const said = (robot_only: string, model_only: string) =>
+        alarmSentence(tOf(lng), 'robot_deck_mismatch', { robot_only, model_only }, 'server words')!;
+      const both = said('R1, R2', 'M1');
+      expect(both, lng).toMatch(/R1, R2.*M1/);
+      const [robot, model] = [said('R1', '-'), said('-', 'M1')];
+      expect(robot, lng).toContain('R1');
+      expect(model, lng).toContain('M1');
+      expect(new Set([both, robot, model]).size, lng).toBe(3);
+      for (const text of [both, robot, model]) expect(text, lng).not.toMatch(/server words|\{\{|[:：] ?-/);
+    }
+  });
+});
+
+describe('work given out again', () => {
+  const [a, b] = ['0195c1d2-0000-7000-8000-000000000001', '0195c1d2-0000-7000-8000-000000000002'];
+  const nameOf = (id: string) => ({ [a]: 'AMR-1', [b]: 'AMR-2' })[id] ?? null;
+
+  it('says in every language at which robot and why it broke off', () => {
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const said = ['task_failed', 'emergency_stop', 'circuit_breaker', 'restored_unclaimed', 'dispatch_refused'].map(
+        (reason) =>
+          eventDetail(tOf(lng), { kind: 'AlarmRaised', code: 'order_given_again', params: { order: 'WMS-1', times: '2', robot: a, reason }, detail: 'server words' }, nameOf)!,
+      );
+      expect(new Set(said).size, lng).toBe(5);
+      for (const text of said) {
+        expect(text, lng).toMatch(/WMS-1.*2.*AMR-1/);
+        expect(text, lng).not.toMatch(/_|\{\{|server words/);
+      }
+    }
+  });
+
+  it('names the robot work keeps breaking off at, and the one an order waits for that is off the roster', () => {
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const keeps = alarmSentence(tOf(lng), 'order_keeps_breaking_off', { order: 'WMS-1', times: '3', robot: a, reason: 'restored_unclaimed' }, 'server words', nameOf)!;
+      const why = eventDetail(tOf(lng), { kind: 'OrderFailed', detail: '', end_reason: 'restored_unclaimed' })!;
+      expect(keeps, lng).toMatch(/WMS-1.*3.*AMR-1/);
+      expect(keeps, lng).toContain(why);
+      const absent = alarmSentence(tOf(lng), 'order_robot_absent', { order: 'WMS-1', robot: b }, 'server words', nameOf)!;
+      expect(absent, lng).toMatch(/WMS-1.*AMR-2/);
+      for (const text of [keeps, absent]) expect(text, lng).not.toMatch(/_|\{\{|server words/);
+    }
+  });
+
+  it('adds who failed to an order that failed for good, and leaves any other as it was', () => {
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      for (const code of ['order_failed', 'order_partially_completed']) {
+        const said = (params: Record<string, string>) => alarmSentence(tOf(lng), code, { order: 'WMS-1', ...params }, 'server words', nameOf)!;
+        const plain = said({});
+        const two = said({ times: '1', robots: `${a}, ${b}`, reason: 'task_failed' });
+        const one = said({ times: '2', robots: a, reason: 'emergency_stop' });
+        const bare = said({ times: '2', robots: a, reason: '' });
+        expect(plain, lng).not.toContain('AMR');
+        expect(two, lng).toContain('AMR-1, AMR-2');
+        expect(one, lng).toContain('AMR-1');
+        expect(new Set([plain, two, one, bare]).size, lng).toBe(4);
+        for (const text of [plain, two, one, bare]) expect(text, lng).not.toMatch(/_|\{\{|server words/);
+      }
+    }
   });
 });
 

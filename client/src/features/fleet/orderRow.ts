@@ -28,9 +28,26 @@ export function cancelWaitsWhy(
 }
 
 /**
+ * That the fleet gave the order's work out again: how often by now, and at which robot and why it
+ * broke off last.
+ */
+export function givenAgainLine(
+  t: FleetT,
+  given: NonNullable<OrderLive['given_again']>,
+  robotName: (robotId: string) => string | null,
+): string {
+  return t('orderList.givenAgain', {
+    times: given.times,
+    robot: robotName(given.robot_id) ?? given.robot_id.slice(0, 8),
+    reason: heldCause(t, given.reason),
+  });
+}
+
+/**
  * Whether two frames draw one order's row alike. Frames replace every order several times a
  * second, so a field the row shows and this leaves out would stay on screen as it first was. What
- * a cancel waits for is not here: the row takes it in words, which change with a robot's name too.
+ * a cancel waits for and that the work was given out again are not here: the row takes them in
+ * words, which change with a robot's name too.
  */
 export function drawsAlike(a: OrderLive, b: OrderLive): boolean {
   return (

@@ -28,6 +28,7 @@ use probe_fleet_interface::SelfCheck;
 
 use crate::fleet_core::{PoseRequest, PoseRequestState};
 use crate::readiness::{Input, Readiness};
+use crate::signal_map::{SignalGrade, SignalMedium};
 use crate::snapshot::{CIRCUIT_BREAKER, NotReady, PoseBlock, RobotSnapshot, UNCOMMANDED};
 
 /// What a robot is doing, as the console roster groups it.
@@ -176,11 +177,19 @@ pub struct RobotLive {
     /// Whether the robot carries a payload now, as the fleet judges it for its
     /// own decisions (charging, work): `present` on its way to a drop, held or
     /// left laden; `unknown` at a pickup or in a pick or drop step, where it may
-    /// be either side; `absent` otherwise. This, not
+    /// be either side; `absent` otherwise. A robot that works its slots by name goes by
+    /// [`deck`](Self::deck): `absent` only with every slot known to be empty, where those
+    /// decisions go by what the fleet knows to be aboard. This, not
     /// [`payload_aboard`](Self::payload_aboard), is what the robot carries
     /// during an order. `None` on rewind frames recorded before this field
     /// existed.
     pub carrying: Option<CarryingLive>,
+    /// What each slot of the robot's payload deck holds, in the order of its model's deck.
+    /// Left out for a robot that does not work its slots by name, whose payload the fields
+    /// above say all of, and on rewind frames recorded before this field existed. See
+    /// ADR-115.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deck: Vec<SlotLive>,
     /// Where the robot is taking a held payload it was sent on with, by a person
     /// (`POST /missions/{id}/redirect`) or by the site's policy, and who sent it;
     /// `None` for a robot carrying out no redirect, and on rewind frames recorded
@@ -608,6 +617,7 @@ impl RobotLive {
             route: Vec::new(),
             payload_aboard: None,
             carrying: None,
+            deck: Vec::new(),
             redirect: None,
             load: snapshot.load,
             self_check: snapshot.self_check.as_ref().map(SelfCheckLive::from_check),
@@ -746,6 +756,46 @@ impl RobotLive {
     pub fn with_carrying(mut self, carrying: CarryingLive) -> Self {
         self.carrying = Some(carrying);
         self
+    }
+
+    /// Attach what each slot of the robot holds. Builder form for the reason
+    /// [`with_payload_aboard`](Self::with_payload_aboard) is one.
+    #[must_use]
+    pub fn with_deck(mut self, deck: Vec<crate::fleet_core::SlotAboard>) -> Self {
+        self.deck = deck.into_iter().map(SlotLive::from).collect();
+        self
+    }
+}
+
+/// What one slot of a robot's payload deck holds now.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct SlotLive {
+    /// The slot, as the robot's model names it.
+    pub slot: String,
+    /// Whether a payload is in it, as the fleet judges it for its own decisions. `unknown`
+    /// also where nothing is known to be in it and it has no sensor to say so.
+    pub carrying: CarryingLive,
+    /// Whether the fleet remembers one there between orders.
+    pub payload_aboard: bool,
+    /// The slot's own sensor: `true` a payload in it, `false` none, `null` where it has
+    /// none or the robot is silent.
+    pub load: Option<bool>,
+    /// The type of the payload the fleet judges to be there, where it is known.
+    pub payload_type: Option<String>,
+    /// Its identifier, where it is known.
+    pub payload_id: Option<String>,
+}
+
+impl From<crate::fleet_core::SlotAboard> for SlotLive {
+    fn from(slot: crate::fleet_core::SlotAboard) -> Self {
+        Self {
+            slot: slot.slot,
+            carrying: slot.judgement.into(),
+            payload_aboard: slot.remembered,
+            load: slot.reads,
+            payload_type: slot.payload_type,
+            payload_id: slot.payload_id,
+        }
     }
 }
 
@@ -1225,7 +1275,8 @@ pub struct OrderLive {
     /// never was changed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub destination_changed_from: Option<String>,
-    /// Payload type identifier.
+    /// The payload type the order carries, by name: the one it names, or the one the
+    /// job template it runs says. Empty = none said.
     pub payload_type: String,
     /// The identifier of the payload the order moves, when it names one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1260,6 +1311,24 @@ pub struct OrderLive {
     /// person, which `/missions/held` lists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cancel_waits_for: Option<CancelWaitsFor>,
+    /// The order's work broke off before its payload was taken on, and the fleet gave it out
+    /// again by itself. Absent for work that never was, and for an order that ended a while ago.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub given_again: Option<GivenAgain>,
+}
+
+/// Work of an order that the fleet gave out again.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct GivenAgain {
+    /// How many times it was given out again by now: `1` while the second try is under way or
+    /// waits for a robot.
+    pub times: u32,
+    /// What it broke off for last: `emergency_stop` · `task_failed` · `circuit_breaker` ·
+    /// `restored_unclaimed` (its robot came back without it, not in time after a restart, or
+    /// was taken off the roster) · `dispatch_refused` (its robot kept refusing the rest).
+    pub reason: String,
+    /// The robot it broke off at last.
+    pub robot_id: Uuid,
 }
 
 /// What a cancelled order that has not ended yet waits for.
@@ -1748,8 +1817,8 @@ pub struct HeldMission {
     /// Whether it can be resumed at all: a mission of a withdrawn or overdue
     /// order is settled, not resumed, unless the upstream has said since where
     /// its payload goes. Resumed, it goes there, and the order ends as `outcome`. One that
-    /// waits for `payload_id` can be where `stopped_in` is a pick that is done: with `payload`
-    /// elsewhere than `on_robot`.
+    /// waits for `payload_id` can be where `stopped_in` is a pick, which then reads anew: with
+    /// `payload` = `at_equipment`, or `between` too where that pick is done.
     pub can_resume: bool,
     /// Whether it can be sent on to another place: a single drive is left
     /// (not a pick or a drop).
@@ -1766,7 +1835,9 @@ pub struct HeldMission {
     /// What becomes of the payload once a person enters another identifier than the order's:
     /// `wait` (the robot waits to be told where it goes) · `put_away` (it takes the payload to
     /// the site's put-away port, or waits where it cannot) · `carry_on` (it goes on as ordered).
-    /// The payload type's word stands above the site's. Only where `waits_for` is `payload_id`.
+    /// The payload type's word stands above the site's. Only where `waits_for` is `payload_id`,
+    /// and absent there too where it would be carried on and the work waits for more than the
+    /// identifier: for a person after a fault, or for where the payload of a withdrawn order goes.
     pub on_mismatch: Option<String>,
     /// The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.
     /// Absent where it stopped on a drive, or before that step went out, unless the robot kept
@@ -1915,12 +1986,13 @@ pub struct SubmitOrderBody {
     /// Transport/move: where the payload (or robot) goes. Required for both.
     #[serde(default)]
     pub destination: String,
-    /// Transport: what is carried. Required for transport.
+    /// Transport: what is carried. Required for transport, and not read for any other
+    /// kind: a job template says itself what its orders carry.
     #[serde(default)]
     pub payload_type: String,
     /// The identifier of the one payload the order moves, as its label or tag
-    /// reads. Empty = none. At most 100 characters and none of them a control
-    /// character.
+    /// reads. Empty = none. Blanks and control characters around it are left out; what is
+    /// left has at most 100 characters and no control character.
     #[serde(default)]
     pub payload_id: String,
     /// Every kind but a software update: an optional robot to pin the order to
@@ -1993,6 +2065,131 @@ pub struct OrderEndingTally {
     pub endings: Vec<OrderEndingCount>,
     /// People's acts on held orders, by what held them.
     pub acts: Vec<HeldActCount>,
+}
+
+/// What of the signal map an answer was read from (ADR-110).
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SignalWindow {
+    /// UTC days up to today, today counted.
+    pub days: u32,
+    /// Where they start, in ms since the Unix epoch.
+    pub from_ms: u64,
+    /// The first sample or link drop within them; `null` where there is none. Later than
+    /// `from_ms` on a map newer than the days asked for.
+    pub observed_since_ms: Option<u64>,
+    /// The last one written to the map; `null` where there is none.
+    pub last_ms: Option<u64>,
+    /// The map of the layout the fleet runs on; `null` while it has none. Only what was
+    /// gathered on this map is told, whichever of its layouts the fleet ran on then.
+    pub map_id: Option<String>,
+    /// The side of a cell, in metres.
+    pub cell_m: f64,
+    /// How often what was gathered is added to the map, in seconds.
+    pub every_secs: u64,
+}
+
+/// `GET /signal/cells` response: how good the wireless is, cell by cell.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SignalCells {
+    pub window: SignalWindow,
+    /// How many cells there are; more than `cells` holds where the best were left out.
+    pub total_cells: usize,
+    /// The worst grade first. A cell no robot was in is not listed: nothing is known of it.
+    pub cells: Vec<SignalCell>,
+}
+
+/// One cell of the signal map, over one medium.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SignalCell {
+    /// The middle of the cell, map metres.
+    pub x: f64,
+    pub y: f64,
+    pub medium: SignalMedium,
+    pub grade: SignalGrade,
+    /// About one for each second a robot was heard from the cell.
+    pub samples: u64,
+    /// Half the signal samples lie under it, dBm, to about 5 dB (Wi-Fi: the RSSI, cellular:
+    /// the RSRP). `null` where no robot said how strong it was.
+    pub median_dbm: Option<i32>,
+    /// A tenth of them lies under it, dBm: what the grade goes by. `null` as above.
+    pub low_dbm: Option<i32>,
+    /// Half the quality samples lie under it, dB (Wi-Fi: the SNR, cellular: the SINR). `null`
+    /// where no robot said.
+    pub median_quality_db: Option<i32>,
+    /// Link drops that began in the cell.
+    pub drops: u64,
+    /// How long they lasted together, in ms.
+    pub drop_ms: u64,
+    /// The last sample or drop, in ms since the Unix epoch.
+    pub last_ms: u64,
+}
+
+/// `GET /signal/zones` response: the dead cells that touch, joined.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SignalZones {
+    pub window: SignalWindow,
+    /// How many zones there are; more than `zones` holds where the least were left out.
+    pub total_zones: usize,
+    /// The most link drops first, then the largest.
+    pub zones: Vec<SignalZone>,
+}
+
+/// One dead zone, of one medium.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SignalZone {
+    pub medium: SignalMedium,
+    /// The middle of its cells, map metres.
+    pub x: f64,
+    pub y: f64,
+    /// The box around it, map metres.
+    pub min_x: f64,
+    pub min_y: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+    pub area_m2: f64,
+    /// Link drops that began in it. 0 for one that is dead by its signal alone.
+    pub drops: u64,
+    /// How long they lasted together, in ms.
+    pub drop_ms: u64,
+    /// `drops` over the hours since the window's `observed_since_ms`, one hour at least.
+    pub drops_per_hour: f64,
+    /// Robots those drops were of.
+    pub robots: u64,
+    /// The weakest `low_dbm` of its cells; `null` where no robot said how strong it was.
+    pub low_dbm: Option<i32>,
+}
+
+/// `GET /signal/drops` response: where robots' reports broke off, on the map the fleet runs
+/// on. The gap of a robot that was started anew is not among them: it was off.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SignalDrops {
+    /// UTC days up to today, today counted.
+    pub days: u32,
+    /// Where they start, in ms since the Unix epoch.
+    pub from_ms: u64,
+    /// Whether there are older ones than those listed.
+    pub more: bool,
+    /// The newest first.
+    pub drops: Vec<SignalDrop>,
+}
+
+/// A gap in one robot's reports.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SignalDrop {
+    pub robot_id: String,
+    /// When the robot was last heard before it, in ms since the Unix epoch.
+    pub started_ms: u64,
+    pub duration_ms: u64,
+    /// Where the robot was last heard, map metres.
+    pub from_x: f64,
+    pub from_y: f64,
+    /// Where it was heard again, map metres.
+    pub to_x: f64,
+    pub to_y: f64,
+    /// What it was connected over before the gap.
+    pub medium: SignalMedium,
+    /// The signal it reported last before the gap, dBm; `null` where it said none.
+    pub signal_dbm: Option<i32>,
 }
 
 /// Orders that ended alike.
@@ -3269,6 +3466,24 @@ mod tests {
             RobotLive::from_snapshot(&snap, None, false).with_carrying(CarryingLive::Unknown);
         let json = serde_json::to_value(&carrying).expect("serializes");
         assert_eq!(json["carrying"], "unknown");
+
+        assert!(json.get("deck").is_none(), "a robot of one slot: {json}");
+        let slot = crate::fleet_core::SlotAboard {
+            slot: "A1".to_owned(),
+            judgement: crate::payload_hold::PayloadJudgement::Present,
+            remembered: true,
+            reads: None,
+            payload_type: Some("pallet".to_owned()),
+            payload_id: None,
+        };
+        let json = serde_json::to_value(bare.with_deck(vec![slot])).expect("serializes");
+        assert_eq!(
+            json["deck"],
+            serde_json::json!([{
+                "slot": "A1", "carrying": "present", "payload_aboard": true, "load": null,
+                "payload_type": "pallet", "payload_id": null
+            }])
+        );
     }
 
     #[test]

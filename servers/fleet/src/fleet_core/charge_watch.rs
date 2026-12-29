@@ -57,7 +57,7 @@ impl FleetCore {
             let source = input.robot_id.to_string();
             let low = input.battery.is_finite() && input.battery <= self.low_soc;
             let carries = low
-                && (self.laden.contains(&input.robot_id)
+                && (self.remembers_payload(input.robot_id)
                     || input.reported_load == Some(true) && !self.is_at_work(input.robot_id));
             let alarm = carries.then(|| {
                 Alarm::new(
@@ -309,7 +309,7 @@ impl FleetCore {
             && !input.tripped
             && !named
             && !self.charge_assignments.contains_key(&robot)
-            && !self.laden.contains(&robot)
+            && !self.remembers_payload(robot)
             && !carrying.contains(&robot)
             && !on_work.contains(&robot)
             && !self.is_stray(robot)
@@ -458,7 +458,7 @@ impl FleetCore {
         let needs = !self.stopping
             && input.battery.is_finite()
             && input.battery <= self.low_soc
-            && !self.laden.contains(&robot)
+            && !self.remembers_payload(robot)
             && !self.charge_assignments.contains_key(&robot)
             && !stands.is_empty()
             && !self.announcing_soon(robot);

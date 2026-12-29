@@ -4,13 +4,14 @@
 use super::withdrawals::cancels_of;
 use super::{
     BundleRef, CancelKind, EndReason, Ending, FleetCore, FleetPersistSnapshot, HashMap, HashSet,
-    HeldOnStop, HeldOutcome, Hold, HostOrder, Interrupt, InterruptIntent, LayoutBundle, Mission,
-    MissionId, OrderId, OrderSource, Port, ProbeEvent, ProcessOutcome, ReclaimOutcome,
-    RecoveryPolicy, ReservedWorld, RobotInput, RobotTaskEvent, RouteGraph, SOFTWARE_UPDATE,
-    SwapBlockers, Task, TaskState, TaskView, UnclaimedWork, UnstartedOnStop, Uuid, WorldContext,
-    WorldParts, Zone, recovery_policy_for, robot_outline,
+    HeldOnStop, HeldOutcome, Hold, HostOrder, Interrupt, InterruptIntent, LayoutBundle,
+    LearnedSince, Mission, MissionId, OrderId, OrderSource, PayloadMark, Port, ProbeEvent,
+    ProcessOutcome, ReclaimOutcome, RecoveryPolicy, ReservedWorld, RobotInput, RobotTaskEvent,
+    RouteGraph, SOFTWARE_UPDATE, SwapBlockers, Task, TaskState, TaskView, UnclaimedWork,
+    UnstartedOnStop, Uuid, WorldContext, WorldParts, Zone, recovery_policy_for, robot_outline,
 };
 use crate::payload_hold::PutAway;
+use crate::persist::SlotPayloadRow;
 use std::cmp::Reverse;
 
 /// Why restored work no robot reclaimed failed.
@@ -45,18 +46,20 @@ impl FleetCore {
             to_wait,
             to_turn,
             winding_up,
+            given_again,
             endings,
             received,
             withdrawals,
             ended_tasks,
             laden,
             confirmed_empty,
+            slots,
             fleet_state,
             // The runtime's to apply: it holds the live settings.
             settings: _,
         } = snapshot;
         self.note_ended_tasks(ended_tasks);
-        self.restore_payload_memory(laden, confirmed_empty);
+        self.restore_payload_memory(laden, confirmed_empty, slots);
         self.waiting_withdrawals.extend(withdrawals);
         // A deadline is a sim instant of the process that wrote it; this one's
         // clock started over, so it is moved to the same wall instant.
@@ -112,6 +115,7 @@ impl FleetCore {
         self.to_wait.extend(to_wait);
         self.to_turn.extend(to_turn);
         self.winding_up.extend(winding_up);
+        self.restore_given_again(given_again);
         self.restore_withdrawn(withdrawn);
         let restored: HashSet<MissionId> = restored
             .into_iter()
@@ -154,19 +158,44 @@ impl FleetCore {
         }
     }
 
-    /// Takes back which robots carry a payload and which are known to be empty. A ledger
-    /// reached after boot holds older news than what was settled since.
+    /// Takes back which robots carry a payload and which are known to be empty, and the same
+    /// of the slots of those that work by slots. A ledger reached after boot holds older news
+    /// than what was settled since.
+    ///
+    /// Of a robot whose slots it tells of, what it says of the whole is of the same payloads:
+    /// that one is aboard counts only where no slot has it, and that a person said it is empty
+    /// is said by each slot, and stands for the whole while the robot does not work by them.
     fn restore_payload_memory(
         &mut self,
-        laden: impl IntoIterator<Item = Uuid>,
-        empty: impl IntoIterator<Item = Uuid>,
+        mut laden: Vec<Uuid>,
+        mut empty: Vec<Uuid>,
+        slots: Vec<SlotPayloadRow>,
     ) {
-        let mut laden: Vec<Uuid> = laden.into_iter().collect();
-        laden.retain(|robot| !self.confirmed_empty.contains(robot));
-        let mut empty: Vec<Uuid> = empty.into_iter().collect();
-        empty.retain(|robot| !self.laden.contains(robot));
+        let worked: HashSet<Uuid> = self.slots_left.keys().copied().collect();
+        let (by_slot, overtaken) = self.restore_slots(slots);
+        let learned = |robot: &Uuid| {
+            let kept = self.is_kept_by_slot(*robot) || by_slot.contains_key(robot);
+            let learned = self.learned_since.get(robot).copied();
+            learned.filter(|_| kept)
+        };
+        laden.retain(|robot| {
+            by_slot.get(robot) != Some(&true)
+                && !self.confirmed_empty.contains(robot)
+                && learned(robot) < Some(LearnedSince::UnnamedOff)
+        });
+        empty.retain(|robot| {
+            !worked.contains(robot) && learned(robot).is_none() && !self.remembers_payload(*robot)
+        });
         self.laden.extend(laden);
         self.confirmed_empty.extend(empty);
+        for (robot, slots) in overtaken {
+            self.payload_marks.push(PayloadMark {
+                robot,
+                aboard: self.remembers_payload(robot),
+                order: None,
+                slots,
+            });
+        }
     }
 
     /// Holds `missions`, read back from the ledger, and notes which of their tasks were out.
@@ -237,9 +266,9 @@ impl FleetCore {
     }
 
     /// Drop the restored missions that ended or that a robot reclaimed, and once
-    /// the claim window closes fail the rest. Those of a robot heard to drive with no word
-    /// of its work wait until it has stood as long as lost work takes to be lost: it may be
-    /// on them ([`Self::may_work_unsaid`]).
+    /// the claim window closes take the rest from their robots. Those of a robot heard to
+    /// drive with no word of its work wait until it has stood as long as lost work takes to
+    /// be lost: it may be on them ([`Self::may_work_unsaid`]).
     pub(super) fn settle_unclaimed_work(&mut self, inputs: &[RobotInput]) {
         let Some(mut unclaimed) = self.unclaimed.take() else {
             return;
@@ -320,10 +349,11 @@ impl FleetCore {
             })
     }
 
-    /// End a mission no robot reclaimed: held for a person when the payload may
-    /// be aboard, failed otherwise. The robot may still hold the payload or stand
-    /// on the route, so the work is not handed to another robot: the order
-    /// reports how it ended upstream. `why` is the failure's error text.
+    /// Take a mission no robot reclaimed from its robot: held for a person when the
+    /// payload may be aboard, given out again where that stands at its pickup
+    /// ([`Self::give_again`]), and failed otherwise. The robot may still drive the way it
+    /// was sent on, which is kept from the others until it is heard. `why` is the
+    /// failure's error text.
     pub(super) fn end_unclaimed_mission(
         &mut self,
         mission: MissionId,
@@ -346,37 +376,17 @@ impl FleetCore {
         let Some(idx) = self.missions.iter().position(|m| m.id() == mission) else {
             return;
         };
-        self.reclaim_failed.extend(order);
-        let mut in_flight: Vec<Uuid> = self.missions[idx]
-            .dag()
-            .tasks()
-            .iter()
-            .filter(|t| !matches!(t.state(), TaskState::Pending | TaskState::Failed))
-            .filter(|t| !t.state().is_terminal())
-            .map(|t| t.id().as_uuid())
-            .collect();
-        in_flight.sort_unstable();
-        for task_uuid in in_flight {
-            if let Some(task) = self.find_task_mut(task_uuid) {
-                task.reconcile_state(TaskState::Failed);
-            }
-            let Some(holder) = self.task_robot.remove(&task_uuid) else {
-                continue;
-            };
-            let envelope = self.envelope();
-            self.append(ProbeEvent::TaskFailed {
-                envelope,
-                task_id: task_uuid.to_string(),
-                robot_id: holder.to_string(),
-                error: why.into(),
-            });
-        }
+        self.fail_tasks_out(mission, why);
         // An absent robot's route is stale; a present one may already drive new work.
         if let Some(robot) = robot
             && !inputs.iter().any(|i| i.robot_id == robot)
         {
             self.clear_route(robot);
         }
+        if self.give_again(mission, EndReason::RestoredUnclaimed) {
+            return;
+        }
+        self.reclaim_failed.extend(order);
         self.note_ending(mission, EndReason::RestoredUnclaimed);
         if self.missions[idx].fail().is_ok() {
             let envelope = self.envelope();

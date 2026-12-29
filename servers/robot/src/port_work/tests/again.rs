@@ -17,7 +17,7 @@ pub(super) fn docked_at(spec: &PortSpec, loaded: bool) -> SimRobot {
 }
 
 /// A port that trades no signals, holding a payload or free.
-fn rack(material: bool) -> PortSpec {
+pub(super) fn rack(material: bool) -> PortSpec {
     let body = probe_world::protocol::seeded_body(
         probe_world::seeded::SOLUTION_MIGRATIONS,
         "Probe standard signal-less transfer",
@@ -343,6 +343,51 @@ fn what_is_not_known_holds_the_robot_only_where_the_payload_may_hang() {
     );
 }
 
+/// On a robot of several slots only what the slot of the failed work holds tells whether its
+/// payload hangs there: the payload in another tells nothing.
+#[test]
+fn a_robot_leaves_a_dock_by_what_the_slot_it_worked_holds() {
+    use crate::port_work::{AboutToLeave, StaysInDock};
+    use probe_fleet_interface::types::AboardPayload;
+
+    let [transfer, _, _] = seeded_bodies();
+    let body = probe_world::protocol::seeded_body(
+        probe_world::seeded::SOLUTION_MIGRATIONS,
+        "Probe standard signal-less transfer",
+    );
+    let spec = PortSpec {
+        protocol: PinnedProtocol::new("p-2".into(), 1, "NONE".into(), false, body.unwrap()),
+        comm_id: None,
+        ..port(transfer, true)
+    };
+    let mut step = step(&spec, TransferDirection::Receive, 0);
+    step.slot = Some("left".into());
+    let left = docked_at(&spec, false).begin(&step, 0).left_in_dock();
+    let left = left.unwrap();
+    assert_eq!(left.slot(), Some("left"));
+    let tote = |slot: &str| AboardPayload::new(Some("tote".into()), Some(slot.into()));
+    let unknown = |slot: &str| LoadAboard::of_slots(vec![tote("mid")], vec![slot.into()]);
+    for (told, own_load, stays) in [
+        (LoadAboard::Laden(vec![tote("right")]), None, false),
+        (LoadAboard::Laden(vec![tote("left")]), None, false),
+        (unknown("right"), None, false),
+        (unknown("left"), None, true),
+        // Its sensor and the fleet's word are of the same slot.
+        (LoadAboard::Laden(vec![tote("right")]), Some(false), false),
+        (LoadAboard::Laden(vec![tote("right")]), Some(true), true),
+    ] {
+        let seen = AboutToLeave {
+            device: Some(RuntimeMode::Idle),
+            lift_mm: None,
+            own_load,
+            pio: PioHeard::default(),
+            told: told.clone(),
+        };
+        let why = stays.then_some(StaysInDock::PayloadBetween);
+        assert_eq!(left.stays(&seen), why, "{told:?} {own_load:?}");
+    }
+}
+
 /// What the robot senses of its payload.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Sees {
@@ -510,6 +555,36 @@ fn work_given_again_over_signals_goes_by_both_sensors() {
         Some(HandshakeCause::LoadMismatch)
     );
     assert!(robot.paths.is_empty(), "the port it hung at is another");
+}
+
+/// Work for another slot of the robot in the same dock is kept there for the payload that may
+/// hang at the slot worked before, by the sensor of that one: its own says nothing of it.
+#[test]
+fn work_for_another_slot_waits_for_what_the_one_before_holds() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let of = |slot: &str| EquipmentStep {
+        slot: Some(slot.into()),
+        ..step(&spec, TransferDirection::Receive, 0)
+    };
+    for (reads, comes_out) in [(Some(false), true), (None, false)] {
+        let mut robot = docked_at(&spec, false);
+        let hangs = robot.begin(&of("left"), 0).left_in_dock().unwrap();
+        robot.left_slot = Some(OtherSlot(reads));
+        let mut work = robot.begin(&of("right"), 0);
+        work.goes_on_from(&hangs, LoadAboard::Unknown);
+        let (mut now, mut faulted) = (0, false);
+        let result = loop {
+            assert!(now < GIVE_UP_MS);
+            if let Some(result) = robot.cycle(&mut work, now, &mut faulted) {
+                break result;
+            }
+            now += CYCLE_MS;
+        };
+        let cause = result.err().and_then(|failure| failure.cause);
+        let stays = (!comes_out).then_some(HandshakeCause::LoadMismatch);
+        assert_eq!(cause, stays, "{reads:?}");
+    }
 }
 
 /// People take the robot over as its drive out is ordered, and give it back. Where it stands

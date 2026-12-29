@@ -1,6 +1,7 @@
 use super::super::tests::{
     declare_pallet, fake_wall, handed_over, handshake_report, line_world, link, loader, node,
-    order_alarm_on, order_state, set_wall, through_the_ledger, tick, with_serial,
+    order_alarm_on, order_state, pinned_steps_order, set_wall, through_the_ledger, tick,
+    with_serial,
 };
 use super::super::{
     DispatchIntent, EndReason, ExceptionReport, FleetCore, HeldOutcome, HoldError, HostOrderState,
@@ -9,6 +10,7 @@ use super::super::{
 };
 use crate::host_queue::QueuedHost;
 use crate::order::{CancelRefusalReason, CancelRefused};
+use crate::template::{JobTemplate, TemplateRegistry};
 use probe_fleet_interface::LoadAboard;
 use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
 use probe_fleet_interface::handover::features;
@@ -16,7 +18,7 @@ use probe_fleet_interface::{CONTRACT_VERSION, RobotTaskEvent, capability};
 use probe_host_interface::HostStepKind::{Drop, Move, Pick};
 use probe_host_interface::{
     HostCancelRefusal, HostCancelRefusalReason, HostEndReason, HostOrder, HostOrderStep,
-    HostPayloadLocation, HostStepKind, HostSystem, HostWithdrawal, OrderStatusReport,
+    HostPayloadLocation, HostStepKind, HostSystem, HostWithdrawal, OrderIntent, OrderStatusReport,
 };
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -95,12 +97,11 @@ impl Run {
 
     /// [`Self::of`] with an order that names `payload_id`.
     pub(in crate::fleet_core) fn naming(
-        mut core: FleetCore,
+        core: FleetCore,
         steps: &[(HostStepKind, &str)],
         payload_id: Option<&str>,
     ) -> Self {
         let host = QueuedHost::new("mes", HostSystem::Mes);
-        core.set_host(Box::new(host.clone()));
         let steps = steps
             .iter()
             .map(|(kind, at)| HostOrderStep::new(*kind, *at));
@@ -108,6 +109,35 @@ impl Run {
             .with_payload_id(payload_id.map(str::to_owned))
             .with_steps(steps.collect());
         host.submit(order);
+        Self::over(core, host)
+    }
+
+    /// [`Self::naming`] with an order of a job template that has `steps` and carries pallets.
+    pub(in crate::fleet_core) fn by_template(
+        mut core: FleetCore,
+        steps: &[(HostStepKind, &str)],
+        payload_id: Option<&str>,
+    ) -> Self {
+        let steps = steps
+            .iter()
+            .map(|(kind, at)| HostOrderStep::new(*kind, *at));
+        let template =
+            JobTemplate::new(steps.collect()).with_payload_type(Some("pallet".to_owned()));
+        let held = [("JT-01".to_owned(), template)];
+        core.set_templates(TemplateRegistry::from_templates(held));
+        let intent = OrderIntent::JobTemplate {
+            template_id: "JT-01".to_owned(),
+            bindings: std::collections::BTreeMap::new(),
+        };
+        let host = QueuedHost::new("mes", HostSystem::Mes);
+        let order = HostOrder::from_intent(ORDER, intent);
+        host.submit(order.with_payload_id(payload_id.map(str::to_owned)));
+        Self::over(core, host)
+    }
+
+    /// One robot at what `host` has asked for.
+    pub(in crate::fleet_core) fn over(mut core: FleetCore, host: QueuedHost) -> Self {
+        core.set_host(Box::new(host.clone()));
         Self {
             core,
             heard: host.subscribe_status(),
@@ -983,4 +1013,36 @@ fn a_move_of_the_fleets_own_amid_work_is_not_sent_as_to_an_empty_robot() {
     assert!(run.core.held().is_empty());
     let load = run.core.load_at_start(run.robot, Uuid::new_v4());
     assert!(matches!(load, LoadAboard::Laden(_)), "{load:?}");
+}
+
+/// Nor is one before the drop its next order begins with went out: what that puts down is
+/// aboard. Not where the drop is of a payload still to be picked up, or the robot reads empty.
+#[test]
+fn a_move_before_the_drop_of_what_is_aboard_is_not_sent_as_to_an_empty_robot() {
+    for (picks_first, load, laden) in [
+        (false, None, true),
+        (false, Some(true), true),
+        (false, Some(false), false),
+        (true, None, false),
+    ] {
+        let mut core = core_of(LadenCancel::RefuseContinue, true);
+        let robot = Uuid::new_v4();
+        core.remember_payload(robot, false, None, true);
+        let busy = RobotInput {
+            available: false,
+            reported_load: load,
+            ..with_serial(loader(robot, 0.0), "R-1")
+        };
+        if picks_first {
+            pinned_steps_order(&mut core, "MES-P", "R-1", vec![(Pick, "P-SRC")]);
+            tick(&mut core, std::slice::from_ref(&busy));
+        }
+        pinned_steps_order(&mut core, ORDER, "R-1", vec![(Drop, "P-DST")]);
+        tick(&mut core, &[busy]);
+        assert_eq!(core.missions().len(), 1 + usize::from(picks_first));
+        let said = core.load_at_start(robot, Uuid::new_v4());
+        let case = format!("a pick first: {picks_first}, reads {load:?}: {said:?}");
+        assert_eq!(matches!(said, LoadAboard::Laden(_)), laden, "{case}");
+        assert_eq!(said == LoadAboard::Empty, !laden, "{case}");
+    }
 }

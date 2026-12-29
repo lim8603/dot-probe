@@ -274,6 +274,7 @@ impl MemoryLedger {
         let said = reports.into_iter().map(|report| (tick, report));
         self.statuses.extend(said);
         for mark in offer.payload_marks {
+            assert!(mark.slots.is_empty(), "no robot of the bench names a slot");
             if mark.aboard {
                 self.laden.insert(mark.robot);
             } else {
@@ -439,14 +440,20 @@ fn read(text: &str) -> serde_json::Value {
     serde_json::from_str(text).expect("the ledger holds JSON")
 }
 
-/// The tasks in an order's `missions`, read where the ledger's own query does.
-pub(super) fn tasks_of(missions: &serde_json::Value) -> Vec<Uuid> {
+/// The tasks in an order's `missions` and those they took the place of, read where the
+/// ledger's own query does.
+pub(crate) fn tasks_of(missions: &serde_json::Value) -> Vec<Uuid> {
     let list = |value: &serde_json::Value| value.as_array().cloned().unwrap_or_default();
     list(missions)
         .iter()
         .flat_map(|mission| list(&mission["dag"]["tasks"]))
-        .map(|task| {
-            let id = task["id"].as_str().expect("a task has an id");
+        .flat_map(|task| {
+            let mut ids = list(&task["instead_of"]);
+            ids.push(task["id"].clone());
+            ids
+        })
+        .map(|id| {
+            let id = id.as_str().expect("a task has an id");
             id.parse().expect("a task's id is a UUID")
         })
         .collect()

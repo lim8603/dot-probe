@@ -81,6 +81,9 @@ pub struct FleetPersistSnapshot {
     pub to_turn: Vec<MissionId>,
     /// Missions that went on from a hold, given here, with an order not wanted any more.
     pub winding_up: BTreeMap<MissionId, crate::payload_hold::Hold>,
+    /// By mission that was given out again: how often, who failed it and who is left out of
+    /// it, as the fleet core shaped it.
+    pub given_again: Vec<(MissionId, serde_json::Value)>,
     /// By order: why it began to end and where its payload was, as the fleet
     /// core shaped it, for an order whose first mission ended with others
     /// still going.
@@ -105,6 +108,11 @@ pub struct FleetPersistSnapshot {
     /// their next one. Filled in like [`withdrawals`](Self::withdrawals). See
     /// ADR-099.
     pub confirmed_empty: Vec<Uuid>,
+    /// What the last row of each slot of the robots that work by slots says. Not among them
+    /// a slot of a robot whose payload changed since with no word of its slots, as under a
+    /// fleet that knows of none: that slot is not known, whatever the last word on the whole
+    /// robot. Filled in like [`withdrawals`](Self::withdrawals). See ADR-115.
+    pub slots: Vec<SlotPayloadRow>,
     /// What the fleet had decided about its robots that no robot report brings
     /// back. Filled in like [`withdrawals`](Self::withdrawals).
     pub fleet_state: Vec<FleetStateRow>,
@@ -127,6 +135,25 @@ pub struct SettingsAtRestore {
     pub intake: Option<crate::intake_config::StoredIntake>,
     /// How far a robot may stand from the route network.
     pub network: Option<crate::network_config::StoredNetwork>,
+}
+
+/// What the ledger last said of one slot of a robot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotPayloadRow {
+    /// The robot.
+    pub robot_id: Uuid,
+    /// The slot, as the robot's model names it; `None` = aboard the robot, and nobody knows
+    /// in which.
+    pub slot: Option<String>,
+    /// Whether a payload was left in it.
+    pub aboard: bool,
+    /// Whether a person said so, and not an ending order: of a slot that is empty, the
+    /// evidence of it.
+    pub said: bool,
+    /// The payload's type, where it is known.
+    pub payload_type: Option<String>,
+    /// The payload's identifier, where it is known.
+    pub payload_id: Option<String>,
 }
 
 /// One thing the fleet decided about a robot that the robot cannot say back
@@ -161,7 +188,7 @@ pub struct StoredOrder {
     /// {id: robot}}`, with holds and redirects, the missions taken away that wait for their
     /// robots (`withdrawn`), those that are to wait for a new destination (`to_wait`) or to
     /// turn to one (`to_turn`), those that went on with an order not wanted any more
-    /// (`winding_up`) and the order's `ending`.
+    /// (`winding_up`), those given out again (`given_again`) and the order's `ending`.
     pub bindings: serde_json::Value,
 }
 
@@ -253,15 +280,15 @@ impl FleetPersistSnapshot {
                 }
             }
         }
-        let withdrawn = bindings
-            .get("withdrawn")
-            .and_then(serde_json::Value::as_object)
-            .into_iter()
-            .flatten();
-        for (mission, row) in withdrawn {
-            if let Ok(mission) = Uuid::parse_str(mission) {
-                self.withdrawn
-                    .push((MissionId::from_uuid(mission), row.clone()));
+        for (kind, into) in [
+            ("withdrawn", &mut self.withdrawn),
+            ("given_again", &mut self.given_again),
+        ] {
+            let rows = bindings.get(kind).and_then(serde_json::Value::as_object);
+            for (mission, row) in rows.into_iter().flatten() {
+                if let Ok(mission) = Uuid::parse_str(mission) {
+                    into.push((MissionId::from_uuid(mission), row.clone()));
+                }
             }
         }
         for (kind, into) in [

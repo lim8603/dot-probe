@@ -128,11 +128,12 @@ const PLAIN_OWNED_TABLES: [(&str, &str); 10] = [
     ("robot_models", "name"),
     ("payload_instances", "serial_number"),
     ("payload_moves", "serial_number"),
+    // Job templates before the payload they name (RESTRICT).
+    ("job_templates", "name"),
     ("payloads", "name"),
     ("equipments", "name"),
     // Equipments before their type (ADR-062, RESTRICT).
     ("equipment_types", "name"),
-    ("job_templates", "name"),
     ("sw_packages", "name"),
 ];
 

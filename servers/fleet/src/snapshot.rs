@@ -241,6 +241,10 @@ pub struct RobotSnapshot {
     /// every fold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<bool>,
+    /// What each slot's own sensor reads as the latest report gives it, on a robot that
+    /// works its slots by name. Replaced on every fold. See ADR-114.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slot_loads: Vec<probe_fleet_interface::SlotLoad>,
     /// The last reading of a payload's identifier any report carried. Kept past the
     /// report that drops it: one that comes between two ticks still reaches the
     /// next one, and the fleet takes each once. See ADR-115.
@@ -344,6 +348,7 @@ impl RobotSnapshot {
             ending_for_system_reset: false,
             awaits_route: false,
             load: None,
+            slot_loads: Vec::new(),
             last_scan: None,
             self_check: None,
             drive_limits: None,
@@ -428,6 +433,7 @@ impl RobotSnapshot {
         self.held_route.clone_from(&state.held_route);
         self.speed_cap = state.speed_cap;
         self.load = state.load;
+        self.slot_loads.clone_from(&state.slot_loads);
         self.last_scan.clone_from(&state.last_scan);
         self.self_check.clone_from(&state.self_check);
         self.drive_limits.clone_from(&state.drive_limits);
@@ -928,6 +934,19 @@ mod tests {
         assert_eq!(snap.last_scan, None);
     }
 
+    /// So with what its slots read, as with the load of the whole robot.
+    #[test]
+    fn each_report_replaces_what_the_slots_read() {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        let mut reads = state(RobotRunState::Idle, 0.9);
+        let slot = probe_fleet_interface::SlotLoad::new("A1", Some(true));
+        reads.slot_loads = vec![slot.clone()];
+        snap.apply_state(&reads);
+        assert_eq!(snap.slot_loads, [slot]);
+        snap.apply_state(&state(RobotRunState::Idle, 0.9));
+        assert!(snap.slot_loads.is_empty());
+    }
+
     /// What we hold of a silent robot is only the last thing it said, so it takes
     /// no work until it reports again.
     #[test]
@@ -1323,6 +1342,7 @@ mod tests {
             software_features: Vec::new(),
             counters_chain_id: String::new(),
             host_id: String::new(),
+            slots: Vec::new(),
         });
         assert_eq!(snap.not_ready(), Some(NotReady::NoHandover));
         snap.handover.report.handover_boot_id = Some("boot-1".into());

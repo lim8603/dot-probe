@@ -134,6 +134,17 @@ pub struct EquipmentStep {
     /// says it can ([`TRANSFER_MIDWAY`](crate::handover::features::TRANSFER_MIDWAY)).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub midway: bool,
+    /// The task before left the robot docked at this port, and the robot starts from there:
+    /// it does not drive out and in again, and runs the protocol from its first stage. Set
+    /// only on a route that is the contact node alone, at a port whose protocol takes the
+    /// next transfer up so ([`follow_on`](probe_world::ProtocolBody::follow_on)), for a
+    /// robot that says it can
+    /// ([`TRANSFER_STAY_DOCKED`](crate::handover::features::TRANSFER_STAY_DOCKED)). The robot
+    /// refuses the task with another node on its route, or standing off the contact node by
+    /// more than its docking tolerance: the node's arrival radius is far wider than a
+    /// transfer allows. `false` = a robot found in the dock comes out first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub already_docked: bool,
 }
 
 impl EquipmentStep {
@@ -353,6 +364,7 @@ mod tests {
         let task = TaskSpec::new(id, "pick").with_equipment(EquipmentStep {
             slot: None,
             midway: false,
+            already_docked: false,
             equipment_id: "eq-7".to_owned(),
             port: "out-1".to_owned(),
             contact_node: "n-12".to_owned(),

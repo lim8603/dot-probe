@@ -123,11 +123,22 @@ export interface ParsedTemplateFile {
   description: string | null;
   /** `mission_skeleton` sent to the server as is. */
   skeleton: unknown[];
+  /** The payload type the file says, by its name or its id; `null` = none said. */
+  payload: string | null;
 }
 
 /**
- * Template file (JSON) to create input. Accepts a `JobTemplate` as the server returns it
- * (`{ name, description, mission_skeleton }`, so exports round-trip) or a bare skeleton array. Steps
+ * The registered payload type a template file says ({@link ParsedTemplateFile.payload}); `null` where
+ * none is. An export names it, as an id means nothing on another server.
+ */
+export function payloadSaid<P extends { id: string; name: string }>(said: string, payloads: readonly P[]): P | null {
+  return payloads.find((p) => p.name === said) ?? payloads.find((p) => p.id === said) ?? null;
+}
+
+/**
+ * Template file (JSON) to create input. Accepts an export or a `JobTemplate` as the server returns it
+ * (`{ name, description, mission_skeleton }`, with the payload type as `payload`, its name, or as
+ * `payload_id`) or a bare skeleton array. Steps
  * must be objects whose `kind` is Primitive or PackRef (the server's `validate_skeleton` rule) and
  * must pass the editor rules (`isSkeletonValid`), so a server 422 is caught when the file is picked.
  */
@@ -140,6 +151,7 @@ export function parseTemplateFile(text: string): ParsedTemplateFile {
   }
   let name: string | null = null;
   let description: string | null = null;
+  let payload: string | null = null;
   let skeleton: unknown;
   if (Array.isArray(json)) {
     skeleton = json;
@@ -148,6 +160,7 @@ export function parseTemplateFile(text: string): ParsedTemplateFile {
     if (!json || typeof json !== 'object') throw new TemplateFileError('notSkeleton');
     name = typeof root.name === 'string' && root.name.trim() ? root.name.trim() : null;
     description = typeof root.description === 'string' ? root.description : null;
+    payload = [root.payload, root.payload_id].find((v): v is string => typeof v === 'string' && v !== '') ?? null;
     skeleton = root.mission_skeleton;
   }
   if (!Array.isArray(skeleton)) throw new TemplateFileError('notSkeleton');
@@ -158,5 +171,5 @@ export function parseTemplateFile(text: string): ParsedTemplateFile {
   if (!shaped || !isSkeletonValid(parseSkeleton(skeleton))) {
     throw new TemplateFileError('invalidSkeleton');
   }
-  return { name, description, skeleton };
+  return { name, description, skeleton, payload };
 }

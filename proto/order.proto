@@ -330,7 +330,8 @@ message SubmitOrderRequest {
   // field keep the original meaning.
   OrderKind kind = 9;
 
-  // Used by transport. A move order uses `dest_zone_id` only.
+  // Used by transport. A move order uses `dest_zone_id` only. A job template order
+  // carries the payload type its template says: a `payload_type` sent with it is not read.
   string source_zone_id = 3;
   string dest_zone_id = 4;
   string payload_type = 5;
@@ -371,9 +372,10 @@ message SubmitOrderRequest {
 
   // The identifier of the one payload the order moves, as its label or tag reads.
   // Empty = none. An order moves one payload, so it is said once for the order,
-  // whatever steps it takes it through. At most 100 characters and none of them a
-  // control character, else INVALID_ARGUMENT. Where the payload type is not
-  // tracked by instance, or no robot reads it, it is carried and reported as given.
+  // whatever steps it takes it through. Blanks and control characters around it are
+  // left out, as readers leave them out of a code; what is left has at most 100
+  // characters and no control character, else INVALID_ARGUMENT. Where the payload type
+  // is not tracked by instance, or no robot reads it, it is carried and reported so.
   string payload_id = 15;
 }
 
@@ -578,7 +580,8 @@ enum DestinationRefusal {
   // The order is held and it is not known whether the payload is aboard the robot; send the
   // change again once a person has looked.
   DESTINATION_REFUSAL_NOT_CONFIRMED_ABOARD = 7;
-  // What is left of the order is not one payload to put down at one place: a job template,
-  // several drops, steps after the drop, no payload, or one a person has sent on elsewhere.
+  // What is left of the order is not one payload to put down at one place: several drops, a
+  // job template or a move whose steps hand over more than one payload, steps after the drop,
+  // no payload, or one a person has sent on elsewhere.
   DESTINATION_REFUSAL_NOT_ONE_DROP = 8;
 }

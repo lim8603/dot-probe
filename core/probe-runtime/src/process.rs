@@ -850,7 +850,7 @@ impl RobotProcess {
     pub fn test_brake_release_at_start(
         &self,
         level_limit_rad: f64,
-        load: Option<crate::attachment_runtime::SharedSnapshot>,
+        load: Vec<crate::attachment_runtime::SharedSnapshot>,
         docked: bool,
     ) -> Result<(), RuntimeError> {
         let inputs = self.assembling()?;

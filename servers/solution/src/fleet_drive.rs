@@ -11,8 +11,8 @@ use std::collections::HashMap;
 
 use probe_motion::drive_limits::{Axes, Declared};
 use probe_proto::fleet::{
-    DriveAxes, DriveDeclared, DriveProfile, PayloadCatalog, PayloadConfig, PayloadPairLimits,
-    PayloadSlot, PayloadTagPreset, VibrationBand,
+    BodyOffset, DriveAxes, DriveDeclared, DriveProfile, PayloadCatalog, PayloadConfig,
+    PayloadPairLimits, PayloadSlot, PayloadTagPreset, VibrationBand,
 };
 use serde_json::Value;
 use sqlx::PgPool;
@@ -220,6 +220,12 @@ fn slots(payload_slots: &Value, names: &HashMap<Uuid, String>) -> Vec<PayloadSlo
                 .iter()
                 .filter_map(|id| names.get(id).cloned())
                 .collect(),
+            body_offset: cell.body_offset.map(|at| BodyOffset {
+                x_mm: at.x_mm,
+                y_mm: at.y_mm,
+                z_mm: at.z_mm,
+            }),
+            transfer_mrad: cell.transfer_mrad,
         })
         .collect()
 }

@@ -7,7 +7,7 @@
 //! with nothing to judge records `skipped` with the reason, never `passed`.
 //! See ADR-075.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use probe_fleet_interface::policy::{OnMismatch, PolicyDocument};
 use probe_world::nurbs::{DEFAULT_POLYLINE_TOLERANCE_M, Nurbs};
@@ -37,6 +37,9 @@ pub(crate) struct Inputs<'a> {
     pub payloads: &'a [DeclaredPayload],
     /// Declared payload ids that no longer resolve to a row.
     pub payloads_missing: usize,
+    /// The names of the declared job templates whose orders carry a payload type
+    /// that is not declared.
+    pub templates_undeclared: &'a [String],
     /// The roster's models — how each one carries, and its battery cycle.
     pub models: &'a [AssignedModel],
     /// Enabled swap-station placements in the overlay.
@@ -78,6 +81,10 @@ pub(crate) struct AssignedModel {
     pub kind: String,
     /// Enabled `payload_slots` cells — zero = carries nothing on board.
     pub slots: usize,
+    /// The payload types its slots take between them; `None` = any.
+    pub accepts: Option<BTreeSet<Uuid>>,
+    /// Its rated payload, kg; `None` = not entered.
+    pub max_payload_kg: Option<f64>,
     /// Assigned units of this model.
     pub units: usize,
     /// Working minutes on a full battery; `None` = not entered.
@@ -125,7 +132,12 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
     let robots = robot_count(inputs.assignments);
     let mut out = vec![
         robots_assigned(robots),
-        payload_handling_covered(inputs.payloads, inputs.payloads_missing, inputs.models),
+        payload_handling_covered(
+            inputs.payloads,
+            inputs.payloads_missing,
+            inputs.templates_undeclared,
+            inputs.models,
+        ),
         payload_weight_set(inputs.payloads),
         payload_tipping_computable(inputs.payloads),
         model_tipping_computable(inputs.payloads, inputs.models),
@@ -308,19 +320,23 @@ pub(crate) fn put_away_check(
 }
 
 /// Whether a robot can put a payload down at `port`, as the fleet judges a drop: it may stand
-/// at the contact node, and the protocol the port has it run moves payloads to the equipment. A
-/// protocol that does not say its way refuses nothing.
+/// at the contact node, which no `safety` zone holds, and the protocol the port has it run
+/// moves payloads to the equipment. A protocol that does not say its way refuses nothing, and
+/// a door's hands nothing over.
 fn takes_payloads(layout: &Layout<'_>, port: &Value, protocols: &[PinnedProtocol]) -> bool {
     let node = port.get("node_id").and_then(Value::as_str);
-    let stands =
-        node.is_some_and(|node| layout.nodes.contains_key(node) && !layout.no_stand.contains(node));
-    let runs = port.get("direct_comm").filter(|runs| {
-        let by = runs.get("executor").and_then(Value::as_str);
-        by.is_none_or(|by| by == "robot")
+    let stands = node.is_some_and(|node| {
+        let safe = |at: [f64; 2]| !layout.safety_zones.iter().any(|ring| inside(at, ring));
+        layout.nodes.get(node).is_some_and(|at| at.is_none_or(safe))
+            && !layout.no_stand.contains(node)
     });
+    let runs = port.get("direct_comm");
     let protocol = runs.and_then(|runs| runs.get("protocol_id")?.as_str());
     let body = protocols.iter().find(|p| Some(p.id.as_str()) == protocol);
-    stands && !runs_door(port) && body.is_none_or(|p| p.body.payload_ways().allows(false))
+    let is_door = body.map_or_else(|| runs_door(port), |p| p.body.passes_door());
+    let by = runs.and_then(|runs| runs.get("executor")?.as_str());
+    let by_robot = body.filter(|_| by.is_none_or(|by| by == "robot"));
+    stands && !is_door && by_robot.is_none_or(|p| p.body.payload_ways().allows(false))
 }
 
 /// Assigned units across every roster row (`{ model_id, instances: [...] }`).
@@ -502,6 +518,7 @@ pub(crate) struct Layout<'a> {
     pub nodes: HashMap<&'a str, Option<[f64; 2]>>,
     /// Enabled links whose endpoints are enabled nodes.
     pub links: Vec<Link<'a>>,
+    /// Enabled ports of equipment that is switched on: the fleet works no other.
     pub ports: Vec<&'a Value>,
     /// Enabled nodes flagged `service_point` (parking · maintenance spot).
     pub service_points: Vec<&'a str>,
@@ -524,6 +541,8 @@ pub(crate) struct Layout<'a> {
     /// Polygons of enabled `restricted` and `safety` zones: routes keep out of
     /// them and no robot is left waiting inside.
     pub keep_out_zones: Vec<Vec<[f64; 2]>>,
+    /// Polygons of the enabled `safety` zones alone: no move ends inside one.
+    pub safety_zones: Vec<Vec<[f64; 2]>>,
     /// The whole overlay, switched-off items included: the fleet reads a step's
     /// target against every node and port it was given, then asks whether the
     /// one it names is on.
@@ -599,10 +618,7 @@ impl<'a> Layout<'a> {
             })
             .collect();
         let links = links_of(obj, &nodes);
-        let ports = items(obj, "ports")
-            .iter()
-            .filter(|p| port_enabled(p))
-            .collect();
+        let ports = ports_in_use(obj);
         let service_points = items(obj, "nodes")
             .iter()
             .filter(|n| is_enabled(n))
@@ -641,6 +657,7 @@ impl<'a> Layout<'a> {
             .filter(|(_, models)| !models.is_empty())
             .collect();
         let keep_out_zones = rings(&["restricted", "safety"]);
+        let safety_zones = rings(&["safety"]);
         let mut layout = Self {
             nodes,
             links,
@@ -654,6 +671,7 @@ impl<'a> Layout<'a> {
             wait_zone_models,
             node_wait_models,
             keep_out_zones,
+            safety_zones,
             design: obj,
         };
         let drawn: HashSet<&str> = layout
@@ -667,6 +685,20 @@ impl<'a> Layout<'a> {
         }
         layout
     }
+}
+
+/// The enabled ports, less those of equipment that is switched off.
+fn ports_in_use(obj: &serde_json::Map<String, Value>) -> Vec<&Value> {
+    let off: HashSet<&str> = items(obj, "equipments")
+        .iter()
+        .filter(|e| !is_enabled(e))
+        .filter_map(|e| e.get("id").and_then(Value::as_str))
+        .collect();
+    let on = |port: &&Value| {
+        let unit = port.get("equip_id").and_then(Value::as_str);
+        port_enabled(port) && unit.is_none_or(|unit| !off.contains(unit))
+    };
+    items(obj, "ports").iter().filter(on).collect()
 }
 
 /// The enabled links between enabled nodes.
@@ -928,18 +960,37 @@ fn model_tipping_computable(payloads: &[DeclaredPayload], models: &[AssignedMode
     )
 }
 
-/// Every declared payload must have a robot in the roster that can carry it: a
-/// `fork_stacked` payload needs a forklift, anything else needs a model with at
-/// least one enabled payload slot.
+/// Every declared payload must have a robot in the roster that can carry it: one
+/// whose kind handles it (a `fork_stacked` payload needs a forklift, anything else
+/// an enabled payload slot), whose slot takes its type and which bears its weight.
+/// One robot must do all three, as the fleet judges every order (`NoCapableRobot`),
+/// which is why the check blocks. A weight or a rating not entered is not judged.
 ///
-/// A declared id that no longer resolves fails. No declaration means nothing to
-/// judge and records `skipped` (the declaration lives on the composition tab);
-/// a payload without a handling code is unknown, not fine, and also `skipped`.
+/// A job template whose orders carry a type that is not declared fails first, as the
+/// fleet refuses each of them (`UnknownPayloadType`). So does a declared id that no
+/// longer resolves. No declaration means nothing to judge and records `skipped` (the
+/// declaration lives on the composition tab); a payload without a handling code that
+/// nothing else rules out is unknown, not fine, and also `skipped`. See ADR-086.
 fn payload_handling_covered(
     payloads: &[DeclaredPayload],
     missing: usize,
+    templates_undeclared: &[String],
     models: &[AssignedModel],
 ) -> CheckResult {
+    if !templates_undeclared.is_empty() {
+        let names = listed(templates_undeclared);
+        return CheckResult::failed_with_code(
+            cat::PAYLOAD_HANDLING_COVERED,
+            code::JOB_TEMPLATE_PAYLOAD_UNDECLARED,
+            json!({ "count": templates_undeclared.len(), "names": names.value }),
+            format!(
+                "{} job template(s) carry a payload this solution does not declare: {} — declare \
+                 it under the composition tab's payloads or change the template",
+                templates_undeclared.len(),
+                names.text
+            ),
+        );
+    }
     if missing > 0 {
         return CheckResult::failed_with_code(
             cat::PAYLOAD_HANDLING_COVERED,
@@ -954,44 +1005,26 @@ fn payload_handling_covered(
     if payloads.is_empty() {
         return CheckResult::skipped_as(cat::PAYLOAD_HANDLING_COVERED, no_payloads_declared());
     }
-    let has_forklift = models.iter().any(|m| m.kind == FORKLIFT);
-    let has_slots = models.iter().any(|m| m.slots > 0);
-    let mut uncovered = Vec::new();
+    let mut uncovered: Vec<(Item, String)> = Vec::new();
     let mut unknown = Vec::new();
     for p in payloads {
-        match p.handling.as_deref() {
-            Some(FORK_STACKED) => {
-                if !has_forklift {
-                    uncovered.push(Message::new(
-                        code::PAYLOAD_NO_FORKLIFT,
-                        json!({ "name": p.name }),
-                        format!("{} (a pallet, no forklift)", p.name),
-                    ));
-                }
-            }
-            Some(_) => {
-                if !has_slots {
-                    uncovered.push(Message::new(
-                        code::PAYLOAD_NO_SLOT,
-                        json!({ "name": p.name }),
-                        format!("{} (no robot with a load slot)", p.name),
-                    ));
-                }
-            }
-            None => unknown.push(p.name.clone()),
+        match why_uncarried(p, models) {
+            Some(why) => uncovered.push(why),
+            None if p.handling.is_none() => unknown.push(p.name.clone()),
+            None => {}
         }
     }
     if !uncovered.is_empty() {
-        let list = listed(&uncovered);
+        let (items, words): (Vec<Item>, Vec<String>) = uncovered.into_iter().unzip();
         CheckResult::failed_with_code(
             cat::PAYLOAD_HANDLING_COVERED,
             code::PAYLOADS_UNCARRIED,
-            json!({ "count": uncovered.len(), "payloads": list.value }),
+            json!({ "count": items.len(), "payloads": listed(&items).value }),
             format!(
                 "{} payload(s) no assigned robot can carry: {} — assign a robot model that \
                  takes them or leave them out of the declaration",
-                uncovered.len(),
-                list.text
+                items.len(),
+                listed(&words).text
             ),
         )
     } else if !unknown.is_empty() {
@@ -1010,6 +1043,56 @@ fn payload_handling_covered(
     } else {
         CheckResult::passed(cat::PAYLOAD_HANDLING_COVERED)
     }
+}
+
+/// Why no assigned robot carries `p`, as the message names it and as its English
+/// sentence does; `None` when one does, or when only its missing handling code keeps
+/// that from being known.
+fn why_uncarried(p: &DeclaredPayload, models: &[AssignedModel]) -> Option<(Item, String)> {
+    let because = |code: &'static str, params: Value, why: &str| {
+        let message = Message::new(code, params, format!("{} ({why})", p.name));
+        let words = message.to_string();
+        Some((message.into(), words))
+    };
+    let handling = p.handling.as_deref();
+    let handles = |m: &&AssignedModel| match handling {
+        Some(FORK_STACKED) => m.kind == FORKLIFT,
+        Some(_) => m.slots > 0,
+        None => m.kind == FORKLIFT || m.slots > 0,
+    };
+    let able: Vec<&AssignedModel> = models
+        .iter()
+        .filter(|m| m.units > 0)
+        .filter(handles)
+        .collect();
+    if able.is_empty() {
+        let (code, why) = match handling {
+            Some(FORK_STACKED) => (code::PAYLOAD_NO_FORKLIFT, "a pallet, no forklift"),
+            Some(_) => (code::PAYLOAD_NO_SLOT, "no robot with a load slot"),
+            None => return None,
+        };
+        return because(code, json!({ "name": p.name }), why);
+    }
+    let mut takers = able
+        .iter()
+        .filter(|m| m.accepts.as_ref().is_none_or(|ids| ids.contains(&p.id)))
+        .peekable();
+    if takers.peek().is_none() {
+        return because(
+            code::PAYLOAD_NO_SLOT_TAKES,
+            json!({ "name": p.name }),
+            "no slot takes it",
+        );
+    }
+    let weight = p.weight_kg?;
+    if takers.any(|m| m.max_payload_kg.is_none_or(|rated| weight <= rated)) {
+        return None;
+    }
+    because(
+        code::PAYLOAD_TOO_HEAVY,
+        json!({ "name": p.name, "weight": weight }),
+        &format!("too heavy at {weight} kg for the robots whose slot takes it"),
+    )
 }
 
 /// An idle robot needs somewhere to stand that is not a lane.
@@ -2260,6 +2343,7 @@ mod tests {
             skeletons: &[],
             payloads: &[payload("box", Some("standard_single"))],
             payloads_missing: 0,
+            templates_undeclared: &[],
             models: &[model("amr", 1)],
             swap_stations: &[station(Some(1))],
             labels_name_ports: true,
@@ -2289,6 +2373,8 @@ mod tests {
             name: kind.to_owned(),
             kind: kind.to_owned(),
             slots,
+            accepts: None,
+            max_payload_kg: None,
             units: 1,
             runtime_min: Some(480),
             charge_time_min: Some(120),
@@ -2309,6 +2395,8 @@ mod tests {
             name: "amr".to_owned(),
             kind: "amr".to_owned(),
             slots: 0,
+            accepts: None,
+            max_payload_kg: None,
             units,
             runtime_min: Some(runtime),
             charge_time_min: Some(charge),
@@ -2338,6 +2426,7 @@ mod tests {
             skeletons: &[],
             payloads: &[],
             payloads_missing: 0,
+            templates_undeclared: &[],
             models,
             swap_stations: stations,
             labels_name_ports: true,
@@ -2440,6 +2529,7 @@ mod tests {
             skeletons: &[],
             payloads: &[],
             payloads_missing: 0,
+            templates_undeclared: &[],
             models,
             swap_stations: &[],
             labels_name_ports: true,
@@ -2506,6 +2596,7 @@ mod tests {
             skeletons: &[],
             payloads,
             payloads_missing: 0,
+            templates_undeclared: &[],
             models,
             swap_stations: &[],
             labels_name_ports: true,
@@ -2623,6 +2714,53 @@ mod tests {
         );
     }
 
+    /// A port the fleet would send no robot to is none to put payloads away at: one inside a
+    /// `safety` zone, one of equipment that is off, and a door's, which nothing but the body
+    /// of its protocol may tell. A `restricted` zone is one a robot may end in.
+    #[test]
+    fn a_payload_is_put_away_only_where_the_fleet_sends_a_robot() {
+        let through = serde_json::from_value(json!({
+            "signals": { "robot_to_equipment": [], "equipment_to_robot": [] },
+            "stages": [{ "name": "1", "timeout_s": 5, "action": "pass" }]
+        }));
+        let through = through.expect("a body");
+        let door = PinnedProtocol::new("door".into(), 1, "IR".into(), false, through);
+        let around = |x: f64, y: f64| {
+            let (w, e, s, n) = (x - 0.2, x + 0.2, y - 0.2, y + 0.2);
+            json!([[w, s], [e, s], [e, n], [w, n]])
+        };
+        let mut overlay = square();
+        overlay["zones"] = json!([
+            { "id": "Z-S", "taxonomy": "safety", "polygon": around(1.0, 1.0) },
+            { "id": "Z-R", "taxonomy": "restricted", "polygon": around(0.0, 1.0) },
+        ]);
+        overlay["equipments"] = json!([{ "id": "E-ON" }, { "id": "E-OFF", "enabled": false }]);
+        overlay["ports"] = json!([
+            { "id": "P-SAFETY", "node_id": "c" },
+            { "id": "P-RESTRICTED", "node_id": "d" },
+            { "id": "P-UNIT-ON", "node_id": "a", "equip_id": "E-ON" },
+            { "id": "P-UNIT-OFF", "node_id": "a", "equip_id": "E-OFF" },
+            { "id": "P-DOOR", "node_id": "a", "direct_comm": { "protocol_id": "door" } },
+            { "id": "P-FLEET-DOOR", "node_id": "a",
+              "direct_comm": { "protocol_id": "door", "executor": "fleet" } },
+        ]);
+        for (port, code) in [
+            ("P-SAFETY", Some(code::PUT_AWAY_PORT_TAKES_NONE)),
+            ("P-RESTRICTED", None),
+            ("P-UNIT-ON", None),
+            ("P-UNIT-OFF", Some(code::PUT_AWAY_PORT_ABSENT)),
+            ("P-DOOR", Some(code::PUT_AWAY_PORT_TAKES_NONE)),
+            ("P-FLEET-DOOR", Some(code::PUT_AWAY_PORT_TAKES_NONE)),
+        ] {
+            let policy =
+                json!({ "payload_hold": { "on_mismatch": "put_away", "put_away_at": port } });
+            let types = [payload("box", None)];
+            let doors = std::slice::from_ref(&door);
+            let check = put_away_check(Some(&policy), &types, Some(&overlay), doors);
+            assert_eq!(check.detail_code.as_deref(), code, "{port}");
+        }
+    }
+
     fn status(checks: &[CheckResult], key: &str) -> CheckStatus {
         checks.iter().find(|c| c.key == key).expect(key).status
     }
@@ -2723,6 +2861,7 @@ mod tests {
             skeletons: &[],
             payloads: &[],
             payloads_missing: 0,
+            templates_undeclared: &[],
             models: &[],
             swap_stations: &[],
             labels_name_ports: true,
@@ -2743,6 +2882,7 @@ mod tests {
             skeletons: &[],
             payloads: &[],
             payloads_missing: 0,
+            templates_undeclared: &[],
             models: &[],
             swap_stations: &[],
             labels_name_ports: true,
@@ -2996,6 +3136,7 @@ mod tests {
                 skeletons: &[],
                 payloads: &[],
                 payloads_missing: 0,
+                templates_undeclared: &[],
                 models,
                 swap_stations: &[],
                 labels_name_ports: true,
@@ -3039,6 +3180,7 @@ mod tests {
             skeletons: &skeletons,
             payloads: &[],
             payloads_missing: 0,
+            templates_undeclared: &[],
             models: &[],
             swap_stations: &[],
             labels_name_ports: true,
@@ -3074,6 +3216,7 @@ mod tests {
                 skeletons: &skeletons,
                 payloads: &[],
                 payloads_missing: 0,
+                templates_undeclared: &[],
                 models: &[],
                 swap_stations: &[],
                 labels_name_ports: labels,
@@ -3116,6 +3259,7 @@ mod tests {
                 skeletons: &skeletons,
                 payloads: &[],
                 payloads_missing: 0,
+                templates_undeclared: &[],
                 models: &[],
                 swap_stations: &[],
                 labels_name_ports: true,
@@ -3148,6 +3292,12 @@ mod tests {
         let boxed = [payload("box", Some("standard_single"))];
         assert_eq!(run_handling(&boxed, &fork).status, CheckStatus::Failed);
         assert_eq!(run_handling(&boxed, &amr).status, CheckStatus::Passed);
+        // A model no unit of which is assigned carries nothing.
+        let idle = [AssignedModel {
+            units: 0,
+            ..model("amr", 1)
+        }];
+        assert_eq!(run_handling(&boxed, &idle).status, CheckStatus::Failed);
         // No handling code = unknown, never a pass.
         let blank = [payload("unnamed", None)];
         let c = run_handling(&blank, &amr);
@@ -3159,6 +3309,111 @@ mod tests {
                 Some(&json!({ "count": 1, "names": ["unnamed"] }))
             )
         );
+    }
+
+    /// One robot must do all of it, as the fleet judges its orders: carry the way the
+    /// payload is handled, have a slot that takes it, and bear its weight. What is not
+    /// entered is not judged.
+    #[test]
+    fn a_payload_needs_one_robot_whose_slot_takes_it_and_that_bears_it() {
+        let roll = DeclaredPayload {
+            id: Uuid::from_u128(7),
+            weight_kg: Some(800.0),
+            ..payload("roll", Some("standard_single"))
+        };
+        let robot = |accepts: Option<Uuid>, rated: Option<f64>| AssignedModel {
+            accepts: accepts.map(|id| BTreeSet::from([id])),
+            max_payload_kg: rated,
+            ..model("amr", 1)
+        };
+        let (takes, other) = (Some(roll.id), Some(Uuid::from_u128(8)));
+        let too_heavy = Some((code::PAYLOAD_TOO_HEAVY, "too heavy at 800 kg"));
+        for (robots, why) in [
+            (vec![robot(None, None)], None),
+            (vec![robot(takes, Some(800.0))], None),
+            (
+                vec![
+                    robot(other, None),
+                    robot(None, Some(799.0)),
+                    robot(takes, None),
+                ],
+                None,
+            ),
+            (
+                vec![robot(other, Some(1500.0))],
+                Some((code::PAYLOAD_NO_SLOT_TAKES, "no slot takes it")),
+            ),
+            (vec![robot(takes, Some(600.0))], too_heavy),
+            // One takes it and another bears it: neither carries it.
+            (
+                vec![robot(takes, Some(600.0)), robot(other, Some(1500.0))],
+                too_heavy,
+            ),
+        ] {
+            let c = run_handling(std::slice::from_ref(&roll), &robots);
+            let Some((reason, why)) = why else {
+                assert_eq!(c.status, CheckStatus::Passed, "{robots:?}: {c:?}");
+                continue;
+            };
+            assert_eq!(c.status, CheckStatus::Failed, "{robots:?}: {c:?}");
+            assert_eq!(coded(&c).0, Some(code::PAYLOADS_UNCARRIED));
+            assert_eq!(entry_codes(&c, "payloads"), [reason], "{robots:?}");
+            assert!(c.detail.as_deref().unwrap().contains(why), "{c:?}");
+        }
+
+        // How it is handled is not entered; that nobody bears it is known all the same.
+        let blank = DeclaredPayload {
+            handling: None,
+            ..roll
+        };
+        let c = run_handling(&[blank], &[robot(None, Some(600.0))]);
+        assert_eq!(c.status, CheckStatus::Failed, "{c:?}");
+    }
+
+    /// A forklift with no deck at all is not judged by what a slot takes.
+    #[test]
+    fn a_pallet_too_heavy_for_the_forklift_is_not_covered() {
+        let pallet = DeclaredPayload {
+            weight_kg: Some(1200.0),
+            ..payload("pallet", Some("fork_stacked"))
+        };
+        let fork = |rated| {
+            [AssignedModel {
+                max_payload_kg: Some(rated),
+                ..model("forklift", 0)
+            }]
+        };
+        let pallet = std::slice::from_ref(&pallet);
+        assert_eq!(
+            run_handling(pallet, &fork(1500.0)).status,
+            CheckStatus::Passed
+        );
+        assert_eq!(
+            run_handling(pallet, &fork(1000.0)).status,
+            CheckStatus::Failed
+        );
+    }
+
+    /// A job template naming a payload type the solution does not declare fails whatever
+    /// else is declared: every order from it would be refused.
+    #[test]
+    fn a_template_carrying_an_undeclared_payload_fails_the_coverage() {
+        let templates = ["Feed line 2".to_owned()];
+        for payloads in [&[][..], &[payload("box", Some("standard_single"))][..]] {
+            let c = payload_handling_covered(payloads, 0, &templates, &[model("amr", 1)]);
+            assert_eq!(c.status, CheckStatus::Failed, "{c:?}");
+            assert_eq!(
+                coded(&c),
+                (
+                    Some(code::JOB_TEMPLATE_PAYLOAD_UNDECLARED),
+                    Some(&json!({ "count": 1, "names": ["Feed line 2"] }))
+                )
+            );
+            assert!(
+                c.detail.as_deref().unwrap().contains("Feed line 2"),
+                "{c:?}"
+            );
+        }
     }
 
     #[test]

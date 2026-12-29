@@ -417,6 +417,57 @@ pub struct Faces {
     pub charge_mrad: Option<Vec<i32>>,
 }
 
+/// One slot of the payload deck, for a robot that works by slots. See ADR-115.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeckSlot {
+    /// Its id, as the robot model names it.
+    pub slot: String,
+    /// The faces its payload passes through, as [`Faces::transfer_mrad`] gives the model's.
+    /// Empty = every one of the model's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transfer_mrad: Vec<i32>,
+}
+
+/// Why `transfer_mrad` cannot be the faces of a slot, judged as the model's own are; `None`
+/// for faces that can, and for a slot that sets none.
+#[must_use]
+pub fn slot_faces_refused(transfer_mrad: &[i32]) -> Option<SettingRefused> {
+    if transfer_mrad.is_empty() {
+        return None;
+    }
+    let mut refused = Vec::new();
+    let faces = Faces {
+        transfer_mrad: Some(transfer_mrad.to_vec()),
+        charge_mrad: None,
+    };
+    faces.judge(&mut refused);
+    refused.pop()
+}
+
+/// `slots` as a deck is handed over, in the one form it has: every slot where one of them
+/// sets faces of its own, none where none does, as that says nothing.
+///
+/// # Errors
+/// The deck is refused whole, as a group of [`ModelSettings`] is: faces that cannot be
+/// set, a slot without a name, or one named twice.
+pub fn deck(slots: Vec<DeckSlot>) -> Result<Vec<DeckSlot>, SettingRefused> {
+    let mut named = std::collections::BTreeSet::new();
+    for slot in &slots {
+        let reason = if !named.insert(slot.slot.as_str()) {
+            refusal::CONFLICTS
+        } else if slot.slot.is_empty() || slot_faces_refused(&slot.transfer_mrad).is_some() {
+            refusal::OUT_OF_RANGE
+        } else {
+            continue;
+        };
+        return Err(SettingRefused::new("deck", reason));
+    }
+    if slots.iter().all(|slot| slot.transfer_mrad.is_empty()) {
+        return Ok(Vec::new());
+    }
+    Ok(slots)
+}
+
 /// How the model brakes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]

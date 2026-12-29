@@ -2,8 +2,8 @@ import { MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
 import { CardRow } from './CardRow';
-import { unitAdornment } from './withUnit';
-import { COMBO_CHEVRON_LEFT_SX, RIGHT_INPUT } from './fieldStyles';
+import { COMBO_CHEVRON_LEFT_SX } from './fieldStyles';
+import WholeMmField from './WholeMmField';
 import { PORT_DIRECTIONS, type PortDirection, type ContactOffset, directionOf } from './equipmentPortList';
 
 /**
@@ -90,44 +90,26 @@ export function PortOffsetField({
   const { t } = useTranslation('solution');
   const current = value ?? null;
 
-  const patch = (axis: (typeof AXES)[number], raw: string) => {
-    if (raw.trim() === '') {
-      // Clearing one axis returns to "never measured"; partial coordinates are never kept.
-      onChange(null);
-      return;
-    }
-    const parsed = Math.trunc(Number(raw));
-    if (!Number.isFinite(parsed)) return;
-    onChange({ ...(current ?? { x: 0, y: 0, z: 0 }), [axis]: parsed });
-  };
+  // Clearing one axis returns to "never measured"; partial coordinates are never kept.
+  const patch = (axis: (typeof AXES)[number], next: number | null) =>
+    onChange(next === null ? null : { ...(current ?? { x: 0, y: 0, z: 0 }), [axis]: next });
+  const fieldOf = (axis: (typeof AXES)[number]) => ({
+    name: `${t('port.offset')} ${t(`port.offsetAxis.${axis}`)}`,
+    value: mixed || !current ? null : current[axis],
+    placeholder: mixed ? t('cellArray.multipleValues') : undefined,
+    disabled,
+    onChange: (next: number | null) => patch(axis, next),
+    testId: `port-offset-${axis}`,
+  });
 
   if (layout === 'stacked') {
     return (
       <Stack data-testid="port-offset">
-        {AXES.map((axis) => {
-          const label = `${t('port.offset')} ${t(`port.offsetAxis.${axis}`)}`;
-          return (
-            <CardRow key={axis} label={label} labelWidth={labelWidth}>
-              <TextField
-                fullWidth
-                value={mixed || !current ? '' : String(current[axis])}
-                placeholder={mixed ? t('cellArray.multipleValues') : undefined}
-                disabled={disabled}
-                onChange={(event) => patch(axis, event.target.value)}
-                slotProps={{
-                  htmlInput: {
-                    ...RIGHT_INPUT.htmlInput,
-                    step: 1,
-                    inputMode: 'numeric',
-                    'aria-label': label,
-                    'data-testid': `port-offset-${axis}`,
-                  },
-                  input: { endAdornment: unitAdornment('mm') },
-                }}
-              />
-            </CardRow>
-          );
-        })}
+        {AXES.map((axis) => (
+          <CardRow key={axis} label={fieldOf(axis).name} labelWidth={labelWidth}>
+            <WholeMmField {...fieldOf(axis)} fullWidth alignRight />
+          </CardRow>
+        ))}
       </Stack>
     );
   }
@@ -137,27 +119,9 @@ export function PortOffsetField({
       <Typography variant="caption" color="text.secondary" sx={{ flex: 'none' }}>
         {t('port.offset')}
       </Typography>
+      {/* The visible label is the axis letter; the accessible name carries it in full. */}
       {AXES.map((axis) => (
-        <TextField
-          key={axis}
-          // Text input instead of `type="number"`: spinner arrows hide four-digit negatives in narrow
-          // fields. The visible label is the axis letter; `aria-label` carries the full name.
-          label={t(`port.offsetAxis.${axis}`)}
-          value={mixed || !current ? '' : String(current[axis])}
-          placeholder={mixed ? t('cellArray.multipleValues') : undefined}
-          disabled={disabled}
-          onChange={(event) => patch(axis, event.target.value)}
-          slotProps={{
-            htmlInput: {
-              step: 1,
-              inputMode: 'numeric',
-              'aria-label': `${t('port.offset')} ${t(`port.offsetAxis.${axis}`)}`,
-              'data-testid': `port-offset-${axis}`,
-            },
-            input: { endAdornment: unitAdornment('mm') },
-          }}
-          sx={{ width: 104, flex: 'none' }}
-        />
+        <WholeMmField key={axis} {...fieldOf(axis)} label={t(`port.offsetAxis.${axis}`)} sx={{ width: 104, flex: 'none' }} />
       ))}
     </Stack>
   );

@@ -1451,6 +1451,7 @@ impl Play {
                 retries: 0,
                 slot: None,
                 midway: false,
+                already_docked: false,
             });
         }
         spec.route = route;

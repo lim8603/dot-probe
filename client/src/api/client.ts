@@ -173,14 +173,14 @@ async function parseBody(response: Response): Promise<unknown> {
   }
 }
 
-async function toApiError(response: Response): Promise<ApiError> {
+async function toApiError(response: Response, method: string): Promise<ApiError> {
   const parsed = await parseBody(response).catch(() => undefined);
   const problem = parsed && typeof parsed === 'object' ? (parsed as ProblemDetail) : undefined;
   // Our servers send `{ error }`. Without reading it, the reason the server wrote collapses into
   // "422 Unprocessable Entity" and never reaches the user. The standard problem shape is checked
   // first, then ours.
   const message =
-    problemText(i18n.getFixedT(null, 'solution'), problem) ??
+    problemText(i18n.getFixedT(null, 'solution'), problem, method === 'DELETE') ??
     problem?.detail ??
     problem?.title ??
     (typeof problem?.error === 'string' && problem.error ? problem.error : undefined) ??
@@ -236,7 +236,7 @@ async function send(
     sessionHandlers?.expire();
   }
 
-  if (!response.ok) throw await toApiError(response);
+  if (!response.ok) throw await toApiError(response, method);
   return response;
 }
 

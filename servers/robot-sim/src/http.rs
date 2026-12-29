@@ -32,7 +32,7 @@ use probe_robot_server::sim_equipment::{MovedTo, PortScenarios};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::hand::{Hand, NotThere, Place};
+use crate::hand::{Hand, LiftByHand, NotThere, Place};
 use crate::world::Collisions;
 
 /// Roles allowed to put causes on robots: Administrator and above, the same rung
@@ -48,6 +48,8 @@ pub struct SimRobot {
     /// The way to have a person drive it by hand; `None` where its wheels are not
     /// simulated.
     pub hand: Option<Hand>,
+    /// The way to have a person move its lift; `None` without a transfer device.
+    pub lift: Option<LiftByHand>,
 }
 
 /// Why a request was turned away: who are you, or may you.
@@ -137,6 +139,7 @@ impl AppState {
 /// The router: `GET /robots`, `GET /robots/{robot_id}/causes`,
 /// `PUT` and `DELETE /robots/{robot_id}/causes/{cause}`, `POST /robots/{robot_id}/reset` (`?held_s=`),
 /// `POST /robots/{robot_id}/drive_by_hand`, `POST /robots/{robot_id}/move_payload`,
+/// `POST /robots/{robot_id}/move_lift`,
 /// for the doors of `doors`, `GET /world/doors` and `PUT` and
 /// `DELETE /world/doors/{equipment_id}/causes/{cause}`, for the ports of `ports`,
 /// `GET /world/ports` and `PUT` and `DELETE /world/ports/{port}/scenario`, and
@@ -168,6 +171,10 @@ pub fn router(
         .route(
             "/robots/{robot_id}/move_payload",
             post(move_payload).options(preflight),
+        )
+        .route(
+            "/robots/{robot_id}/move_lift",
+            post(move_lift).options(preflight),
         )
         .route("/world/doors", get(list_doors).options(preflight))
         .route(
@@ -460,6 +467,48 @@ async fn move_payload(
     })
 }
 
+/// Where a person moves the lift.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveLift {
+    /// Above its down end-stop, in mm.
+    height_mm: i32,
+}
+
+/// A person moving the robot's lift, its key turned to manual by the cause
+/// `switch_position` before. Answers once it stands there, with where it stood.
+async fn move_lift(
+    State(state): State<AppState>,
+    Path(robot_id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Err(denial) = state.verifier.authorize(&headers) {
+        return with_cors(denial.response());
+    }
+    let Some(robot) = state.robot(&robot_id) else {
+        return with_cors(no_robot());
+    };
+    let MoveLift { height_mm } = match serde_json::from_slice(&body) {
+        Ok(asked) => asked,
+        Err(e) => {
+            return with_cors((StatusCode::UNPROCESSABLE_ENTITY, e.to_string()).into_response());
+        }
+    };
+    let lift = robot.lift.as_ref();
+    let Some((lift, stood_mm)) = lift.and_then(|lift| Some((lift, lift.stands_at()?))) else {
+        return with_cors((StatusCode::CONFLICT, "the robot has no lift").into_response());
+    };
+    with_cors(match lift.move_to(height_mm).await {
+        Ok(()) => axum::Json(json!({ "stood_mm": stood_mm })).into_response(),
+        Err(NotThere::Late) => {
+            let why = "the lift did not come to the height in time";
+            (StatusCode::GATEWAY_TIMEOUT, why).into_response()
+        }
+        Err(e) => (StatusCode::CONFLICT, e.why()).into_response(),
+    })
+}
+
 /// How the equipment of a port behaves.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -679,6 +728,7 @@ mod tests {
                 motion: process.async_handle.motion_rx.clone(),
                 duty: process.async_handle.duty_rx.clone(),
             }),
+            lift: None,
         }];
         let verifier = Arc::new(TokenVerifier::from_secret(SECRET));
         let doors = Arc::new(DoorWorld::default());
@@ -760,6 +810,7 @@ mod tests {
             ("DELETE", format!("/robots/{id}/causes/estop_pressed")),
             ("POST", format!("/robots/{id}/reset")),
             ("POST", format!("/robots/{id}/move_payload")),
+            ("POST", format!("/robots/{id}/move_lift")),
             ("GET", "/world/ports".to_owned()),
             ("PUT", "/world/ports/A1/scenario".to_owned()),
             ("DELETE", "/world/ports/A1/scenario".to_owned()),

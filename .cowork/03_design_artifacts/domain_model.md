@@ -929,6 +929,7 @@ task 도메인은 설비를 참조하지 않는다. 지금 `"STK-01"` 은 **아�
 | Value Object | `TemplateId` | UUID |
 | Value Object | `MissionSkeleton` | 스텝 시퀀스/DAG 골격 + 파라미터 슬롯 |
 | Value Object | `TemplateVersion` | 버전 계보 (버전/승인 계보 서브컴포넌트 공유) |
+| 참조 | `payload_id` | 이 작업양식의 주문이 싣는 운반물 타입 하나(선택 · ADR-086 D5). 비면 정하지 않음 |
 
 **불변식:**
 - 템플릿은 정의(기준정보) — 실행(Mission/Task)은 운영 소속. 인스턴스 tier 없음

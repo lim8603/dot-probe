@@ -8,7 +8,7 @@ says, with `-ScanDrill`, then:
   python deploy/drills/put_away_drill.py --set put-away
   (the stack started again)
   python deploy/drills/put_away_drill.py put-away put-away-restart put-away-stopped \
-      put-away-started carry-unread
+      put-away-started put-away-silent carry-unread
   python deploy/drills/put_away_drill.py --set no-port
   (the stack started again)
   python deploy/drills/put_away_drill.py no-port
@@ -35,6 +35,8 @@ The scenes, on the fork, which carries from the rack's lower level to its upper 
                     take it off the robot, and started again the robot does not set off for it:
                     the held row and the alarm say why, and a person settles it
   put-away-started  the same with the payload left on the robot: started again it goes
+  put-away-silent   the same with the robot's link faded as the solution is started: the payload is not
+                    sent away while nothing is heard of the robot, and is once it is heard
   no-port           nowhere to put it away: the robot waits at a wait node, the alarm and the
                     held row say why, and a person sends it on
   carry-unread      nobody could read it: it goes where the order says and the order completes,
@@ -104,9 +106,14 @@ def params(w: World, code: str) -> dict:
     return alarm(w, code).get("params") or {}
 
 
+def uses_so_far(w: World) -> int:
+    """How often the other payload was used, once all that was moved before is told."""
+    w.wait("what was moved before is told", lambda: base.untold() == 0, 150)
+    return base.units()[OTHER]["usage_count"]
+
+
 def picks_other(w: World) -> str:
     """An order whose robot reads another payload than the one it names."""
-    w.wait("what was moved before is told", lambda: base.untold() == 0, 150)
     w.cause(FORK, "scan_other_id", {"id": OTHER})
     return w.order(FORK, RACK, UPPER, NAMED)
 
@@ -140,7 +147,7 @@ def is_put_away(w: World, order: str, uses: int) -> None:
 
 
 def put_away(w: World) -> None:
-    uses = base.units()[OTHER]["usage_count"]
+    uses = uses_so_far(w)
     order = picks_other(w)
     goes_away(w)
     w.check("no person is waited for", w.held(order) is None)
@@ -148,7 +155,7 @@ def put_away(w: World) -> None:
 
 
 def put_away_restart(w: World) -> None:
-    uses = base.units()[OTHER]["usage_count"]
+    uses = uses_so_far(w)
     order = picks_other(w)
     goes_away(w)
     w.wait("on its way", lambda: w.robots[FORK]["load"] and w.robots[FORK]["run_state"] == "Navigating", 60)
@@ -178,15 +185,34 @@ def held_by_a_stop(w: World) -> str:
 
 
 def put_away_started(w: World) -> None:
-    uses = base.units()[OTHER]["usage_count"]
+    uses = uses_so_far(w)
     order = held_by_a_stop(w)
     solution(w, "start", "Running")
     goes_away(w)
     is_put_away(w, order, uses)
 
 
+def put_away_silent(w: World) -> None:
+    uses = uses_so_far(w)
+    order = held_by_a_stop(w)
+    w.cause(FORK, "fleet_link_lost", {"mode": "silent"})
+    try:
+        w.need("nothing is heard of the robot", bool(w.wait("it", lambda: "robot_comms_lost" in w.codes(FORK), 60)))
+        solution(w, "start", "Running")
+        until, sent = time.monotonic() + 30, None
+        while time.monotonic() < until and not sent:
+            w.pump()
+            sent = w.robots[FORK].get("redirect")
+            time.sleep(0.3)
+        w.check("it is not sent off while nothing is heard of it", not sent, sent)
+    finally:
+        w.cause(FORK, "fleet_link_lost", None)
+    goes_away(w)
+    is_put_away(w, order, uses)
+
+
 def put_away_stopped(w: World) -> None:
-    uses = base.units()[OTHER]["usage_count"]
+    uses = uses_so_far(w)
     order = held_by_a_stop(w)
     http("POST", f"{base.ROBOT_SIM}/robots/{w.robots[FORK]['robot_id']}/move_payload", token(), {"to": "away"})
     w.wait("the robot reads empty", lambda: not w.robots[FORK]["load"], 10)
@@ -247,7 +273,7 @@ def carries_unread(w: World) -> None:
 
 SCENES = {
     "put-away": put_away, "put-away-restart": put_away_restart,
-    "put-away-stopped": put_away_stopped, "put-away-started": put_away_started,
+    "put-away-silent": put_away_silent, "put-away-stopped": put_away_stopped, "put-away-started": put_away_started,
     "no-port": no_port, "carry-unread": carries_unread,
 }
 

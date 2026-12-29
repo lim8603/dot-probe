@@ -1297,6 +1297,7 @@ async fn a_restart_reads_back_the_robots_left_carrying_a_payload() {
     let by_order = |robot_id, aboard| ledger_outbox::PayloadRow {
         robot_id,
         aboard,
+        slots: Vec::new(),
         order_id: Some(Uuid::new_v4()),
         actor: None,
         done: None,
@@ -1309,6 +1310,7 @@ async fn a_restart_reads_back_the_robots_left_carrying_a_payload() {
     outbox.payload(ledger_outbox::PayloadRow {
         robot_id: emptied,
         aboard: false,
+        slots: Vec::new(),
         order_id: None,
         actor: Some(probe_fleet_server::ledger::Actor {
             sub: "person-1".to_owned(),
@@ -2451,15 +2453,89 @@ async fn a_late_restore_held_by_a_lock_on(table: &str) {
     assert!(opened.borrow().is_some(), "intake opens");
 }
 
-/// The tasks of recently finished orders come back at a restore, so a robot still
-/// on one is told to stop rather than taken for a stranger.
+/// Work given out again is so for the next run of the fleet too, read back from the database:
+/// how often and why, and that its only robot waits before it has the work again.
+#[tokio::test]
+async fn work_given_out_again_is_read_back() {
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool);
+    let robot = Uuid::new_v4();
+    let caps = || {
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION);
+        caps
+    };
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port, mut outbox) = ledger_outbox::spawn(&ledger, host.clone());
+    let mut rt = runtime_of(robot, 0.05, caps(), 0.0);
+    rt.set_host(Box::new(port));
+    let name = external_id(PREFIX);
+    let given = |rt: &FleetRuntime| {
+        let mut orders = rt.orders().iter();
+        let order = orders.find(|r| r.external_id() == name)?;
+        rt.given_again(order)
+    };
+
+    let mut stopped = false;
+    for at in 0..100 {
+        if at == 5 {
+            host.submit(HostOrder::new(&name, "B", "A", "tote"));
+        }
+        let sent = rt.tick_gated(Some(&mut outbox)).await.dispatched;
+        if sent > 0 {
+            stopped = rt
+                .interrupt_robot(robot, probe_fleet_interface::Interrupt::EmergencyStop)
+                .await;
+        }
+        if given(&rt).is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(stopped, "it was on its way");
+    let before = given(&rt).expect("given out again");
+    assert_eq!((before.times, before.robot_id), (1, robot));
+    assert_eq!(before.reason, "emergency_stop");
+    let offer = rt.ledger_offer(|stamps| outbox.wants(stamps));
+    outbox.settle_stamped(offer, WAIT).await;
+    rt.shutdown().await;
+    outbox.closed().await;
+
+    let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
+    let mut rt = runtime_of(robot, 8.0, caps(), 0.0);
+    rt.restore(snapshot);
+    assert_eq!(given(&rt).as_ref(), Some(&before));
+    let mut sent_at = None;
+    for at in 0..200 {
+        if rt.tick().await.dispatched > 0 {
+            sent_at = Some(at);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let sent_at = sent_at.expect("the work goes out again");
+    // 30 s of the fleet's clock, 200 ms a tick.
+    assert!(sent_at >= 140, "it waits first: {sent_at}");
+    rt.shutdown().await;
+}
+
+/// The tasks of recently finished orders come back at a restore, those that others took the
+/// place of among them, so a robot still on one is told to stop rather than taken for a
+/// stranger.
 #[tokio::test]
 async fn the_tasks_of_recently_finished_orders_are_read_back() {
     let _serial = SERIAL.lock().await;
     let Some((_, pool)) = clean_ledger().await else {
         return;
     };
-    let task = Uuid::new_v4();
+    let [task, replaced, never_replaced] = [(); 3].map(|()| Uuid::new_v4());
+    let tasks = serde_json::json!([
+        { "id": task, "instead_of": [replaced] },
+        { "id": never_replaced },
+    ]);
     sqlx::query(
         "INSERT INTO ledger.orders \
              (order_id, host_system, external_id, source, state, record, missions, finished_at) \
@@ -2467,7 +2543,7 @@ async fn the_tasks_of_recently_finished_orders_are_read_back() {
     )
     .bind(Uuid::new_v4())
     .bind(external_id(PREFIX))
-    .bind(serde_json::json!([{ "id": Uuid::new_v4(), "dag": { "tasks": [{ "id": task }] } }]))
+    .bind(serde_json::json!([{ "id": Uuid::new_v4(), "dag": { "tasks": tasks } }]))
     .execute(&pool)
     .await
     .unwrap();
@@ -2476,7 +2552,9 @@ async fn the_tasks_of_recently_finished_orders_are_read_back() {
         .recently_ended_tasks(Duration::from_hours(1), 4096)
         .await
         .unwrap();
-    assert!(ended.contains(&task), "{ended:?}");
+    for id in [task, replaced, never_replaced] {
+        assert!(ended.contains(&id), "{id} of {ended:?}");
+    }
     let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
     assert!(
         snapshot.ended_tasks.contains(&task),
@@ -2543,6 +2621,74 @@ async fn the_fleet_state_is_written_with_its_tick_and_read_back() {
 
     outbox.settle_stamped(offer(Vec::new()), WAIT).await;
     assert_eq!(stored().await, None, "deleted once no longer held");
+}
+
+/// A NUL in what a robot said is no text to the database: its words are written without it,
+/// and neither its own order nor another robot's waits for them.
+#[tokio::test]
+async fn a_nul_in_a_robots_words_holds_nothing_back() {
+    use probe_fleet_server::fleet_core::{LedgerOffer, OrderLedgerRow};
+    use probe_fleet_server::order::{OrderSource, OrderState};
+    use probe_fleet_server::persist::FleetStateRow;
+
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (_port, mut outbox) = ledger_outbox::spawn(&ledger, host);
+    let row = |missions: serde_json::Value| OrderLedgerRow {
+        order_id: Uuid::new_v4(),
+        external_id: external_id(PREFIX),
+        source: OrderSource::OrderSimulator,
+        state: OrderState::Processing,
+        cancel_kind: None,
+        record: serde_json::json!({}),
+        missions,
+        bindings: serde_json::json!({}),
+        moves: Vec::new(),
+    };
+    let refused = row(serde_json::json!([{ "refused": { "reason": "no\0 room\0" } }]));
+    let robot = Uuid::new_v4();
+    let place = FleetStateRow {
+        robot_id: robot,
+        kind: "last_place".to_owned(),
+        body: serde_json::json!({ "x": 1.0, "map": "M\0-1" }),
+    };
+    outbox.offer(vec![refused.clone()]);
+    outbox.offer_stamped(LedgerOffer {
+        fleet_state: Some(vec![place]),
+        ..LedgerOffer::default()
+    });
+    let mut slowest = Duration::ZERO;
+    for _ in 0..6 {
+        let began = std::time::Instant::now();
+        let another = row(serde_json::json!([]));
+        outbox.settle(vec![refused.clone(), another], WAIT).await;
+        slowest = slowest.max(began.elapsed());
+    }
+    let last = outbox.settle(vec![refused.clone()], WAIT).await;
+    assert!(
+        last.orders.is_empty() && last.robots.is_empty() && slowest < Duration::from_secs(2),
+        "not written: {:?} of robots {:?}; another order waited {slowest:?}",
+        last.orders,
+        last.robots
+    );
+    let missions: serde_json::Value =
+        sqlx::query_scalar("SELECT missions FROM ledger.orders WHERE order_id = $1")
+            .bind(refused.order_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(missions[0]["refused"]["reason"], "no room");
+    let body: serde_json::Value =
+        sqlx::query_scalar("DELETE FROM ledger.fleet_state WHERE robot_id = $1 RETURNING body")
+            .bind(robot)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(body["map"], "M-1");
 }
 
 /// Fleet B, given a one-second claim window and room for one order by its host,
@@ -2903,4 +3049,81 @@ async fn a_hold_a_person_asked_for_is_on_record_and_outlives_a_restart() {
     let hold = rt.held().values().next().expect("held");
     assert_eq!((hold.robot, hold.cause), (robot, EndReason::HeldByPerson));
     rt.shutdown().await;
+}
+
+/// What a robot of one slot leaves in the payload ledger, field by field: a robot that
+/// names no slots is written as ever, whatever is written of one that does.
+#[tokio::test]
+async fn a_robot_of_one_slot_leaves_the_payload_rows_it_always_did() {
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let robot = Uuid::new_v4();
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port, outbox) = ledger_outbox::spawn(&ledger, host.clone());
+    let mut caps = Capabilities::new();
+    caps.add(capability::NAVIGATION);
+    caps.add(capability::LOAD_HANDLING);
+    let mut rt = runtime_of(robot, 5.0, caps, 10.0);
+    rt.set_host(Box::new(port));
+    let tick = Duration::from_millis(50);
+    let fleet = spawn_fleet_loop(rt, tick, None, None, None, Some(outbox));
+    let grpc = OrderGrpc::new(host.clone(), Intake::Ledger(ledger));
+    let picked = external_id(PREFIX);
+    let mut request = transport(&picked, "M");
+    request.source_zone_id = "M".to_owned();
+    request.steps = vec![probe_proto::order::OrderStep {
+        kind: probe_proto::order::StepKind::StepPick as i32,
+        target: "M".to_owned(),
+    }];
+    let taken = grpc.submit_order(Request::new(request)).await.unwrap();
+    assert!(taken.into_inner().success);
+    wait_until("the pick-only order to complete", || {
+        let state = host.status_of(&picked).map(|r| r.state);
+        state == Some(HostOrderState::Completed)
+    })
+    .await;
+    let order = host.status_of(&picked).unwrap().order_id;
+    let (reply, settled) = tokio::sync::oneshot::channel();
+    let (done, recorded) = tokio::sync::oneshot::channel();
+    let actor = probe_fleet_server::ledger::Actor {
+        sub: "person-1".to_owned(),
+        role: "Operator".to_owned(),
+    };
+    let command = probe_fleet_server::serve::ServerCommand::SettlePayload {
+        robot_id: robot,
+        aboard: false,
+        record: Some(probe_fleet_server::serve::ActRecord {
+            actor: Some(actor),
+            done,
+        }),
+        reply,
+    };
+    assert!(fleet.commands.try_send(command).is_ok());
+    assert!(settled.await.unwrap().is_ok());
+    tokio::time::timeout(WAIT, recorded).await.unwrap().unwrap();
+    let rows: Vec<serde_json::Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(p) - 'id' - 'at' FROM ledger.robot_payload p \
+          WHERE robot_id = $1 ORDER BY id",
+    )
+    .bind(robot)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [
+            serde_json::json!({
+                "robot_id": robot, "aboard": true, "order_id": order,
+                "actor_sub": null, "actor_role": null
+            }),
+            serde_json::json!({
+                "robot_id": robot, "aboard": false, "order_id": null,
+                "actor_sub": "person-1", "actor_role": "Operator"
+            }),
+        ]
+    );
+    drop(fleet);
 }

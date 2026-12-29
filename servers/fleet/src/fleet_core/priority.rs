@@ -100,14 +100,18 @@ impl FleetCore {
     /// Whether nothing of `mission` has gone to a robot, and none was chosen for it but by its
     /// order. A dispatch the robot has yet to answer has gone out, and so has a drive taken
     /// back to go another way: the mission stays with its robot. Work offered anew, as that of
-    /// a robot taken off the roster, waits again. Held work waits for a person.
+    /// a robot taken off the roster, waits again. Held work waits for a person, and work being
+    /// cancelled for nobody.
     ///
     /// The one judgement of it: what the console counts as unassigned is what takes another
     /// priority.
     #[must_use]
     pub fn awaits_robot(&self, mission: &Mission) -> bool {
         let id = mission.id();
-        if mission.state().is_terminal() || self.held.contains_key(&id) {
+        if mission.state().is_terminal()
+            || self.held.contains_key(&id)
+            || self.withdrawn.contains_key(&id)
+        {
             return false;
         }
         if self.named_missions.contains(&id) {
@@ -119,7 +123,7 @@ impl FleetCore {
     }
 
     /// Whether `task` was sent and no answer to that has settled whether its robot has it.
-    fn answer_due(&self, task: &Task) -> bool {
+    pub(super) fn answer_due(&self, task: &Task) -> bool {
         let task = task.id().as_uuid();
         self.unanswered.contains_key(&task) || self.awaited_answers.contains_key(&task)
     }

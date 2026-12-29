@@ -118,12 +118,15 @@ function stuckRobots(t: FleetT, params: Params): Params {
 }
 
 /**
- * A stall behind robots that cannot be told to move, in words: where the robot stands (`at`, none
- * when the fleet names no node or zone) and who is in its way (`in_way`). The others in the way are
- * named only where there are some, so a single robot is not named twice.
+ * What keeps a robot from getting on, in words. Behind robots that cannot be told to move: where it
+ * stands (`at`, none when the fleet names no node or zone) and who is in its way (`in_way`), the
+ * others in the way only where there are some, so a single robot is not named twice. For one that
+ * moves and gets no nearer: the robot it last gave way to (`gave_way`), none when the fleet names none.
  */
-function stuckStall(t: FleetT, params: Params): Params {
-  if (!params?.stuck) return params;
+function stallWords(t: FleetT, params: Params): Params {
+  if (!params?.stuck) {
+    return { ...params, gave_way: params?.holders ? t('alarm.lastGaveWay', { holders: params.holders }) : '' };
+  }
   const { nodes, zones, holders = '' } = params;
   const stuck = stuckRobots(t, params)?.stuck ?? params.stuck;
   const at = nodes ? t('alarm.stuckAt.nodes', { nodes }) : zones ? t('alarm.stuckAt.zones', { zones }) : '';
@@ -177,18 +180,69 @@ function settingNames(t: FleetT, params: Params): Params {
   return { ...params, path: words.join(', ') };
 }
 
+/** Why work broke off, in words (`reason`); a code this build has no words for reads as sent. */
+function breakReason(t: FleetT, params: Params): Params {
+  if (!params?.reason) return params;
+  return { ...params, reason: t(`held.causes.${params.reason}`, { defaultValue: params.reason }) };
+}
+
+/**
+ * Who failed the work of an order that was given out too often, in words (`failed_by`): one robot
+ * again and again, or several one after another, which is laid to the place they failed at.
+ */
+function failedBy(t: FleetT, params: Params): Params {
+  if (!params?.robots) return params;
+  const { robots, times } = params;
+  const reason = breakReason(t, params)?.reason;
+  const detail = [
+    robots,
+    ...(times ? [t('alarm.failedBy.times', { times })] : []),
+    ...(reason ? [t('alarm.failedBy.last', { reason })] : []),
+  ].join(' · ');
+  const robot_count = robots.split(', ').length;
+  const failed_by = robot_count > 1 ? t('alarm.failedBy.many', { robot_count, detail }) : t('alarm.failedBy.one', { detail });
+  return { ...params, failed_by };
+}
+
+/**
+ * The slots a robot and its model do not both name, in words (`apart`): each side only where it has
+ * some, the fleet writing `-` for none.
+ */
+function slotsApart(t: FleetT, params: Params): Params {
+  const named = (slots: string | undefined) => (slots && slots !== '-' ? slots : null);
+  const robot = named(params?.robot_only);
+  const model = named(params?.model_only);
+  const apart = [
+    ...(robot ? [t('alarm.deckApart.robot', { slots: robot })] : []),
+    ...(model ? [t('alarm.deckApart.model', { slots: model })] : []),
+  ].join(' · ');
+  return { ...params, apart };
+}
+
+/** What robots are connected over, by its name (`medium`). */
+function mediumName(t: FleetT, params: Params): Params {
+  if (!params?.medium) return params;
+  return { ...params, medium: t(`signalMap.media.${params.medium}`, { defaultValue: params.medium }) };
+}
+
 /** Codes with values the console puts into words before the sentence takes them. */
 const WORDED_VALUES: Readonly<Record<string, (t: FleetT, params: Params) => Params>> = {
   fleet_order_behind_idle: waitingOrders,
   fleet_port_protocol_missing: waitingOrders,
   fleet_robot_pio_missing: waitingOrders,
   fleet_route_unavailable: waitingOrders,
+  order_failed: failedBy,
+  order_given_again: breakReason,
+  order_keeps_breaking_off: breakReason,
+  order_partially_completed: failedBy,
   robot_charge_failed: chargeFailReason,
   robot_charge_trip_late: tripDrain,
   robot_charge_waiting: chargerHolders,
-  robot_drive_stalled: stuckStall,
+  robot_deck_mismatch: slotsApart,
+  robot_drive_stalled: stallWords,
   robot_settings_refused: settingNames,
   robot_settings_unsupported: settingNames,
+  signal_dead_zone_found: mediumName,
 };
 
 /** A robot's id as the fleet writes it into a sentence value, alone or with a reason: `<id> (silent)`. */
@@ -272,6 +326,8 @@ const FLAG_VARIANTS: Readonly<Record<string, string>> = {
  * tells one alarm from another under the same code, whatever `variant` says beside it.
  */
 const PRESENT_VARIANTS: Readonly<Record<string, string>> = {
+  order_failed: 'robots',
+  order_partially_completed: 'robots',
   robot_drive_stalled: 'stuck',
   robot_task_mismatch: 'moved_m',
 };

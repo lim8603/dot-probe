@@ -321,6 +321,7 @@ mod tests {
                 software_features: Vec::new(),
                 counters_chain_id: String::new(),
                 host_id: String::new(),
+                slots: Vec::new(),
             }),
             announcement: 1,
             report: HandoverReport::default(),

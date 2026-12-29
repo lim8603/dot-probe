@@ -318,6 +318,7 @@ export function HeldList({
                       fullWidth
                       size="small"
                       variant={awaitsId ? 'outlined' : 'contained'}
+                      color={awaitsId ? 'inherit' : 'primary'}
                       disabled={!row.can_resume}
                       data-held-resume
                       onClick={(e) => {

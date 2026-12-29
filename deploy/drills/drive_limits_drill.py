@@ -2,16 +2,18 @@
 
 The dev stack's first robot carries one order after another in its own cell, the
 same pick and drop each time, and only the payload changes: a heavy pallet with
-no number of its own, a drum whose site tag holds the jerk down and declares a
-vibration band, and a payload type the solution does not declare. While each one
-runs, the drill asks the fleet for the limits the robot reports
+no number of its own, and a drum whose site tag holds the jerk down and declares a
+vibration band. An order of a payload type the solution does not declare goes
+first, and no robot is to move for it (ADR-086). While each of the others runs, the
+drill asks the fleet for the limits the robot reports
 (`GET /robots/{id}/drive-limits`) and keeps what it reported laden; at the end
 it prints a table of each order's time and those limits.
 
-Expectations: every order completes; the robot reports its limits with the
+Expectations: the order of the undeclared type is refused, and every other
+completes; the robot reports its limits with the
 settings in (`without_settings` false); laden with the pallet its gross mass
 slows the acceleration (`gross_mass`, load mass known); with the drum the tag
-sets the jerk; with the undeclared type the load counts as the rating.
+sets the jerk.
 
 Needs the Docker data tier, `grpcurl` on PATH, and the seed applied with its
 drive facts and payloads:
@@ -37,7 +39,8 @@ from robot_sim_orders import CELLS, ENDED, grpc, handovers, last_frame_robots, s
 SOLUTION = "http://127.0.0.1:8080"
 FLEET_HTTP = "http://127.0.0.1:8081"
 # The seed's payloads (-DriveLimits) and one the solution does not declare.
-LOADS = ["drill-pallet", "drill-drum", "drill-undeclared"]
+LOADS = ["drill-pallet", "drill-drum"]
+UNDECLARED = "drill-undeclared"
 
 
 def http(method: str, url: str, token: str | None = None, body: dict | None = None) -> dict:
@@ -53,6 +56,35 @@ def http(method: str, url: str, token: str | None = None, body: dict | None = No
 def token() -> str:
     return http("POST", f"{SOLUTION}/api/v1/auth/login",
                 body={"username": "developer", "password": "developer"})["fleet_token"]
+
+
+def submit(cell: dict, load: str) -> dict:
+    """Orders the cell's pick and drop of `load`; the fleet's answer."""
+    return grpc("SubmitOrder", {
+        "order_source": "MES",
+        "envelope": {"message_id": str(uuid.uuid4())},
+        "source_zone_id": cell["pick"], "dest_zone_id": cell["drop"],
+        "payload_type": load,
+        "steps": [{"kind": "STEP_PICK", "target": cell["pick"]},
+                  {"kind": "STEP_DROP", "target": cell["drop"]}],
+    })
+
+
+def refused_undeclared(cell: dict) -> list[str]:
+    """What failed of an order of a type nobody declared being refused for that."""
+    order = submit(cell, UNDECLARED).get("orderId")
+    if not order:
+        return [f"{UNDECLARED}: the order was not taken to be judged"]
+    status = {}
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and status.get("state") not in ENDED:
+        status = grpc("GetOrderStatus", {"order_id": order})
+        time.sleep(0.5)
+    said = (status.get("state"), status.get("rejectionReason"))
+    print(f"{UNDECLARED}: {' '.join(str(word) for word in said)}")
+    if said == ("ORDER_REJECTED", "REJECTION_UNKNOWN_PAYLOAD_TYPE"):
+        return []
+    return [f"{UNDECLARED}: expected refused as an unknown payload type, got {said}"]
 
 
 def axis(report: dict, name: str) -> str:
@@ -96,16 +128,10 @@ def main() -> int:
     failures = []
     if idle.get("without_settings"):
         failures.append("the robot drives without the settings its fleet hands it")
+    failures += refused_undeclared(cell)
     rows = []
     for load in LOADS:
-        answer = grpc("SubmitOrder", {
-            "order_source": "MES",
-            "envelope": {"message_id": str(uuid.uuid4())},
-            "source_zone_id": cell["pick"], "dest_zone_id": cell["drop"],
-            "payload_type": load,
-            "steps": [{"kind": "STEP_PICK", "target": cell["pick"]},
-                      {"kind": "STEP_DROP", "target": cell["drop"]}],
-        })
+        answer = submit(cell, load)
         if not answer.get("success"):
             failures.append(f"{load}: order refused: {answer}")
             continue
@@ -158,8 +184,6 @@ def main() -> int:
         elif load == "drill-drum":
             if "tag:drill-liquid" not in axis(laden, "jerk_mps3"):
                 failures.append(f"{load}: expected the tag to set the jerk, got {laden}")
-        elif (laden.get("load_mass") or {}).get("kind") != "assumed_rated":
-            failures.append(f"{load}: expected the rating for a load not declared, got {laden}")
 
     print()
     print("| load | time s | load mass | speed | accel | decel | jerk |")

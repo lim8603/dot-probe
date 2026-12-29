@@ -98,6 +98,8 @@ pub struct UpsertPayloadInstance {
     /// An instance-tracked payload type. On update it must be the unit's current
     /// type; moving a unit to another type is `PUT /payload-instances/{id}/type`.
     pub payload_id: Uuid,
+    /// The unit's identifier as its label or tag reads. Blanks and control characters around
+    /// it are not kept: robots read the label without them.
     pub serial_number: String,
     #[serde(default = "default_active")]
     pub state: String,
@@ -221,6 +223,21 @@ fn check_uses(count: i32) -> ApiResult<()> {
     Err(ApiError::Validation(format!(
         "usage_count is 0 to {MAX_USES}"
     )))
+}
+
+/// `raw` as a robot's reading of the unit's label names it: what the fleets tell of a unit
+/// is found by this.
+///
+/// # Errors
+/// 422 for one no label can say.
+fn checked_serial(raw: &str) -> ApiResult<&str> {
+    let id = probe_fleet_interface::payload_identifier(raw);
+    id.ok().flatten().ok_or_else(|| {
+        ApiError::Validation(format!(
+            "serial_number is 1 to {} characters with no control character",
+            probe_fleet_interface::MAX_PAYLOAD_ID_CHARS
+        ))
+    })
 }
 
 fn default_active() -> String {
@@ -500,6 +517,10 @@ async fn create_batch(
     let default_prefix =
         super::settings::batch_prefix(&state.pool, super::settings::BATCH_PREFIX_PAYLOAD).await?;
     let serials = body.serials.serials(&default_prefix)?;
+    let serials = serials
+        .iter()
+        .map(|serial| checked_serial(serial).map(str::to_owned))
+        .collect::<ApiResult<Vec<String>>>()?;
     let mut tx = state.pool.begin().await?;
     require_tracked(&mut tx, body.payload_id).await?;
     let taken: Vec<String> = sqlx::query_scalar(
@@ -536,6 +557,7 @@ async fn create(
     Json(body): Json<UpsertPayloadInstance>,
 ) -> ApiResult<(StatusCode, Json<PayloadInstance>)> {
     check_uses(body.usage_count)?;
+    let serial = checked_serial(&body.serial_number)?;
     let mut conn = state.pool.acquire().await?;
     require_tracked(&mut conn, body.payload_id).await?;
     let row = sqlx::query_as::<_, PayloadInstance>(
@@ -545,7 +567,7 @@ async fn create(
          RETURNING *",
     )
     .bind(body.payload_id)
-    .bind(&body.serial_number)
+    .bind(serial)
     .bind(&body.state)
     .bind(body.usage_count)
     .bind(body.max_usage)
@@ -564,6 +586,7 @@ async fn update(
     Json(body): Json<UpsertPayloadInstance>,
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
+    let serial = checked_serial(&body.serial_number)?;
     let mut tx = state.pool.begin().await?;
     let current: Option<Uuid> =
         sqlx::query_scalar("SELECT payload_id FROM payload_instances WHERE id = $1 FOR UPDATE")
@@ -589,7 +612,7 @@ async fn update(
     )
     .bind(id)
     .bind(body.payload_id)
-    .bind(&body.serial_number)
+    .bind(serial)
     .bind(&body.state)
     .bind(body.max_usage)
     .bind(expected)

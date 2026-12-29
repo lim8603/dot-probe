@@ -1161,6 +1161,10 @@ enum Case {
     Named,
     Unable,
     Early,
+    /// The idle robot broke this very work off just now.
+    BrokeOffNow,
+    /// It did so before, and has waited since.
+    BrokeOffBefore,
 }
 
 /// A drive from `A` to `B` held short of `M` by an idle robot there with
@@ -1198,11 +1202,8 @@ fn take_back_case(case: Case) -> Option<(Vec<(Uuid, bool)>, Uuid)> {
     // Held short of `M`, with no wait node for the idle robot there and
     // no way round it.
     core.clock.advance(DEFAULT_DRIVE_STALL_TIMEOUT_MS).unwrap();
-    let since = if case == Case::Early {
-        core.clock.sim_time_ms()
-    } else {
-        0
-    };
+    let now = core.clock.sim_time_ms();
+    let since = if case == Case::Early { now } else { 0 };
     core.unpushed.insert(idle);
     core.node_waits.insert(
         driver,
@@ -1225,6 +1226,8 @@ fn take_back_case(case: Case) -> Option<(Vec<(Uuid, bool)>, Uuid)> {
             let mission = core.mission_of_task(task).expect("a mission");
             core.named_missions.insert(mission);
         }
+        Case::BrokeOffNow => core.broke_off_at(idle, now),
+        Case::BrokeOffBefore => core.broke_off_at(idle, 0),
         _ => {}
     }
     let at_a = RobotInput {
@@ -1247,7 +1250,7 @@ fn take_back_case(case: Case) -> Option<(Vec<(Uuid, bool)>, Uuid)> {
         handshake: None,
         attempt: 0,
     };
-    let d = core.begin_tick(&[
+    let mut d = core.begin_tick(&[
         RobotInput {
             task_events: vec![let_go],
             reported_executing: None,
@@ -1255,6 +1258,13 @@ fn take_back_case(case: Case) -> Option<(Vec<(Uuid, bool)>, Uuid)> {
         },
         at_m(true),
     ]);
+    if case == Case::BrokeOffBefore {
+        assert!(d.dispatches.is_empty(), "offered to the other first");
+        core.clock
+            .advance(crate::fleet_core::WAIT_RETRY_MS)
+            .unwrap();
+        d = core.begin_tick(&[input(driver, 0.0, 0.0, true), at_m(true)]);
+    }
     Some(
         d.dispatches
             .iter()
@@ -1268,13 +1278,21 @@ fn take_back_case(case: Case) -> Option<(Vec<(Uuid, bool)>, Uuid)> {
 /// drive-stall limit and with no way round, is taken back while nothing of
 /// its work is done, and goes to the idle robot, whose next work it was.
 /// One whose robot carries a payload, one an order named its robot for,
-/// one the idle robot cannot do, and one within the limit wait instead.
-/// See ADR-104.
+/// one the idle robot cannot do, or broke off just now, and one within the
+/// limit wait instead. See ADR-104.
 #[test]
 fn a_drive_held_behind_an_idle_robot_with_nowhere_to_go_is_taken_back() {
-    let (sent, idle) = take_back_case(Case::Taken).expect("taken back");
-    assert_eq!(sent, [(idle, true)], "the idle robot takes the drive");
-    for case in [Case::Laden, Case::Named, Case::Unable, Case::Early] {
+    for case in [Case::Taken, Case::BrokeOffBefore] {
+        let (sent, idle) = take_back_case(case).expect("taken back");
+        assert_eq!(sent, [(idle, true)], "the idle robot takes the drive");
+    }
+    for case in [
+        Case::Laden,
+        Case::Named,
+        Case::Unable,
+        Case::Early,
+        Case::BrokeOffNow,
+    ] {
         assert!(take_back_case(case).is_none(), "{case:?} waits");
     }
 }
@@ -3493,6 +3511,7 @@ fn a_failed_order_is_noted_with_a_warning_and_stands_as_no_alarm() {
     let leg1 = d1.dispatches[0].task_uuid;
     core.confirm_dispatch(leg1, robot);
     core.finish_tick();
+    core.on_its_last_try();
 
     // Fail that leg → the mission fails → the order fails.
     let mut failed = input(robot, 0.0, 0.0, true);

@@ -20,6 +20,8 @@ Seed once, then start the stack (again) and run the scenes:
   unread        nothing read: a person enters the id the order names and it goes on
   unread-other  a person enters another id: it is another payload from then on
   restart       another payload, with the fleet alone started again while it is held
+  spaced        the payload the order names, its id sent with blanks on either side: it is that
+                payload, carried and completed
 
 Transfers that fail, on the fork at the conveyors of its cell (--robot CONDUIT-02 for the
 conveyor robot). The ports are told how to behave as the scene goes, and a person's hands on
@@ -61,6 +63,9 @@ a person ends, on the robot of --robot (one with a label reader):
   withdrawn-away    an order that sends the robot to a wait node first, withdrawn on the drive from
                     there to the pick: it is taken, and the payload is at the port of the pick. A wait
                     node has to be free, with the robot not at it
+  silent-hold       the robot falls silent with the payload aboard and stops where it is: a person is
+                    offered to have the work held, holds it and settles it with nothing heard of the
+                    robot. Heard again, the robot takes the next order
   id-in-dock        the id entered for a payload that hangs in the dock: the robot refuses to come
                     out, the mission is held again, and finished from between
 
@@ -81,9 +86,10 @@ from drill_common import psql, solution_sql
 from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
 from order_upstream import Upstream
 from pio_step_drill import Stream, held_for
-from robot_sim_orders import ENDED, grpc, stack
+from robot_sim_orders import ENDED, REPO, grpc, stack
 
 ROBOT_SIM = "http://127.0.0.1:21111"
+ROBOT_LOG = REPO / "storages" / "local-stack" / "robot-sim.log"
 FORK, CONVEYOR = "CONDUIT-01", "CONDUIT-02"
 RACK, UPPER = "pl-5-A1", "pl-5-A1-L2"
 IN, OUT = "pl-3-A1", "pl-4-A1"
@@ -110,6 +116,7 @@ class World:
         self.upstream.start()
         self.robots: dict[str, dict] = {}
         self.alarms: list[dict] = []
+        self.missions: list[dict] = []
         self.raised: dict[str, float] = {}
         self.failed: list[str] = []
         self.pump()
@@ -128,6 +135,7 @@ class World:
                 continue
             for robot in frame["robots"]:
                 self.robots[robot["serial_number"]] = robot
+            self.missions = frame.get("missions") or []
             self.alarms = frame.get("alarms") or []
             for alarm in self.alarms:
                 key = f"{alarm.get('source') or 'fleet'} {alarm.get('code')}"
@@ -276,6 +284,14 @@ def match(w: World) -> None:
     end = w.ended(order, 180)
     w.check("completed", end.get("state") == "ORDER_COMPLETED", end.get("state"))
     w.check("the payload read is the one named", identity(end) == "PAYLOAD_IDENTITY_MATCH", end.get("payloadIdentity"))
+    w.closes(order)
+
+
+def spaced(w: World) -> None:
+    order = w.order(FORK, RACK, UPPER, f"  {NAMED} ")
+    end = w.ended(order, 240)
+    w.check("completed", end.get("state") == "ORDER_COMPLETED", end.get("state"))
+    w.check("read as the payload it names", identity(end) == "PAYLOAD_IDENTITY_MATCH", identity(end))
     w.closes(order)
 
 
@@ -550,6 +566,17 @@ def put_down(w: World, order: str) -> int:
     return len({*rows, *solution_sql(query % "payload_moves").split()})
 
 
+def drops_done(w: World, order: str) -> int:
+    """How many drops of `order` its robot ended well, by the robot's own log: a payload nobody read
+    is no unit whose moves are told of."""
+    missions = w.status(order).get("linkedMissionIds") or []
+    with ROBOT_LOG.open(encoding="utf-8", errors="replace") as log:
+        lines = log.readlines()
+    drops = {line.split("took task ")[1].split()[0] for line in lines
+             if "(drop) of mission" in line and any(m in line for m in missions)}
+    return sum(f"task {drop} done" in line for drop in drops for line in lines)
+
+
 def restart_fleet(w: World) -> None:
     w.say("the fleet alone is started again")
     models = ["scan-fork.toml", "scan-fork.toml" if reads(w, CONVEYOR) else "scan-conveyor.toml"]
@@ -587,8 +614,10 @@ def instances(w: World) -> None:
     site = units()[named]["place_solution_id"]
     for round_, (kind, place) in enumerate((("port", drop), ("unknown", None)), 1):
         if kind == "unknown":
-            http("PUT", f"{SOLUTION}/api/v1/payload-instances/{units()[named]['id']}/tracking", access(),
-                 {"place": {"kind": "port", "id": pick, "solution_id": site}})
+            unit = units()[named]
+            http("PUT", f"{SOLUTION}/api/v1/payload-instances/{unit['id']}/tracking", access(),
+                 {"place": {"kind": "port", "id": pick, "solution_id": site},
+                  "seen_last_tracked_at": unit["last_tracked_at"]})
             w.say(f"a person says {named} is at {pick}")
         w.cause(serial, "scan_other_id", {"id": OTHER})
         order = w.order(serial, pick, drop, named)
@@ -678,7 +707,8 @@ def near_dock_drop(w: World) -> None:
     w.check("it refused no work", "fleet_dispatch_refused" not in w.codes(serial), sorted(w.codes(serial)))
     completes(w, order)
     told_place(w, order, "PAYLOAD_PLACE_DESTINATION", drop)
-    w.check("the unit is put down once", put_down(w, order) == 1, put_down(w, order))
+    count = put_down(w, order) if reads(w, serial) else drops_done(w, order)
+    w.check("the unit is put down once", count == 1, count)
 
 
 def drop_wrong(w: World, then: str | None = None) -> None:
@@ -726,6 +756,38 @@ def withdrawn_away(w: World) -> None:
     told_place(w, order, "PAYLOAD_PLACE_ORIGIN", pick)
 
 
+def silent_hold(w: World) -> None:
+    serial, (pick, drop) = TRANSFERS, WORKS[TRANSFERS]
+    named = label(pick) if reads(w, serial) else None
+    order = w.order(serial, pick, drop, named)
+    mission = w.wait("planned", lambda: w.status(order).get("linkedMissionIds"), 20)[0]
+    w.need("on its way with the payload", bool(w.wait("it", lambda: w.robots[serial]["load"]
+           and w.robots[serial]["run_state"] == "Navigating" and not w.in_dock(serial), 120)))
+    w.cause(serial, "fleet_link_lost", {"mode": "silent"})
+    w.cause(serial, "estop_pressed", {})
+    try:
+        w.need("the fleet hears nothing of it", bool(w.wait("it", lambda: "robot_comms_lost" in w.codes(serial), 60)))
+
+        def offered() -> bool:
+            return any(m["mission_id"] == mission and m.get("can_hold") for m in w.missions)
+        w.check("a person is offered to have the work held", bool(w.wait("it", offered, 30)))
+        code, _ = w.act({"mission_id": mission}, "hold", None)
+        w.need("a person has it held", code == 200, code)
+        row = w.is_held(order, 5)
+        w.moves_payload("away")
+        code, _ = w.act(row, "settle", {"outcome": "elsewhere", "place": "beside the lane"})
+        w.check("settled with nothing heard of the robot", code == 200, code)
+        w.check("the order failed", w.ended(order, 30).get("state") == "ORDER_FAILED")
+    finally:
+        w.cause(serial, "estop_pressed", None)
+        w.cause(serial, "fleet_link_lost", None)
+    w.wait("it is heard again", lambda: "robot_comms_lost" not in w.codes(serial), 60)
+    w.reset(serial)
+    w.wait("the robot is ready again", lambda: w.robots[serial]["fault"] == "None", 20)
+    w.closes(order)
+    completes(w, w.order(serial, pick, drop, named))
+
+
 def id_in_dock(w: World) -> None:
     order, row = stuck(w)
     row = again(w, order, row, None) or {}
@@ -748,7 +810,7 @@ SCENES = {
     "instances": instances, "instances-restart": instances_restart, "hold": hold, "near-dock": near_dock,
     "near-dock-drop": near_dock_drop, "drop-wrong": drop_wrong,
     "drop-wrong-away": lambda w: drop_wrong(w, "W1"), "id-in-dock": id_in_dock,
-    "withdrawn-away": withdrawn_away,
+    "withdrawn-away": withdrawn_away, "silent-hold": silent_hold, "spaced": spaced,
     "drop-robot": lambda w: failed(w, "drop", "midway", "robot", "on_robot"),
     "drop-equipment": lambda w: failed(w, "drop", "midway", "port", "at_equipment"),
     "failed-robot": lambda w: failed(w, "pick", "error:6", None, "on_robot"),

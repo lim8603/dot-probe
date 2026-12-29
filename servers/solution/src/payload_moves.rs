@@ -16,6 +16,10 @@ use uuid::Uuid;
 /// How often the fleets are read.
 pub const PULL_INTERVAL: Duration = Duration::from_mins(1);
 
+/// How long after it stopped a solution's fleet is still read: a few rounds, as one may find
+/// the fleet not answering.
+const READ_AFTER_STOP: Duration = PULL_INTERVAL.saturating_mul(5);
+
 /// Pages read from one fleet in one round at most.
 const PULL_PAGES: usize = 20;
 
@@ -191,7 +195,11 @@ pub async fn pull_fleet(
             }
         };
         pulled.kept.clear();
-        for line in listed.moves {
+        // A fleet lists its lines as it wrote them. Where its clock is ahead each is taken to
+        // be of now, so the one taken in last says where the unit is.
+        let mut lines = listed.moves;
+        lines.sort_by_key(|line| line.at_ms);
+        for line in lines {
             match take(pool, solution, &line).await {
                 Ok(done) => {
                     if let Taken::Recorded { used_up: true, .. } = done {
@@ -215,15 +223,26 @@ pub async fn pull_fleet(
 /// The lines kept from each solution's fleet's last answer, not yet named to it.
 type Named = std::collections::HashMap<Uuid, Vec<String>>;
 
-/// Reads the fleet of every solution that runs or is stopping: the last work of one that
-/// stops is written as it goes.
-async fn pull(pool: &PgPool, named: &mut Named) {
-    let solutions: Vec<Uuid> = match sqlx::query_scalar(
-        "SELECT id FROM solutions WHERE state LIKE 'Running%' OR state = 'Stopping'",
+/// The solutions whose fleets are read: each that runs or is stopping, and each that stopped
+/// a few rounds ago at most. The last work of one that stops is written as it goes, after the
+/// last read that finds it stopping. A stop itself waits for no read.
+///
+/// # Errors
+/// The database's.
+pub async fn solutions_to_read(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id FROM solutions
+          WHERE state LIKE 'Running%' OR state = 'Stopping'
+             OR (state = 'Stopped' AND updated_at > now() - $1 * interval '1 second')",
     )
+    .bind(READ_AFTER_STOP.as_secs_f64())
     .fetch_all(pool)
     .await
-    {
+}
+
+/// Reads the fleet of each of [`solutions_to_read`].
+async fn pull(pool: &PgPool, named: &mut Named) {
+    let solutions = match solutions_to_read(pool).await {
         Ok(ids) => ids,
         Err(e) => {
             tracing::warn!(error = %e, "could not list running solutions to read payload moves for");

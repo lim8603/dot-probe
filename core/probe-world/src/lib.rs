@@ -23,7 +23,7 @@ pub mod seeded;
 pub mod wasm;
 
 pub use binding::TaskBinding;
-pub use cell_array::{Cell, CellArray, CellArrayError, CellMode};
+pub use cell_array::{BodyOffset, Cell, CellArray, CellArrayError, CellMode};
 pub use entity::{
     ContactOffset, DirectComm, Equipment, LinkDrive, OrientationType, Port, PortDirection,
     ProtocolExecutor, REVERSE_LINK_SUFFIX, RouteLink, RouteNode, Zone, equipment_type,

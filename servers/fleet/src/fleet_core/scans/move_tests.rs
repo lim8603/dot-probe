@@ -7,7 +7,7 @@ use probe_host_interface::HostStepKind::{self, Drop, Move, Pick};
 use probe_host_interface::{HostOrder, HostOrderState, HostOrderStep};
 
 use super::super::refused_cancels::tests::{Run, floor, port};
-use super::super::tests::{equipment_port, handshake_report, pinned};
+use super::super::tests::{equipment_port, handshake_report, pinned, pinned_steps_order};
 use super::super::{ProtocolExecutor, Settlement, Uuid, WorldContext};
 use super::stop_tests::{
     NAMED, WRONG, core_with, declare, picks_and_reads, reading, redirects, restarted, run, run_of,
@@ -187,6 +187,31 @@ fn a_settled_payload_is_where_the_person_says_and_was_not_used() {
     assert_eq!(told(&unread), [""; 0]);
 }
 
+/// The second pick stops before anything is read of its payload: nobody knows which that is,
+/// and the word of where it went says nothing of the one put down before.
+#[test]
+fn a_settlement_of_an_unknown_payload_does_not_move_the_one_before() {
+    let mut run = running(&[
+        (Pick, "P-SRC"),
+        (Drop, "P-DST"),
+        (Pick, "P-SRC"),
+        (Drop, "P-DST"),
+    ]);
+    picks_and_reads(&mut run, NAMED);
+    run.reads = None;
+    run.until("pick", 1);
+    let before = ["loaded C-1 robot", "put_down C-1 port:P-DST +"];
+    assert_eq!(told(&run), before);
+    stops(&mut run);
+    let mission = run.mission();
+    let place = "P-NEW".to_owned();
+    let settled = run
+        .core
+        .settle_held(mission, &Settlement::Elsewhere { place });
+    settled.expect("it is held");
+    assert_eq!(told(&run), before);
+}
+
 /// A run that reads the work back tells the lines it had again, under the same ids, and the
 /// end that comes late is the use.
 #[test]
@@ -318,6 +343,28 @@ fn a_payload_put_down_by_another_order_is_used() {
     }
 }
 
+/// An order that names no payload and a robot to put down what is aboard has its payload where
+/// its drop is too, once a person says that it was taken there.
+#[test]
+fn a_payload_settled_as_delivered_is_at_the_drop_of_whatever_order_had_it() {
+    let mut run = running(&[(Pick, "P-SRC")]);
+    picks_and_reads(&mut run, NAMED);
+    for _ in 0..3 {
+        run.tick();
+    }
+    assert!(run.core.remembers_payload(run.robot), "the pick is over");
+    let steps = vec![(Drop, "P-DST")];
+    run.host = pinned_steps_order(&mut run.core, "MES-DROP", "R-1", steps);
+    run.until("drop", 1);
+    stops(&mut run);
+    let held = run.core.held().keys().next();
+    let mission = held.expect("the drop is held").as_uuid();
+    let settled = run.core.settle_held(mission, &Settlement::Delivered);
+    settled.expect("it is held");
+    let last = told(&run).pop();
+    assert_eq!(last.as_deref(), Some("settled C-1 port:P-DST"));
+}
+
 /// People put the payload of a drop that stopped back on the robot, and one of them says that it
 /// is at the equipment while the robot, in the dock still, reads it aboard. The order does not
 /// end by that and there is no use of the payload; once the robot reads empty there is one.
@@ -433,6 +480,28 @@ fn a_pick_done_over_that_never_went_out_leaves_its_payload_unread() {
     assert!(entered.expect("taken").went_on);
     assert_eq!(run.runs_to_its_end().state, HostOrderState::Completed);
     assert_eq!(uses(&run), 1);
+}
+
+/// Read before a person found it at the equipment after all, and settled before the new pick of
+/// it goes out: the payload is the one that was read.
+#[test]
+fn a_payload_to_be_picked_again_is_settled_as_the_one_that_was_read() {
+    let mut run = run();
+    run.until("pick", 1);
+    let pick = run.on.as_ref().expect("on the pick").0;
+    run.reads = Some(reading(pick, NAMED));
+    stops(&mut run);
+    found(&mut run, PayloadFound::OnRobot);
+    run.tick();
+    let (drive, _) = run.on.take().expect("the drive");
+    run.fails(drive, "blocked", None);
+    run.tick();
+    found(&mut run, PayloadFound::AtEquipment);
+    held_for_want_of_a_radio(&mut run, "P-SRC", "M");
+    let mission = run.mission();
+    let settled = run.core.settle_held(mission, &Settlement::ReturnedToOrigin);
+    settled.expect("it is held");
+    assert_eq!(told(&run), ["settled C-1 port:P-SRC"]);
 }
 
 // ── Sent on by a person ─────────────────────────────────────────────────

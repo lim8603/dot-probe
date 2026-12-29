@@ -803,6 +803,69 @@ fn change_order_priority_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn order_endings_doc() {}
 
+/// `GET /signal/cells` — how good the robots' wireless is over the floor the fleet runs on, cell
+/// by cell and medium: a map to look at, by which nothing is decided (ADR-110). Any access token.
+///
+/// Added to every few minutes, and read anew at most once a minute.
+#[utoipa::path(
+    get,
+    path = "/signal/cells",
+    params(
+        ("days" = Option<u32>, Query, description = "UTC days up to today, today counted; 7 when absent, at most as many as are kept (90 unless the host set another)"),
+        ("medium" = Option<crate::signal_map::SignalMedium>, Query, description = "Only what was gathered over this medium; every one when absent")
+    ),
+    responses(
+        (status = 200, description = "The cells, the worst first, at most 20000.", body = wire::SignalCells),
+        (status = 400, description = "A parameter that does not parse", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 500, description = "The query failed or took too long", body = ErrorBody),
+        (status = 503, description = "The order ledger is off or not reached", body = ErrorBody)
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn signal_cells_doc() {}
+
+/// `GET /signal/zones` — the dead zones: cells that touch where the robots' reports break off or
+/// the signal is too weak for a link to hold (ADR-110). Any access token.
+#[utoipa::path(
+    get,
+    path = "/signal/zones",
+    params(
+        ("days" = Option<u32>, Query, description = "UTC days up to today, today counted; 7 when absent, at most as many as are kept (90 unless the host set another)"),
+        ("medium" = Option<crate::signal_map::SignalMedium>, Query, description = "Only what was gathered over this medium; every one when absent")
+    ),
+    responses(
+        (status = 200, description = "The zones, the one with the most drops first, at most 200.", body = wire::SignalZones),
+        (status = 400, description = "A parameter that does not parse", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 500, description = "The query failed or took too long", body = ErrorBody),
+        (status = 503, description = "The order ledger is off or not reached", body = ErrorBody)
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn signal_zones_doc() {}
+
+/// `GET /signal/drops` — where and when robots' reports broke off, the newest first (ADR-110).
+/// Any access token.
+#[utoipa::path(
+    get,
+    path = "/signal/drops",
+    params(
+        ("days" = Option<u32>, Query, description = "UTC days up to today, today counted; 7 when absent, at most as many as are kept (90 unless the host set another)"),
+        ("medium" = Option<crate::signal_map::SignalMedium>, Query, description = "Only what was gathered over this medium; every one when absent"),
+        ("limit" = Option<u32>, Query, description = "Max drops (default 500, clamped to 1..=2000)")
+    ),
+    responses(
+        (status = 200, description = "The link drops, the newest first.", body = wire::SignalDrops),
+        (status = 400, description = "A parameter that does not parse", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 500, description = "The query failed or took too long", body = ErrorBody),
+        (status = 503, description = "The order ledger is off or not reached", body = ErrorBody)
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn signal_drops_doc() {}
+
 /// `GET /status` — where this fleet run stands in its boot sequence
 /// (TASK-193). Any access token reads.
 #[utoipa::path(
@@ -895,7 +958,7 @@ fn submit_order_doc() {}
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, `/missions/{id}/hold` has one held whose robot is not at it, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them, `/missions/{id}/payload-id` says which payload one of them has and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099), `/robots/{id}/settings` what it makes of the settings its model sets (ADR-088) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/robots/{id}/estop` stops one robot, `/estop/release` releases an emergency stop and `/estop/resume` lets the robots go on (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, `/missions/{id}/hold` has one held whose robot is not at it, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them, `/missions/{id}/payload-id` says which payload one of them has and `/orders/endings` counts how orders ended (TASK-169); `/signal/*` maps the robots' wireless signal and where it breaks off (ADR-110); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099), `/robots/{id}/settings` what it makes of the settings its model sets (ADR-088) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/robots/{id}/estop` stops one robot, `/estop/release` releases an emergency stop and `/estop/resume` lets the robots go on (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
         version = env!("CARGO_PKG_VERSION")
     ),
     paths(
@@ -937,6 +1000,9 @@ fn submit_order_doc() {}
         robot_settings_doc,
         redirect_held_doc,
         order_endings_doc,
+        signal_cells_doc,
+        signal_zones_doc,
+        signal_drops_doc,
         unreadable_orders_doc,
         settle_unreadable_doc,
         change_order_priority_doc,
@@ -949,6 +1015,7 @@ fn submit_order_doc() {}
     components(schemas(
         wire::FleetUpdate,
         wire::RobotLive,
+        wire::SlotLive,
         wire::SelfCheckLive,
         wire::CheckStepLive,
         wire::LinkLive,
@@ -1000,6 +1067,7 @@ fn submit_order_doc() {}
         wire::EventCategory,
         wire::MissionLive,
         wire::OrderLive,
+        wire::GivenAgain,
         wire::CancelWaitsFor,
         crate::order::CancelRefused,
         crate::order::CancelRefusalReason,
@@ -1073,6 +1141,15 @@ fn submit_order_doc() {}
         crate::payload_hold::PayloadFound,
         wire::SettleRobotPayload,
         wire::RedirectHeldMission,
+        wire::SignalWindow,
+        wire::SignalCells,
+        wire::SignalCell,
+        wire::SignalZones,
+        wire::SignalZone,
+        wire::SignalDrops,
+        wire::SignalDrop,
+        crate::signal_map::SignalMedium,
+        crate::signal_map::SignalGrade,
         wire::OrderEndingTally,
         wire::OrderEndingCount,
         wire::HeldActCount,
@@ -1097,12 +1174,14 @@ mod tests {
 
     /// Every wire schema must be present in the exported document.
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one flat list of names")]
     fn all_wire_schemas_are_registered() {
         let doc = ApiDoc::openapi();
         let schemas = doc.components.expect("components").schemas;
         for name in [
             "FleetUpdate",
             "RobotLive",
+            "SlotLive",
             "SelfCheckLive",
             "CheckStepLive",
             "LinkLive",
@@ -1177,6 +1256,15 @@ mod tests {
             "SettleHeldMission",
             "SettleRobotPayload",
             "RedirectHeldMission",
+            "SignalWindow",
+            "SignalCells",
+            "SignalCell",
+            "SignalZones",
+            "SignalZone",
+            "SignalDrops",
+            "SignalDrop",
+            "SignalMedium",
+            "SignalGrade",
             "OrderEndingTally",
             "OrderEndingCount",
             "HeldActCount",
@@ -1247,6 +1335,9 @@ mod tests {
             "/estop/resume",
             "/missions/{id}/redirect",
             "/orders/endings",
+            "/signal/cells",
+            "/signal/zones",
+            "/signal/drops",
             "/orders/unreadable",
             "/orders/{id}/settle-unreadable",
             "/orders/{id}/priority",

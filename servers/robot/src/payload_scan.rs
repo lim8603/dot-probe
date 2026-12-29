@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use probe_device::{IdSource, IdentificationCapability};
-use probe_fleet_interface::{ScanRequest, ScanSource};
+use probe_fleet_interface::{ScanRequest, ScanSource, payload_identifier};
 use probe_runtime::{IdentifierReader, ReadOutcome};
 
 /// How long one read may take. A code reader answers within a second and gives up by
@@ -19,11 +19,6 @@ pub const READ_LIMIT: Duration = Duration::from_secs(2);
 /// How long after a read that found nothing the next one starts: the robot drives out
 /// of the dock meanwhile, and a shake or a glare that hid the label passes.
 pub const RETRY_AFTER: Duration = Duration::from_millis(300);
-
-/// The most characters an identifier the robot reports may have. The fleet takes no
-/// order naming a longer one, and a code can hold thousands, which would swell every
-/// state frame that carries the reading.
-pub const MAX_ID_CHARS: usize = 100;
 
 /// How often the robot looks for a read's outcome.
 const LOOK_EVERY: Duration = Duration::from_millis(20);
@@ -119,16 +114,11 @@ pub async fn read(
     })
 }
 
-/// The identifier in what a reader sent, without the control characters readers frame
-/// a code with; `None` for one the fleet carries in no order: blank, over
-/// [`MAX_ID_CHARS`], or with a control character inside. Cut short or cleaned, it
-/// would name another payload.
+/// The identifier in what a reader sent; `None` for one no order could name. It is not sent
+/// on for the fleet to refuse: a code can hold thousands of characters, which would swell
+/// every state frame that carries the reading.
 fn identifier(raw: &str) -> Option<&str> {
-    let id = raw.trim_matches(char::is_control);
-    let named = !id.trim().is_empty()
-        && id.chars().count() <= MAX_ID_CHARS
-        && !id.chars().any(char::is_control);
-    named.then_some(id)
+    payload_identifier(raw).ok().flatten()
 }
 
 /// What a reader must be able to read for `source`; nothing for a source this build
@@ -301,7 +291,7 @@ mod tests {
         for (raw, id) in [
             ("C-1", Some("C-1")),
             ("\u{2}C-1\r\n", Some("C-1")),
-            (" C-1", Some(" C-1")),
+            (" C-1  ", Some("C-1")),
             ("", None),
             ("\r\n", None),
             ("  ", None),
@@ -309,7 +299,7 @@ mod tests {
         ] {
             assert_eq!(identifier(raw), id, "{raw:?}");
         }
-        let longest = "7".repeat(MAX_ID_CHARS);
+        let longest = "7".repeat(probe_fleet_interface::MAX_PAYLOAD_ID_CHARS);
         assert_eq!(identifier(&longest), Some(longest.as_str()));
         assert_eq!(identifier(&format!("{longest}7")), None);
     }

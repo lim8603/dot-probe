@@ -2,12 +2,15 @@
 //! not put down.
 
 use super::super::refused_cancels::tests::{ORDER, Run, core_of};
-use super::super::tests::{handshake_report, tick};
+use super::super::tests::{announcing, handshake_report, tick};
 use super::super::{FleetCore, HoldError, HostOrderState, LadenCancel, RobotInput, Settlement};
 use super::word_tests::{AND_AWAY, PICK_AND_DROP, completes, next, row, says, step, stopped_in};
+use crate::deck::DeclaredSlot;
+use crate::payload_fit::{Carrier, PayloadFacts};
 use crate::payload_hold::PayloadFound::AtEquipment;
-use probe_fleet_interface::HANDSHAKE;
 use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+use probe_fleet_interface::handover::features::PAYLOAD_SLOTS;
+use probe_fleet_interface::{HANDSHAKE, SlotLoad};
 use probe_host_interface::HostStepKind;
 
 /// The clock moves on by a second a step, the tick's own time included.
@@ -103,6 +106,112 @@ fn the_sensor_is_asked_as_the_person_speaks() {
         };
         let said = run.core.resume_from(mission, Some(AtEquipment), &[input]);
         assert_eq!(said.is_ok(), now == Some(false), "{said:?}");
+    }
+}
+
+/// A robot out of contact says nothing new, and what it read last stands until it is heard
+/// again: a payload read aboard then has not been put down by the person's word either.
+#[test]
+fn what_a_robot_read_before_it_fell_silent_stands() {
+    for (load, taken) in [(Some(true), false), (Some(false), true), (None, true)] {
+        for asked_of_none in [false, true] {
+            let mut run = failed_drop(&PICK_AND_DROP);
+            reads(&mut run, 2 * STEP_MS, load);
+            let silent = RobotInput {
+                available: false,
+                silent: true,
+                reported_load: load,
+                ..run.input()
+            };
+            tick(&mut run.core, std::slice::from_ref(&silent));
+            let inputs = if asked_of_none {
+                Vec::new()
+            } else {
+                vec![silent]
+            };
+            let mission = run.mission();
+            let said = run.core.resume_from(mission, Some(AtEquipment), &inputs);
+            let expected = if taken {
+                Ok(run.robot)
+            } else {
+                Err(HoldError::PayloadReadAboard)
+            };
+            assert_eq!(said, expected, "{load:?}");
+            assert_eq!(is_held(&run), !taken);
+        }
+    }
+}
+
+/// `input` of a robot with the slots A1 and A2, whose sensors read as `slots` has them.
+fn by_slot(mut input: RobotInput, slots: [Option<bool>; 2]) -> RobotInput {
+    let names = ["A1", "A2"];
+    input = announcing(input, "b1");
+    input.handover.report.boot_id = Some("b1".into());
+    input.handover.report.handover_boot_id = Some("b1".into());
+    let announce = input.handover.announce.as_mut().expect("announced");
+    announce.software_features = vec![PAYLOAD_SLOTS.to_owned()];
+    announce.slots = names.map(str::to_owned).into();
+    let read = names.iter().zip(slots);
+    input.reported_slot_loads = read.map(|(s, load)| SlotLoad::new(*s, load)).collect();
+    input.reported_load = Some(slots.contains(&Some(true)));
+    input
+}
+
+/// A robot of several slots is asked of the slot the drop is out of: a payload in another says
+/// nothing of the one to be put down, whether or not the robot is heard.
+#[test]
+fn the_slot_of_the_drop_is_asked_and_no_other() {
+    for silent in [false, true] {
+        for (slots, taken) in [
+            ([Some(false), Some(true)], true),
+            ([Some(true), Some(false)], false),
+            ([None, Some(true)], true),
+        ] {
+            let mut run = Run::of(core(), &PICK_AND_DROP);
+            let slot = |id: &str| DeclaredSlot {
+                id: id.to_owned(),
+                enabled: true,
+                body_offset: None,
+                transfer_mrad: Vec::new(),
+            };
+            let carrier = Carrier {
+                slots: vec![slot("A1"), slot("A2")],
+                ..Carrier::default()
+            };
+            run.core.set_payload_facts(PayloadFacts {
+                declared: None,
+                carriers: [(run.robot, carrier)].into(),
+            });
+            run.until("drop", 1);
+            let input = by_slot(run.input(), [Some(true), slots[1]]);
+            tick(&mut run.core, &[input]);
+            let (drop, _) = run.on.take().expect("on it");
+            let task = run.core.find_task_mut(drop).expect("the drop");
+            task.note_slot(Some("A1".to_owned()));
+            let report = handshake_report(TransferPhase::During, PayloadHolder::Unknown);
+            run.fails(drop, HANDSHAKE, Some(report));
+            for _ in 0..2 {
+                let input = by_slot(run.input(), slots);
+                tick(&mut run.core, &[input]);
+            }
+            let aboard = slots[0] == Some(true);
+            let judged = if aboard { "present" } else { "unknown" };
+            assert_eq!(row(&run).judgement, judged, "{slots:?}");
+            let input = RobotInput {
+                available: !silent,
+                silent,
+                ..by_slot(run.input(), slots)
+            };
+            tick(&mut run.core, std::slice::from_ref(&input));
+            let mission = run.mission();
+            let said = run.core.resume_from(mission, Some(AtEquipment), &[input]);
+            let expected = if taken {
+                Ok(run.robot)
+            } else {
+                Err(HoldError::PayloadReadAboard)
+            };
+            assert_eq!(said, expected, "{slots:?}, silent: {silent}");
+        }
     }
 }
 

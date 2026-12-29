@@ -1,6 +1,8 @@
 import i18n, { type BackendModule, type ResourceKey } from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
+import { importLater } from './app/laterFiles';
+import { askUntilHere } from './lib/askAgain';
 import koCommon from './locales/ko/common.json';
 import koFleet from './locales/ko/fleet.json';
 import koAuth from './locales/ko/auth.json';
@@ -56,25 +58,25 @@ export const resources = {
 } as const;
 
 const FETCHED: Record<string, () => Promise<object>> = {
-  en: () => import('./locales/en'),
-  zh: () => import('./locales/zh'),
+  en: () => importLater('locales/en', () => import('./locales/en')),
+  zh: () => importLater('locales/zh', () => import('./locales/zh')),
 };
 
 /**
  * Hands i18next a chosen language's texts. `changeLanguage` waits for them, so the screen turns over
- * whole; if they cannot be fetched it reads Korean until the page is opened again.
+ * whole. While they do not come it reads Korean, and turns over when they do; texts an update of the server
+ * took away come only with a new page.
  */
 const fetchedLanguages: BackendModule = {
   type: 'backend',
   init: () => undefined,
   read: (language, namespace, done) => {
-    const fetched = FETCHED[language]?.() ?? Promise.reject(new Error(`no texts for ${language}`));
+    const load = FETCHED[language];
+    const say = (error: unknown) => console.error(`the ${language} texts did not load`, error);
+    const fetched = load ? askUntilHere(load, say) : Promise.reject(new Error(`no texts for ${language}`));
     fetched.then(
       (texts) => done(null, (texts as Record<string, ResourceKey>)[namespace]),
-      (error: unknown) => {
-        console.error(`the ${language} texts did not load`, error);
-        done(error as Error, false);
-      },
+      (error: unknown) => done(error as Error, false),
     );
   },
 };

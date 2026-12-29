@@ -45,6 +45,7 @@ pub fn equipment_to_pb(step: &EquipmentStep) -> pb::EquipmentStep {
         }),
         slot: step.slot.clone().unwrap_or_default(),
         midway: step.midway,
+        already_docked: step.already_docked,
     }
 }
 
@@ -90,6 +91,7 @@ pub fn equipment_from_pb(step: &pb::EquipmentStep) -> Result<EquipmentStep, Stri
         retries,
         slot: crate::said(&step.slot),
         midway: step.midway,
+        already_docked: step.already_docked,
     })
 }
 
@@ -356,6 +358,7 @@ pub(crate) mod tests {
         EquipmentStep {
             slot: None,
             midway: true,
+            already_docked: true,
             equipment_id: "eq-7".to_owned(),
             port: "out-1".to_owned(),
             contact_node: "n-12".to_owned(),

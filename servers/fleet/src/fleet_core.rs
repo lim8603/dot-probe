@@ -591,6 +591,17 @@ struct NodeHolds {
     /// with there.
     beside_links: HashMap<String, Vec<(Uuid, LinkEnds)>>,
     lanes: HashMap<usize, Vec<(Uuid, Option<bool>)>>,
+    /// The links each robot stands on with no route, for which alone it holds their lanes both
+    /// ways: it sets off by a node at an end of such a link, which it holds as well.
+    stood_on: HashMap<Uuid, Vec<LinkKey>>,
+    /// The robots on their way aside, out of the way of others. See [`Self::leads_away`].
+    giving_way: HashSet<Uuid>,
+    /// The lane each robot waits at the start of, let drive no way into it. See
+    /// [`Self::comes_after`].
+    at_start_of: HashMap<Uuid, usize>,
+    /// The place of each robot that waits in the order they began to. See
+    /// [`FleetCore::by_wait`].
+    turns: HashMap<Uuid, u64>,
     /// Node id → the nodes it interferes with, and for which robots.
     partners: Arc<HashMap<String, Vec<crate::node_pairs::Partner>>>,
     /// Link → the nodes off it a robot driving it interferes with, and for
@@ -639,6 +650,26 @@ struct DriveWatch {
     since_ms: u64,
     /// `None` while the robot gets on.
     blocked: Option<Blocked>,
+}
+
+/// How near the end of its way for work of an order a robot came that the fleet called off it,
+/// to send it aside or round, and for how long it has come no nearer. Driving aside and back, or
+/// round and round, a robot moves all the time and its work does not.
+#[derive(Debug, Clone)]
+struct SentOff {
+    task: Uuid,
+    /// Where that work goes: sent elsewhere, it has another way.
+    to: Option<String>,
+    /// The least of that way it has had left to drive, m.
+    left_m: f64,
+    /// For how long it has come no nearer, ms, but for the time it stood for a reason of its own.
+    no_nearer_ms: u64,
+    /// Up to when that is counted, sim ms.
+    counted_to: u64,
+    /// How often the fleet has called the work off for other robots in that time.
+    times: u32,
+    /// The robots it was last sent off for, as people read them.
+    holders: String,
 }
 
 /// Where a robot stopped that has not got [`stalls::STALL_CLEAR_M`] from there
@@ -715,7 +746,7 @@ impl RouteHead {
 /// arrived stands on the circle's edge, its reported pose a hair either side
 /// of it: judged on the radius alone, a robot stopped at a node may stand at
 /// none, and what it holds or blocks goes unread.
-const NODE_AT_SLACK_M: f64 = 0.05;
+pub(crate) const NODE_AT_SLACK_M: f64 = 0.05;
 
 fn distance(a: &[f64; 2], b: &[f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
@@ -963,6 +994,11 @@ pub const CAPABILITY_MISSING_CODE: &str = "robot_capability_missing";
 /// not among them. Work with that payload is not given to it, other work is, until its
 /// list or the model's slots are put right.
 pub const LOAD_TYPE_UNLISTED_CODE: &str = "robot_load_type_unlisted";
+
+/// A robot says it works its slots by name, and does not name those its model has by the
+/// roster. It is taken for a robot of one slot and told none, until its own model file or
+/// the robot model is put right.
+pub const DECK_MISMATCH_CODE: &str = "robot_deck_mismatch";
 
 /// A robot that names its boot has not announced that boot within
 /// [`ANNOUNCE_GRACE_MS`](crate::readiness::ANNOUNCE_GRACE_MS). It clears once
@@ -1312,11 +1348,11 @@ pub const PORT_PROTOCOL_MISSING_CODE: &str = "fleet_port_protocol_missing";
 pub const ROBOT_PIO_MISSING_CODE: &str = "fleet_robot_pio_missing";
 
 /// Raised for a robot that has kept refusing work sent to it for
-/// [`REFUSAL_ALARM_AFTER_MS`]: the work waits, and its order stays open, until the
-/// robot takes it or the upstream withdraws the order. Work whose payload the robot
-/// has, or may have, the upstream may not withdraw: that is held for a person once the
-/// robot has refused it for [`REFUSAL_HOLD_AFTER_MS`], and the hold's alarm takes this
-/// one's place. Clears once nothing it refused is still offered to it.
+/// [`REFUSAL_ALARM_AFTER_MS`]: the work goes to another robot that can do it, and
+/// otherwise waits, its order open, until the robot takes it or the upstream withdraws the
+/// order. Work whose payload the robot has, or may have, the upstream may not withdraw: that
+/// is held for a person once the robot has refused it for [`REFUSAL_HOLD_AFTER_MS`], and the
+/// hold's alarm takes this one's place. Clears once nothing it refused is still offered to it.
 pub const DISPATCH_REFUSED_CODE: &str = "fleet_dispatch_refused";
 
 /// A restore left unfinished orders in the ledger that this fleet version could
@@ -1702,6 +1738,9 @@ pub struct RobotInput {
     /// The robot's load sensor as its latest report gives it: `Some(true)` a
     /// payload on board, `Some(false)` none, `None` not reported.
     pub reported_load: Option<bool>,
+    /// What each slot's own sensor reads as the robot's latest report gives it; empty from a
+    /// robot that does not work its slots by name.
+    pub reported_slot_loads: Vec<probe_fleet_interface::SlotLoad>,
     /// The robot's last reading of a payload's identifier, as its latest report to
     /// carry one gives it: the same reading comes on every tick. See ADR-115.
     pub last_scan: Option<probe_fleet_interface::ScanReport>,
@@ -1830,16 +1869,18 @@ pub struct DispatchIntent {
     pub spec: TaskSpec,
 }
 
-/// A change an ending order made to what the fleet remembers aboard a robot,
-/// for the robot payload ledger. See ADR-035 Amendment 2.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A change to what the fleet remembers aboard a robot that no person made, for the robot
+/// payload ledger. See ADR-035 Amendment 2.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PayloadMark {
     /// The robot.
     pub robot: Uuid,
-    /// Whether it carries a payload from here on.
+    /// Whether it carries a payload from here on, in whichever slot.
     pub aboard: bool,
-    /// The order whose ending made the change.
-    pub order: Uuid,
+    /// The order whose ending made the change; `None` for one a slot's sensor made.
+    pub order: Option<Uuid>,
+    /// What the slots it changed hold from here on; none for a robot of one slot.
+    pub slots: Vec<SlotMark>,
 }
 
 /// A robot's payload cannot be settled by hand now: its work's own evidence
@@ -2721,7 +2762,7 @@ pub struct FleetCore {
     /// legs cannot be split across robots. Nothing in [`AllocationContext`] can
     /// say "this task, that robot", so the binding is honoured here — the same
     /// place and for the same reason the charge cycle pins its robot.
-    /// Cleared when the mission reaches a terminal state.
+    /// Cleared when the mission reaches a terminal state, or is given out again.
     mission_robot: HashMap<MissionId, Uuid>,
     /// Robots that finish a transfer from midway, as they announce it; see
     /// [`features::TRANSFER_MIDWAY`](probe_fleet_interface::handover::features::TRANSFER_MIDWAY).
@@ -2736,6 +2777,19 @@ pub struct FleetCore {
     /// circuit breakers start counting again. A task completed on the way is
     /// not this.
     mission_successes: Vec<Uuid>,
+    /// Work that broke off before its payload was taken on and was given out again, or whose
+    /// robot kept refusing it, until its mission leaves. See [`given_again`].
+    given_again: BTreeMap<MissionId, given_again::GivenAgain>,
+    /// By mission of [`Self::given_again`] that waits for a robot: those it is not given to
+    /// this tick.
+    kept_off: BTreeMap<MissionId, BTreeSet<Uuid>>,
+    /// By robot of [`Self::kept_off`]: the capability all but that one have, named once a tick.
+    all_but: BTreeMap<Uuid, CapabilityId>,
+    /// Since when (sim ms) the robot each of these missions' orders name is neither on the
+    /// roster nor heard.
+    robot_absent_since: HashMap<MissionId, u64>,
+    /// See [`Self::take_failures_forgiven`].
+    failures_forgiven: Vec<(Uuid, Uuid)>,
     /// Missions held because their robot may carry the payload. A
     /// held mission stays `Running`, its order stays open and its robot takes
     /// no other work.
@@ -2881,6 +2935,8 @@ pub struct FleetCore {
     sw_update_timeout_ms: u64,
     /// Where each watched robot last made progress, and since when.
     drive_watch: HashMap<Uuid, DriveWatch>,
+    /// How near the end of its way each robot came that was sent off it.
+    sent_off: HashMap<Uuid, SentOff>,
     /// The robots traffic holds this tick, each with the zones it waits for.
     traffic_waits: HashMap<Uuid, Vec<ZoneWait>>,
     /// The robots whose release was held short of another robot's node this
@@ -2995,6 +3051,18 @@ pub struct FleetCore {
     /// What each robot's load sensor reads this tick: whether something is aboard. A
     /// robot without a reading, or out of contact, is not in it.
     loads_read: HashMap<Uuid, bool>,
+    /// The slots of each robot that works by slots, as of this tick. See
+    /// [`slots_of`](Self::slots_of).
+    decks: HashMap<Uuid, Vec<String>>,
+    /// What the sensor of each of those slots reads this tick. A slot without a reading is
+    /// not in it.
+    slots_read: HashMap<Uuid, HashMap<String, bool>>,
+    /// What work now over, or a person, left in each slot of the robots that work by slots,
+    /// or did when it was left there. One of a slot not in it is not known.
+    slots_left: HashMap<Uuid, BTreeMap<String, slots::SlotLeft>>,
+    /// What this run has learned of the robots' payloads with no word of a slot, which a
+    /// ledger reached after boot may hold older news of.
+    learned_since: HashMap<Uuid, slots::LearnedSince>,
     /// Robots whose load sensor read something aboard in their last report, those out
     /// of contact since included.
     last_read_loaded: HashSet<Uuid>,
@@ -3216,6 +3284,7 @@ pub use destination::{DestinationChange, DestinationRefusal};
 mod dispatch;
 mod estops;
 mod give_way;
+mod given_again;
 mod holds;
 mod interrupts;
 mod lifecycle;
@@ -3233,10 +3302,13 @@ mod refused_cancels;
 mod rejoin;
 mod restart_state;
 mod scans;
+mod slots;
 pub use restart_state::SENT_RECORDS;
 #[cfg(test)]
 pub(crate) use scans::core_with_a_use;
 pub use scans::{IdEntered, PAYLOAD_ID_MISMATCH_CODE, PAYLOAD_ID_UNREAD_CODE};
+use slots::{LearnedSince, SlotLeft};
+pub use slots::{SlotAboard, SlotMark};
 mod route_word;
 mod speed_cap;
 mod sw_update;

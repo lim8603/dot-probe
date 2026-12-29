@@ -102,7 +102,9 @@ async fn migrations_create_the_ledger_tables() {
             "payload_moves",
             "pruned_through",
             "robot_counter_rows",
-            "robot_payload"
+            "robot_payload",
+            "signal_cells",
+            "slot_payload"
         ]
     );
 }

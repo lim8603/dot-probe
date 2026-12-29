@@ -126,7 +126,7 @@ impl FleetCore {
             dispatch.spec.load = self.load_at_start(dispatch.robot_id, dispatch.task_uuid);
             dispatch.spec.payload = self.payload_handled_by(&dispatch.spec);
             dispatch.spec.scan = self.scan_asked(inputs, dispatch.robot_id, &dispatch.spec);
-            self.note_sent_out(&dispatch.spec);
+            self.note_sent_out(dispatch.robot_id, &dispatch.spec);
         }
         self.note_what_may_be_held(inputs);
         part.end(Phase::AfterRest);
@@ -229,7 +229,7 @@ impl FleetCore {
         let mut stop_interrupts = self.end_updates_on_stop();
         stop_interrupts.extend(self.settle_work_taken_away(inputs));
         self.watch_holds(inputs);
-        self.signal_order_holds();
+        self.signal_orders(inputs);
         lap.end(Phase::CoreEvents);
 
         // Per-hop traffic gating for robots already moving along a route, after
@@ -386,7 +386,8 @@ impl FleetCore {
             for &task in &tasks {
                 self.forget_task_notes(task);
             }
-            if !held {
+            // Its payload still at the pickup, it goes on with another robot.
+            if !held && !self.give_again(mission_id, cause) {
                 // Read by the ending's place and its equipment failure.
                 self.note_ending(mission_id, cause);
                 if self.missions[i].fail().is_ok() {

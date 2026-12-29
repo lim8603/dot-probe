@@ -27,9 +27,11 @@ use super::{
 use crate::boot::Boot;
 use crate::payload_scan::PayloadRead;
 
+mod follow_on;
 /// A robot moved by hand on its task.
 mod hand_moved;
 mod model_settings;
+mod slots;
 
 const ROBOT: Uuid = Uuid::from_u128(0x5eed);
 const WALL_MS: i64 = 1_760_000_000_000;
@@ -63,6 +65,7 @@ fn link_with(capabilities: &[&str]) -> Link {
             capabilities: capabilities.iter().map(|c| (*c).to_owned()).collect(),
             charges: true,
             senses_load: true,
+            slots: Vec::new(),
             docking: crate::port_work::DockingModel::default(),
             corner_radius: None,
             hardware: HARDWARE,
@@ -118,24 +121,31 @@ fn frame_with(
     alarms: &ActiveAlarms,
     alarm_params: Option<&crate::alarm_params::AlarmParams>,
 ) -> pb::RobotState {
-    link.state(
-        &Observed {
-            pose: Pose::new(1.0, 2.0, 0.5),
-            velocity: RobotVelocity::ZERO,
-            duty,
-            alarms,
-            load: Some(true),
-            utc_offset_s: 9 * 3600,
-            self_check: None,
-            drive: None,
-            field_stand_reach_m: None,
-            counters_revision: None,
-            alarm_params,
-            link: None,
-            ending_for_system_reset: false,
-        },
-        WALL_MS,
-    )
+    link.state(&observed(duty, alarms, alarm_params), WALL_MS)
+}
+
+/// What a robot with nothing else to say senses.
+fn observed<'a>(
+    duty: DutySample,
+    alarms: &'a ActiveAlarms,
+    alarm_params: Option<&'a crate::alarm_params::AlarmParams>,
+) -> Observed<'a> {
+    Observed {
+        pose: Pose::new(1.0, 2.0, 0.5),
+        velocity: RobotVelocity::ZERO,
+        duty,
+        alarms,
+        load: Some(true),
+        slot_loads: &[],
+        utc_offset_s: 9 * 3600,
+        self_check: None,
+        drive: None,
+        field_stand_reach_m: None,
+        counters_revision: None,
+        alarm_params,
+        link: None,
+        ending_for_system_reset: false,
+    }
 }
 
 fn state(link: &Link) -> pb::RobotState {
@@ -283,7 +293,11 @@ fn layout_ref(notice: &BundleNotice) -> pb::LayoutRef {
 
 /// A link handed over for this boot and running on layout `on`.
 pub(super) fn ready(on: &(BundleNotice, Vec<u8>)) -> Link {
-    let mut link = link();
+    made_ready(link(), on)
+}
+
+/// `link` handed over for this boot and running on layout `on`.
+fn made_ready(mut link: Link, on: &(BundleNotice, Vec<u8>)) -> Link {
     let orders = taken(link.take_init(&pb::InitRobot {
         layout_current: Some(notice_pb(&on.0)),
         ..this_boot()
@@ -352,6 +366,7 @@ fn port_task(
     let step = EquipmentStep {
         slot: None,
         midway: false,
+        already_docked: false,
         equipment_id: "stocker-1".into(),
         port: "A1".into(),
         contact_node: "B".into(),
@@ -496,6 +511,7 @@ fn the_state_frame_reports_the_local_offset_in_use_when_it_is_sent() {
                 duty: duty(),
                 alarms: &ActiveAlarms::default(),
                 load: None,
+                slot_loads: &[],
                 utc_offset_s,
                 self_check: None,
                 drive: None,
@@ -1192,7 +1208,7 @@ fn a_reading_rides_every_state_frame_until_the_next_dispatch_is_taken() {
         tries: 2,
     };
     assert_eq!(state(&link).last_scan, None);
-    assert!(link.scanned(one, read.clone()));
+    assert!(link.scanned(one, None, read.clone()));
     let report = pb::ScanReport {
         task_id: task(1),
         attempt: 2,
@@ -1205,7 +1221,10 @@ fn a_reading_rides_every_state_frame_until_the_next_dispatch_is_taken() {
     assert_eq!(state(&link).last_scan.as_ref(), Some(&report));
     assert!(link.completed(one));
     assert_eq!(state(&link).last_scan.as_ref(), Some(&report));
-    assert!(!link.scanned(one, PayloadRead::default()), "off the task");
+    assert!(
+        !link.scanned(one, None, PayloadRead::default()),
+        "off the task"
+    );
     assert_eq!(state(&link).last_scan.as_ref(), Some(&report));
 
     let mut restarted = ready(&on);
@@ -2333,6 +2352,7 @@ fn the_state_frame_names_the_route_node_driven_to_next_and_the_speed_measured() 
             duty: duty(),
             alarms: &ActiveAlarms::NONE,
             load: None,
+            slot_loads: &[],
             utc_offset_s: 0,
             self_check: None,
             drive: None,
@@ -2461,6 +2481,31 @@ fn a_robot_that_does_not_choose_a_slot_refuses_a_named_one() {
     ));
 }
 
+/// A robot of several slots says what each of them senses.
+#[test]
+fn a_robot_of_several_slots_says_what_each_senses() {
+    let on = layout("f1", 2.0);
+    let link = ready(&on);
+    let sensed = [
+        ("left".to_owned(), probe_robot::Load::Present),
+        ("right".to_owned(), probe_robot::Load::Unknown),
+    ];
+    let alarms = ActiveAlarms::default();
+    let seen = Observed {
+        slot_loads: &sensed,
+        ..observed(duty(), &alarms, None)
+    };
+    let said = link.state(&seen, WALL_MS).slot_loads;
+    let said: Vec<_> = said.iter().map(|s| (s.slot.as_str(), s.load())).collect();
+    assert_eq!(
+        said,
+        [
+            ("left", pb::LoadSense::Present),
+            ("right", pb::LoadSense::Unknown)
+        ]
+    );
+}
+
 /// A task's kind and its step's way go together: a pick takes, a drop hands over,
 /// a charge moves nothing; and a robot without a charge contactor charges nowhere.
 #[test]
@@ -2511,17 +2556,17 @@ fn a_robot_refuses_a_pick_while_laden_and_a_drop_while_empty() {
     let on = docked("f1");
     let mut link = ready(&on);
 
-    link.sense_load(Some(true));
+    link.sense_load(None, Some(true));
     assert!(matches!(
         link.offer(&pick(&task(1), both(), &on.0)),
         Dispatch::Refuse(reason) if reason.contains("already carries a payload")
     ));
-    link.sense_load(Some(false));
+    link.sense_load(None, Some(false));
     assert!(matches!(
         link.offer(&port_task(&task(1), TransferDirection::Deliver, both(), &on.0)),
         Dispatch::Refuse(reason) if reason.contains("carries no payload")
     ));
-    link.sense_load(None);
+    link.sense_load(None, None);
     assert!(matches!(
         link.offer(&pick(&task(1), both(), &on.0)),
         Dispatch::Take(_)
@@ -3015,13 +3060,13 @@ fn a_robot_that_refuses_a_setting_takes_its_handover_and_works() {
             path_mm: 500,
             heading_mrad: 785,
         }),
-        drive: None,
         model: serde_json::from_value(serde_json::json!({
             "start_warning": { "warning_ms": 1 },
             "panel": { "long_press_ms": 10_000 },
             "alarms": { "resume_hold_ms": 3_000 },
         }))
         .unwrap(),
+        ..RobotSettings::default()
     };
     let mut link = link();
     let (notice, bytes) = layout("F1", 2.0);
@@ -3502,6 +3547,7 @@ fn every_frame_after_a_system_reset_is_taken_says_the_robot_is_ending_for_it() {
                 duty: duty(),
                 alarms: &ActiveAlarms::default(),
                 load: Some(true),
+                slot_loads: &[],
                 utc_offset_s: 0,
                 self_check: None,
                 drive: None,
@@ -3977,6 +4023,7 @@ fn the_frame_carries_the_field_reach_rounded_up() {
                 duty: duty(),
                 alarms: &ActiveAlarms::NONE,
                 load: None,
+                slot_loads: &[],
                 utc_offset_s: 0,
                 self_check: None,
                 drive: None,
@@ -4279,6 +4326,19 @@ fn a_drive_out_of_a_dock_is_refused_while_the_robot_may_not_leave_it() {
     link.sense_device(true);
     let refused = refusal(&mut link, &navigate(&task(2), "m1", &["B", "A"], &on.0));
     assert_eq!(refused, StaysInDock::DeviceMoves.to_string());
+    let there = pb::DispatchRequest {
+        route: vec!["B".to_owned()],
+        ..charge(&task(3), &on.0)
+    };
+    let contact = link
+        .layouts
+        .node(Some(&bundle_ref(&on.0)), "B")
+        .expect("the contact node");
+    link.sense_pose(Pose::new(contact.0, contact.1, 0.0));
+    assert_eq!(
+        refusal(&mut link, &there),
+        StaysInDock::DeviceMoves.to_string()
+    );
     take(&mut link, &navigate(&task(2), "m1", &["A", "B"], &on.0));
 }
 
@@ -4398,7 +4458,7 @@ fn a_transfer_is_finished_from_midway_only_docked_and_where_the_protocol_takes_i
         let deaf = work(direction, &["B"], false);
         assert_eq!(refused(&mut link, &deaf), MIDWAY_NOT_TAKEN_UP);
         for (n, aboard) in (2..).zip([Some(false), Some(true), None]) {
-            link.load = aboard;
+            link.sense_load(None, aboard);
             let next = pb::DispatchRequest {
                 task_id: task(n),
                 ..here.clone()

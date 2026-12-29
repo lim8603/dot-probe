@@ -738,27 +738,36 @@ async fn async_a_cancelled_order_stops_the_robot_carrying_it() {
     rt.shutdown().await;
 }
 
-/// An order whose work cannot finish must still resolve: a failed task fails
-/// its mission and its order, so the order does not stay open forever.
+/// An order whose work cannot finish must still resolve: two robots fail it on the way to
+/// the pickup, one after the other, and the order does not stay open forever.
 #[tokio::test]
 async fn async_a_failed_task_fails_its_mission_and_its_order() {
     let (graph, zones) = line_world();
     let mut rt = async_runtime(graph, zones);
-    let robot = register_sim(&mut rt, sim_cfg(15, 0.0, 0.0, 8.0));
+    register_sim(&mut rt, sim_cfg(15, 0.0, 0.0, 8.0));
+    register_sim(&mut rt, sim_cfg(16, 10.0, 0.0, 8.0));
 
     rt.submit_order(transport_order("B", "A"), "MES-4")
         .expect("submit order");
 
-    // Let the first leg get under way, then E-stop the robot: the stub reports
+    // Let the first leg get under way, then E-stop its robot: the stub reports
     // its in-flight task as failed.
-    let under_way = drive_until(&mut rt, 60, |rt| {
-        rt.robot_snapshots()
-            .iter()
-            .any(|s| s.robot_id == robot && s.current_task.is_some())
-    })
-    .await;
-    assert!(under_way, "the order should have reached a robot");
-    rt.interrupt_robot(robot, Interrupt::EmergencyStop).await;
+    let at_work = |rt: &FleetRuntime| {
+        let snapshots = rt.robot_snapshots();
+        let its = snapshots.iter().find(|s| s.current_task.is_some());
+        its.map(|s| s.robot_id)
+    };
+    let mut stopped = Vec::new();
+    for _ in 0..2 {
+        assert_eq!(count_event(rt.event_log(), "OrderFailed"), 0, "too early");
+        let under_way = drive_until(&mut rt, 60, |rt| at_work(rt).is_some()).await;
+        assert!(under_way, "the order should have reached a robot");
+        let robot = at_work(&rt).expect("under way");
+        rt.interrupt_robot(robot, Interrupt::EmergencyStop).await;
+        assert!(drive_until(&mut rt, 60, |rt| at_work(rt) != Some(robot)).await);
+        stopped.push(robot);
+    }
+    assert_ne!(stopped[0], stopped[1]);
 
     let resolved = drive_until(&mut rt, 200, |rt| {
         count_event(rt.event_log(), "OrderFailed") > 0

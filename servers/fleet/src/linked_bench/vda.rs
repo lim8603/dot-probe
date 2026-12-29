@@ -327,6 +327,7 @@ impl BenchRobot for VdaRobot {
             deviation: None,
             drive: crate::drive_settings::ModelDrive::default(),
             settings: crate::robot_settings::DeclaredSettings::default(),
+            slots: Vec::new(),
             model_id: None,
             footprint: self.size.map(|(length_m, width_m)| Footprint {
                 length_m,

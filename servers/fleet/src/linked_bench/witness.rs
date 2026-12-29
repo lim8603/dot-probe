@@ -72,6 +72,8 @@ struct TakenOver {
     at: Instant,
     /// It was out of reach by then.
     out_of_reach: bool,
+    /// When the person gave it back; `None` while the person has it.
+    given_back: Option<Instant>,
 }
 
 struct Heard {
@@ -190,13 +192,21 @@ impl Witness {
         let at = clock::now();
         let mut seen = self.seen();
         seen.by_hand.insert(robot);
-        seen.taken_over
-            .insert(robot, TakenOver { at, out_of_reach });
+        let taken_over = TakenOver {
+            at,
+            out_of_reach,
+            given_back: None,
+        };
+        seen.taken_over.insert(robot, taken_over);
     }
 
     /// The person who has `robot` gives it back.
     pub(super) fn is_given_back(&self, robot: Uuid) {
-        self.seen().by_hand.remove(&robot);
+        let mut seen = self.seen();
+        seen.by_hand.remove(&robot);
+        if let Some(taken_over) = seen.taken_over.get_mut(&robot) {
+            taken_over.given_back = Some(clock::now());
+        }
     }
 
     /// A step after which `robot` is at `at`, with the last a fleet heard of it.
@@ -429,8 +439,9 @@ impl Seen {
     }
 
     /// Whether no fleet could know that `robot` was where another is in it, the two being at
-    /// `met`: a person took it over out of reach, no word of it got to a fleet since, and
-    /// they met clear of all the fleet has to keep from others for a robot it does not hear.
+    /// `met`: a person took it over out of reach and no word of it got to a fleet since, or
+    /// the last that did was said with the person still driving it, and they met clear of all
+    /// the fleet has to keep from others for a robot it does not hear.
     /// That is where it said it was, believed or not, and the way it was let onto. What is
     /// not known for sure counts against it: a defect of the fleet's must not pass for this.
     fn is_unknowable(&self, robot: Uuid, met: [(f64, f64); 2]) -> bool {
@@ -443,8 +454,10 @@ impl Seen {
         };
         let clear_of = |way: &[(f64, f64)]| met.iter().all(|at| off_way(*at, way) > TOUCH_M);
         let mut ways = self.ways.iter().filter(|way| way.robot == robot);
-        taken_over.out_of_reach
-            && heard.word.at < taken_over.at
+        let unheard_since = taken_over.out_of_reach && heard.word.at < taken_over.at;
+        let heard_in_hand = heard.word.at >= taken_over.at
+            && taken_over.given_back.is_some_and(|at| heard.word.at < at);
+        (unheard_since || heard_in_hand)
             && clear_of(&[said])
             && heard.before.is_none_or(|before| clear_of(&[before]))
             && ways.all(|way| clear_of(&way.points[..way.let_on.min(way.points.len())]))

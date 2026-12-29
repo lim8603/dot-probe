@@ -55,6 +55,9 @@ pub struct JobTemplate {
     pub description: Option<String>,
     /// Sequential steps (a JSON array), each `{ kind, ... }`.
     pub mission_skeleton: Value,
+    /// Payload type an order from the template carries (`payloads.id`): the fleet judges
+    /// the order by it as it does a transport. `null` = none said, and it judges none.
+    pub payload_id: Option<Uuid>,
     /// Organization label (ADR-030) — a filter aid, not an access boundary.
     pub organization_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
@@ -92,6 +95,8 @@ pub struct JobTemplateVersion {
     pub name: String,
     pub description: Option<String>,
     pub mission_skeleton: Value,
+    /// Payload type this version named; it may have been deleted since.
+    pub payload_id: Option<Uuid>,
     /// The version this one re-published, when it came from a restore.
     pub restored_from: Option<i32>,
     pub created_by: Option<Uuid>,
@@ -118,6 +123,10 @@ pub struct UpsertJobTemplate {
     pub description: Option<String>,
     #[serde(default = "empty_array")]
     pub mission_skeleton: Value,
+    /// Payload type an order from the template carries; it must exist. `null` or omitted
+    /// = none said, also where the template said one before.
+    #[serde(default)]
+    pub payload_id: Option<Uuid>,
     /// Organization label; `null` clears it.
     pub organization_id: Option<Uuid>,
 }
@@ -191,7 +200,20 @@ fn validate_skeleton(skeleton: &Value) -> ApiResult<()> {
     Ok(())
 }
 
-/// The job templates a solution runs, as `(id, name, skeleton)` ordered by id.
+/// One job template as a solution runs it.
+#[derive(Debug, FromRow)]
+pub(crate) struct RuntimeTemplate {
+    pub id: Uuid,
+    pub name: String,
+    pub mission_skeleton: Value,
+    /// The payload type its orders carry; `None` = none said.
+    pub payload_id: Option<Uuid>,
+    /// That type's name, the key orders and the fleet know it by; `None` beside a
+    /// `payload_id` = the type is gone.
+    pub payload_name: Option<String>,
+}
+
+/// The job templates a solution runs, ordered by id.
 ///
 /// A draft runs the templates it declares, at their head: what it simulates is
 /// what promotion pins. A live or retired solution runs the versions it pinned
@@ -199,12 +221,12 @@ fn validate_skeleton(skeleton: &Value) -> ApiResult<()> {
 ///
 /// # Errors
 /// The database's.
-pub(crate) async fn runtime_skeletons(
+pub(crate) async fn runtime_templates(
     pool: &sqlx::PgPool,
     lifecycle: &str,
     declared: &Value,
     pins: &Value,
-) -> Result<Vec<(Uuid, String, Value)>, sqlx::Error> {
+) -> Result<Vec<RuntimeTemplate>, sqlx::Error> {
     if lifecycle == "draft" {
         let ids: Vec<Uuid> = declared
             .as_array()
@@ -217,27 +239,29 @@ pub(crate) async fn runtime_skeletons(
             })
             .unwrap_or_default();
         return sqlx::query_as(
-            "SELECT id, name, mission_skeleton FROM job_templates WHERE id = ANY($1) ORDER BY id",
+            "SELECT j.id, j.name, j.mission_skeleton, j.payload_id, p.name AS payload_name
+               FROM job_templates j LEFT JOIN payloads p ON p.id = j.payload_id
+              WHERE j.id = ANY($1) ORDER BY j.id",
         )
         .bind(&ids)
         .fetch_all(pool)
         .await;
     }
-    pinned_skeletons(pool, pins).await
+    pinned_templates(pool, pins).await
 }
 
-/// The snapshots `pins` name, as `(id, name, skeleton)` ordered by id.
+/// The snapshots `pins` name, ordered by id.
 ///
 /// A snapshot never changes once written, so two reads of the same pins agree
-/// however the templates are edited in between. A pin that does not parse or names
-/// no snapshot is left out.
+/// however the templates are edited in between; only its payload type may be renamed
+/// or gone. A pin that does not parse or names no snapshot is left out.
 ///
 /// # Errors
 /// The database's.
-pub(crate) async fn pinned_skeletons(
+pub(crate) async fn pinned_templates(
     pool: &sqlx::PgPool,
     pins: &Value,
-) -> Result<Vec<(Uuid, String, Value)>, sqlx::Error> {
+) -> Result<Vec<RuntimeTemplate>, sqlx::Error> {
     let (ids, versions): (Vec<Uuid>, Vec<i32>) = pins
         .as_array()
         .map(|items| {
@@ -252,10 +276,12 @@ pub(crate) async fn pinned_skeletons(
         })
         .unwrap_or_default();
     sqlx::query_as(
-        "SELECT v.template_id, v.name, v.mission_skeleton
+        "SELECT v.template_id AS id, v.name, v.mission_skeleton, v.payload_id,
+                p.name AS payload_name
            FROM job_template_versions v
-           JOIN unnest($1::uuid[], $2::int[]) AS p(id, version)
-             ON v.template_id = p.id AND v.version = p.version
+           JOIN unnest($1::uuid[], $2::int[]) AS pin(id, version)
+             ON v.template_id = pin.id AND v.version = pin.version
+           LEFT JOIN payloads p ON p.id = v.payload_id
           ORDER BY v.template_id",
     )
     .bind(&ids)
@@ -377,13 +403,14 @@ async fn snapshot(
 ) -> ApiResult<()> {
     sqlx::query(
         "INSERT INTO job_template_versions
-            (template_id, version, name, description, mission_skeleton, created_by, restored_from)
-         SELECT id, $2, name, description, mission_skeleton, $3, $4
+            (template_id, version, name, description, mission_skeleton, payload_id, created_by,
+             restored_from)
+         SELECT id, $2, name, description, mission_skeleton, payload_id, $3, $4
            FROM job_templates WHERE id = $1
          ON CONFLICT (template_id, version) DO UPDATE SET
             name = EXCLUDED.name, description = EXCLUDED.description,
-            mission_skeleton = EXCLUDED.mission_skeleton, created_by = EXCLUDED.created_by,
-            restored_from = EXCLUDED.restored_from, created_at = now()",
+            mission_skeleton = EXCLUDED.mission_skeleton, payload_id = EXCLUDED.payload_id,
+            created_by = EXCLUDED.created_by, restored_from = EXCLUDED.restored_from, created_at = now()",
     )
     .bind(id)
     .bind(version)
@@ -419,14 +446,16 @@ async fn create(
     validate_skeleton(&body.mission_skeleton)?;
     let mut tx = state.pool.begin().await?;
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO job_templates (name, description, mission_skeleton, organization_id)
-         VALUES ($1, $2, $3, $4)
+        "INSERT INTO job_templates
+            (name, description, mission_skeleton, organization_id, payload_id)
+         VALUES ($1, $2, $3, $4, $5)
          RETURNING id",
     )
     .bind(&body.name)
     .bind(&body.description)
     .bind(&body.mission_skeleton)
     .bind(body.organization_id)
+    .bind(body.payload_id)
     .fetch_one(&mut *tx)
     .await?;
     snapshot(&mut tx, id, 1, user.user_id, None).await?;
@@ -454,7 +483,7 @@ async fn update(
     let version: Option<i32> = sqlx::query_scalar(
         "UPDATE job_templates SET
             name = $2, description = $3, mission_skeleton = $4,
-            organization_id = $6,
+            organization_id = $6, payload_id = $7,
             version = version + 1, updated_at = now()
          WHERE id = $1 AND ($5::integer IS NULL OR version = $5)
          RETURNING version",
@@ -465,6 +494,7 @@ async fn update(
     .bind(&body.mission_skeleton)
     .bind(expected)
     .bind(body.organization_id)
+    .bind(body.payload_id)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(version) = version else {
@@ -565,8 +595,9 @@ async fn get_version(
 }
 
 /// `POST /job-templates/{id}/versions/{version}/restore` — the old snapshot's
-/// skeleton becomes the head again as a new version (every save is one here);
-/// the resulting snapshot says `restored_from`. No body.
+/// skeleton and payload type become the head again as a new version (every save is
+/// one here); the resulting snapshot says `restored_from`. Refused (422) where the
+/// payload type it named is gone. No body.
 async fn restore_version(
     State(state): State<AppState>,
     Path((id, version)): Path<(Uuid, i32)>,
@@ -585,7 +616,7 @@ async fn restore_version(
     let mut tx = state.pool.begin().await?;
     let new_version: i32 = sqlx::query_scalar(
         "UPDATE job_templates SET
-            name = $2, description = $3, mission_skeleton = $4,
+            name = $2, description = $3, mission_skeleton = $4, payload_id = $5,
             version = version + 1, updated_at = now()
          WHERE id = $1
          RETURNING version",
@@ -594,6 +625,7 @@ async fn restore_version(
     .bind(&from.name)
     .bind(&from.description)
     .bind(&from.mission_skeleton)
+    .bind(from.payload_id)
     .fetch_one(&mut *tx)
     .await?;
     snapshot(&mut tx, id, new_version, user.user_id, Some(version)).await?;

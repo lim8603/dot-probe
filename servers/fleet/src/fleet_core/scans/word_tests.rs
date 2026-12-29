@@ -18,7 +18,7 @@ use super::super::tests::{
 };
 use super::super::{
     EndReason, ExceptionReport, FleetCore, HeldOutcome, HoldError, LadenCancel, PayloadPlace,
-    Settlement, SitePolicy, Uuid,
+    RobotFaultState, Settlement, SitePolicy, Uuid,
 };
 use super::stop_tests::{
     NAMED, WRONG, declare, hold, identity, picks_and_reads, reading, redirects, run, run_of,
@@ -27,7 +27,7 @@ use super::stop_tests::{
 use super::{PAYLOAD_ID_MISMATCH_CODE, PAYLOAD_ID_UNREAD_CODE};
 use crate::payload_fit::PayloadFacts;
 use crate::payload_hold::PayloadFound;
-use crate::site_policy::OnMismatch;
+use crate::site_policy::{EvidenceGrade, OnMismatch};
 
 const BARCODE: Option<ScanSource> = Some(ScanSource::Barcode);
 const PICK_AND_DROP: [(HostStepKind, &str); 2] = [(Pick, "P-SRC"), (Drop, "P-DST")];
@@ -1061,6 +1061,153 @@ fn a_pick_done_without_the_reading_it_asked_for_waits_for_the_id() {
     }
 }
 
+/// A robot of a site of `min_grade` cut off as it picked: a person says that the payload is
+/// aboard, and the robot stands for its identifier. Returns the pick.
+fn aboard_and_not_read(min_grade: EvidenceGrade) -> (Run, Uuid) {
+    let mut run = running(&PICK_AND_DROP);
+    run.core.set_site_policy(SitePolicy {
+        min_grade,
+        ..SitePolicy::default()
+    });
+    run.reads_labels = true;
+    let pick = on_the_pick(&mut run);
+    fails_at(&mut run, TransferPhase::After, PayloadHolder::Robot);
+    let mission = run.mission();
+    let found = Some(PayloadFound::OnRobot);
+    let resumed = run.core.resume_from(mission, found, &[]);
+    resumed.expect("a person says so");
+    run.stands_held_at_the_wait_node();
+    assert!(hold(&run).unread);
+    (run, pick)
+}
+
+/// What the robot read comes once it is heard again. The order's own payload goes on where it
+/// is still aboard, and otherwise once a person says so: nobody is asked for an identifier the
+/// robot has told by then.
+#[test]
+fn a_reading_that_comes_while_its_id_is_awaited_is_taken_for_it() {
+    for (min_grade, load, goes) in [
+        (EvidenceGrade::L2, Some(true), true),
+        (EvidenceGrade::L2, Some(false), false),
+        (EvidenceGrade::L2, None, false),
+        (EvidenceGrade::L3, None, true),
+    ] {
+        let (mut run, pick) = aboard_and_not_read(min_grade);
+        run.reads = Some(reading(pick, NAMED));
+        run.load = load;
+        run.tick();
+        let case = format!("{min_grade:?} {load:?}");
+        assert_eq!(run.core.held().is_empty(), goes, "{case}");
+        run.load = None;
+        if !goes {
+            let row = run.core.held_missions().remove(0);
+            assert_eq!((row.waits_for, row.can_resume), (None, true), "{case}");
+            run.tick();
+            assert_eq!(run.core.held().len(), 1, "{case}: it waits for a person");
+            let mission = run.mission();
+            run.core.resume_held(mission).expect("a person says so");
+        }
+        let end = run.runs_to_its_end();
+        assert_eq!(end.state, HostOrderState::Completed);
+        let read = identity(NAMED, NAMED, HostIdentityState::Match);
+        assert_eq!(end.payload_identity, read);
+    }
+}
+
+/// Off automatic or at fault, the robot goes for nobody but a person, whatever it read.
+#[test]
+fn a_reading_that_comes_with_its_robot_at_fault_waits_for_a_person() {
+    for manual in [true, false] {
+        let (mut run, pick) = aboard_and_not_read(EvidenceGrade::L3);
+        run.reads = Some(reading(pick, NAMED));
+        let mut input = run.input();
+        if manual {
+            input.automatic = false;
+        } else {
+            input.reported_fault = RobotFaultState::EmergencyStop;
+        }
+        tick(&mut run.core, &[input]);
+        run.tick();
+        assert!(!hold(&run).unread, "manual: {manual}");
+        assert!(run.core.held_missions()[0].can_resume);
+    }
+}
+
+/// Another payload than the order's by that reading, it waits for where it goes.
+#[test]
+fn a_wrong_reading_that_comes_while_its_id_is_awaited_stops_the_payload() {
+    let (mut run, pick) = aboard_and_not_read(EvidenceGrade::L2);
+    run.core.site.exception_report = ExceptionReport::Notify;
+    run.hears();
+    run.reads = Some(reading(pick, WRONG));
+    run.tick();
+    let told = run.hears().pop().expect("the upstream is told");
+    assert_eq!(told.end_reason, Some(HostEndReason::PayloadMismatch));
+    assert_eq!(hold(&run).cause, EndReason::PayloadMismatch);
+    assert!(!hold(&run).unread);
+    let row = run.core.held_missions().remove(0);
+    assert_eq!(row.waits_for.as_deref(), Some("destination"));
+    assert_eq!(sends_to(&mut run, "P-NEW"), Some(run.robot));
+    ends_wrong_at(&mut run, "P-NEW");
+}
+
+/// Sent on by a person with nobody knowing which payload it was, and stopped on that way: the
+/// reading that came since is what holds it, and no identifier is awaited.
+#[test]
+fn a_reading_that_comes_on_a_persons_way_answers_for_the_id() {
+    for (read, can_resume) in [(NAMED, true), (WRONG, false)] {
+        let (mut run, pick) = aboard_and_not_read(EvidenceGrade::L2);
+        redirects(&mut run, "P-NEW").expect("sent on");
+        run.tick();
+        run.reads = Some(reading(pick, read));
+        run.tick();
+        let drive = run.on.take().expect("on its way").0;
+        run.fails(drive, "blocked", None);
+        run.tick();
+        run.tick();
+        assert_eq!(hold(&run).cause, EndReason::TaskFailed);
+        assert!(!hold(&run).unread, "{read:?}");
+        assert_eq!(hold(&run).is_wrong(), read == WRONG);
+        assert_eq!(run.core.held_missions()[0].can_resume, can_resume);
+    }
+}
+
+/// Entered before the handover, the identifier is kept: what the site makes of a wrong payload
+/// comes with that, and the work is judged by it then.
+#[test]
+fn an_id_entered_before_the_handover_is_judged_after_it() {
+    for (entered, goes) in [("C-1", true), ("C-2", false)] {
+        let mut run = running(&PICK_AND_DROP);
+        picks_and_reads(&mut run, None);
+        run.stands_held_at_the_wait_node();
+        restarted(&mut run, SitePolicy::default());
+        run.core.await_handover();
+        run.tick();
+        let mission = run.mission();
+        let said = run.core.confirm_payload_id(mission, entered, Some("kim"));
+        assert!(!said.expect("taken").went_on, "{entered}: not judged yet");
+        assert!(hold(&run).unread);
+        run.load = Some(true);
+        run.tick();
+        assert_eq!(run.core.held().len(), 1, "{entered}");
+        let again = run.core.confirm_payload_id(mission, entered, Some("kim"));
+        assert!(again.expect("the same again").repeated);
+
+        run.core.end_handover();
+        run.tick();
+        assert_eq!(run.core.held().is_empty(), goes, "{entered}");
+        run.load = None;
+        if goes {
+            assert_eq!(run.runs_to_its_end().state, HostOrderState::Completed);
+        } else {
+            assert_eq!(hold(&run).cause, EndReason::PayloadMismatch);
+            assert!(!hold(&run).unread);
+            sends_to(&mut run, "P-NEW");
+            ends_wrong_at(&mut run, "P-NEW");
+        }
+    }
+}
+
 /// Asked for no reading, a pick done without one is as ever.
 #[test]
 fn a_pick_done_with_no_reading_asked_goes_on() {
@@ -1155,6 +1302,33 @@ fn a_robot_that_stays_in_the_dock_is_offered_its_work_once_the_payload_is_known(
     assert!(row.can_resume);
 }
 
+/// Once the hold is over, whoever ended it, the robot is not offered the move to a wait node it
+/// did not take any more: that was for the payload of work that is no more.
+#[test]
+fn a_wait_move_the_robot_did_not_take_ends_with_the_hold_it_was_for() {
+    for by_person in [true, false] {
+        let mut run = said_aboard_and_unread();
+        let waits = |run: &Run| run.core.wait_moves.get(&run.robot).map(|wait| wait.task);
+        let refused = waits(&run).expect("it is asked to wait");
+        if by_person {
+            let mission = run.mission();
+            let settled = run.core.settle_held(mission, &Settlement::Unknown);
+            settled.expect("it is held");
+        } else {
+            let on_cancel = LadenCancel::AcceptHold;
+            run.core
+                .set_site_policy(policy(OnMismatch::Wait, on_cancel));
+            run.host.cancel_request(ORDER, "m-1");
+            run.load = Some(false);
+            for _ in 0..3 {
+                refuses(&mut run);
+            }
+        }
+        assert!(run.core.held().is_empty(), "by a person: {by_person}");
+        assert_ne!(waits(&run), Some(refused), "by a person: {by_person}");
+    }
+}
+
 /// Found at the equipment after all, there is no payload aboard to name: the pick goes out
 /// again and asks for a reading of its own. Aboard, it waits for its id as before.
 #[test]
@@ -1186,6 +1360,63 @@ fn an_unread_payload_found_at_the_equipment_after_all_is_picked_and_read_again()
         assert_eq!((again.task_type.as_str(), again.attempt), ("pick", 2));
         assert!(again.scan.is_some());
         assert!(standing(&run, PAYLOAD_ID_UNREAD_CODE).is_none());
+        run.reads = Some(read_on_try(again.task_id, 2, NAMED));
+        let end = run.runs_to_its_end();
+        assert_eq!(end.state, HostOrderState::Completed);
+        let read = identity(NAMED, NAMED, HostIdentityState::Match);
+        assert_eq!(end.payload_identity, read);
+    }
+}
+
+/// Seated and not read, and the pick failed after that. Said to be at the equipment, the payload
+/// is picked again and read anew. Nothing else said of it answers for its identifier, and one
+/// known to be another payload is not picked again.
+#[test]
+fn an_unread_payload_of_a_failed_pick_is_picked_again_from_the_equipment() {
+    for (restarts, known_wrong) in [(false, false), (true, false), (false, true)] {
+        let mut run = running(&PICK_AND_DROP);
+        run.reads_labels = true;
+        let pick = on_the_pick(&mut run);
+        run.reads = Some(reading(pick, None));
+        run.tick();
+        fails_at(&mut run, TransferPhase::During, PayloadHolder::Unknown);
+        assert!(hold(&run).unread);
+        if restarts {
+            restarted(&mut run, policy(OnMismatch::Wait, LadenCancel::default()));
+            run.tick();
+        }
+        let mission = run.mission();
+        if known_wrong {
+            let entered = run.core.confirm_payload_id(mission, "C-2", None);
+            entered.expect("taken");
+        }
+        let row = run.core.held_missions().remove(0);
+        assert_eq!(row.can_resume, !known_wrong);
+        let refusal = if known_wrong {
+            HoldError::PayloadMismatched
+        } else {
+            HoldError::PayloadUnread
+        };
+        for found in [
+            None,
+            Some(PayloadFound::OnRobot),
+            Some(PayloadFound::Between),
+        ] {
+            let refused = run.core.resume_from(mission, found, &[]);
+            assert_eq!(refused, Err(refusal), "{found:?}");
+        }
+        let found = Some(PayloadFound::AtEquipment);
+        let resumed = run.core.resume_from(mission, found, &[]);
+        if known_wrong {
+            assert_eq!(resumed, Err(refusal));
+            continue;
+        }
+        assert_eq!(resumed, Ok(run.robot));
+        assert!(run.core.held().is_empty());
+        let sent = (0..4).find_map(|_| run.tick().dispatches.pop());
+        let again = sent.expect("the pick goes out").spec;
+        assert_eq!((again.task_type.as_str(), again.attempt), ("pick", 2));
+        assert!(again.scan.is_some());
         run.reads = Some(read_on_try(again.task_id, 2, NAMED));
         let end = run.runs_to_its_end();
         assert_eq!(end.state, HostOrderState::Completed);

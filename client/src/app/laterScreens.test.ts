@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { ServerSilent } from '../lib/fetchFile';
 import { fetchAgain } from './laterScreens';
 
 describe('fetchAgain', () => {
@@ -8,6 +9,12 @@ describe('fetchAgain', () => {
   it('takes files that come, without asking after the server', async () => {
     const answers = vi.fn(() => Promise.resolve(true));
     await expect(fetchAgain(() => Promise.resolve({}), answers)).resolves.toBe('fetched');
+    expect(answers).not.toHaveBeenCalled();
+  });
+
+  it('does not ask after a server that has just said nothing', async () => {
+    const answers = vi.fn(() => Promise.resolve(true));
+    await expect(fetchAgain(() => Promise.reject(new ServerSilent('a.js')), answers)).resolves.toBe('silent');
     expect(answers).not.toHaveBeenCalled();
   });
 

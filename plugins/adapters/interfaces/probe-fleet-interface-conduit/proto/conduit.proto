@@ -76,6 +76,8 @@ message DispatchRequest {
   // Stay on the contact node once the work at the port ends: the protocol's
   // closing signals run, its undock drive does not, and the robot leaves by the
   // back link with its next move (ADR-095). False = undock as the protocol says.
+  // Sent on a pick or a drop only to a robot whose software features name
+  // `transfer.stay_docked`; any other keeps to it on a charge alone.
   bool stay_docked = 12;
   // The robot stands on the route's first link, from route[0] to route[1],
   // between the two: it drives on along that link from where it stands, as the
@@ -84,7 +86,8 @@ message DispatchRequest {
   bool starts_on_link = 13;
   // What the fleet knows to be aboard the robot as the task starts. The robot
   // drives by it where its own load sensor says nothing (ADR-099). Absent = not
-  // known, as from a fleet that does not say.
+  // known, as from a fleet that does not say. Told slot by slot only to a robot
+  // whose software features name `payload.slots`.
   LoadAboard load = 14;
   // The doors on the route, in the order the robot meets them (ADR-102). Sent
   // only to a robot that speaks the contract, which reads them and so does not
@@ -174,6 +177,13 @@ message DoorPass {
 // EMPTY only on evidence the robot was emptied: a drop the equipment's handshake
 // confirmed, or a person who said so. Its memory of the robot's last order alone
 // stays UNKNOWN, which the robot drives as the strictest load it may carry.
+//
+// Of a robot with several slots, one a payload names holds it, one in unknown_slots
+// may hold a payload or not, and one in neither is empty. LADEN with no payloads says
+// nothing of any slot. The state is LADEN with any payload aboard, else UNKNOWN with
+// any slot unknown, else EMPTY, so a robot that does not read unknown_slots never
+// takes itself for empty. A robot drives with any slot unknown as with the strictest
+// load it may carry.
 message LoadAboard {
   LoadState state = 1;
   // Number 2 carried the payload types as bare names, before a payload said its slot.
@@ -181,6 +191,10 @@ message LoadAboard {
   // The payloads aboard; empty for LADEN = something aboard, not known what. Empty
   // unless LADEN.
   repeated AboardPayload payloads = 3;
+  // The slots of the robot model's payload deck of which the fleet does not know
+  // whether they hold a payload. Empty for EMPTY, and from a fleet that knows every
+  // slot or none.
+  repeated string unknown_slots = 4;
 }
 
 // One payload aboard, and where it sits.
@@ -263,15 +277,24 @@ message EquipmentStep {
   uint32 retries = 10;       // how many times a failure before the transfer may start over; 0 = never, at most 255
   ContactOffset contact_offset = 12;  // where the port sits from the contact node; absent = never measured
   // The slot of the robot's payload deck the payload goes into (RECEIVE) or comes
-  // out of (DELIVER), as the robot model names it. Empty = the fleet names none, and
-  // the robot uses its one slot. A robot refuses a slot it cannot work rather than
-  // move a payload through another (ADR-114).
+  // out of (DELIVER), as the robot model names it. Sent only to a robot whose software
+  // features name `payload.slots`. Empty = the fleet names none, and the robot uses its
+  // one slot. A robot refuses a slot it cannot work rather than move a payload through
+  // another (ADR-114).
   string slot = 13;
   // The payload is stuck between the robot and the equipment, as a person found it, and
   // the robot, docked there since, finishes moving it from where it is. Sent only to a
   // robot whose software features name `transfer.midway`, at a port whose protocol body
   // says finish_midway.
   bool midway = 14;
+  // The task before left the robot docked at this port (DispatchRequest.stay_docked),
+  // and it starts from there: it does not drive out and in again, and runs the protocol
+  // from its first stage. Sent only on a route that is the contact node alone, to a robot
+  // whose software features name `transfer.stay_docked`, at a port whose protocol body
+  // says follow_on. The robot refuses it with another node on the route, or standing off
+  // the contact node by more than its docking tolerance (dock_tolerance, not the node's
+  // arrival radius). False = a robot found in the dock comes out first.
+  bool already_docked = 15;
 }
 
 // Where a port sits from its contact node, in mm: x into the dock along the entry
@@ -310,9 +333,10 @@ message ResolvedProtocol {
   string medium = 4;         // IR or RF: the PIO module the robot talks through
   bool active_low = 5;       // signals are asserted by a low line
   // The protocol body as JSON (the Solution API's ProtocolBody: signals, stages,
-  // branches, pause_limit_s, taken_over, finish_midway), with the port's stage timeout
-  // overrides and pause limit written in. A robot ignores a member it does not know: one
-  // that does not know taken_over ends the transfer as an error when a person takes over.
+  // branches, pause_limit_s, taken_over, finish_midway, follow_on), with the port's
+  // stage timeout overrides and pause limit written in. A robot ignores a member it
+  // does not know: one that does not know taken_over ends the transfer as an error when
+  // a person takes over.
   string body = 6;
 }
 
@@ -804,8 +828,15 @@ message RobotAnnounce {
   // "counters.chain_after" (CountersCommand.chain_after), "counters.replace_part"
   // (CountersCommand.replace_part), "counters.set_baseline"
   // (CountersCommand.set_baseline), "counters.restore_target"
-  // (CountersCommand.restore_to), "settings.model" (RobotSettings 3 and above:
-  // a robot that does not name it is handed 1 and 2 alone).
+  // (CountersCommand.restore_to), "settings.model" (RobotSettings 3 to 13: a robot
+  // that does not name it is handed none of them), "transfer.midway"
+  // (EquipmentStep.midway), "payload.scan" (DispatchRequest.scan), "payload.slots"
+  // (it moves a payload through the slot EquipmentStep.slot names, reports every slot
+  // in RobotState.slot_loads, reads DispatchRequest.load slot by slot and takes
+  // RobotSettings.deck: all four, or it does not name it), "transfer.stay_docked"
+  // (DispatchRequest.stay_docked on a pick or a drop, and
+  // EquipmentStep.already_docked; not named by a robot with a fork, which would be left
+  // under the payload it put down).
   repeated string software_features = 10;
   // The identity of the chain the robot's counters store goes on, as its next row
   // will carry it: what a command that writes names as its target
@@ -818,6 +849,9 @@ message RobotAnnounce {
   // gives none (all zeros or all ones). What a command that writes names as its
   // target (CountersCommand.for_host_id). See ADR-091.
   string host_id = 12;
+  // The slots of its payload deck it works, as its own model file names them. Empty
+  // from a robot whose software features do not name `payload.slots` (ADR-115).
+  repeated string slots = 13;
 }
 
 // A robot's hardware ceiling, axis by axis, in whole thousandths of each axis's
@@ -911,6 +945,19 @@ message RobotSettings {
   BrakingSettings braking = 12;
   PreciseDriveSettings precise_drive = 13;
   // 14 is kept for the battery charge bands.
+  // The slots of the payload deck, each at most once: refused whole, as a group is.
+  // Empty = every slot works through the model's transfer faces. Handed only to a
+  // robot whose software features name `payload.slots`, and left out of the hash
+  // handed to any other (ADR-115).
+  repeated DeckSlot deck = 15;
+}
+
+// One slot of the robot model's payload deck.
+message DeckSlot {
+  string slot = 1;  // its id in the robot model
+  // The faces its payload passes through, from the robot's heading, counter-clockwise.
+  // Empty = every transfer face of the model.
+  repeated sint32 transfer_mrad = 2;
 }
 
 // The warning before an automatic start.

@@ -13,8 +13,10 @@ import EditToggleBar from '../../components/master/EditToggleBar';
 import ReferenceTable from '../../components/master/ReferenceTable';
 import { pinNoteFor, sortNewestFirst, toVersionRow, type VersionRow } from '../../components/master/versionRows';
 import { downloadJson, fileNameSafe } from '../../components/master/downloadFile';
+import PickField from '../../components/master/PickField';
 import { fs } from '../../theme/tokens';
 import { formatDate } from '../../lib/dateFormat';
+import { systemName } from '../../lib/systemNames';
 import JobTemplateAddDialog from './JobTemplateAddDialog';
 import MissionSkeletonEditor, { type PackOption } from './MissionSkeletonEditor';
 import {
@@ -23,6 +25,7 @@ import {
   parseSkeleton,
   serializeSkeleton,
 } from './jobTemplateMeta';
+import { usePayloads } from './useDriveRows';
 import { useReferenceList, useVersionList } from './useVersions';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
@@ -146,6 +149,8 @@ interface TemplateDraft {
   name: string;
   description: string;
   organization_id: string;
+  /** Payload type the orders carry; `''` = none said. */
+  payload_id: string;
   steps: SkeletonStep[];
 }
 
@@ -155,6 +160,7 @@ const draftOf = (row: JobTemplate): TemplateDraft => ({
   name: row.name,
   description: row.description ?? '',
   organization_id: row.organization_id ?? '',
+  payload_id: row.payload_id ?? '',
   steps: parseSkeleton(row.mission_skeleton),
 });
 
@@ -164,9 +170,9 @@ const draftOf = (row: JobTemplate): TemplateDraft => ({
  * A job template is a stored, reusable mission skeleton with no instance tier; operations fill in
  * its parameters to create missions. The skeleton is a sequence of steps (Primitive = standard
  * action, PackRef = reference to a work instruction head) and is edited in the card: the header's
- * "Edit" unlocks name, description, organization and skeleton, and the save bar announces "saving
- * creates v{n+1}", since every save of a job template is a new version (ADR-065). The versions tab
- * holds the lineage and restore. Creation goes through `JobTemplateAddDialog` (file or blank).
+ * "Edit" unlocks name, description, organization, payload type and skeleton, and the save bar
+ * announces "saving creates v{n+1}", since every save of a job template is a new version (ADR-065).
+ * The versions tab holds the lineage and restore. Creation goes through `JobTemplateAddDialog` (file or blank).
  *
  * The skeleton is a sequential step list only; a visual DAG (branches, syncs, compensation) is not
  * supported yet.
@@ -201,6 +207,20 @@ export default function JobTemplatesView() {
     () => (versions.items ? sortNewestFirst(versions.items).map(toVersionRow) : null),
     [versions.items],
   );
+  // Read with the versions, so that a version's payload type is judged gone by a list no older.
+  const payloads = usePayloads(versions.items);
+  const payloadName = (id: string) => {
+    const found = payloads.find((p) => p.id === id);
+    return found ? systemName(t, found.name, found.is_system) : '…';
+  };
+  /** A version whose payload type was deleted is refused, so its restore says so beforehand. */
+  const restoreBlocked = (row: VersionRow) => {
+    const said = versions.items?.find((v) => v.version === row.version)?.payload_id;
+    // An empty list is one not read: the generic types are always there.
+    return said && payloads.length > 0 && !payloads.some((p) => p.id === said)
+      ? t('jobTemplates.versions.payloadGone')
+      : null;
+  };
   const [tabFor, setTabFor] = useState<{ id: string; tab: string } | null>(null);
   const [editingFor, setEditingFor] = useState<string | null>(null);
   const tab = selected && tabFor?.id === selected.id ? tabFor.tab : 'compose';
@@ -254,6 +274,7 @@ export default function JobTemplatesView() {
           description: draft.description.trim() || null,
           mission_skeleton: serializeSkeleton(draft.steps),
           organization_id: draft.organization_id || null,
+          payload_id: draft.payload_id || null,
         },
         etag,
       );
@@ -427,6 +448,23 @@ export default function JobTemplatesView() {
                           />
                         ) : undefined,
                       },
+                      {
+                        label: t('jobTemplates.form.payload'),
+                        hint: t('jobTemplates.form.payloadHint'),
+                        value: selected.payload_id ? payloadName(selected.payload_id) : t('jobTemplates.form.payloadNone'),
+                        editor: editing ? (
+                          <PickField
+                            value={current.payload_id}
+                            onChange={(id) => patchDraft({ payload_id: id })}
+                            options={payloads.map((p) => ({ id: p.id, label: systemName(t, p.name, p.is_system) }))}
+                            name={t('jobTemplates.form.payload')}
+                            label={t('jobTemplates.form.payload')}
+                            noneLabel={t('jobTemplates.form.payloadNone')}
+                            unlistedLabel={payloadName}
+                            dataAttr="data-template-payload"
+                          />
+                        ) : undefined,
+                      },
                       { label: t('jobTemplates.columns.version'), value: `v${selected.version}` },
                       { label: t('jobTemplates.columns.createdAt'), value: formatDate(selected.created_at) },
                       { label: t('jobTemplates.detail.updatedAt'), value: formatDate(selected.updated_at) },
@@ -435,7 +473,7 @@ export default function JobTemplatesView() {
               actions={
                 !editing && tab === 'compose' ? (
                   <Stack direction="row" spacing={0.5}>
-                    {/* Export writes the same shape the add dialog imports (name, description, mission_skeleton), so a file round-trips. */}
+                    {/* Export writes the shape the add dialog imports, the payload type by its stored name, so a file round-trips. */}
                     <Button
                       variant="outlined"
                       color="inherit"
@@ -444,6 +482,8 @@ export default function JobTemplatesView() {
                         downloadJson(`${fileNameSafe(selected.name)}-v${selected.version}.json`, {
                           name: selected.name,
                           description: selected.description ?? null,
+                          // Its id where the list is not read, which this server still finds it by.
+                          payload: payloads.find((p) => p.id === selected.payload_id)?.name ?? selected.payload_id ?? null,
                           mission_skeleton: selected.mission_skeleton,
                         })
                       }
@@ -462,6 +502,7 @@ export default function JobTemplatesView() {
                   canRestore={canWrite && !editing}
                   restoreOutcome={{ bump: true, next: selected.version + 1 }}
                   onRestore={restoreVersion}
+                  restoreBlocked={restoreBlocked}
                 />
               ) : tab === 'references' ? (
                 <Box data-testid="job-template-references">
@@ -542,6 +583,7 @@ export default function JobTemplatesView() {
         <JobTemplateAddDialog
           open
           onClose={() => setAddOpen(false)}
+          payloads={payloads}
           onCreated={(created) => {
             setAddOpen(false);
             // Sort newest first so the new template lands on the first page, then select it.

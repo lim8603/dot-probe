@@ -10,8 +10,7 @@ use super::scans::IdentityStop;
 use super::{
     EndReason, ExceptionReport, FleetCore, HashSet, HeldOutcome, HostOrderState, HostWithdrawal,
     Interrupt, InterruptIntent, Judged, LadenCancel, Located, MissionId, NAVIGATE, OrderId,
-    OrderIntent, OrderStatusReport, PayloadJudgement, RobotInput, Task, TaskState, Uuid,
-    WAIT_RETRY_MS,
+    OrderStatusReport, PayloadJudgement, RobotInput, Task, TaskState, Uuid, WAIT_RETRY_MS,
 };
 use probe_host_interface::{HostCancelRefusal, HostCancelRefusalReason};
 
@@ -34,14 +33,10 @@ impl FleetCore {
     /// keeps what was made of it.
     pub(super) fn on_cancel_of(&self, order: OrderId) -> LadenCancel {
         let mut records = self.orders.records().iter();
-        let of_type = records.find(|r| r.order().id() == order).and_then(|r| {
-            match &r.order().spec().intent {
-                OrderIntent::Transport { payload_type, .. } => {
-                    self.payload_facts.on_cancel(payload_type)
-                }
-                _ => None,
-            }
-        });
+        let of_type = records
+            .find(|r| r.order().id() == order)
+            .and_then(|r| r.order().spec().payload_type())
+            .and_then(|payload| self.payload_facts.on_cancel(payload));
         of_type.unwrap_or(self.site.on_cancel)
     }
 
@@ -181,7 +176,7 @@ impl FleetCore {
     /// to its route's end already is stopped on the way, but not where it could set off for
     /// no wait node. See ADR-085 and ADR-106.
     pub(super) fn hold_those_to_wait(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
-        self.take_up_readings();
+        self.take_up_readings(inputs);
         let mut interrupts = Vec::new();
         let mut to_stop = self.to_wait.clone();
         to_stop.extend(self.to_stop_for_a_reading());

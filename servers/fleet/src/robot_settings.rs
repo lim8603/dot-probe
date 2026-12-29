@@ -59,8 +59,8 @@ pub fn takes_model(announce: Option<&RobotAnnounce>) -> bool {
 }
 
 /// What of `declared` is handed to the robot that announced itself so. One that does
-/// not take the model's own settings is handed the rest alone, and its hash is of
-/// that: told more, it would drop it unread and never report the fleet's hash.
+/// not take the model's own settings is handed the rest alone, one that does not work by
+/// slots is handed no deck, and its hash is of what it is handed: told more, it would drop it unread and never report the fleet's hash.
 ///
 /// The one place that decides it: what is handed over, what is sent again and what a
 /// robot is taken to hold are compared by hash, so they are cut alike.
@@ -69,12 +69,14 @@ pub fn handed_to(
     declared: Option<&RobotSettings>,
     announce: Option<&RobotAnnounce>,
 ) -> RobotSettings {
-    let declared = declared.cloned().unwrap_or_default();
-    if takes_model(announce) {
-        declared
-    } else {
-        declared.without_model()
+    let mut handed = declared.cloned().unwrap_or_default();
+    if !takes_model(announce) {
+        handed = handed.without_model();
     }
+    if !announce.is_some_and(|announce| announce.carries(features::PAYLOAD_SLOTS)) {
+        handed = handed.without_deck();
+    }
+    handed
 }
 
 /// `GET /robots/{id}/settings`: what the fleet hands a robot of its model's settings
@@ -233,6 +235,47 @@ mod tests {
         assert_eq!(
             params(&[("p", "conflicts"); 9]),
             said("p, p, p, p, p, p, +3", "conflicts")
+        );
+    }
+
+    /// A robot that does not work by slots is handed settings without the deck, under the
+    /// hash they had without one; whether it takes its model's own is another matter.
+    #[test]
+    fn a_deck_is_cut_for_a_robot_that_does_not_work_by_slots() {
+        use probe_fleet_interface::robot_settings::DeckSlot;
+
+        let set = |deck: Vec<DeckSlot>| RobotSettings {
+            model: serde_json::from_value(serde_json::json!({ "fork": { "wait_ms": 30_000 } }))
+                .unwrap(),
+            deck,
+            ..RobotSettings::default()
+        };
+        let without = set(Vec::new());
+        let declared = set(vec![DeckSlot {
+            slot: "A1".to_owned(),
+            transfer_mrad: vec![1_571],
+        }]);
+        let announced = |names: &[&str]| {
+            let msg = serde_json::json!({
+                "robot_id": Uuid::nil(), "boot_id": "b", "software_version": "1",
+                "contract_version": 7, "model": "m", "capabilities": [], "announced_at_ms": 0,
+                "software_features": names,
+            });
+            serde_json::from_value::<RobotAnnounce>(msg).unwrap()
+        };
+        let handed = |names: &[&str]| handed_to(Some(&declared), Some(&announced(names)));
+
+        let older = handed(&[features::SETTINGS_MODEL]);
+        assert_eq!(older, without);
+        assert_eq!(older.hash(), without.hash());
+        assert_eq!(handed_to(Some(&declared), None), RobotSettings::default());
+        assert_eq!(
+            handed(&[features::SETTINGS_MODEL, features::PAYLOAD_SLOTS]),
+            declared
+        );
+        assert_eq!(
+            handed(&[features::PAYLOAD_SLOTS]),
+            declared.clone().without_model()
         );
     }
 

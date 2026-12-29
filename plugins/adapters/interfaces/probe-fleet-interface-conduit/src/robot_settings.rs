@@ -190,7 +190,7 @@ pub fn model_settings_from_pb(
     (model, refused)
 }
 
-/// `model` on the wire, with no deviation limits and no drive settings.
+/// `model` on the wire, with no deviation limits, no drive settings and no deck.
 #[must_use]
 pub fn model_settings_to_pb(model: &ModelSettings) -> pb::RobotSettings {
     use pb::fork_settings::Leave;
@@ -259,6 +259,7 @@ pub fn model_settings_to_pb(model: &ModelSettings) -> pb::RobotSettings {
             node_stop_um: s.node_stop_um,
             arrive_offset_um: s.arrive_offset_um,
         }),
+        deck: Vec::new(),
     }
 }
 

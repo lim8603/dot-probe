@@ -735,6 +735,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/signal/cells": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /signal/cells` — how good the robots' wireless is over the floor the fleet runs on, cell
+         *     by cell and medium: a map to look at, by which nothing is decided (ADR-110). Any access token.
+         * @description Added to every few minutes, and read anew at most once a minute.
+         */
+        get: operations["signal_cells_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/signal/drops": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /signal/drops` — where and when robots' reports broke off, the newest first (ADR-110).
+         *     Any access token.
+         */
+        get: operations["signal_drops_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/signal/zones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /signal/zones` — the dead zones: cells that touch where the robots' reports break off or
+         *     the signal is too weak for a link to hold (ADR-110). Any access token.
+         */
+        get: operations["signal_zones_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/status": {
         parameters: {
             query?: never;
@@ -2002,6 +2063,26 @@ export interface components {
          * @enum {string}
          */
         GiveWayTo: "wait_node" | "free_node";
+        /** @description Work of an order that the fleet gave out again. */
+        GivenAgain: {
+            /**
+             * @description What it broke off for last: `emergency_stop` · `task_failed` · `circuit_breaker` ·
+             *     `restored_unclaimed` (its robot came back without it, not in time after a restart, or
+             *     was taken off the roster) · `dispatch_refused` (its robot kept refusing the rest).
+             */
+            reason: string;
+            /**
+             * Format: uuid
+             * @description The robot it broke off at last.
+             */
+            robot_id: string;
+            /**
+             * Format: int32
+             * @description How many times it was given out again by now: `1` while the second try is under way or
+             *     waits for a robot.
+             */
+            times: number;
+        };
         /**
          * @description Where a pair keeps its ledger.
          * @enum {string}
@@ -2054,8 +2135,8 @@ export interface components {
              * @description Whether it can be resumed at all: a mission of a withdrawn or overdue
              *     order is settled, not resumed, unless the upstream has said since where
              *     its payload goes. Resumed, it goes there, and the order ends as `outcome`. One that
-             *     waits for `payload_id` can be where `stopped_in` is a pick that is done: with `payload`
-             *     elsewhere than `on_robot`.
+             *     waits for `payload_id` can be where `stopped_in` is a pick, which then reads anew: with
+             *     `payload` = `at_equipment`, or `between` too where that pick is done.
              */
             can_resume: boolean;
             /**
@@ -2097,7 +2178,9 @@ export interface components {
              * @description What becomes of the payload once a person enters another identifier than the order's:
              *     `wait` (the robot waits to be told where it goes) · `put_away` (it takes the payload to
              *     the site's put-away port, or waits where it cannot) · `carry_on` (it goes on as ordered).
-             *     The payload type's word stands above the site's. Only where `waits_for` is `payload_id`.
+             *     The payload type's word stands above the site's. Only where `waits_for` is `payload_id`,
+             *     and absent there too where it would be carried on and the work waits for more than the
+             *     identifier: for a person after a fault, or for where the payload of a withdrawn order goes.
              */
             on_mismatch?: string | null;
             /** @description Its Probe order. */
@@ -2656,6 +2739,7 @@ export interface components {
             destination_changed_from?: string | null;
             /** @description The upstream system's own identifier. */
             external_id: string;
+            given_again?: null | components["schemas"]["GivenAgain"];
             /**
              * @description Missions this order was converted into (the console joins them against
              *     `missions` to show progress without the server pre-aggregating it).
@@ -2671,7 +2755,10 @@ export interface components {
             /** @description The identifier of the payload the order moves, when it names one. */
             payload_id?: string | null;
             payload_identity?: null | components["schemas"]["HeldPayloadIdentity"];
-            /** @description Payload type identifier. */
+            /**
+             * @description The payload type the order carries, by name: the one it names, or the one the
+             *     job template it runs says. Empty = none said.
+             */
             payload_type: string;
             /**
              * Format: int32
@@ -3342,6 +3429,13 @@ export interface components {
              */
             current_task?: string | null;
             /**
+             * @description What each slot of the robot's payload deck holds, in the order of its model's deck.
+             *     Left out for a robot that does not work its slots by name, whose payload the fields
+             *     above say all of, and on rewind frames recorded before this field existed. See
+             *     ADR-115.
+             */
+            deck?: components["schemas"]["SlotLive"][];
+            /**
              * @description Whether the site has this robot in service (ADR-068).
              *
              *     **Its own axis, not a status.** A robot switched off mid-task keeps
@@ -3651,6 +3745,242 @@ export interface components {
              */
             aboard: boolean;
         };
+        /** @description One cell of the signal map, over one medium. */
+        SignalCell: {
+            /**
+             * Format: int64
+             * @description How long they lasted together, in ms.
+             */
+            drop_ms: number;
+            /**
+             * Format: int64
+             * @description Link drops that began in the cell.
+             */
+            drops: number;
+            grade: components["schemas"]["SignalGrade"];
+            /**
+             * Format: int64
+             * @description The last sample or drop, in ms since the Unix epoch.
+             */
+            last_ms: number;
+            /**
+             * Format: int32
+             * @description A tenth of them lies under it, dBm: what the grade goes by. `null` as above.
+             */
+            low_dbm?: number | null;
+            /**
+             * Format: int32
+             * @description Half the signal samples lie under it, dBm, to about 5 dB (Wi-Fi: the RSSI, cellular:
+             *     the RSRP). `null` where no robot said how strong it was.
+             */
+            median_dbm?: number | null;
+            /**
+             * Format: int32
+             * @description Half the quality samples lie under it, dB (Wi-Fi: the SNR, cellular: the SINR). `null`
+             *     where no robot said.
+             */
+            median_quality_db?: number | null;
+            medium: components["schemas"]["SignalMedium"];
+            /**
+             * Format: int64
+             * @description About one for each second a robot was heard from the cell.
+             */
+            samples: number;
+            /**
+             * Format: double
+             * @description The middle of the cell, map metres.
+             */
+            x: number;
+            /** Format: double */
+            y: number;
+        };
+        /** @description `GET /signal/cells` response: how good the wireless is, cell by cell. */
+        SignalCells: {
+            /** @description The worst grade first. A cell no robot was in is not listed: nothing is known of it. */
+            cells: components["schemas"]["SignalCell"][];
+            /** @description How many cells there are; more than `cells` holds where the best were left out. */
+            total_cells: number;
+            window: components["schemas"]["SignalWindow"];
+        };
+        /** @description A gap in one robot's reports. */
+        SignalDrop: {
+            /** Format: int64 */
+            duration_ms: number;
+            /**
+             * Format: double
+             * @description Where the robot was last heard, map metres.
+             */
+            from_x: number;
+            /** Format: double */
+            from_y: number;
+            /** @description What it was connected over before the gap. */
+            medium: components["schemas"]["SignalMedium"];
+            robot_id: string;
+            /**
+             * Format: int32
+             * @description The signal it reported last before the gap, dBm; `null` where it said none.
+             */
+            signal_dbm?: number | null;
+            /**
+             * Format: int64
+             * @description When the robot was last heard before it, in ms since the Unix epoch.
+             */
+            started_ms: number;
+            /**
+             * Format: double
+             * @description Where it was heard again, map metres.
+             */
+            to_x: number;
+            /** Format: double */
+            to_y: number;
+        };
+        /**
+         * @description `GET /signal/drops` response: where robots' reports broke off, on the map the fleet runs
+         *     on. The gap of a robot that was started anew is not among them: it was off.
+         */
+        SignalDrops: {
+            /**
+             * Format: int32
+             * @description UTC days up to today, today counted.
+             */
+            days: number;
+            /** @description The newest first. */
+            drops: components["schemas"]["SignalDrop"][];
+            /**
+             * Format: int64
+             * @description Where they start, in ms since the Unix epoch.
+             */
+            from_ms: number;
+            /** @description Whether there are older ones than those listed. */
+            more: boolean;
+        };
+        /**
+         * @description How good the wireless is in a cell, worst first.
+         * @enum {string}
+         */
+        SignalGrade: "dead" | "bad" | "weak" | "unknown" | "good";
+        /**
+         * @description What a robot is connected over.
+         * @enum {string}
+         */
+        SignalMedium: "wifi" | "cellular" | "unknown";
+        /** @description What of the signal map an answer was read from (ADR-110). */
+        SignalWindow: {
+            /**
+             * Format: double
+             * @description The side of a cell, in metres.
+             */
+            cell_m: number;
+            /**
+             * Format: int32
+             * @description UTC days up to today, today counted.
+             */
+            days: number;
+            /**
+             * Format: int64
+             * @description How often what was gathered is added to the map, in seconds.
+             */
+            every_secs: number;
+            /**
+             * Format: int64
+             * @description Where they start, in ms since the Unix epoch.
+             */
+            from_ms: number;
+            /**
+             * Format: int64
+             * @description The last one written to the map; `null` where there is none.
+             */
+            last_ms?: number | null;
+            /**
+             * @description The map of the layout the fleet runs on; `null` while it has none. Only what was
+             *     gathered on this map is told, whichever of its layouts the fleet ran on then.
+             */
+            map_id?: string | null;
+            /**
+             * Format: int64
+             * @description The first sample or link drop within them; `null` where there is none. Later than
+             *     `from_ms` on a map newer than the days asked for.
+             */
+            observed_since_ms?: number | null;
+        };
+        /** @description One dead zone, of one medium. */
+        SignalZone: {
+            /** Format: double */
+            area_m2: number;
+            /**
+             * Format: int64
+             * @description How long they lasted together, in ms.
+             */
+            drop_ms: number;
+            /**
+             * Format: int64
+             * @description Link drops that began in it. 0 for one that is dead by its signal alone.
+             */
+            drops: number;
+            /**
+             * Format: double
+             * @description `drops` over the hours since the window's `observed_since_ms`, one hour at least.
+             */
+            drops_per_hour: number;
+            /**
+             * Format: int32
+             * @description The weakest `low_dbm` of its cells; `null` where no robot said how strong it was.
+             */
+            low_dbm?: number | null;
+            /** Format: double */
+            max_x: number;
+            /** Format: double */
+            max_y: number;
+            medium: components["schemas"]["SignalMedium"];
+            /**
+             * Format: double
+             * @description The box around it, map metres.
+             */
+            min_x: number;
+            /** Format: double */
+            min_y: number;
+            /**
+             * Format: int64
+             * @description Robots those drops were of.
+             */
+            robots: number;
+            /**
+             * Format: double
+             * @description The middle of its cells, map metres.
+             */
+            x: number;
+            /** Format: double */
+            y: number;
+        };
+        /** @description `GET /signal/zones` response: the dead cells that touch, joined. */
+        SignalZones: {
+            /** @description How many zones there are; more than `zones` holds where the least were left out. */
+            total_zones: number;
+            window: components["schemas"]["SignalWindow"];
+            /** @description The most link drops first, then the largest. */
+            zones: components["schemas"]["SignalZone"][];
+        };
+        /** @description What one slot of a robot's payload deck holds now. */
+        SlotLive: {
+            /**
+             * @description Whether a payload is in it, as the fleet judges it for its own decisions. `unknown`
+             *     also where nothing is known to be in it and it has no sensor to say so.
+             */
+            carrying: components["schemas"]["CarryingLive"];
+            /**
+             * @description The slot's own sensor: `true` a payload in it, `false` none, `null` where it has
+             *     none or the robot is silent.
+             */
+            load?: boolean | null;
+            /** @description Whether the fleet remembers one there between orders. */
+            payload_aboard: boolean;
+            /** @description Its identifier, where it is known. */
+            payload_id?: string | null;
+            /** @description The type of the payload the fleet judges to be there, where it is known. */
+            payload_type?: string | null;
+            /** @description The slot, as the robot's model names it. */
+            slot: string;
+        };
         /**
          * @description Whether the fleet slows a robot held short of another's way so it comes to
          *     the end of what it was let drive about when the other clears it, rather
@@ -3722,11 +4052,14 @@ export interface components {
             origin?: string;
             /**
              * @description The identifier of the one payload the order moves, as its label or tag
-             *     reads. Empty = none. At most 100 characters and none of them a control
-             *     character.
+             *     reads. Empty = none. Blanks and control characters around it are left out; what is
+             *     left has at most 100 characters and no control character.
              */
             payload_id?: string;
-            /** @description Transport: what is carried. Required for transport. */
+            /**
+             * @description Transport: what is carried. Required for transport, and not read for any other
+             *     kind: a job template says itself what its orders carry.
+             */
             payload_type?: string;
             /** @description Software-update: the release to install. Required for that kind. */
             release_id?: string;
@@ -6317,6 +6650,191 @@ export interface operations {
                 };
             };
             /** @description The fleet loop is not running */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    signal_cells_doc: {
+        parameters: {
+            query?: {
+                /** @description UTC days up to today, today counted; 7 when absent, at most as many as are kept (90 unless the host set another) */
+                days?: number;
+                /** @description Only what was gathered over this medium; every one when absent */
+                medium?: components["schemas"]["SignalMedium"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cells, the worst first, at most 20000. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignalCells"];
+                };
+            };
+            /** @description A parameter that does not parse */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The query failed or took too long */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The order ledger is off or not reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    signal_drops_doc: {
+        parameters: {
+            query?: {
+                /** @description UTC days up to today, today counted; 7 when absent, at most as many as are kept (90 unless the host set another) */
+                days?: number;
+                /** @description Only what was gathered over this medium; every one when absent */
+                medium?: components["schemas"]["SignalMedium"];
+                /** @description Max drops (default 500, clamped to 1..=2000) */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link drops, the newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignalDrops"];
+                };
+            };
+            /** @description A parameter that does not parse */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The query failed or took too long */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The order ledger is off or not reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    signal_zones_doc: {
+        parameters: {
+            query?: {
+                /** @description UTC days up to today, today counted; 7 when absent, at most as many as are kept (90 unless the host set another) */
+                days?: number;
+                /** @description Only what was gathered over this medium; every one when absent */
+                medium?: components["schemas"]["SignalMedium"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The zones, the one with the most drops first, at most 200. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignalZones"];
+                };
+            };
+            /** @description A parameter that does not parse */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The query failed or took too long */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The order ledger is off or not reached */
             503: {
                 headers: {
                     [name: string]: unknown;

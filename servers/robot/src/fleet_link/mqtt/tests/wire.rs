@@ -633,6 +633,11 @@ struct Standing {
 
 impl Standing {
     fn new() -> Self {
+        Self::with(|_| {})
+    }
+
+    /// A robot as `fit` leaves it before it starts up.
+    fn with(fit: impl FnOnce(&mut Self)) -> Self {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let robot = Uuid::new_v4();
         let on = layout(100.0);
@@ -640,19 +645,19 @@ impl Standing {
             let _inside = runtime.enter();
             process_and_link(robot, Some(&on), |_| {})
         };
-        runtime
-            .block_on(process.send_command(ControlCommand::Initialize))
-            .unwrap();
-        started(&runtime, &process);
         let (seat, eventloop) = queued_seat(link, &process, 64);
-        Self {
+        let mut standing = Self {
             robot,
             on: on.0,
             process,
             seat,
             eventloop,
             runtime,
-        }
+        };
+        fit(&mut standing);
+        standing.send(ControlCommand::Initialize);
+        started(&standing.runtime, &standing.process);
+        standing
     }
 
     fn send(&self, command: ControlCommand) {
@@ -899,6 +904,364 @@ fn a_cancel_as_the_path_ends_keeps_the_robot_from_the_work_after_it() {
         assert_eq!(robot.why_ended(task), CANCELLED, "{work}");
         robot.end();
     }
+}
+
+/// Has `robot` stand where it is in a dock its last work, of the slot `slot`, failed in with
+/// the payload on its way, beside a PIO module that hears no equipment. Returns the work's step
+/// and the dock.
+fn left_in_a_dock(
+    robot: &mut Standing,
+    slot: Option<&str>,
+) -> (
+    probe_fleet_interface::equipment::EquipmentStep,
+    crate::layout_store::Dock,
+) {
+    use crate::fleet_link::tests::{Offer as _, docked, pick, ready, rf_protocol, task};
+    use crate::port_work::{DockingModel, PortWork, TransferSensing};
+    use probe_device::PioCapability;
+    use probe_device_pio_virtual::{Silent, VirtualPio};
+
+    let on = docked("f1");
+    let offer = pick(&task(1), Some(rf_protocol()), &on.0);
+    let crate::fleet_link::Dispatch::Take(job) = ready(&on).offer(&offer) else {
+        panic!("the pick is taken");
+    };
+    let (mut step, mut dock) = (job.equipment.unwrap(), job.dock.unwrap());
+    step.slot = slot.map(str::to_owned);
+    // Its contact node drawn under the robot.
+    let at = robot.seat.feed.motion.borrow().pose;
+    let (dx, dy) = (at.x - dock.into.x, at.y - dock.into.y);
+    dock.entry = (dock.entry.0 + dx, dock.entry.1 + dy);
+    for waypoint in [&mut dock.into, &mut dock.out] {
+        (waypoint.x, waypoint.y) = (waypoint.x + dx, waypoint.y + dy);
+    }
+    let work = PortWork::start(&step, at, &dock, &DockingModel::default(), 0).unwrap();
+    let left = work.unwrap().left_in_dock().expect("in the dock");
+
+    let pio = VirtualPio::new("pio", PioCapability::RF | PioCapability::IR, 0, Silent);
+    let config = probe_runtime::device_task::DeviceTaskConfig {
+        device_id: "pio".into(),
+        cycle_interval_ms: 10,
+        reconnect: probe_runtime::device_task::ReconnectConfig::default(),
+        auto_connect: true,
+    };
+    let handle = robot.process.attach_pio(pio, config).unwrap();
+    let port = Arc::new(crate::fleet_link::mqtt::PortTools {
+        pio: tokio::sync::Mutex::new(Some(handle)),
+        set_up: None,
+        set_up_door: None,
+        charge: None,
+        sensing: TransferSensing::default(),
+        reader: None,
+        after_charge: tokio::sync::watch::Sender::new(None),
+        in_dock: Mutex::new(Some(left)),
+        ended: std::sync::atomic::AtomicU64::new(0),
+    });
+    Arc::get_mut(&mut robot.seat)
+        .expect("nobody else")
+        .feed
+        .port = Some(port);
+    (step, dock)
+}
+
+/// Whether `robot` still knows of the dock its last work left it in.
+fn knows_its_dock(robot: &Standing) -> bool {
+    let port = robot.seat.feed.port.as_ref().unwrap();
+    port.in_dock.lock().unwrap().is_some()
+}
+
+/// A robot in the dock its last work failed in knows of it for as long as it stands there: a
+/// drive called back before it set off forgets nothing, nor does one that ends short of the way
+/// out or on the contact node, and one that has driven out does.
+#[test]
+fn a_drive_called_back_before_it_set_off_leaves_the_robot_in_its_dock() {
+    let mut stands = None;
+    let mut robot = Standing::with(|robot| {
+        let _ = left_in_a_dock(robot, None);
+        let (at, motion) = watch::channel(*robot.seat.feed.motion.borrow());
+        Arc::get_mut(&mut robot.seat)
+            .expect("nobody else")
+            .feed
+            .motion = motion;
+        stands = Some(at);
+    });
+    let stands = stands.expect("where the robot stands");
+    let from = stands.borrow().pose;
+    // The fleet knows the payload is where the sensors read it, and lets it go no further yet.
+    let task = Uuid::new_v4();
+    let held = pb::DispatchRequest {
+        released_until: Some(0),
+        ..drive(task, Uuid::new_v4(), &robot.on)
+    };
+    let port = Arc::clone(robot.seat.feed.port.as_ref().unwrap());
+    port.in_dock.lock().unwrap().as_mut().unwrap().interrupted();
+    robot
+        .runtime
+        .block_on(robot.seat.on_dispatch(&held.encode_to_vec()));
+    if robot.seat.link().work().is_some_and(|on| !on.is_empty()) {
+        robot.cancel(task);
+        assert_eq!(robot.why_ended(task), CANCELLED);
+    }
+    assert!(knows_its_dock(&robot), "it never set off");
+    for (out_m, completed, knows) in [
+        (0.02, false, true),
+        (0.3, false, true),
+        (0.0, true, true),
+        (2.0, true, false),
+    ] {
+        stands.send_modify(|motion| motion.pose.x = from.x - out_m);
+        robot.seat.drove(from, completed);
+        let case = format!("{out_m} m out, completed {completed}");
+        assert_eq!(knows_its_dock(&robot), knows, "{case}");
+    }
+    robot.end();
+}
+
+/// The alarms of a transfer go on naming its slot, whatever the fleet offers the robot
+/// meanwhile, and one that keeps the robot in the dock names the slot its payload hangs at.
+#[test]
+fn an_offer_does_not_have_the_alarms_name_another_slot() {
+    use probe_robot::alarm::codes;
+    let robot = Standing::with(|robot| drop(left_in_a_dock(robot, Some("left"))));
+    let named = |code| robot.seat.feed.alarm_params.of(code).get("slot").cloned();
+    robot.seat.alarms_name(Some("right"));
+    let offer = pb::DispatchRequest {
+        task_type: "no such work".into(),
+        ..drive(Uuid::new_v4(), Uuid::new_v4(), &robot.on)
+    };
+    robot
+        .runtime
+        .block_on(robot.seat.on_dispatch(&offer.encode_to_vec()));
+    let code = codes::TRANSFER_LOAD_MISMATCH;
+    assert_eq!(named(code).as_deref(), Some("right"));
+    let out = drive(Uuid::new_v4(), Uuid::new_v4(), &robot.on);
+    robot
+        .runtime
+        .block_on(robot.seat.on_dispatch(&out.encode_to_vec()));
+    assert_eq!(named(code).as_deref(), Some("left"));
+    robot.end();
+}
+
+/// A payload in another slot than the work was for may have been moved as well: one whose sensor
+/// reads otherwise than the fleet says keeps the robot in the dock, and the alarm names its slot.
+/// A slot the fleet does not know of, or whose sensor cannot tell, does not.
+#[test]
+fn a_payload_astray_in_another_slot_keeps_the_robot_in_the_dock() {
+    use crate::deck::{Deck, DeckSlot};
+    use probe_runtime::attachment_runtime::{AttachmentEnds, SharedSnapshot};
+    let snapshots = [(); 2].map(|()| SharedSnapshot::default());
+    let robot = Standing::with(|robot| {
+        let _ = left_in_a_dock(robot, Some("right"));
+        let slots = ["left", "right"].into_iter().zip(&snapshots);
+        let slots = slots.map(|(name, snapshot)| DeckSlot {
+            name: Some(name.to_owned()),
+            ends: AttachmentEnds::detached(
+                probe_runtime::attachment_runtime::SharedRuntimeMode::default(),
+                snapshot.clone(),
+            ),
+            senses_load: true,
+        });
+        let feed = &mut Arc::get_mut(&mut robot.seat).expect("nobody else").feed;
+        feed.deck = Deck::new(slots.collect());
+    });
+    let reads = |slot: usize, loaded: Option<bool>| {
+        let mut snapshot = snapshots[slot].get();
+        snapshot.loaded = loaded;
+        snapshots[slot].set(snapshot);
+    };
+    let left = {
+        let port = robot.seat.feed.port.as_ref().unwrap();
+        let mut left = port.in_dock.lock().unwrap();
+        let left = left.as_mut().unwrap();
+        // Known to be clear of the port in its own slot.
+        left.set_off();
+        left.clone()
+    };
+    let told = |state: pb::LoadState, laden: &[&str], unknown: &[&str]| pb::DispatchRequest {
+        load: Some(pb::LoadAboard {
+            state: state.into(),
+            payloads: laden
+                .iter()
+                .map(|&slot| pb::AboardPayload {
+                    payload: "tote".into(),
+                    slot: slot.to_owned(),
+                })
+                .collect(),
+            unknown_slots: unknown.iter().map(|&slot| slot.to_owned()).collect(),
+        }),
+        ..drive(Uuid::new_v4(), Uuid::new_v4(), &robot.on)
+    };
+    let (laden, unknown) = (pb::LoadState::Laden, pb::LoadState::Unknown);
+    reads(1, Some(false));
+    for (own, msg, stays) in [
+        (Some(true), told(laden, &["left"], &[]), false),
+        (Some(false), told(laden, &["left"], &[]), true),
+        (None, told(laden, &["left"], &[]), false),
+        (Some(true), told(pb::LoadState::Empty, &[], &[]), true),
+        (Some(true), told(unknown, &[], &["left"]), false),
+        (Some(false), told(unknown, &[], &["left", "right"]), false),
+    ] {
+        reads(0, own);
+        let kept = robot.seat.stays_in_dock(&left, &msg).is_some();
+        assert_eq!(kept, stays, "left reads {own:?}, told {:?}", msg.load);
+    }
+    reads(0, Some(false));
+    let out = told(laden, &["left"], &[]);
+    robot
+        .runtime
+        .block_on(robot.seat.on_dispatch(&out.encode_to_vec()));
+    assert!(
+        robot.seat.link().work().is_none_or(|on| on.is_empty()),
+        "refused"
+    );
+    let named = &robot
+        .seat
+        .feed
+        .alarm_params
+        .of(codes::TRANSFER_LOAD_MISMATCH);
+    assert_eq!(named.get("slot").map(String::as_str), Some("left"));
+    robot.end();
+}
+
+/// A charge in the dock that ends before it is done, here as people take the robot over, has the
+/// module listen again to the port a payload may hang at, as one that is done does.
+#[test]
+fn after_a_charge_stopped_early_the_port_the_payload_hangs_at_is_heard_again() {
+    use crate::fleet_link::tests::{Offer as _, docked, pick, ready, rf_protocol, task};
+    let mut at = None;
+    let robot = Standing::with(|robot| {
+        at = Some(left_in_a_dock(robot, None));
+        let taken_over = probe_runtime::control_thread::DutySample {
+            mode: probe_robot::RobotModeState::Manual,
+            ..*robot.seat.feed.duty.borrow()
+        };
+        let seat = Arc::get_mut(&mut robot.seat).expect("nobody else");
+        seat.feed.duty = watch::channel(taken_over).1;
+    });
+    let (mut charge, dock) = at.expect("the dock");
+    let body = probe_world::protocol::seeded_body(
+        probe_world::seeded::SOLUTION_MIGRATIONS,
+        "Probe standard charger",
+    );
+    let mut protocol = rf_protocol();
+    protocol.body = body.unwrap();
+    (charge.direction, charge.protocol) = (None, Some(protocol));
+    charge.comm_id = Some("CHG001".into());
+    let on = docked("f1");
+    let mut link = ready(&on);
+    let offer = pick(&task(1), Some(rf_protocol()), &on.0);
+    let crate::fleet_link::Dispatch::Take(job) = link.offer(&offer) else {
+        panic!("a job to work on");
+    };
+    *robot.seat.link() = link;
+    let ended = robot
+        .runtime
+        .block_on(robot.seat.work_at_port(&job, &charge, &dock));
+    assert_eq!(ended.unwrap_err().error, CANCELLED);
+    let port = robot.seat.feed.port.as_ref().unwrap();
+    let left = port.in_dock.lock().unwrap().clone().expect("in the dock");
+    assert!(!left.is_unheard(), "the module is not back at the port");
+    robot.end();
+}
+
+/// A door the route begins at talks over the same module: called off before it, the robot stands
+/// in the dock still and hears its port again.
+#[test]
+fn after_a_door_called_off_the_port_the_payload_hangs_at_is_heard_again() {
+    use crate::fleet_link::tests::{Offer as _, door, ready, row, through_doors};
+    let mut robot = Standing::with(|robot| drop(left_in_a_dock(robot, None)));
+    let on = row("f1");
+    let mut link = ready(&on);
+    let route = through_doors(&["B", "C", "D"], &[door("door-1", "B", "C", "RF")], &on.0);
+    let crate::fleet_link::Dispatch::Take(job) = link.offer(&route) else {
+        panic!("the drive is taken");
+    };
+    *robot.seat.link() = link;
+    robot.robot = robot.seat.robot();
+    let (run, task) = (job.run, job.run.task);
+    let port = Arc::clone(robot.seat.feed.port.as_ref().unwrap());
+    let unheard = || port.in_dock.lock().unwrap().as_ref().unwrap().is_unheard();
+    let seat = Arc::clone(&robot.seat);
+    let passing = robot.runtime.spawn(async move {
+        let mut place = super::super::Place::at(seat.feed.motion.borrow().pose);
+        seat.pass_doors(run, &job, &mut place, &mut None).await
+    });
+    until("the module talks to the door", unheard);
+    robot.cancel(task);
+    let ended = robot.runtime.block_on(passing).unwrap();
+    assert_eq!(ended.unwrap_err().error, CANCELLED);
+    assert!(knows_its_dock(&robot));
+    assert!(!unheard(), "the module is not back at the port");
+    robot.end();
+}
+
+/// Out of the dock, the robot no longer listens to its port. Lines the module holds up to other
+/// equipment, as to a door the robot failed in, are not that port's and stay as they are.
+#[test]
+fn a_dock_left_behind_lowers_no_lines_of_a_door() {
+    use probe_runtime::pio_binding::PioCommand;
+    let robot = Standing::with(|robot| drop(left_in_a_dock(robot, None)));
+    let port = Arc::clone(robot.seat.feed.port.as_ref().unwrap());
+    let left = port.in_dock.lock().unwrap().clone().expect("in the dock");
+    for elsewhere in [true, false] {
+        let mut now = left.clone();
+        if elsewhere {
+            now.heard_elsewhere();
+        }
+        *port.in_dock.lock().unwrap() = Some(now);
+        let asked = |command: Option<PioCommand>| {
+            let mut pio = robot.runtime.block_on(port.pio.lock());
+            let pio = pio.as_mut().unwrap();
+            if let Some(command) = command {
+                pio.command(command);
+            }
+            pio.asked()
+        };
+        let lines = 1;
+        let up = asked(Some(PioCommand {
+            peer: left.peer(),
+            lines,
+        }));
+        robot.seat.leave_dock();
+        assert!(!knows_its_dock(&robot));
+        assert_eq!(asked(None) == up, elsewhere, "talks elsewhere {elsewhere}");
+    }
+    robot.end();
+}
+
+/// Once a person has reset the robot, its module listens to the port a payload may hang at
+/// again, though work at another had it talk elsewhere since.
+#[test]
+fn after_a_reset_the_port_the_payload_hangs_at_is_heard_again() {
+    use probe_robot::RobotFaultState;
+    let robot = Standing::with(|robot| drop(left_in_a_dock(robot, None)));
+    let port = Arc::clone(robot.seat.feed.port.as_ref().unwrap());
+    let mut left = port.in_dock.lock().unwrap();
+    left.as_mut().unwrap().heard_elsewhere();
+    drop(left);
+    {
+        let _inside = robot.runtime.enter();
+        robot.seat.lower_after_reset();
+    }
+    let mut duty = robot.process.async_handle.duty_rx.clone();
+    let mut until = |fault: RobotFaultState| {
+        let seen = duty.wait_for(|duty| duty.fault == fault);
+        let seen = robot
+            .runtime
+            .block_on(async { tokio::time::timeout(PATIENCE, seen).await.map(drop) });
+        seen.expect("the fault");
+    };
+    robot.send(ControlCommand::EmergencyStop);
+    until(RobotFaultState::EmergencyStop);
+    assert!(port.in_dock.lock().unwrap().as_ref().unwrap().is_unheard());
+    robot.send(ControlCommand::ClearEmergencyStop { through: None });
+    until(RobotFaultState::None);
+    let deadline = Instant::now() + PATIENCE;
+    while port.in_dock.lock().unwrap().as_ref().unwrap().is_unheard() {
+        assert!(Instant::now() < deadline, "never heard again");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    robot.end();
 }
 
 /// The mission of a dispatch is handed to the disk before the fleet hears it taken.

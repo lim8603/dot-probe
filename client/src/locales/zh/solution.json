@@ -829,6 +829,17 @@
     "outdatedHint": "固定版本低于最新 v{{latest}} — 请在解决方案详情中重新固定"
   },
   "protocols": {
+    "followOn": {
+      "label": "接着进行下一次移载时",
+      "no": {
+        "name": "驶出后重新进入",
+        "then": "机器人驶出对接位后重新进入，再开始下一次移载。"
+      },
+      "yes": {
+        "name": "保持对接继续",
+        "then": "仅在设备能够与保持对接的机器人从第一阶段开始下一次移载时选择。"
+      }
+    },
     "midway": {
       "label": "移载中途停止时",
       "no": {
@@ -1055,7 +1066,18 @@
     "disabledText": "停用",
     "payloads": "可装载荷",
     "anyPayload": "任意载荷",
-    "sameForAll": "所有载货位相同"
+    "sameForAll": "所有载货位相同",
+    "place": "在车体上的位置",
+    "placeHint": "从车体中心到载荷放置面的距离。前方和左侧为正，高度从地面算起。留空则视为车体中心",
+    "placeAxis": { "x_mm": "前", "y_mm": "左", "z_mm": "高度" },
+    "placeCenter": "留空为车体中心",
+    "placeValue": "前 {{x_mm}} · 左 {{y_mm}} · 高度 {{z_mm}} mm",
+    "placeFold": "位置和进出侧",
+    "faces": "载荷进出侧",
+    "facesHint": "前为 0，左为 90，右为 -90，多个用逗号分隔。留空则为型号的全部移载侧",
+    "facesAll": "型号的全部移载侧",
+    "facesInvalid": "请输入 -180 到 180 之间的角度，用逗号分隔，最多 {{max}} 个",
+    "facesInvalidAt": "{{slot}}：请先更正载荷进出侧再保存"
   },
   "settings": {
     "title": "设置",
@@ -1992,7 +2014,7 @@
       "remove": {
         "title": "从机器人分配中移除",
         "place": "被移除的机器人一旦失联，管控即视其位置为空，并派其他机器人前往。",
-        "orders": "结束其正在执行的订单后，占用的路径才会释放。载有载荷的订单请在「异常等待」中处理，其他订单请取消。",
+        "orders": "失联后，尚未装上载荷的作业由其他机器人接手，其余会移至「异常等待」，请在那里处理。指定该机器人的订单会一直等待它，不想等待请取消。",
         "check": "上述机器人已移出现场",
         "checkFirst": "请先确认机器人已移出现场",
         "submit": "移除并保存"
@@ -2797,7 +2819,10 @@
     "form": {
       "createTitle": "添加作业模板",
       "name": "名称",
-      "description": "说明"
+      "description": "说明",
+      "payload": "载荷",
+      "payloadNone": "未指定",
+      "payloadHint": "此作业模板的订单所运送的载荷 — 指定后，管控只分派给能装载它的机器人；未指定则不判断载荷"
     },
     "add": {
       "source": "来源",
@@ -2807,6 +2832,8 @@
       "descriptionPlaceholder": "用一句话说明此模板的用途",
       "file": "文件",
       "blankFoot": "空骨架将成为 v1 — 步骤在卡片的「编辑」中修改",
+      "filePayload": "载荷 {{name}}",
+      "filePayloadUnknown": "载荷「{{name}}」未登记，因此留空",
       "errors": {
         "notJson": "该文件无法按 JSON 读取",
         "notSkeleton": "不是骨架格式 — 需要 { mission_skeleton } 或步骤数组",
@@ -2817,6 +2844,7 @@
       "required": "此项为必填项"
     },
     "versions": {
+      "payloadGone": "此版本的载荷已被删除，无法恢复",
       "title": "作业样式版本"
     },
     "steps": {
@@ -3519,6 +3547,9 @@
       "risk": "请在产线可以停止时开始，并在两台主机上连续完成安装。只有一台安装完成时若主用主机宕机，备用不会接管，须等主用主机恢复。",
       "riskOn": "正在生效过程中。完成前若主用主机宕机，备用不会接管，须等主用主机恢复 — 请继续完成剩余步骤。",
       "riskOff": "请在产线可以停止时开始，并连续完成全部步骤。停止待机管控后，若失去活动管控，将没有可自行接管的一方。",
+      "riskAlone": "主机 {{other}} 没有应答，目前没有管控在驱动机器人。如能恢复 {{other}}，请先恢复。如无法恢复，可由剩下的管控接续。",
+      "stopLeft": "停止 {{hosts}} 的管控",
+      "startLeft": "重新启动 {{hosts}} 的管控，并确认 {{other}} 的管控已停止",
       "activeUntold": "无法确认哪一方为活动。请先检查管控是否应答。",
       "stop": "停止两个管控：{{hosts}}",
       "stopUntold": "停止两个管控",
@@ -3823,7 +3854,7 @@
         "sections": {
           "s1": {
             "title": "骨架与订单",
-            "body": "作业模板是任务的骨架。空位由订单填充 — 空位来自步骤的节点，芯片上标有种类。"
+            "body": "作业模板是任务的骨架。空位由订单填充 — 空位来自步骤的节点，芯片上标有种类。指定载荷后，管控只将订单分派给能装载它的机器人，且解决方案必须声明该载荷才能发布。未指定则不判断载荷。"
           },
           "s2": {
             "title": "添加",
@@ -4021,6 +4052,8 @@
     "record": {
       "duplicate": "已存在相同的值，无法保存（约束 {{constraint}}）",
       "reference_invalid": "引用关系不成立——所选对象已被删除，或仍有其他数据使用此项（约束 {{constraint}}）",
+      "reference_invalid_payload_held": "有作业模板运送此载荷，无法删除 — 请先从选用它的作业模板中移除",
+      "reference_invalid_payload_gone": "所选载荷已被删除 — 请选择其他载荷",
       "check_violated": "值超出允许范围（约束 {{constraint}}）"
     },
     "equipment_type": {
@@ -4346,9 +4379,12 @@
       "too_few_spare_batteries": "备用电池 {{spares}} 块 < 需要 {{need}} 块（{{units}} 台机器人的充电时间 ÷ 运行时间之和）— 请增加换电站的备用电池数，或核对机器人型号的时间值",
       "policy_unread": "无法读取策略，未检查",
       "payloads_gone": "声明的载荷中有 {{count}} 个未登记 — 请在“构成”页的“载荷”中修改声明",
+      "job_template_payload_undeclared": "{{count}} 个作业模板运送的载荷未在此解决方案中声明：{{names}} — 管控会拒绝这些模板的所有订单。请在“构成”页的“载荷”中声明，或更改模板的载荷",
       "payloads_uncarried": "分配的机器人无法搬运的载荷 {{count}} 个：{{payloads}} — 请分配能搬运它们的机器人型号，或从声明中去掉",
       "payload_no_forklift": "「{{name}}」（托盘 — 没有叉车机器人）",
       "payload_no_slot": "「{{name}}」（没有带装载位的机器人）",
+      "payload_no_slot_takes": "「{{name}}」（没有接收此载荷的装载位）",
+      "payload_too_heavy": "「{{name}}」（{{weight}} kg — 超过可接收此载荷的机器人的额定载重）",
       "payload_handling_missing": "缺少装载方式的载荷 {{count}} 个：{{names}} — 请在「载荷」页面中填写装载方式",
       "too_few_wait_nodes": "可等待节点 {{nodes}} 个 < 分配机器人 {{robots}} 台 — 请在节点卡片中开启“维护 · 等待点”，或绘制等待区域",
       "links_duplicated": "同一节点对上有多条链路（{{count}} 处）：{{links}} — 请只保留一条",

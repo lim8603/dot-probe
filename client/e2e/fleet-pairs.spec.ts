@@ -638,6 +638,37 @@ test('failover settings - a host whose agent does not answer is asked no stop, a
   await expect(stop).not.toContainText('답하지 않습니다');
 });
 
+test('failover settings - turned off after the main host was lost, the order goes on with the fleet left, as its own screen says', async ({ page }) => {
+  const world = await pairWorld(page, {
+    settings: { ...ON, ha: 'off' },
+    main_sent: ON,
+    backup_sent: ON,
+    main_awaits_install: true,
+    backup_awaits_install: true,
+    held: false,
+    holder_host: 'fleet-1a',
+  });
+  world.runs.main = null;
+  world.runs.backup = { phase: 'standby_manual', pair_settings: ON };
+  world.state[MAIN] = 'Unreachable';
+  const rollout = page.locator('[data-fleet-pair-detail] [data-pair-rollout="goOnAlone"]');
+  await expect(rollout.locator('[data-pair-rollout-risk]')).toContainText('fleet-1a의 호스트를 살릴 수 있으면 먼저 살리세요', { timeout: 15_000 });
+  await expect(rollout.locator('[data-pair-step]')).toHaveText([/^1\. fleet-1b의 관제 정지/, /^2\. fleet-1b의 관제를 다시 기동하고, fleet-1a의 관제가 멈춘 것을 확인/]);
+  // Nothing is asked of the lost host.
+  await expect(rollout.locator('[data-pair-step="install"]')).toHaveCount(0);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-alone.png` });
+
+  await rollout.getByRole('button', { name: 'fleet-1b 정지' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '정지', exact: true }).click();
+  await expect(rollout.locator('[data-pair-step="stopLeft"]')).toHaveAttribute('data-done', 'true', { timeout: 15_000 });
+  await expect(rollout.locator('[data-pair-step="startLeft"]').getByRole('link')).toHaveAttribute('href', /sw-packages/);
+
+  // The main's host answers again: the order is the usual one, with both hosts in reach.
+  world.state[MAIN] = 'Running';
+  world.runs.main = { phase: 'serving', pair_settings: ON };
+  await expect(page.locator('[data-pair-rollout="turnOff"]')).toBeVisible({ timeout: 15_000 });
+});
+
 test('failover settings - turned off, a running fleet off autostart beside a stopped one on it is told to leave none after an outage', async ({ page }) => {
   const world = await pairWorld(page, {
     settings: { ...ON, ha: 'off' },

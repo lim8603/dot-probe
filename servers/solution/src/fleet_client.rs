@@ -1301,7 +1301,7 @@ async fn fleets_at_work(pool: &PgPool) -> Result<(Vec<String>, Vec<String>), Str
 /// The job templates the fleet expands a `JobTemplate` order into, delivered
 /// with the roster at `InitFleet`: the ones this solution runs (a draft's
 /// declared heads, a live solution's pinned versions —
-/// `job_templates::runtime_skeletons`).
+/// `job_templates::runtime_templates`).
 ///
 /// `mission_skeleton` steps map to order steps: a `Primitive` by its VDA5050
 /// action (the same words `ordersim_client` reads), a `PackRef` to a
@@ -1312,6 +1312,9 @@ async fn fleets_at_work(pool: &PgPool) -> Result<(Vec<String>, Vec<String>), Str
 /// ⚠ A row saved before the `job_templates` entity checked actions and targets
 /// can still hold a step the fleet cannot run; the promotion gate counts such a
 /// template, and the fleet does not install it.
+///
+/// A template whose payload type is gone is left out, and the fleet refuses its orders:
+/// handed over without the type, they would go to robots nobody judged for it.
 async fn job_template_configs(
     pool: &PgPool,
     solution_id: Uuid,
@@ -1324,14 +1327,25 @@ async fn job_template_configs(
     .await
     .map_err(|e| format!("could not read the solution's job templates: {e}"))?;
     let rows =
-        crate::entities::job_templates::runtime_skeletons(pool, &lifecycle, &declared, &pins)
+        crate::entities::job_templates::runtime_templates(pool, &lifecycle, &declared, &pins)
             .await
             .map_err(|e| format!("could not read job templates: {e}"))?;
     Ok(rows
         .into_iter()
-        .map(|(id, _, skeleton)| JobTemplateConfig {
-            template_id: id.to_string(),
-            steps: skeleton_steps(&skeleton),
+        .filter(|template| {
+            let gone = template.payload_id.is_some() && template.payload_name.is_none();
+            if gone {
+                tracing::warn!(
+                    template_id = %template.id,
+                    "job template names a payload type that is gone; not handed to the fleet"
+                );
+            }
+            !gone
+        })
+        .map(|template| JobTemplateConfig {
+            template_id: template.id.to_string(),
+            steps: skeleton_steps(&template.mission_skeleton),
+            payload_type: template.payload_name.unwrap_or_default(),
         })
         .collect())
 }

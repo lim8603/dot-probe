@@ -1963,6 +1963,7 @@ fn equipment_step(protocol: Option<PinnedProtocol>, direction: TransferDirection
     EquipmentStep {
         slot: None,
         midway: false,
+        already_docked: false,
         equipment_id: "eq-7".into(),
         port: "p-1".into(),
         contact_node: "n-12".into(),
@@ -2270,6 +2271,7 @@ fn simulated_equipment_catches_up_with_a_robot_that_passed_a_step_unseen() {
 mod begun_in_the_dock;
 mod charge;
 mod door;
+mod followed_on;
 mod midway;
 mod signal_less;
 mod taken_over;

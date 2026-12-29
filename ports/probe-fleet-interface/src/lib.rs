@@ -49,7 +49,9 @@ pub use pose::{PoseAnswer, PoseGiven, PoseOff, PoseReceipt, PoseRefusal, PoseRef
 pub use robot_settings::{
     ModelSettings, RobotSettingsReport, SettingRefused, SettingWait, SettingWaiting,
 };
-pub use scan::{ScanMoment, ScanReport, ScanRequest, ScanSource};
+pub use scan::{
+    MAX_PAYLOAD_ID_CHARS, ScanMoment, ScanReport, ScanRequest, ScanSource, payload_identifier,
+};
 pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCheck};
 pub use state::{
     AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, HeldRoute, HeldRouteReport,
@@ -60,5 +62,5 @@ pub use stop::{ReleaseAnswer, ReleaseReceipt, StopKeeps};
 pub use system_reset::{SystemResetRefusal, SystemResetRefusalReason};
 pub use types::{
     AboardPayload, AdapterAck, Capabilities, CapabilityId, HOST_EXTRA_KEY, Interrupt, LoadAboard,
-    TaskBinding, TaskSpec, capability,
+    SlotsAboard, TaskBinding, TaskSpec, capability,
 };

@@ -324,7 +324,8 @@ pub enum HeldOutcome {
 pub enum PutAway {
     /// Found wrong since the last tick: the next one judges it.
     Due,
-    /// Not judged as it was found wrong, as the solution was stopping or the robot not heard.
+    /// Not judged as it was found wrong, as the solution was stopping or the robot not to be
+    /// sent anywhere: not heard, off automatic, at fault or tripped.
     /// The robot has stood with it since, and people may have taken it off: judged at last,
     /// it goes only where it is known to be aboard still.
     PutOff,
@@ -529,6 +530,18 @@ impl Hold {
         of_reading || self.waits_for_place()
     }
 
+    /// Whether its order is over but for the payload: the upstream withdrew it and was not
+    /// refused, a place its work went to is gone, or the payload outstayed its limit. A person
+    /// says where that goes, whatever the site does with one that is not its order's.
+    #[must_use]
+    pub(crate) const fn is_of_an_order_over(&self) -> bool {
+        self.withdrawn
+            || matches!(
+                self.outcome,
+                HeldOutcome::Cancelled { .. } | HeldOutcome::DeadlineExceeded
+            )
+    }
+
     /// Why its payload was not put away, and the port the site named for that. `None` too
     /// once the upstream has said where it goes.
     #[must_use]
@@ -582,15 +595,30 @@ impl Hold {
         !self.unread && (only_stopped || self.place_given)
     }
 
-    /// [`Self::may_go_on`] with its payload to be picked again: which one that is, the pick
-    /// tells anew, and only a payload known to be another than the order's still stops it.
+    /// [`Self::may_go_on`] but for its payload's identifier being unread: once that is known, or
+    /// the payload is to be picked again and tells it anew, only one known to be another than
+    /// the order's still stops it.
     #[must_use]
-    pub(crate) fn may_go_on_once_picked_again(&self) -> bool {
+    pub(crate) fn may_go_on_but_for_its_id(&self) -> bool {
         let read = Self {
             unread: false,
             ..self.clone()
         };
         read.may_go_on()
+    }
+
+    /// Whether the work goes on by itself once it is known which payload is aboard, by what is
+    /// known of that so far: nothing but that held it, or it waited for the upstream's word of
+    /// where the payload goes too and has that.
+    #[must_use]
+    pub(crate) fn goes_on_once_identified(&self) -> bool {
+        self.judgement == PayloadJudgement::Present
+            && self.may_go_on_but_for_its_id()
+            && match self.cause {
+                EndReason::PayloadUnread => true,
+                EndReason::UpstreamCancel | EndReason::DeadlineExceeded => self.place_given,
+                _ => false,
+            }
     }
 
     /// What the order ends as with its payload anywhere but delivered. One whose
@@ -931,14 +959,14 @@ pub(crate) fn goes_on_alone(mission: &Mission) -> bool {
 }
 
 /// The pick or drop a held `mission` stopped in: the next one it would do, where that went
-/// out already or its robot `refused` it.
-pub(crate) fn stopped_handover(mission: &Mission, refused: bool) -> Option<&Task> {
+/// out already or is what holds the work though it did not (`of_it`).
+pub(crate) fn stopped_handover(mission: &Mission, of_it: bool) -> Option<&Task> {
     let ordered = in_order(mission);
     let next = ordered
         .into_iter()
         .find(|t| t.state() != TaskState::Completed)?;
     let went_out = next.state() != TaskState::Pending || next.went_out_before();
-    ((went_out || refused) && HANDOVER_STEPS.contains(&next.task_type())).then_some(next)
+    ((went_out || of_it) && HANDOVER_STEPS.contains(&next.task_type())).then_some(next)
 }
 
 /// Whether a pick that never went out is what `mission` is to do next: what its robot reads

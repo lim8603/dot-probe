@@ -18,26 +18,28 @@ import LoginPage from './features/auth/LoginPage';
 import SignUpPage from './features/auth/SignUpPage';
 import ProtectedRoute from './features/auth/ProtectedRoute';
 import FleetView from './features/fleet/FleetView';
+import { loadCurveKernel } from './features/layout/linkCurves';
 // The first screen is the monitor, so it and the sign-in page come with the app. The others are fetched
 // later, and with them the table library the monitor does not use.
-const AnalysisView = later(() => import('./features/analysis/AnalysisView'));
-const EquipmentsView = later(() => import('./features/master/EquipmentsView'));
-const ProtocolsView = later(() => import('./features/master/ProtocolsView'));
-const UsersView = later(() => import('./features/master/UsersView'));
-const SoftwareView = later(() => import('./features/master/SoftwareView'));
-const RobotsView = later(() => import('./features/master/RobotsView'));
-const PayloadsView = later(() => import('./features/master/PayloadsView'));
-const PayloadTagsView = later(() => import('./features/master/PayloadTagsView'));
-const OrganizationsView = later(() => import('./features/master/OrganizationsView'));
-const WorkInstructionsView = later(() => import('./features/master/WorkInstructionsView'));
-const BackgroundsView = later(() => import('./features/master/BackgroundsView'));
-const JobTemplatesView = later(() => import('./features/master/JobTemplatesView'));
-const SolutionsView = later(() => import('./features/solution/SolutionsView'));
-const OrderSimulationView = later(() => import('./features/simulation/OrderSimulationView'));
-const FleetPairsView = later(() => import('./features/settings/FleetPairsView'));
-const SettingsView = later(() => import('./features/settings/SettingsView'));
-const LayoutEditorView = later(() => import('./features/layout/LayoutEditorView'));
-const BackgroundEditorView = later(() => import('./features/background/BackgroundEditorView'));
+const AnalysisView = later('features/analysis/AnalysisView', () => import('./features/analysis/AnalysisView'));
+const EquipmentsView = later('features/master/EquipmentsView', () => import('./features/master/EquipmentsView'));
+const ProtocolsView = later('features/master/ProtocolsView', () => import('./features/master/ProtocolsView'));
+const UsersView = later('features/master/UsersView', () => import('./features/master/UsersView'));
+const SoftwareView = later('features/master/SoftwareView', () => import('./features/master/SoftwareView'));
+const RobotsView = later('features/master/RobotsView', () => import('./features/master/RobotsView'));
+const PayloadsView = later('features/master/PayloadsView', () => import('./features/master/PayloadsView'));
+const PayloadTagsView = later('features/master/PayloadTagsView', () => import('./features/master/PayloadTagsView'));
+const OrganizationsView = later('features/master/OrganizationsView', () => import('./features/master/OrganizationsView'));
+const WorkInstructionsView = later('features/master/WorkInstructionsView', () => import('./features/master/WorkInstructionsView'));
+const BackgroundsView = later('features/master/BackgroundsView', () => import('./features/master/BackgroundsView'));
+const JobTemplatesView = later('features/master/JobTemplatesView', () => import('./features/master/JobTemplatesView'));
+const SolutionsView = later('features/solution/SolutionsView', () => import('./features/solution/SolutionsView'));
+const OrderSimulationView = later('features/simulation/OrderSimulationView', () => import('./features/simulation/OrderSimulationView'));
+const FleetPairsView = later('features/settings/FleetPairsView', () => import('./features/settings/FleetPairsView'));
+const SettingsView = later('features/settings/SettingsView', () => import('./features/settings/SettingsView'));
+// Without the curve kernel a node moved in the editor would leave the curves of its links behind.
+const LayoutEditorView = later('features/layout/LayoutEditorView', () => import('./features/layout/LayoutEditorView'), loadCurveKernel);
+const BackgroundEditorView = later('features/background/BackgroundEditorView', () => import('./features/background/BackgroundEditorView'));
 
 /**
  * Routes and theme. The theme follows the current language (MUI locale) and theme mode

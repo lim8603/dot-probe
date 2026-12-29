@@ -63,6 +63,7 @@ fn declared(robot: Uuid, settings: &Value, refused: Vec<SettingRefused>) -> Robo
             settings: serde_json::from_value(settings.clone()).unwrap(),
             refused,
         },
+        slots: Vec::new(),
         model_id: None,
         footprint: None,
     }

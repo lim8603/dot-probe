@@ -171,6 +171,7 @@ pub(super) fn input(robot_id: Uuid, x: f64, y: f64, available: bool) -> RobotInp
         frame_alarms: Vec::new(),
         reported_fault: RobotFaultState::None,
         reported_load: None,
+        reported_slot_loads: Vec::new(),
         last_scan: None,
         doors_left_open: Vec::new(),
         system_reset_refusals: Vec::new(),
@@ -249,6 +250,25 @@ pub(super) fn noted(core: &FleetCore, wanted: &str, robot: Uuid) -> Vec<BTreeMap
             }
             _ => None,
         })
+        .collect()
+}
+
+/// The timeline notes of `wanted`, about any order, each by its params. Every one must stand
+/// as no alarm.
+pub(super) fn noted_of_order(core: &FleetCore, wanted: &str) -> Vec<BTreeMap<String, String>> {
+    let events = core.event_log().events().iter();
+    let notes = events.filter_map(|e| match e {
+        ProbeEvent::AlarmRaised {
+            alarm_code,
+            params,
+            standing,
+            ..
+        } if alarm_code == wanted => Some((params.clone(), *standing)),
+        _ => None,
+    });
+    notes
+        .inspect(|(_, standing)| assert!(!standing, "{wanted} stands as no alarm"))
+        .map(|(params, _)| params)
         .collect()
 }
 
@@ -572,6 +592,7 @@ pub(super) fn charge_input(
         frame_alarms: Vec::new(),
         reported_fault: RobotFaultState::None,
         reported_load: None,
+        reported_slot_loads: Vec::new(),
         last_scan: None,
         doors_left_open: Vec::new(),
         system_reset_refusals: Vec::new(),
@@ -1508,6 +1529,7 @@ pub(super) fn announcing(mut robot: RobotInput, boot: &str) -> RobotInput {
         software_features: Vec::new(),
         counters_chain_id: String::new(),
         host_id: String::new(),
+        slots: Vec::new(),
     });
     robot.handover.announcement = crate::robot_handover::next_announcement();
     robot
@@ -1822,6 +1844,7 @@ pub(super) fn payload_facts() -> crate::payload_fit::PayloadFacts {
                 Carrier {
                     accepts: Some(BTreeSet::from(["roll".to_owned()])),
                     max_payload_kg: Some(1500.0),
+                    slots: Vec::new(),
                 },
             ),
             (ANY_ROBOT, Carrier::default()),
@@ -2273,6 +2296,20 @@ pub(super) fn released(verdicts: &[InterruptIntent], robot: Uuid) -> Vec<(u32, u
 /// A line `N0` – `N12` of links driven both ways, one metre apart, and `S`
 /// below `N12` with a one-way link onto it.
 pub(super) fn lane_graph() -> RouteGraph {
+    lane_graph_with(Vec::new(), Vec::new())
+}
+
+/// [`lane_graph`] with a second lane that ends at `N12`, from `K0` (12, 9).
+pub(super) fn lanes_that_meet() -> RouteGraph {
+    let nodes = [("K0", 9.0), ("K1", 6.0), ("K2", 3.0)];
+    let nodes = nodes.map(|(id, y)| node(id, 12.0, y)).to_vec();
+    let links = [("K0", "K1"), ("K1", "K2"), ("K2", "N12")];
+    let links = links.map(|(from, to)| two_way(from, from, to));
+    lane_graph_with(nodes, links.concat())
+}
+
+/// [`lane_graph`] with `more_nodes` and `more_links`.
+fn lane_graph_with(more_nodes: Vec<RouteNode>, more_links: Vec<RouteLink>) -> RouteGraph {
     let mut nodes: Vec<RouteNode> = (0..13)
         .map(|i| node(&format!("N{i}"), f64::from(i), 0.0))
         .collect();
@@ -2281,6 +2318,8 @@ pub(super) fn lane_graph() -> RouteGraph {
         .flat_map(|i| two_way(&format!("L{i}"), &format!("N{}", i - 1), &format!("N{i}")))
         .collect();
     links.push(link("LS", "S", "N12"));
+    nodes.extend(more_nodes);
+    links.extend(more_links);
     RouteGraph::from_nodes_and_links(nodes, &links)
 }
 

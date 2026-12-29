@@ -311,7 +311,7 @@ def declared_payload() -> str:
         sys.exit(f"FAIL: no live {SEED_SOLUTION}: seed it first")
     declared = live[0].get("payload_ids") or []
     if not declared:
-        sys.exit(f"FAIL: {SEED_SOLUTION} declares no payload type: seed it with -DriveLimits")
+        sys.exit(f"FAIL: {SEED_SOLUTION} declares no payload type: seed it again with -Redraw")
     names = {p["id"]: p["name"] for p in items(http("GET", f"{SOLUTION}/api/v1/payloads?page_size=100", bearer))}
     return names[declared[0]]
 

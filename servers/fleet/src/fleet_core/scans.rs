@@ -12,6 +12,7 @@ use probe_fleet_interface::handover::features::PAYLOAD_SCAN;
 use probe_fleet_interface::{ScanReport, ScanRequest, TaskSpec};
 use probe_host_interface::{HostIdentityState, HostPayloadIdentity};
 
+use super::holds::may_set_off;
 use super::{
     Alarm, AlarmGrade, AlarmRecovery, ExceptionReport, FleetCore, Hold, HoldError, HostOrderState,
     MissionId, OrderId, PayloadJudgement, RobotInput, Uuid, alarm_params,
@@ -38,8 +39,12 @@ pub const PAYLOAD_ID_UNREAD_CODE: &str = "order_payload_id_unread";
 /// site's put-away port. Where it does not go there, that is the word of why
 /// ([`NotPutAway::as_str`](crate::payload_hold::NotPutAway::as_str)).
 const PUT_AWAY: &str = "put_away";
-/// The `variant` of [`PAYLOAD_ID_UNREAD_CODE`] where the payload goes on all the same.
+/// The `variant` of [`PAYLOAD_ID_UNREAD_CODE`] and of [`PAYLOAD_ID_MISMATCH_CODE`] where the
+/// payload goes on all the same.
 const CARRIED_ON: &str = "carried_on";
+/// The `variant` of [`PAYLOAD_ID_MISMATCH_CODE`] while the payload is on its way to where the
+/// upstream or a person said, which `goes_to` names.
+const SENT_ON: &str = "sent_on";
 
 /// Why the work is not to take a payload where the order says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,8 +188,9 @@ impl FleetCore {
     /// Keeps on the pick or drop `spec`, as it goes out, what its end is judged by: whether
     /// it asks for a reading, as a pick that ends without the one it asked for has left its
     /// payload unread; and whether its payload type is read and its place a port, which a
-    /// restarted fleet knows only from the handover on.
-    pub(super) fn note_sent_out(&mut self, spec: &TaskSpec) {
+    /// restarted fleet knows only from the handover on. With it goes the slot `robot` is told
+    /// to work, where it works by slots: the ledger holds which one before the robot has it.
+    pub(super) fn note_sent_out(&mut self, robot: Uuid, spec: &TaskSpec) {
         let Some(task) = self.find_task(spec.task_id) else {
             return;
         };
@@ -193,13 +199,19 @@ impl FleetCore {
         }
         let (read, at_port) = self.type_read_and_port(task, spec.payload.as_deref());
         let new = (spec.scan.is_some(), read, at_port);
-        if new == (task.scan_asked(), task.is_type_read(), task.is_at_port()) {
+        let told = spec.equipment.as_ref().and_then(|step| step.slot.as_ref());
+        let works = |slot: &&String| self.slots_of(robot).is_some_and(|s| s.contains(slot));
+        let slot = told.filter(works).cloned();
+        if new == (task.scan_asked(), task.is_type_read(), task.is_at_port())
+            && slot.as_deref() == task.slot()
+        {
             return;
         }
         if let Some(task) = self.find_task_mut(spec.task_id) {
             task.note_scan_asked(new.0);
             task.note_type_read(new.1);
             task.note_at_port(new.2);
+            task.note_slot(slot);
         }
     }
 
@@ -239,7 +251,8 @@ impl FleetCore {
     /// once per task and try, and tells the upstream. A report repeats a reading
     /// until its robot's next dispatch. One of a task the fleet does not hold is
     /// dropped, and looked at again while it comes: missions may still be on their
-    /// way back after a restart.
+    /// way back after a restart. Every kind of robot's readings come in here, so here they
+    /// are [`cleaned`](ScanReport::cleaned) of what their readers put around them.
     pub(super) fn take_scans(&mut self, inputs: &[RobotInput]) {
         for input in inputs {
             let Some(report) = &input.last_scan else {
@@ -263,7 +276,7 @@ impl FleetCore {
             }
             let mission = mission.id();
             let scan = TaskScan {
-                report: report.clone(),
+                report: report.cleaned(),
                 robot_id: input.robot_id,
                 at_ms: self.wall_ms(),
             };
@@ -303,11 +316,54 @@ impl FleetCore {
         }
     }
 
+    /// Judges anew each hold that waits for which payload is aboard once that is known all the
+    /// same: the robot's reading came after the hold, or a person said it before the handover,
+    /// when nobody knew what the site makes of a wrong one.
+    ///
+    /// The robot has stood with the payload since, and people may have taken it off. So the
+    /// work goes on by itself only where the robot may set off and the payload is still aboard
+    /// ([`Self::still_aboard`]); otherwise a person has it go on, and is asked for no
+    /// identifier any more. A wrong payload is put away on the same terms.
+    fn judge_identified(&mut self, inputs: &[RobotInput]) {
+        if self.awaiting_handover {
+            return;
+        }
+        let awaits = self
+            .held
+            .iter()
+            .filter(|(_, hold)| hold.unread && hold.judgement != PayloadJudgement::Absent);
+        let known = awaits.filter_map(|(mission, hold)| {
+            let read = reading_of(self.missions.of_id(*mission)?)?;
+            read.id?;
+            let mut robots = inputs.iter().filter(|i| i.robot_id == hold.robot);
+            let sets_off = robots.any(may_set_off) && self.still_aboard(*mission, hold);
+            Some((*mission, hold.cause, read.said, sets_off))
+        });
+        for (mission, cause, said, sets_off) in known.collect::<Vec<_>>() {
+            let goes = self.is_identified(mission);
+            if goes && sets_off {
+                // It is there to go on: nothing refuses what may.
+                let _ = self.go_on(mission.as_uuid(), said);
+                continue;
+            }
+            let Some(hold) = self.held.get_mut(&mission) else {
+                continue;
+            };
+            if hold.put_away == Some(PutAway::Due) {
+                hold.put_away = Some(PutAway::PutOff);
+            }
+            if hold.cause != cause && self.site.exception_report == ExceptionReport::Notify {
+                self.tell_reading(mission);
+            }
+        }
+    }
+
     /// Writes on each hold what was read of its payload, where that is still with the
     /// robot and is to stop the work: a reading may come after the hold, and the site's
-    /// word on it after both. So it is on what a person sent on. Nothing here lets a hold
-    /// go: what stopped the work may have done so already.
-    pub(super) fn take_up_readings(&mut self) {
+    /// word on it after both. So it is on what a person sent on. Only a hold that waited for
+    /// which payload it is, and for nothing else, goes on by it ([`Self::judge_identified`]).
+    pub(super) fn take_up_readings(&mut self, inputs: &[RobotInput]) {
+        self.judge_identified(inputs);
         let sent_on = self.redirects.iter().map(|(m, r)| (m, &r.hold));
         let holds = self.held.iter().chain(sent_on);
         let new: Vec<(MissionId, IdentityStop)> = holds
@@ -384,16 +440,20 @@ impl FleetCore {
 
     /// What becomes of the payload of held `mission`, whose identifier is awaited, once a person
     /// enters another than the order's. Where it would be put away and the site has no port to
-    /// use, or the robot stands for something else, that is to wait.
-    pub(super) fn on_other_id(&self, mission: MissionId, hold: &Hold) -> OnMismatch {
+    /// use, the order is over or the robot stands for something else, that is to wait. `None`
+    /// where it would be carried on and the work stands for more than the identifier.
+    pub(super) fn on_other_id(&self, mission: MissionId, hold: &Hold) -> Option<OnMismatch> {
         let says = self.on_mismatch_of(mission);
-        if says != OnMismatch::PutAway {
-            return says;
-        }
-        if self.put_away_port().is_some() && hold.is_for_a_word() && !self.has_more_to_do(mission) {
-            says
-        } else {
-            OnMismatch::Wait
+        match says {
+            OnMismatch::Wait => Some(says),
+            OnMismatch::CarryOn => hold.goes_on_once_identified().then_some(says),
+            OnMismatch::PutAway => {
+                let sets_off = self.put_away_port().is_some()
+                    && hold.is_for_a_word()
+                    && !hold.is_of_an_order_over()
+                    && self.put_down_elsewhere(mission).is_some();
+                Some(if sets_off { says } else { OnMismatch::Wait })
+            }
         }
     }
 
@@ -421,7 +481,12 @@ impl FleetCore {
             t.state() == TaskState::Pending
                 && crate::payload_hold::HANDOVER_STEPS.contains(&t.task_type())
         });
-        self.put_away_port().filter(|_| to_come.count() <= 1)
+        let goes = match to_come.count() {
+            0 => true,
+            1 => self.delivery_of(mission).is_some(),
+            _ => false,
+        };
+        self.put_away_port().filter(|_| goes)
     }
 
     /// Whether a payload of `mission` that is not its order's is put away.
@@ -499,7 +564,8 @@ impl FleetCore {
 
     /// A person says which payload the robot of held `mission` has, where reading it
     /// failed. The one the order names, or any where it names none, has the work go
-    /// on. Another is a mismatch, and is treated as one read.
+    /// on. Another is a mismatch, and is treated as one read. Before the handover the word is
+    /// kept, and judged once that has come ([`Self::judge_identified`]).
     ///
     /// # Errors
     /// [`HoldError::NotHeld`] for a mission not held, and [`HoldError::NoIdAwaited`]
@@ -543,7 +609,7 @@ impl FleetCore {
         tracing::info!(%mission, %robot, payload_id, "a person says which payload is aboard");
         // From here on the word is kept, and what stands against going on is the hold's to
         // say.
-        let goes = self.is_identified(id);
+        let goes = !self.awaiting_handover && self.is_identified(id);
         let went_on = goes
             && self
                 .go_on(mission, true)
@@ -564,8 +630,8 @@ impl FleetCore {
         })
     }
 
-    /// Lets the hold of `mission` wait no more for which payload is aboard, now that a
-    /// person has said, and says whether the work goes on by that: where nothing but that
+    /// Lets the hold of `mission` wait no more for which payload is aboard, now that it is
+    /// known, and says whether the work goes on by that: where nothing but that
     /// held it, or where it waited for the upstream's word of where the payload goes too
     /// and has that. Otherwise the hold says what it stands for.
     fn is_identified(&mut self, mission: MissionId) -> bool {
@@ -578,13 +644,7 @@ impl FleetCore {
         if let Some(stop) = stop {
             stop.stamp(hold, put_away);
         }
-        let goes = hold.judgement == PayloadJudgement::Present
-            && hold.may_go_on()
-            && match hold.cause {
-                EndReason::PayloadUnread => true,
-                EndReason::UpstreamCancel | EndReason::DeadlineExceeded => hold.place_given,
-                _ => false,
-            };
+        let goes = hold.goes_on_once_identified();
         if !goes && hold.cause == EndReason::PayloadUnread {
             hold.cause = match hold.outcome {
                 _ if hold.is_wrong() => EndReason::PayloadMismatch,
@@ -611,6 +671,43 @@ impl FleetCore {
         Some((why.as_str(), port.unwrap_or_default().to_owned()))
     }
 
+    /// Where the payload of `mission`, which is wrong, is on its way by the word of a person or
+    /// of the upstream, given since that was known; not while it is held.
+    fn sent_on_to(&self, mission: MissionId) -> Option<&str> {
+        if let Some(sent_on) = self.redirects.get(&mission) {
+            return Some(&sent_on.place)
+                .filter(|_| !sent_on.put_away)
+                .map(String::as_str);
+        }
+        if self.held.contains_key(&mission) || !self.answered(mission) {
+            return None;
+        }
+        let record = self.orders.record_of_mission(mission)?;
+        record.order().spec().destination()
+    }
+
+    /// What the alarm of the payload of `mission`, which is wrong, says of what becomes of it,
+    /// and its grade: with that decided nobody is called. Nothing is said of one that waits to
+    /// be told where it goes with the site having it wait.
+    fn wrong_said(&self, mission: MissionId) -> Said {
+        let said = |variant: &str| ("variant", variant.to_owned());
+        if let Some((variant, port)) = self.put_away_said(mission) {
+            let params = alarm_params([said(variant), ("put_away_at", port)]);
+            return (AlarmGrade::Warning, params);
+        }
+        if let Some(place) = self.sent_on_to(mission) {
+            let params = alarm_params([said(SENT_ON), ("goes_to", place.to_owned())]);
+            return (AlarmGrade::Caution, params);
+        }
+        let carried_on = !self.held.contains_key(&mission)
+            && !self.awaiting_handover
+            && self.on_mismatch_of(mission) == OnMismatch::CarryOn;
+        if carried_on {
+            return (AlarmGrade::Caution, alarm_params([said(CARRIED_ON)]));
+        }
+        (AlarmGrade::Warning, BTreeMap::new())
+    }
+
     /// Whether the payload of `mission`, which nobody could read, goes on all the same: its
     /// type has it so, and nothing waits, or waited, for a person to say which it is.
     fn goes_on_unread(&self, mission: MissionId) -> bool {
@@ -622,8 +719,8 @@ impl FleetCore {
     /// Stands one alarm per order whose robot has a payload read to be another than
     /// the order's, or one nobody could read, and clears it once that payload is off
     /// the robot or the order has ended. What it asks of a person is its `variant`: where the
-    /// payload is put away or carried on they have nothing to say, and one carried on unread
-    /// stands at the grade that calls nobody.
+    /// payload is put away, sent on or carried on they have nothing to say, and one sent on or
+    /// carried on stands at the grade that calls nobody.
     pub(super) fn signal_payload_identities(&mut self) {
         let mut wrong: BTreeMap<(&'static str, String), Said> = BTreeMap::new();
         for record in self.orders.records() {
@@ -660,10 +757,9 @@ impl FleetCore {
                 let mut grade = AlarmGrade::Warning;
                 let code = match identity.state {
                     Some(HostIdentityState::Mismatch) => {
-                        if let Some((said, port)) = self.put_away_said(*mission) {
-                            let more = [("variant", said.to_owned()), ("put_away_at", port)];
-                            params.append(&mut alarm_params(more));
-                        }
+                        let (said_at, mut said) = self.wrong_said(*mission);
+                        grade = said_at;
+                        params.append(&mut said);
                         PAYLOAD_ID_MISMATCH_CODE
                     }
                     Some(HostIdentityState::Unreadable) => {
@@ -708,10 +804,12 @@ impl FleetCore {
                 "" => {}
                 CARRIED_ON => message.push_str(": it is carried on all the same"),
                 PUT_AWAY => {
+                    // Writing to a string never fails.
                     let _ = write!(message, ": it is put away at {}", said("put_away_at"));
                 }
                 why => {
                     let port = said("put_away_at");
+                    // Writing to a string never fails.
                     let _ = write!(message, ": it cannot be put away at `{port}` ({why})");
                 }
             }
@@ -835,6 +933,8 @@ pub(crate) use move_tests::core_with_a_use;
 mod put_away_tests;
 #[cfg(test)]
 mod stop_tests;
+#[cfg(test)]
+mod template_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

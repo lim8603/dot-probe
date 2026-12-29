@@ -6,7 +6,7 @@
 //! the fleet reads its type, or named by a person. One nobody could read has none.
 
 use super::scans::{Reading, reading_at, reading_of};
-use super::{FleetCore, MissionId, OrderIntent, Settlement, Uuid};
+use super::{FleetCore, MissionId, PayloadPlace, Uuid};
 use crate::mission::{Mission, PayloadSettlement};
 use crate::order::Order;
 use crate::payload_hold::{HANDOVER_STEPS, starts_laden};
@@ -14,7 +14,7 @@ use crate::payload_moves::{MoveKind, MovePlace, PayloadMove};
 use crate::task::{Task, TaskState};
 
 /// The steps of `mission` in the order they are done.
-fn steps(mission: &Mission) -> impl DoubleEndedIterator<Item = &Task> {
+pub(super) fn steps(mission: &Mission) -> impl DoubleEndedIterator<Item = &Task> {
     let order = mission.dag().topological_order().unwrap_or_default();
     order.into_iter().filter_map(|id| mission.dag().task(id))
 }
@@ -54,14 +54,10 @@ impl Lines<'_> {
         at_ms: u64,
     ) {
         let after = self.told.last().map_or(0, |line| line.at_ms + 1);
-        let payload_type = match &self.order.spec().intent {
-            OrderIntent::Transport { payload_type, .. } => Some(payload_type.clone()),
-            _ => None,
-        };
         self.told.push(PayloadMove {
             id: kind.line_of(source),
             payload_id: payload_id.to_owned(),
-            payload_type: payload_type.filter(|name| !name.is_empty()),
+            payload_type: self.order.spec().payload_type().map(str::to_owned),
             kind,
             place,
             robot_id,
@@ -154,12 +150,12 @@ impl FleetCore {
     /// are to say: who did it, and for a drop that starts the mission which payload the
     /// robot came with.
     pub(super) fn note_handover_done(&mut self, task: Uuid, robot: Uuid) {
-        let comes_first = self.mission_of_task(task).is_some_and(|mission| {
-            let mut handovers = self.missions.of_id(mission).into_iter().flat_map(steps);
+        let mission = self.mission_of_task(task).filter(|mission| {
+            let mut handovers = self.missions.of_id(*mission).into_iter().flat_map(steps);
             let first = handovers.find(|t| HANDOVER_STEPS.contains(&t.task_type()));
             first.is_some_and(|t| t.id().as_uuid() == task && t.task_type() == "drop")
         });
-        let brought = self.aboard_ids.get(&robot).filter(|_| comes_first).cloned();
+        let brought = mission.and_then(|mission| self.id_brought(mission, robot));
         if let Some(task) = self.find_task_mut(task) {
             task.note_done_by(robot);
             if brought.is_some() {
@@ -172,7 +168,8 @@ impl FleetCore {
     /// one its last pick took on, or the one the robot came with.
     ///
     /// Where that pick is to be done over and has not gone out, what was read of a payload
-    /// last still stands: that is the one the person found somewhere else.
+    /// last still stands: that is the one the person found somewhere else. Not so what a pick
+    /// read that is still done: that payload is the one before, put down since.
     pub(super) fn payload_in_hand(&self, mission: MissionId, robot: Uuid) -> Option<String> {
         let found = self.missions.of_id(mission)?;
         let type_read = steps(found).any(Task::is_type_read);
@@ -180,9 +177,14 @@ impl FleetCore {
             return known(&reading, type_read).map(str::to_owned);
         }
         if starts_laden(found) {
-            return self.aboard_ids.get(&robot).cloned();
+            return self.id_brought(mission, robot);
         }
         let last = found.scans().last().filter(|_| type_read)?;
+        let of_it = |step: &Task| step.id().as_uuid() == last.report.task_id;
+        let done = |step: &Task| of_it(step) && step.state() == TaskState::Completed;
+        if steps(found).any(done) {
+            return None;
+        }
         last.report.id.clone()
     }
 
@@ -199,6 +201,7 @@ impl FleetCore {
         for robot in taken_off {
             self.aboard_ids.remove(&robot);
         }
+        self.forget_ids_taken_out();
     }
 
     /// Remembers which payload `mission`, over now with one aboard `robot`, leaves there.
@@ -209,16 +212,16 @@ impl FleetCore {
         };
     }
 
-    /// Keeps on `mission` where the person who settled it says that its payload,
-    /// `payload_id` held on `robot`, is.
+    /// Keeps on `mission`, which a person settled, that its payload, `payload_id` held on
+    /// `robot`, is at `place`.
     pub(super) fn note_settlement(
         &mut self,
         mission: MissionId,
         payload_id: String,
         robot: Uuid,
-        settlement: &Settlement,
+        place: PayloadPlace,
     ) {
-        let place = self.place_settled(mission, settlement);
+        let place = self.place_settled(place);
         let at_ms = self.wall_ms();
         if let Some(mission) = self.missions.of_id_mut(mission) {
             mission.keep_settlement(PayloadSettlement {
@@ -230,28 +233,21 @@ impl FleetCore {
         }
     }
 
-    /// Where `settlement` of `mission` has the payload: the port the order's payload goes to
-    /// or was picked at, or what a person named, where the site has that.
-    fn place_settled(&self, mission: MissionId, settlement: &Settlement) -> MovePlace {
-        let place = match settlement {
-            Settlement::Delivered => {
-                let record = self.orders.record_of_mission(mission);
-                record.and_then(|r| r.order().spec().destination())
-            }
-            Settlement::ReturnedToOrigin => {
-                let found = self.missions.of_id(mission);
-                found.and_then(crate::payload_hold::picked_at)
-            }
-            Settlement::Elsewhere { place } => Some(place.as_str()),
-            Settlement::Unknown => None,
+    /// `place`, where a person settled a payload to be and the upstream is told that it is, as
+    /// what the site has there.
+    fn place_settled(&self, place: PayloadPlace) -> MovePlace {
+        let place = match place {
+            PayloadPlace::Origin { target } | PayloadPlace::Destination { target } => target,
+            PayloadPlace::Named { place } => Some(place),
+            PayloadPlace::OnRobot { .. } | PayloadPlace::Unknown => None,
         };
         let Some(place) = place else {
             return MovePlace::Unknown(None);
         };
         let Some(world) = &self.world else {
-            return MovePlace::Unknown(Some(place.to_owned()));
+            return MovePlace::Unknown(Some(place));
         };
-        let place = world.canonical_place(place, self.site.order_targets);
+        let place = world.canonical_place(&place, self.site.order_targets);
         if world.is_port(place) {
             MovePlace::Port(place.to_owned())
         } else if world.is_node(place) {

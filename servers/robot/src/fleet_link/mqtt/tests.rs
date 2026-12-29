@@ -331,6 +331,7 @@ fn process_and_link(
             capabilities: vec!["navigation".into()],
             charges: false,
             senses_load: true,
+            slots: Vec::new(),
             docking,
             corner_radius: None,
             hardware: probe_fleet_interface::AnnouncedLimits::default(),
@@ -370,8 +371,7 @@ fn feed_of(process: &RobotProcess, keeps: Keeps) -> RobotFeed {
         events: handle.subscribe_events(),
         control: handle.sender(),
         judge: None,
-        transfer: None,
-        senses_load: false,
+        deck: crate::deck::Deck::default(),
         port: None,
         dock_marker: keeps.dock_marker,
         kept: None,
@@ -1024,6 +1024,7 @@ fn a_handshake_counts_a_transfer_only_when_it_ends_well_with_a_payload_direction
     let charge = probe_fleet_interface::equipment::EquipmentStep {
         slot: None,
         midway: false,
+        already_docked: false,
         equipment_id: "charger-1".into(),
         port: "C1".into(),
         contact_node: "N1".into(),
@@ -1165,8 +1166,7 @@ fn every_frame_carries_a_danger_the_safety_loop_holds() {
         events: handle.subscribe_events(),
         control: handle.sender(),
         judge: None,
-        transfer: None,
-        senses_load: false,
+        deck: crate::deck::Deck::default(),
         port: None,
         dock_marker: None,
         kept: None,
@@ -2026,16 +2026,39 @@ fn a_payload_taken_aboard_or_set_down_is_kept_with_the_settings() {
         again.restore_settings(&file.load("r").unwrap().expect("kept"));
         let faster = creeps(70).settings.unwrap();
         again.take_settings(&faster, "", &mut crate::fleet_link::Orders::default());
-        (again.docking().tuning.creep_mps * 1e3).round()
+        (again.docking_of(None).tuning.creep_mps * 1e3).round()
     };
     let is = |a: f64, b: f64| (a - b).abs() < 1e-9;
     assert!(is(restarted_creeps(), 70.0), "nothing aboard");
-    seat.link().transfer_begins();
+    seat.link().transfer_begins(None);
     assert!(is(restarted_creeps(), 60.0), "one may be aboard");
     seat.link()
-        .transferred(crate::fleet_link::TransferDirection::Deliver);
+        .transferred(None, crate::fleet_link::TransferDirection::Deliver);
     assert!(is(restarted_creeps(), 70.0), "set down");
     std::fs::remove_dir_all(&dir).unwrap();
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// The alarms of a transfer name the slot it is for, and those of the next on a robot that
+/// carries one payload no slot of before.
+#[test]
+fn the_alarms_of_a_transfer_name_its_slot() {
+    use probe_robot::alarm::codes;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    let (process, link) = process_and_link(Uuid::new_v4(), None, |_| {});
+    let seat = seat_of(link, &process);
+    let named = |code| seat.feed.alarm_params.of(code).get("slot").cloned();
+    for slot in [Some("left"), Some("right"), None] {
+        seat.alarms_name(slot);
+        for code in [
+            codes::TRANSFER_LOAD_MISMATCH,
+            codes::PIO_HALTED_IN_DOCK,
+            codes::LIFT_HEIGHT_NOT_REACHED,
+        ] {
+            assert_eq!(named(code).as_deref(), slot);
+        }
+    }
     runtime.block_on(process.shutdown()).unwrap();
 }
 
@@ -2979,6 +3002,7 @@ fn writes_over_the_link(
     };
     let elsewhere = pb::RobotAnnounce {
         host_id: "0f0e0d0c-0b0a-0908-0706-050403020100".to_owned(),
+        slots: Vec::new(),
         ..to.clone()
     };
     let reply = ask_counters_to(runtime, fleet, hearing, &elsewhere, replace("brake"));

@@ -3,9 +3,10 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import pkg from './package.json' with { type: 'json' };
 import { gzipBuild } from './scripts/gzipBuild';
+import { laterFilesInPage } from './scripts/laterFiles';
 
 export default defineConfig({
-  plugins: [react(), gzipBuild()],
+  plugins: [react(), laterFilesInPage(), gzipBuild()],
   // Status bar version label; package.json is its only source.
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   // Dev only: /api goes to the Solution server; in production a reverse proxy does this.

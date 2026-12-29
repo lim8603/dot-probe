@@ -9,7 +9,7 @@ import { fs } from '../../theme/tokens';
 import { AlarmSettingsTable } from './AlarmSettingsTable';
 import { alarmsSet, type AlarmSet } from './alarmSettings';
 import { DriveCell, DriveSection } from './DriveLimitsParts';
-import RobotFaceDial from './RobotFaceDial';
+import RobotFaceDial from '../../components/master/RobotFaceDial';
 import {
   CHECK_CHOICES,
   LEAVE_CHOICES,

@@ -909,13 +909,14 @@ async fn saved_sign_in_settings_stand_over_the_hosts() {
     ] {
         assert_eq!(login(&restarted, &first, "nope").await.0, expected);
     }
-    let left: f64 = sqlx::query_scalar(
-        "SELECT extract(epoch FROM locked_until - now())::float8 FROM users WHERE username = $1",
-    )
-    .bind(&first)
-    .fetch_one(&pool)
-    .await
-    .expect("locked");
+    let until: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT locked_until FROM users WHERE username = $1")
+            .bind(&first)
+            .fetch_one(&pool)
+            .await
+            .expect("locked");
+    // By the server's clock, which set it: the database's may be some way off.
+    let left = (until - chrono::Utc::now()).as_seconds_f64();
     assert!((500.0..=600.0).contains(&left), "locked for {left} s");
 
     // Rows no save could have written: the host's hold, and the lock with them.

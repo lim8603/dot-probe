@@ -86,6 +86,15 @@ class Count(unittest.TestCase):
                          [("node N4", {"total": 2, "resolved": 2, "field": 1}),
                           ("zone Z", {"total": 1, "resolved": 1})])
 
+    def test_a_robot_that_comes_no_nearer_is_told_once_and_is_no_wait(self):
+        lost = stall("a", 1, variant="no_nearer", holders="b")
+        counter = self.count([frame(1000, lost), frame(1200, lost)],
+                             [changed(variant="robots") | {"source": "a"}] * 3)
+        self.assertEqual(counter.no_nearer, {("a", 1): "b"})
+        self.assertEqual(counter.stalls, {})
+        self.assertIn("robots whose work came no nearer: 1", counter.report())
+        self.assertIn("sent round most often: a, 3 times", counter.report())
+
     def test_tables_put_the_most_first(self):
         events = [changed(variant="robots", nodes="B", case="TC-25"),
                   changed(variant="robots", nodes="A", case="TC-14"),

@@ -20,7 +20,7 @@ use super::{
 
 /// The port's load surface above the floor at its contact node, in mm.
 const SURFACE_MM: i32 = 1_200;
-const FORK: Fork = Fork {
+pub(super) const FORK: Fork = Fork {
     lowered_mm: 100,
     raised_mm: 1_600,
     under_mm: 30,
@@ -30,13 +30,13 @@ const FORK: Fork = Fork {
     wait_ms: 2_000,
 };
 /// The lift height a pick comes in at and a drop sets down to.
-const UNDER: i32 = SURFACE_MM - 30 - 100;
+pub(super) const UNDER: i32 = SURFACE_MM - 30 - 100;
 /// The lift height a drop comes in at and a pick lifts to.
-const OVER: i32 = SURFACE_MM + 50 - 100;
+pub(super) const OVER: i32 = SURFACE_MM + 50 - 100;
 
 /// A robot with `fork` on a lift that moves `rate_mm` a cycle, at the entry node of
 /// [`drawn_dock`].
-fn forked(spec: &super::PortSpec, loaded: bool, fork: Fork, rate_mm: i32) -> SimRobot {
+pub(super) fn forked(spec: &super::PortSpec, loaded: bool, fork: Fork, rate_mm: i32) -> SimRobot {
     let mut robot = SimRobot::new(spec, loaded);
     robot.model = DockingModel {
         fork: Some(fork),
@@ -52,7 +52,7 @@ fn forked(spec: &super::PortSpec, loaded: bool, fork: Fork, rate_mm: i32) -> Sim
     robot
 }
 
-fn fork_step(spec: &super::PortSpec, direction: TransferDirection) -> EquipmentStep {
+pub(super) fn fork_step(spec: &super::PortSpec, direction: TransferDirection) -> EquipmentStep {
     EquipmentStep {
         contact_offset: Some(ContactOffset {
             x_mm: 0,
@@ -118,7 +118,8 @@ fn a_fork_left_in_the_dock_stays_with_its_lift_between_or_unread() {
     };
     assert_eq!(stays(Some(UNDER)), None);
     assert_eq!(stays(Some(OVER)), None);
-    for lift_mm in [Some(i32::midpoint(UNDER, OVER)), None] {
+    let astray = [i32::midpoint(UNDER, OVER), OVER + 100, 500];
+    for lift_mm in astray.map(Some).into_iter().chain([None]) {
         assert_eq!(
             stays(lift_mm),
             Some(StaysInDock::LiftBetween),

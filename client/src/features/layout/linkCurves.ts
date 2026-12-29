@@ -3,9 +3,13 @@
  * save and the robot use (`probe-math` built to wasm), never a TypeScript copy: the bends the editor
  * shows are the bends the promotion gate judges. See ADR-096.
  *
- * The module loads once as the app starts (`loadCurveKernel`). Before it has, or if it failed, every
- * call here answers as for a curve it cannot read, and the editor draws the link straight.
+ * The module is fetched as the app starts. Until it is here every call answers
+ * as for a curve it cannot read and the map draws the link straight, then draws it anew
+ * (`useCurveKernel`). The editor opens only with it.
  */
+import { useSyncExternalStore } from 'react';
+
+import { fetchFile } from '../../lib/fetchFile';
 import initKernel, {
   curveBendableLine,
   curveFacts,
@@ -16,14 +20,46 @@ import initKernel, {
   curveRoundedCorner,
   curveWithEnds,
 } from '../../wasm/probe-world/probe_world.js';
+import kernelFile from '../../wasm/probe-world/probe_world_bg.wasm?url';
 import type { OverlayTrajectory } from './overlayTypes';
 
 /** How far the drawn line may stray from the curve, metres: under a pixel at any working zoom. */
 const DRAW_TOLERANCE_M = 0.005;
 
-/** Loads the kernel module. The app renders once it has settled, loaded or not. */
-export async function loadCurveKernel(): Promise<void> {
-  await initKernel();
+let ready = false;
+let loading: Promise<void> | null = null;
+const waiting = new Set<() => void>();
+
+/**
+ * Loads the kernel module, once for all who ask. Fails within seconds where it does not come; the next
+ * asking tries again, and `anew` does so without waiting for one on its way.
+ */
+export function loadCurveKernel(anew = false): Promise<void> {
+  if (loading && (ready || !anew)) return loading;
+  const asked = fetchFile(kernelFile)
+    .then(() => initKernel({ module_or_path: kernelFile }))
+    .then(
+      () => {
+        ready = true;
+        for (const tell of waiting) tell();
+      },
+      (error: unknown) => {
+        if (loading === asked) loading = null;
+        throw error;
+      },
+    );
+  loading = asked;
+  return asked;
+}
+
+function onKernel(tell: () => void): () => void {
+  waiting.add(tell);
+  return () => void waiting.delete(tell);
+}
+
+/** Whether the kernel is here, for what is drawn by it to be drawn anew when it comes. */
+export function useCurveKernel(): boolean {
+  return useSyncExternalStore(onKernel, () => ready);
 }
 
 /** The curve as the points of a line within 5 mm of it, from start to end; `null` when it is not one a link may have. */

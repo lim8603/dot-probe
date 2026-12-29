@@ -365,6 +365,25 @@ pub fn at_cancel_in(state: &State) -> bool {
     through_with(state, &state.order_id, CANCEL) == Some(false)
 }
 
+/// A cancel `state`'s robot lists and is not through with, whichever order it was sent for and
+/// whoever sent it.
+#[must_use]
+pub fn open_cancel_in(state: &State) -> Option<&ActionState> {
+    state.instant_action_states.iter().find(|a| {
+        // The type may be left out of the list.
+        let cancels =
+            a.action_type.as_deref() == Some(CANCEL_ORDER) || cancelled_by(&a.action_id).is_some();
+        cancels && !over(a.action_status)
+    })
+}
+
+/// The task whose order the cancel of this id was sent for; `None` for one of others.
+#[must_use]
+pub fn cancelled_by(action_id: &str) -> Option<Uuid> {
+    let (order, _) = action_id.split_once(&format!(".{CANCEL}"))?;
+    task_of(order).map(|(task, _)| task)
+}
+
 /// Whether a fleet run asked `state`'s robot to give its order up, whatever became of it.
 #[must_use]
 pub fn called_off_in(state: &State) -> bool {

@@ -287,6 +287,73 @@ async fn a_payload_goes_on_with_its_robot_through_a_fleet_restart() {
     }
 }
 
+/// A robot goes out of reach on its way to the pickup, stands there and is taken off the
+/// roster: the other takes the payload to where it goes. In reach again, before the fleet is
+/// started anew or after, the first says it is on its old order. It is told to stop, is no
+/// stranger to the fleet, takes nothing up and does its next work.
+#[tokio::test(start_paused = true)]
+async fn a_robot_back_on_an_order_another_did_is_told_to_stop() {
+    for restarted in [false, true] {
+        let log = Log::new();
+        let robot = |serial, at| VdaRobot::new(&VdaSpec::new(serial, at), &log);
+        let (first, other) = (robot("VDA-A", (-25.0, 0.0)), robot("VDA-B", (10.0, 5.0)));
+        let robots: Vec<Arc<dyn BenchRobot>> =
+            vec![Arc::new(first.clone()), Arc::new(other.clone())];
+        let mut site = line_with_a_spur();
+        site.nodes.push(node("F", -25.0, 0.0));
+        site.links.extend(two_way("FP", "F", "P"));
+        let mut bench = Bench::new(site, robots, log.clone());
+        // Out of reach it goes on a little: back, it is not where it was heard last.
+        bench.may_accuse = true;
+        bench.start_fleet().await;
+        // The other is on work of its own as the order comes, or it would have it at once.
+        bench.submit(HostOrder::moving("O-0", "D").pinned_to(Some("VDA-B".to_owned())));
+        bench.tick().await;
+        let steps = vec![step(HostStepKind::Pick, "M"), step(HostStepKind::Drop, "D")];
+        bench.submit(HostOrder::new("T-1", "M", "D", "pallet").with_steps(steps));
+        bench
+            .until(PATIENCE, "the first is on its way", |_| {
+                first.standing().0 > -22.0
+            })
+            .await;
+        first.lose_reach();
+        first.has_someone_in_its_field(true);
+        let old = first.events().order_id;
+        assert!(!old.is_empty(), "it is on the order");
+        bench.pass(GONE * 3).await;
+        let roster = vec![other.declaration()];
+        bench.fleet().apply_robot_roster(SOLUTION, roster, None);
+        bench
+            .until(PATIENCE, "the other does the work", |b| {
+                b.is_completed("T-1")
+            })
+            .await;
+        assert!(stands_at(&other, (20.0, 0.0)), "{:?}", other.standing());
+
+        if restarted {
+            bench.cut_fleet();
+            bench.pass(GONE).await;
+            bench.start_fleet().await;
+        } else {
+            bench.name_robots();
+        }
+        first.has_someone_in_its_field(false);
+        first.regain_reach();
+        bench.submit(HostOrder::moving("O-2", "F").pinned_to(Some("VDA-A".to_owned())));
+        bench
+            .until(PATIENCE, "the first does its next work", |b| {
+                let run = b.run.as_ref().expect("a fleet runs");
+                let mut alarms = run.fleet.active_alarms();
+                let stranger = alarms.find(|a| a.code.as_str() == "robot_task_mismatch");
+                assert!(stranger.is_none(), "{restarted}: {stranger:?}");
+                b.is_completed("O-2")
+            })
+            .await;
+        assert!(first.reads_empty(), "{restarted}");
+        assert!(stands_at(&first, (-25.0, 0.0)), "{:?}", first.standing());
+    }
+}
+
 /// A robot whose factsheet lists the loads it handles is told with the pick and the drop
 /// which it is: it says so of what it has aboard. One that lists none is told nothing of it.
 #[tokio::test(start_paused = true)]

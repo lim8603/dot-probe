@@ -534,10 +534,13 @@ enum OrderState {
 - 운반물의 종류에 `on_mismatch` 가 있으면 그것이 현장의 `payload_hold.on_mismatch` 를 이긴다(솔루션 `payloads.on_mismatch` → `PayloadConfig.on_mismatch` · 빈 값과 모르는 낱말은 `on_cancel` 과 같음). `payloads.carry_unread` → `PayloadConfig.carry_unread` 를 켠 종류는 ID 를 읽지 못해도 멈추지 않는다.
 - `put_away` 는 사람의 「다시 운반」과 같은 판정 · 같은 끝이다. 정리 포트로 가는 중에 온 `ChangeOrderDestination` 은 `NOT_ONE_DROP` 으로 거절한다. 다름을 안 뒤 로봇이 멈추기 전에 온 목적지 변경은 정리 포트를 이긴다.
 - 정리 포트로 갈지는 다름을 안 때에 한 번 정한다. 갈 수 없어 기다리는 로봇은 뒤에 포트나 정책을 고쳐도 스스로 떠나지 않고, 상위의 목적지 변경이나 사람을 기다린다. 정리 포트로 가다가 멈췄거나 거기서 놓기가 실패한 로봇도 스스로 다시 가지 않는다. 고장 · 비상정지 · 사람의 보류 · 재시작 의심 · 받아들인 취소 · 기한 초과로 선 로봇은 다른 짐임을 알아도 움직이지 않는다.
-- 솔루션이 정지하는 중이거나 로봇의 말을 아직 듣지 못했으면 정하기를 미룬다. 미룬 출발은 짐이 아직 실려 있다고 볼 수 있을 때만 한다: 로봇의 적재 센서가 있음으로 읽거나, 센서가 없고 `payload_hold.min_grade` 가 `L3` 일 때다. 아니면 떠나지 않고 `not_aboard` 로 기다린다(서 있는 동안 사람이 짐을 내렸을 수 있음).
-- 알람 `order_payload_id_mismatch`(`Warning`)의 `variant` = `put_away`(옮기는 중 · 다름을 안 때부터 로봇이 받기를 마치고 떠날 때까지도 같음) · `no_port` · `unknown_port` · `port_unusable` · `cannot_put_down` · `no_way` · `not_one_drop` · `not_aboard` · `held_otherwise`(로봇이 다른 까닭으로 서 있음) · `stopped_on_the_way`(가다가 멈추거나 놓기가 실패함) — 뒤의 아홉은 옮기지 않고 기다리는 까닭이다. `put_away_at` = 그것을 정한 때의 포트. `variant` 가 없으면 `wait` · `carry_on` 이거나, 사람 또는 상위가 갈 곳을 말했거나, 정하기를 미루는 중이다.
+- 로봇의 적재 센서(칸이 여럿이면 그 짐의 칸)가 비었다고 읽으면 떠나지 않고 `not_aboard` 로 기다린다.
+- 솔루션이 정지하는 중이거나 로봇을 보낼 때가 아니면(말을 듣지 못함 · 자동이 아님 · 고장 · 비상정지 · 트립) 정하기를 미룬다. 미룬 출발은 짐이 아직 실려 있다고 볼 수 있을 때만 한다: 로봇의 적재 센서가 있음으로 읽거나, 센서가 없고 `payload_hold.min_grade` 가 `L3` 일 때다. 아니면 떠나지 않고 `not_aboard` 로 기다린다(서 있는 동안 사람이 짐을 내렸을 수 있음).
+- 알람 `order_payload_id_mismatch` 는 갈 곳이 정해져 나르는 동안 `Caution`, 그 밖에는 `Warning` 이다. `Caution` 의 `variant` = `carried_on`(`carry_on` 이라 원래 목적지로 그대로 나르는 중) · `sent_on`(상위의 목적지 변경이나 사람의 「다시 운반」으로 나르는 중 · `goes_to` = 그 자리). 받기를 마치기 전에 갈 곳을 들은 때부터이고, 가다가 멈추면 `Warning` 으로 돌아온다.
+- 그 알람이 `Warning` 일 때의 `variant` = `put_away`(옮기는 중 · 다름을 안 때부터 로봇이 받기를 마치고 떠날 때까지도 같음) · `no_port` · `unknown_port` · `port_unusable` · `cannot_put_down` · `no_way` · `not_one_drop` · `not_aboard` · `held_otherwise`(로봇이 다른 까닭으로 서 있음) · `stopped_on_the_way`(가다가 멈추거나 놓기가 실패함) — 뒤의 아홉은 옮기지 않고 기다리는 까닭이다. `put_away_at` = 그것을 정한 때의 포트. `variant` 가 없으면 갈 곳을 기다리거나, 다른 까닭으로 선 것이거나, 정하기를 미루는 중이다.
+- ID 를 기다리는 보류에 로봇의 판독이 늦게 오거나, 인계 전에 사람이 ID 를 넣어 두었으면 관제가 그 자리에서 다시 판정한다(인계 전에는 말만 간직한다). 주문의 짐이면 로봇이 나설 수 있고 짐이 아직 실려 있다고 볼 수 있을 때 스스로 이어 가고, 아니면 `waits_for` 없이 `can_resume` 인 줄로 사람의 재개를 기다린다(`cause` 는 `payload_unread` 그대로). 다른 짐이면 `payload_mismatch` 가 되고, 정리 포트로는 미룬 출발과 같은 조건으로 간다.
 - 알람 `order_payload_id_unread` 는 사람을 기다리면 `Warning`, 확인 없이 나르는 동안은 `Caution` 이고 `variant` = `carried_on` 이다.
-- `GET /missions/held` 의 줄에 `on_mismatch` 가 있다. 사람이 ID 를 넣기를 기다리는 줄(`waits_for` = `payload_id`)에만 있고, 주문의 것과 다른 ID 를 넣으면 할 일을 관제가 푼 값이다: `wait` · `put_away` · `carry_on`. 종류의 값이 현장 값보다 먼저이고, `put_away` 라도 쓸 수 있는 정리 포트가 없거나 로봇이 다른 까닭으로 서 있거나 주문에 할 일이 더 남았으면 `wait` 다. 길과 그 로봇이 내려놓을 수 있는지는 떠날 때 보므로, `put_away` 여도 기다리게 될 수 있다.
+- `GET /missions/held` 의 줄에 `on_mismatch` 가 있다. 사람이 ID 를 넣기를 기다리는 줄(`waits_for` = `payload_id`)에만 있고, 주문의 것과 다른 ID 를 넣으면 할 일을 관제가 푼 값이다: `wait` · `put_away` · `carry_on`. 종류의 값이 현장 값보다 먼저이고, `put_away` 라도 쓸 수 있는 정리 포트가 없거나 로봇이 다른 까닭으로 서 있거나 주문이 이미 끝났거나(받아들인 취소 · 기한 초과) 할 일이 더 남았으면 `wait` 다. `carry_on` 인데 ID 를 알아도 스스로 이어 가지 않으면(고장 · 비상정지 뒤 · 취소되어 둘 곳을 기다림) 값이 비며, 콘솔은 정해진 처리를 따른다고만 말한다. 길과 그 로봇이 내려놓을 수 있는지는 떠날 때 보므로, `put_away` 여도 기다리게 될 수 있다.
 - `GET /missions/held` 의 줄에 `not_put_away`(위의 까닭 낱말), 로봇 프레임의 `redirect` 에 `put_away`(참이면 사람이 아니라 설정이 보낸 것 · `by` 는 빔)가 있다. 원장에는 사람 없는 이벤트 `PayloadPutAway`(`mission_id` · `robot_id` · `place` · `cause`)가 남는다.
 - 옛 관제에 새 값을 넘기면 위 「현장 옵션」의 규칙 그대로다: `on_mismatch` 를 알지만 `put_away` 를 모르는 관제는 인계를 `INVALID_ARGUMENT` 로 거절하고, `put_away_at` 은 모르는 키라 무시하고 `fleet_policy_keys_ignored` 로 말한다. `PayloadConfig` 의 새 칸은 모르는 관제가 말없이 건너뛴다(프로토콜 버퍼의 규칙).
 
@@ -565,11 +568,12 @@ message ChangeOrderDestinationResponse {
 | `NO_ROUTE` | 로봇이 선 자리(달리는 중이면 길을 바꿀 수 있는 자리)에서 갈 길이 없음 |
 | `HANDOVER_STARTED` | 원래 목적지에서 놓기를 보냈거나 시작함(로봇이 아직 답하지 않았어도) |
 | `NOT_CONFIRMED_ABOARD` | 보류 중이고 짐이 로봇에 있는지 모르거나, 관제가 거듭 죽어 따로 둔 주문 → 사람이 확인한 뒤 다시 보냄 |
-| `NOT_ONE_DROP` | 남은 일이 「한 곳에 내리기」 하나가 아님: 작업양식 · 놓기 여럿 · 놓기 뒤의 단계 · 짐 없는 이동 · 사람이 「다시 운반」으로 이미 보낸 짐 |
+| `NOT_ONE_DROP` | 남은 일이 「한 곳에 내리기」 하나가 아님: 놓기 여럿 · 짐을 둘 이상 다루는 작업양식이나 단계로 적은 이동 · 놓기 뒤의 단계 · 짐 없는 이동 · 사람이 「다시 운반」으로 이미 보낸 짐 |
 
 - **싣기 앞**이면 내릴 곳만 바뀌고 로봇은 하던 일을 그대로 한다(받기도 끊지 않는다). **나르는 중**이면 로봇은 경로를 바꿔도 되는 자리(ADR-106)에서 새 길을 받는다. 이미 길 끝까지 내준 로봇은 원래 자리까지 간 뒤 거기서 떠난다. 그동안 원래 자리에 내리라는 지시는 나가지 않는다. **보류 중**이면 다시 움직이고 로봇의 회로 차단이 풀린다.
 - 새 자리에서는 그 자리의 설비 규약으로 내린다. 끝은 `ORDER_COMPLETED`(까닭 없음 · 짐의 자리 = 새 목적지). `accept_hold` 로 이미 취소를 받은 주문은 `ORDER_CANCELLED` · 까닭 `UPSTREAM_CANCEL` · 짐의 자리 = 새 목적지로 끝난다. 기한 초과로 보류된 주문도 새 자리에 내린 뒤 `ORDER_DEADLINE_EXCEEDED` 로 끝난다.
 - 지금의 목적지를 다시 말하면 받음이고 아무것도 바뀌지 않는다. 상위의 취소 때문에 둘 곳을 기다리며 선 주문(`refuse_wait` · `accept_hold`)에는 「그리로 가라」가 된다. 고장 등 다른 까닭의 보류는 그대로다.
+- **목적지로 보는 자리**(목적지 변경 · 사람의 「다시 운반」 · 정리 포트가 같은 답을 쓴다): 운반 주문 = 마지막 놓기(단계가 없으면 적힌 목적지). 작업양식 주문과 단계로 적은 이동 주문 = 놓기가 하나이고 그 앞의 받기가 많아야 하나일 때 그 놓기. 그보다 많으면 어느 짐의 자리인지 정해지지 않으므로, 앞의 짐을 이미 내렸어도 보내지 않고 사람이 정리한다. 작업양식 주문의 목적지를 바꾸면 주문의 단계만 바뀌고 작업양식의 이름과 채운 값은 처음 그대로 남는다. 콘솔의 주문 줄 `destination` 도 이 자리다.
 - 같은 `message_id` 는 두 번 실행하지 않는다. 앞의 요청 뒤에 목적지가 또 바뀌었어도 되돌리지 않는다. 기억하는 요청은 주문마다 16 개이고 우선순위 변경과 함께 센다. 거절된 요청은 기억하지 않아 다시 판정한다.
 - 상위 시뮬레이터(TASK-270 S3)는 취소를 거절당하면 시나리오의 `cancel_destination`(비면 그 주문의 출발지)으로 바꿔 달라고 한다. 답을 잃거나 `NOT_TAKEN_IN` · `NOT_CONFIRMED_ABOARD` 면 같은 `message_id` 로 다시 보낸다(1 · 2 · 4 · 8 초, 그 뒤 10 초마다 · 모두 30 번). `UNAVAILABLE` 이면 원래 목적지를 새 요청으로 한 번 말해 그대로 나르게 한다. 나머지 까닭이면 멈춘다.
 - 주문이 처음 적은 목적지는 원장의 `OrderReceived` 에, 변경은 `DestinationChanged`(`from` · `to` · 보류에서 다시 움직인 로봇 `resumed_robot_id`)에 남는다.
@@ -669,10 +673,11 @@ message ChangeOrderDestinationResponse {
 
 표준의 다른 즉시 동작(로그 · 종료 · 인증서 교체 · 지도 받기와 켜기)은 보내지 않는다.
 
-**이름 없는 `cancelOrder`** 는 닿는 때에 로봇이 가진 주문을 끝낸다. 늦게 닿은 것이 다음 주문을 끝내지 않게 셋을 지킨다.
+**이름 없는 `cancelOrder`** 는 닿는 때에 로봇이 가진 주문을 끝낸다. 늦게 닿은 것이 다음 주문을 끝내지 않게 넷을 지킨다.
 
 - 보낼 때마다 동작 id 가 다르다. 2 · 4 · 8 초 간격으로 다시 보내고(거절당하면 10 초 뒤), 로봇이 `RUNNING` 이라고 말하는 동안은 보내지 않는다.
-- 마지막에 보낸 것을 로봇이 `FINISHED` · `FAILED` 로 말하고 앞에 보낸 것도 하고 있지 않을 때까지 다음 주문을 보내지 않는다(`busy`). 앞 주문이 어떻게 끝났든 같고, 앞 주문의 끝은 기다리지 않고 바로 알린다. 10 초를 넘으면 알람 `VDA5050_CANCEL_UNANSWERED` 가 선다. 관제를 다시 켜면 이 기억은 없어진다. MQTT 는 한 토픽 안의 순서만 지키므로, 마지막 것이 닿았으면 앞의 것은 이미 닿았거나 없어졌다.
+- 마지막에 보낸 것을 로봇이 `FINISHED` · `FAILED` 로 말하고 앞에 보낸 것도 하고 있지 않을 때까지 다음 주문을 보내지 않는다(`busy`). 앞 주문이 어떻게 끝났든 같고, 앞 주문의 끝은 기다리지 않고 바로 알린다. 10 초를 넘으면 알람 `VDA5050_CANCEL_UNANSWERED` 가 선다. MQTT 는 한 토픽 안의 순서만 지키므로, 마지막 것이 닿았으면 앞의 것은 이미 닿았거나 없어졌다.
+- 로봇이 `state` 에 끝나지 않은 `cancelOrder` 를 하나라도 적고 있으면, 어느 주문의 것이고 누가 보냈든 다음 주문을 보내지 않는다(`busy`). 관제를 다시 켜기 전에 보낸 취소도 로봇이 적고 있으면 이것으로 안다. 다시 켠 관제가 모르는 것은 보냈지만 로봇이 아직 목록에 적지 않은 취소뿐이다. 일 없이 선 로봇이 10 초 안에 끝내지 않으면 `VDA5050_CANCEL_UNANSWERED`(변형 `before_restart`)가 서고, 끝내면 풀린다. 이미 하고 있는 주문은 그대로 둔다.
 - 로봇이 다른 곳의 주문을 하고 있거나, 주문이 끝난 뒤 사람이 로봇을 맡고 있으면 보내지 않는다.
 
 #### 4.4.3 state
@@ -812,11 +817,11 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
   | 기다려도 풀리지 않음 — PIO 모듈이 없음(`fleet_robot_pio_missing`) · 목적지까지 길 자체가 없음(`fleet_route_unavailable`) | 60 s 뒤 보류(원인 `task_failed` · 보류 행 `blocked_by` = 그 알람 코드). 다른 로봇 · 닫힌 문 때문에 기다리는 것과 로봇이 갈 수 없던 동안은 세지 않는다. 길을 다시 찾으면 새로 센다. 서면 그 일의 알람은 내려간다 |
   | 그 밖의 모든 것 — 비상정지 · 고장 · 무응답 · 위치 상실 · 수동 · 운영 해제 · 규약 본문 없음(`fleet_port_protocol_missing`) 등 | 시간으로 보류하지 않는다. 사람이 `POST /missions/{id}/hold` 로 보류한다(원인 `operator_cancel` · 그때 서 있던 알람이 있으면 `blocked_by`) |
 
-  `POST /missions/{id}/hold` — 본문 없음 · 권한과 기록은 `/resume` 과 같다(원장 사건 `PayloadHeld` 에 누가 · 언제). 받는 조건 = 짐이 실렸을 수 있음 · 아직 보류 · 취소 처리 중이 아님 · 로봇이 그 일을 하고 있지 않음(나간 태스크가 없거나, 로봇이 들리지 않음). 아니면 409 와 코드 `fleet.mission_already_held` · `fleet.mission_being_cancelled` · `fleet.mission_without_payload` · `fleet.mission_under_way`, 그런 임무가 없으면 404 `fleet.unknown_mission`. 일하는 로봇을 세우는 길이 아니다(그것은 비상정지다). 들리지 않던 로봇이 돌아오면 그 태스크를 멈추라고 다시 알리고, 그동안 끝낸 받기 · 놓기는 그대로 받아들인다. 돌아온 로봇이 그동안 놓기를 끝냈어도 주문은 완료가 아니라 실패(`operator_cancel`)로 끝나고, 짐의 자리는 목적지로 적힌다. 보류되면 로봇이 돌아와도 저절로 이어 가지 않고, 관제가 다시 켜져도 남는다.
+  `POST /missions/{id}/hold` — 본문 없음 · 권한과 기록은 `/resume` 과 같다(원장 사건 `PayloadHeld` 에 누가 · 언제). 받는 조건 = 짐이 실렸을 수 있음 · 아직 보류 · 취소 처리 중이 아님 · 로봇이 그 일을 하고 있지 않음(나간 태스크가 없거나, 로봇이 들리지 않음). 콘솔의 단추(`can_hold`)는 이 조건이 3 s 이어지면 뜬다. 아니면 409 와 코드 `fleet.mission_already_held` · `fleet.mission_being_cancelled` · `fleet.mission_without_payload` · `fleet.mission_under_way`, 그런 임무가 없으면 404 `fleet.unknown_mission`. 일하는 로봇을 세우는 길이 아니다(그것은 비상정지다). 들리지 않던 로봇이 돌아오면 그 태스크를 멈추라고 다시 알리고, 그동안 끝낸 받기 · 놓기는 그대로 받아들인다. 돌아온 로봇이 그동안 놓기를 끝냈어도 주문은 완료가 아니라 실패(`operator_cancel`)로 끝나고, 짐의 자리는 목적지로 적힌다. 보류되면 로봇이 돌아와도 저절로 이어 가지 않고, 관제가 다시 켜져도 남는다.
 
-  **짐이 어디 있는지 묻는 재개** — `/resume` 에 `payload` 를 「설비에 있음」으로 말했는데 멈췄거나 의심되는 단계가 놓기이고 로봇의 적재 센서가 지금 짐 있음으로 읽으면, 로봇이 도크 안에 있든 밖에 있든 409 `fleet.payload_read_aboard`. 짐이 정말 설비에 있으면 로봇을 도크에서 빼서 센서가 비었다고 읽게 하거나 `/settle` 로 끝낸다(`/settle` 은 센서를 보지 않는다). 센서 값이 없는 로봇은 사람의 말을 따른다. 놓기가 의심되고 로봇이 들리지 않는데 자리를 말하지 않으면 409 `fleet.payload_not_confirmed_aboard`. 한 번도 나가지 않은 받기를 「로봇에 있음」으로 끝내면 관제가 신원을 읽는 운반물 종류는 「읽지 못함」과 같이 보류되어 id 를 묻는다(ADR-115).
+  **짐이 어디 있는지 묻는 재개** — `/resume` 에 `payload` 를 「설비에 있음」으로 말했는데 멈췄거나 의심되는 단계가 놓기이고 로봇의 적재 센서가 지금 짐 있음으로 읽으면, 로봇이 도크 안에 있든 밖에 있든 409 `fleet.payload_read_aboard`. 짐이 정말 설비에 있으면 로봇을 도크에서 빼서 센서가 비었다고 읽게 하거나 `/settle` 로 끝낸다(`/settle` 은 센서를 보지 않는다). 들리지 않는 로봇은 끊기기 전에 마지막으로 읽은 값으로 보고, 칸으로 일하는 로봇은 그 놓기의 칸만 본다. 센서 값이 없는 로봇은 사람의 말을 따른다. 놓기가 의심되고 로봇이 들리지 않는데 자리를 말하지 않으면 409 `fleet.payload_not_confirmed_aboard`. 한 번도 나가지 않은 받기는 무엇 때문에 보류되었든 센서가 짐을 읽어도 끝난 것이 되지 않고, 멈춘 단계(`stopped_in` = `pick`)로 사람에게 묻는다. 그 받기를 「로봇에 있음」으로 끝내면 관제가 신원을 읽는 운반물 종류는 「읽지 못함」과 같이 보류되어 id 를 묻는다(ADR-115).
 
-  짐을 실은 로봇이 일을 받지 못하는 채(수동 · 운영 해제 · 준비 안 됨) 다음 구간이 기다리면, 이동 정체 한도(기본 30 s) 뒤 `robot_drive_stalled`(Warning)가 선다. 관제가 시킨 이동을 하는 로봇은 이 경우가 아니며, 막히면 다른 로봇과 같이 Danger 로 오른다. 수동 자체는 알람이 아니며, 로봇의 고장 · 작업을 막는 알람 · 무응답이 이미 말하는 정지는 두 번 말하지 않는다.
+  짐을 실은 로봇이 일을 받지 못하는 채(수동 · 운영 해제 · 준비 안 됨) 다음 구간이 기다리면, 이동 정체 한도(기본 30 s) 뒤 `robot_drive_stalled`(Warning)가 선다. 실린 짐을 놓는 것으로 시작하는 주문은 아직 아무것도 나가지 않았어도 같다. 관제가 시킨 이동을 하는 로봇은 이 경우가 아니며, 막히면 다른 로봇과 같이 Danger 로 오른다. 수동 자체는 알람이 아니며, 로봇의 고장 · 작업을 막는 알람 · 무응답이 이미 말하는 정지는 두 번 말하지 않는다.
 - **콘솔 프레임** — `RobotLive.intake` = 지금 새 일을 못 받는 이유(ADR-088 D2). `refused` 는 사유 낱말 목록이다. 먼저 로봇 상태 사유가 많아야 하나(`silent` · `settling` · `no_handover` · `initializing` · `not_automatic` · `emergency_stop` · `fault` · `alarm:<코드>` · `not_localized` = 로봇이 위치를 모른다고 알림 — 작업을 막는 알람이 있으면 그 사유가 먼저) 오고, 이어서 관제 판정(`contract_unsupported` · `layout_mismatch` · `clock_off` · `payload_mismatch`)이 온다. 비어 있으면 막는 것이 없다. 쥔 작업은 사유가 아니며(그 작업 때문에 알람 사유가 가려지지 않는다), 운영 투입 해제(`enabled`)는 자기 칸에 있다. `missing_capabilities` = 로스터에는 있는데 신고에 없는 부착물 능력(그 능력이 필요한 일만 제외). `not_judged` = 관제가 판정할 입력이 없는 항목(`contract` · `layout` · `clock` · `payload` · `capabilities`) — `refused` 에 없다고 맞음이 아니다. 계약 · 부착물 능력은 로봇의 신고가, 레이아웃은 관제가 든 레이아웃과 로봇이 알리는 레이아웃이, 시간은 프레임의 시각이, 짐은 읽히는 적재 센서가 있고 하는 일이 없어야 판정한다. 첫 판정 전에는 다섯 다. `contract_version` = 이번 부팅의 신고 계약 판 · `null` = 신고 없는 로봇(인계도 판정하지 않음). `intake` 자체의 `null` = 칸이 생기기 전의 되감기 프레임.
 - **시계 문턱** = `GET` / `PUT /config/clock-tolerance`(관리자 이상이 바꾼다) — `warn_ms` 기본 1000 · `error_ms` 기본 5000(솔루션의 호스트 허용 오차와 같은 값 · 둘 다 100 – 3600000 · `warn_ms` ≤ `error_ms`). 관제가 저장하고 다음 틱부터 그 값으로 판정한다. 오류 문턱이 3 분 이어지면 `clock_off`(ADR-088 D3).
 
@@ -1149,6 +1154,17 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 
 주문 줄(`OrderLive` · 지금은 `/ws` 프레임의 `orders[]`)의 `cancel_refusal` = `{ reason, at_ms }` — 상위의 취소를 마지막으로 거절한 까닭(`payload_aboard` · `payload_may_be_aboard`)과 때(벽시계 · Unix ms). 거절한 적이 없으면 칸이 없고, 주문이 끝난 뒤에도 남는다(TASK-270 S1). `destination` 은 지금 가는 곳이고, 상위가 바꾼 적이 있으면 `destination_changed_from` 에 바로 앞의 곳이 온다(TASK-270 S2).
 
+`given_again` = `{ times, reason, robot_id }` — 짐을 받기 전에 끊긴 일을 관제가 스스로 다시 맡겼을 때만 있다([ADR-116](adrs/ADR-116.md)). `times` = 다시 맡긴 횟수(두 번째 시도면 1) · `robot_id` = 마지막에 끊긴 로봇 · `reason` = 그 까닭(`emergency_stop` · `task_failed` · `circuit_breaker` · `restored_unclaimed` = 로봇이 일을 잊었거나 재시작 뒤 때맞춰 돌아오지 않았거나 명단에서 빠짐 · `dispatch_refused` = 로봇이 나머지를 계속 거절). 주문은 처리 중 그대로이고 상위에는 알리지 않는다. 끝난 지 오래되어 임무가 관제의 메모리에서 나간 주문에는 없다.
+
+이 일에 쓰는 코드(모두 근원 = 주문 id):
+
+| 코드 | 무엇 | 값 |
+|---|---|---|
+| `order_given_again` | 이력 한 줄(서지 않음 · Caution). 다시 맡길 때마다 | `order` · `times` · `robot` · `reason` |
+| `order_keeps_breaking_off` | 서는 알람(Warning). 한 일이 세 번 이상 다시 맡겨짐 | `order` · `times` · `robot` · `reason` |
+| `order_robot_absent` | 서는 알람(Warning). 지명한 로봇이 명단에도 없고 들리지도 않음 | `order` · `robot` |
+| `order_failed` | 이력 한 줄(Warning). 되풀이의 한도로 끝났을 때만 값이 더해진다 | `order` + `times` · `robots`(쉼표) · `reason` |
+
 #### 5.3.3 이벤트 / 분석
 
 | Method | Path | 설명 |
@@ -1250,6 +1266,23 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | `OrderCompleted` · `MissionCompleted` | 사람이 목적지로 옮겨 정리했으면 `settled_by_person` · 보통의 완료에는 없음 |
 
 코드는 `GET /orders/endings` 의 `end_reason`(주문 원장)과 같다. 관제의 까닭이라 상위가 듣는 `END_REASON_*` 보다 둘이 더 있다: `held_by_person`(사람이 예외 대기로 옮긴 뒤 끝남 · 상위에는 `END_REASON_OPERATOR_CANCEL`)과 `payload_unread`(운반물 ID 를 읽지 못해 보류된 채 끝남 · 상위에는 까닭 없음). 이 둘을 두기 전에 끝난 주문의 원장에는 상위가 들은 것이 그대로 있다(앞은 `operator_cancel` · 뒤는 비어 있음). `held_by_person` 은 `GET /missions/held` 의 `cause` 로도 나온다. 사람이 목적지가 아닌 곳으로 정리한 끝의 코드는 보류한 까닭이고, 사람이 정리했다는 말은 `detail` 에만 있다. 없는 경우 = 접수 처리 중의 실패(`detail` 만) · 거절(`OrderRejected` 의 `detail` 이 까닭의 이름) · 이 칸이 생기기 전에 적힌 줄.
+
+#### 5.3.9 신호 지도 (ADR-110 D5)
+
+로봇이 보고한 무선 신호와 보고가 끊긴 자리를 2 m 칸으로 모은 지도. 읽기 = 로그인한 누구나 · 관제의 판정(교통 · 할당 · 속도)은 이 값을 읽지 않는다. 정본 = `servers/fleet/openapi.json`.
+
+| 경로 | 답 |
+|---|---|
+| `GET /signal/cells` | 칸마다의 값과 등급 — 나쁜 칸부터 · 최대 20,000 칸(`total_cells` 가 더 크면 좋은 칸이 빠진 것) |
+| `GET /signal/zones` | 맞닿은 `dead` 칸을 묶은 음영 구역 — 끊김이 많은 것부터 · 최대 200(`total_zones`) |
+| `GET /signal/drops` | 끊김 하나하나 — 새것부터 · `limit` 1 – 2000(기본 500) · 더 있으면 `more` |
+
+- **거르기** = `days`(오늘까지의 날수 · UTC 날 · 기본 7 · 1 – 보존 날수) · `medium`(`wifi` · `cellular` · `unknown` · 빼면 전부 — 매체마다 줄이 따로 온다). 읽지 못하는 값은 `400`. 원장에 아직 못 닿으면 `503` `fleet.ledger_not_reached`. 켠 배치가 없으면 `200` 에 빈 목록과 `map_id: null`.
+- **켠 배치의 지도(`window.map_id`)에서 모은 것만 답한다.** 칸은 지도의 좌표라, 같은 지도 위에서 배치를 고쳐도 값은 이어진다. 다른 지도의 배치로 바꾸면 그 지도의 것만 나오고, 되돌리면 앞의 것이 다시 나온다.
+- **등급** = 하위 10 % 신호(`low_dbm`)를 `/config/comms` 의 약전계 문턱(`weak_wifi_dbm` · `weak_cellular_dbm`)에 댄 것: 문턱 이상 `good` · 아래 `weak` · 5 dB 넘게 아래 `bad` · 15 dB 넘게 아래 `dead`. 신호와 상관없이, 끊김이 세 번 이상이고 그 칸에서 보낸 시간의 10 % 이상을 끊겨 있었으면 `dead`. 신호를 말한 로봇이 없으면 `unknown` 이고, 로봇이 간 적이 없는 칸은 목록에 없다 — 둘 다 「약함」이 아니다.
+- **늦음** — 모은 것은 10 분마다 더해지고(`window.every_secs`), 같은 물음은 1 분 동안 같은 답을 준다. 관제가 갑자기 죽거나 넘어가면 아직 더하지 못한 것(최대 10 분)은 잃는다.
+- 새 음영 구역이 생기면 운영 이력에 사건 한 줄이 선다(`signal_dead_zone_found` · 인자 `medium` · `x` · `y` · `area_m2` · 알람이 아니다).
+- 표 = `ledger.signal_cells`(지도 · 칸 크기 · UTC 날 · 매체 · 칸마다 한 줄) · `ledger.link_drops`. 둘 다 90 일 뒤에 지운다. 주기 · 칸 크기 · 보존은 호스트의 환경 변수다(`FLEET_SIGNAL_MAP_MINUTES` · `FLEET_SIGNAL_CELL_M` · `FLEET_SIGNAL_RETENTION_DAYS` · `deploy/README.md`).
 
 ---
 
@@ -1364,6 +1397,13 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 > 로봇만 판정해 `robot_payload_mismatch` 알람(`params.variant` = `unexpected` ·
 > `missing`)으로 세우고, 콘솔은 그 알람을 읽는다(일하는 로봇의 센서는 단계보다
 > 앞서 읽는다). 되감기의 옛 프레임에는 두 칸이 없다.
+>
+> **`deck`(ADR-115 · TASK-219)** — 칸으로 일하는 로봇(`payload.slots` 를 알리고 알린 칸이
+> 모델의 칸과 같음)의 칸마다의 짐. 줄마다 `slot` · `carrying`(관제의 판정 `present` ·
+> `unknown` · `absent`) · `payload_aboard`(주문 사이의 기억) · `load`(그 칸의 센서) ·
+> `payload_type` · `payload_id`. 다른 로봇에는 칸이 없고 위의 두 칸이 전부다. 알린 칸이
+> 모델의 칸과 다르면 `robot_deck_mismatch` 알람(`params.robot_only` · `model_only`)이 서고
+> 그 로봇은 칸 하나짜리로 다룬다.
 >
 > **`pose_request` · `pose_blocked`(ADR-011)** — 사람이 이 로봇에 마지막으로 보낸 자리와
 > 로봇의 답(§5.3.6). `state` = `sent`(답을 기다림) · `working`(로봇이 잡는 중 · VDA5050

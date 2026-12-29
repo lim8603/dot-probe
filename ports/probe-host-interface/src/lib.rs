@@ -196,6 +196,17 @@ impl OrderIntent {
         }
     }
 
+    /// The payload type the order itself names: a transport's, unless it is empty.
+    #[must_use]
+    pub fn payload_type(&self) -> Option<&str> {
+        match self {
+            Self::Transport { payload_type, .. } => {
+                Some(payload_type.as_str()).filter(|name| !name.is_empty())
+            }
+            _ => None,
+        }
+    }
+
     /// The robot this order pinned, if it names one.
     #[must_use]
     pub fn pinned_robot(&self) -> Option<&str> {
@@ -255,29 +266,15 @@ pub struct HostOrder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub robot: Option<String>,
     /// The identifier of the one payload the order moves, as its label or tag
-    /// reads; `None` when the upstream names none. Held to [`check_payload_id`].
+    /// reads, with no blank around it; `None` when the upstream names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload_id: Option<String>,
-}
-
-/// The most characters a payload identifier may have: what the Solution keeps of a
-/// payload instance's serial number.
-pub const MAX_PAYLOAD_ID_CHARS: usize = 100;
-
-/// Refuses a payload identifier the fleet does not carry: one over
-/// [`MAX_PAYLOAD_ID_CHARS`] characters or holding a control character. An empty one
-/// names no payload and is the caller's to leave out.
-///
-/// # Errors
-/// Why it is refused.
-pub fn check_payload_id(id: &str) -> Result<(), &'static str> {
-    if id.chars().count() > MAX_PAYLOAD_ID_CHARS {
-        return Err("payload_id is longer than 100 characters");
-    }
-    if id.chars().any(char::is_control) {
-        return Err("payload_id holds a control character");
-    }
-    Ok(())
+    /// The payload type a job template's order carries, as its template says. Never the
+    /// upstream's to set: the Fleet fills it where it fills the steps. A transport keeps
+    /// its type in [`OrderIntent::Transport`]; read both through
+    /// [`payload_type`](Self::payload_type).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_payload_type: Option<String>,
 }
 
 impl HostOrder {
@@ -293,6 +290,7 @@ impl HostOrder {
             order_id: None,
             robot: None,
             payload_id: None,
+            template_payload_type: None,
         }
     }
 
@@ -371,6 +369,14 @@ impl HostOrder {
     pub fn with_payload_id(mut self, payload_id: Option<String>) -> Self {
         self.payload_id = payload_id.filter(|id| !id.is_empty());
         self
+    }
+
+    /// The payload type the order carries, if it or its job template names one.
+    #[must_use]
+    pub fn payload_type(&self) -> Option<&str> {
+        self.intent
+            .payload_type()
+            .or(self.template_payload_type.as_deref())
     }
 
     /// Carry the Probe order id the intake already minted (ADR-077).

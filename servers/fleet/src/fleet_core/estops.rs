@@ -27,6 +27,13 @@ pub(super) struct KeptStopped {
     pub(super) unread: bool,
 }
 
+impl KeptStopped {
+    /// Whether nothing may set `robot` going.
+    pub(super) fn keeps(&self, robot: Uuid) -> bool {
+        self.robots.contains(&robot)
+    }
+}
+
 impl FleetCore {
     /// Lets nothing set the robots of `kept` going until this is called again, nor any of
     /// `stopped` drive past what it was let drive; `unread` while the fleet has not read its

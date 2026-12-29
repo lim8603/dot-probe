@@ -115,7 +115,8 @@ function sameRosterView(a: Robot[], b: Robot[]): boolean {
         r.mode === s.mode &&
         r.runState === s.runState &&
         r.payloadAboard === s.payloadAboard &&
-        r.load === s.load
+        r.load === s.load &&
+        r.deck === s.deck
       );
     })
   );

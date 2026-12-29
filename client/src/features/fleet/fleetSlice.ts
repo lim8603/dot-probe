@@ -472,6 +472,7 @@ const fleetSlice = createSlice({
           const next: Robot = {
             ...read,
             livePose,
+            deck: keepSame(existing?.deck, read.deck),
             redirect: keepSame(existing?.redirect, read.redirect),
             selfCheck: keepSame(existing?.selfCheck, read.selfCheck),
             poseRequest: keepSame(existing?.poseRequest, read.poseRequest),
@@ -537,6 +538,7 @@ const fleetSlice = createSlice({
         enabled: existing?.enabled,
         payloadAboard: existing?.payloadAboard,
         carrying: existing?.carrying,
+        deck: existing?.deck,
         load: existing?.load,
         redirect: existing?.redirect,
         selfCheck: existing?.selfCheck,

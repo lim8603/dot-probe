@@ -30,6 +30,21 @@ export function facesText(mrad: readonly number[]): string {
   return mrad.map((angle) => oneBack(Math.round((angle / DEGREE_MRAD) * 10) / 10)).join(', ');
 }
 
+/** The most faces the server takes for one device or slot. */
+export const FACES_MAX = 8;
+
+/**
+ * The angles typed as the contract keeps them, each once, or `null` where the text says something
+ * else than angles within half a turn, or too many of them. An empty text is no faces.
+ */
+export function facesMrad(text: string): number[] | null {
+  if (text.trim() === '') return [];
+  const typed = facesTyped(text);
+  if (typed.length === 0 || !typed.every((deg) => Math.abs(deg) <= 180)) return null;
+  const angles = [...new Set(typed.map((deg) => Math.round(deg * DEGREE_MRAD)))];
+  return angles.length <= FACES_MAX ? angles : null;
+}
+
 /** The text with the side at `deg` put in, or taken out where it is there; the rest stays as typed. */
 export function toggledFace(text: string, deg: number): string {
   const typed = parts(text);

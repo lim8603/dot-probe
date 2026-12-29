@@ -66,6 +66,9 @@ import { OVERLAY_LAYER_KEYS, type OverlayLayerKey } from '../layout/editorTools'
 import RobotPopup, { type PopupRedirect } from './RobotPopup';
 import RobotNavigation, { NAVIGATION_BOTTOM_PX } from './RobotNavigation';
 import { nearestNode } from './nearestNode';
+import SignalCard from './SignalCard';
+import { mediaOf, mediumShown, nodeNear, zoneKey, type SignalMedium, type SignalPeriod, type SignalZone } from './signalMap';
+import { useSignalMap } from './useSignalMap';
 import { placeLabel, routeEnds } from './fleetPlaces';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import { NON_MODAL, useCloseOnOutsidePress, useNonModalHost } from './nonModalPanel';
@@ -482,6 +485,32 @@ export default function FleetMap({
   const [view, setView] = useState<MapViewApi | null>(null);
   const [visibility, setVisibility] = useState<Record<FleetLayerKey, boolean>>(DEFAULT_VISIBLE);
   const [layerMenuAt, setLayerMenuAt] = useState<HTMLElement | null>(null);
+  // The signal map is for a person looking into the wireless, not for watching the floor, so it is
+  // off until asked for.
+  const [signalOn, setSignalOn] = useState(false);
+  const [signalDays, setSignalDays] = useState<SignalPeriod>(7);
+  const [signalMedium, setSignalMedium] = useState<SignalMedium | null>(null);
+  const [signalDrops, setSignalDrops] = useState(false);
+  const [signalZone, setSignalZone] = useState<string | null>(null);
+  const signalMap = useSignalMap({ on: signalOn, solutionId, days: signalDays, withDrops: signalDrops });
+  const signalMedia = useMemo(() => mediaOf(signalMap.read?.cells ?? null), [signalMap.read]);
+  const mediumNow = mediumShown(signalMedia, signalMedium);
+  const signalZones = useMemo(
+    () => signalMap.read?.zones?.zones.filter((zone) => zone.medium === mediumNow) ?? [],
+    [signalMap.read, mediumNow],
+  );
+  const signalMarks = useMemo(() => {
+    const { cells, drops } = signalMap.read ?? {};
+    if (!cells) return null;
+    return {
+      cellM: cells.window.cell_m,
+      cells: cells.cells.filter((cell) => cell.medium === mediumNow),
+      drops: (signalDrops ? (drops?.drops ?? []) : [])
+        .filter((drop) => drop.medium === mediumNow)
+        .map((drop) => ({ from: [drop.from_x, drop.from_y] as [number, number], to: [drop.to_x, drop.to_y] as [number, number] })),
+      picked: signalZones.find((zone) => zoneKey(zone) === signalZone) ?? null,
+    };
+  }, [signalMap.read, mediumNow, signalDrops, signalZones, signalZone]);
   // A robot's menu, opened on its marker by a right click or a long press, at the page point.
   const [robotMenu, setRobotMenu] = useState<{ robotId: string; x: number; y: number } | null>(null);
   // What the navigation's bottom cards take; one row until they report a wrap.
@@ -1007,6 +1036,7 @@ export default function FleetMap({
         tool="select"
         readOnly
         visibility={visibility}
+        signal={signalMarks}
         extent={background?.extent}
         backgroundTiles={backgroundTiles}
         enabledOf={enabledOf}
@@ -1412,6 +1442,27 @@ export default function FleetMap({
           </MenuItem>
         )}
       </Menu>
+      {signalOn && !following && (
+        <SignalCard
+          map={signalMap}
+          media={signalMedia}
+          medium={mediumNow}
+          onMedium={setSignalMedium}
+          days={signalDays}
+          onDays={setSignalDays}
+          showDrops={signalDrops}
+          onShowDrops={setSignalDrops}
+          zones={signalZones}
+          picked={signalZone}
+          onPick={(zone: SignalZone) => {
+            setSignalZone(zoneKey(zone));
+            view?.centerOn(zone.x, zone.y);
+          }}
+          placeOf={(zone) => nodeNear(doc, zone.x, zone.y)}
+          bottomClearance={REWIND_BAR_PX}
+          onClose={() => setSignalOn(false)}
+        />
+      )}
       <Menu
         {...NON_MODAL}
         container={layerMenuHost}
@@ -1429,6 +1480,13 @@ export default function FleetMap({
             label={t(`map.layer.${key}`)}
           />
         ))}
+        <CheckMenuItem
+          dense
+          checked={signalOn}
+          onToggle={() => setSignalOn((on) => !on)}
+          label={t('signalMap.title')}
+          data-signal-toggle
+        />
         {/*
          * Rewind timeline event markers: not a map layer, but the same "what to display" question, so it
          * lives in the same menu.

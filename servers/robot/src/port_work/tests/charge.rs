@@ -35,7 +35,7 @@ fn charger_body() -> ProtocolBody {
 }
 
 /// A robot in automatic before a charger, and the charge step.
-fn at_charger() -> (SimRobot, EquipmentStep, ChargerLink) {
+pub(super) fn at_charger() -> (SimRobot, EquipmentStep, ChargerLink) {
     at_charger_keeping(charger_body())
 }
 
@@ -51,16 +51,16 @@ fn at_charger_keeping(body: ProtocolBody) -> (SimRobot, EquipmentStep, ChargerLi
 }
 
 /// What one charge did.
-struct Run {
-    result: Result<(), HandshakeFailure>,
-    work: PortWork,
+pub(super) struct Run {
+    pub(super) result: Result<(), HandshakeFailure>,
+    pub(super) work: PortWork,
     /// How many cycles the charger delivered power into the closed contactor.
     powered: u32,
 }
 
 /// Runs `step` to its end; `act` sees the robot and the work after each cycle,
 /// with the cycles of power so far.
-fn charge(
+pub(super) fn charge(
     robot: &mut SimRobot,
     step: &EquipmentStep,
     link: &ChargerLink,
@@ -325,7 +325,7 @@ fn only_a_robot_that_checks_its_charge_contactor_waits_for_it() {
         after_ms: CONTACTOR_CHECK_MS / 2,
     };
     let run = charge(&mut robot, &step, &link, |_, work, _| {
-        work.stay_on_the_charger();
+        work.stay_docked();
         work.check_contactor_after_charge();
     });
     assert_eq!(run.result, Ok(()));
@@ -339,7 +339,7 @@ fn only_a_robot_that_checks_its_charge_contactor_waits_for_it() {
 fn a_charge_kept_on_the_charger_ends_with_the_robot_on_the_contact() {
     let (mut robot, step, link) = at_charger();
     let run = charge(&mut robot, &step, &link, |_, work, _| {
-        work.stay_on_the_charger();
+        work.stay_docked();
     });
     assert_eq!(run.result, Ok(()));
     assert!(run.powered >= FILLS_IN);
@@ -573,7 +573,7 @@ fn a_power_alarm_ends_a_charge_kept_on_the_charger_with_the_robot_on_the_contact
 
     let (mut robot, step, link) = at_charger();
     let run = charge(&mut robot, &step, &link, |r, work, powered| {
-        work.stay_on_the_charger();
+        work.stay_docked();
         if powered == 10 {
             r.stops_charge = Some(codes::CHARGE_NO_CURRENT);
         }

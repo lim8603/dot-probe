@@ -27,6 +27,7 @@
 #![allow(clippy::result_large_err)]
 
 mod estop_api;
+mod signal_api;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -560,6 +561,9 @@ pub struct FleetServerHandle {
     /// How far the order-event stream is behind the ledger, when the run
     /// copies one: `/status` shows it. See [`Self::with_stream_lag`].
     pub stream_lag: Option<Arc<crate::ledger_stream::StreamLag>>,
+    /// The signal map of the map the loop runs on, which the REST surface reads: by the
+    /// default settings unless another is put here before it serves.
+    pub signal_map: Arc<crate::signal_map::store::SignalMap>,
 }
 
 /// Opens the channel a robot declares, addressed by its master-data id. Blocking:
@@ -738,6 +742,10 @@ pub fn spawn_fleet_loop(
     let intake_config = runtime.intake_config();
     let network_config = runtime.network_config();
     let order_retention = runtime.order_retention_config();
+    let signal_map = Arc::new(crate::signal_map::store::SignalMap::new(
+        crate::signal_map::store::SignalSettings::default(),
+        runtime.map_told(),
+    ));
     let estop_latch = runtime.estop_latch();
     let publish_status = move |runtime: &FleetRuntime| {
         status_tx.send_if_modified(|current| {
@@ -1046,6 +1054,7 @@ pub fn spawn_fleet_loop(
         reached_ms,
         clock,
         stream_lag: None,
+        signal_map,
     }
 }
 
@@ -1159,7 +1168,7 @@ pub(crate) fn build_update(
     // The charge cycle lives in the core, not in a robot's reported state, so
     // the roster status has to be joined here.
     let charging: std::collections::HashSet<Uuid> = runtime.charging_robots().into_iter().collect();
-    let carrying = runtime.payload_judgements();
+    let carrying = runtime.payloads_shown();
     let snapshots = runtime.robot_snapshots_with_serial();
     let positions: Vec<(Uuid, f64, f64)> = snapshots
         .iter()
@@ -1197,6 +1206,7 @@ pub(crate) fn build_update(
                         .copied()
                         .map_or(crate::wire::CarryingLive::Absent, Into::into),
                 )
+                .with_deck(runtime.deck_of(snapshot.robot_id))
                 .with_redirect(runtime.redirect_of(snapshot.robot_id).map(|r| {
                     crate::wire::RedirectLive {
                         place: r.place.clone(),
@@ -1222,7 +1232,9 @@ pub(crate) fn build_update(
         .chain(runtime.orders())
         .map(|record| {
             let identity = runtime.payload_identity(record);
-            order_live(record, runtime.cancel_waits_for(record), identity)
+            let mut live = order_live(record, runtime.cancel_waits_for(record), identity);
+            live.given_again = runtime.given_again(record);
+            live
         })
         .collect();
 
@@ -1277,24 +1289,23 @@ fn order_live(
         external_id: record.external_id().to_string(),
         source: order.source().as_wire().to_owned(),
         state: order.state().name().to_string(),
-        // `origin` and `payload_type` are transport vocabulary (`destination` also
-        // serves a move). Other kinds have nothing to fill them with; empty is correct.
+        // `origin` is transport vocabulary (`destination` also serves a move and any order
+        // that puts one payload down, `payload_type` a job template that says one). Other
+        // kinds have nothing to fill them with; empty is correct.
         origin: spec
             .intent
             .transport_parts()
             .map(|(o, _, _)| o.to_owned())
             .unwrap_or_default(),
-        destination: match &spec.intent {
-            OrderIntent::Transport { destination, .. } | OrderIntent::Move { destination, .. } => {
-                destination.clone()
-            }
+        destination: match (spec.destination(), &spec.intent) {
+            (Some(destination), _) => destination.to_owned(),
+            (
+                None,
+                OrderIntent::Transport { destination, .. } | OrderIntent::Move { destination, .. },
+            ) => destination.clone(),
             _ => String::new(),
         },
-        payload_type: spec
-            .intent
-            .transport_parts()
-            .map(|(_, _, p)| p.to_owned())
-            .unwrap_or_default(),
+        payload_type: spec.payload_type().unwrap_or_default().to_owned(),
         payload_id: spec.payload_id.clone(),
         payload_identity: identity.map(Into::into),
         priority: spec.priority.into(),
@@ -1313,6 +1324,7 @@ fn order_live(
         cancel_refusal: record.cancel_refused(),
         cancel_waits_for,
         destination_changed_from: record.destination_changed_from().map(str::to_owned),
+        given_again: None,
     }
 }
 
@@ -1602,7 +1614,7 @@ fn apply_settle_command(
             reply,
         } => {
             let done = runtime.settle_payload(robot_id, aboard);
-            if done.is_ok()
+            if let Ok(slots) = &done
                 && let (Some(outbox), Some(ActRecord { actor, done })) = (outbox, record)
             {
                 // Behind what the core marked before it, so the robot's last
@@ -1611,12 +1623,13 @@ fn apply_settle_command(
                 outbox.payload(crate::ledger_outbox::PayloadRow {
                     robot_id,
                     aboard,
+                    slots: slots.clone(),
                     order_id: None,
                     actor,
                     done: Some(done),
                 });
             }
-            let _ = reply.send(done);
+            let _ = reply.send(done.map(drop));
         }
         ServerCommand::ConfirmDoorClosed { door, reply } => {
             let _ = reply.send(runtime.confirm_door_closed(&door));
@@ -2542,12 +2555,12 @@ impl OrderService for OrderGrpc {
         // Usually empty: the fleet decides who goes. A pin is for work only one robot
         // can do, such as unloading the payload it carries (ADR-035 Amendment 2).
         let robot = Some(req.robot).filter(|serial| !serial.is_empty());
-        probe_host_interface::check_payload_id(&req.payload_id)
+        let payload_id = probe_fleet_interface::payload_identifier(&req.payload_id)
             .map_err(Status::invalid_argument)?;
         let mut order = probe_host_interface::HostOrder::from_intent(external_id.clone(), intent)
             .with_priority(order_priority(req.priority)?)
             .pinned_to(robot)
-            .with_payload_id(Some(req.payload_id));
+            .with_payload_id(payload_id.map(str::to_owned));
         order.extra_json = order_extra_json(&req.extra_json)?;
         order.steps = order_steps(req.steps)?;
 
@@ -3798,8 +3811,10 @@ fn roster_from_configs(
             config.path_deviation_mm,
             config.heading_deviation_deg,
         );
-        let settings =
+        let mut settings =
             crate::robot_settings::declared_from_wire(config.settings.as_ref(), deviation);
+        let (slots, refused) = crate::deck::declared_from_wire(&config.slots);
+        settings.refused.extend(refused);
         roster.push(crate::runtime::RobotDeclaration {
             serial_number: config.serial_number,
             robot_id,
@@ -3808,6 +3823,7 @@ fn roster_from_configs(
             deviation,
             drive,
             settings,
+            slots,
             model_id: (!config.model_id.is_empty()).then_some(config.model_id),
             footprint: body,
         });
@@ -4012,7 +4028,9 @@ fn templates_from_configs(
                 continue;
             }
         };
-        pairs.push((config.template_id, crate::template::JobTemplate::new(steps)));
+        let template =
+            crate::template::JobTemplate::new(steps).with_payload_type(Some(config.payload_type));
+        pairs.push((config.template_id, template));
     }
     Ok(crate::template::TemplateRegistry::from_templates(pairs))
 }
@@ -4951,6 +4969,8 @@ pub struct RunInfo {
     /// How far the order-event stream is behind the ledger, when the run copies
     /// one: `/status`.
     pub stream_lag: Option<Arc<crate::ledger_stream::StreamLag>>,
+    /// The run's signal map: `/signal`.
+    pub signal_map: Arc<crate::signal_map::store::SignalMap>,
 }
 
 impl Default for RunInfo {
@@ -4972,6 +4992,10 @@ impl Default for RunInfo {
             reached_ms: Arc::default(),
             clock: Arc::default(),
             stream_lag: None,
+            signal_map: Arc::new(crate::signal_map::store::SignalMap::new(
+                crate::signal_map::store::SignalSettings::default(),
+                watch::channel(None).1,
+            )),
         }
     }
 }
@@ -5102,6 +5126,18 @@ pub fn ws_router(
         .route(
             "/orders/endings",
             get(order_endings_handler).options(world_preflight),
+        )
+        .route(
+            "/signal/cells",
+            get(signal_api::cells_handler).options(rewind_preflight),
+        )
+        .route(
+            "/signal/zones",
+            get(signal_api::zones_handler).options(rewind_preflight),
+        )
+        .route(
+            "/signal/drops",
+            get(signal_api::drops_handler).options(rewind_preflight),
         )
         .route(
             "/missions/{id}/hold",
@@ -5631,22 +5667,23 @@ async fn enter_payload_id_handler(
         Ok(body) => body,
         Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
-    if body.payload_id.is_empty() {
-        return refuse(
-            StatusCode::BAD_REQUEST,
-            ErrorBody::new("enter the identifier"),
-        );
-    }
-    if let Err(e) = probe_host_interface::check_payload_id(&body.payload_id) {
-        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e));
-    }
+    let payload_id = match probe_fleet_interface::payload_identifier(&body.payload_id) {
+        Ok(Some(id)) => id.to_owned(),
+        Ok(None) => {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                ErrorBody::new("enter the identifier"),
+            );
+        }
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e)),
+    };
     let (record, recorded) = act_record(&state.intake, &claims);
     let (tx, rx) = oneshot::channel();
     if state
         .commands
         .send(ServerCommand::EnterPayloadId {
             mission_id,
-            payload_id: body.payload_id,
+            payload_id,
             record,
             by: claims.sub.to_string(),
             reply: tx,
@@ -6490,7 +6527,8 @@ fn build_console_order(
         .clone()
         .filter(|serial| !serial.is_empty())
         .filter(|_| !matches!(body.kind, ConsoleOrderKind::SoftwareUpdate));
-    probe_host_interface::check_payload_id(&body.payload_id)?;
+    let payload_id =
+        probe_fleet_interface::payload_identifier(&body.payload_id)?.map(str::to_owned);
     let intent = match body.kind {
         ConsoleOrderKind::Transport => {
             if body.origin.is_empty() {
@@ -6542,7 +6580,7 @@ fn build_console_order(
     Ok(
         probe_host_interface::HostOrder::from_intent(Uuid::new_v4().to_string(), intent)
             .pinned_to(pin)
-            .with_payload_id(Some(body.payload_id)),
+            .with_payload_id(payload_id),
     )
 }
 
@@ -8447,6 +8485,7 @@ pub async fn serve(
             reached_ms: Arc::clone(&handle.reached_ms),
             clock: Arc::clone(&handle.clock),
             stream_lag: handle.stream_lag.clone(),
+            signal_map: Arc::clone(&handle.signal_map),
         },
     );
 
@@ -8706,6 +8745,38 @@ mod order_stream_tests {
         }
     }
 
+    /// The console sees where a job template's order puts its payload down, now and before the
+    /// upstream changed it, and nothing where the steps do not tell.
+    #[test]
+    fn a_job_template_order_shows_where_its_payload_goes() {
+        use crate::order::{Order, OrderSource, OrderSpec, OrderStep, StepKind};
+        use crate::order_manager::OrderManager;
+
+        let intent = OrderIntent::JobTemplate {
+            template_id: "JT-01".to_owned(),
+            bindings: std::collections::BTreeMap::new(),
+        };
+        let step = |kind, at: &str| OrderStep::new(kind, at);
+        let steps = vec![step(StepKind::Pick, "P-1"), step(StepKind::Drop, "P-2")];
+        for (steps, goes, went) in [
+            (steps.clone(), "P-3", Some("P-2")),
+            ([steps.clone(), steps].concat(), "", None),
+        ] {
+            let spec = OrderSpec::from_intent(intent.clone()).with_steps(steps);
+            let order = Order::new(OrderSource::Mes, spec);
+            let id = order.id();
+            let mut orders = OrderManager::new();
+            orders.accept(order, "MES-1", None);
+            let live = |orders: &OrderManager| order_live(&orders.records()[0], None, None);
+            assert_eq!(live(&orders).destination, went.unwrap_or_default());
+            orders.set_destination(id, "P-3");
+            let row = live(&orders);
+            assert_eq!(row.destination, goes);
+            assert_eq!(row.destination_changed_from.as_deref(), went);
+            assert_eq!(row.origin, "");
+        }
+    }
+
     async fn open(
         service: &OrderGrpc,
         order_id: &str,
@@ -8892,7 +8963,10 @@ mod order_stream_tests {
         let longest = "x".repeat(100);
         for (sent, kept) in [
             ("C-1", Some("C-1")),
+            (" C-1  ", Some("C-1")),
+            ("C-1\r\n", Some("C-1")),
             ("", None),
+            ("   ", None),
             (&*longest, Some(&*longest)),
         ] {
             service.submit_order(order(sent)).await.expect("taken");
@@ -9086,6 +9160,21 @@ mod order_stream_tests {
         );
     }
 
+    /// A job template says itself what its orders carry: a payload type sent with one from
+    /// the console is not read, as nothing but its own kind's fields is.
+    #[test]
+    fn a_job_template_order_says_no_payload_of_its_own() {
+        let order = |kind: &str| {
+            let body = serde_json::json!({
+                "kind": kind, "template_id": "JT", "origin": "A", "destination": "B",
+                "payload_type": "tote",
+            });
+            build_console_order(serde_json::from_value(body).expect("a body")).expect("an order")
+        };
+        assert_eq!(order("transport").payload_type(), Some("tote"));
+        assert_eq!(order("job_template").payload_type(), None);
+    }
+
     /// A `JobTemplate` order that does not say **which** course is refused at the
     /// wire (`INVALID_ARGUMENT`) — it never becomes an order.
     #[tokio::test]
@@ -9217,6 +9306,7 @@ mod tests {
                 id: "A1".to_owned(),
                 enabled: true,
                 payloads: vec!["tote".to_owned()],
+                ..Default::default()
             }],
             drive: Some(probe_proto::fleet::DriveProfile {
                 tuned: speed(1.4).limits,
@@ -10459,6 +10549,7 @@ mod tests {
                     deviation: None,
                     drive: crate::drive_settings::ModelDrive::default(),
                     settings: crate::robot_settings::DeclaredSettings::default(),
+                    slots: Vec::new(),
                     model_id: None,
                     footprint: None,
                 }],
@@ -10836,6 +10927,7 @@ mod tests {
                     kind: probe_proto::order::StepKind::StepMove as i32,
                     target: target.to_string(),
                 }],
+                payload_type: String::new(),
             }],
         })
     }
@@ -10938,6 +11030,7 @@ mod tests {
                     templates: vec![JobTemplateConfig {
                         template_id: "EMPTY".to_string(),
                         steps: Vec::new(),
+                        payload_type: String::new(),
                     }],
                 },
             )),
@@ -10990,6 +11083,7 @@ mod tests {
             JobTemplateConfig {
                 template_id: "EMPTY".to_string(),
                 steps: Vec::new(),
+                payload_type: String::new(),
             },
             JobTemplateConfig {
                 template_id: "T1".to_string(),
@@ -10997,10 +11091,29 @@ mod tests {
                     kind: probe_proto::order::StepKind::StepMove as i32,
                     target: "A".to_string(),
                 }],
+                payload_type: String::new(),
             },
         ])
         .expect("the set is answered");
         assert_eq!(registry.len(), 1, "only the usable template is held");
+    }
+
+    /// The payload type a template says comes over with it, and one sent without, as a
+    /// Solution from before the field sends every one, says none.
+    #[test]
+    fn a_template_is_held_with_the_payload_its_orders_carry() {
+        let template = |id: &str, payload_type: &str| JobTemplateConfig {
+            template_id: id.to_string(),
+            steps: vec![probe_proto::order::OrderStep {
+                kind: probe_proto::order::StepKind::StepMove as i32,
+                target: "A".to_string(),
+            }],
+            payload_type: payload_type.to_string(),
+        };
+        let registry = templates_from_configs(vec![template("T1", "roll"), template("T2", "")])
+            .expect("the set is answered");
+        assert_eq!(registry.payload_type("T1"), Some("roll"));
+        assert_eq!(registry.payload_type("T2"), None);
     }
 
     /// A half-authored template (a step with no target or no kind) is unusable
@@ -11025,10 +11138,12 @@ mod tests {
         init.job_templates.push(JobTemplateConfig {
             template_id: "NO-TARGET".to_string(),
             steps: vec![step(probe_proto::order::StepKind::StepMove, "")],
+            payload_type: String::new(),
         });
         init.job_templates.push(JobTemplateConfig {
             template_id: "NO-KIND".to_string(),
             steps: vec![step(probe_proto::order::StepKind::Unspecified, "A")],
+            payload_type: String::new(),
         });
         grpc.init_fleet(Request::new(init))
             .await

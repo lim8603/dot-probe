@@ -28,6 +28,11 @@
 #     reaches 0.6 m back. Closer, the gate holds the two as one node, and a robot
 #     on N8 cuts every way through N1.
 #
+#   - the payload type pallet, light and smaller than the robots, which the solution
+#     declares beside what a switch below adds: the fleet refuses an order for a type
+#     that is not declared, and every such order where none is. The orders this script
+#     prints carry it, and so do the drills that carry nothing of their own.
+#
 #   - with -CurveDrill, four corners off a hub CH (19, 20) both start nodes reach,
 #     each 10 m east from its start CkA, a 90 degree turn at CkC and 10 m on to CkB,
 #     both ways (ADR-096): C1 square, C2 C3 C4 rounded off at 1, 2 and 3 m. A
@@ -404,6 +409,11 @@ if ($DriveLimits) {
     }
     Ok "payloads $(@($drivePayloads | ForEach-Object { $_.name }) -join ', ')"
 }
+# What an order carries where no drill asks for more.
+$pallet = Ensure "/payloads" "name" "pallet" @{
+    name = "pallet"; weight_kg = 20; length_mm = 600; width_mm = 400; height_mm = 150
+    handling = "standard_single"
+}
 $scanPayloads = @()
 if ($ScanDrill) {
     $scanPayloads += Ensure "/payloads" "name" "drill-tote" @{
@@ -777,11 +787,13 @@ if ($sol.lifecycle -ne "live") {
     Api PUT "/solutions/$($sol.id)/robot-assignments" @{
         robot_assignments = @(@{ model_id = $model.id; instances = @($fleetRobots | ForEach-Object { $_.id }) })
     } | Out-Null
-    if ($DriveLimits -or $ScanDrill -or $ChargeDrill -or $WorkDone -or $SpeedCap) {
+    $s = Api GET "/solutions/$($sol.id)"
+    # The pallet goes last: a drill that takes the first type declared gets its own.
+    $payloadIds = if ($DriveLimits) { @($drivePayloads | ForEach-Object { $_.id }) } else { @($s.payload_ids) }
+    $payloadIds = @(@($payloadIds) + @($scanPayloads | ForEach-Object { $_.id }) + @($pallet.id) | Where-Object { $_ } | Select-Object -Unique)
+    $declaring = $DriveLimits -or $ScanDrill -or (@($s.payload_ids) -notcontains $pallet.id)
+    if ($declaring -or $ChargeDrill -or $WorkDone -or $SpeedCap) {
         # The definition is replaced whole: the rest goes back as read.
-        $s = Api GET "/solutions/$($sol.id)"
-        $payloadIds = if ($DriveLimits) { @($drivePayloads | ForEach-Object { $_.id }) } else { @($s.payload_ids) }
-        $payloadIds = @(@($payloadIds) + @($scanPayloads | ForEach-Object { $_.id }) | Select-Object -Unique)
         $policy = $s.policy_json
         if ($ChargeDrill -or $WorkDone -or $SpeedCap) {
             # Where a charged robot goes (ADR-095) and where one done with its work
@@ -810,7 +822,7 @@ if ($sol.lifecycle -ne "live") {
             sim_order_sw_instance_id = $s.sim_order_sw_instance_id
             sim_robot_sw_instance_id = $s.sim_robot_sw_instance_id
         } | Out-Null
-        if ($DriveLimits -or $ScanDrill) { Info "$solName declares $($payloadIds.Count) payloads" }
+        if ($declaring) { Info "$solName declares $($payloadIds.Count) payload(s)" }
         if ($ChargeDrill) { Info "$solName sends a charged robot to: $WhenDone" }
         if ($WorkDone) { Info "$solName sends a robot done with its work to: $WorkDone" }
         if ($SpeedCap) { Info "$solName has the fleet's speed cap $SpeedCap" }

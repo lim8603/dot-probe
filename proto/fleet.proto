@@ -605,6 +605,22 @@ message PayloadSlot {
   string id = 1;
   bool enabled = 2;
   repeated string payloads = 3;
+  // Where the slot sits on the body. Absent = not measured, read as the body's centre,
+  // or a Solution that does not send it. See ADR-115.
+  BodyOffset body_offset = 4;
+  // The faces its payload passes through, each as an angle from the robot's heading,
+  // counter-clockwise. Empty = every transfer face of the model. The fleet hands them to
+  // a robot that works by slots; faces it refuses leave every slot of the model with the
+  // model's own and the rest of the roster stands.
+  repeated sint32 transfer_mrad = 5;
+}
+
+// From the centre of a robot's body to the surface a slot's payload rests on: x ahead,
+// y to the left, z up from the floor.
+message BodyOffset {
+  sint32 x_mm = 1;
+  sint32 y_mm = 2;
+  sint32 z_mm = 3;
 }
 
 // A robot model's own limits for one payload, by the payload's name. They stand
@@ -699,9 +715,9 @@ message RobotConfig {
 // The robot settings of a model: field for field and number for number the groups
 // of conduit's RobotSettings, where each is described. 1 and 2 there are the
 // deviation limits and the drive settings, which the fleet makes from the fields
-// of RobotConfig.
+// of RobotConfig, and 15 there is the deck, which it makes from its slots.
 message RobotModelSettings {
-  reserved 1, 2;
+  reserved 1, 2, 15;
   StartWarningSettings start_warning = 3;
   StartUpSettings start_up = 4;
   AfterChargeSettings after_charge = 5;
@@ -808,6 +824,10 @@ enum AlarmStop {
 message JobTemplateConfig {
   string template_id = 1;
   repeated probe.order.OrderStep steps = 2;
+  // The payload type an order from the template carries, by the name the solution
+  // declares it by; it is judged as a transport's is. Empty = the template says none,
+  // and payload types are not judged of its orders.
+  string payload_type = 3;
 }
 
 message InitFleetResponse {

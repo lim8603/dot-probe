@@ -132,6 +132,30 @@ describe('rolloutOf', () => {
     expect(rolloutOf(pair({ ...main, settings: OFF }), both)).toBeNull();
   });
 
+  it('goes on with the fleet left where the other host is lost and nobody drives, and asks no install there', () => {
+    const lost = pair({ settings: OFF, main_sent: ON, backup_sent: ON, holder_host: 'fleet-1a' });
+    const order = ['stopLeft:backup', 'startLeft:backup'];
+    expect(rolloutOf(lost, facts(silent('Unreachable'), runs('standby_manual', ON)))?.kind).toBe('goOnAlone');
+    expect(steps(lost, facts(silent('Unreachable'), runs('standby_manual', ON)))).toEqual(order);
+    expect(steps(lost, facts(silent('Unreachable'), silent('Stopped')))).toEqual(['stopLeft:backup done', order[1]]);
+    expect(steps(lost, facts(runs('standby_manual', ON), silent('Unreachable')))).toEqual(['stopLeft:main', 'startLeft:main']);
+  });
+
+  it('does not take a fleet for lost that may drive, whose host answers, or that may not be gone on without', () => {
+    const lost = { settings: OFF, main_sent: ON, backup_sent: ON, holder_host: 'fleet-1a' };
+    const kind = (over: Partial<FleetPair>, main: SideFacts, backup = runs('standby_manual', ON)) =>
+      rolloutOf(pair({ ...lost, ...over }), facts(main, backup))?.kind;
+    expect(kind({ held: true }, silent('Unreachable'))).toBe('turnOff');
+    expect(kind({}, silent('Unresponsive'))).toBe('turnOff');
+    expect(kind({}, silent('Running'))).toBe('turnOff');
+    expect(kind({}, runs('serving', ON, 'Unreachable'))).toBe('turnOff');
+    // Run alone, it holds no lease however well it drives.
+    expect(kind({ main_sent: OFF }, silent('Unreachable'))).toBe('turnOff');
+    expect(kind({ main_sent: null, backup_sent: null }, silent('Unreachable'))).toBe('turnOff');
+    // The standby is about to take over by itself.
+    expect(kind({}, silent('Unreachable'), runs('standby', ON))).toBe('turnOff');
+  });
+
   it('names no host to stop while it cannot tell which fleet is active', () => {
     const off = pair({ settings: OFF });
     expect(steps(off, facts(silent('Running'), silent('Running')))).toEqual(['stopStandby:', 'install:', 'leaveStopped:']);

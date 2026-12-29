@@ -806,6 +806,7 @@ async fn an_entered_identifier_is_checked_and_answered() {
         (&held, r#"{"payload_id":"C-1"}"#, 200, "robot_id"),
         (&held, r#"{"payload_id":"AGAIN"}"#, 200, "robot_id"),
         (&held, r#"{"payload_id":""}"#, 400, "identifier"),
+        (&held, r#"{"payload_id":"   "}"#, 400, "identifier"),
         (&held, r#"{"payload_id":"C\n1"}"#, 400, "payload_id"),
         (&held, "{}", 400, "payload_id"),
         (

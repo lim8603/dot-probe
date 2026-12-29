@@ -32,6 +32,7 @@ use crate::counters::{
     self, COMMIT_INTERVAL, CounterBook, CounterWriterHandle, REPORT_INTERVAL, Reporting, items,
 };
 use crate::data_dir::{self, DataDir};
+use crate::deck::{Deck, DeckSlot};
 use crate::dock_marker::DockMarker;
 use crate::factory::{self, DeviceRole, DoorSetUp, FittedPio, PortSetUp, TransferPeer};
 use crate::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
@@ -202,11 +203,7 @@ impl AssembledRobot {
             events: process.async_handle.subscribe_events(),
             control: process.async_handle.sender(),
             judge,
-            transfer: process
-                .attachment_handles()
-                .first()
-                .map(probe_runtime::AttachmentRuntimeHandle::ends),
-            senses_load: fleet.senses_load,
+            deck: deck_of(process, fleet.deck),
             port: fleet.port,
             dock_marker: fleet.dock_marker,
             kept,
@@ -236,6 +233,25 @@ impl AssembledRobot {
         self.kept_settings = settings_keeper;
         Ok(())
     }
+}
+
+/// Plans the brake release test `config` asks for at start-up, if any, for a robot
+/// that may stand `docked`.
+fn plan_release_test(
+    process: &RobotProcess,
+    config: &ModelConfig,
+    docked: bool,
+) -> Result<(), probe_runtime::RuntimeError> {
+    let Some(limit) = config.self_test.release_test_limit_rad() else {
+        return Ok(());
+    };
+    // A robot with a slot that senses no load cannot tell it carries none.
+    let devices = process.attachment_handles().iter();
+    let load = devices
+        .filter(|_| factory::senses_every_load(config))
+        .map(probe_runtime::attachment_runtime::AttachmentRuntimeHandle::shared_snapshot)
+        .collect();
+    process.test_brake_release_at_start(limit, load, docked)
 }
 
 /// Assembles the robot `config` builds as `spec` names it: its algorithms, its
@@ -275,29 +291,27 @@ pub async fn assemble(
     if config.self_test.main_contactor == probe_runtime::config::MainContactorTest::OpenRequest {
         process.test_main_contactor_at_start()?;
     }
-    let (set_ups, transfer_peer) = fitted
+    let (set_ups, peers) = fitted
         .sim
         .take()
-        .map(|sim| ((sim.set_up, sim.set_up_door), sim.transfer_peer))
+        .map(|sim| {
+            let peers = (sim.transfer_peer, sim.slot_peer);
+            ((sim.set_up, sim.set_up_door), peers)
+        })
         .unzip();
+    let (mut transfer_peer, slot_peer) = peers.unzip();
     let (set_up, set_up_door) = set_ups.unzip();
     attach_attachment(
         &mut process,
         config,
-        transfer_peer,
-        fitted.work_until.clone(),
+        |slot| match slot {
+            None => transfer_peer.take(),
+            Some(_) => slot_peer.as_ref().map(|peer| peer()),
+        },
+        &fitted.work_until,
     )?;
     let kept = keep_lifetime(&mut process, spec.data_dir, spec.robot_id).await;
-    if let Some(limit) = config.self_test.release_test_limit_rad() {
-        // A robot whose transfer device senses no load cannot tell it carries none.
-        let load = config
-            .attachment
-            .as_ref()
-            .filter(|section| factory::senses_load(section))
-            .and_then(|_| process.attachment_handles().first())
-            .map(probe_runtime::attachment_runtime::AttachmentRuntimeHandle::shared_snapshot);
-        process.test_brake_release_at_start(limit, load, kept.docked_at_start)?;
-    }
+    plan_release_test(&process, config, kept.docked_at_start)?;
     let counter_writer = kept.counter_writer;
     let counters = counter_writer.as_ref().map(CounterWriterHandle::book);
     let charge = charge_contactor(&process, &fitted.roles);
@@ -409,7 +423,8 @@ pub fn docking_model(config: &ModelConfig) -> Result<DockingModel, Box<dyn std::
         kinematics: config.kinematics()?.0,
         tuning: config.leg_tuning()?,
         fork: fork.as_ref().map(Fork::from),
-        senses_load: config.attachment.as_ref().is_some_and(factory::senses_load),
+        senses_load: factory::senses_every_load(config),
+        looks_in: factory::looks_into_ports(config),
     })
 }
 
@@ -526,7 +541,8 @@ pub fn attach_devices(
 }
 
 /// Attaches the Direct-Control sub-runtime of the model's transfer device, if it
-/// has one; `transfer_peer` is where the device moves a payload on a simulated
+/// has one, or one for each slot of its deck; `transfer_peer` is asked, with the slot,
+/// where each device moves a payload on a simulated
 /// robot, and `work_until` where it notes when it stops moving.
 ///
 /// # Errors
@@ -535,24 +551,37 @@ pub fn attach_devices(
 pub fn attach_attachment(
     process: &mut RobotProcess,
     config: &ModelConfig,
-    transfer_peer: Option<TransferPeer>,
-    work_until: factory::WorkUntil,
+    mut transfer_peer: impl FnMut(Option<&str>) -> Option<TransferPeer>,
+    work_until: &factory::WorkUntil,
 ) -> Result<(), factory::FactoryError> {
-    let Some(att) = &config.attachment else {
-        return Ok(());
-    };
     let lowered = config.fork.as_ref().map(|fork| fork.lowered_mm);
-    let runtime = factory::build_attachment(att, transfer_peer, lowered, Some(work_until))?;
-    process.attach_attachment_runtime(
-        runtime,
-        Box::new(PermissiveInterlock),
-        AttachmentRuntimeConfig {
-            attachment_id: att.id.clone(),
-            cycle_interval_ms: 20,
-        },
-    );
-    tracing::info!("attachment '{}' ({}) attached", att.id, att.kind);
+    for (slot, att) in config.transfer_devices() {
+        let work_until = Some(work_until.clone());
+        let runtime = factory::build_attachment(att, transfer_peer(slot), lowered, work_until)?;
+        process.attach_attachment_runtime(
+            runtime,
+            Box::new(PermissiveInterlock),
+            AttachmentRuntimeConfig {
+                attachment_id: att.id.clone(),
+                cycle_interval_ms: 20,
+            },
+        );
+        tracing::info!("attachment '{}' ({}) attached", att.id, att.kind);
+    }
     Ok(())
+}
+
+/// The payload deck of `process`, whose transfer devices were attached in the order
+/// of `slots`.
+fn deck_of(process: &RobotProcess, slots: Vec<(Option<String>, bool)>) -> Deck {
+    let devices = process.attachment_handles().iter();
+    let slots = slots.into_iter().zip(devices);
+    let slots = slots.map(|((name, senses_load), device)| DeckSlot {
+        name,
+        ends: device.ends(),
+        senses_load,
+    });
+    Deck::new(slots.collect())
 }
 
 /// What the robot keeps in its data directory.
@@ -696,8 +725,9 @@ type SetUps = (Option<PortSetUp>, Option<DoorSetUp>);
 struct FleetStart {
     link: Link,
     brokers: Brokers,
-    /// The transfer device has a load sensor.
-    senses_load: bool,
+    /// The slots of the payload deck, in the order their devices are attached, each
+    /// with whether its device has a load sensor.
+    deck: Vec<(Option<String>, bool)>,
     /// How the robot works at equipment, when it has a PIO module or a transfer
     /// device.
     port: Option<std::sync::Arc<PortTools>>,
@@ -749,7 +779,11 @@ impl FleetStart {
             Option<SettingsFile>,
         ),
     ) -> Self {
-        let senses_load = config.attachment.as_ref().is_some_and(factory::senses_load);
+        let senses_load = factory::senses_every_load(config);
+        let devices = config.transfer_devices();
+        let deck: Vec<_> = devices
+            .map(|(slot, device)| (slot.map(str::to_owned), factory::senses_load(device)))
+            .collect();
         // The drive's values parsed already when the robot was spawned on them.
         let corner_radius = config
             .kinematics()
@@ -770,6 +804,15 @@ impl FleetStart {
                 ),
                 charges: charge.is_some(),
                 senses_load,
+                slots: deck
+                    .iter()
+                    .filter_map(|(slot, senses_load)| {
+                        Some(crate::deck::NamedSlot {
+                            name: slot.clone()?,
+                            senses_load: *senses_load,
+                        })
+                    })
+                    .collect(),
                 docking,
                 corner_radius,
                 hardware,
@@ -784,8 +827,7 @@ impl FleetStart {
         Self {
             link,
             brokers,
-            senses_load,
-            port: (pio.is_some() || config.attachment.is_some()).then(|| {
+            port: (pio.is_some() || !deck.is_empty()).then(|| {
                 std::sync::Arc::new(PortTools {
                     pio: tokio::sync::Mutex::new(pio.map(|p| p.handle)),
                     set_up,
@@ -798,6 +840,7 @@ impl FleetStart {
                     ended: std::sync::atomic::AtomicU64::new(0),
                 })
             }),
+            deck,
             dock_marker,
             counters,
             kept_frontier,
@@ -824,9 +867,9 @@ fn fitted_capabilities(
     senses_ports: bool,
 ) -> Vec<String> {
     let mut fitted = vec![capability::NAVIGATION.to_owned()];
-    if let Some(attachment) = &config.attachment {
+    if config.transfer_devices().next().is_some() {
         fitted.push(capability::LOAD_HANDLING.to_owned());
-        if factory::senses_load(attachment) || senses_ports {
+        if factory::senses_every_load(config) || senses_ports {
             fitted.push(capability::PAYLOAD_PRESENCE_DETECTION.to_owned());
         }
     }
@@ -1443,6 +1486,34 @@ after_charge = [\"contactor\"]
             "the load sensor is enough"
         );
         assert!(docking_model(&load_sensor).unwrap().senses_load);
+    }
+
+    /// Each slot of a robot of several has a device and a sensor of its own: a payload
+    /// put in one is read there and in no other, and the robot is loaded as a whole.
+    #[tokio::test]
+    async fn a_robot_of_two_slots_reads_each_by_its_own_device() {
+        use probe_robot::Load;
+        let model = include_str!("../../../deploy/robot-sim/dev-two-conveyors.toml");
+        for (loaded, right, whole) in [
+            ("true", Load::Present, Load::Present),
+            ("false", Load::Absent, Load::Absent),
+        ] {
+            let model = format!("{model}loaded = {loaded}\n");
+            let config = ModelConfig::from_toml_str(&model).unwrap();
+            assert!(docking_model(&config).unwrap().senses_load);
+            let spec = spec();
+            let robot = assemble(&config, spec).await.unwrap();
+            let slots = ["left", "right"].map(|slot| (Some(slot.to_owned()), true));
+            let deck = deck_of(&robot.process, slots.to_vec());
+            assert_eq!(
+                deck.slot_loads(),
+                [
+                    ("left".to_owned(), Load::Absent),
+                    ("right".to_owned(), right)
+                ]
+            );
+            assert_eq!(deck.load(), whole);
+        }
     }
 
     #[test]

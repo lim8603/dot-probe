@@ -339,12 +339,22 @@ fn after_the_resume_a_robot_goes_on_by_itself() {
     }
     let goes = robot(|r| r.paused = false);
     assert_eq!(judge(&goes, true, taken, SOON), went_on);
-    let drives = robot(|r| {
-        r.paused = false;
-        r.field_violation = true;
-        r.run_state = RobotRunState::Navigating;
-    });
-    assert_eq!(judge(&drives, true, taken, SOON), went_on);
+    let on_its_way = |velocity| {
+        robot(|r| {
+            r.paused = false;
+            r.field_violation = true;
+            r.run_state = RobotRunState::Navigating;
+            r.velocity = velocity;
+        })
+    };
+    assert_eq!(judge(&on_its_way(0.3), true, taken, SOON), went_on);
+    for stands in [0.0, 0.01, -0.01] {
+        assert_eq!(
+            judge(&on_its_way(stands), true, taken, SOON),
+            Judged::goes_on(Why::FieldOccupied),
+            "it took its work up again and its field keeps it where it is: {stands}"
+        );
+    }
 }
 
 /// What only a person ends keeps a robot standing past the clearing of its field: that is the

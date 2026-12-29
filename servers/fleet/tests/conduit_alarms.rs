@@ -102,6 +102,7 @@ fn input_with_alarms(
         frame_alarms: alarms,
         reported_fault,
         reported_load: None,
+        reported_slot_loads: Vec::new(),
         last_scan: None,
         doors_left_open: Vec::new(),
         system_reset_refusals: Vec::new(),

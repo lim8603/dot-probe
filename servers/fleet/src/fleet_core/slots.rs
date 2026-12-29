@@ -1,0 +1,694 @@
+//! The payloads of a robot whose slots have names, slot by slot: what each slot's sensor
+//! reads, what work now over left in it, and what the fleet makes of the two with the work
+//! under way.
+//!
+//! A robot of one slot has none of it. Its payload is what
+//! [`laden`](FleetCore::laden), [`confirmed_empty`](FleetCore::confirmed_empty) and
+//! [`aboard_ids`](FleetCore::aboard_ids) say, which for a robot of several say only what
+//! nobody can put in a slot, and what it is known by once it no longer works by them. See
+//! ADR-115.
+
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+
+use super::payload_moves::steps;
+use super::{
+    Alarm, AlarmGrade, AlarmRecovery, DECK_MISMATCH_CODE, FleetCore, Mission, MissionId,
+    PayloadJudgement, PayloadMark, RobotInput, Task, TaskState, Uuid, alarm_params,
+};
+use crate::deck::{DeckFit, fit};
+use crate::payload_hold::HANDOVER_STEPS;
+use crate::persist::SlotPayloadRow;
+
+/// What work now over left in one slot of a robot, or a person said of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct SlotLeft {
+    pub(super) aboard: bool,
+    /// Known empty on evidence, not memory alone, as
+    /// [`confirmed_empty`](FleetCore::confirmed_empty) is of a whole robot.
+    pub(super) confirmed: bool,
+    pub(super) payload_type: Option<String>,
+    /// Kept with nothing remembered [`aboard`](Self::aboard) where a person sent the robot
+    /// elsewhere with it, as [`aboard_ids`](FleetCore::aboard_ids) does.
+    pub(super) payload_id: Option<String>,
+}
+
+/// What one slot of a robot holds from a [`PayloadMark`] on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlotMark {
+    /// The slot, as the robot's model names it; `None` = aboard, and nobody knows where.
+    pub slot: Option<String>,
+    /// Whether a payload is in it.
+    pub aboard: bool,
+    /// The payload's type, where it is known.
+    pub payload_type: Option<String>,
+    /// The payload's identifier, where it is known.
+    pub payload_id: Option<String>,
+}
+
+impl SlotMark {
+    fn of(slot: &str, left: &SlotLeft) -> Self {
+        Self {
+            slot: Some(slot.to_owned()),
+            aboard: left.aboard,
+            payload_type: left.payload_type.clone(),
+            payload_id: left.payload_id.clone(),
+        }
+    }
+}
+
+/// What one slot of a robot holds now, for the screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotAboard {
+    /// The slot, as the robot's model names it.
+    pub slot: String,
+    /// Whether a payload is in it, as the fleet judges it.
+    pub judgement: PayloadJudgement,
+    /// Whether the fleet remembers one there between orders.
+    pub remembered: bool,
+    /// What the slot's own sensor reads; `None` = it has none, or the robot is silent.
+    pub reads: Option<bool>,
+    /// The type of the payload judged to be there, where it is known.
+    pub payload_type: Option<String>,
+    /// Its identifier, where it is known.
+    pub payload_id: Option<String>,
+}
+
+/// What this run has learned of a robot's payload with no word of a slot, each beside what
+/// those before it say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum LearnedSince {
+    /// One was taken on or off, or is aboard: no word before that says a slot is empty, or
+    /// which payload it is.
+    Handover,
+    /// One aboard in no slot anyone could name is off.
+    UnnamedOff,
+    /// A person said that there is none.
+    SaidEmpty,
+}
+
+/// Which of the payloads the fleet remembers aboard a robot that of a mission is.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum LeftIn {
+    /// The one left in this slot.
+    Slot(String),
+    /// One aboard in no slot anyone could name, or that the fleet does not remember.
+    Unnamed,
+    /// None of them, as the mission took it on itself, or nobody can say which.
+    Unsure,
+}
+
+/// Where the payload of a mission is on its robot.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct InHand {
+    /// The slot the robot was told with the last pick or drop that went out.
+    told: Option<String>,
+    /// Whether a pick or drop went out.
+    moved: bool,
+    left: LeftIn,
+}
+
+impl InHand {
+    /// The same, of a pick or drop that worked the slot `told`.
+    pub(super) fn through(self, told: Option<String>) -> Self {
+        Self { told, ..self }
+    }
+
+    /// The slot it is in or goes through, where that is known.
+    pub(super) fn slot(self) -> Option<String> {
+        self.told.or(match self.left {
+            LeftIn::Slot(slot) => Some(slot),
+            LeftIn::Unnamed | LeftIn::Unsure => None,
+        })
+    }
+}
+
+/// What a mission says of the slot its payload goes through.
+struct Claim {
+    mission: MissionId,
+    /// `None` = the robot was told no slot, and the fleet remembers the payload in none.
+    slot: Option<String>,
+    judgement: PayloadJudgement,
+    /// The payload is off, and the equipment confirmed it.
+    confirmed: bool,
+}
+
+impl FleetCore {
+    /// Reads which robots work by slots and what those slots' sensors read. Of a silent
+    /// robot no reading counts, as in [`loads_read`](Self::loads_read).
+    pub(super) fn read_decks(&mut self, inputs: &[RobotInput]) {
+        self.decks.clear();
+        self.slots_read.clear();
+        for input in inputs {
+            let DeckFit::BySlot(slots) = self.deck_fit(input) else {
+                continue;
+            };
+            let read = input.reported_slot_loads.iter().filter(|_| !input.silent);
+            let read = read.filter(|read| slots.contains(&read.slot));
+            let read = read.filter_map(|read| Some((read.slot.clone(), read.load?)));
+            self.slots_read.insert(input.robot_id, read.collect());
+            self.decks.insert(input.robot_id, slots);
+        }
+    }
+
+    fn deck_fit(&self, input: &RobotInput) -> DeckFit {
+        let announce = input.handover.announce.as_ref();
+        fit(announce, self.payload_facts.deck(input.robot_id))
+    }
+
+    /// The slots of `robot`, where it works by slots: it says it does, and names the slots
+    /// its model has. `None` for a robot of one, which is told no slot and has nothing kept
+    /// by slot. A slot switched off is among them: it takes no payload, and may hold one.
+    pub(super) fn slots_of(&self, robot: Uuid) -> Option<&[String]> {
+        self.decks.get(&robot).map(Vec::as_slice)
+    }
+
+    /// What the load sensor of `slot` of `robot` reads; that of the whole robot without one.
+    pub(super) fn reads(&self, robot: Uuid, slot: Option<&str>) -> Option<bool> {
+        match slot {
+            Some(slot) => self.slots_read.get(&robot)?.get(slot).copied(),
+            None => self.loads_read.get(&robot).copied(),
+        }
+    }
+
+    /// Whether `robot` works by slots or has payloads remembered by slot, as one that has
+    /// yet to announce itself after a restart.
+    pub(super) fn is_kept_by_slot(&self, robot: Uuid) -> bool {
+        self.decks.contains_key(&robot) || self.slots_left.contains_key(&robot)
+    }
+
+    /// Whether the fleet remembers a payload in a slot of `robot`.
+    pub(super) fn remembers_in_a_slot(&self, robot: Uuid) -> bool {
+        let slots = self.slots_left.get(&robot);
+        slots.is_some_and(|slots| slots.values().any(|left| left.aboard))
+    }
+
+    /// The robots the fleet remembers a payload in a slot of.
+    pub(super) fn robots_laden_by_slot(&self) -> impl Iterator<Item = Uuid> {
+        let robots = self.slots_left.keys().copied();
+        robots.filter(|robot| self.remembers_in_a_slot(*robot))
+    }
+
+    /// Whether `robot` is known to be empty on evidence, not memory alone: one that works by
+    /// slots only where every slot is, and any other as one of one slot.
+    pub(super) fn is_known_empty(&self, robot: Uuid) -> bool {
+        if let Some(slots) = self.slots_of(robot) {
+            let claims = self.claims(robot);
+            let judge = |slot: &String| self.judge_slot(robot, slot, &claims);
+            return slots
+                .iter()
+                .all(|slot| judge(slot) == PayloadJudgement::Absent);
+        }
+        self.confirmed_empty.contains(&robot) && !self.remembers_in_a_slot(robot)
+    }
+
+    /// The identifier of the payload work now over left in `slot` of `robot`, or on the
+    /// robot, where it is known.
+    pub(super) fn id_aboard(&self, robot: Uuid, slot: Option<&str>) -> Option<&String> {
+        match slot {
+            Some(slot) => {
+                let left = self.slots_left.get(&robot)?.get(slot)?;
+                left.payload_id.as_ref()
+            }
+            None => self.aboard_ids.get(&robot),
+        }
+    }
+
+    /// Where the payload of `mission` is on `robot`: the slot told with the last pick or drop
+    /// that went out, and which of the payloads the fleet remembers aboard it is.
+    pub(super) fn in_hand(&self, mission: MissionId, robot: Uuid) -> InHand {
+        let found = self.missions.of_id(mission);
+        let handovers = found.into_iter().flat_map(steps);
+        let handovers = handovers.filter(|t| HANDOVER_STEPS.contains(&t.task_type()));
+        let handovers: Vec<&Task> = handovers.collect();
+        let went_out = |t: &Task| t.went_out() || self.answer_due(t);
+        let mut sent = handovers.iter().rev().filter(|t| went_out(t));
+        let told = sent.find_map(|t| t.slot()).map(str::to_owned);
+        // One that starts with a drop puts down what the robot came with, until it picks.
+        let came_with = handovers.first().is_some_and(|t| t.task_type() == "drop")
+            && !handovers.iter().skip(1).any(|t| went_out(t));
+        InHand {
+            left: if came_with {
+                self.left_in(mission, robot, told.as_deref())
+            } else {
+                LeftIn::Unsure
+            },
+            moved: handovers.iter().any(|t| went_out(t)),
+            told,
+        }
+    }
+
+    /// Which payload aboard `robot` its order `mission` came to put down, `through` the slot
+    /// told for that.
+    ///
+    /// It is the one the order names, or else the only one there is (ADR-035). Put down
+    /// through a slot where the fleet remembers none, it is one nobody can put in a slot, if
+    /// the others read empty: with one of them not known, that may be in there.
+    fn left_in(&self, mission: MissionId, robot: Uuid, through: Option<&str>) -> LeftIn {
+        let deck = self.slots_of(robot).unwrap_or_default();
+        let held = |left: &SlotLeft| left.aboard || left.payload_id.is_some();
+        let slots = self.slots_left.get(&robot).into_iter().flatten();
+        let slots: Vec<_> = slots.filter(|(_, left)| held(left)).collect();
+        if let Some(told) = through
+            && slots.iter().any(|(slot, _)| *slot == told)
+        {
+            return LeftIn::Slot(told.to_owned());
+        }
+        let id = self.aboard_ids.get(&robot);
+        let unnamed = (self.laden.contains(&robot) || id.is_some()).then_some((None, id));
+        let places = slots.into_iter();
+        let places = places.filter(|(slot, _)| through.is_none() || !deck.contains(slot));
+        let places = places.map(|(slot, left)| (Some(slot), left.payload_id.as_ref()));
+        let places: Vec<_> = places.chain(unnamed).collect();
+        let place =
+            |slot: Option<&String>| slot.map_or(LeftIn::Unnamed, |s| LeftIn::Slot(s.clone()));
+
+        let order = self.orders.record_of_mission(mission);
+        let named = order.and_then(|r| r.order().spec().payload_id.as_ref());
+        let its = places
+            .iter()
+            .filter(|(_, id)| named.is_some() && *id == named);
+        let its: Vec<_> = its.collect();
+        if let [(slot, _)] = its[..] {
+            return place(*slot);
+        }
+        let others_empty = |told: &str| {
+            let mut others = deck.iter().filter(|slot| *slot != told);
+            others.all(|slot| self.reads(robot, Some(slot)) == Some(false))
+        };
+        match places[..] {
+            [] if through.is_none() => LeftIn::Unnamed,
+            [(slot, id)]
+                if (id.is_none() || named.is_none()) && through.is_none_or(others_empty) =>
+            {
+                place(slot)
+            }
+            _ => LeftIn::Unsure,
+        }
+    }
+
+    /// The identifier of the payload `robot` came with for `mission`, which starts by putting
+    /// it down, where that is known.
+    pub(super) fn id_brought(&self, mission: MissionId, robot: Uuid) -> Option<String> {
+        if !self.is_kept_by_slot(robot) {
+            return self.aboard_ids.get(&robot).cloned();
+        }
+        let id = match self.in_hand(mission, robot).left {
+            LeftIn::Slot(slot) => self.id_aboard(robot, Some(&slot)),
+            LeftIn::Unnamed => self.id_aboard(robot, None),
+            LeftIn::Unsure => None,
+        };
+        id.cloned()
+    }
+
+    /// Notes that this run learned `what` of `robot`.
+    pub(super) fn learn(&mut self, robot: Uuid, what: LearnedSince) {
+        let known = self.learned_since.entry(robot).or_insert(what);
+        *known = what.max(*known);
+    }
+
+    /// Lets go of what says that slots of `robot` are empty, and returns those it was said of.
+    pub(super) fn lose_slot_evidence(&mut self, robot: Uuid) -> Vec<SlotMark> {
+        let slots = self.slots_left.get_mut(&robot).into_iter().flatten();
+        let lost = slots.filter_map(|(slot, left)| {
+            std::mem::take(&mut left.confirmed).then(|| SlotMark::of(slot, left))
+        });
+        lost.collect()
+    }
+
+    /// Remembers that the payload of work now over, `in_hand` until then, is off `robot`, by the
+    /// ending of `order`; `confirmed` by the equipment.
+    ///
+    /// Where nobody can say which payload that was, none is forgotten.
+    pub(super) fn remember_off(
+        &mut self,
+        robot: Uuid,
+        in_hand: InHand,
+        order: Option<Uuid>,
+        confirmed: bool,
+    ) {
+        let InHand { told, moved, left } = in_hand;
+        let kept_by_slot = self.is_kept_by_slot(robot);
+        let unnamed = left == LeftIn::Unnamed;
+        if unnamed {
+            self.learn(robot, LearnedSince::UnnamedOff);
+        }
+        if let LeftIn::Slot(slot) = left
+            && told.as_ref() != Some(&slot)
+        {
+            self.remember_in_slot(robot, &slot, SlotLeft::default(), order);
+        }
+        if told.is_none() && (moved || !kept_by_slot) {
+            let another = kept_by_slot && !unnamed && self.laden.contains(&robot);
+            self.remember_payload(robot, another, order, confirmed);
+            return;
+        }
+        if unnamed && (self.laden.remove(&robot) | self.aboard_ids.remove(&robot).is_some()) {
+            self.payload_marks.push(PayloadMark {
+                robot,
+                aboard: self.remembers_payload(robot),
+                order,
+                slots: self.unnamed_mark(robot).into_iter().collect(),
+            });
+        }
+        if let Some(told) = told {
+            let left = SlotLeft {
+                confirmed,
+                ..SlotLeft::default()
+            };
+            self.remember_in_slot(robot, &told, left, order);
+        }
+    }
+
+    /// Remembers what is left in `slot` of `robot`, marking a change for the ledger with the
+    /// `order` that made it.
+    pub(super) fn remember_in_slot(
+        &mut self,
+        robot: Uuid,
+        slot: &str,
+        left: SlotLeft,
+        order: Option<Uuid>,
+    ) {
+        // Said of the whole robot, that is overtaken.
+        self.confirmed_empty.remove(&robot);
+        let slots = self.slots_left.entry(robot).or_default();
+        if slots.get(slot) == Some(&left) {
+            return;
+        }
+        let mut marks = vec![SlotMark::of(slot, &left)];
+        slots.insert(slot.to_owned(), left);
+        marks.extend(self.unnamed_mark(robot).filter(|mark| mark.aboard));
+        self.payload_marks.push(PayloadMark {
+            robot,
+            aboard: self.remembers_payload(robot),
+            order,
+            slots: marks,
+        });
+    }
+
+    /// What the fleet remembers aboard `robot` in no slot it could name; `None` for a robot
+    /// of one slot, whose payload needs none.
+    pub(super) fn unnamed_mark(&self, robot: Uuid) -> Option<SlotMark> {
+        self.is_kept_by_slot(robot).then(|| SlotMark {
+            slot: None,
+            aboard: self.laden.contains(&robot),
+            payload_type: None,
+            payload_id: self.aboard_ids.get(&robot).cloned(),
+        })
+    }
+
+    /// Remembers what a person says is aboard `robot`, and returns what each of its slots
+    /// holds by it, none for a robot of one slot.
+    ///
+    /// Empty is said of every slot. A payload aboard is where the fleet remembers one; where
+    /// it remembers none, nobody has said in which slot it is, and none is known to be empty
+    /// any more. That is marked apart: in the person's own row a slot not aboard is one they
+    /// said to be empty.
+    pub(super) fn remember_said(&mut self, robot: Uuid, aboard: bool) -> Vec<SlotMark> {
+        if !aboard {
+            self.learn(robot, LearnedSince::SaidEmpty);
+        }
+        if !self.is_kept_by_slot(robot) {
+            self.remember_payload(robot, aboard, None, true);
+            return Vec::new();
+        }
+        if !aboard {
+            self.remember_payload(robot, false, None, true);
+            let named = self.slots_of(robot).unwrap_or_default().to_vec();
+            let slots = self.slots_left.entry(robot).or_default();
+            for slot in named {
+                slots.entry(slot).or_default();
+            }
+            for left in slots.values_mut() {
+                *left = SlotLeft {
+                    confirmed: true,
+                    ..SlotLeft::default()
+                };
+            }
+        } else if !self.remembers_payload(robot) {
+            let slots = self.lose_slot_evidence(robot);
+            self.remember_payload(robot, true, None, true);
+            if !slots.is_empty() {
+                self.payload_marks.push(PayloadMark {
+                    robot,
+                    aboard: true,
+                    order: None,
+                    slots,
+                });
+            }
+        }
+        let slots = self.slots_left.get(&robot).into_iter().flatten();
+        let mut marks: Vec<SlotMark> = slots.map(|(slot, left)| SlotMark::of(slot, left)).collect();
+        // The person's word stands for the slots it was said of, and for no other: read back,
+        // a slot this says to be empty is one a person said so of.
+        marks.retain(|mark| mark.aboard == aboard);
+        marks.extend(self.unnamed_mark(robot));
+        marks
+    }
+
+    /// Keeps `payload_id` for `slot` of `robot`, which was sent elsewhere with that payload
+    /// by a person: the fleet does not remember it aboard, and the next drop may be of it.
+    pub(super) fn keep_id_in_slot(
+        &mut self,
+        robot: Uuid,
+        slot: &str,
+        payload_id: String,
+        order: Option<Uuid>,
+    ) {
+        let slots = self.slots_left.get(&robot);
+        let mut left = slots.and_then(|s| s.get(slot)).cloned().unwrap_or_default();
+        left.payload_id = Some(payload_id);
+        self.remember_in_slot(robot, slot, left, order);
+    }
+
+    /// Forgets which payload was left in a slot that reads empty, as
+    /// [`forget_ids_taken_off`](Self::forget_ids_taken_off) does of a whole robot.
+    pub(super) fn forget_ids_taken_out(&mut self) {
+        let mut taken_out = Vec::new();
+        for (robot, slots) in &self.slots_left {
+            for (slot, left) in slots {
+                if left.payload_id.is_some()
+                    && !left.aboard
+                    && self.reads(*robot, Some(slot)) == Some(false)
+                    && !self.mission_robot.values().any(|of| of == robot)
+                {
+                    let left = SlotLeft {
+                        payload_id: None,
+                        ..left.clone()
+                    };
+                    taken_out.push((*robot, slot.clone(), left));
+                }
+            }
+        }
+        for (robot, slot, left) in taken_out {
+            self.remember_in_slot(robot, &slot, left, None);
+        }
+    }
+
+    /// What the work `robot` has and may have begun says of its slots: nothing, where it has
+    /// come to its first pick and that has not gone out.
+    fn claims(&self, robot: Uuid) -> Vec<Claim> {
+        let its = |m: &&Mission| self.is_for(m, robot) && !self.nothing_sent(m);
+        let missions = self.missions.iter().filter(its);
+        missions
+            .filter_map(|mission| {
+                let id = mission.id();
+                let slot = self.in_hand(id, robot).slot();
+                let mut judgement = self.held.get(&id).map_or_else(
+                    || crate::payload_hold::judge(mission, robot, &self.failed_unstarted).judgement,
+                    |hold| hold.judgement,
+                );
+                let last = self.last_handover_step(id);
+                let put_down = last.filter(|step| step.task_type() == "drop");
+                if judgement == PayloadJudgement::Unknown && self.is_yet_to_pick(mission) {
+                    last?;
+                    if put_down.is_some() {
+                        judgement = PayloadJudgement::Absent;
+                    }
+                }
+                let confirmed = judgement == PayloadJudgement::Absent
+                    && put_down
+                        .is_some_and(|step| step.is_signalled() && step.slot() == slot.as_deref());
+                Some(Claim {
+                    mission: id,
+                    slot,
+                    judgement,
+                    confirmed,
+                })
+            })
+            .collect()
+    }
+
+    /// Whether `mission` stands before a pick no robot was sent.
+    fn is_yet_to_pick(&self, mission: &Mission) -> bool {
+        let next = steps(mission).find(|t| t.state() != TaskState::Completed);
+        next.is_some_and(|t| t.task_type() == "pick" && !t.went_out() && !self.answer_due(t))
+    }
+
+    /// Whether a payload is in `slot` of `robot`, by its work's `claims`, by what work now
+    /// over left there and by the slot's sensor.
+    ///
+    /// Work under way speaks for the slot it uses before what was left there. A slot nothing
+    /// is known to be in is empty where its sensor says so or there is evidence of it; one
+    /// without a sensor is not known. Neither is one whose sensor reads what the fleet knows
+    /// nothing of, nor any that is not known to be laden while a payload is aboard that
+    /// nobody can put in one of them, as in a slot the model has no more. See ADR-099.
+    fn judge_slot(&self, robot: Uuid, slot: &str, claims: &[Claim]) -> PayloadJudgement {
+        let its = || {
+            claims
+                .iter()
+                .filter(|claim| claim.slot.as_deref() == Some(slot))
+        };
+        for judgement in [PayloadJudgement::Present, PayloadJudgement::Unknown] {
+            if its().any(|claim| claim.judgement == judgement) {
+                return judgement;
+            }
+        }
+        let left = self.slots_left.get(&robot).and_then(|s| s.get(slot));
+        let left = left.filter(|_| its().next().is_none());
+        if left.is_some_and(|left| left.aboard) {
+            return PayloadJudgement::Present;
+        }
+        let deck = self.slots_of(robot).unwrap_or_default();
+        let is_of_deck = |slot: &str| deck.iter().any(|named| named == slot);
+        let mut remembered = self.slots_left.get(&robot).into_iter().flatten();
+        let somewhere = self.laden.contains(&robot)
+            || remembered.any(|(slot, left)| left.aboard && !is_of_deck(slot))
+            || claims.iter().any(|claim| {
+                claim.judgement != PayloadJudgement::Absent
+                    && !claim.slot.as_deref().is_some_and(is_of_deck)
+            });
+        let confirmed =
+            left.is_some_and(|left| left.confirmed) || its().any(|claim| claim.confirmed);
+        let empty = match self.reads(robot, Some(slot)) {
+            Some(aboard) => !aboard,
+            None => confirmed,
+        };
+        if empty && !somewhere {
+            PayloadJudgement::Absent
+        } else {
+            PayloadJudgement::Unknown
+        }
+    }
+
+    /// What each slot of `robot` holds, in the order of its model's deck; none for a robot of
+    /// one slot.
+    #[must_use]
+    pub fn deck_of(&self, robot: Uuid) -> Vec<SlotAboard> {
+        let Some(slots) = self.slots_of(robot) else {
+            return Vec::new();
+        };
+        let claims = self.claims(robot);
+        let left_in = |slot: &String| self.slots_left.get(&robot).and_then(|s| s.get(slot));
+        let shown = |slot: &String| {
+            let judgement = self.judge_slot(robot, slot, &claims);
+            let present = PayloadJudgement::Present;
+            let carried = claims
+                .iter()
+                .find(|claim| claim.slot.as_ref() == Some(slot) && claim.judgement == present);
+            let left = left_in(slot).filter(|left| left.aboard);
+            let (payload_type, payload_id) = match (carried, left) {
+                (Some(claim), left) => (
+                    self.payload_type_of(claim.mission)
+                        .or_else(|| left.and_then(|left| left.payload_type.clone())),
+                    self.payload_in_hand(claim.mission, robot),
+                ),
+                (None, Some(left)) if judgement == present => {
+                    (left.payload_type.clone(), left.payload_id.clone())
+                }
+                (None, _) => (None, None),
+            };
+            SlotAboard {
+                slot: slot.clone(),
+                judgement,
+                remembered: left.is_some(),
+                reads: self.reads(robot, Some(slot)),
+                payload_type,
+                payload_id,
+            }
+        };
+        slots.iter().map(shown).collect()
+    }
+
+    /// Takes back what the ledger holds of the robots' slots, and returns the robots it
+    /// speaks for, each with whether it has a payload aboard one of them by it.
+    ///
+    /// What the fleet has learned since it started, of a slot or of the whole robot, stands
+    /// over it. Returned too are the slots the ledger says are empty on a word that is
+    /// overtaken by that: it would say so to the next run.
+    pub(super) fn restore_slots(
+        &mut self,
+        rows: Vec<SlotPayloadRow>,
+    ) -> (BTreeMap<Uuid, bool>, BTreeMap<Uuid, Vec<SlotMark>>) {
+        let mut spoken_for: BTreeMap<Uuid, bool> = BTreeMap::new();
+        let mut overtaken: BTreeMap<Uuid, Vec<SlotMark>> = BTreeMap::new();
+        for row in rows {
+            let robot = row.robot_id;
+            *spoken_for.entry(robot).or_default() |= row.aboard;
+            let since = self.learned_since.get(&robot).copied();
+            let Some(slot) = row.slot else {
+                let off = since >= Some(LearnedSince::UnnamedOff);
+                if row.aboard && !off && !self.confirmed_empty.contains(&robot) {
+                    self.laden.insert(robot);
+                }
+                if let Some(id) = row.payload_id.filter(|_| since.is_none()) {
+                    self.aboard_ids.entry(robot).or_insert(id);
+                }
+                continue;
+            };
+            if since == Some(LearnedSince::SaidEmpty) {
+                continue;
+            }
+            let slots = self.slots_left.entry(robot).or_default();
+            let Entry::Vacant(unknown) = slots.entry(slot) else {
+                continue;
+            };
+            let said_empty = !row.aboard && row.said;
+            let left = SlotLeft {
+                aboard: row.aboard,
+                confirmed: said_empty && since.is_none(),
+                payload_type: row.payload_type,
+                payload_id: row.payload_id,
+            };
+            if said_empty && since.is_some() {
+                let mark = SlotMark::of(unknown.key(), &left);
+                overtaken.entry(robot).or_default().push(mark);
+            }
+            unknown.insert(left);
+        }
+        (spoken_for, overtaken)
+    }
+
+    /// [`DECK_MISMATCH_CODE`] for `input`'s robot if it works by slots and does not name those
+    /// its model has.
+    pub(super) fn deck_alarm(&self, input: &RobotInput) -> Option<Alarm> {
+        let DeckFit::Apart { robot, model } = self.deck_fit(input) else {
+            return None;
+        };
+        let listed = |slots: Vec<String>| {
+            if slots.is_empty() {
+                "-".to_owned()
+            } else {
+                slots.join(", ")
+            }
+        };
+        let alarm = Alarm::new(
+            DECK_MISMATCH_CODE,
+            AlarmGrade::Warning,
+            "the robot does not name the slots its model has by the roster — it is taken for a \
+             robot of one slot and told none, so it may refuse every transfer; correct the \
+             slots of the robot model or the robot's own model file",
+            input.robot_id.to_string(),
+            self.clock.sim_time_ms(),
+        );
+        let params = [("robot_only", listed(robot)), ("model_only", listed(model))];
+        Some(
+            alarm
+                .with_recovery(AlarmRecovery::Auto)
+                .with_params(alarm_params(params)),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests;

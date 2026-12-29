@@ -9,6 +9,7 @@ pub mod bundle_fetch;
 pub mod causes;
 pub mod counters;
 pub mod data_dir;
+pub mod deck;
 pub mod dock_marker;
 pub mod door_work;
 pub mod factory;

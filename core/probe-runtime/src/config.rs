@@ -10,7 +10,7 @@
 //! the compiled plugin set; this toml selects and parameterizes within it. See
 //! ADR-014.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use probe_robot::alarm::{CATALOG, DEFAULT_RESUME_HOLD_MS};
 use probe_robot::fleet_alarms::is_safety_bound;
@@ -31,6 +31,9 @@ pub enum ConfigError {
     /// The TOML failed to parse / deserialize into the schema.
     #[error("invalid model config: {0}")]
     Parse(String),
+    /// The `[[deck]]` sections do not make a payload deck.
+    #[error("[[deck]]: {0}")]
+    Deck(String),
     /// An `[alarms.<code>]` section names a code the catalog does not have.
     #[error("unknown alarm code in [alarms]: {0}")]
     UnknownAlarm(String),
@@ -309,6 +312,10 @@ pub struct ModelConfig {
     /// Optional Direct-Control attachment sub-runtime.
     #[serde(default)]
     pub attachment: Option<AttachmentSection>,
+    /// The slots of a robot that carries several payloads, each with the transfer
+    /// device that works it, in place of `[attachment]`.
+    #[serde(default)]
+    pub deck: Vec<DeckSection>,
     /// Optional manual-input teleop binding.
     #[serde(default)]
     pub teleop: Option<TeleopBinding>,
@@ -967,6 +974,42 @@ pub struct AlarmOverride {
 }
 
 impl ModelConfig {
+    /// The transfer devices the robot carries, each with the slot it works: none
+    /// named for `[attachment]`, which is the whole deck of a robot that carries one
+    /// payload.
+    pub fn transfer_devices(&self) -> impl Iterator<Item = (Option<&str>, &AttachmentSection)> {
+        let one = self.attachment.iter().map(|device| (None, device));
+        let deck = self.deck.iter();
+        one.chain(deck.map(|slot| (Some(slot.slot.as_str()), &slot.attachment)))
+    }
+
+    /// Rejects a deck beside `[attachment]`, and slots or devices two of which share
+    /// an id: a payload sent to one could go to the other.
+    fn check_deck(&self) -> Result<(), ConfigError> {
+        if self.deck.is_empty() {
+            return Ok(());
+        }
+        if self.attachment.is_some() {
+            return Err(ConfigError::Deck(
+                "a model says its transfer devices here or as [attachment], not both".into(),
+            ));
+        }
+        let (mut slots, mut devices) = (BTreeSet::new(), BTreeSet::new());
+        for DeckSection { slot, attachment } in &self.deck {
+            if slot.trim().is_empty() {
+                return Err(ConfigError::Deck("a slot has no id".into()));
+            }
+            if !slots.insert(slot) {
+                return Err(ConfigError::Deck(format!("two slots are `{slot}`")));
+            }
+            if !devices.insert(&attachment.id) {
+                let id = &attachment.id;
+                return Err(ConfigError::Deck(format!("two devices are `{id}`")));
+            }
+        }
+        Ok(())
+    }
+
     /// Parses a `ModelConfig` from a TOML string.
     ///
     /// # Errors
@@ -975,6 +1018,7 @@ impl ModelConfig {
     pub fn from_toml_str(s: &str) -> Result<Self, ConfigError> {
         let config: Self = toml::from_str(s).map_err(|e| ConfigError::Parse(e.to_string()))?;
         config.self_test.check()?;
+        config.check_deck()?;
         if let Some(checks) = &config.behavior_check {
             checks.check()?;
             if checks.steer.is_some() || checks.after_charge.contains(&AfterChargeCheck::Steer) {
@@ -1562,6 +1606,16 @@ pub struct AttachmentSection {
     pub params: BTreeMap<String, toml::Value>,
 }
 
+/// A slot of the payload deck, with the transfer device that works it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DeckSection {
+    /// The slot's id in the robot model's payload deck, as the fleet names it.
+    pub slot: String,
+    /// The device, as `[attachment]` says one.
+    #[serde(flatten)]
+    pub attachment: AttachmentSection,
+}
+
 fn default_control_mode() -> String {
     "direct".to_string()
 }
@@ -1587,6 +1641,43 @@ mod tests {
         let cfg = parse("[robot]\nname = \"r\"\n").unwrap();
         assert_eq!(cfg.self_test.brake, BrakeTest::None);
         assert!(!cfg.self_test.block_work_until_tested);
+    }
+
+    /// A model with the slots `sections` says.
+    fn with_deck(sections: &str) -> Result<ModelConfig, ConfigError> {
+        parse(&format!("[robot]\nname = \"r\"\n{sections}"))
+    }
+
+    #[test]
+    fn a_deck_names_each_slot_with_the_device_that_works_it() {
+        let slot = |slot: &str, id: &str| {
+            format!("[[deck]]\nslot = \"{slot}\"\nid = \"{id}\"\ntype = \"c\"\nms = 3\n")
+        };
+        let both = with_deck(&(slot("left", "c-1") + &slot("right", "c-2"))).unwrap();
+        let devices: Vec<_> = both.transfer_devices().collect();
+        let named = devices.iter().map(|(slot, device)| (*slot, &*device.id));
+        assert!(named.eq([(Some("left"), "c-1"), (Some("right"), "c-2")]));
+        assert_eq!(devices[0].1.params["ms"].as_integer(), Some(3));
+        assert!(
+            !devices[0].1.params.contains_key("slot"),
+            "no word for the device"
+        );
+
+        let one = with_deck("[attachment]\nid = \"c-1\"\ntype = \"c\"\n").unwrap();
+        assert!(one.transfer_devices().map(|(slot, _)| slot).eq([None]));
+
+        for (sections, why) in [
+            (slot("left", "c-1") + &slot("left", "c-2"), "two slots"),
+            (slot("left", "c-1") + &slot("right", "c-1"), "two devices"),
+            (slot(" ", "c-1"), "no id"),
+            (
+                slot("left", "c-1") + "[attachment]\nid = \"c-2\"\ntype = \"c\"\n",
+                "not both",
+            ),
+        ] {
+            let err = with_deck(&sections).unwrap_err().to_string();
+            assert!(err.contains(why), "{err}");
+        }
     }
 
     #[test]

@@ -2378,9 +2378,9 @@ impl BrakeHoldCheck {
 pub(crate) struct ReleaseTestPlan {
     /// How far from level the robot may stand, in rad.
     pub level_limit_rad: f64,
-    /// The load sensor that tells the robot carries nothing; `None` when it has none,
-    /// and the test cannot tell.
-    pub load: Option<crate::attachment_runtime::SharedSnapshot>,
+    /// The load sensors that tell the robot carries nothing, one for each slot it
+    /// carries a payload in; none where a slot has no sensor, and the test cannot tell.
+    pub load: Vec<crate::attachment_runtime::SharedSnapshot>,
     /// The robot may stand docked as this start finds it.
     pub docked: bool,
 }
@@ -2623,17 +2623,23 @@ fn readiness(
     let tilt = inputs.imu_tilt().filter(|_| imu_current);
     let intruded =
         fields.estop || fields.hw_protective || fields.sw_protective || fields.warnings != 0;
-    let load = plan
-        .load
-        .as_ref()
-        .map(|load| probe_robot::Load::sensed(true, load.get().loaded));
+    // Each sensor is read once: one that reads a payload for the first time in between would
+    // pass for reading none.
+    let (mut laden, mut unread) = (false, false);
+    for load in &plan.load {
+        match probe_robot::Load::sensed(true, load.get().loaded) {
+            probe_robot::Load::Present => laden = true,
+            probe_robot::Load::Unknown => unread = true,
+            probe_robot::Load::Absent => {}
+        }
+    }
     if plan.docked {
         Readiness::No("the robot may stand docked")
-    } else if load.is_none() {
+    } else if plan.load.is_empty() {
         Readiness::No("no load sensor tells the robot carries nothing")
-    } else if load == Some(probe_robot::Load::Present) {
+    } else if laden {
         Readiness::NotYet("the robot carries a payload")
-    } else if load == Some(probe_robot::Load::Unknown) {
+    } else if unread {
         Readiness::NotYet("the load sensor cannot tell whether the robot carries a payload")
     } else if !inputs.run_permitted() {
         Readiness::NotYet("a stop is demanded")
@@ -4286,7 +4292,7 @@ mod tests {
         inputs.decide_full_stop(false, inputs.estop_clears());
         let mut plan = ReleaseTestPlan {
             level_limit_rad: 2.0_f64.to_radians(),
-            load: Some(empty_carrier()),
+            load: vec![empty_carrier(), empty_carrier()],
             docked: false,
         };
         let mut fields = ProtectiveFieldStatus {
@@ -4384,10 +4390,9 @@ mod tests {
         let mut test = ReleaseTest::default();
         let mut judge = |verdict, now| {
             let mut raw = ActiveAlarms::NONE;
-            (
-                test.judge(verdict, &inputs, fields, now, &mut raw),
-                raised(&raw),
-            )
+            // As the safety loop runs it, before the test, through it and after it.
+            let verdict = assert_no_alloc(|| test.judge(verdict, &inputs, fields, now, &mut raw));
+            (verdict, raised(&raw))
         };
         assert_eq!(judge(BootVerdict::Pending, 0).0, BootVerdict::Pending);
         assert!(
@@ -4417,6 +4422,39 @@ mod tests {
         }
     }
 
+    /// A load sensor that first reads as the test is judged, a payload aboard, is unread or
+    /// reads it: never neither.
+    #[test]
+    fn a_payload_first_read_as_the_release_test_is_judged_holds_the_brakes() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let mut sensor = None;
+        let (inputs, fields) = release_scene(|_, plan, _| sensor = plan.load.last().cloned());
+        let sensor = sensor.expect("a load sensor");
+        let read = |loaded| {
+            sensor.set(crate::teleop_interlock::AttachmentSnapshot {
+                loaded,
+                ..Default::default()
+            });
+        };
+        read(None);
+        let plan = inputs.release_test.get().expect("the plan");
+        let judged = AtomicBool::new(false);
+        let went = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !judged.load(Ordering::Acquire) {
+                    read(Some(true));
+                    read(None);
+                }
+            });
+            let went = (0..2_000_000)
+                .filter(|_| readiness(plan, &inputs, fields, true) == Readiness::Go)
+                .count();
+            judged.store(true, Ordering::Release);
+            went
+        });
+        assert_eq!(went, 0, "released with a payload aboard");
+    }
+
     /// A test that cannot run leaves the brakes held and the warning standing, and
     /// start-up goes on: at once for a condition that lasts, past the wait for one
     /// that may come. The warning clears once the robot is seen to release
@@ -4430,7 +4468,7 @@ mod tests {
             }),
             ("tilt unread", true, |i, _, _| i.store_imu_tilt(None)),
             ("loaded", true, |_, p, _| {
-                if let Some(load) = &p.load {
+                if let Some(load) = p.load.last() {
                     load.set(crate::teleop_interlock::AttachmentSnapshot {
                         loaded: Some(true),
                         ..crate::teleop_interlock::AttachmentSnapshot::default()
@@ -4438,11 +4476,11 @@ mod tests {
                 }
             }),
             ("load unknown", true, |_, p, _| {
-                if let Some(load) = &p.load {
+                if let Some(load) = p.load.last() {
                     load.set(crate::teleop_interlock::AttachmentSnapshot::default());
                 }
             }),
-            ("no load sensor", false, |_, p, _| p.load = None),
+            ("no load sensor", false, |_, p, _| p.load.clear()),
             ("docked", false, |_, p, _| p.docked = true),
             ("something in a warning field", true, |_, _, f| {
                 f.warnings = 1;

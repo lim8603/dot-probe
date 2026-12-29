@@ -12,6 +12,17 @@
  */
 
 import { type PortDirection, type ContactOffset, isPortDirection, offsetOf } from './equipmentPortList';
+import { facesMrad, facesText } from './robotFaces';
+
+/**
+ * Where a robot slot sits, in mm from the centre of the body to the surface its payload rests on:
+ * `x` ahead, `y` to the left, `z` up from the floor.
+ */
+export interface BodyOffset {
+  x_mm: number;
+  y_mm: number;
+  z_mm: number;
+}
 
 export interface Cell {
   id: string;
@@ -34,12 +45,32 @@ export interface Cell {
    * means any payload. See ADR-086.
    */
   payload_ids?: string[];
+  /** Robot slots only; missing means not measured, read as the body's centre. See ADR-115. */
+  body_offset?: BodyOffset | null;
+  /**
+   * Robot slots only: the faces the slot's payload passes through, in mrad from the heading,
+   * counter-clockwise. Empty or missing means every transfer face of the model. See ADR-115.
+   */
+  transfer_mrad?: number[];
+  /**
+   * The faces as typed while a form edits them, never sent. A text half typed says no angles yet,
+   * and must neither be lost on moving to another slot nor saved as something else.
+   */
+  faces_typed?: string;
 }
 
 /** Values a cell carries besides its key and position; the same set `updateCell` may change. */
 export type CellPortValues = Pick<
   Cell,
-  'label' | 'enabled' | 'direction' | 'contact_offset' | 'senses_payload' | 'payload_ids'
+  | 'label'
+  | 'enabled'
+  | 'direction'
+  | 'contact_offset'
+  | 'senses_payload'
+  | 'payload_ids'
+  | 'body_offset'
+  | 'transfer_mrad'
+  | 'faces_typed'
 >;
 
 /** `grid` = rows x columns x levels, `list` = one by one. */
@@ -153,6 +184,17 @@ function asIdList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v !== '') : [];
 }
 
+function bodyOffsetOf(value: unknown): BodyOffset | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { x_mm, y_mm, z_mm } = value as Record<string, unknown>;
+  const whole = (v: unknown): v is number => Number.isInteger(v);
+  return whole(x_mm) && whole(y_mm) && whole(z_mm) ? { x_mm, y_mm, z_mm } : null;
+}
+
+function asAngles(value: unknown): number[] {
+  return Array.isArray(value) ? [...new Set(value.filter((v): v is number => Number.isInteger(v)))] : [];
+}
+
 /**
  * Parses server JSON into an array.
  *
@@ -187,6 +229,8 @@ export function parseCellArray(value: unknown): CellArray {
         contact_offset: offsetOf(c.contact_offset),
         senses_payload: c.senses_payload === true,
         payload_ids: asIdList(c.payload_ids),
+        body_offset: bodyOffsetOf(c.body_offset),
+        transfer_mrad: asAngles(c.transfer_mrad),
       });
     }
   }
@@ -197,17 +241,12 @@ export function parseCellArray(value: unknown): CellArray {
   };
 }
 
+/**
+ * `old` moved to the position of `cell`. Everything it holds goes along unnamed, so a value added
+ * to {@link Cell} later is not lost when an array changes shape.
+ */
 function carry(cell: Cell, old: Cell, keepId: boolean): Cell {
-  return {
-    ...cell,
-    id: keepId ? old.id : cell.id,
-    label: old.label ?? null,
-    enabled: old.enabled,
-    direction: old.direction ?? null,
-    contact_offset: old.contact_offset ?? null,
-    senses_payload: old.senses_payload ?? false,
-    payload_ids: old.payload_ids ?? [],
-  };
+  return { ...old, id: keepId ? old.id : cell.id, row: cell.row, col: cell.col, level: cell.level };
 }
 
 /**
@@ -291,7 +330,8 @@ export function acceptedPayloads(arr: CellArray): string[] | null {
  * The one slot a model has with multi-load off.
  *
  * A single slot is kept as it is. Several collapse into `A1`, which takes what the model
- * took before so turning the switch off does not widen or empty what the robot may carry.
+ * took before so turning the switch off does not widen or empty what the robot may carry. Its
+ * place and faces are left out: nothing says which of the former slots the one left stands for.
  */
 export function singleLoadSlot(arr: CellArray): CellArray {
   if (arr.rows === 1 && arr.cols === 1 && arr.levels === 1 && arr.cells.length === 1) return arr;
@@ -306,6 +346,16 @@ export function singleLoadSlot(arr: CellArray): CellArray {
       payload_ids: accepted ?? [],
     })),
   };
+}
+
+/** A slot's faces as its field shows them: what is being typed, else the stored angles in degrees. */
+export function slotFacesText(cell: Cell): string {
+  return cell.faces_typed ?? facesText(cell.transfer_mrad ?? []);
+}
+
+/** Whether what was typed for a slot's faces cannot be saved. */
+export function facesRefused(cell: Cell): boolean {
+  return cell.faces_typed !== undefined && facesMrad(cell.faces_typed) === null;
 }
 
 export interface CellArraySummary {
@@ -339,7 +389,20 @@ export function serializeCellArray(arr: CellArray): CellArrayJson {
     levels: arr.levels,
     ...(arr.mode === 'list' ? { mode: 'list' as const } : {}),
     cells: arr.cells.map(
-      ({ id, row, col, level, label, enabled, direction, contact_offset, senses_payload, payload_ids }) => ({
+      ({
+        id,
+        row,
+        col,
+        level,
+        label,
+        enabled,
+        direction,
+        contact_offset,
+        senses_payload,
+        payload_ids,
+        body_offset,
+        transfer_mrad,
+      }) => ({
         id,
         row,
         col,
@@ -350,6 +413,8 @@ export function serializeCellArray(arr: CellArray): CellArrayJson {
         ...(contact_offset ? { contact_offset } : {}),
         ...(senses_payload ? { senses_payload } : {}),
         ...(payload_ids && payload_ids.length > 0 ? { payload_ids } : {}),
+        ...(body_offset ? { body_offset } : {}),
+        ...(transfer_mrad && transfer_mrad.length > 0 ? { transfer_mrad } : {}),
       }),
     ),
   };

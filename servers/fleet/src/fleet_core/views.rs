@@ -2,10 +2,11 @@
 //! carries.
 
 use super::{
-    AboardPayload, CapabilityId, Dock, FleetCore, HashMap, HashSet, HostOrder, LoadAboard, Mission,
-    MissionId, MissionState, OrderIntent, PayloadBusy, PayloadJudgement, PayloadMark, RobotInput,
-    RobotView, SOFTWARE_UPDATE, StepKind, Task, TaskId, TaskSpec, TaskState, TaskView,
-    TransferDirection, Uuid, WorldContext, dock_fit, may_be_sent, payload_fit,
+    AboardPayload, CapabilityId, Dock, FleetCore, HashMap, HashSet, HostOrder, LearnedSince,
+    LoadAboard, Mission, MissionId, MissionState, OrderIntent, PayloadBusy, PayloadJudgement,
+    PayloadMark, RobotInput, RobotView, SOFTWARE_UPDATE, SlotLeft, SlotMark, StepKind, Task,
+    TaskId, TaskSpec, TaskState, TaskView, TransferDirection, Uuid, WorldContext, dock_fit,
+    may_be_sent, payload_fit,
 };
 
 impl FleetCore {
@@ -14,7 +15,7 @@ impl FleetCore {
     /// ADR-035.
     #[must_use]
     pub fn remembers_payload(&self, robot: Uuid) -> bool {
-        self.laden.contains(&robot)
+        self.laden.contains(&robot) || self.remembers_in_a_slot(robot)
     }
 
     /// Whether each robot carries a payload now, as the fleet judges it for its
@@ -63,8 +64,37 @@ impl FleetCore {
         for hold in self.held.values().filter(|h| !h.robot.is_nil()) {
             note(hold.robot, hold.judgement);
         }
-        for &robot in &self.laden {
+        for robot in self
+            .laden
+            .iter()
+            .copied()
+            .chain(self.robots_laden_by_slot())
+        {
             judged.insert(robot, PayloadJudgement::Present);
+        }
+        judged
+    }
+
+    /// [`payload_judgements`](Self::payload_judgements) for the screen: of a robot that works
+    /// by slots, what its slots say, present with a payload in any, absent only with every
+    /// slot known to be empty. The other leaves a robot with a slot not known to be empty
+    /// free to take work: one whose slots have no sensors would get none otherwise.
+    #[must_use]
+    pub fn payloads_shown(&self) -> HashMap<Uuid, PayloadJudgement> {
+        use PayloadJudgement::{Absent, Present, Unknown};
+        let mut judged = self.payload_judgements();
+        for &robot in self.decks.keys() {
+            let deck = self.deck_of(robot);
+            let shown = if deck.iter().all(|slot| slot.judgement == Absent) {
+                Absent
+            } else if judged.get(&robot) == Some(&Present)
+                || deck.iter().any(|slot| slot.judgement == Present)
+            {
+                Present
+            } else {
+                Unknown
+            };
+            judged.insert(robot, shown);
         }
         judged
     }
@@ -93,7 +123,7 @@ impl FleetCore {
         let Some(robot) = self.mission_robot.get(&mission.id()) else {
             return false;
         };
-        if self.laden.contains(robot) {
+        if self.remembers_payload(*robot) {
             return self.payload_is_anothers(mission, *robot);
         }
         let reads_loaded = self.loads_read.get(robot) == Some(&true);
@@ -132,7 +162,7 @@ impl FleetCore {
             return false;
         };
         let puts_down = crate::payload_hold::starts_laden(mission);
-        let mut drops_first = self.laden.contains(&robot);
+        let mut drops_first = self.remembers_payload(robot);
         for other in self.missions.iter().rev() {
             if other.id() == mission.id() {
                 // Those left came before it.
@@ -148,7 +178,7 @@ impl FleetCore {
     }
 
     /// Whether `mission` is `robot`'s and not ended, other than an update.
-    fn is_for(&self, mission: &Mission, robot: Uuid) -> bool {
+    pub(super) fn is_for(&self, mission: &Mission, robot: Uuid) -> bool {
         !mission.state().is_terminal()
             && self.mission_robot.get(&mission.id()) == Some(&robot)
             && !Self::updates_software(mission)
@@ -187,8 +217,8 @@ impl FleetCore {
 
     /// Whether the fleet remembers a payload aboard `robot`, or its load sensor read
     /// one in its last report.
-    fn known_or_read_laden(&self, robot: Uuid) -> bool {
-        self.laden.contains(&robot) || self.last_read_loaded.contains(&robot)
+    pub(super) fn known_or_read_laden(&self, robot: Uuid) -> bool {
+        self.remembers_payload(robot) || self.last_read_loaded.contains(&robot)
     }
 
     /// Whether the payload `mission` starts by putting down is not aboard its robot:
@@ -204,7 +234,7 @@ impl FleetCore {
             return false;
         };
         match self.loads_read.get(robot) {
-            Some(aboard) if !self.laden.contains(robot) => {
+            Some(aboard) if !self.remembers_payload(*robot) => {
                 !aboard || self.payload_is_anothers(mission, *robot)
             }
             _ => {
@@ -240,20 +270,35 @@ impl FleetCore {
             let aboard = step.task_type() == "pick";
             let confirmed = !aboard && step.is_signalled();
             let order = self.order_of_mission(mission_id.as_uuid());
-            self.remember_payload(robot, aboard, order, confirmed);
-            if aboard {
+            let slot = step.slot().map(str::to_owned);
+            if !aboard {
+                let hand = self.in_hand(mission_id, robot).through(slot);
+                self.remember_off(robot, hand, order, confirmed);
+            } else if let Some(slot) = slot {
+                let left = SlotLeft {
+                    aboard,
+                    confirmed,
+                    payload_type: self.payload_type_of(mission_id),
+                    payload_id: self.payload_in_hand(mission_id, robot),
+                };
+                self.remember_in_slot(robot, &slot, left, order);
+            } else {
+                // First, as the change goes to the ledger with it.
                 self.remember_which(mission_id, robot);
+                self.remember_payload(robot, true, order, false);
             }
         }
     }
 
-    /// Remembers whether `robot` carries a payload, marking a change that
+    /// Remembers whether `robot` carries a payload in no slot it was told, marking a change that
     /// `order`'s ending made for the ledger. `confirmed` says an empty robot is
     /// known empty on evidence ([`confirmed_empty`](Self::confirmed_empty)).
     ///
     /// Evidence lost is a change too, though the robot was empty before and
     /// after: the ledger's last row would otherwise still be the person's word,
-    /// read back on a restart as evidence the work since has overtaken.
+    /// read back on a restart as evidence the work since has overtaken. With it goes that of
+    /// every slot: nobody can say which was worked. Of a robot kept by slot a row is written
+    /// each time, as a ledger yet to be reached may hold what the fleet does not know of.
     pub(super) fn remember_payload(
         &mut self,
         robot: Uuid,
@@ -261,6 +306,9 @@ impl FleetCore {
         order: Option<Uuid>,
         confirmed: bool,
     ) {
+        self.learn(robot, LearnedSince::Handover);
+        let kept_by_slot = self.is_kept_by_slot(robot);
+        let slots = self.lose_slot_evidence(robot);
         let lost_evidence = if !aboard && confirmed {
             self.confirmed_empty.insert(robot);
             false
@@ -273,19 +321,20 @@ impl FleetCore {
             self.aboard_ids.remove(&robot);
             self.laden.remove(&robot)
         };
-        if (changed || lost_evidence)
+        if (changed || lost_evidence || kept_by_slot)
             && let Some(order) = order
         {
             self.payload_marks.push(PayloadMark {
                 robot,
-                aboard,
-                order,
+                aboard: self.remembers_payload(robot),
+                order: Some(order),
+                slots: self.unnamed_mark(robot).into_iter().chain(slots).collect(),
             });
         }
     }
 
-    /// The changes ending orders made to what the fleet remembers aboard its
-    /// robots since the last call, oldest first.
+    /// The changes made to what the fleet remembers aboard its robots since the
+    /// last call, but by a person, oldest first.
     pub fn take_payload_marks(&mut self) -> Vec<PayloadMark> {
         std::mem::take(&mut self.payload_marks)
     }
@@ -293,13 +342,18 @@ impl FleetCore {
     /// A person says whether `robot` carries a payload: for a robot with no
     /// load sensor, the only way its memory is cleared, and for one whose
     /// sensor and memory disagree, how they are put back in line. The caller
-    /// records the act with its author.
+    /// records the act with its author, and with what is returned: what each slot of a
+    /// robot that works by slots holds by it.
     ///
     /// # Errors
     /// [`PayloadBusy`] while the robot has work under way or held: that work's
     /// own evidence says where its payload is, and a hold is settled on the
     /// hold. See ADR-035 Amendment 2.
-    pub fn settle_payload(&mut self, robot: Uuid, aboard: bool) -> Result<(), PayloadBusy> {
+    pub fn settle_payload(
+        &mut self,
+        robot: Uuid,
+        aboard: bool,
+    ) -> Result<Vec<SlotMark>, PayloadBusy> {
         if self.held.values().any(|h| h.robot == robot) {
             return Err(PayloadBusy::Held);
         }
@@ -309,8 +363,7 @@ impl FleetCore {
             return Err(PayloadBusy::UnderWay);
         }
         tracing::info!(%robot, aboard, "a person settled the payload aboard a robot");
-        self.remember_payload(robot, aboard, None, true);
-        Ok(())
+        Ok(self.remember_said(robot, aboard))
     }
 
     /// Whether the last pick or drop `mission_id` finished was a pick; `None`
@@ -363,13 +416,24 @@ impl FleetCore {
         world.equipment_step(place, direction).ok()?
     }
 
-    /// The mission `robot` has begun and not ended, one held for a person before any other.
+    /// The mission that says what `robot` has aboard now: the one it has begun and not ended,
+    /// one held for a person before any other. With none, one that begins by putting down what
+    /// is aboard already, whose order says that there is a payload, and not one whose payload
+    /// is still to come or the robot reads is not there ([`Self::drop_not_aboard`]).
     fn begun_by(&self, robot: Uuid) -> Option<MissionId> {
         let held = self.held.iter().find(|(_, hold)| hold.robot == robot);
-        held.map(|(mission, _)| *mission).or_else(|| {
+        let begun = || {
             let mut begun = self.missions.iter().filter(|m| Self::under_way(m));
             begun.find(|m| self.is_for(m, robot)).map(Mission::id)
-        })
+        };
+        let puts_down = || {
+            let mut its = self.missions.iter().filter(|m| self.is_for(m, robot));
+            let aboard =
+                |m: &&Mission| crate::payload_hold::starts_laden(m) && !self.drop_not_aboard(m);
+            its.find(aboard).map(Mission::id)
+        };
+        let held = held.map(|(mission, _)| *mission);
+        held.or_else(begun).or_else(puts_down)
     }
 
     /// What the fleet knows to be aboard `robot` as `task` starts. See
@@ -393,9 +457,9 @@ impl FleetCore {
     /// when that went out. A leg people load for went out with it aboard.
     pub(super) fn load_at_start(&self, robot: Uuid, task: Uuid) -> LoadAboard {
         let between_orders = || {
-            if self.laden.contains(&robot) {
+            if self.remembers_payload(robot) {
                 LoadAboard::Laden(Vec::new())
-            } else if self.confirmed_empty.contains(&robot) {
+            } else if self.is_known_empty(robot) {
                 LoadAboard::Empty
             } else {
                 LoadAboard::Unknown
@@ -464,15 +528,11 @@ impl FleetCore {
         self.payload_type_of(mission)
     }
 
-    /// The payload type of the transport order `mission_id` serves, if it names one.
+    /// The payload type the order `mission_id` serves carries, if it or its job template
+    /// names one.
     pub(super) fn payload_type_of(&self, mission_id: MissionId) -> Option<String> {
-        self.orders
-            .record_of_mission(mission_id)
-            .and_then(|r| match &r.order().spec().intent {
-                OrderIntent::Transport { payload_type, .. } => Some(payload_type.clone()),
-                _ => None,
-            })
-            .filter(|payload| !payload.is_empty())
+        let record = self.orders.record_of_mission(mission_id)?;
+        record.order().spec().payload_type().map(str::to_owned)
     }
 
     /// Whether `input`'s robot handles `payload` by its own word. One that lists no loads is
@@ -530,6 +590,7 @@ impl FleetCore {
                             .map(CapabilityId::new),
                     )
                     .chain(self.mission_payload(mission).map(CapabilityId::new))
+                    .chain(self.not_kept_off(mission.id()))
                     .collect()
             };
             for task_id in mission.dag().ready_tasks(&completed) {
@@ -673,16 +734,6 @@ impl FleetCore {
             .collect()
     }
 
-    /// The payload type a transport order names, if it names one.
-    pub(super) fn transport_payload(order: &HostOrder) -> Option<&str> {
-        match &order.intent {
-            OrderIntent::Transport { payload_type, .. } if !payload_type.is_empty() => {
-                Some(payload_type.as_str())
-            }
-            _ => None,
-        }
-    }
-
     /// Whether `robot` can drive every dock in `docks`. A robot that does not
     /// say how it drives is not judged: it refuses a dock it cannot drive when
     /// it takes the work.
@@ -731,6 +782,57 @@ impl FleetCore {
         self.robot_views_of(inputs, waiting, &docks, &payloads, |_| true)
     }
 
+    /// The robots bound to a mission under way.
+    pub(super) fn robots_begun(&self) -> HashSet<Uuid> {
+        let begun = self.missions.iter().filter(|m| Self::under_way(m));
+        let robots = begun.filter_map(|m| self.mission_robot.get(&m.id()));
+        robots.copied().collect()
+    }
+
+    /// Why `input`'s robot is given no work that is not pinned to it; `None` where it is, as far
+    /// as the fleet's own judgement goes: whether it is available is its own to say. With
+    /// `waiting`, one on its way to a wait node may be called back for it (ADR-095). `carrying`
+    /// are the [robots that may carry a payload](Self::carrying_robots), `begun` those with a
+    /// [mission under way](Self::robots_begun).
+    ///
+    /// Everything that gives work, or counts on a robot for it, asks this, so none counts on a
+    /// robot that the others would not give it to.
+    pub(super) fn kept_from_work(
+        &self,
+        input: &RobotInput,
+        waiting: bool,
+        carrying: &HashSet<Uuid>,
+        begun: &HashSet<Uuid>,
+    ) -> Option<KeptFromWork> {
+        let robot = input.robot_id;
+        // One still running work it was told to stop takes new work once it says it is done.
+        let standing = input.tripped
+            || self.ended_stops.keys().any(|(told, _)| *told == robot)
+            || self.charge_unknown(input)
+            || !self.robot_in_service(input)
+            || !self.takes_work(robot)
+            || !may_be_sent(input);
+        if standing {
+            return Some(KeptFromWork::Standing);
+        }
+        // A robot that may carry a payload takes only work pinned to it: one a finished order
+        // left carrying, and one a drop yet to go out says is loaded.
+        if carrying.contains(&robot) {
+            return Some(KeptFromWork::Carrying);
+        }
+        // One whose mission is ending takes none either: what that leaves aboard is known, and
+        // the robot free for all, only once it has ended. One in a charge cycle is reserved for
+        // charging.
+        let until_done = begun.contains(&robot)
+            || self.charge_assignments.contains_key(&robot)
+            || self.park_moves.contains_key(&robot)
+            || self.rejoin_moves.contains_key(&robot)
+            || !waiting && self.wait_moves.contains_key(&robot)
+            || self.has_work_out(robot)
+            || self.needs_charging(input);
+        until_done.then_some(KeptFromWork::UntilDone)
+    }
+
     /// [`robot_views`](Self::robot_views) of the robots `among` keeps, with
     /// the docks and payloads work asks for worked out already.
     pub(super) fn robot_views_of(
@@ -741,37 +843,13 @@ impl FleetCore {
         payloads: &[(String, String)],
         among: impl Fn(&RobotInput) -> bool,
     ) -> Vec<RobotView> {
-        // A robot that may carry a payload takes only work pinned to it: one a
-        // finished order left carrying, and one a drop yet to go out says is loaded.
-        // So does one whose mission is ending: what that leaves aboard is known, and
-        // the robot free for all, only once it has ended.
-        let mut locked = self.carrying_robots();
-        let begun = self.missions.iter().filter(|m| Self::under_way(m));
-        locked.extend(begun.filter_map(|m| self.mission_robot.get(&m.id())));
+        let (carrying, begun) = (self.carrying_robots(), self.robots_begun());
         inputs
             .iter()
             .filter(|input| among(input))
-            // Exclude tripped robots, any robot in a fleet-managed charge cycle
-            // (it is reserved for charging, not operator work), any the site
-            // has taken out of service (ADR-068), and any still running work it
-            // was told to stop: it takes new work once it says it is done.
             .filter(|input| {
-                !input.tripped
-                    && !self
-                        .ended_stops
-                        .keys()
-                        .any(|(robot, _)| *robot == input.robot_id)
-                    && !self.charge_assignments.contains_key(&input.robot_id)
-                    && !self.park_moves.contains_key(&input.robot_id)
-                    && !self.rejoin_moves.contains_key(&input.robot_id)
-                    && (waiting || !self.wait_moves.contains_key(&input.robot_id))
-                    && !locked.contains(&input.robot_id)
-                    && !self.has_work_out(input.robot_id)
-                    && !self.needs_charging(input)
-                    && !self.charge_unknown(input)
-                    && self.robot_in_service(input)
-                    && self.takes_work(input.robot_id)
-                    && may_be_sent(input)
+                let kept = self.kept_from_work(input, waiting, &carrying, &begun);
+                kept.is_none()
             })
             .map(|input| RobotView {
                 robot_id: input.robot_id,
@@ -780,6 +858,18 @@ impl FleetCore {
             })
             .collect()
     }
+}
+
+/// Why a robot is given no work that is not pinned to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeptFromWork {
+    /// It is at work, on a move of the fleet's or to charge, which ends by itself.
+    UntilDone,
+    /// It has a payload, or may have. That ends by itself only where work of its own puts it
+    /// down.
+    Carrying,
+    /// It waits for a person, or for its own word.
+    Standing,
 }
 
 impl PayloadBusy {
@@ -793,5 +883,7 @@ impl PayloadBusy {
     }
 }
 
+#[cfg(test)]
+mod one_slot_tests;
 #[cfg(test)]
 mod tests;

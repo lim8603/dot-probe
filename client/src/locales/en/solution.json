@@ -829,6 +829,17 @@
     "outdatedHint": "Fixed below the latest v{{latest}} — change it from the solution detail"
   },
   "protocols": {
+    "followOn": {
+      "label": "When another transfer follows",
+      "no": {
+        "name": "Drive out and in again",
+        "then": "The robot leaves the dock and comes back in to start the next transfer."
+      },
+      "yes": {
+        "name": "Go on while docked",
+        "then": "Choose this only if the equipment can start the next transfer from the first stage with the robot still docked."
+      }
+    },
     "midway": {
       "label": "When a transfer stops midway",
       "no": {
@@ -1055,7 +1066,18 @@
     "disabledText": "Not in use",
     "payloads": "Accepted payloads",
     "anyPayload": "Any payload",
-    "sameForAll": "Same for every slot"
+    "sameForAll": "Same for every slot",
+    "place": "Position on the body",
+    "placeHint": "From the centre of the body to the surface the payload rests on. Ahead and left are positive, and the height is from the floor. Empty is read as the centre of the body",
+    "placeAxis": { "x_mm": "Ahead", "y_mm": "Left", "z_mm": "Height" },
+    "placeCenter": "centre of the body if empty",
+    "placeValue": "Ahead {{x_mm}} · left {{y_mm}} · height {{z_mm}} mm",
+    "placeFold": "Position and loading sides",
+    "faces": "Loading sides",
+    "facesHint": "The sides the payload passes through. Front is 0, left 90 and right -90, with commas between several. Empty means every transfer side of the model",
+    "facesAll": "All transfer sides",
+    "facesInvalid": "Enter up to {{max}} angles from -180 to 180, with commas between them",
+    "facesInvalidAt": "{{slot}}: correct the loading sides before saving"
   },
   "settings": {
     "title": "Settings",
@@ -1992,7 +2014,7 @@
       "remove": {
         "title": "Take robots off the solution",
         "place": "Once a robot taken off goes quiet, the fleet counts its place as empty and sends other robots there.",
-        "orders": "Its way stays closed until its order is ended: settle one with a payload aboard under “Held”, and cancel any other.",
+        "orders": "Once it goes quiet, work with nothing aboard goes to another robot and the rest moves to “Held”, where you settle it. An order that names this robot keeps waiting for it: cancel one that should not.",
         "check": "The robots above are cleared off the floor",
         "checkFirst": "Check first that the robots are cleared off the floor",
         "submit": "Take off and save"
@@ -2797,7 +2819,10 @@
     "form": {
       "createTitle": "Add job template",
       "name": "Name",
-      "description": "Description"
+      "description": "Description",
+      "payload": "Payload",
+      "payloadNone": "Not set",
+      "payloadHint": "The payload orders from this template carry — once set, the fleet gives them only to robots that can carry it; left unset, no payload is judged"
     },
     "add": {
       "source": "Source",
@@ -2807,6 +2832,8 @@
       "descriptionPlaceholder": "One line on what this template does",
       "file": "File",
       "blankFoot": "An empty skeleton becomes v1 — steps are edited on the card",
+      "filePayload": "Payload {{name}}",
+      "filePayloadUnknown": "Payload “{{name}}” is not registered, so it is left unset",
       "errors": {
         "notJson": "The file is not readable as JSON",
         "notSkeleton": "Not a skeleton — expected { mission_skeleton } or an array of steps",
@@ -2817,6 +2844,7 @@
       "required": "This field is required"
     },
     "versions": {
+      "payloadGone": "The payload of this version was deleted, so it cannot be restored",
       "title": "Job template versions"
     },
     "steps": {
@@ -3519,6 +3547,9 @@
       "risk": "Start when the line may stand still, and install on both hosts in one go. If the main host goes down while only one of them has the settings, the backup does not take over until the main host is back.",
       "riskOn": "Under way. If the main host goes down before this ends, the backup does not take over until the main host is back — go on and finish the steps left.",
       "riskOff": "Start when the line may stand still, and go through to the end. Once the standby is stopped, nothing takes over by itself if the active fleet is lost.",
+      "riskAlone": "The host {{other}} does not answer, and no fleet drives the robots now. Bring {{other}} back first if you can. If you cannot, the fleet that is left can go on.",
+      "stopLeft": "Stop the fleet on {{hosts}}",
+      "startLeft": "Start the fleet on {{hosts}} again, and say that you saw the one on {{other}} stopped",
       "activeUntold": "Which fleet is active could not be told. Check first that the fleets answer.",
       "stop": "Stop both fleets: {{hosts}}",
       "stopUntold": "Stop both fleets",
@@ -3823,7 +3854,7 @@
         "sections": {
           "s1": {
             "title": "Skeleton and orders",
-            "body": "A job template is a mission skeleton. Its empty slots are filled by the order — slots come from step nodes and each chip names its kind."
+            "body": "A job template is a mission skeleton. Its empty slots are filled by the order — slots come from step nodes and each chip names its kind. Once a payload is set, the fleet gives the orders only to robots that can carry it, and the solution must declare that payload to be promoted. Left unset, no payload is judged."
           },
           "s2": {
             "title": "Add",
@@ -4021,6 +4052,8 @@
     "record": {
       "duplicate": "The same value already exists (constraint {{constraint}})",
       "reference_invalid": "A reference does not hold — what was chosen is gone, or other data still uses this (constraint {{constraint}})",
+      "reference_invalid_payload_held": "A job template carries this payload, so it cannot be deleted — take it off that template first",
+      "reference_invalid_payload_gone": "The payload chosen has been deleted — choose another",
       "check_violated": "A value is outside what is allowed (constraint {{constraint}})"
     },
     "equipment_type": {
@@ -4346,9 +4379,12 @@
       "too_few_spare_batteries": "{{spares}} spare battery(ies) < {{need}} needed (charging time ÷ working time, summed over {{units}} robot(s)) — raise the spare count of the swap stations or check the times of the robot models",
       "policy_unread": "Not checked: the policy does not read",
       "payloads_gone": "{{count}} declared payload(s) are not registered — fix the declaration under Composition › Payloads",
+      "job_template_payload_undeclared": "{{count}} job template(s) carry a payload this solution does not declare: {{names}} — the fleet refuses every order from them. Declare it under Composition › Payloads or change the template's payload",
       "payloads_uncarried": "{{count}} payload(s) no assigned robot can carry: {{payloads}} — assign a robot model that takes them or leave them out of the declaration",
       "payload_no_forklift": "{{name}} (pallet — no forklift)",
       "payload_no_slot": "{{name}} (no robot with a load slot)",
+      "payload_no_slot_takes": "{{name}} (no slot takes it)",
+      "payload_too_heavy": "{{name}} ({{weight}} kg — over the rated payload of the robots whose slot takes it)",
       "payload_handling_missing": "{{count}} payload(s) without a handling: {{names}} — enter the handling on the Payloads page",
       "too_few_wait_nodes": "{{nodes}} node(s) a robot may wait on < {{robots}} assigned robot(s) — switch on \"Service · wait point\" on node cards or draw a wait zone",
       "links_duplicated": "{{count}} link(s) repeat a pair of nodes: {{links}} — keep one of each",

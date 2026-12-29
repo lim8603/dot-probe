@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { type APIRequestContext, type Page } from '@playwright/test';
+import { type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import {
+  isKernelFile,
   apiToken,
   DOWN_FLEET_WS_URL,
   FLEET_WS_URL,
@@ -644,6 +645,46 @@ test('monitor view - a one-off fact reads as noted and stands as no alarm', asyn
   const rows = opsPanel.getByRole('list', { name: ko.stats.active }).getByRole('listitem');
   await expect(rows).toHaveCount(1);
   await expect(rows.nth(0)).toContainText(ko.alarm.subject.order.replace('{{order}}', 'MES-7'));
+});
+
+test('monitor view - an alarm names a robot that is off the roster by its record, not by its id', async ({ page, request, cleanup }) => {
+  // The records are read for a live solution.
+  const { auth } = await seedLiveSolution(request, cleanup);
+  const found = await request.get(`/api/v1/robot-instances?filter[serial_number]=${encodeURIComponent(SEED.robotSerial)}`, auth);
+  const [absent] = ((await found.json()) as { items: Array<{ id: string }> }).items;
+  const alarm = (code: string, n: number, params: Record<string, string>) => ({
+    ...ACTIVE_ALARMS[0],
+    code,
+    grade: 'Warning',
+    message: 'server words',
+    params: { order: `MES-${n}`, robot: absent.id, ...params },
+    source: `3f2a9c1e-0000-4000-8000-00000000000${n}`,
+  });
+  await mockFleetSocket(
+    page,
+    frame({
+      events: [],
+      alarms: [
+        alarm('order_robot_absent', 1, {}),
+        alarm('order_keeps_breaking_off', 2, { times: '3', reason: 'restored_unclaimed' }),
+      ],
+    }),
+  );
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await page.locator('[data-chip="alarm"]').click();
+  await ops.locator('[data-stat="active"]').click();
+  const rows = ops.getByRole('list', { name: ko.stats.active }).getByRole('listitem');
+  await expect(rows).toHaveCount(2);
+  const said = (code: 'order_robot_absent' | 'order_keeps_breaking_off', order: string) =>
+    ko.alarm.message[code]
+      .replace('{{order}}', order)
+      .replace('{{robot}}', SEED.robotSerial)
+      .replace('{{times}}', '3')
+      .replace('{{reason}}', ko.held.causes.restored_unclaimed);
+  await expect(rows.filter({ hasText: said('order_robot_absent', 'MES-1') })).toHaveCount(1);
+  await expect(rows.filter({ hasText: said('order_keeps_breaking_off', 'MES-2') })).toHaveCount(1);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/robot-absent.png` });
 });
 
 test('monitor view - no active alarms reads as "all clear"', async ({ page }) => {
@@ -1608,6 +1649,92 @@ test('monitor - the load cell reads what the fleet judges a working robot carrie
   await expect(cell).toHaveText(ko.popup.loadEmpty);
 });
 
+test('monitor - a robot of several slots says which holds what, and a word on it is on every slot', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const posts = await stubPayloadSettle(page, 200);
+  const slot = (name: string, carrying: string, more: object = {}) => ({
+    slot: name,
+    carrying,
+    payload_aboard: carrying === 'present',
+    load: null,
+    payload_type: null,
+    payload_id: null,
+    ...more,
+  });
+  const robot = { ...READY_ROBOT, ...BELOW_MIDDLE, payload_aboard: true, carrying: 'present', load: null };
+  let socket: { send(message: string): void } | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(
+      frame({
+        robots: [
+          {
+            ...robot,
+            deck: [
+              slot('A1', 'present', { payload_type: 'pallet', payload_id: 'P-7', load: true }),
+              slot('A2', 'absent', { load: false }),
+              slot('B1', 'unknown', { load: true }),
+              slot('B2', 'present', { payload_type: 'tray', load: false }),
+            ],
+          },
+        ],
+      }),
+    );
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  const row = page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number });
+  const chip = row.locator('[data-payload-chip="laden"]');
+  await expect(chip).toHaveText(`${ko.payload.ladenChip} 2/4`);
+  await row.click();
+
+  // In view without opening the details: the slots that hold a payload or may, then the empty ones.
+  const cell = page.locator('[data-popup-gauge="load"]');
+  await expect(cell).toHaveText(ko.popup.loadSlots.replace('{{slots}}', '2/4'));
+  const section = page.locator('[data-popup-payload="laden"]');
+  const line = (name: string) => section.locator(`[data-deck-slot="${name}"]`);
+  const says = (value: string) => ko.payload.deck.sensorSays.replace('{{value}}', value);
+  await expect(section.locator('[data-deck-slot]')).toHaveCount(3);
+  await expect(line('A1')).toHaveText(`A1${ko.payload.aboard}pallet · P-7`);
+  await expect(line('B1')).toHaveText(`B1${ko.payload.deck.unknown}${says(ko.payload.aboard)}`);
+  await expect(line('B2')).toHaveText(`B2${ko.payload.aboard}tray · ${says(ko.payload.empty)}`);
+  await expect(section.locator('[data-deck-empty]')).toHaveText(ko.payload.deck.empty.replace('{{slots}}', 'A2'));
+  await expect(section.locator('[data-deck-unplaced]')).toHaveCount(0);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/deck.png` });
+
+  // The word a person gives is on the whole robot, and says so before it is sent.
+  await section.locator('[data-payload-confirm="empty"]').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(ko.payload.deck.confirmEmptyTitle);
+  await expect(dialog.locator('[data-payload-holding]')).toHaveText('A1 pallet · P-7, B2 tray');
+  await expect(dialog.locator('[data-payload-deck-line]')).toHaveText(ko.payload.deck.emptiesAll.replace('{{count}}', '4'));
+  await expect(dialog.locator('[data-payload-sensor-line]')).toHaveCount(0);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/deck-settle.png` });
+  await dialog.getByRole('button', { name: ko.payload.confirm }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(posts).toEqual([{ aboard: false }]);
+
+  // A payload the fleet remembers in no slot is said to be aboard, and nowhere.
+  socket!.send(frame({ robots: [{ ...robot, deck: [slot('A1', 'unknown'), slot('A2', 'unknown')] }] }));
+  await expect(section.locator('[data-deck-unplaced]')).toHaveText(ko.payload.deck.unplaced);
+  await expect(cell).toHaveText(ko.popup.loadAboard);
+  await expect(chip).toHaveText(ko.payload.ladenChip);
+
+  // Every slot empty is a detail again, and an unknown one without a memory reads as not known.
+  const empty = { ...robot, payload_aboard: false, carrying: 'absent' };
+  socket!.send(frame({ robots: [{ ...empty, deck: [slot('A1', 'absent'), slot('A2', 'absent')] }] }));
+  await expect(cell).toHaveText(ko.popup.loadEmpty);
+  await expect(page.locator('[data-popup-payload]')).toHaveCount(0);
+  socket!.send(frame({ robots: [{ ...empty, carrying: 'unknown', deck: [slot('A1', 'unknown'), slot('A2', 'absent')] }] }));
+  await expect(cell).toHaveText(ko.popup.loadUnknown);
+  await expect(page.locator('[data-popup-payload="empty"] [data-deck-slot="A1"]')).toBeVisible();
+});
+
 test('monitor - a robot popup reads its drive limits once for the speed gauge, again only unfolded, and names what set each', async ({
   page,
   request,
@@ -1788,6 +1915,66 @@ test('monitor - a robot putting a wrong payload away says the setting sent it, n
   await page.locator('[data-popup-follow]').click();
   await expect(page.locator('[data-navigation-task="redirect"]')).toContainText(ko.nav.task.putAwayTo);
 });
+
+test('monitor - a curved link drawn before the curve kernel came is drawn anew along its curve', async ({ page, request, cleanup }) => {
+  // Two askings end in silence before the picture is taken, and the next comes half a minute later.
+  test.setTimeout(100_000);
+  const live = await seedLiveSolution(request, cleanup);
+  const node = (id: string, x: number, y: number) => ({ id, position: { x, y, theta: 0 }, constraints: [] });
+  await page.route('**/api/v1/solutions/*/overlay', (route) =>
+    route.fulfill({
+      json: {
+        solution_id: live.solutionId,
+        version: 1,
+        data: {
+          nodes: [node('A', 5, 1), node('B', 9, 5)],
+          links: [
+            {
+              id: 'L',
+              from: 'A',
+              to: 'B',
+              trajectory: {
+                degree: 2,
+                knot_vector: [0, 0, 0, 1, 1, 1],
+                control_points: [{ x: 5, y: 1 }, { x: 9, y: 1, weight: Math.SQRT1_2 }, { x: 9, y: 5 }],
+              },
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await mockFleetSocket(page, frame({ robots: [] }));
+  const map = page.locator('.ol-viewport').first();
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  const curved = await settledShot(page, map);
+
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(isKernelFile, async (route) => {
+    await released;
+    await route.continue().catch(() => undefined);
+  });
+  await page.reload();
+  await expect(map).toBeVisible();
+  expect((await settledShot(page, map)).equals(curved)).toBe(false);
+  release();
+  await expect.poll(async () => (await settledShot(page, map)).equals(curved), { timeout: 45_000 }).toBe(true);
+});
+
+/** A picture of `target` once two in a row are the same. */
+async function settledShot(page: Page, target: Locator): Promise<Buffer> {
+  await expect(target).toBeVisible();
+  let last = await target.screenshot({ animations: 'disabled' });
+  for (let i = 0; i < 20; i += 1) {
+    await page.waitForTimeout(400);
+    const next = await target.screenshot({ animations: 'disabled' });
+    if (next.equals(last)) return next;
+    last = next;
+  }
+  throw new Error('the picture does not settle');
+}
 
 /** A boot check waiting on two devices' first answer, with two steps still ahead. */
 const BOOT_CHECK_RUNNING = {
@@ -3632,6 +3819,153 @@ test('monitor order tab - an order says its withdrawal was refused, why and when
   for (const line of await ops.locator('[data-cancel-refused] p:first-child, [data-destination-changed]').all()) {
     expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   }
+});
+
+test('monitor order tab - an order whose work was given out again says how often and what came before, quietly', async ({ page }) => {
+  const { orders, missions } = ordersByPriority();
+  const again = (times: number, reason: string, robot: { robot_id: string }) => ({
+    given_again: { times, reason, robot_id: robot.robot_id },
+  });
+  const sent = (over: object, serial = READY_ROBOT.serial_number) =>
+    frame({
+      robots: [{ ...READY_ROBOT, serial_number: serial }, FAULT_ROBOT],
+      missions,
+      orders: [...orders, { ...order('105', 'Processing'), ...over }],
+    });
+  let say: ((text: string) => void) | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    say = (text) => ws.send(text);
+    ws.send(sent({}));
+  });
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await ops.locator('[data-chip="order"]').click();
+  await ops.locator('[data-stat="assigned"]').click();
+  const line = ops.locator('[data-order="105"] [data-given-again]');
+  await expect(ops.locator('[data-order="105"]')).toBeVisible();
+  await expect(ops.locator('[data-given-again]')).toHaveCount(0);
+
+  // The row on screen follows the frames: a second time, another reason, and the robot's new name.
+  const words = (times: number, robot: string, reason: string) => `${times}번째 다시 맡김 · 앞 로봇 ${robot}: ${reason}`;
+  const cause = ko.held.causes;
+  say!(sent(again(1, 'task_failed', READY_ROBOT)));
+  await expect(line).toHaveText(words(1, READY_ROBOT.serial_number, cause.task_failed));
+  say!(sent(again(2, 'dispatch_refused', FAULT_ROBOT)));
+  await expect(line).toHaveText(words(2, FAULT_ROBOT.serial_number, cause.dispatch_refused));
+  say!(sent(again(2, 'dispatch_refused', READY_ROBOT), 'AMR-RENAMED'));
+  await expect(line).toHaveText(words(2, 'AMR-RENAMED', cause.dispatch_refused));
+
+  // Nothing is asked of anybody, so it is drawn as the route above it is, and cut off nowhere.
+  const colour = (at: Locator) => at.evaluate((el) => getComputedStyle(el).color);
+  expect(await colour(line)).toBe(await colour(ops.locator('[data-order="105"] p', { hasText: 'N-WH-N' })));
+  expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/given-again.png` });
+});
+
+/** The answers of the signal map: a dead block, a cell of each other grade, and a second medium. */
+async function stubSignalMap(page: Page, asked: string[] = []) {
+  const cell = (x: number, y: number, grade: string, medium = 'wifi') => ({
+    x, y, grade, medium, samples: 60, drops: 0, drop_ms: 0, last_ms: 1_700_000_000_000, low_dbm: -70, median_dbm: -60,
+  });
+  const window = {
+    cell_m: 2, days: 7, every_secs: 600, from_ms: 1_699_000_000_000, last_ms: 1_700_000_000_000,
+    observed_since_ms: 1_699_500_000_000, map_id: 'm',
+  };
+  const cells = [
+    ...[21, 23, 25].flatMap((x) => [29, 31].map((y) => cell(x, y, 'dead'))),
+    cell(27, 29, 'bad'), cell(27, 31, 'weak'), cell(29, 29, 'good'), cell(29, 31, 'unknown'),
+    cell(41, 11, 'weak', 'cellular'),
+  ];
+  const zone = (over: object) => ({
+    medium: 'wifi', x: 23, y: 30, min_x: 20, min_y: 28, max_x: 26, max_y: 32, area_m2: 24,
+    drops: 9, drops_per_hour: 0.8, drop_ms: 60_000, robots: 2, low_dbm: -92, ...over,
+  });
+  const zones = [zone({}), zone({ x: 50, y: 10, min_x: 49, min_y: 9, max_x: 51, max_y: 11, area_m2: 4, drops: 0, drops_per_hour: 0, robots: 0 })];
+  const drop = { medium: 'wifi', robot_id: READY_ROBOT.robot_id, started_ms: 1, duration_ms: 9000, from_x: 21, from_y: 29, to_x: 27, to_y: 31 };
+  await page.route(fleetRoute('signal/'), (route) => {
+    const url = new URL(route.request().url());
+    asked.push(url.pathname + url.search);
+    const kind = url.pathname.split('/').at(-1);
+    const body =
+      kind === 'cells' ? { cells, total_cells: cells.length, window }
+      : kind === 'zones' ? { zones, total_zones: 2, window }
+      : { days: 7, from_ms: 0, more: false, drops: [drop] };
+    return route.fulfill({ json: body, headers: { 'access-control-allow-origin': '*' } });
+  });
+}
+
+test('monitor map - the signal map is off until asked for, tells its grades apart and takes the map to a dead zone', async ({ page }) => {
+  const asked: string[] = [];
+  await stubSignalMap(page, asked);
+  await mockFleetSocket(page, frame({}));
+  await page.goto('/fleet');
+  const card = page.getByTestId('signal-card');
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+  await expect(card).toHaveCount(0);
+  expect(asked).toEqual([]);
+
+  await page.getByRole('button', { name: ko.map.layers }).click();
+  await page.locator('[data-signal-toggle]').click();
+  await page.keyboard.press('Escape');
+  const said = ko.signalMap;
+  await expect(card.locator('[data-signal-since]')).toContainText('부터 모음 · 10분마다 더해짐');
+  expect(asked.sort()).toEqual(['/signal/cells?days=7', '/signal/zones?days=7']);
+  // Every grade has its word beside its mark, and a place no robot was in is told from a weak one.
+  await expect(card.locator('[data-signal-legend]')).toHaveText(Object.values({ good: said.grade.good, weak: said.grade.weak, bad: said.grade.bad, dead: said.grade.dead, unknown: said.grade.unknown }));
+  await expect(card.getByText(said.bare)).toBeVisible();
+
+  // One medium at a time: the zones are those of the one shown.
+  const zones = card.locator('[data-signal-zone]');
+  await expect(zones).toHaveCount(2);
+  await expect(zones.nth(0)).toContainText('24 m²');
+  await expect(zones.nth(0)).toContainText('시간당 0.8번 끊김 · 로봇 2대 · -92 dBm');
+  await expect(zones.nth(1)).toContainText(said.zoneBySignal);
+  await zones.nth(0).click();
+  await expect(zones.nth(0)).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => { const at = await mapView(page); return [Math.round(at.x), Math.round(at.y)]; }).toEqual([23, 30]);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/signal-map.png` });
+  await card.getByRole('button', { name: said.media.cellular }).click();
+  await expect(zones).toHaveCount(0);
+  await expect(card.getByText(said.noZones)).toBeVisible();
+
+  // Where reports broke off is asked for only when it is to be shown.
+  await card.getByRole('button', { name: said.media.wifi }).click();
+  await card.getByRole('checkbox').check();
+  await expect.poll(() => asked.filter((path) => path.startsWith('/signal/drops')).length).toBe(1);
+  await card.getByRole('button', { name: '30일', exact: true }).click();
+  await expect.poll(() => asked).toContain('/signal/cells?days=30');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/signal-drops.png` });
+
+  // Folded, the card uncovers the map and the marks stay on it.
+  await card.getByRole('button', { name: said.fold }).click();
+  await expect(zones.first()).toBeHidden();
+  const drawn = () => page.evaluate(() => (window as unknown as { __probeLayoutTest: { signal: { getVisible(): boolean } } }).__probeLayoutTest.signal.getVisible());
+  expect(await drawn()).toBe(true);
+  await card.getByRole('button', { name: said.close }).click();
+  await expect(card).toHaveCount(0);
+  expect(await drawn()).toBe(false);
+});
+
+test('monitor map - a signal map that cannot be read says why, and one with nothing yet is not said to be free of dead zones', async ({ page }) => {
+  let answer: 'down' | 'empty' = 'down';
+  const window = { cell_m: 2, days: 7, every_secs: 600, from_ms: 0, last_ms: null, observed_since_ms: null, map_id: 'm' };
+  await page.route(fleetRoute('signal/'), (route) =>
+    answer === 'down'
+      ? route.fulfill({ status: 503, contentType: 'application/problem+json', body: JSON.stringify({ reason_code: 'fleet.ledger_not_reached', error: 'the ledger is not reached yet' }), headers: { 'access-control-allow-origin': '*' } })
+      : route.fulfill({ json: { cells: [], total_cells: 0, zones: [], total_zones: 0, window }, headers: { 'access-control-allow-origin': '*' } }),
+  );
+  await mockFleetSocket(page, frame({}));
+  await page.goto('/fleet');
+  await page.getByRole('button', { name: ko.map.layers }).click();
+  await page.locator('[data-signal-toggle]').click();
+  await page.keyboard.press('Escape');
+  const card = page.getByTestId('signal-card');
+  await expect(card.getByRole('alert')).toContainText('관제 데이터베이스를 확인하세요');
+  answer = 'empty';
+  await card.getByRole('alert').getByRole('button').click();
+  await expect(card.getByRole('alert')).toHaveCount(0);
+  await expect(card.getByText(ko.signalMap.zonesUnknown)).toBeVisible();
+  await expect(card.getByText(ko.signalMap.noZones)).toHaveCount(0);
 });
 
 test('monitor order tab - a cancelled order that is still listed says what for and which robot it waits for', async ({ page }) => {

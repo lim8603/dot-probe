@@ -30,6 +30,7 @@
 //! the port contract (ADR-001/006).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -63,6 +64,7 @@ use crate::order_retention_config::OrderRetentionConfig;
 use crate::place_check::{Known, Placing, Stretch};
 use crate::robot_handover::{InitIntent, SettingsNotice, SettingsTracker};
 use crate::session::RobotSession;
+use crate::signal_map::SignalNote;
 use crate::site_policy::{LadenCancel, OnMismatch};
 use crate::snapshot::RobotSnapshot;
 use crate::tick_times::{Lap, Phase, TickTimes};
@@ -180,6 +182,9 @@ const COUNTERS_BUFFER: usize = 4096;
 /// Link drops on their way to the ledger. Each ends a gap of seconds, so even
 /// every robot dropping at once fits with room to spare.
 const LINK_DROPS_BUFFER: usize = 4096;
+/// Reports on their way to the signal map. Its keeper only adds them up, so a
+/// few seconds of a large fleet's reports are more than it ever leaves waiting.
+const SIGNAL_BUFFER: usize = 8192;
 const SAFETY_BUFFER: usize = 256;
 
 /// Bound on how long an interrupt send may wait on a saturated Actor command
@@ -255,6 +260,8 @@ enum Command {
     Traffic(u64, Interrupt),
     /// Clear the circuit breaker: a person resumed or settled the work held on this robot.
     ResetBreaker,
+    /// Take a failure off the circuit breaker's count: that work is laid to its place.
+    ForgiveFailure(Uuid),
     /// A person has seen to where the robot says it is: its place is taken again.
     TrustPlace,
     /// Where the fleet knows the robot to have been, more being known now than as it was
@@ -573,6 +580,9 @@ struct RobotActor {
     safety_tx: mpsc::Sender<SafetyEvent>,
     counters_tx: mpsc::Sender<probe_fleet_interface::RobotCounters>,
     link_drops_tx: mpsc::Sender<crate::link_drops::LinkDrop>,
+    signal_notes_tx: mpsc::Sender<SignalNote>,
+    /// Notes for the signal map that found no room, for its keeper to log.
+    signal_lost: Arc<AtomicU64>,
     command_rx: mpsc::Receiver<Command>,
     /// The way the robot is let drive.
     way_rx: watch::Receiver<Vec<Stretch>>,
@@ -671,6 +681,7 @@ impl RobotActor {
                     }
                     Some(Command::Traffic(number, interrupt)) => self.send_traffic(number, interrupt),
                     Some(Command::ResetBreaker) => self.session.reset_failures(),
+                    Some(Command::ForgiveFailure(task)) => self.session.forgive_failure(task),
                     Some(Command::TrustPlace) => {
                         self.session.trust_place();
                         self.publish_report();
@@ -882,7 +893,14 @@ impl RobotActor {
 
         self.tend_stop();
 
+        for note in self.session.take_signal_notes() {
+            self.note_signal(note);
+        }
+
         for drop in self.session.take_link_drops() {
+            if let Some(note) = SignalNote::of_drop(&drop) {
+                self.note_signal(note);
+            }
             // A drop lost here is a gap missing from the dead-spot map, a
             // statistic; a closed channel is a fleet that keeps none.
             if let Err(mpsc::error::TrySendError::Full(drop)) = self.link_drops_tx.try_send(drop) {
@@ -919,6 +937,15 @@ impl RobotActor {
         }
 
         self.publish_report();
+    }
+
+    /// Hands `note` to the keeper of the signal map. One that finds no room is
+    /// counted: the map is a statistic, and the robot does not wait for it.
+    fn note_signal(&self, note: SignalNote) {
+        // A closed channel is a fleet that keeps no map.
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.signal_notes_tx.try_send(note) {
+            self.signal_lost.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     fn publish_report(&self) {
@@ -1049,11 +1076,15 @@ pub struct FleetRuntime {
     /// Written by whoever keeps the counters, read by the tick for the alarm.
     counters_backlog_tx: Option<watch::Sender<crate::fleet_core::CountersBacklog>>,
     counters_backlog_rx: watch::Receiver<crate::fleet_core::CountersBacklog>,
-    /// The map the fleet runs on, for the robots' Actors.
+    /// The map the fleet runs on, for the robots' Actors and the signal map.
     map_tx: watch::Sender<Option<String>>,
     link_drops_tx: mpsc::Sender<crate::link_drops::LinkDrop>,
     /// Taken once by whoever keeps the link drops for the dead-spot map.
     link_drops_rx: Option<mpsc::Receiver<crate::link_drops::LinkDrop>>,
+    signal_notes_tx: mpsc::Sender<SignalNote>,
+    /// Taken once by whoever keeps the signal map.
+    signal_notes_rx: Option<mpsc::Receiver<SignalNote>>,
+    signal_lost: Arc<AtomicU64>,
     /// Fleet-wide Fast Path interrupt bus — Actors subscribe, the Fast Path
     /// broadcasts an emergency stop on it.
     estop_tx: broadcast::Sender<Interrupt>,
@@ -1558,6 +1589,8 @@ struct OwnedRoster {
     drives: HashMap<Uuid, crate::drive_settings::ModelDrive>,
     /// Robot id → the rest of what the model sets, for every robot declared.
     settings: HashMap<Uuid, crate::robot_settings::DeclaredSettings>,
+    /// Robot id → the slots of the model's payload deck, for the robots whose model has any.
+    slots: HashMap<Uuid, Vec<crate::deck::DeclaredSlot>>,
     /// Robot id → the robot's model id, for the robots the roster names one for.
     models: HashMap<Uuid, String>,
     /// Robot id → the model's body and field margin, for the robots whose model
@@ -1586,6 +1619,8 @@ pub struct RobotDeclaration {
     pub drive: crate::drive_settings::ModelDrive,
     /// The rest of what the model sets, handed to the robot in its settings.
     pub settings: crate::robot_settings::DeclaredSettings,
+    /// The slots of the model's payload deck; none for a model that names no slots.
+    pub slots: Vec<crate::deck::DeclaredSlot>,
     /// The robot's model (Solution `robot_models.id`), which says where it may
     /// wait. `None` from a Solution that does not send it. See ADR-104.
     pub model_id: Option<String>,
@@ -1659,6 +1694,7 @@ impl FleetRuntime {
         let (counters_backlog_tx, counters_backlog_rx) =
             watch::channel(crate::fleet_core::CountersBacklog::default());
         let (link_drops_tx, link_drops_rx) = mpsc::channel(LINK_DROPS_BUFFER);
+        let (signal_notes_tx, signal_notes_rx) = mpsc::channel(SIGNAL_BUFFER);
         let estop_latch = Arc::new(EstopLatch::default());
         let fast_path = tokio::spawn(fast_path_loop(safety_rx, Arc::clone(&safety_log)));
 
@@ -1683,6 +1719,9 @@ impl FleetRuntime {
             map_tx: watch::channel(None).0,
             link_drops_tx,
             link_drops_rx: Some(link_drops_rx),
+            signal_notes_tx,
+            signal_notes_rx: Some(signal_notes_rx),
+            signal_lost: Arc::default(),
             estop_tx,
             estop_latch,
             standing: Box::default(),
@@ -1799,7 +1838,8 @@ impl FleetRuntime {
         }
     }
 
-    /// Tells each robot's Actor the map the fleet runs on, where that changed.
+    /// Tells each robot's Actor and the signal map the map the fleet runs on,
+    /// where that changed.
     fn tell_map(&self) {
         let map = self.core.layout().map(|layout| layout.map.clone());
         self.map_tx.send_if_modified(|told| {
@@ -1807,6 +1847,12 @@ impl FleetRuntime {
             *told = map;
             changed
         });
+    }
+
+    /// The map the fleet runs on, now and as it changes.
+    #[must_use]
+    pub fn map_told(&self) -> watch::Receiver<Option<String>> {
+        self.map_tx.subscribe()
     }
 
     /// Drop a reserved swap and keep the current world. Returns the hash that was
@@ -1896,6 +1942,7 @@ impl FleetRuntime {
             HashMap::with_capacity(roster.len());
         let mut next_settings: HashMap<Uuid, crate::robot_settings::DeclaredSettings> =
             HashMap::new();
+        let mut next_slots: HashMap<Uuid, Vec<crate::deck::DeclaredSlot>> = HashMap::new();
         let mut next_models: HashMap<Uuid, String> = HashMap::with_capacity(roster.len());
         let mut next_footprints: HashMap<Uuid, crate::node_pairs::Footprint> = HashMap::new();
         let mut unsized_serials: Vec<String> = Vec::new();
@@ -1925,6 +1972,9 @@ impl FleetRuntime {
             }
             next_drives.insert(id, declaration.drive);
             next_settings.insert(id, declaration.settings);
+            if !declaration.slots.is_empty() {
+                next_slots.insert(id, declaration.slots);
+            }
             if let Some(footprint) = declaration.footprint {
                 next_footprints.insert(id, footprint);
             }
@@ -1948,16 +1998,11 @@ impl FleetRuntime {
         previous.deviations = next_deviations;
         previous.drives = next_drives;
         previous.settings = next_settings;
+        previous.slots = next_slots;
         previous.models = next_models;
         previous.footprints = next_footprints;
         previous.hash = hash.map(str::to_owned);
-        if !unsized_serials.is_empty() {
-            unsized_serials.sort_unstable();
-            tracing::info!(
-                robots = ?unsized_serials,
-                "robot model has no size: the default off-graph tolerance applies"
-            );
-        }
+        Self::log_unsized(unsized_serials);
 
         self.roster_heard = true;
         self.rebuild_declared();
@@ -1979,6 +2024,17 @@ impl FleetRuntime {
 
         outcome.deferred = self.active_mission_count();
         outcome
+    }
+
+    /// Logs the `serials` of a roster's robots whose model has no size.
+    fn log_unsized(mut serials: Vec<String>) {
+        if !serials.is_empty() {
+            serials.sort_unstable();
+            tracing::info!(
+                robots = ?serials,
+                "robot model has no size: the default off-graph tolerance applies"
+            );
+        }
     }
 
     /// Tells the core which robots the rosters name now, and of those of `robots` none
@@ -2101,6 +2157,11 @@ impl FleetRuntime {
                             deviation,
                             drive,
                             model,
+                            deck: r
+                                .slots
+                                .get(id)
+                                .map(|slots| crate::deck::handed(slots))
+                                .unwrap_or_default(),
                         },
                     )
                 })
@@ -2186,13 +2247,14 @@ impl FleetRuntime {
         let carriers = self
             .rosters
             .values()
-            .flat_map(|r| r.drives.iter())
-            .map(|(id, model)| {
+            .flat_map(|r| r.drives.iter().map(move |(id, model)| (r, id, model)))
+            .map(|(roster, id, model)| {
                 (
                     *id,
                     crate::payload_fit::Carrier {
                         accepts: model.accepts.clone(),
                         max_payload_kg: model.max_payload_kg,
+                        slots: roster.slots.get(id).cloned().unwrap_or_default(),
                     },
                 )
             })
@@ -2690,14 +2752,24 @@ impl FleetRuntime {
         self.core.take_payload_marks()
     }
 
-    /// A person says whether `robot` carries a payload. See
-    /// [`FleetCore::settle_payload`].
+    /// What each slot of `robot` holds. See [`FleetCore::deck_of`].
+    #[must_use]
+    pub fn deck_of(&self, robot: Uuid) -> Vec<crate::fleet_core::SlotAboard> {
+        self.core.deck_of(robot)
+    }
+
+    /// A person says whether `robot` carries a payload, and what each of its slots holds by
+    /// it is returned. See [`FleetCore::settle_payload`].
     ///
     /// # Errors
     /// [`SettlePayloadError::UnknownRobot`] for a robot this fleet does not
     /// hold, and [`SettlePayloadError::Busy`] as
     /// [`FleetCore::settle_payload`] refuses.
-    pub fn settle_payload(&mut self, robot: Uuid, aboard: bool) -> Result<(), SettlePayloadError> {
+    pub fn settle_payload(
+        &mut self,
+        robot: Uuid,
+        aboard: bool,
+    ) -> Result<Vec<crate::fleet_core::SlotMark>, SettlePayloadError> {
         if !self.handles.iter().any(|h| h.robot_id == robot) {
             return Err(SettlePayloadError::UnknownRobot);
         }
@@ -3429,10 +3501,15 @@ impl FleetRuntime {
     /// [`Self::reset_breaker`] for a caller that cannot wait: a full command
     /// queue leaves the breaker as it is and says so.
     fn clear_breaker_now(&self, robot: Uuid) {
+        self.tell_breaker(robot, Command::ResetBreaker);
+    }
+
+    /// Gives `robot`'s actor `command` for its breaker, unless its queue is full.
+    fn tell_breaker(&self, robot: Uuid, command: Command) {
         let Some(handle) = self.handles.iter().find(|h| h.robot_id == robot) else {
             return;
         };
-        if handle.command_tx.try_send(Command::ResetBreaker).is_err() {
+        if handle.command_tx.try_send(command).is_err() {
             tracing::warn!(%robot, "circuit breaker not cleared: the robot's actor did not take the command");
         }
     }
@@ -3953,6 +4030,8 @@ impl FleetRuntime {
             safety_tx: self.safety_tx.clone(),
             counters_tx: self.counters_tx.clone(),
             link_drops_tx: self.link_drops_tx.clone(),
+            signal_notes_tx: self.signal_notes_tx.clone(),
+            signal_lost: Arc::clone(&self.signal_lost),
             command_rx,
             way_rx,
             map_rx,
@@ -4262,12 +4341,12 @@ impl FleetRuntime {
     }
 
     /// Whether each robot carries a payload now, for the console. See
-    /// [`FleetCore::payload_judgements`].
+    /// [`FleetCore::payloads_shown`].
     #[must_use]
-    pub fn payload_judgements(
+    pub fn payloads_shown(
         &self,
     ) -> std::collections::HashMap<Uuid, crate::payload_hold::PayloadJudgement> {
-        self.core.payload_judgements()
+        self.core.payloads_shown()
     }
 
     /// The planned node chain for a robot's in-flight routed task, for the fanout.
@@ -4329,6 +4408,15 @@ impl FleetRuntime {
         self.core.cancel_waits_for(record)
     }
 
+    /// See [`FleetCore::given_again`].
+    #[must_use]
+    pub fn given_again(
+        &self,
+        record: &crate::order_manager::OrderRecord,
+    ) -> Option<crate::wire::GivenAgain> {
+        self.core.given_again(record.missions())
+    }
+
     /// See [`FleetCore::retire_on_commit`].
     pub fn retire_on_commit(&mut self) {
         self.core.retire_on_commit();
@@ -4345,6 +4433,13 @@ impl FleetRuntime {
     /// reads them. Dropping the receiver keeps none. See ADR-110.
     pub fn take_link_drops_rx(&mut self) -> Option<mpsc::Receiver<crate::link_drops::LinkDrop>> {
         self.link_drops_rx.take()
+    }
+
+    /// Takes what the robot actors note for the signal map: the notes, and how many
+    /// found no room on the way. `None` after the first call.
+    pub fn take_signal_notes_rx(&mut self) -> Option<(mpsc::Receiver<SignalNote>, Arc<AtomicU64>)> {
+        let notes = self.signal_notes_rx.take()?;
+        Some((notes, Arc::clone(&self.signal_lost)))
     }
 
     /// The robots' counter rows as they come, taken once by whoever keeps the
@@ -4651,7 +4746,12 @@ impl FleetRuntime {
                     reported_alarms: report.snapshot.reported_alarms.clone(),
                     frame_alarms: report.snapshot.frame_alarms().to_vec(),
                     reported_fault: report.snapshot.fault,
-                    reported_load: report.snapshot.load,
+                    reported_load: crate::deck::load_of_all(
+                        report.snapshot.handover.announce.as_ref(),
+                        report.snapshot.load,
+                        &report.snapshot.slot_loads,
+                    ),
+                    reported_slot_loads: report.snapshot.slot_loads.clone(),
                     last_scan: report.snapshot.last_scan.clone(),
                     doors_left_open: report.snapshot.doors_left_open.clone(),
                     system_reset_refusals: report.snapshot.system_reset_refusals.clone(),
@@ -4867,6 +4967,9 @@ impl FleetRuntime {
         let missions_completed = self.core.finish_tick();
         for robot in self.core.take_mission_successes() {
             self.clear_breaker_now(robot);
+        }
+        for (robot, task) in self.core.take_failures_forgiven() {
+            self.tell_breaker(robot, Command::ForgiveFailure(task));
         }
         tick_lap.end(Phase::Tick);
 
@@ -5884,6 +5987,7 @@ mod tests {
             frame_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
             reported_load: None,
+            reported_slot_loads: Vec::new(),
             last_scan: None,
             doors_left_open: Vec::new(),
             system_reset_refusals: Vec::new(),
@@ -5938,6 +6042,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }],
@@ -6003,6 +6108,7 @@ mod tests {
             frame_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
             reported_load: None,
+            reported_slot_loads: Vec::new(),
             last_scan: None,
             doors_left_open: Vec::new(),
             system_reset_refusals: Vec::new(),
@@ -6099,6 +6205,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -6338,6 +6445,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -6396,6 +6504,7 @@ mod tests {
             deviation: None,
             drive: crate::drive_settings::ModelDrive::default(),
             settings: crate::robot_settings::DeclaredSettings::default(),
+            slots: Vec::new(),
             model_id: None,
             footprint: None,
         }]
@@ -6519,6 +6628,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -6552,6 +6662,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }],
@@ -6593,6 +6704,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }],
@@ -6773,6 +6885,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -6808,6 +6921,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -6846,6 +6960,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -6891,6 +7006,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -6938,6 +7054,7 @@ mod tests {
                 ..crate::drive_settings::ModelDrive::default()
             },
             settings: crate::robot_settings::DeclaredSettings::default(),
+            slots: Vec::new(),
             model_id: Some("model-1".to_owned()),
             footprint: Some(crate::node_pairs::Footprint {
                 length_m: 1.2,
@@ -9714,6 +9831,7 @@ mod tests {
                     software_features: Vec::new(),
                     counters_chain_id: String::new(),
                     host_id: String::new(),
+                    slots: Vec::new(),
                 })
                 .unwrap();
             Self {
@@ -9805,6 +9923,15 @@ mod tests {
         }
 
         fn declare(&mut self, settings: crate::robot_settings::DeclaredSettings) {
+            self.declare_with(settings, Vec::new());
+        }
+
+        /// As [`declare`](Self::declare), of a model with `slots`.
+        fn declare_with(
+            &mut self,
+            settings: crate::robot_settings::DeclaredSettings,
+            slots: Vec<crate::deck::DeclaredSlot>,
+        ) {
             let roster = vec![RobotDeclaration {
                 serial_number: "SIM-07".to_owned(),
                 robot_id: self.id,
@@ -9816,6 +9943,7 @@ mod tests {
                 }),
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings,
+                slots,
                 model_id: None,
                 footprint: None,
             }];
@@ -9823,6 +9951,11 @@ mod tests {
         }
 
         fn announce(&self, boot: &str, features: &[&str]) {
+            self.announce_slots(boot, features, &[]);
+        }
+
+        /// As [`announce`](Self::announce), naming `slots`.
+        fn announce_slots(&self, boot: &str, features: &[&str], slots: &[&str]) {
             self.announces
                 .send(probe_fleet_interface::RobotAnnounce {
                     unsaid: Vec::new(),
@@ -9839,6 +9972,7 @@ mod tests {
                     software_features: features.iter().map(|f| (*f).to_owned()).collect(),
                     counters_chain_id: String::new(),
                     host_id: String::new(),
+                    slots: slots.iter().map(|slot| (*slot).to_owned()).collect(),
                 })
                 .unwrap();
         }
@@ -10006,6 +10140,105 @@ mod tests {
         assert_eq!(robot.alarm(SETTINGS_UNSUPPORTED_CODE), None);
         assert_eq!(robot.alarm(SETTINGS_UNDELIVERED_CODE), None);
 
+        robot.runtime.shutdown().await;
+    }
+
+    /// The faces of a model's slots go to a robot that works by slots. One that does not is
+    /// handed what it was before, under the hash of that, and is sent nothing for them.
+    #[tokio::test]
+    async fn a_deck_goes_only_to_a_robot_that_works_by_slots() {
+        use probe_fleet_interface::handover::features::{PAYLOAD_SLOTS, SETTINGS_MODEL};
+
+        let fork = || declared_settings(serde_json::json!({ "fork": { "wait_ms": 30_000 } }));
+        let slots = |faces: &[&[i32]]| -> Vec<crate::deck::DeclaredSlot> {
+            faces
+                .iter()
+                .zip(1..)
+                .map(|(faces, n)| crate::deck::DeclaredSlot {
+                    id: format!("A{n}"),
+                    enabled: true,
+                    body_offset: None,
+                    transfer_mrad: faces.to_vec(),
+                })
+                .collect()
+        };
+        let mut robot = SetRobot::declared(fork(), &[SETTINGS_MODEL]);
+        ticks(&mut robot.runtime).await;
+        let before = robot.sent_hash();
+        robot.holds("boot-1", Some(before.clone()));
+        for faces in [&[&[][..], &[]], &[&[1_571][..], &[]]] {
+            robot.declare_with(fork(), slots(faces));
+            for _ in 0..3 {
+                ticks(&mut robot.runtime).await;
+            }
+            assert_eq!(robot.sent_hash(), before, "{faces:?}");
+            assert!(robot.syncs.lock().unwrap().is_empty(), "nothing new to it");
+        }
+        assert_eq!(robot.alarm(SETTINGS_UNDELIVERED_CODE), None);
+        assert_eq!(robot.alarm(SETTINGS_REFUSED_CODE), None);
+
+        robot.announce("boot-2", &[SETTINGS_MODEL, PAYLOAD_SLOTS]);
+        ticks(&mut robot.runtime).await;
+        let init = robot.inits.lock().unwrap().last().cloned().unwrap();
+        let settings = init.robot_settings.expect("said");
+        let faces: Vec<_> = (settings.deck.iter())
+            .map(|slot| (slot.slot.as_str(), slot.transfer_mrad.as_slice()))
+            .collect();
+        assert_eq!(faces, [("A1", &[1_571][..]), ("A2", &[])]);
+        assert_eq!(init.robot_settings_hash, settings.hash());
+        assert_ne!(settings.hash(), before);
+
+        robot.runtime.shutdown().await;
+    }
+
+    /// What a robot's report says of each slot reaches the judgement of that slot, once the
+    /// robot names the slots of its model; named otherwise, they are the robot's no more and
+    /// an alarm says so.
+    #[tokio::test]
+    async fn what_each_slot_reads_comes_with_the_robots_report() {
+        use crate::fleet_core::DECK_MISMATCH_CODE;
+        use probe_fleet_interface::SlotLoad;
+        use probe_fleet_interface::handover::features::PAYLOAD_SLOTS;
+
+        let deck = ["A1", "A2"].map(|id| crate::deck::DeclaredSlot {
+            id: id.to_owned(),
+            enabled: id == "A1",
+            body_offset: None,
+            transfer_mrad: Vec::new(),
+        });
+        let nothing = || declared_settings(serde_json::json!({}));
+        let mut robot = SetRobot::declared(nothing(), &[]);
+        robot.declare_with(nothing(), deck.to_vec());
+        let reads = |robot: &SetRobot| {
+            let mut frame = probe_fleet_interface::RobotStateUpdated::new(
+                robot.id,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            );
+            frame.handover.boot_id = Some("boot-2".to_owned());
+            frame.slot_loads = vec![
+                SlotLoad::new("A1", Some(false)),
+                SlotLoad::new("A2", Some(true)),
+            ];
+            robot.states.send(frame).unwrap();
+        };
+        robot.announce_slots("boot-2", &[PAYLOAD_SLOTS], &["A1", "A2"]);
+        reads(&robot);
+        ticks(&mut robot.runtime).await;
+        let shown = robot.runtime.deck_of(robot.id);
+        let read: Vec<_> = shown.iter().map(|s| (s.slot.as_str(), s.reads)).collect();
+        assert_eq!(read, [("A1", Some(false)), ("A2", Some(true))]);
+        let states = robot.runtime.robot_states();
+        assert_eq!(states[0].reported_load, Some(true), "one of them is full");
+        assert_eq!(robot.alarm(DECK_MISMATCH_CODE), None);
+
+        robot.announce_slots("boot-2", &[PAYLOAD_SLOTS], &["A1"]);
+        ticks(&mut robot.runtime).await;
+        assert!(robot.runtime.deck_of(robot.id).is_empty());
+        let params = robot.alarm(DECK_MISMATCH_CODE).expect("the slots differ");
+        assert_eq!(params["model_only"], "A2");
         robot.runtime.shutdown().await;
     }
 
@@ -10346,6 +10579,7 @@ mod tests {
                 ],
                 counters_chain_id: String::new(),
                 host_id: String::new(),
+                slots: Vec::new(),
             })
             .unwrap();
         for _ in 0..20 {
@@ -10943,6 +11177,7 @@ mod tests {
                 deviation: settings.deviation,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -11034,6 +11269,7 @@ mod tests {
                     ..ModelDrive::default()
                 },
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }],
@@ -11109,6 +11345,7 @@ mod tests {
                 deviation: None,
                 drive: model.clone(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }],
@@ -11242,6 +11479,7 @@ mod tests {
                 deviation: held.deviation,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }],
@@ -11416,6 +11654,7 @@ mod tests {
                 deviation: settings.deviation,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -11517,6 +11756,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: Some(crate::node_pairs::Footprint {
                     length_m: 1.0,

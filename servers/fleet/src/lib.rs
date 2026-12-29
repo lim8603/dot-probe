@@ -30,6 +30,7 @@ pub mod clock_tolerance_config;
 pub mod comms_config;
 #[cfg(feature = "serve")]
 pub mod conduit_broker;
+pub mod deck;
 pub mod dock_fit;
 pub mod drive_settings;
 pub mod drive_shadow;
@@ -60,6 +61,8 @@ pub mod ledger_payload_moves;
 pub mod ledger_restore;
 #[cfg(feature = "serve")]
 pub mod ledger_retention;
+#[cfg(feature = "serve")]
+pub mod ledger_slots;
 #[cfg(feature = "serve")]
 pub mod ledger_stream;
 pub mod link_drops;
@@ -108,6 +111,7 @@ pub mod runtime;
 pub mod serve;
 pub mod service_session;
 pub mod session;
+pub mod signal_map;
 pub mod site_policy;
 pub mod snapshot;
 pub mod stamped;

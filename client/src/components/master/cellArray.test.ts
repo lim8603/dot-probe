@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  type CellArray,
   LOAD_SLOT_LIMITS,
   MAX_DIM,
   acceptedPayloads,
@@ -205,6 +206,44 @@ describe('cellArray', () => {
     });
     // Empty values are omitted; sending `null` would pin "none" as a value.
     expect(json.cells[1]).toEqual({ id: 'A2', row: 0, col: 1, level: 0, enabled: true });
+  });
+
+  it('carries where a robot slot sits and its faces through read, resize, levels, mode switch and save', () => {
+    const place = { body_offset: { x_mm: -350, y_mm: 0, z_mm: 620 }, transfer_mrad: [1_571, -1_571] };
+    const stored = {
+      rows: 1,
+      cols: 2,
+      levels: 1,
+      cells: [
+        { id: 'A1', row: 0, col: 0, level: 0, enabled: true },
+        { id: 'rear', row: 0, col: 1, level: 0, enabled: true, ...place },
+      ],
+    };
+    const read = parseCellArray(stored);
+    expect(serializeCellArray(read)).toEqual(stored);
+    const rear = (arr: CellArray) => serializeCellArray(arr).cells.find((c) => c.col === 1 && c.level === 0);
+    expect(rear(updateCell(read, 'rear', { label: 'back' }))).toMatchObject({ label: 'back', ...place });
+    expect(rear(resizeCellArray(read, 2, 3, 1))).toMatchObject({ id: 'rear', ...place });
+    expect(rear(resizeCellArray(read, 1, 2, 2))).toMatchObject({ id: 'A2-L1', ...place });
+    expect(rear(setCellMode(read, 'list'))).toMatchObject({ id: 'P2', ...place });
+    expect(rear(setAllPayloads(read, ['p-1']))).toMatchObject(place);
+  });
+
+  it('keeps the place of a model with one slot, and leaves it unmeasured where several collapse into one', () => {
+    const place = { body_offset: { x_mm: 100, y_mm: 0, z_mm: 500 }, transfer_mrad: [0] };
+    const one = updateCell(fromDims(1, 1, 1), 'A1', place);
+    expect(singleLoadSlot(one).cells[0]).toMatchObject(place);
+    const collapsed = serializeCellArray(singleLoadSlot(updateCell(fromDims(1, 2, 1), 'A1', place))).cells[0];
+    expect(collapsed).not.toHaveProperty('body_offset');
+    expect(collapsed).not.toHaveProperty('transfer_mrad');
+  });
+
+  it('reads a place only when all three axes are there, zeros included, and each face once', () => {
+    const read = (cell: object) =>
+      parseCellArray({ rows: 1, cols: 1, levels: 1, cells: [{ id: 'A1', row: 0, col: 0, level: 0, ...cell }] }).cells[0];
+    expect(read({ body_offset: { x_mm: 1, y_mm: 2 } }).body_offset).toBeNull();
+    expect(read({ body_offset: { x_mm: 0, y_mm: 0, z_mm: 0 } }).body_offset).toEqual({ x_mm: 0, y_mm: 0, z_mm: 0 });
+    expect(read({ transfer_mrad: [1_571, 1_571, 'left'] }).transfer_mrad).toEqual([1_571]);
   });
 
   // `0, 0, 0` is a measurement at the contact node, not "never measured".
