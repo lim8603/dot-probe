@@ -301,6 +301,37 @@ async fn the_stops_outlive_a_restart_at_every_stage() {
     clear().await;
     resumed_before_the_robots_came(&ledger).await;
     clear().await;
+    a_run_that_lost_the_lease(&ledger).await;
+    clear().await;
+}
+
+/// A run of a pair whose lease passed to the other keeps no change of a stop: a release made
+/// at it does not end the stop the new holder has in force. It says so, as of any change not
+/// kept.
+async fn a_run_that_lost_the_lease(ledger: &Ledger) {
+    const TTL: Duration = Duration::from_secs(30);
+    let pass = async |holder: Uuid| {
+        let seen = ledger.lease_holder().await.unwrap().map(|h| h.renewals);
+        let taken = ledger.try_take_lease(holder, "host-t", TTL, seen).await;
+        assert!(taken.unwrap().is_some());
+    };
+    let old = Uuid::new_v4();
+    pass(old).await;
+    let latch = run(&ledger.clone().fenced_by(old)).await;
+    latch.stop(StopScope::Fleet, LatchCause::Unknown, StoppedBy::unknown());
+    assert!(eventually(async || latch.next_unkept().is_none()).await);
+    assert!(!latch.is_not_kept());
+
+    pass(Uuid::new_v4()).await;
+    let admin = person("admin-1", "Administrator");
+    latch.release(None, admin).unwrap();
+    assert!(
+        eventually(async || latch.is_not_kept()).await,
+        "the release was kept"
+    );
+    assert!(latch.next_unkept().is_some());
+    let latch = run(ledger).await;
+    assert_eq!((of(&latch, A), of(&latch, B)), ("stopped", "stopped"));
 }
 
 /// Released and resumed by a run that knew no robot yet, a stop still lets go of those it

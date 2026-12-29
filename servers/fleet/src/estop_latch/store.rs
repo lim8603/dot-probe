@@ -10,7 +10,7 @@ use super::{
     Deed, EstopLatch, LatchCause, LatchWrite, Person, StopActorKind, StopScope, StoppedBy, Stored,
     StoredStop,
 };
-use crate::ledger::{Intake, Ledger};
+use crate::ledger::{Intake, Ledger, not_the_holder};
 
 /// Marks `latch` unread when `intake` has a database to read it from. Called
 /// before the fleet starts work, so no tick runs on a latch it has not read.
@@ -25,7 +25,8 @@ const RETRY: Duration = Duration::from_secs(5);
 
 /// Once the fleet database is reached: reads the stored stops back, then
 /// writes every change this run makes, retrying until each is kept. A fleet
-/// without a database holds its stops for this run only.
+/// without a database holds its stops for this run only. A run of a pair whose
+/// lease passed to the other keeps no more: the stops are the new holder's.
 pub fn spawn_keeper(intake: &Intake, latch: Arc<EstopLatch>) {
     let mut reached = match intake {
         Intake::Ledger(ledger) => watch::channel(Some(ledger.clone())).1,
@@ -61,6 +62,13 @@ pub fn spawn_keeper(intake: &Intake, latch: Arc<EstopLatch>) {
         loop {
             while let Some((number, write)) = latch.next_unkept() {
                 if let Err(e) = save(&ledger, &write).await {
+                    if not_the_holder(&e) {
+                        tracing::error!(
+                            "emergency stop change not kept: {e}; the fleet that holds it goes by its own"
+                        );
+                        latch.note_saved(false);
+                        return;
+                    }
                     tracing::error!(
                         "emergency stop change not kept ({e}); a restart would not see it yet"
                     );
@@ -175,7 +183,7 @@ async fn load(ledger: &Ledger) -> Result<Stored, sqlx::Error> {
 
 /// Writes one change. Written twice, as after an answer that got lost, it changes nothing.
 async fn save(ledger: &Ledger, write: &LatchWrite) -> Result<(), sqlx::Error> {
-    let mut tx = ledger.pool().begin().await?;
+    let mut tx = ledger.begin_fenced().await?;
     match write {
         LatchWrite::Stopped(stop) => {
             let cause =
@@ -262,7 +270,7 @@ async fn save(ledger: &Ledger, write: &LatchWrite) -> Result<(), sqlx::Error> {
             .await?;
         }
     }
-    tx.commit().await
+    ledger.commit_fenced(tx).await
 }
 
 fn signed(ms: u64) -> i64 {

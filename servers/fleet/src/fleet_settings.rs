@@ -194,18 +194,20 @@ pub async fn load<T: DeserializeOwned>(
 ///
 /// # Errors
 ///
-/// Any database error.
+/// Any database error, or [`NOT_THE_HOLDER`](crate::ledger::NOT_THE_HOLDER) on a fenced
+/// ledger whose lease is another run's.
 pub async fn save<T: Serialize>(ledger: &Ledger, key: &str, value: &T) -> Result<(), sqlx::Error> {
     let value = serde_json::to_value(value).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    let mut tx = ledger.begin_fenced().await?;
     sqlx::query(
         "INSERT INTO ledger.fleet_settings (key, value) VALUES ($1, $2)
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
     )
     .bind(key)
     .bind(value)
-    .execute(ledger.pool())
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    ledger.commit_fenced(tx).await
 }
 
 /// Writes `value` under `key` unless a value is already there, and returns
@@ -214,21 +216,24 @@ pub async fn save<T: Serialize>(ledger: &Ledger, key: &str, value: &T) -> Result
 ///
 /// # Errors
 ///
-/// Any database error.
+/// Any database error, or [`NOT_THE_HOLDER`](crate::ledger::NOT_THE_HOLDER) on a fenced
+/// ledger whose lease is another run's.
 pub async fn save_if_absent<T: Serialize + DeserializeOwned>(
     ledger: &Ledger,
     key: &str,
     value: &T,
 ) -> Result<Option<T>, sqlx::Error> {
     let encoded = serde_json::to_value(value).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    let mut tx = ledger.begin_fenced().await?;
     sqlx::query(
         "INSERT INTO ledger.fleet_settings (key, value) VALUES ($1, $2)
          ON CONFLICT (key) DO NOTHING",
     )
     .bind(key)
     .bind(encoded)
-    .execute(ledger.pool())
+    .execute(&mut *tx)
     .await?;
+    ledger.commit_fenced(tx).await?;
     load(ledger, key).await
 }
 
