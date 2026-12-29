@@ -6,7 +6,9 @@ use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
 
 use super::*;
 use crate::ids::MissionId;
-use crate::payload_hold::{EndReason, Grounds, HeldOutcome, PayloadEvidence};
+use crate::payload_hold::{
+    EndReason, Grounds, HeldOutcome, HoldError, PayloadEvidence, PayloadFound,
+};
 
 /// The robot of `site` with the first of `steps` done for an order and nothing more of it out,
 /// and sent on a drive of another order's. Returns the first order's mission and the drive.
@@ -181,5 +183,71 @@ fn a_failed_handshake_is_told_by_the_sensor_of_its_own_slot() {
         assert_eq!(evidence_of(judged.at.grounds), Some(evidence), "{read:?}");
         let ending = site.core.order_place(&[mission]);
         assert_eq!(evidence_of(ending.grounds), Some(evidence), "{read:?}");
+    }
+}
+
+/// A payload people take off is known to be gone as soon as its slot reads empty, while the
+/// robot goes on with its other work: that is neither held nor stopped for it.
+#[test]
+fn a_held_payload_taken_off_is_noticed_while_the_robot_does_other_work() {
+    let mut site = Site::new();
+    let (first, drive) = drives_for_another(&mut site, pick_and_drop(), "pick");
+    let (cause, outcome) = (EndReason::HeldByPerson, HeldOutcome::MissionFailed);
+    site.core.try_hold(first, cause, outcome).expect("held");
+    for (read, now) in [(Some(true), Present), (Some(false), Unknown)] {
+        site.reads = vec![("A1", read), ("A2", None)];
+        let mut input = site.input();
+        input.reported_task = Some(drive);
+        input.reported_executing = Some(drive);
+        site.core.begin_tick(&[input]);
+        site.core.finish_tick();
+        assert_eq!(site.core.held()[&first].judgement, now, "{read:?}");
+    }
+    assert_eq!(site.core.held().len(), 1, "the other work is not held");
+    assert_eq!(site.core.task_robot.get(&drive), Some(&site.robot));
+    assert!(is_on_the_way_of(&site, drive));
+}
+
+/// Work held in a drop its robot was told no slot for, beside a payload an earlier order left in
+/// A1, which is read there; the sensor of A2 reads `read`.
+fn held_in_no_known_slot(read: Option<bool>) -> (Site, MissionId) {
+    let mut site = Site::new();
+    site.runs("LEFT", vec![(Pick, "M")], "A1", None);
+    let (sent, _) = site.runs("TWO", pick_and_drop(), "", Some("drop"));
+    let drop = sent.last().expect("the drop").task_uuid;
+    site.core.confirm_dispatch(drop, site.robot);
+    let mission = site.core.mission_of_task(drop).expect("its mission");
+    let (cause, outcome) = (EndReason::HeldByPerson, HeldOutcome::MissionFailed);
+    site.core.try_hold(mission, cause, outcome).expect("held");
+    site.reads = vec![("A1", Some(true)), ("A2", read)];
+    site.tick();
+    (site, mission)
+}
+
+/// A payload in a slot nobody was told is not taken to be aboard for what another slot holds,
+/// and is where a slot reads loaded that nothing accounts for.
+#[test]
+fn a_payload_in_no_known_slot_is_not_read_aboard_by_that_of_another() {
+    for (read, now) in [
+        (Some(false), Unknown),
+        (None, Unknown),
+        (Some(true), Present),
+    ] {
+        let (site, mission) = held_in_no_known_slot(read);
+        assert_eq!(site.core.held()[&mission].judgement, now, "{read:?}");
+    }
+}
+
+/// Nor is a person's word that it was put down refused for what another slot holds.
+#[test]
+fn a_person_may_say_a_payload_is_put_down_beside_another() {
+    for (read, taken) in [(Some(false), true), (Some(true), false)] {
+        let (mut site, mission) = held_in_no_known_slot(read);
+        let inputs = [site.input()];
+        let found = Some(PayloadFound::AtEquipment);
+        let said = site.core.resume_from(mission.as_uuid(), found, &inputs);
+        let refused = said == Err(HoldError::PayloadReadAboard);
+        let case = format!("{read:?}: {said:?}");
+        assert_eq!((said.is_ok(), refused), (taken, !taken), "{case}");
     }
 }

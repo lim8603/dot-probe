@@ -1021,7 +1021,8 @@ impl FleetCore {
     /// out of contact read last: nothing has told since that the payload came off. One not heard
     /// since the fleet started has read nothing the fleet knows of.
     ///
-    /// A robot that works by slots is asked of the slot the drop is out of.
+    /// A robot that works by slots is asked of the slot the drop is out of
+    /// ([`Self::reads_in_hand`]).
     fn check_against_sensor(
         &self,
         mission: MissionId,
@@ -1035,19 +1036,17 @@ impl FleetCore {
             return Err(HoldError::NotConfirmedAboard);
         }
         let slot = self.in_hand(mission, robot).slot();
-        let slot = slot.as_deref();
-        let last = || {
-            let loaded = slot.is_none() && self.last_read_loaded.contains(&robot);
-            loaded.then_some(true)
-        };
-        let reads = input.and_then(|i| match slot {
+        let whole = slot.is_none() && self.slots_of(robot).is_none();
+        let last = || (whole && self.last_read_loaded.contains(&robot)).then_some(true);
+        let reads = input.and_then(|i| match slot.as_deref() {
             Some(slot) => {
                 let mut slots = i.reported_slot_loads.iter();
                 slots.find(|read| read.slot == slot)?.load
             }
-            None => i.reported_load,
+            None => i.reported_load.filter(|_| whole),
         });
-        let reads = reads.or_else(|| self.reads(robot, slot)).or_else(last);
+        let reads = reads.or_else(|| self.reads_in_hand(robot, mission));
+        let reads = reads.or_else(last);
         if found == Some(PayloadFound::AtEquipment) && reads == Some(true) {
             return Err(HoldError::PayloadReadAboard);
         }
@@ -1391,7 +1390,7 @@ impl FleetCore {
         let aboard = if hold.put_away == Some(PutAway::PutOff) {
             self.still_aboard(mission, hold)
         } else {
-            self.reads_payload_aboard(mission, hold.robot) != Some(false)
+            self.reads_in_hand(hold.robot, mission) != Some(false)
         };
         if !aboard {
             return Err(Some(NotPutAway::NotAboard));
@@ -1982,9 +1981,11 @@ impl FleetCore {
     /// the robot, which the mission's progress cannot tell from inside the step. And it reads
     /// one aboard past the drop that was to put it down, of work set aside for something else.
     ///
-    /// Only a robot on no task is read: one still on its step may be mid
+    /// Only a robot on no task of the mission is read: one still on its step may be mid
     /// transfer, and its ending says more (see
-    /// [`take_late_ending`](Self::take_late_ending)). One that reads empty where the
+    /// [`take_late_ending`](Self::take_late_ending)). At other work a robot that works by slots
+    /// is read all the same, where the slot of the payload is known: that work is on another.
+    /// One that reads empty where the
     /// hold has the payload aboard leaves nobody knowing where it is, until the
     /// sensor reads it again: people may have taken it off, or the sensor may be
     /// wrong. It does not close the hold, which would end the order with its
@@ -2010,10 +2011,14 @@ impl FleetCore {
                 };
                 let of_it = |i: &&RobotInput| i.robot_id == hold.robot && !i.silent;
                 let robot = inputs.iter().find(of_it)?;
-                let slot = self.in_hand(*mission, hold.robot).slot();
-                let load = self
-                    .reads(hold.robot, slot.as_deref())
-                    .filter(|_| robot.reported_task.is_none())?;
+                let apart = |task: Uuid| {
+                    let slot = self.in_hand(*mission, hold.robot).slot();
+                    let by_slot = self.slots_of(hold.robot).is_some() && slot.is_some();
+                    by_slot && !self.is_or_was_of(*mission, task)
+                };
+                let load = Some(robot)
+                    .filter(|robot| robot.reported_task.is_none_or(apart))
+                    .and_then(|_| self.reads_in_hand(hold.robot, *mission))?;
                 let no_pick = || live.is_some_and(crate::payload_hold::has_yet_to_pick);
                 let mut refused = hold.refused.iter();
                 let for_it = refused.any(|refused| refused.reason == ALREADY_CARRYING);
@@ -2307,20 +2312,8 @@ impl FleetCore {
     pub(super) fn still_aboard(&self, mission: MissionId, hold: &Hold) -> bool {
         hold.judgement == PayloadJudgement::Present
             && self
-                .reads_payload_aboard(mission, hold.robot)
+                .reads_in_hand(hold.robot, mission)
                 .unwrap_or(self.site.min_grade >= EvidenceGrade::L3)
-    }
-
-    /// What `robot` reads of the payload of `mission`: the sensor of the slot that is in, or
-    /// that of a robot of one slot. A payload in another slot says nothing of this one, and a
-    /// robot that reads nothing aboard at all has not got it. `None` where no sensor says.
-    fn reads_payload_aboard(&self, mission: MissionId, robot: Uuid) -> Option<bool> {
-        let whole = self.reads(robot, None);
-        let Some(slot) = self.in_hand(mission, robot).slot() else {
-            return whole;
-        };
-        let nothing_aboard = whole.filter(|aboard| !aboard);
-        self.reads(robot, Some(&slot)).or(nothing_aboard)
     }
 }
 

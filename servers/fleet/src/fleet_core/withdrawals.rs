@@ -614,6 +614,10 @@ impl FleetCore {
     /// Every hold is asked after, withdrawn or not: the upstream may withdraw one in the very
     /// tick its robot is first heard off the step, with how that ended still to come.
     pub(super) fn end_withdrawn_holds(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        let off: HashSet<MissionId> = (self.held.iter())
+            .filter(|(mission, hold)| hold.withdrawn && !self.may_be_aboard(**mission, hold))
+            .map(|(mission, _)| *mission)
+            .collect();
         let mut held = std::mem::take(&mut self.held);
         let mut over: HashSet<MissionId> = HashSet::new();
         for (mission, hold) in &mut held {
@@ -621,7 +625,7 @@ impl FleetCore {
             let still = matches!(heard, Heard::Nothing | Heard::OnIt);
             let word_to_come = std::mem::replace(&mut hold.word_to_come, still);
             let settled = matches!(heard, Heard::NeverMore) || !word_to_come;
-            if hold.withdrawn && !still && settled && !self.may_be_aboard(*mission, hold) {
+            if !still && settled && off.contains(mission) {
                 over.insert(*mission);
             }
         }
