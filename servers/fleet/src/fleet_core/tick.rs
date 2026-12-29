@@ -128,6 +128,7 @@ impl FleetCore {
             dispatch.spec.scan = self.scan_asked(inputs, dispatch.robot_id, &dispatch.spec);
             self.note_sent_out(&dispatch.spec);
         }
+        self.note_what_may_be_held(inputs);
         part.end(Phase::AfterRest);
         #[cfg(test)]
         self.witness_ways_to_end(inputs);
@@ -149,6 +150,7 @@ impl FleetCore {
         interrupts.extend(self.hold_those_to_wait(inputs));
         self.hold_refused_work(inputs);
         self.hold_blocked_work();
+        self.forget_ids_taken_off();
         interrupts.extend(self.turn_to_new_destinations(inputs));
         interrupts
     }

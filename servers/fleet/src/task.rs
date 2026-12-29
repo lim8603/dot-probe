@@ -168,7 +168,9 @@ pub struct Task {
     /// aboard after a pick, empty after a drop.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     load_agreed: bool,
-    /// Whether this pick, as it went out last, asked the robot to read the payload.
+    /// Whether this pick, as it went out last, asked the robot to read the payload. One that
+    /// never went out and is done by a person's word counts as one that did, where the type is
+    /// read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     scan_asked: bool,
     /// Whether this pick or drop goes out to finish a payload stuck between the robot and

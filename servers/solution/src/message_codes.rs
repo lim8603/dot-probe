@@ -224,6 +224,7 @@ pub const PAYLOAD_INSTANCE_TYPE_NOT_TRACKED: &str = "payload_instance.type_not_t
 pub const PAYLOAD_INSTANCE_ALREADY_THIS_TYPE: &str = "payload_instance.already_this_type";
 pub const PAYLOAD_INSTANCE_TARGET_NOT_TRACKED: &str = "payload_instance.target_not_tracked";
 pub const PAYLOAD_INSTANCE_TYPE_CHANGES_BY_SWAP: &str = "payload_instance.type_changes_by_swap";
+pub const PAYLOAD_INSTANCE_TRACKING_CHANGED: &str = "payload_instance.tracking_changed";
 pub const PAYLOAD_TAG_IN_USE: &str = "payload_tag.in_use";
 pub const PAYLOAD_COG_ABOVE_HEIGHT: &str = "payload.cog_above_height";
 pub const PAYLOAD_TAGS_MISSING: &str = "payload.tags_missing";
@@ -514,6 +515,7 @@ pub const ERRORS: &[&str] = &[
     PAYLOAD_INSTANCE_ALREADY_THIS_TYPE,
     PAYLOAD_INSTANCE_TARGET_NOT_TRACKED,
     PAYLOAD_INSTANCE_TYPE_CHANGES_BY_SWAP,
+    PAYLOAD_INSTANCE_TRACKING_CHANGED,
     PAYLOAD_TAG_IN_USE,
     PAYLOAD_COG_ABOVE_HEIGHT,
     PAYLOAD_TAGS_MISSING,

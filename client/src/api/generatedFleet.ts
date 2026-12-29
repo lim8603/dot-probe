@@ -310,7 +310,9 @@ export interface paths {
         /**
          * `POST /missions/{id}/hold` — a person has work held whose payload is, or may be, aboard a
          *     robot that is not at it, or is not heard. It does not go on by itself then: it is resumed,
-         *     sent elsewhere or settled. Any access token.
+         *     sent elsewhere or settled. Where a robot not heard meanwhile comes back with the drop done,
+         *     the order ends all the same as failed (`operator_cancel`), its payload at the destination.
+         *     Any access token.
          */
         post: operations["hold_mission_doc"];
         delete?: never;
@@ -2371,6 +2373,11 @@ export interface components {
         MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.unknown_mission" | "fleet.mission_already_held" | "fleet.mission_being_cancelled" | "fleet.mission_without_payload" | "fleet.mission_under_way" | "fleet.mission_not_resumable" | "fleet.payload_mismatched" | "fleet.payload_id_unread" | "fleet.no_payload_id_awaited" | "fleet.payload_not_aboard" | "fleet.payload_read_aboard" | "fleet.transfer_not_midway" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.payload_not_confirmed_aboard" | "fleet.cannot_put_down_there" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.link_drop_gap_over_offline" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
         /** @description One active mission, as the console's mission lane lists it. */
         MissionLive: {
+            /**
+             * @description Whether to offer `POST /missions/{id}/hold`: its robot has the payload, or may have, is
+             *     not at the work, and that has lasted a few seconds. What changes since is refused there.
+             */
+            can_hold: boolean;
             /**
              * Format: int32
              * @description Tasks completed so far.
@@ -5314,7 +5321,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Withdrawn or overdue, with no word of where its payload goes, or found off the robot by work that carries it: settle it instead. Or the payload of a drop that was taken for done is aboard and cannot be put down there again, or is said to be put down while the robot, away from the port, reads it aboard */
+            /** @description Withdrawn or overdue, with no word of where its payload goes, or found off the robot by work that carries it: settle it instead. Or the payload of a drop that was taken for done is aboard and cannot be put down there again, or is said to be put down while the robot reads it aboard, or nobody says where it is while the robot is not heard */
             409: {
                 headers: {
                     [name: string]: unknown;
