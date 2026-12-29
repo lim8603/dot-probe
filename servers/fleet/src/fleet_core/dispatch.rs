@@ -1051,13 +1051,16 @@ impl FleetCore {
             let Some(from) = input.place_now().filter(|_| may_be_sent(input)) else {
                 return Routed::NotYet(spec);
             };
+            let start = world.start_toward(input, &target);
             // Off every node, or driving by no release, it would drive all of its way to a
-            // node with nothing to hold it.
-            let held_at_node = drives_by_release(input) && world.node_at(from.0, from.1).is_some();
-            if !held_at_node && !self.shadow_judges(input) {
+            // node with nothing to hold it. So would one just off a node of the dock it is to
+            // work at, which backs out along the link first.
+            let on_a_link = start.as_ref().is_some_and(|(_, from)| from.is_some());
+            let at_node = !on_a_link && world.node_at(from.0, from.1).is_some();
+            if !(at_node && drives_by_release(input)) && !self.shadow_judges(input) {
                 return Routed::NotYet(spec);
             }
-            let Some((origin, link_from)) = world.start_toward(input, &target) else {
+            let Some((origin, link_from)) = start else {
                 // Standing where it can set off for no node without turning: the
                 // stranded alarm names it; no route is better than one that turns.
                 return Routed::Failed(

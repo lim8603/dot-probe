@@ -746,7 +746,7 @@ impl RouteHead {
 /// arrived stands on the circle's edge, its reported pose a hair either side
 /// of it: judged on the radius alone, a robot stopped at a node may stand at
 /// none, and what it holds or blocks goes unread.
-const NODE_AT_SLACK_M: f64 = 0.05;
+pub(crate) const NODE_AT_SLACK_M: f64 = 0.05;
 
 fn distance(a: &[f64; 2], b: &[f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])

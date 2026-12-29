@@ -3,13 +3,14 @@
 //! node first, by the link back out, and comes in again.
 
 use super::super::tests::{
-    announcing_drive, core_at_dock, core_at_dock_with, equipment_port, handed_over, input, loader,
-    pinned, pinned_steps_order, standing, tick, ticks_in_limit, with_serial,
+    announcing_drive, core_at_dock, core_at_dock_with, driving, equipment_port, handed_over, input,
+    loader, pinned, pinned_steps_order, standing, tick, ticks_in_limit, with_serial,
 };
 use super::super::{
     DRIVE_STALLED_CODE, FleetCore, Overrides, ProtocolExecutor, ROUTE_UNAVAILABLE_CODE, RobotInput,
     RobotTaskEvent, TaskSpec, Uuid,
 };
+use probe_charger::StubCharger;
 use probe_fleet_interface::{CONTRACT_VERSION, capability};
 use probe_host_interface::HostStepKind;
 
@@ -94,13 +95,135 @@ fn the_way_to_a_dock_from_within_begins_at_its_entry_node() {
 /// would refuse again and again, and the alarm says that there is no way.
 #[test]
 fn with_no_way_back_out_the_work_waits_under_the_alarm_of_no_way() {
+    for x in [JUST_PAST_ENTRY, PART_WAY, JUST_OFF_CONTACT] {
+        let mut core = core();
+        core.set_overrides(Overrides::from_wire([("link", "BD~r", false)]));
+        let robot = robot(x, true, Some(false));
+        let sent = first_sent(&mut core, HostStepKind::Pick, &robot);
+        assert_eq!(sent, None, "{x}");
+        let mut alarms = core.active_alarms();
+        let alarm = alarms.find(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE);
+        assert_eq!(alarm.expect("it stands").params["orders"], "MES-1", "{x}");
+    }
+}
+
+/// In the dock a robot sets off for the dock by the link back out or not at all: turned across
+/// that link, or beside the contact node, it is no more at a node than part way in, and the
+/// robot says the same of itself. Docked, it starts where it stands.
+#[test]
+fn a_robot_in_the_dock_that_cannot_back_out_has_no_way_to_begin() {
+    let core = core_at_dock();
+    let world = core.world.as_ref().expect("a world");
+    let at = |x: f64, y: f64, theta: f64| {
+        let mut robot = robot(x, true, None);
+        robot.position.1 = y;
+        robot.theta = theta;
+        robot
+    };
+    for inside in [
+        at(JUST_PAST_ENTRY, 0.0, 0.5),
+        at(JUST_OFF_CONTACT, 0.0, 0.5),
+        at(21.5, 0.22, 0.0),
+        at(21.5, 0.0, 0.5),
+    ] {
+        let stands = (inside.position, inside.theta);
+        assert_eq!(world.start_toward(&inside, "P-DOCK"), None, "{stands:?}");
+        assert!(world.start_toward(&inside, "A").is_some(), "{stands:?}");
+    }
+    let contact = Some(("D".to_owned(), None));
+    for docked in [at(21.5, 0.0, 0.0), at(21.5, 0.19, 0.08)] {
+        assert_eq!(world.start_toward(&docked, "P-DOCK"), contact);
+    }
+}
+
+/// A way out of the dock is a drive along a link, from beside a node of it as from part way in:
+/// it is not sent before it can be told what the robot would meet there.
+#[test]
+fn a_robot_is_not_backed_out_before_its_way_can_be_judged() {
+    for x in [JUST_PAST_ENTRY, PART_WAY, JUST_OFF_CONTACT] {
+        let mut core = core();
+        let robot = robot(x, true, Some(false));
+        let robots = std::slice::from_ref(&robot);
+        let worked_out = core.link_stretches_worked_out_again();
+        assert_eq!(first_sent(&mut core, HostStepKind::Pick, &robot), None);
+        drop(worked_out);
+        let sent = (0..3).find_map(|_| tick(&mut core, robots).dispatches.pop());
+        assert_eq!(sent.expect("it goes out").spec.route, ["D", "B", "D"]);
+    }
+}
+
+/// Put down within a hair of the entry node, a robot does not back out onto it while another is
+/// let drive there.
+#[test]
+fn a_robot_beside_the_entry_node_does_not_back_out_onto_one_let_to_another() {
     let mut core = core();
-    core.set_overrides(Overrides::from_wire([("link", "BD~r", false)]));
-    let robot = robot(PART_WAY, true, Some(false));
-    assert_eq!(first_sent(&mut core, HostStepKind::Pick, &robot), None);
-    let mut alarms = core.active_alarms();
-    let alarm = alarms.find(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE);
-    assert_eq!(alarm.expect("it stands").params["orders"], "MES-1");
+    let at = |x: f64, task: Option<Uuid>| {
+        let other = match task {
+            Some(task) => driving(Uuid::from_u128(8), x, task),
+            None => input(Uuid::from_u128(8), x, 0.0, true),
+        };
+        with_serial(handed_over(other, CONTRACT_VERSION, &[]), "OTHER")
+    };
+    pinned_steps_order(&mut core, "MES-2", "OTHER", vec![(HostStepKind::Move, "B")]);
+    let mut sent = tick(&mut core, &[at(10.0, None)]).dispatches;
+    let drive = sent.pop().expect("it is sent to the entry node");
+    core.confirm_dispatch(drive.task_uuid, drive.robot_id);
+    let other = at(12.0, Some(drive.task_uuid));
+    tick(&mut core, std::slice::from_ref(&other));
+
+    pinned_steps_order(
+        &mut core,
+        "MES-1",
+        "R-1",
+        vec![(HostStepKind::Pick, "P-RACK")],
+    );
+    let within = robot(JUST_PAST_ENTRY, true, Some(false));
+    for _ in 0..3 {
+        let sent = tick(&mut core, &[within.clone(), other.clone()]).dispatches;
+        assert!(sent.is_empty(), "{sent:?}");
+    }
+}
+
+/// A charger in the dock is no other place: a robot short of its contacts comes in again by the
+/// entry node, and only one that stands docked charges where it is.
+#[test]
+fn a_charge_in_the_dock_begins_where_the_robot_is_docked_only() {
+    let routes = [
+        (JUST_PAST_ENTRY, true),
+        (PART_WAY, true),
+        (JUST_OFF_CONTACT, true),
+        (21.31, false),
+        (21.5, false),
+    ];
+    for has_way_out in [true, false] {
+        for (x, drives) in routes {
+            let mut core = core()
+                .with_charger(Box::new(StubCharger::new("EQ-1", (21.5, 0.0), 7_000.0)))
+                .with_energy_policy(0.3, 0.9);
+            if !has_way_out {
+                core.set_overrides(Overrides::from_wire([("link", "BD~r", false)]));
+            }
+            let mut low = robot(x, true, Some(false));
+            low.capabilities.add(capability::CHARGE_CONTACTOR);
+            let announce = low.handover.announce.as_mut().expect("announced");
+            let fitted = capability::CHARGE_CONTACTOR.to_owned();
+            announce.capabilities.push(fitted);
+            (low.battery, low.battery_said) = (0.2, true);
+            let sent = tick(&mut core, std::slice::from_ref(&low)).dispatches.pop();
+            if drives && !has_way_out {
+                assert!(sent.is_none(), "{x}: {sent:?}");
+                continue;
+            }
+            let sent = sent.expect("it goes to charge").spec;
+            let (kind, route) = if drives {
+                ("navigate", vec!["D", "B", "D"])
+            } else {
+                ("charge", Vec::new())
+            };
+            assert_eq!(sent.task_type, kind, "{x}");
+            assert_eq!(sent.route, route, "{x}");
+        }
+    }
 }
 
 /// Another robot at the entry node keeps it in: nothing goes out until that one is gone, and
@@ -217,12 +340,14 @@ fn work_with_no_way_back_out_is_held_as_its_drive_is() {
         (HostStepKind::Pick, Some(false)),
         (HostStepKind::Drop, Some(true)),
     ] {
-        let mut core = core();
-        core.set_overrides(Overrides::from_wire([("link", "BD~r", false)]));
-        let sent = sent_after_the_drive(&mut core, step, robot(PART_WAY, true, load));
-        assert!(sent.is_none(), "{step:?}: {sent:?}");
-        let mut alarms = core.active_alarms();
-        let alarm = alarms.find(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE);
-        assert_eq!(alarm.expect("it stands").params["orders"], "MES-1");
+        for x in [JUST_PAST_ENTRY, PART_WAY, JUST_OFF_CONTACT] {
+            let mut core = core();
+            core.set_overrides(Overrides::from_wire([("link", "BD~r", false)]));
+            let sent = sent_after_the_drive(&mut core, step, robot(x, true, load));
+            assert!(sent.is_none(), "{step:?} from {x}: {sent:?}");
+            let mut alarms = core.active_alarms();
+            let alarm = alarms.find(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE);
+            assert_eq!(alarm.expect("it stands").params["orders"], "MES-1");
+        }
     }
 }
