@@ -7374,6 +7374,13 @@
             "format": "uuid",
             "description": "The task this robot is executing, if any."
           },
+          "deck": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SlotLive"
+            },
+            "description": "What each slot of the robot's payload deck holds, in the order of its model's deck.\nLeft out for a robot that does not work its slots by name, whose payload the fields\nabove say all of, and on rewind frames recorded before this field existed. See\nADR-115."
+          },
           "enabled": {
             "type": [
               "boolean",
@@ -8273,6 +8280,50 @@
               "$ref": "#/components/schemas/SignalZone"
             },
             "description": "The most link drops first, then the largest."
+          }
+        }
+      },
+      "SlotLive": {
+        "type": "object",
+        "description": "What one slot of a robot's payload deck holds now.",
+        "required": [
+          "slot",
+          "carrying",
+          "payload_aboard"
+        ],
+        "properties": {
+          "carrying": {
+            "$ref": "#/components/schemas/CarryingLive",
+            "description": "Whether a payload is in it, as the fleet judges it for its own decisions. `unknown`\nalso where nothing is known to be in it and it has no sensor to say so."
+          },
+          "load": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The slot's own sensor: `true` a payload in it, `false` none, `null` where it has\nnone or the robot is silent."
+          },
+          "payload_aboard": {
+            "type": "boolean",
+            "description": "Whether the fleet remembers one there between orders."
+          },
+          "payload_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its identifier, where it is known."
+          },
+          "payload_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The type of the payload the fleet judges to be there, where it is known."
+          },
+          "slot": {
+            "type": "string",
+            "description": "The slot, as the robot's model names it."
           }
         }
       },

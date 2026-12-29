@@ -136,6 +136,7 @@ impl Site {
                 let carries = Carrier {
                     accepts: Some(list(&model["payloads"]).iter().map(text).collect()),
                     max_payload_kg: model["body"]["max_payload_kg"].as_f64(),
+                    slots: Vec::new(),
                 };
                 (text(&model["stand_in"]), carries)
             })

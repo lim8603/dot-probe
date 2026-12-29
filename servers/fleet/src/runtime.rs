@@ -2247,13 +2247,14 @@ impl FleetRuntime {
         let carriers = self
             .rosters
             .values()
-            .flat_map(|r| r.drives.iter())
-            .map(|(id, model)| {
+            .flat_map(|r| r.drives.iter().map(move |(id, model)| (r, id, model)))
+            .map(|(roster, id, model)| {
                 (
                     *id,
                     crate::payload_fit::Carrier {
                         accepts: model.accepts.clone(),
                         max_payload_kg: model.max_payload_kg,
+                        slots: roster.slots.get(id).cloned().unwrap_or_default(),
                     },
                 )
             })
@@ -2751,14 +2752,24 @@ impl FleetRuntime {
         self.core.take_payload_marks()
     }
 
-    /// A person says whether `robot` carries a payload. See
-    /// [`FleetCore::settle_payload`].
+    /// What each slot of `robot` holds. See [`FleetCore::deck_of`].
+    #[must_use]
+    pub fn deck_of(&self, robot: Uuid) -> Vec<crate::fleet_core::SlotAboard> {
+        self.core.deck_of(robot)
+    }
+
+    /// A person says whether `robot` carries a payload, and what each of its slots holds by
+    /// it is returned. See [`FleetCore::settle_payload`].
     ///
     /// # Errors
     /// [`SettlePayloadError::UnknownRobot`] for a robot this fleet does not
     /// hold, and [`SettlePayloadError::Busy`] as
     /// [`FleetCore::settle_payload`] refuses.
-    pub fn settle_payload(&mut self, robot: Uuid, aboard: bool) -> Result<(), SettlePayloadError> {
+    pub fn settle_payload(
+        &mut self,
+        robot: Uuid,
+        aboard: bool,
+    ) -> Result<Vec<crate::fleet_core::SlotMark>, SettlePayloadError> {
         if !self.handles.iter().any(|h| h.robot_id == robot) {
             return Err(SettlePayloadError::UnknownRobot);
         }
@@ -4735,7 +4746,12 @@ impl FleetRuntime {
                     reported_alarms: report.snapshot.reported_alarms.clone(),
                     frame_alarms: report.snapshot.frame_alarms().to_vec(),
                     reported_fault: report.snapshot.fault,
-                    reported_load: report.snapshot.load,
+                    reported_load: crate::deck::load_of_all(
+                        report.snapshot.handover.announce.as_ref(),
+                        report.snapshot.load,
+                        &report.snapshot.slot_loads,
+                    ),
+                    reported_slot_loads: report.snapshot.slot_loads.clone(),
                     last_scan: report.snapshot.last_scan.clone(),
                     doors_left_open: report.snapshot.doors_left_open.clone(),
                     system_reset_refusals: report.snapshot.system_reset_refusals.clone(),
@@ -5971,6 +5987,7 @@ mod tests {
             frame_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
             reported_load: None,
+            reported_slot_loads: Vec::new(),
             last_scan: None,
             doors_left_open: Vec::new(),
             system_reset_refusals: Vec::new(),
@@ -6091,6 +6108,7 @@ mod tests {
             frame_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
             reported_load: None,
+            reported_slot_loads: Vec::new(),
             last_scan: None,
             doors_left_open: Vec::new(),
             system_reset_refusals: Vec::new(),
@@ -9933,6 +9951,11 @@ mod tests {
         }
 
         fn announce(&self, boot: &str, features: &[&str]) {
+            self.announce_slots(boot, features, &[]);
+        }
+
+        /// As [`announce`](Self::announce), naming `slots`.
+        fn announce_slots(&self, boot: &str, features: &[&str], slots: &[&str]) {
             self.announces
                 .send(probe_fleet_interface::RobotAnnounce {
                     unsaid: Vec::new(),
@@ -9949,7 +9972,7 @@ mod tests {
                     software_features: features.iter().map(|f| (*f).to_owned()).collect(),
                     counters_chain_id: String::new(),
                     host_id: String::new(),
-                    slots: Vec::new(),
+                    slots: slots.iter().map(|slot| (*slot).to_owned()).collect(),
                 })
                 .unwrap();
         }
@@ -10165,6 +10188,57 @@ mod tests {
         assert_eq!(init.robot_settings_hash, settings.hash());
         assert_ne!(settings.hash(), before);
 
+        robot.runtime.shutdown().await;
+    }
+
+    /// What a robot's report says of each slot reaches the judgement of that slot, once the
+    /// robot names the slots of its model; named otherwise, they are the robot's no more and
+    /// an alarm says so.
+    #[tokio::test]
+    async fn what_each_slot_reads_comes_with_the_robots_report() {
+        use crate::fleet_core::DECK_MISMATCH_CODE;
+        use probe_fleet_interface::SlotLoad;
+        use probe_fleet_interface::handover::features::PAYLOAD_SLOTS;
+
+        let deck = ["A1", "A2"].map(|id| crate::deck::DeclaredSlot {
+            id: id.to_owned(),
+            enabled: id == "A1",
+            body_offset: None,
+            transfer_mrad: Vec::new(),
+        });
+        let nothing = || declared_settings(serde_json::json!({}));
+        let mut robot = SetRobot::declared(nothing(), &[]);
+        robot.declare_with(nothing(), deck.to_vec());
+        let reads = |robot: &SetRobot| {
+            let mut frame = probe_fleet_interface::RobotStateUpdated::new(
+                robot.id,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            );
+            frame.handover.boot_id = Some("boot-2".to_owned());
+            frame.slot_loads = vec![
+                SlotLoad::new("A1", Some(false)),
+                SlotLoad::new("A2", Some(true)),
+            ];
+            robot.states.send(frame).unwrap();
+        };
+        robot.announce_slots("boot-2", &[PAYLOAD_SLOTS], &["A1", "A2"]);
+        reads(&robot);
+        ticks(&mut robot.runtime).await;
+        let shown = robot.runtime.deck_of(robot.id);
+        let read: Vec<_> = shown.iter().map(|s| (s.slot.as_str(), s.reads)).collect();
+        assert_eq!(read, [("A1", Some(false)), ("A2", Some(true))]);
+        let states = robot.runtime.robot_states();
+        assert_eq!(states[0].reported_load, Some(true), "one of them is full");
+        assert_eq!(robot.alarm(DECK_MISMATCH_CODE), None);
+
+        robot.announce_slots("boot-2", &[PAYLOAD_SLOTS], &["A1"]);
+        ticks(&mut robot.runtime).await;
+        assert!(robot.runtime.deck_of(robot.id).is_empty());
+        let params = robot.alarm(DECK_MISMATCH_CODE).expect("the slots differ");
+        assert_eq!(params["model_only"], "A2");
         robot.runtime.shutdown().await;
     }
 

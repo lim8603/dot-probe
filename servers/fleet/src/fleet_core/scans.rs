@@ -183,8 +183,9 @@ impl FleetCore {
     /// Keeps on the pick or drop `spec`, as it goes out, what its end is judged by: whether
     /// it asks for a reading, as a pick that ends without the one it asked for has left its
     /// payload unread; and whether its payload type is read and its place a port, which a
-    /// restarted fleet knows only from the handover on.
-    pub(super) fn note_sent_out(&mut self, spec: &TaskSpec) {
+    /// restarted fleet knows only from the handover on. With it goes the slot `robot` is told
+    /// to work, where it works by slots: the ledger holds which one before the robot has it.
+    pub(super) fn note_sent_out(&mut self, robot: Uuid, spec: &TaskSpec) {
         let Some(task) = self.find_task(spec.task_id) else {
             return;
         };
@@ -193,13 +194,19 @@ impl FleetCore {
         }
         let (read, at_port) = self.type_read_and_port(task, spec.payload.as_deref());
         let new = (spec.scan.is_some(), read, at_port);
-        if new == (task.scan_asked(), task.is_type_read(), task.is_at_port()) {
+        let told = spec.equipment.as_ref().and_then(|step| step.slot.as_ref());
+        let works = |slot: &&String| self.slots_of(robot).is_some_and(|s| s.contains(slot));
+        let slot = told.filter(works).cloned();
+        if new == (task.scan_asked(), task.is_type_read(), task.is_at_port())
+            && slot.as_deref() == task.slot()
+        {
             return;
         }
         if let Some(task) = self.find_task_mut(spec.task_id) {
             task.note_scan_asked(new.0);
             task.note_type_read(new.1);
             task.note_at_port(new.2);
+            task.note_slot(slot);
         }
     }
 

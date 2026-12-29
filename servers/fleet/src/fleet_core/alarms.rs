@@ -4,11 +4,11 @@
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, AlarmTransition,
     BREAKER_TRIPPED_CODE, BTreeMap, CAPABILITY_MISSING_CODE, CLOCK_OFF_CODE, COMMS_LOST_CODE,
-    CONTRACT_UNSUPPORTED_CODE, COUNTERS_UNTAKEN_CODE, ClockLevel, ESTOP_LATCH_NOT_SAVED_CODE,
-    ESTOP_LATCH_UNREAD_CODE, FleetCore, HashMap, HashSet, HistorySink, LEDGER_STALLED_CODE,
-    LINK_WEAK_CODE, LOAD_TYPE_UNLISTED_CODE, LinkMedium, MISMATCH_CODE, Mission, MissionId,
-    PAYLOAD_MISMATCH_CODE, POSITION_IMPLAUSIBLE_CODE, PayloadJudgement, ProbeEvent,
-    ROBOT_NOT_ANNOUNCED_CODE, Readiness, ReportedAlarm, RobotInput, SYSTEM_RESET_CODE,
+    CONTRACT_UNSUPPORTED_CODE, COUNTERS_UNTAKEN_CODE, ClockLevel, DECK_MISMATCH_CODE,
+    ESTOP_LATCH_NOT_SAVED_CODE, ESTOP_LATCH_UNREAD_CODE, FleetCore, HashMap, HashSet, HistorySink,
+    LEDGER_STALLED_CODE, LINK_WEAK_CODE, LOAD_TYPE_UNLISTED_CODE, LinkMedium, MISMATCH_CODE,
+    Mission, MissionId, PAYLOAD_MISMATCH_CODE, POSITION_IMPLAUSIBLE_CODE, PayloadJudgement,
+    ProbeEvent, ROBOT_NOT_ANNOUNCED_CODE, Readiness, ReportedAlarm, RobotInput, SYSTEM_RESET_CODE,
     SYSTEM_RESET_REFUSED_CODE, SignalWatch, UTC_OFFSET_MISMATCH_CODE, Unready, Uuid,
     WEAK_LINK_MARGIN_DB, WireAlarmCategory, WireAlarmGrade, WireAlarmRecovery, alarm_params,
     order_alarm,
@@ -666,6 +666,7 @@ impl FleetCore {
             .filter(|i| i.reported_load == Some(true))
             .map(|i| i.robot_id)
             .collect();
+        self.read_decks(inputs);
         let bound = self.bound_missions();
         self.readiness = inputs
             .iter()
@@ -758,7 +759,7 @@ impl FleetCore {
                 && crate::payload_hold::judge(mission, robot, &self.failed_unstarted).judgement
                     == PayloadJudgement::Present;
         }
-        if self.laden.contains(&robot) {
+        if self.remembers_payload(robot) {
             return Some(true);
         }
         (!self.waits_for_restored_order(input)).then_some(drop_first)
@@ -794,7 +795,7 @@ impl FleetCore {
             return aboard;
         }
         if crate::payload_hold::hands_over(mission) {
-            return aboard == self.laden.contains(&input.robot_id);
+            return aboard == self.remembers_payload(input.robot_id);
         }
         self.expected_payload(input, bound)
             .is_none_or(|expected| expected == aboard)
@@ -951,8 +952,7 @@ impl FleetCore {
                 )]))
             });
             self.stand_alarm(CAPABILITY_MISSING_CODE, &source, alarm);
-            let alarm = self.unlisted_loads_alarm(input);
-            self.stand_alarm(LOAD_TYPE_UNLISTED_CODE, &source, alarm);
+            self.signal_roster_apart(input, &source);
 
             let alarm =
                 (readiness.unannounced && !self.announcing_soon(input.robot_id)).then(|| {
@@ -988,6 +988,15 @@ impl FleetCore {
             });
             self.stand_alarm(PAYLOAD_MISMATCH_CODE, &source, alarm);
         }
+    }
+
+    /// Raises and clears the alarms of what `input`'s robot says it carries, and in which
+    /// slots, against its model as the roster has it.
+    fn signal_roster_apart(&mut self, input: &RobotInput, source: &str) {
+        let alarm = self.unlisted_loads_alarm(input);
+        self.stand_alarm(LOAD_TYPE_UNLISTED_CODE, source, alarm);
+        let alarm = self.deck_alarm(input);
+        self.stand_alarm(DECK_MISMATCH_CODE, source, alarm);
     }
 
     /// [`LOAD_TYPE_UNLISTED_CODE`] for `input`'s robot if it handles, by its own word, not

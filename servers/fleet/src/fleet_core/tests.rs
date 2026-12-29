@@ -171,6 +171,7 @@ pub(super) fn input(robot_id: Uuid, x: f64, y: f64, available: bool) -> RobotInp
         frame_alarms: Vec::new(),
         reported_fault: RobotFaultState::None,
         reported_load: None,
+        reported_slot_loads: Vec::new(),
         last_scan: None,
         doors_left_open: Vec::new(),
         system_reset_refusals: Vec::new(),
@@ -591,6 +592,7 @@ pub(super) fn charge_input(
         frame_alarms: Vec::new(),
         reported_fault: RobotFaultState::None,
         reported_load: None,
+        reported_slot_loads: Vec::new(),
         last_scan: None,
         doors_left_open: Vec::new(),
         system_reset_refusals: Vec::new(),
@@ -1842,6 +1844,7 @@ pub(super) fn payload_facts() -> crate::payload_fit::PayloadFacts {
                 Carrier {
                     accepts: Some(BTreeSet::from(["roll".to_owned()])),
                     max_payload_kg: Some(1500.0),
+                    slots: Vec::new(),
                 },
             ),
             (ANY_ROBOT, Carrier::default()),

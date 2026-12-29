@@ -212,6 +212,10 @@ pub struct Task {
     /// out not to have taken it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     never_had: bool,
+    /// The slot of the robot's payload deck this pick or drop works, as it went out last.
+    /// `None` = the robot was told none, as one of one slot always is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    slot: Option<String>,
 }
 
 const fn first_attempt() -> u32 {
@@ -249,6 +253,7 @@ impl Task {
             brought: None,
             done_before: false,
             never_had: false,
+            slot: None,
         }
     }
 
@@ -276,6 +281,7 @@ impl Task {
             done_by: None,
             brought: None,
             never_had: false,
+            slot: None,
             ..self.clone()
         }
     }
@@ -290,6 +296,8 @@ impl Task {
         Self {
             attempt: self.attempt + 1,
             done_before: true,
+            // Where its payload is by what it did, until it goes out again.
+            slot: self.slot.clone(),
             ..self.anew()
         }
     }
@@ -478,6 +486,17 @@ impl Task {
     /// Notes whether the robot it was sent to never took it.
     pub(crate) const fn note_never_had(&mut self, never_had: bool) {
         self.never_had = never_had;
+    }
+
+    /// The slot of the robot's payload deck this pick or drop works, as it went out last.
+    #[must_use]
+    pub(crate) fn slot(&self) -> Option<&str> {
+        self.slot.as_deref()
+    }
+
+    /// Notes the slot the robot is told to work as the pick or drop goes out.
+    pub(crate) fn note_slot(&mut self, slot: Option<String>) {
+        self.slot = slot;
     }
 
     /// Whether the equipment confirms this pick or drop: it went out to a port that trades
@@ -1274,5 +1293,22 @@ mod tests {
                 .all(|t| !t.required_capabilities().contains(&dag_exec)),
             "a linear chain must not demand a DAG-capable robot"
         );
+    }
+
+    /// The slot a step went out to is kept with it and left out where there is none, and a
+    /// version that does not know a field reads past it.
+    #[test]
+    fn a_slot_is_kept_with_its_step_and_an_unknown_field_is_read_past() {
+        let mut step = Task::new("pick");
+        let bare = serde_json::to_value(&step).unwrap();
+        assert!(bare.get("slot").is_none(), "{bare}");
+        step.note_slot(Some("A1".to_owned()));
+        let mut kept = serde_json::to_value(&step).unwrap();
+        assert_eq!(kept["slot"], "A1");
+        kept["of_a_later_version"] = serde_json::json!("x");
+        assert_eq!(serde_json::from_value::<Task>(kept).unwrap(), step);
+
+        assert_eq!(step.not_done_after_all().slot(), Some("A1"));
+        assert_eq!(step.anew().slot(), None, "for whichever robot has it next");
     }
 }

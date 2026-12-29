@@ -62,6 +62,8 @@ pub mod ledger_restore;
 #[cfg(feature = "serve")]
 pub mod ledger_retention;
 #[cfg(feature = "serve")]
+pub mod ledger_slots;
+#[cfg(feature = "serve")]
 pub mod ledger_stream;
 pub mod link_drops;
 pub mod link_grid;
