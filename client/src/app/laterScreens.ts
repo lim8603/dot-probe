@@ -1,5 +1,7 @@
 import { createElement, lazy, type ComponentType } from 'react';
 
+import { importLater } from './laterFiles';
+
 /** How long after the start the later screens are fetched, once the first one has what it asked for, ms. */
 const FETCH_AFTER_MS = 5_000;
 /** How long a server may take to answer before it counts as silent, ms. */
@@ -25,12 +27,14 @@ export class ScreenNotFetched extends Error {
 }
 
 /**
- * A screen that is not part of the first download. Fails with {@link ScreenNotFetched}.
+ * A screen that is not part of the first download, imported by `imported` from the path `part`. Fails with
+ * {@link ScreenNotFetched}.
  *
  * `lazy` keeps a failure for good, so a screen that failed is given a new one. That is left to whoever
  * shows the failure: a new one made as the old one fails would be asked for at once, over and over.
  */
-export function later(load: Load): ComponentType {
+export function later(part: string, imported: Load): ComponentType {
+  const load = () => importLater(part, imported);
   fetches.push(load);
   const ask = () =>
     lazy(() =>

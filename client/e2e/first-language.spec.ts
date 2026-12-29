@@ -92,6 +92,24 @@ test('a language whose texts do not load leaves the page in Korean and says so',
   });
 });
 
+test('a language whose texts fail once turns on all the same', async ({ browser }) => {
+  await inBrowserOf(browser, 'en-US', async (page) => {
+    // The list of files the build writes into the page (`scripts/laterFiles.ts`).
+    await page.route('**/login', async (route) => {
+      const answer = await route.fetch();
+      const written = '<script type="application/json" id="later-files">{"locales/en":["src/locales/en/index.ts"]}</script>';
+      await route.fulfill({ response: answer, body: (await answer.text()).replace('<head>', `<head>${written}`) });
+    });
+    let asked = 0;
+    await page.route(/\/locales\/en\/index/, (route) =>
+      (asked += 1) === 1 ? route.abort('connectionrefused') : route.continue(),
+    );
+    await page.goto('/login');
+    await expectSignInIn(page, 'en');
+    expect(asked).toBeGreaterThan(1);
+  });
+});
+
 /** Holds every answer for the texts of `lang` until the returned function is called. */
 async function heldTexts(page: Page, lang: string) {
   let release = () => {};

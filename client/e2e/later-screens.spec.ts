@@ -62,6 +62,82 @@ test('a screen that could not be fetched leaves the menu and the monitor, and op
   await expect(failed(page)).toHaveCount(0);
 });
 
+/** The development server writes no list of files into the page, as the build does (`scripts/laterFiles.ts`). */
+async function listFiles(page: Page, list: Record<string, string[]>) {
+  await page.route(`${E2E_BASE_URL}/fleet`, async (route) => {
+    const answer = await route.fetch();
+    const written = `<script type="application/json" id="later-files">${JSON.stringify(list)}</script>`;
+    await route.fulfill({ response: answer, body: (await answer.text()).replace('<head>', `<head>${written}`) });
+  });
+}
+const SETTINGS_FILES = {
+  'features/settings/SettingsView': ['src/features/settings/SettingsView.tsx', 'src/features/settings/LoginSettings.tsx'],
+};
+
+for (const [what, file] of [
+  ['its own file', SETTINGS_FILE],
+  ['a file it brings along', /\/LoginSettings/],
+] as const) {
+  test(`a screen opens by itself when the connection drops once (${what})`, async ({ page }) => {
+    await listFiles(page, SETTINGS_FILES);
+    await page.goto('/fleet');
+    await expect(monitor(page)).toBeVisible();
+    const seen = countLoads(page);
+    let asked = 0;
+    await page.route(file, (route) => ((asked += 1) === 1 ? route.abort('connectionrefused') : route.continue()));
+    // Nobody is told of a drop the console rode out.
+    let told = false;
+    void failed(page).waitFor().then(
+      () => (told = true),
+      () => undefined,
+    );
+
+    await menu(page, ko.nav.settings).click();
+    await expect(settingsShown(page)).toBeVisible();
+    expect(asked).toBeGreaterThan(1);
+    expect(told).toBe(false);
+    expect(seen.loads).toBe(0);
+  });
+}
+
+test('a screen that does not come is asked for three times, and opens on the same page once the link is back', async ({ page }) => {
+  await listFiles(page, SETTINGS_FILES);
+  await page.goto('/fleet');
+  await expect(monitor(page)).toBeVisible();
+  const seen = countLoads(page);
+  let asked = 0;
+  let down = true;
+  await page.route(SETTINGS_FILE, (route) => {
+    asked += 1;
+    return down ? route.abort('connectionrefused') : route.continue();
+  });
+  await menu(page, ko.nav.settings).click();
+  await expect(failed(page)).toBeVisible();
+  expect(asked).toBe(3);
+  await page.waitForTimeout(4_000);
+  expect(asked).toBe(3);
+
+  // The browser was given no failed import to remember, so the page need not be loaded anew.
+  down = false;
+  await retry(page).click();
+  await expect(settingsShown(page)).toBeVisible();
+  expect(seen.loads).toBe(0);
+});
+
+test('a file an update took away is asked for once', async ({ page }) => {
+  await listFiles(page, SETTINGS_FILES);
+  await page.goto('/fleet');
+  await expect(monitor(page)).toBeVisible();
+  let asked = 0;
+  await page.route(SETTINGS_FILE, (route) => {
+    asked += 1;
+    return route.fulfill({ status: 404, body: '' });
+  });
+  await menu(page, ko.nav.settings).click();
+  await expect(failed(page)).toBeVisible();
+  expect(asked).toBe(1);
+});
+
 for (const [what, answer] of [
   ['not found', { status: 404, body: '' }],
   ['answered with the console page', { status: 200, contentType: 'text/html', body: '<!doctype html><title>Probe</title>' }],

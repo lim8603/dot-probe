@@ -10,6 +10,7 @@ import { firstLanguageShown } from './app/store'
 import { loadCurveKernel } from './features/layout/linkCurves'
 import { startDevMeasureSweep } from './features/perf/devMeasureSweep'
 import { startFramePerf } from './features/perf/framePerf'
+import { askAgain } from './lib/askAgain'
 
 startFramePerf()
 if (import.meta.env.DEV) startDevMeasureSweep()
@@ -18,7 +19,7 @@ else fetchLaterScreens()
 // The curve kernel loads before the first render so no screen draws a curved link straight first. A
 // failed load is logged and the app renders anyway: curves then draw straight (`linkCurves`).
 Promise.allSettled([
-  loadCurveKernel().catch((error: unknown) => console.error('curve kernel did not load', error)),
+  askAgain(loadCurveKernel).catch((error: unknown) => console.error('curve kernel did not load', error)),
   firstLanguageShown,
 ]).then(() =>
   createRoot(document.getElementById('root')!).render(

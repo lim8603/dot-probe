@@ -1,6 +1,7 @@
 import i18n, { type BackendModule, type ResourceKey } from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
+import { importLater } from './app/laterFiles';
 import koCommon from './locales/ko/common.json';
 import koFleet from './locales/ko/fleet.json';
 import koAuth from './locales/ko/auth.json';
@@ -56,8 +57,8 @@ export const resources = {
 } as const;
 
 const FETCHED: Record<string, () => Promise<object>> = {
-  en: () => import('./locales/en'),
-  zh: () => import('./locales/zh'),
+  en: () => importLater('locales/en', () => import('./locales/en')),
+  zh: () => importLater('locales/zh', () => import('./locales/zh')),
 };
 
 /**
