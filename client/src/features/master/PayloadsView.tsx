@@ -55,7 +55,14 @@ import {
 } from './driveLimits';
 import { isFixedKind, robotKindOf } from './robotKind';
 import { NO_ROWS, usePairLimits, usePayloadTags, useRobotModels } from './useDriveRows';
-import { LADEN_CANCELS, useRunningOnCancel, type LadenCancel } from './useRunningOnCancel';
+import {
+  answersOf,
+  LADEN_CANCELS,
+  ON_MISMATCHES,
+  useRunningPolicies,
+  type LadenCancel,
+  type OnMismatch,
+} from './useRunningPolicies';
 
 type Payload = components['schemas']['Payload'];
 type UpsertPayload = components['schemas']['UpsertPayload'];
@@ -70,6 +77,9 @@ interface PayloadFormValues {
   max_exposure_secs: string;
   /** Empty = the solution policy's answer. */
   on_cancel: LadenCancel | '';
+  /** Empty = the solution policy's answer. Shown for a tracked type only, as `carry_unread` is; kept as stored otherwise. */
+  on_mismatch: OnMismatch | '';
+  carry_unread: boolean;
   material: string;
   handling: string;
   label_rule: string;
@@ -86,6 +96,8 @@ const EMPTY_FORM: PayloadFormValues = {
   volume_m3: '',
   max_exposure_secs: '',
   on_cancel: '',
+  on_mismatch: '',
+  carry_unread: false,
   material: '',
   handling: '',
   label_rule: '',
@@ -161,6 +173,8 @@ export default function PayloadsView() {
           volume_m3: z.string(),
           max_exposure_secs: z.string(),
           on_cancel: z.enum(['', ...LADEN_CANCELS]),
+          on_mismatch: z.enum(['', ...ON_MISMATCHES]),
+          carry_unread: z.boolean(),
           material: z.string(),
           handling: z.string(),
           label_rule: z.string(),
@@ -209,6 +223,8 @@ export default function PayloadsView() {
         volume_m3: data?.volume_m3 != null ? String(data.volume_m3) : '',
         max_exposure_secs: data?.max_exposure_secs != null ? String(data.max_exposure_secs) : '',
         on_cancel: data?.on_cancel ?? '',
+        on_mismatch: data?.on_mismatch ?? '',
+        carry_unread: data?.carry_unread ?? false,
         material: data?.material ?? '',
         handling: data?.handling ?? '',
         label_rule: data?.label_rule ?? '',
@@ -250,7 +266,7 @@ export default function PayloadsView() {
   // the list, rather than on a row of its own under it).
   const [tabAction, setTabAction] = useState<HTMLElement | null>(null);
 
-  const runningAnswers = useRunningOnCancel();
+  const policies = useRunningPolicies();
   const tags = usePayloadTags();
   const models = useRobotModels();
   // Only a model that drives has drive limits to preview.
@@ -302,6 +318,8 @@ export default function PayloadsView() {
     volume_m3: optionalNumber(values.volume_m3),
     max_exposure_secs: optionalNumber(values.max_exposure_secs),
     on_cancel: values.on_cancel || null,
+    on_mismatch: values.on_mismatch || null,
+    carry_unread: values.carry_unread,
     material: values.material.trim() || null,
     // Combo values are codes and empty means none; stored values were normalized to codes, so no free text reaches the form.
     handling: asHandling(values.handling),
@@ -443,32 +461,81 @@ export default function PayloadsView() {
   );
   const onCancelLabel = t('detail.policies.options.payload_hold.on_cancel.label');
   const onCancelWord = (answer: LadenCancel) => t(`detail.policies.options.payload_hold.on_cancel.values.${answer}`);
+  const onMismatchLabel = t('detail.policies.options.payload_hold.on_mismatch.label');
+  const onMismatchWord = (answer: OnMismatch) => t(`detail.policies.options.payload_hold.on_mismatch.values.${answer}`);
   /** What the policy answers now, so that following it is not a choice made blind; `null` while no solution runs. */
-  const policyNow =
-    runningAnswers.length === 0
+  const policyNow = (words: string[]) =>
+    words.length === 0
       ? null
-      : runningAnswers.length === 1
-        ? t('payloads.form.onCancelPolicyNow', { answer: onCancelWord(runningAnswers[0]) })
-        : t('payloads.form.onCancelPolicyMixed');
-  const onCancelEditor = () => (
+      : words.length === 1
+        ? t('payloads.form.policyNow', { answer: words[0] })
+        : t('payloads.form.policyMixed');
+  const onCancelNow = policyNow(answersOf(policies, 'payload_hold.on_cancel', LADEN_CANCELS).map(onCancelWord));
+  const onMismatchNow = policyNow(answersOf(policies, 'payload_hold.on_mismatch', ON_MISMATCHES).map(onMismatchWord));
+  const byPolicy = (now: string | null) => [t('payloads.form.byPolicy'), now].filter(Boolean).join(' · ');
+  /** An answer the type gives above the solution policy; the empty choice leaves it to the policy. */
+  const answerEditor = (
+    name: 'on_cancel' | 'on_mismatch',
+    label: string,
+    hint: string,
+    now: string | null,
+    options: { value: string; label: string }[],
+  ) => (
     <Controller
-      name="on_cancel"
+      name={name}
       control={form.control}
       render={({ field }) => (
         <TextField
           {...field}
           select
           fullWidth
-          label={<HintLabel label={onCancelLabel} hint={t('payloads.form.onCancelHint')} />}
-          helperText={field.value === '' ? policyNow : undefined}
-          slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true }, htmlInput: { 'aria-label': onCancelLabel } }}
+          label={<HintLabel label={label} hint={hint} />}
+          helperText={field.value === '' ? now : undefined}
+          slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true }, htmlInput: { 'aria-label': label } }}
         >
-          <MenuItem value="">{t('payloads.form.onCancelByPolicy')}</MenuItem>
-          {LADEN_CANCELS.map((answer) => (
-            <MenuItem key={answer} value={answer}>
-              {onCancelWord(answer)}
+          <MenuItem value="">{t('payloads.form.byPolicy')}</MenuItem>
+          {options.map((option) => (
+            <MenuItem key={option.value} value={option.value}>
+              {option.label}
             </MenuItem>
           ))}
+        </TextField>
+      )}
+    />
+  );
+  const onCancelEditor = () =>
+    answerEditor(
+      'on_cancel',
+      onCancelLabel,
+      t('payloads.form.onCancelHint'),
+      onCancelNow,
+      LADEN_CANCELS.map((value) => ({ value, label: onCancelWord(value) })),
+    );
+  const onMismatchEditor = () =>
+    answerEditor(
+      'on_mismatch',
+      onMismatchLabel,
+      t('payloads.form.onMismatchHint'),
+      onMismatchNow,
+      ON_MISMATCHES.map((value) => ({ value, label: onMismatchWord(value) })),
+    );
+  const unreadWord = (carried: boolean) => t(carried ? 'payloads.form.unreadCarried' : 'payloads.form.unreadWaits');
+  const unreadEditor = () => (
+    <Controller
+      name="carry_unread"
+      control={form.control}
+      render={({ field }) => (
+        <TextField
+          {...field}
+          select
+          fullWidth
+          value={field.value ? 'carry' : 'wait'}
+          onChange={(event) => field.onChange(event.target.value === 'carry')}
+          label={<HintLabel label={t('payloads.form.unread')} hint={t('payloads.form.unreadHint')} />}
+          slotProps={{ htmlInput: { 'aria-label': t('payloads.form.unread') } }}
+        >
+          <MenuItem value="wait">{unreadWord(false)}</MenuItem>
+          <MenuItem value="carry">{unreadWord(true)}</MenuItem>
         </TextField>
       )}
     />
@@ -754,6 +821,7 @@ export default function PayloadsView() {
             },
             {
               label: t('payloads.form.maxExposure'),
+              hint: t('payloads.form.maxExposureHint'),
               value:
                 selectedPayload.max_exposure_secs != null
                   ? `${selectedPayload.max_exposure_secs} ${t('payloads.form.seconds')}`
@@ -766,12 +834,34 @@ export default function PayloadsView() {
             },
             {
               label: onCancelLabel,
+              hint: t('payloads.form.onCancelHint'),
               value: selectedPayload.on_cancel
                 ? onCancelWord(selectedPayload.on_cancel)
-                : [t('payloads.form.onCancelByPolicy'), policyNow].filter(Boolean).join(' · '),
+                : byPolicy(onCancelNow),
               wide: true,
               editor: editing ? onCancelEditor() : undefined,
             },
+            // Only a tracked type has its identifier read, so only there can it be wrong or unread.
+            ...((editing ? trackingNow : selectedPayload.instance_tracking)
+              ? [
+                  {
+                    label: onMismatchLabel,
+                    hint: t('payloads.form.onMismatchHint'),
+                    value: selectedPayload.on_mismatch
+                      ? onMismatchWord(selectedPayload.on_mismatch)
+                      : byPolicy(onMismatchNow),
+                    wide: true,
+                    editor: editing ? onMismatchEditor() : undefined,
+                  },
+                  {
+                    label: t('payloads.form.unread'),
+                    hint: t('payloads.form.unreadHint'),
+                    value: unreadWord(selectedPayload.carry_unread),
+                    wide: true,
+                    editor: editing ? unreadEditor() : undefined,
+                  },
+                ]
+              : []),
           ]}
           extra={
             editing ? (
@@ -901,6 +991,8 @@ export default function PayloadsView() {
             />
           )}
         />
+        {trackingNow && onMismatchEditor()}
+        {trackingNow && unreadEditor()}
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />

@@ -37,7 +37,7 @@ use uuid::Uuid;
 
 use crate::fleet_core::{
     DestinationChange, LedgerOffer, LedgerStamp, OrderLedgerRow, PayloadMark, PriorityChange,
-    SENT_RECORDS,
+    SENT_RECORDS, SentToPutAway,
 };
 use crate::host_queue::QueuedHost;
 use crate::ledger::{Actor, EVENT_ORDER_STATUS, Ledger, snake_name};
@@ -136,6 +136,18 @@ impl ActEvent {
 }
 
 impl ActEvent {
+    /// The event of `sent`, which the site's policy has the fleet do.
+    pub(crate) fn put_away(sent: &SentToPutAway) -> Self {
+        Self {
+            kind: crate::ledger::EVENT_PAYLOAD_PUT_AWAY,
+            body: serde_json::json!({
+                "mission_id": sent.mission, "robot_id": sent.robot, "place": sent.place,
+                "cause": sent.cause
+            }),
+            actor: None,
+        }
+    }
+
     /// The event of `change`, which the upstream asked for.
     pub(crate) fn destination(change: &DestinationChange) -> Self {
         Self {
@@ -353,6 +365,13 @@ impl OutboxHandle {
             self.act(Act {
                 order_id: raise.order,
                 event: Some(ActEvent::priority(&raise, PrioritySetBy::Waiting, None)),
+                done: None,
+            });
+        }
+        for put_away in offer.put_aways {
+            self.act(Act {
+                order_id: put_away.order,
+                event: Some(ActEvent::put_away(&put_away)),
                 done: None,
             });
         }
@@ -714,8 +733,9 @@ impl Batch {
                 // carries its cause and the payload's place too, but the order
                 // may still resume and complete: those stay in the event only.
                 if patch.terminal {
-                    if let Some(reason) = report.end_reason {
-                        patch.end_reason = Some(snake_name(&reason));
+                    let told = || report.end_reason.map(|reason| snake_name(&reason));
+                    if let Some(reason) = report.fleet_reason.clone().or_else(told) {
+                        patch.end_reason = Some(reason);
                     }
                     if let Some(location) = &report.payload_location {
                         let grounds = report.payload_grounds.as_ref();
@@ -1294,6 +1314,23 @@ mod tests {
         assert!(patch.terminal);
         assert_eq!(patch.end_reason.as_deref(), Some("task_failed"));
         assert!(patch.payload_location.is_some());
+    }
+
+    /// The row keeps the fleet's own reason, where the upstream hears a coarser one or none.
+    #[test]
+    fn a_row_keeps_the_reason_the_fleet_has() {
+        for (told, own) in [
+            (Some(HostEndReason::OperatorCancel), "held_by_person"),
+            (None, "payload_unread"),
+        ] {
+            let ended = OrderStatusReport::new("MES-1", Uuid::nil(), HostOrderState::Failed, 0)
+                .with_ending(told, None)
+                .with_fleet_reason(Some(own.to_owned()));
+            let mut batch = Batch::default();
+            batch.push(Message::Report(Box::new(ended)));
+            let patch = &batch.rows[&Uuid::nil()];
+            assert_eq!(patch.end_reason.as_deref(), Some(own));
+        }
     }
 
     /// The ledger keeps what says where the payload ended up beside the place, and writes a

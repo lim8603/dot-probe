@@ -75,6 +75,7 @@ fn run_simulation(seed: u64) -> (EventLog, u64) {
     log.append(ProbeEvent::MissionCompleted {
         envelope: EventEnvelope::new(SimTime::from_ms(clock.sim_time_ms()), "orchestrator"),
         mission_id: "M-001".into(),
+        end_reason: None,
     })
     .unwrap();
 

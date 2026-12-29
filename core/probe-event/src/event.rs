@@ -47,11 +47,17 @@ pub enum ProbeEvent {
     MissionCompleted {
         envelope: EventEnvelope,
         mission_id: String,
+        /// Why it ended, where a person ended it: see [`OrderFailed`](Self::OrderFailed).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_reason: Option<String>,
     },
     MissionFailed {
         envelope: EventEnvelope,
         mission_id: String,
         error: String,
+        /// Why it failed: see [`OrderFailed`](Self::OrderFailed).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_reason: Option<String>,
     },
 
     // ── Orchestration: Task ─────────────────────────────────────────
@@ -241,11 +247,19 @@ pub enum ProbeEvent {
     OrderCompleted {
         envelope: EventEnvelope,
         order_id: String,
+        /// Why it ended, where a person ended it: see [`OrderFailed`](Self::OrderFailed).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_reason: Option<String>,
     },
     OrderFailed {
         envelope: EventEnvelope,
         order_id: String,
         error: String,
+        /// Why it ended, by the code the fleet keeps an order's end under (`task_failed`,
+        /// `restored_unclaimed`, …), which a console words in its viewer's language. `None`
+        /// where the fleet has no code for it, and in an event recorded before events had one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_reason: Option<String>,
     },
     /// The fleet refused an order at intake — it never started (ADR-034).
     ///
@@ -272,6 +286,9 @@ pub enum ProbeEvent {
         /// took the *work*, which is not the same as holding the *payload*
         /// (ADR-035: that needs the evidence ladder).
         robot_id: Option<String>,
+        /// Why it was cancelled: see [`OrderFailed`](Self::OrderFailed).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_reason: Option<String>,
     },
 }
 
@@ -445,11 +462,13 @@ mod tests {
             ProbeEvent::MissionCompleted {
                 envelope: env(),
                 mission_id: "M1".into(),
+                end_reason: None,
             },
             ProbeEvent::MissionFailed {
                 envelope: env(),
                 mission_id: "M1".into(),
                 error: "timeout".into(),
+                end_reason: None,
             },
             ProbeEvent::TaskStarted {
                 envelope: env(),
@@ -570,11 +589,13 @@ mod tests {
             ProbeEvent::OrderCompleted {
                 envelope: env(),
                 order_id: "O1".into(),
+                end_reason: None,
             },
             ProbeEvent::OrderFailed {
                 envelope: env(),
                 order_id: "O1".into(),
                 error: "cancelled".into(),
+                end_reason: None,
             },
             ProbeEvent::OrderRejected {
                 envelope: env(),
@@ -586,6 +607,7 @@ mod tests {
                 order_id: "O1".into(),
                 kind: "InFlight".into(),
                 robot_id: Some("R1".into()),
+                end_reason: None,
             },
         ];
         assert_eq!(events.len(), 26, "should cover all 26 variants");
@@ -626,11 +648,13 @@ mod tests {
             ProbeEvent::MissionCompleted {
                 envelope: env(),
                 mission_id: "m".into(),
+                end_reason: None,
             },
             ProbeEvent::MissionFailed {
                 envelope: env(),
                 mission_id: "m".into(),
                 error: "e".into(),
+                end_reason: None,
             },
             ProbeEvent::TaskStarted {
                 envelope: env(),
@@ -747,11 +771,13 @@ mod tests {
             ProbeEvent::OrderCompleted {
                 envelope: env(),
                 order_id: "o".into(),
+                end_reason: None,
             },
             ProbeEvent::OrderFailed {
                 envelope: env(),
                 order_id: "o".into(),
                 error: "e".into(),
+                end_reason: None,
             },
             ProbeEvent::OrderRejected {
                 envelope: env(),
@@ -763,6 +789,7 @@ mod tests {
                 order_id: "o".into(),
                 kind: "BeforeStart".into(),
                 robot_id: None,
+                end_reason: None,
             },
         ];
         for event in &events {

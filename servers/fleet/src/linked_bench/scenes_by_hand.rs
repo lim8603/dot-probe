@@ -207,7 +207,7 @@ impl Scene {
     /// metres from where it stands; `None` where the way back to it is the robot's own.
     async fn goes_on(self, way: Option<f64>) {
         self.first.is_driven_by_hand(false);
-        self.finishes(way).await;
+        Box::pin(self.finishes(way)).await;
     }
 
     /// On automatic, it does the rest of its work, which takes it `way` metres from here.

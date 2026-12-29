@@ -35,6 +35,8 @@ struct PayloadRow {
     on_cancel: Option<String>,
     instance_tracking: bool,
     label_rule: Option<String>,
+    on_mismatch: Option<String>,
+    carry_unread: bool,
 }
 
 /// Every payload type solution `solution_id` declares (`solutions.payload_ids`),
@@ -47,7 +49,7 @@ pub async fn payload_catalog(pool: &PgPool, solution_id: Uuid) -> Result<Payload
     let rows: Vec<PayloadRow> = sqlx::query_as(
         "SELECT p.id, p.name, p.weight_kg, p.volume_m3, p.length_mm, p.width_mm, p.height_mm,
                 p.handling, p.max_exposure_secs, p.cog_height_mm, p.drive_limits, p.on_cancel,
-                p.instance_tracking, p.label_rule
+                p.instance_tracking, p.label_rule, p.on_mismatch, p.carry_unread
            FROM payloads p
            JOIN solutions s ON s.payload_ids @> jsonb_build_array(p.id::text)
           WHERE s.id = $1
@@ -99,6 +101,8 @@ pub async fn payload_catalog(pool: &PgPool, solution_id: Uuid) -> Result<Payload
             on_cancel: row.on_cancel.unwrap_or_default(),
             instance_tracking: row.instance_tracking,
             label_rule: row.label_rule.unwrap_or_default(),
+            on_mismatch: row.on_mismatch.unwrap_or_default(),
+            carry_unread: row.carry_unread,
             name: row.name,
         });
     }

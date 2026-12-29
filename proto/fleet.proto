@@ -543,6 +543,14 @@ message PayloadConfig {
   // not recorded. A robot is asked to read one only of a tracked type with a way to
   // read it; a word the fleet does not know is no way to read.
   string label_rule = 14;
+  // What becomes of a payload read to be another than the one its order names: `wait`,
+  // `put_away` or `carry_on`, as `payload_hold.on_mismatch` of the policy, above which it
+  // stands. Empty = by the policy. So is a word the fleet does not know, and an alarm of
+  // the fleet names it.
+  string on_mismatch = 15;
+  // Whether a payload whose identifier nobody could read is carried to where its order
+  // says all the same, and told to be unread.
+  bool carry_unread = 16;
 }
 
 // A site-made payload tag with its presets, which apply live to every payload

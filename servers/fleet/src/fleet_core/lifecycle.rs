@@ -10,6 +10,7 @@ use super::{
     SwapBlockers, Task, TaskState, TaskView, UnclaimedWork, UnstartedOnStop, Uuid, WorldContext,
     WorldParts, Zone, recovery_policy_for, robot_outline,
 };
+use crate::payload_hold::PutAway;
 use std::cmp::Reverse;
 
 /// Why restored work no robot reclaimed failed.
@@ -137,7 +138,11 @@ impl FleetCore {
     /// Takes back the held missions: each stays held and its robot locked; it is not restored
     /// work for a robot to reclaim.
     fn restore_holds(&mut self, holds: impl IntoIterator<Item = (MissionId, Hold)>) {
-        for (mission, hold) in holds {
+        for (mission, mut hold) in holds {
+            if hold.put_away == Some(PutAway::Due) {
+                // The robot has stood with it for as long as no fleet ran.
+                hold.put_away = Some(PutAway::PutOff);
+            }
             // A quarantined mission may hold no robot.
             if !hold.robot.is_nil() {
                 self.mission_robot.insert(mission, hold.robot);
@@ -379,6 +384,7 @@ impl FleetCore {
                 envelope,
                 mission_id: mission.to_string(),
                 error: why.into(),
+                end_reason: Some(EndReason::RestoredUnclaimed.code()),
             });
             self.release_mission(mission, false);
         }

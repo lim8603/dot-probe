@@ -414,6 +414,17 @@
       "robot_payload_mismatch_unexpected": "로봇의 적재 센서가 관제가 모르는 짐을 읽습니다 — 새 일을 주지 않습니다. 짐을 내리거나, 이 로봇을 지정한 놓기 주문을 보내십시오",
       "robot_payload_mismatch_missing": "관제는 로봇에 짐이 있다고 알고 있으나 적재 센서는 비었다고 읽습니다 — 이 로봇을 지정한 놓기 주문도 주지 않습니다. 짐이 어디로 갔는지 확인하십시오. 센서가 짐을 읽으면 해제됩니다",
       "order_payload_id_mismatch": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 보낼 곳을 정하거나 정리해 주세요",
+      "order_payload_id_mismatch_put_away": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 정리 포트 {{put_away_at}} (으)로 옮기고 있습니다",
+      "order_payload_id_mismatch_no_port": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 정리 포트가 정해져 있지 않아 로봇이 기다립니다. 보낼 곳을 정하거나 정리해 주세요",
+      "order_payload_id_mismatch_unknown_port": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 정리 포트 {{put_away_at}} 이(가) 레이아웃에 없어 로봇이 기다립니다. 보낼 곳을 정하거나 정리해 주세요",
+      "order_payload_id_mismatch_port_unusable": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 정리 포트 {{put_away_at}} 이(가) 꺼져 있거나 로봇이 설 수 없는 자리라 로봇이 기다립니다. 보낼 곳을 정하거나 정리해 주세요",
+      "order_payload_id_mismatch_cannot_put_down": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 정리 포트 {{put_away_at}} 에는 이 로봇이 내려놓을 수 없어 로봇이 기다립니다. 보낼 곳을 정하거나 정리해 주세요",
+      "order_payload_id_mismatch_no_way": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 정리 포트 {{put_away_at}} (으)로 가는 길이 없어 로봇이 기다립니다. 보낼 곳을 정하거나 정리해 주세요",
+      "order_payload_id_mismatch_not_one_drop": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 이 주문에 할 일이 더 남아 정리 포트로 옮길 수 없어 로봇이 기다립니다. 보낼 곳을 정하거나 정리해 주세요",
+      "order_payload_id_mismatch_not_aboard": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 운반물이 로봇에 있는지 확실하지 않아 정리 포트로 옮길 수 없어 로봇이 기다립니다. 보낼 곳을 정하거나 정리해 주세요",
+      "order_payload_id_mismatch_held_otherwise": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 로봇이 다른 이유로 서 있어 정리 포트로 스스로 가지 않습니다. 보낼 곳을 정하거나 정리해 주세요",
+      "order_payload_id_mismatch_stopped_on_the_way": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 정리 포트 {{put_away_at}} (으)로 옮기다가 멈췄습니다. 보낼 곳을 정하거나 정리해 주세요",
+      "order_payload_id_unread_carried_on": "주문 {{order}} 의 운반물 ID 를 읽지 못한 채 원래 목적지로 나르고 있습니다 — 완료 보고에 「읽지 못함」으로 남습니다",
       "order_payload_id_unread": "주문 {{order}} 의 운반물 ID 를 읽지 못했습니다 — 확인해서 ID 를 넣거나, 보낼 곳을 정하거나 정리해 주세요",
       "fleet_ledger_stalled": "관제 데이터베이스에 기록하지 못하고 있습니다 — 새 주문을 받지 않고, 기록되지 않은 주문의 로봇 명령은 보류합니다. 데이터베이스가 응답하면 자동으로 해제됩니다",
       "fleet_counters_untaken": "로봇 {{robots}}대의 누적 기록 행이 관제 데이터베이스에 쌓이고 있습니다(가장 많은 로봇 {{most}}행) — 솔루션 서버가 가져가지 않고 있습니다. 로봇당 상한을 넘으면 가장 오래된 행부터 지웁니다(지금 상한에 닿은 로봇 {{at_cap}}대 · 로봇은 기록 전체를 그대로 갖고 있습니다). 솔루션 서버 연결을 확인하십시오. 솔루션 서버가 행을 가져가 모든 로봇의 쌓인 행이 알람 기준 아래로 줄면 자동으로 해제됩니다",
@@ -596,41 +607,44 @@
     "thisPeriod": "이번 {{count}}일",
     "previousPeriod": "앞 {{count}}일",
     "change": "차이",
+    "other": "그 밖",
     "previousTip": "바로 앞 같은 길이의 기간",
     "heldFrom": "주문 기록이 {{since}}부터 남아 있어 앞 기간과 비교하지 않습니다",
     "acts": {
-      "title": "사람이 끼어든 원인",
-      "tip": "멈춘 주문에 사람이 한 조치를, 주문을 멈춘 원인별로 셉니다",
-      "cause": "원인",
-      "noCause": "원인 기록 없음",
-      "empty": "이 기간에 사람이 끼어든 주문이 없습니다",
+      "title": "운영자 조치",
+      "tip": "예외 대기 주문에 운영자가 한 조치를, 주문이 멈춘 사유별로 집계합니다",
+      "cause": "사유",
+      "noCause": "사유 기록 없음",
+      "empty": "이 기간에 운영자가 조치한 주문이 없습니다",
+      "held": "예외 대기로",
       "resumed": "재개",
       "settled": "정리",
       "redirected": "다시 운반"
     },
     "unfinished": {
-      "title": "끝나지 못한 주문",
-      "tip": "완료하지 못하고 끝난 주문을 끝난 사유별로 셉니다",
-      "totals": "완료 {{completed}} · 끝나지 못함 {{unfinished}}",
+      "title": "미완료 주문",
+      "tip": "완료하지 못하고 끝난 주문을 사유별로 집계합니다",
+      "totals": "완료 {{completed}} · 미완료 {{unfinished}}",
+      "rejected": "접수 거절 {{rejected}}",
       "reason": "사유",
       "noReason": "사유 기록 없음",
-      "empty": "이 기간에 끝나지 못한 주문이 없습니다",
+      "empty": "이 기간에 미완료 주문이 없습니다",
       "failed": "실패",
       "partially_completed": "일부 완료",
       "cancelled": "취소",
       "deadline_exceeded": "기한 초과"
     },
     "payload": {
-      "title": "운반물이 남은 곳",
-      "tip": "완료하지 못하고 끝난 주문을 운반물이 남은 곳별로 셉니다 — 로봇 위 · 모름은 사람이 찾아 확인할 운반물입니다",
-      "place": "남은 곳",
+      "title": "운반물 잔류 위치",
+      "tip": "미완료 주문을 운반물이 남은 위치별로 집계합니다 — 로봇 위 · 모름은 사람이 찾아 확인할 운반물입니다",
+      "place": "잔류 위치",
       "named": "지정 위치",
       "none": "위치 기록 없음"
-    },
-    "reasons": {
-      "world_swap": "월드 교체",
-      "settled_by_person": "사람이 정리"
     }
+  },
+  "cancelReached": {
+    "BeforeStart": "시작 전",
+    "InFlight": "작업 중"
   },
   "orderList": {
     "priority": "우선순위",
@@ -702,6 +716,23 @@
       },
       "again": "예외 대기로 넘어올 때 로봇에 보내지 못하고 있었습니다 · {{why}}. 그대로면 재개해도 다시 기다립니다."
     },
+    "notPutAway": {
+      "label": "못 옮긴 까닭",
+      "why": {
+        "no_port": "정리 포트가 정해져 있지 않음",
+        "unknown_port": "정리 포트가 레이아웃에 없음",
+        "port_unusable": "정리 포트가 꺼져 있거나 로봇이 설 수 없는 자리임",
+        "cannot_put_down": "이 로봇이 정리 포트에 내려놓을 수 없음",
+        "no_way": "정리 포트로 가는 길이 없음",
+        "not_one_drop": "내려놓기 말고도 할 일이 남아 있음",
+        "not_aboard": "운반물이 로봇에 있는지 확인되지 않음",
+        "held_otherwise": "로봇이 다른 까닭으로 서 있음",
+        "stopped_on_the_way": "정리 포트로 가던 중에 멈춤"
+      },
+      "other": "정리 포트로 가지 못함",
+      "redirect": "원인을 풀어도 로봇이 스스로 떠나지 않습니다 — 「다시 운반」을 눌러 보내세요",
+      "settle": "원인을 풀어도 로봇이 스스로 떠나지 않습니다 — 운반물을 옮긴 뒤 「정리」를 누르세요"
+    },
     "causes": {
       "task_failed": "태스크 실패",
       "emergency_stop": "비상정지",
@@ -711,9 +742,11 @@
       "restored_unclaimed": "맡은 로봇 확인 안 됨",
       "solution_stop": "솔루션 즉시 정지",
       "operator_cancel": "운영자 취소",
+      "held_by_person": "사람이 예외 대기로 옮김",
       "restart_suspect": "관제 연속 재시작",
       "payload_mismatch": "다른 운반물",
       "payload_unread": "운반물 ID 읽기 실패",
+      "settled_by_person": "사람이 정리",
       "unreadable_record": "관제가 읽지 못한 기록",
       "world_swap": "월드 교체"
     },
@@ -855,8 +888,9 @@
     "differs": "주문의 ID 와 다릅니다. 라벨을 다시 보세요. 이대로 넣으면 다른 운반물로 판정되고 되돌릴 수 없습니다.",
     "then": {
       "wait": "로봇은 둘 곳을 기다리고, 주문은 실패로 끝납니다.",
-      "carry_on": "이 관제의 정책에 따라 원래 목적지로 그대로 나릅니다.",
-      "unknown": "그 뒤에는 관제의 정책에 따라 둘 곳을 기다리거나 원래 목적지로 그대로 나릅니다."
+      "put_away": "로봇이 정리 포트로 옮기고, 주문은 실패로 끝납니다. 정리 포트로 갈 수 없으면 둘 곳을 기다립니다.",
+      "carry_on": "정해진 처리에 따라 원래 목적지로 그대로 나릅니다.",
+      "unknown": "그 뒤에는 정해진 처리에 따라 둘 곳을 기다리거나, 정리 포트로 옮기거나, 원래 목적지로 그대로 나릅니다."
     },
     "looked": "라벨을 다시 보았고, 넣은 ID 가 라벨과 같다",
     "lookFirst": "라벨을 다시 본 뒤 체크하세요",
@@ -866,7 +900,8 @@
       "match": "{{order}} · 운반물 ID 를 확인했습니다",
       "mismatch": "{{order}} · 다른 운반물로 판정했습니다",
       "waits": "{{order}} · 다른 운반물로 판정했습니다 — 보낼 곳을 정하거나 정리하세요",
-      "carried": "{{order}} · 다른 운반물로 판정했습니다 — 정책에 따라 원래 목적지로 그대로 나릅니다"
+      "put_away": "{{order}} · 다른 운반물로 판정했습니다 — 정리 포트로 옮깁니다",
+      "carried": "{{order}} · 다른 운반물로 판정했습니다 — 정해진 처리에 따라 원래 목적지로 그대로 나릅니다"
     }
   },
   "payload": {
@@ -1360,6 +1395,7 @@
       "title": "작업",
       "to": "목적지",
       "redirectTo": "다시 운반 목적지",
+      "putAwayTo": "정리 포트로 옮기는 중",
       "from": "출발 {{place}} →",
       "inPlace": "이 자리에서 작업 중",
       "none": "작업 없음"
@@ -1396,6 +1432,8 @@
     "speedLimitAtCeiling": "지금 제한 {{limit}} m/s · 하드웨어 최고 {{ceiling}} m/s",
     "speedCeilingOnly": "하드웨어 최고 {{ceiling}} m/s · 로봇이 보고한 속도 제한이 없습니다",
     "redirect": "다시 운반 · {{place}}",
+    "putAway": "정리 포트로 옮기는 중 · {{place}}",
+    "putAwayWhy": "주문과 다른 운반물이라 설정에 따라 정리 포트로 옮깁니다",
     "redirectBy": "보낸 사람 {{name}}",
     "unknownUser": "알 수 없는 사용자",
     "redirectByUnknown": "보낸 사람이 기록되지 않았습니다",

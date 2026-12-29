@@ -2012,6 +2012,23 @@ pub struct LedgerOffer {
     pub payload_marks: Vec<PayloadMark>,
     /// The orders waiting raised since the last offer, oldest first.
     pub priority_raises: Vec<PriorityChange>,
+    /// The payloads set off to the site's put-away port since the last offer, oldest first.
+    pub put_aways: Vec<SentToPutAway>,
+}
+
+/// A payload that is not its order's, on its way to the site's put-away port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentToPutAway {
+    /// The order whose robot took it on.
+    pub order: Uuid,
+    /// Its mission.
+    pub mission: Uuid,
+    /// The robot that has it.
+    pub robot: Uuid,
+    /// The port it goes to.
+    pub place: String,
+    /// What the robot waited with it for.
+    pub cause: EndReason,
 }
 
 /// Stage of one robot's fleet-managed charge cycle. The fleet pins charging to
@@ -2380,6 +2397,13 @@ struct Ending {
     at: Located,
     /// The failed equipment handshake it ended on, if one ended it.
     equipment: Option<HostEquipmentFailure>,
+}
+
+impl Ending {
+    /// The code of why, for the event that says the order ended.
+    fn code(&self) -> Option<String> {
+        self.reason.map(EndReason::code)
+    }
 }
 
 /// The Fleet decision core: orchestration plugins + missions + event log.
@@ -2986,6 +3010,9 @@ pub struct FleetCore {
     /// Orders waiting raised since the last
     /// [`take_priority_raises`](Self::take_priority_raises), for the order ledger.
     priority_raises: Vec<PriorityChange>,
+    /// Payloads set off to the site's put-away port since the last
+    /// [`take_put_aways`](Self::take_put_aways), for the order ledger.
+    put_aways: Vec<SentToPutAway>,
     /// Robots known to be empty on evidence, not memory alone: their last drop
     /// ran the equipment's handshake, or a person said nothing is aboard. Only
     /// these start a task told they are empty. See ADR-099.

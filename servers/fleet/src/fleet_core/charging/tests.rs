@@ -4140,7 +4140,7 @@ fn a_graceful_stop_waits_for_held_missions_only_where_the_site_asks() {
         ..SitePolicy::default()
     };
     let (mut core, _host, _carrier, mission) = held_transport();
-    core.set_site_policy(wait);
+    core.set_site_policy(wait.clone());
     core.begin_stop(false);
     assert!(!core.stop_drained(), "the stop waits for the held mission");
     core.settle_held(mission, &Settlement::Unknown).unwrap();

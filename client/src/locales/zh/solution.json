@@ -1654,10 +1654,15 @@
       "volume": "体积 (m³)",
       "maxExposure": "暴露时限",
       "maxExposureHint": "从接收订单起，若未在此时间内完成，调度会以“超过期限”结束该订单。留空为无时限",
-      "onCancelByPolicy": "遵循方案策略",
-      "onCancelPolicyNow": "当前策略：{{answer}}",
-      "onCancelPolicyMixed": "当前策略：各方案不同",
+      "byPolicy": "遵循方案策略",
+      "policyNow": "当前策略：{{answer}}",
+      "policyMixed": "当前策略：各方案不同",
       "onCancelHint": "机器人已载有此载荷时，上位系统要求取消订单应如何处理。由作业模板发出的订单不说明载荷类型，因此始终遵循方案策略",
+      "onMismatchHint": "读取的 ID 与订单指定的不一致时如何处理此载荷。此处的设定优先于方案策略。整理端口在方案的策略页签中选择。是否运往整理端口只判断一次：无法前往而等待的机器人，即使修正设定也不会自行离开，请在监控中点击「改送他处」",
+      "unread": "无法读取载荷 ID 时",
+      "unreadWaits": "在等待节点等待人员输入 ID",
+      "unreadCarried": "照常运到原目的地",
+      "unreadHint": "选择「照常运到原目的地」时机器人不停车，订单以完成结束，身份记录为「无法读取」。由于不知道是哪个个体，个体的位置和使用次数不会改变。读取的 ID 与订单不一致时，无论此处如何设定，都按「载上了其他载荷时」处理",
       "seconds": "秒",
       "material": "材质",
       "length_mm": "深 D (mm)",
@@ -1680,6 +1685,33 @@
     "instances": {
       "title": "个体",
       "notTracked": "该类型不追踪个体",
+      "maxReached": "已达上限",
+      "place": {
+        "kind": {
+          "port": "端口",
+          "node": "节点",
+          "robot": "机器人上",
+          "unknown": "未知 · 手动填写"
+        },
+        "at": {
+          "port": "端口 {{id}}",
+          "node": "节点 {{id}}",
+          "robot": "机器人 {{id}} 上"
+        },
+        "solution": "解决方案",
+        "words": "所在位置",
+        "wordsHint": "留空为位置未确认"
+      },
+      "correct": {
+        "title": "更正位置和使用次数",
+        "tip": "载荷被人工移动或次数与实际不符时",
+        "submit": "更正",
+        "usageHelp": "至今的使用次数。此后机器人每次放下时在此基础上累加",
+        "givePlace": "请选择所在位置",
+        "reread": "期间机器人移动了该个体或有人修改了它，值已改变。已读取新值，请确认后重新更正",
+        "unchanged": "没有更改",
+        "done": "{{serial}} · 已更正"
+      },
       "columns": {
         "serial": "序列号",
         "organization": "组织",
@@ -1687,7 +1719,8 @@
         "registeredAt": "登记日期",
         "location": "位置",
         "locationUnknown": "位置未确认",
-        "locationSeenAt": "最近 {{time}}"
+        "locationSeenAt": "最近 {{time}}",
+        "usage": "使用次数"
       },
       "states": {
         "Active": "启用",
@@ -1700,7 +1733,7 @@
         "serial": "序列号",
         "state": "状态",
         "maxUsage": "最大使用次数",
-        "maxUsageHelp": "留空为无限制 — 目前仅作记录，达到次数时不会提醒"
+        "maxUsageHelp": "留空为无限制。达到次数时在列表中标示，不会阻止搬运"
       },
       "validation": {
         "serialRequired": "此项为必填项",
@@ -2131,11 +2164,16 @@
           },
           "on_mismatch": {
             "label": "载上了其他载荷时",
-            "hint": "读取的个体 ID 与订单指定的不一致时的处理方式。无法读取 ID 时，无论此项如何都等待人员确认",
+            "hint": "读取的个体 ID 与订单指定的不一致时的处理方式。无法读取 ID 不视为其他载荷。载荷类型自身有设定时以其为准。运到整理端口的订单以失败结束。是否运往整理端口只判断一次：无法前往而在等待节点等待的机器人，即使修正设定也不会自行离开，请在监控中点击「改送他处」",
             "values": {
               "wait": "在等待节点等待指定放置处",
+              "put_away": "运到整理端口",
               "carry_on": "照常运到原目的地"
             }
+          },
+          "put_away_at": {
+            "label": "整理端口",
+            "hint": "放置非订单载荷的端口。上方选项或载荷类型的设定为「运到整理端口」时使用。未指定时，载有此类载荷的机器人在等待节点等待指定放置处"
           }
         }
       },
@@ -2144,6 +2182,12 @@
         "percent": "%",
         "seconds": "秒",
         "nodes": "个节点"
+      },
+      "noPort": "未指定",
+      "port": {
+        "unset": "未指定整理端口，机器人将载着载荷等待",
+        "absent": "布局中没有该端口 — 机器人将载着载荷等待",
+        "noStand": "该端口已关闭或机器人不能停在该处 — 机器人将载着载荷等待"
       },
       "invalid": {
         "range": "须在 0 – 100 % 之间",
@@ -2310,6 +2354,7 @@
       "rf_port_has_protocol": "RF 端口协议",
       "signal_less_port_evidence": "无信号移载的依据",
       "ports_told_apart": "同一节点的端口区分",
+      "put_away_port_usable": "整理端口可用",
       "instruction_targets_resolve": "作业模板目的地解析",
       "job_templates_have_steps": "作业模板有步骤",
       "background_assembles": "背景固定 · World IR 组装",
@@ -2434,6 +2479,9 @@
       },
       "ports_told_apart": {
         "pass": "共用接触节点的设备端口按层区分"
+      },
+      "put_away_port_usable": {
+        "pass": "放置非订单载荷的整理端口可以使用"
       },
       "instruction_targets_resolve": {
         "pass": "作业模板的目的地都在布局中"
@@ -3733,7 +3781,7 @@
         "sections": {
           "s1": {
             "title": "类型与个体",
-            "body": "仅开启个体追踪的类型登记个体。同一现场 RFID 载具追踪，托盘仅按类型运营。使用次数、最后位置和最后机器人目前不会自动填写。载荷被搬运后，列表中的位置也不会改变。"
+            "body": "仅开启个体追踪的类型登记个体。同一现场 RFID 载具追踪，托盘仅按类型运营。机器人读取标签或人工输入 ID、确认是哪个个体之后，机器人每次取放时，位置和最后机器人会在 1 分钟内更新，每次放下计为使用 1 次。未确认的载荷，位置和次数都不会改变。人工搬动不计入次数。与实际不符时，请在个体列表中用「更正位置和使用次数」修改。"
           },
           "s2": {
             "title": "添加个体",
@@ -4324,6 +4372,10 @@
       "ports_unwitnessed": "无信号移载端口 {{count}} 个没有确认载荷的依据：{{names}} — 请在端口上标记载荷检测，或分配带载荷传感器的机器人。若仅凭上位系统的报告运行，请对此检查设置例外",
       "ports_alike": "有端口无法按层区分的接触节点 {{count}} 个：{{nodes}} — 订单中不接收端口名称的机器人可能在错误的端口作业。请为每个端口设置单独的接触节点，或将其设为同一设备类型的多个层",
       "node_ports_alike": "{{node}}（{{ports}}）",
+      "nothing_put_away": "读取 ID 的载荷类型中没有要运到整理端口的，因此未检查",
+      "put_away_port_unnamed": "已设为将其他载荷运到整理端口，但未指定整理端口 — 请在策略页签中指定。在此之前机器人载着载荷等待",
+      "put_away_port_absent": "整理端口「{{port}}」不在布局中或已关闭 — 请修改策略页签中的整理端口或布局。在此之前机器人载着载荷等待",
+      "put_away_port_takes_none": "机器人无法在整理端口「{{port}}」放下载荷 — 请指定可接收的端口。在此之前机器人载着载荷等待",
       "targets_unresolved": "作业模板中指向布局里不存在目的地的步骤 {{count}} 个：{{steps}} — 目的地须为节点 id、端口 id 或端口别名之一",
       "targets_unresolved_ids": "作业模板中指向布局里不存在目的地的步骤 {{count}} 个：{{steps}} — 目的地须为节点 id 或端口 id 之一（现场选项 order_targets = id）",
       "job_template_step": "「{{name}}」第 {{step}} 步 → {{target}}",

@@ -3,9 +3,9 @@
 
 use super::{
     Arc, ClockReading, DispatchIntent, EndReason, EventLog, FleetCore, HeldOutcome, InitIntent,
-    InterruptIntent, Lap, LeftWaiting, MissionId, MissionState, Phase, ProbeEvent, Retirement,
-    RobotInput, TERMINAL_ORDER_RETENTION, TaskState, TickDecision, TickTimes, UpdateReadySignal,
-    Uuid,
+    InterruptIntent, Lap, LeftWaiting, Mission, MissionId, MissionState, Phase, ProbeEvent,
+    Retirement, RobotInput, TERMINAL_ORDER_RETENTION, TaskState, TickDecision, TickTimes,
+    UpdateReadySignal, Uuid,
 };
 
 impl FleetCore {
@@ -137,7 +137,8 @@ impl FleetCore {
 
     /// Settles the work taken away and the held work by what this tick's reports say of it,
     /// holds that of loaded robots that are gone, of those that keep refusing it and of those it
-    /// cannot go out to, and ends the orders the upstream withdrew that nothing is left to wait for. A held robot's load
+    /// cannot go out to, sends on the payloads the site has put away, and ends the orders the
+    /// upstream withdrew that nothing is left to wait for. A held robot's load
     /// is read first: it says where the payload of an order ending now is. Last the robots
     /// that go on turn to where their payloads are to go now. Returns the interrupts to
     /// deliver.
@@ -148,6 +149,7 @@ impl FleetCore {
         self.learn_who_finishes_midway(inputs);
         interrupts.extend(self.end_withdrawn_holds(inputs));
         interrupts.extend(self.hold_those_to_wait(inputs));
+        self.put_wrong_payloads_away(inputs);
         self.hold_refused_work(inputs);
         self.hold_blocked_work();
         self.forget_ids_taken_off();
@@ -337,6 +339,7 @@ impl FleetCore {
                     let event = ProbeEvent::MissionCompleted {
                         envelope: self.envelope(),
                         mission_id: mission_id.to_string(),
+                        end_reason: None,
                     };
                     self.append(event);
                     resolved.push((mission_id, true));
@@ -373,13 +376,7 @@ impl FleetCore {
             let Some(i) = self.missions.iter().position(|m| m.id() == mission_id) else {
                 continue;
             };
-            let failed: Vec<String> = self.missions[i]
-                .dag()
-                .tasks()
-                .iter()
-                .filter(|t| t.state() == TaskState::Failed)
-                .map(|t| t.id().to_string())
-                .collect();
+            let failed = failed_tasks(&self.missions[i]);
             let tasks: Vec<Uuid> = self.missions[i]
                 .dag()
                 .tasks()
@@ -397,7 +394,8 @@ impl FleetCore {
                     let event = ProbeEvent::MissionFailed {
                         envelope: self.envelope(),
                         mission_id: mission_id.to_string(),
-                        error: format!("task failed: {}", failed.join(", ")),
+                        error: format!("task failed: {failed}"),
+                        end_reason: Some(cause.code()),
                     };
                     self.append(event);
                     resolved.push((mission_id, false));
@@ -418,6 +416,16 @@ impl FleetCore {
         self.signal_order_holds();
         completed
     }
+}
+
+/// The ids of the tasks of `mission` that failed.
+fn failed_tasks(mission: &Mission) -> String {
+    let tasks = mission.dag().tasks().iter();
+    let failed = tasks.filter(|t| t.state() == TaskState::Failed);
+    failed
+        .map(|t| t.id().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(test)]

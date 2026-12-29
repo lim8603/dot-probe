@@ -274,6 +274,9 @@ BC: Solution (INT-001)
 | material | VARCHAR(100) | | 재질 |
 | handling_notes | TEXT | | 취급 주의사항 |
 | instance_tracking | BOOLEAN | NOT NULL, DEFAULT false | 인스턴스 추적 활성화 여부 |
+| on_cancel | VARCHAR(20) | CHECK (`refuse_continue` · `refuse_wait` · `accept_hold`) | 이 운반물을 실은 주문을 상위가 취소할 때(ADR-035 Am.5). NULL = 정책의 `payload_hold.on_cancel` |
+| on_mismatch | VARCHAR(20) | CHECK (`wait` · `put_away` · `carry_on`) | 읽은 짐이 주문의 짐이 아닐 때(ADR-115 D5). NULL = 정책의 `payload_hold.on_mismatch` |
+| carry_unread | BOOLEAN | NOT NULL, DEFAULT false | ID 를 읽지 못한 짐을 확인 없이 원래 목적지로 나르는가(ADR-115 D6) |
 | created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
 | updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
 

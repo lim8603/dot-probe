@@ -848,6 +848,8 @@ mod tests {
             weight_kg: Some(40.0),
             height_m: Some(0.15),
             cog_height_m: None,
+            on_mismatch: None,
+            is_read: false,
         }
     }
 

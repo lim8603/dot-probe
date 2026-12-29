@@ -91,6 +91,8 @@ mod scenes_set_pose;
 mod scenes_strays;
 mod scenes_unanswered;
 mod scenes_vda_word;
+#[cfg(feature = "serve")]
+mod scenes_waiting;
 mod scenes_withdrawn;
 mod vda;
 mod wire;

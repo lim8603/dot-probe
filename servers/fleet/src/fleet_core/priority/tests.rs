@@ -389,3 +389,60 @@ fn an_update_order_is_raised_by_waiting_too() {
         (OrderPriority::High, PrioritySetBy::Waiting)
     );
 }
+
+/// Work waits to be given to a robot until something of it goes to one. Between two of its
+/// steps it is that robot's, and held it waits for a person. Work an order names a robot for
+/// waits until that robot has something of it.
+#[test]
+fn work_waits_for_a_robot_until_one_has_something_of_it() {
+    use super::super::refused_cancels::tests::{Run, core_of};
+    use super::super::{EndReason, HeldOutcome, LadenCancel};
+    use probe_host_interface::HostStepKind::{Drop, Pick};
+
+    let steps = [(Pick, "P-SRC"), (Drop, "P-DST")];
+    let mut run = Run::of(core_of(LadenCancel::RefuseContinue, true), &steps);
+    let busy = |run: &mut Run| {
+        let input = RobotInput {
+            available: false,
+            ..run.input()
+        };
+        run.core.begin_tick(&[input]);
+        run.core.finish_tick();
+    };
+    busy(&mut run);
+    let waits = |run: &Run| run.core.awaits_robot(&run.core.missions()[0]);
+    assert!(waits(&run), "the robot there is busy");
+
+    let id = run.core.missions()[0].id();
+    run.until("navigate", 1);
+    assert!(!waits(&run), "on its way");
+    run.does_it();
+    busy(&mut run);
+    let out = |run: &Run| {
+        run.core.missions()[0]
+            .dag()
+            .tasks()
+            .iter()
+            .any(FleetCore::is_out)
+    };
+    assert!(!out(&run), "nothing of it is out");
+    assert!(!waits(&run), "it stands between two steps");
+
+    let (cause, outcome) = (EndReason::TaskFailed, HeldOutcome::MissionFailed);
+    run.until("drop", 1);
+    run.core.try_hold(id, cause, outcome).expect("it may carry");
+    assert!(!waits(&run), "held");
+
+    let (mut core, host) = core_with(&[]);
+    host.submit(HostOrder::moving("named", "A").pinned_to(Some("R-1".to_owned())));
+    let robot = |available| with_serial(input_of(available), "R-1");
+    tick(&mut core, &[robot(false)]);
+    assert!(core.awaits_robot(&core.missions()[0]), "its robot is busy");
+    tick(&mut core, &[robot(true)]);
+    assert!(!core.awaits_robot(&core.missions()[0]));
+}
+
+/// The one robot of a site, idle or not.
+fn input_of(available: bool) -> RobotInput {
+    input(Uuid::from_u128(1), 10.0, 0.0, available)
+}

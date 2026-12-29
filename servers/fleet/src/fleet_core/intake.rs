@@ -2,11 +2,11 @@
 //! rejecting or expiring them.
 
 use super::{
-    BTreeMap, Dock, EndReason, Ending, FleetAlarmText, FleetCore, HeldOutcome, HostOrder,
-    HostOrderState, HostWithdrawal, Interrupt, InterruptIntent, LadenCancel, Located, Mission,
-    MissionId, Order, OrderId, OrderIntent, OrderRecord, OrderSource, OrderSpec, OrderStatusReport,
-    OrderStep, PortMap, ProbeEvent, ProcessOutcome, RejectionReason, RobotInput, StepKind,
-    TemplateError, UNREADABLE_ORDERS_CODE, Uuid, WorldContext, alarm_params, capability,
+    BTreeMap, CancelKind, Dock, EndReason, Ending, FleetAlarmText, FleetCore, HeldOutcome,
+    HostOrder, HostOrderState, HostWithdrawal, Interrupt, InterruptIntent, LadenCancel, Located,
+    Mission, MissionId, Order, OrderId, OrderIntent, OrderRecord, OrderSource, OrderSpec,
+    OrderStatusReport, OrderStep, PortMap, ProbeEvent, ProcessOutcome, RejectionReason, RobotInput,
+    StepKind, TemplateError, UNREADABLE_ORDERS_CODE, Uuid, WorldContext, alarm_params, capability,
     order_alarm, plan_missions,
 };
 use std::cmp::Reverse;
@@ -169,6 +169,7 @@ impl FleetCore {
             envelope: self.envelope(),
             order_id: order_id.to_string(),
             error: detail.clone(),
+            end_reason: None,
         };
         self.append(event);
         ProcessOutcome::Failed { order_id, detail }
@@ -864,15 +865,15 @@ impl FleetCore {
         place: Option<Located>,
     ) -> Vec<InterruptIntent> {
         let mut interrupts = Vec::new();
-        // Only the fleet knows whether a robot took the work: `mission_robot`
-        // holds the binding from the first dispatch onward. The order's own
-        // state cannot tell — intake plans and links in one call, so
+        // Only the fleet knows whether a robot took the work. The order's own
+        // state cannot tell: intake plans and links in one call, so
         // `Received` never lasts a tick.
+        let kind = self.stage_of(&missions);
         let carrier = missions
             .iter()
             .find_map(|m| self.mission_robot.get(m))
+            .filter(|_| kind == CancelKind::InFlight)
             .copied();
-        let kind = self.stage_of(&missions);
         if self.orders.cancel(order_id, kind).is_err() {
             return Vec::new();
         }
@@ -881,6 +882,7 @@ impl FleetCore {
             order_id: order_id.to_string(),
             kind: kind.name().to_string(),
             robot_id: carrier.map(|id| id.to_string()),
+            end_reason: Some(cause.code()),
         };
         self.append(event);
 
@@ -920,6 +922,7 @@ impl FleetCore {
             )
             .with_missions(mission_uuids)
             .with_ending(cause.told(), Some(location))
+            .with_fleet_reason(Some(cause.code()))
             .with_payload_grounds(grounds),
         );
         interrupts
@@ -1009,6 +1012,7 @@ impl FleetCore {
             envelope: self.envelope(),
             order_id: order_id.to_string(),
             error: "deadline exceeded".to_string(),
+            end_reason: Some(EndReason::DeadlineExceeded.code()),
         };
         self.append(event);
 

@@ -533,6 +533,7 @@ impl FleetCore {
     fn with_ending_of(&self, report: OrderStatusReport, ending: Ending) -> OrderStatusReport {
         let (location, grounds) = self.host_payload(&ending.at);
         report
+            .with_fleet_reason(ending.code())
             .with_ending(ending.reason.and_then(EndReason::told), Some(location))
             .with_payload_grounds(grounds)
             .with_equipment_failure(ending.equipment)
@@ -642,26 +643,13 @@ impl FleetCore {
         )
     }
 
-    /// The first and last targets of `mission`: its pickup and destination.
-    pub(super) fn end_targets(&self, mission: MissionId) -> (Option<String>, Option<String>) {
-        let targets: Vec<Option<String>> = self
-            .missions
-            .iter()
-            .find(|m| m.id() == mission)
-            .map(|m| {
-                let dag = m.dag();
-                dag.topological_order()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|id| dag.task(id))
-                    .map(|t| t.target().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
-        (
-            targets.first().cloned().flatten(),
-            targets.last().cloned().flatten(),
-        )
+    /// Where `mission` [picks](crate::payload_hold::picked_at) its payload and where it
+    /// [leaves](crate::payload_hold::put_down_at) it.
+    pub(super) fn payload_ends(&self, mission: MissionId) -> (Option<String>, Option<String>) {
+        let mission = self.missions.of_id(mission);
+        let picked = mission.and_then(crate::payload_hold::picked_at);
+        let put_down = mission.and_then(crate::payload_hold::put_down_at);
+        (picked.map(str::to_owned), put_down.map(str::to_owned))
     }
 
     /// Hand one status report to the upstream, saying which payload its order names
@@ -679,11 +667,11 @@ impl FleetCore {
         }
     }
 
-    /// A mission was cancelled: drop its robot binding and, if it was the last
-    /// of its order, end the order. An order whose every mission was cancelled
-    /// ends cancelled, as when the upstream withdraws it — in flight when a
-    /// robot had any of them.
-    pub(super) fn release_cancelled_mission(&mut self, mission_id: MissionId) {
+    /// A mission was cancelled at `stage`: drop its robot binding and, if it was the
+    /// last of its order, end the order. An order whose every mission was cancelled
+    /// ends cancelled, as when the upstream withdraws it: in flight when any of
+    /// them was.
+    pub(super) fn release_cancelled_mission(&mut self, mission_id: MissionId, stage: CancelKind) {
         if let Some(hold) = self.winding_up.remove(&mission_id) {
             self.end_wound_up(mission_id, &hold, false);
         }
@@ -693,7 +681,7 @@ impl FleetCore {
         }
         if let Some(outcome) = self
             .orders
-            .note_mission_cancelled(mission_id, carrier.is_some())
+            .note_mission_cancelled(mission_id, stage == CancelKind::InFlight)
         {
             self.end_order(mission_id, carrier, &outcome);
         }
@@ -708,6 +696,7 @@ impl FleetCore {
         carrier: Option<Uuid>,
         outcome: &OrderOutcome,
     ) {
+        let ending = self.endings.remove(&outcome.order_id);
         if outcome.state == OrderState::Cancelled {
             let kind = self
                 .orders
@@ -720,10 +709,12 @@ impl FleetCore {
                 envelope: self.envelope(),
                 order_id: outcome.order_id.to_string(),
                 kind: kind.name().to_string(),
-                robot_id: carrier.map(|id| id.to_string()),
+                robot_id: carrier
+                    .filter(|_| kind == CancelKind::InFlight)
+                    .map(|id| id.to_string()),
+                end_reason: ending.as_ref().and_then(Ending::code),
             };
             self.append(event);
-            let ending = self.endings.remove(&outcome.order_id);
             let sim_time_ms = self.clock.sim_time_ms();
             let mission_ids = self
                 .orders
@@ -744,6 +735,12 @@ impl FleetCore {
             self.send_report(&report);
             return;
         }
+        let ending = if outcome.state == OrderState::Completed {
+            self.completed_ending(mission_id, carrier, ending)
+        } else {
+            ending
+        };
+        let end_reason = ending.as_ref().and_then(Ending::code);
         let order_id = outcome.order_id.to_string();
         let envelope = self.envelope();
         // `ProbeEvent` has no partial-completion variant. A half-done order is
@@ -751,16 +748,22 @@ impl FleetCore {
         // operator must notice that some payload did not move — the exact state
         // still rides the fanout row (`OrderLive.state`).
         let event = match outcome.state {
-            OrderState::Completed => ProbeEvent::OrderCompleted { envelope, order_id },
+            OrderState::Completed => ProbeEvent::OrderCompleted {
+                envelope,
+                order_id,
+                end_reason,
+            },
             OrderState::PartiallyCompleted => ProbeEvent::OrderFailed {
                 envelope,
                 order_id,
                 error: "partially completed".to_string(),
+                end_reason,
             },
             _ => ProbeEvent::OrderFailed {
                 envelope,
                 order_id,
                 error: "all missions failed".to_string(),
+                end_reason,
             },
         };
         self.append(event);
@@ -789,12 +792,6 @@ impl FleetCore {
             OrderState::Completed => HostOrderState::Completed,
             OrderState::PartiallyCompleted => HostOrderState::PartiallyCompleted,
             _ => HostOrderState::Failed,
-        };
-        let ending = self.endings.remove(&outcome.order_id);
-        let ending = if outcome.state == OrderState::Completed {
-            self.completed_ending(mission_id, carrier, ending)
-        } else {
-            ending
         };
         self.report_ended(
             &outcome.external_id,
@@ -833,7 +830,7 @@ impl FleetCore {
                 PayloadPlace::OnRobot { robot }
             }
             _ => PayloadPlace::Destination {
-                target: self.end_targets(mission_id).1,
+                target: self.payload_ends(mission_id).1,
             },
         };
         self.handed_to(mission_id, place)
@@ -892,5 +889,9 @@ impl std::io::Write for Hashed<'_> {
     }
 }
 
+#[cfg(all(test, feature = "serve"))]
+mod end_reason_tests;
+#[cfg(test)]
+mod payload_place_tests;
 #[cfg(test)]
 mod tests;

@@ -1387,6 +1387,7 @@ async fn hold_on_a_laden_robot(pool: &PgPool, order_id: Uuid) -> (Uuid, Uuid) {
         withdrawn: false,
         place_given: false,
         mismatched: false,
+        put_away: None,
         refused: None,
         blocked_by: None,
         word_to_come: false,
@@ -1922,6 +1923,7 @@ async fn a_withdrawal_carried_out_into_a_hold_since_sent_on_is_not_asked_again()
         place: "A".to_owned(),
         original: Some("B".to_owned()),
         by: None,
+        put_away: false,
     };
     sqlx::query(
         "UPDATE ledger.orders SET bindings = jsonb_set(jsonb_set(bindings, '{holds}', '{}'), \
@@ -2884,7 +2886,7 @@ async fn a_hold_a_person_asked_for_is_on_record_and_outlives_a_restart() {
     .await
     .unwrap();
     let by = Some("person-1".to_owned());
-    assert_eq!(acts, [(by, Some("operator_cancel".to_owned()))]);
+    assert_eq!(acts, [(by, Some("held_by_person".to_owned()))]);
     drop(grpc);
     drop(fleet);
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -2899,6 +2901,6 @@ async fn a_hold_a_person_asked_for_is_on_record_and_outlives_a_restart() {
         rt.tick().await;
     }
     let hold = rt.held().values().next().expect("held");
-    assert_eq!((hold.robot, hold.cause), (robot, EndReason::OperatorCancel));
+    assert_eq!((hold.robot, hold.cause), (robot, EndReason::HeldByPerson));
     rt.shutdown().await;
 }

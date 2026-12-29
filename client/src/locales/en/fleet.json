@@ -414,6 +414,17 @@
       "robot_payload_mismatch_unexpected": "The robot's load sensor reads a payload the fleet does not know of — it is given no new work. Take the payload off, or send a drop order naming the robot",
       "robot_payload_mismatch_missing": "The fleet expects a payload aboard the robot, but its load sensor reads none — it is given no new work, not even a drop order naming it. Find where the payload went; it clears once the sensor reads it aboard",
       "order_payload_id_mismatch": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — send it where it is to go, or settle it",
+      "order_payload_id_mismatch_put_away": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — it is being put away at {{put_away_at}}",
+      "order_payload_id_mismatch_no_port": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — no put-away port is set, so the robot waits: send the payload where it is to go, or settle it",
+      "order_payload_id_mismatch_unknown_port": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — the put-away port {{put_away_at}} is not in the layout, so the robot waits: send the payload where it is to go, or settle it",
+      "order_payload_id_mismatch_port_unusable": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — the put-away port {{put_away_at}} is switched off, or no robot may stand there, so the robot waits: send the payload where it is to go, or settle it",
+      "order_payload_id_mismatch_cannot_put_down": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — this robot cannot put it down at the put-away port {{put_away_at}}, so the robot waits: send the payload where it is to go, or settle it",
+      "order_payload_id_mismatch_no_way": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — no way leads to the put-away port {{put_away_at}}, so the robot waits: send the payload where it is to go, or settle it",
+      "order_payload_id_mismatch_not_one_drop": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — the order has more work left, so it cannot be put away, so the robot waits: send the payload where it is to go, or settle it",
+      "order_payload_id_mismatch_not_aboard": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — it is not certain that the payload is aboard, so it cannot be put away, so the robot waits: send the payload where it is to go, or settle it",
+      "order_payload_id_mismatch_held_otherwise": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — it stands for another reason and does not go to the put-away port by itself: send the payload where it is to go, or settle it",
+      "order_payload_id_mismatch_stopped_on_the_way": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — it stopped on its way to the put-away port {{put_away_at}}: send the payload where it is to go, or settle it",
+      "order_payload_id_unread_carried_on": "The payload identifier of order {{order}} could not be read, and the payload is carried on to its destination — the completion says that it was not read",
       "order_payload_id_unread": "The payload identifier of order {{order}} could not be read — enter it, send the payload elsewhere or settle it",
       "fleet_ledger_stalled": "The fleet database is not taking writes — new orders are refused and robot commands for unwritten orders wait; it clears once the database answers",
       "fleet_counters_untaken": "Counters rows of {{robots}} robots are piling up in the fleet database (the most on one robot: {{most}}) — the Solution server is not taking them. Past the per-robot cap the oldest rows are deleted ({{at_cap}} robots at the cap now; each robot still holds its whole record). Check the connection to the Solution server. It clears once the Solution server has taken enough rows that every robot is below the alarm's threshold",
@@ -596,41 +607,44 @@
     "thisPeriod": "Last {{count}} d",
     "previousPeriod": "{{count}} d before",
     "change": "Change",
+    "other": "Other",
     "previousTip": "The period of the same length just before",
     "heldFrom": "The order record starts at {{since}}, so there is no earlier period to compare",
     "acts": {
-      "title": "Why people stepped in",
-      "tip": "People's acts on held orders, counted by what held the order",
+      "title": "Operator actions",
+      "tip": "Operator actions on held orders, counted by why the order was held",
       "cause": "Cause",
       "noCause": "No cause recorded",
-      "empty": "No person stepped into an order in this period",
+      "empty": "No operator actions in this period",
+      "held": "Moved to held",
       "resumed": "Resumed",
       "settled": "Settled",
       "redirected": "Sent elsewhere"
     },
     "unfinished": {
-      "title": "Orders that did not finish",
+      "title": "Unfinished orders",
       "tip": "Orders that ended without completing, counted by why they ended",
-      "totals": "Completed {{completed}} · not finished {{unfinished}}",
+      "totals": "Completed {{completed}} · unfinished {{unfinished}}",
+      "rejected": "refused at intake {{rejected}}",
       "reason": "Reason",
       "noReason": "No reason recorded",
-      "empty": "No order ended unfinished in this period",
+      "empty": "No unfinished orders in this period",
       "failed": "Failed",
       "partially_completed": "Partly done",
       "cancelled": "Cancelled",
       "deadline_exceeded": "Deadline exceeded"
     },
     "payload": {
-      "title": "Where payloads were left",
+      "title": "Remaining payload locations",
       "tip": "Orders that ended without completing, counted by where their payload was left — on a robot or unknown means someone has to go and find it",
-      "place": "Left at",
+      "place": "Location",
       "named": "Named place",
       "none": "No place recorded"
-    },
-    "reasons": {
-      "world_swap": "World swap",
-      "settled_by_person": "Settled by a person"
     }
+  },
+  "cancelReached": {
+    "BeforeStart": "before it started",
+    "InFlight": "under way"
   },
   "orderList": {
     "priority": "Priority",
@@ -702,6 +716,23 @@
       },
       "again": "It could not go out to the robot when it came to be held · {{why}}. With that as it was, it waits again once resumed."
     },
+    "notPutAway": {
+      "label": "Not put away because",
+      "why": {
+        "no_port": "No put-away port is set",
+        "unknown_port": "The put-away port is not in the layout",
+        "port_unusable": "The put-away port is switched off, or no robot may stand there",
+        "cannot_put_down": "This robot cannot put it down at the put-away port",
+        "no_way": "No way leads to the put-away port",
+        "not_one_drop": "More is left of the work than putting it down",
+        "not_aboard": "The payload is not confirmed aboard",
+        "held_otherwise": "The robot stands for another reason",
+        "stopped_on_the_way": "It stopped on the way to the put-away port"
+      },
+      "other": "It could not go to the put-away port",
+      "redirect": "Clearing the reason does not send the robot off — press “Send elsewhere”",
+      "settle": "Clearing the reason does not send the robot off — move the payload, then press “Settle”"
+    },
     "causes": {
       "task_failed": "Task failed",
       "emergency_stop": "Emergency stop",
@@ -711,9 +742,11 @@
       "restored_unclaimed": "Robot not accounted for",
       "solution_stop": "Solution stopped",
       "operator_cancel": "Operator cancel",
+      "held_by_person": "Moved to held by a person",
       "restart_suspect": "Control restart loop",
       "payload_mismatch": "Wrong payload",
       "payload_unread": "Payload ID not read",
+      "settled_by_person": "Settled by a person",
       "unreadable_record": "Record the fleet could not read",
       "world_swap": "World swap"
     },
@@ -855,8 +888,9 @@
     "differs": "This is not the order's ID. Look at the label again. Entered as it is, the payload is taken for a wrong one for good.",
     "then": {
       "wait": "The robot then waits to be told where to put it, and the order fails.",
-      "carry_on": "By this fleet's policy it is then carried on to the order's destination.",
-      "unknown": "By the fleet's policy it then waits to be told where to go, or is carried on to the order's destination."
+      "put_away": "The robot then puts it away at the put-away port, and the order fails. Where it cannot get there, it waits to be told where to put it.",
+      "carry_on": "As the site or the payload type has it, it is then carried on to the order's destination.",
+      "unknown": "As the site or the payload type has it, it then waits to be told where to go, is put away at the put-away port, or is carried on to the order's destination."
     },
     "looked": "I looked again, and the ID I entered is the one on the label",
     "lookFirst": "Look at the label again, then tick the box",
@@ -866,7 +900,8 @@
       "match": "{{order}} · payload ID confirmed",
       "mismatch": "{{order}} · marked as a wrong payload",
       "waits": "{{order}} · marked as a wrong payload — send it elsewhere or settle it",
-      "carried": "{{order}} · marked as a wrong payload — by policy it is carried on to the order's destination"
+      "put_away": "{{order}} · marked as a wrong payload — it is being put away at the put-away port",
+      "carried": "{{order}} · marked as a wrong payload — it is carried on to the order's destination, as set"
     }
   },
   "payload": {
@@ -1360,6 +1395,7 @@
       "title": "Task",
       "to": "Heading to",
       "redirectTo": "Sent elsewhere, heading to",
+      "putAwayTo": "Putting away at",
       "from": "From {{place}} →",
       "inPlace": "Working where it stands",
       "none": "No task"
@@ -1396,6 +1432,8 @@
     "speedLimitAtCeiling": "Limit now {{limit}} m/s · hardware top {{ceiling}} m/s",
     "speedCeilingOnly": "Hardware top {{ceiling}} m/s · the robot reports no speed limit",
     "redirect": "Sent elsewhere · {{place}}",
+    "putAway": "Putting away · {{place}}",
+    "putAwayWhy": "The payload is not its order’s, so it is put away as set",
     "redirectBy": "Sent by {{name}}",
     "unknownUser": "Unknown user",
     "redirectByUnknown": "Who sent it is not recorded",

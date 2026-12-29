@@ -2,9 +2,11 @@
 //! reading: kept once on its mission, compared with the id the order names and told
 //! to the upstream. A robot that took on another payload than the order's, or one
 //! nobody could read, is held with it at a wait node until it is said where that
-//! goes, or which it is. See ADR-115.
+//! goes, or which it is. The site, or the payload's type, may have said that beforehand: a
+//! wrong one is put away or carried on, and one nobody could read carried on. See ADR-115.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use probe_fleet_interface::handover::features::PAYLOAD_SCAN;
 use probe_fleet_interface::{ScanReport, ScanRequest, TaskSpec};
@@ -18,7 +20,7 @@ use crate::ids::TaskId;
 use crate::mission::{Mission, PayloadConfirmation, TaskScan};
 use crate::order::StepKind;
 use crate::order_manager::OrderRecord;
-use crate::payload_hold::{EndReason, HeldOutcome};
+use crate::payload_hold::{EndReason, HeldOutcome, PutAway};
 use crate::site_policy::OnMismatch;
 use crate::task::{Task, TaskState};
 
@@ -31,6 +33,13 @@ pub const PAYLOAD_ID_MISMATCH_CODE: &str = "order_payload_id_mismatch";
 /// Alarm code standing on an order whose robot carries a payload whose
 /// identifier nobody could read.
 pub const PAYLOAD_ID_UNREAD_CODE: &str = "order_payload_id_unread";
+
+/// The `variant` of [`PAYLOAD_ID_MISMATCH_CODE`] while the payload is on its way to the
+/// site's put-away port. Where it does not go there, that is the word of why
+/// ([`NotPutAway::as_str`](crate::payload_hold::NotPutAway::as_str)).
+const PUT_AWAY: &str = "put_away";
+/// The `variant` of [`PAYLOAD_ID_UNREAD_CODE`] where the payload goes on all the same.
+const CARRIED_ON: &str = "carried_on";
 
 /// Why the work is not to take a payload where the order says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,11 +60,13 @@ impl IdentityStop {
     }
 
     /// Writes this on `hold`, whatever it is held for, once. Work that is to end some
-    /// other way already still does, and waits for a word all the same.
-    pub(super) fn stamp(self, hold: &mut Hold) {
+    /// other way already still does, and waits for a word all the same, or to be put away
+    /// where `put_away` says that such a payload is.
+    pub(super) fn stamp(self, hold: &mut Hold, put_away: bool) {
         match self {
             Self::Mismatch if !hold.is_wrong() => {
                 hold.mismatched = true;
+                hold.put_away = put_away.then_some(PutAway::Due);
                 if hold.outcome == HeldOutcome::MissionFailed && !hold.withdrawn {
                     hold.outcome = HeldOutcome::PayloadMismatch;
                 }
@@ -67,6 +78,9 @@ impl IdentityStop {
         }
     }
 }
+
+/// The grade of an alarm about a payload's identity, and its values.
+type Said = (AlarmGrade, BTreeMap<String, String>);
 
 /// What a person's word of which payload is aboard did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,9 +322,12 @@ impl FleetCore {
             })
             .collect();
         for (mission, stop) in new {
-            let sent_on = self.redirects.get_mut(&mission).map(|r| &mut r.hold);
-            if let Some(hold) = self.held.get_mut(&mission).or(sent_on) {
-                stop.stamp(hold);
+            let put_away = self.is_to_be_put_away(mission);
+            if let Some(hold) = self.held.get_mut(&mission) {
+                stop.stamp(hold, put_away);
+            } else if let Some(sent_on) = self.redirects.get_mut(&mission) {
+                // It goes where a person said.
+                stop.stamp(&mut sent_on.hold, false);
             }
             self.tell_unread_with_no_reading(mission);
         }
@@ -357,13 +374,78 @@ impl FleetCore {
         payload.is_some_and(|payload| self.payload_facts.scan_by(&payload).is_some())
     }
 
+    /// What becomes of a payload of `mission` that is not its order's: as the payload's type
+    /// says, or else the site.
+    fn on_mismatch_of(&self, mission: MissionId) -> OnMismatch {
+        let payload = self.payload_type_of(mission);
+        let of_type = payload.and_then(|payload| self.payload_facts.on_mismatch(&payload));
+        of_type.unwrap_or(self.site.on_mismatch)
+    }
+
+    /// What becomes of the payload of held `mission`, whose identifier is awaited, once a person
+    /// enters another than the order's. Where it would be put away and the site has no port to
+    /// use, or the robot stands for something else, that is to wait.
+    pub(super) fn on_other_id(&self, mission: MissionId, hold: &Hold) -> OnMismatch {
+        let says = self.on_mismatch_of(mission);
+        if says != OnMismatch::PutAway {
+            return says;
+        }
+        if self.put_away_port().is_some() && hold.is_for_a_word() && !self.has_more_to_do(mission) {
+            says
+        } else {
+            OnMismatch::Wait
+        }
+    }
+
+    /// The port the site has payloads put away at, where it is one a robot can go to.
+    fn put_away_port(&self) -> Option<&str> {
+        let world = self.world.as_ref()?;
+        let port = self.site.put_away_at.as_deref()?;
+        (world.is_port(port) && world.place_node(port).is_some()).then_some(port)
+    }
+
+    /// The port the payload of `mission`, found wrong, is about to be put away at: its robot
+    /// ends the step it is on first. `None` where it will not be, as far as that is known by
+    /// now: the robot's way there is judged as it sets off.
+    fn about_to_put_away_at(&self, mission: MissionId) -> Option<&str> {
+        let stops = !self.held.contains_key(&mission)
+            && !self.withdrawn.contains_key(&mission)
+            && !self.redirects.contains_key(&mission)
+            && self.identity_stop(mission) == Some(IdentityStop::Mismatch)
+            && !self.answered(mission);
+        if !stops || !self.is_to_be_put_away(mission) {
+            return None;
+        }
+        let tasks = self.missions.of_id(mission)?.dag().tasks().iter();
+        let to_come = tasks.filter(|t| {
+            t.state() == TaskState::Pending
+                && crate::payload_hold::HANDOVER_STEPS.contains(&t.task_type())
+        });
+        self.put_away_port().filter(|_| to_come.count() <= 1)
+    }
+
+    /// Whether a payload of `mission` that is not its order's is put away.
+    pub(super) fn is_to_be_put_away(&self, mission: MissionId) -> bool {
+        self.on_mismatch_of(mission) == OnMismatch::PutAway
+    }
+
+    /// Whether the payload of `mission` is of a type that is carried on though nobody could
+    /// read it.
+    fn carries_unread(&self, mission: MissionId) -> bool {
+        let payload = self.payload_type_of(mission);
+        payload.is_some_and(|payload| self.payload_facts.carries_unread(&payload))
+    }
+
     /// Why the work of `mission` is not to take its payload where the order says, by
-    /// the last reading and the site's word on a wrong one. Nothing is judged before the
-    /// handover: it brings that word and the types that are read.
+    /// the last reading and what the site and the payload's type say of a wrong one and of
+    /// one nobody could read. Nothing is judged before the handover: it brings those words
+    /// and the types that are read.
     pub(super) fn identity_stop(&self, mission: MissionId) -> Option<IdentityStop> {
         let stop = self.reads_as(mission)?;
-        let carries_on =
-            stop == IdentityStop::Mismatch && self.site.on_mismatch != OnMismatch::Wait;
+        let carries_on = match stop {
+            IdentityStop::Mismatch => self.on_mismatch_of(mission) == OnMismatch::CarryOn,
+            IdentityStop::Unread => self.carries_unread(mission),
+        };
         let read = self.missions.of_id(mission).and_then(reading_of);
         let counts = read.is_some_and(|read| read.said) || self.reads_payload_of(mission);
         (counts && !carries_on && !self.awaiting_handover).then_some(stop)
@@ -406,11 +488,12 @@ impl FleetCore {
             place_given: false,
             unread: false,
             mismatched: false,
+            put_away: None,
             refused: None,
             blocked_by: None,
             word_to_come: false,
         });
-        IdentityStop::Mismatch.stamp(on);
+        IdentityStop::Mismatch.stamp(on, false);
         on.place_given = true;
     }
 
@@ -487,12 +570,13 @@ impl FleetCore {
     /// and has that. Otherwise the hold says what it stands for.
     fn is_identified(&mut self, mission: MissionId) -> bool {
         let stop = self.identity_stop(mission);
+        let put_away = self.is_to_be_put_away(mission);
         let Some(hold) = self.held.get_mut(&mission) else {
             return false;
         };
         hold.unread = false;
         if let Some(stop) = stop {
-            stop.stamp(hold);
+            stop.stamp(hold, put_away);
         }
         let goes = hold.judgement == PayloadJudgement::Present
             && hold.may_go_on()
@@ -513,11 +597,35 @@ impl FleetCore {
         goes
     }
 
+    /// What becomes of the payload of `mission`, which is wrong, where the site has such a one
+    /// put away: that it is on its way or about to be, or why it waits instead, and the port.
+    fn put_away_said(&self, mission: MissionId) -> Option<(&'static str, String)> {
+        let sent_on = self.redirects.get(&mission);
+        if let Some(sent_on) = sent_on.filter(|sent_on| sent_on.put_away) {
+            return Some((PUT_AWAY, sent_on.place.clone()));
+        }
+        if let Some(port) = self.about_to_put_away_at(mission) {
+            return Some((PUT_AWAY, port.to_owned()));
+        }
+        let (why, port) = self.held.get(&mission)?.not_put_away()?;
+        Some((why.as_str(), port.unwrap_or_default().to_owned()))
+    }
+
+    /// Whether the payload of `mission`, which nobody could read, goes on all the same: its
+    /// type has it so, and nothing waits, or waited, for a person to say which it is.
+    fn goes_on_unread(&self, mission: MissionId) -> bool {
+        let sent_on = self.redirects.get(&mission).map(|r| &r.hold);
+        let hold = self.held.get(&mission).or(sent_on);
+        self.carries_unread(mission) && !hold.is_some_and(|hold| hold.unread)
+    }
+
     /// Stands one alarm per order whose robot has a payload read to be another than
     /// the order's, or one nobody could read, and clears it once that payload is off
-    /// the robot or the order has ended.
+    /// the robot or the order has ended. What it asks of a person is its `variant`: where the
+    /// payload is put away or carried on they have nothing to say, and one carried on unread
+    /// stands at the grade that calls nobody.
     pub(super) fn signal_payload_identities(&mut self) {
-        let mut wrong: BTreeMap<(&'static str, String), BTreeMap<String, String>> = BTreeMap::new();
+        let mut wrong: BTreeMap<(&'static str, String), Said> = BTreeMap::new();
         for record in self.orders.records() {
             if record.order().state().is_terminal() {
                 continue;
@@ -543,18 +651,31 @@ impl FleetCore {
                 let Some(identity) = self.payload_identity(order) else {
                     continue;
                 };
-                let code = match identity.state {
-                    Some(HostIdentityState::Mismatch) => PAYLOAD_ID_MISMATCH_CODE,
-                    Some(HostIdentityState::Unreadable) => PAYLOAD_ID_UNREAD_CODE,
-                    _ => continue,
-                };
-                let params = alarm_params([
+                let mut params = alarm_params([
                     ("order", record.external_id().to_owned()),
                     ("robot", robot.to_string()),
                     ("expected", identity.expected.unwrap_or_default()),
                     ("read", identity.scanned.unwrap_or_default()),
                 ]);
-                wrong.insert((code, record.order().id().to_string()), params);
+                let mut grade = AlarmGrade::Warning;
+                let code = match identity.state {
+                    Some(HostIdentityState::Mismatch) => {
+                        if let Some((said, port)) = self.put_away_said(*mission) {
+                            let more = [("variant", said.to_owned()), ("put_away_at", port)];
+                            params.append(&mut alarm_params(more));
+                        }
+                        PAYLOAD_ID_MISMATCH_CODE
+                    }
+                    Some(HostIdentityState::Unreadable) => {
+                        if self.goes_on_unread(*mission) {
+                            grade = AlarmGrade::Caution;
+                            params.append(&mut alarm_params([("variant", CARRIED_ON.to_owned())]));
+                        }
+                        PAYLOAD_ID_UNREAD_CODE
+                    }
+                    _ => continue,
+                };
+                wrong.insert((code, record.order().id().to_string()), (grade, params));
             }
         }
         let stale: Vec<(String, String)> = self
@@ -575,14 +696,26 @@ impl FleetCore {
             self.stand_alarm(&code, &source, None);
         }
         let now = self.clock.sim_time_ms();
-        for ((code, source), params) in wrong {
-            let order = params.get("order").cloned().unwrap_or_default();
-            let message = if code == PAYLOAD_ID_MISMATCH_CODE {
+        for ((code, source), (grade, params)) in wrong {
+            let said = |key: &str| params.get(key).map(String::as_str).unwrap_or_default();
+            let order = said("order");
+            let mut message = if code == PAYLOAD_ID_MISMATCH_CODE {
                 format!("The robot of order {order} carries another payload than the order names")
             } else {
                 format!("The identifier of the payload of order {order} could not be read")
             };
-            let alarm = Alarm::new(code, AlarmGrade::Warning, message, &source, now)
+            match said("variant") {
+                "" => {}
+                CARRIED_ON => message.push_str(": it is carried on all the same"),
+                PUT_AWAY => {
+                    let _ = write!(message, ": it is put away at {}", said("put_away_at"));
+                }
+                why => {
+                    let port = said("put_away_at");
+                    let _ = write!(message, ": it cannot be put away at `{port}` ({why})");
+                }
+            }
+            let alarm = Alarm::new(code, grade, message, &source, now)
                 .with_params(params)
                 .with_recovery(AlarmRecovery::Auto);
             self.stand_alarm(code, &source, Some(alarm));
@@ -698,6 +831,8 @@ impl FleetCore {
 mod move_tests;
 #[cfg(test)]
 pub(crate) use move_tests::core_with_a_use;
+#[cfg(test)]
+mod put_away_tests;
 #[cfg(test)]
 mod stop_tests;
 #[cfg(test)]

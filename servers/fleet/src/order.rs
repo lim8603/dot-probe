@@ -188,14 +188,12 @@ impl RejectionReason {
 /// links in one call — so a state-derived kind would report `InFlight` for
 /// everything and tell the operator nothing.
 ///
-/// ⚠ **Today this means "dispatched", not "carrying"** (ADR-035): the binding
-/// is made when the robot sets off *towards* the pickup, so a cancellation that
-/// arrives before the transfer still reports `InFlight` while the payload is
-/// still at the origin. Judging where the payload actually is needs the
-/// evidence ladder ADR-035 describes; until then this is the optimistic answer.
+/// It means "dispatched", not "carrying" (ADR-035): a cancellation that arrives while the
+/// robot drives *towards* the pickup is `InFlight` with the payload still at the origin.
+/// Where the payload is, the report's payload location says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CancelKind {
-    /// No robot had been dispatched for the order's work yet.
+    /// Nothing of the order's work had gone to a robot, also where the order names one.
     BeforeStart,
     /// A robot was already dispatched; its task was interrupted.
     InFlight,

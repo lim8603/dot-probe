@@ -63,7 +63,7 @@ use crate::order_retention_config::OrderRetentionConfig;
 use crate::place_check::{Known, Placing, Stretch};
 use crate::robot_handover::{InitIntent, SettingsNotice, SettingsTracker};
 use crate::session::RobotSession;
-use crate::site_policy::LadenCancel;
+use crate::site_policy::{LadenCancel, OnMismatch};
 use crate::snapshot::RobotSnapshot;
 use crate::tick_times::{Lap, Phase, TickTimes};
 
@@ -1445,16 +1445,24 @@ fn waiting_alarm(
 }
 
 /// Alarm code of a hand-over whose policy holds keys the fleet does not know, or
-/// a payload type whose `on_cancel` is a word it does not. A `Warning` that
+/// a payload type whose `on_cancel` or `on_mismatch` is a word it does not. A `Warning` that
 /// stands until neither is there: the site may believe it set an option the
 /// fleet is not acting on, as a mistyped or retired key leaves the option at its
 /// default, and such a word the payload type to the policy.
 pub const POLICY_KEYS_IGNORED_CODE: &str = "fleet_policy_keys_ignored";
 
-/// The word a payload type's `on_cancel` says, when it is none the fleet knows.
-fn unknown_on_cancel(payload: &crate::drive_settings::CatalogPayload) -> Option<&str> {
-    let word = payload.on_cancel.as_deref()?;
-    LadenCancel::from_word(word).is_none().then_some(word)
+/// The options of a payload type that say a word the fleet does not know, each with that word.
+fn unknown_words(
+    payload: &crate::drive_settings::CatalogPayload,
+) -> impl Iterator<Item = (&'static str, &str)> {
+    let on_cancel = payload.on_cancel.as_deref();
+    let on_cancel = on_cancel.filter(|word| LadenCancel::from_word(word).is_none());
+    let on_mismatch = payload.on_mismatch.as_deref();
+    let on_mismatch = on_mismatch.filter(|word| OnMismatch::from_word(word).is_none());
+    let options = [("on_cancel", on_cancel), ("on_mismatch", on_mismatch)];
+    options
+        .into_iter()
+        .filter_map(|(option, word)| Some((option, word?)))
 }
 
 /// Alarm code of a robot that has gone on reporting other settings than the
@@ -2134,9 +2142,8 @@ impl FleetRuntime {
     fn stand_ignored_options(&mut self) {
         let policy = self.applied_policy.iter().flat_map(|p| p.ignored.clone());
         let payloads = self.declared_payloads();
-        let words = payloads.iter().filter_map(|(name, p)| {
-            let word = unknown_on_cancel(p)?;
-            Some(format!("{name}.on_cancel={word}"))
+        let words = payloads.iter().flat_map(|(name, p)| {
+            unknown_words(p).map(move |(option, word)| format!("{name}.{option}={word}"))
         });
         let ignored: Vec<String> = policy.chain(words).collect();
         let text = (!ignored.is_empty()).then(|| {
@@ -2164,6 +2171,8 @@ impl FleetRuntime {
                             weight_kg: p.weight_kg,
                             max_exposure_secs: p.max_exposure_secs,
                             on_cancel: p.on_cancel.as_deref().and_then(LadenCancel::from_word),
+                            on_mismatch: p.on_mismatch.as_deref().and_then(OnMismatch::from_word),
+                            carry_unread: p.carry_unread,
                             scan_by: p
                                 .label_rule
                                 .as_deref()
@@ -2299,8 +2308,8 @@ impl FleetRuntime {
             return false;
         }
         for (payload, declared) in &catalog {
-            if let Some(word) = unknown_on_cancel(declared) {
-                tracing::warn!(%payload, %word, "the payload type's on_cancel is no word this fleet knows: the site's policy says instead");
+            for (option, word) in unknown_words(declared) {
+                tracing::warn!(%payload, %option, %word, "an option of the payload type is no word this fleet knows: the site's policy says instead");
             }
         }
         self.catalogs.insert(owner.to_owned(), catalog);
@@ -2515,6 +2524,12 @@ impl FleetRuntime {
             .settle_unreadable(order_id, external_id, settlement)
     }
 
+    /// See [`FleetCore::awaits_robot`].
+    #[must_use]
+    pub fn awaits_robot(&self, mission: &Mission) -> bool {
+        self.core.awaits_robot(mission)
+    }
+
     /// See [`FleetCore::can_hold`].
     #[must_use]
     pub fn can_hold(&self, mission: crate::ids::MissionId) -> bool {
@@ -2663,6 +2678,12 @@ impl FleetRuntime {
         self.core.take_priority_raises()
     }
 
+    /// The payloads set off to the site's put-away port since the last call. See
+    /// [`FleetCore::take_put_aways`].
+    pub fn take_put_aways(&mut self) -> Vec<crate::fleet_core::SentToPutAway> {
+        self.core.take_put_aways()
+    }
+
     /// The changes ending orders made to the robots' payload memory since the
     /// last call. See [`FleetCore::take_payload_marks`].
     pub fn take_payload_marks(&mut self) -> Vec<crate::fleet_core::PayloadMark> {
@@ -2767,7 +2788,7 @@ impl FleetRuntime {
     /// Keys the fleet does not know raise [`POLICY_KEYS_IGNORED_CODE`]; a
     /// policy without any takes them out of it.
     pub fn apply_policy(&mut self, applied: crate::site_policy::AppliedPolicy) {
-        self.core.set_site_policy(applied.site);
+        self.core.set_site_policy(applied.site.clone());
         self.core.set_charge_policy(&applied.document.charge);
         self.core
             .set_unstarted_on_stop(applied.document.stop.unstarted);
@@ -2799,7 +2820,7 @@ impl FleetRuntime {
             policy: self
                 .applied_policy
                 .as_ref()
-                .map(|applied| applied.document)
+                .map(|applied| applied.document.clone())
                 .unwrap_or_default(),
             solution: self.applied_policy.as_ref().and(self.serving.clone()),
             applied_at_ms: self.policy_applied_at_ms,
@@ -4518,6 +4539,7 @@ impl FleetRuntime {
             fleet_state: Some(self.core.fleet_state_rows()),
             payload_marks: self.core.take_payload_marks(),
             priority_raises: self.core.take_priority_raises(),
+            put_aways: self.core.take_put_aways(),
         }
     }
 
@@ -6229,6 +6251,34 @@ mod tests {
         assert_eq!(named(&rt).as_deref(), Some("wafer.on_cancel=ask_first"));
         rt.set_payload_catalog("sol-1", says(None));
         assert_eq!(named(&rt), None);
+    }
+
+    /// So with what becomes of a wrong payload, and the words of one type are all named.
+    #[tokio::test]
+    async fn an_unknown_word_for_a_wrong_payload_is_left_to_the_policy_and_named() {
+        use crate::drive_settings::{Catalog, CatalogPayload};
+        let mut rt = runtime();
+        let mut says = |on_mismatch: &str, carry_unread| {
+            let wafer = CatalogPayload {
+                on_cancel: Some("ask_first".to_owned()),
+                on_mismatch: Some(on_mismatch.to_owned()),
+                carry_unread,
+                ..CatalogPayload::default()
+            };
+            rt.set_payload_catalog("sol-1", Catalog::from([("wafer".to_owned(), wafer)]));
+            let facts = rt.core.payload_facts();
+            let read = (facts.on_mismatch("wafer"), facts.carries_unread("wafer"));
+            let mut alarms = rt.active_alarms();
+            let ignored = alarms.find(|a| a.code.as_str() == POLICY_KEYS_IGNORED_CODE);
+            (read, ignored.map(|a| a.params["keys"].clone()))
+        };
+        let (read, named) = says("tidy_up", false);
+        assert_eq!(read, (None, false));
+        let both = "wafer.on_cancel=ask_first, wafer.on_mismatch=tidy_up";
+        assert_eq!(named.as_deref(), Some(both));
+        let (read, named) = says("put_away", true);
+        assert_eq!(read, (Some(OnMismatch::PutAway), true));
+        assert_eq!(named.as_deref(), Some("wafer.on_cancel=ask_first"));
     }
 
     /// Two solutions that both declare one payload name: the one the fleet

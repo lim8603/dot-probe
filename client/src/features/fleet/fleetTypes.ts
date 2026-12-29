@@ -55,7 +55,7 @@ export type LinkLive = components['schemas']['LinkLive'];
 /** Whether a robot carries a payload now, as the fleet judges it. */
 export type CarryingLive = components['schemas']['CarryingLive'];
 
-/** A redirect a robot is carrying out: where a person sent the held payload, and who. */
+/** A redirect a robot is carrying out: where a person, or the site's put-away setting, sent the held payload. */
 export type RedirectLive = components['schemas']['RedirectLive'];
 
 /**

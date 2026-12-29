@@ -109,6 +109,44 @@ async fn a_payload_keeps_what_becomes_of_a_withdrawal() {
     assert_eq!(given_back["max_exposure_secs"], 90);
 }
 
+/// So are what becomes of one that is not its order's, and whether one nobody could read is
+/// carried on. A body that leaves them out, as a console of before sends, takes both back to
+/// their defaults.
+#[tokio::test]
+async fn a_payload_keeps_what_becomes_of_a_wrong_and_an_unread_one() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let said = |row: &Value| (row["on_mismatch"].clone(), row["carry_unread"].clone());
+    let plain = payload(&app, "tote").await;
+    assert_eq!(said(&plain), (Value::Null, json!(false)));
+
+    let path = format!("/api/v1/payloads/{}", plain["id"].as_str().unwrap());
+    for word in ["wait", "put_away", "carry_on"] {
+        let mut body = plain.clone();
+        (body["on_mismatch"], body["carry_unread"]) = (json!(word), json!(true));
+        let (status, saved) = send(&app, "PUT", &path, Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(said(&saved), (json!(word), json!(true)));
+
+        let mut again = saved.clone();
+        again["name"] = json!(common::name("other"));
+        let (status, created) = send(&app, "POST", "/api/v1/payloads", Some(again)).await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        assert_eq!(said(&created), said(&saved));
+    }
+    let mut body = plain.clone();
+    body["on_mismatch"] = json!("tidy_up");
+    let (status, refused) = send(&app, "PUT", &path, Some(body)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+
+    let bare = json!({ "name": plain["name"] });
+    let (status, given_back) = send(&app, "PUT", &path, Some(bare)).await;
+    assert_eq!(status, StatusCode::OK, "{given_back}");
+    assert_eq!(said(&given_back), said(&plain));
+}
+
 #[tokio::test]
 async fn a_robot_slot_names_only_payloads_that_exist() {
     let Some(app) = router().await else {

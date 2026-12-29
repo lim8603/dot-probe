@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Box, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import type { components } from '../../api/generated';
@@ -6,10 +6,12 @@ import AdvancedToggle from '../../components/CrudTable/AdvancedToggle';
 import { CardRow, CardValue } from '../../components/master/CardRow';
 import HintLabel from '../../components/master/HintLabel';
 import NumberField from '../../components/master/NumberField';
-import { COMBO_CHEVRON_LEFT_SX } from '../../components/master/fieldStyles';
+import PickField from '../../components/master/PickField';
+import { COMBO_CHEVRON_LEFT_SX, PICK_CHEVRON_LEFT_SX } from '../../components/master/fieldStyles';
 import { formatDateTime } from '../../lib/dateFormat';
 import { MONO_FONT } from '../../theme/theme';
 import { fs } from '../../theme/tokens';
+import { useOverlayDocument } from '../layout/useOverlayDocument';
 import {
   POLICY_GROUPS,
   policyOptionShown,
@@ -21,6 +23,7 @@ import {
   type PolicyProblem,
   type PolicyValues,
 } from './policyForm';
+import { putAwayPortProblem, putAwayPorts } from './putAwayPort';
 import { fromMilli, routeCostRows, type RouteCostBody, type RouteCostRow } from './routeCost';
 import type { AppliedPolicy } from './useAppliedPolicy';
 
@@ -65,6 +68,12 @@ export default function PoliciesTab({
   const inEffect = applied.state === 'ok' ? policyValuesOf(applied.body.policy) : null;
   const unknown = unknownPolicyKeys(stored);
   const optionKey = (key: PolicyKey) => `detail.policies.options.${key}`;
+  const layout = useOverlayDocument(solution.id);
+  const ports = useMemo(
+    () => putAwayPorts(layout.doc, (way) => t(`port.directionOption.${way}`)),
+    [layout.doc, t],
+  );
+  const portName = (id: string) => layout.doc.ports.find((p) => p.id === id)?.label || id;
 
   const format = (option: PolicyOption, value: string | number) => {
     switch (option.input.kind) {
@@ -75,6 +84,8 @@ export default function PoliciesTab({
       case 'seconds':
       case 'nodes':
         return `${value} ${t(`detail.policies.unit.${option.input.kind}`)}`;
+      case 'port':
+        return value === '' ? t('detail.policies.noPort') : portName(String(value));
     }
   };
 
@@ -99,6 +110,22 @@ export default function PoliciesTab({
             </MenuItem>
           ))}
         </TextField>
+      );
+    }
+    if (option.input.kind === 'port') {
+      return (
+        <PickField
+          value={String(value)}
+          onChange={(id) => onChange(option.key, id)}
+          options={ports}
+          name={label}
+          noneLabel={t('detail.policies.noPort')}
+          noOptionsText={layout.loadError ?? undefined}
+          unlistedLabel={portName}
+          error={error}
+          testId={`policy-${option.key}`}
+          sx={{ width: INPUT_WIDTH, ...PICK_CHEVRON_LEFT_SX }}
+        />
       );
     }
     const soc = option.input.kind === 'soc';
@@ -131,6 +158,11 @@ export default function PoliciesTab({
     const problem = problems[option.key];
     const effect = inEffect?.[option.key];
     const differs = effect !== undefined && effect !== shown[option.key];
+    // Nothing is said of a port while the layout is not read: every port would be missing from it.
+    const portProblem =
+      option.input.kind === 'port' && !layout.loading && layout.loadError === null
+        ? putAwayPortProblem(layout.doc, shown)
+        : null;
     const bootDiffers = option.key === 'restart.quarantine' && boot && bootValue !== shown[option.key];
     return (
       <Box key={option.key} data-policy-row={option.key}>
@@ -159,6 +191,11 @@ export default function PoliciesTab({
             {problem
               ? t(`detail.policies.invalid.${problem}`)
               : t('detail.policies.applied', { value: format(option, effect as string | number) })}
+          </Typography>
+        )}
+        {portProblem && (
+          <Typography data-policy-note="port" sx={{ textAlign: 'right', fontSize: fs.help, color: 'probe.warningText' }}>
+            {t(`detail.policies.port.${portProblem}`)}
           </Typography>
         )}
         {bootDiffers && boot && bootValue && (

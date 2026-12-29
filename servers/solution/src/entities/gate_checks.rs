@@ -9,8 +9,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use probe_fleet_interface::policy::{OnMismatch, PolicyDocument};
 use probe_world::nurbs::{DEFAULT_POLYLINE_TOLERANCE_M, Nurbs};
-use probe_world::{LinkDrive, OrientationType, node_constraint};
+use probe_world::{LinkDrive, OrientationType, PinnedProtocol, node_constraint};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -60,6 +61,11 @@ pub(crate) struct DeclaredPayload {
     pub height_m: Option<f64>,
     /// Centre of gravity above the payload's base; `None` = half its height.
     pub cog_height_m: Option<f64>,
+    /// What becomes of one that is not its order's; `None` = by the policy.
+    pub on_mismatch: Option<OnMismatch>,
+    /// Whether the fleet reads its identifier: it is tracked by instance, with a way to read
+    /// it.
+    pub is_read: bool,
 }
 
 /// One assigned robot model's handling facts and battery cycle.
@@ -183,8 +189,6 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
 /// A policy saved since Solution checks on saving has neither; one saved before
 /// may.
 pub(crate) fn policy_checks(policy: Option<&Value>) -> [CheckResult; 2] {
-    use probe_fleet_interface::policy::PolicyDocument;
-
     let Some(policy) = policy else {
         return [
             CheckResult::passed(cat::POLICY_VALID),
@@ -226,6 +230,97 @@ pub(crate) fn policy_checks(policy: Option<&Value>) -> [CheckResult; 2] {
             ]
         }
     }
+}
+
+/// Where the policy, or a declared payload type above it, has a payload that is not its
+/// order's put away, the site needs a port for that: one the policy names by its id, switched
+/// on, whose protocol takes payloads from a robot (`protocols` are the bodies this promotion
+/// pins; a rollback pins none, and the way of its ports is not judged). Only a type whose
+/// identifier is read counts, as no other is ever found to be another payload. Advisory, as
+/// the robot waits with the payload where the fleet cannot send it there.
+pub(crate) fn put_away_check(
+    policy: Option<&Value>,
+    payloads: &[DeclaredPayload],
+    overlay: Option<&Value>,
+    protocols: &[PinnedProtocol],
+) -> CheckResult {
+    const KEY: &str = cat::PUT_AWAY_PORT_USABLE;
+    let read = policy.map_or_else(
+        || Ok(PolicyDocument::default()),
+        |policy| PolicyDocument::from_value_lenient(policy).map(|(read, _)| read),
+    );
+    let Ok(PolicyDocument { payload_hold, .. }) = read else {
+        return CheckResult::skipped_with_code(
+            KEY,
+            code::POLICY_UNREAD,
+            json!({}),
+            "the policy does not read",
+        );
+    };
+    let read = payloads.iter().filter(|payload| payload.is_read);
+    let by_type = read.map(|payload| payload.on_mismatch);
+    let mut says = by_type.map(|of_type| of_type.unwrap_or(payload_hold.on_mismatch));
+    if !says.any(|says| says == OnMismatch::PutAway) {
+        return CheckResult::skipped_with_code(
+            KEY,
+            code::NOTHING_PUT_AWAY,
+            json!({}),
+            "no declared payload type whose identifier is read is put away",
+        );
+    }
+    let Some(port) = payload_hold.put_away_at else {
+        return CheckResult::failed_with_code(
+            KEY,
+            code::PUT_AWAY_PORT_UNNAMED,
+            json!({}),
+            "a payload that is not its order's is to be put away, and the policy names no port \
+             (payload_hold.put_away_at): its robot waits with it",
+        );
+    };
+    let Some(design) = overlay.and_then(Value::as_object) else {
+        return CheckResult::skipped_as(KEY, overlay_unchecked());
+    };
+    let layout = Layout::read(design);
+    let mut ports = layout.ports.iter();
+    let Some(found) = ports.find(|p| p.get("id").and_then(Value::as_str) == Some(&port)) else {
+        return CheckResult::failed_with_code(
+            KEY,
+            code::PUT_AWAY_PORT_ABSENT,
+            json!({ "port": port }),
+            format!(
+                "the port payloads are put away at (payload_hold.put_away_at), {port}, is no \
+                 port of the layout that is switched on: the robot waits with the payload"
+            ),
+        );
+    };
+    if takes_payloads(&layout, found, protocols) {
+        return CheckResult::passed(KEY);
+    }
+    CheckResult::failed_with_code(
+        KEY,
+        code::PUT_AWAY_PORT_TAKES_NONE,
+        json!({ "port": port }),
+        format!(
+            "no robot can put a payload down at {port}, the port payloads are put away at \
+             (payload_hold.put_away_at): the robot waits with the payload"
+        ),
+    )
+}
+
+/// Whether a robot can put a payload down at `port`, as the fleet judges a drop: it may stand
+/// at the contact node, and the protocol the port has it run moves payloads to the equipment. A
+/// protocol that does not say its way refuses nothing.
+fn takes_payloads(layout: &Layout<'_>, port: &Value, protocols: &[PinnedProtocol]) -> bool {
+    let node = port.get("node_id").and_then(Value::as_str);
+    let stands =
+        node.is_some_and(|node| layout.nodes.contains_key(node) && !layout.no_stand.contains(node));
+    let runs = port.get("direct_comm").filter(|runs| {
+        let by = runs.get("executor").and_then(Value::as_str);
+        by.is_none_or(|by| by == "robot")
+    });
+    let protocol = runs.and_then(|runs| runs.get("protocol_id")?.as_str());
+    let body = protocols.iter().find(|p| Some(p.id.as_str()) == protocol);
+    stands && !runs_door(port) && body.is_none_or(|p| p.body.payload_ways().allows(false))
 }
 
 /// Assigned units across every roster row (`{ model_id, instances: [...] }`).
@@ -2181,6 +2276,8 @@ mod tests {
             weight_kg: Some(40.0),
             height_m: Some(0.15),
             cog_height_m: None,
+            on_mismatch: None,
+            is_read: true,
         }
     }
 
@@ -2435,6 +2532,95 @@ mod tests {
         assert_eq!(status(&typo, cat::POLICY_VALID), CheckStatus::Passed);
         assert_eq!(status(&typo, cat::POLICY_KEYS_KNOWN), CheckStatus::Failed);
         assert!(detail(&typo, cat::POLICY_KEYS_KNOWN).contains("charge.lowsoc"));
+    }
+
+    /// A port of its own is asked for only where a payload is put away, by the policy or by a
+    /// type above it; it is a port of the layout that is on and takes payloads. Nothing of it
+    /// blocks a promotion.
+    #[test]
+    fn a_payload_is_put_away_at_a_port_that_takes_it() {
+        let seeded = |name: &str| -> probe_world::ProtocolBody {
+            let body = match name {
+                "gives" => json!([{ "name": "1", "timeout_s": 5, "expect": ["READY"] }]),
+                _ => json!([{ "name": "1", "timeout_s": 5, "expect_off": ["READY"] }]),
+            };
+            serde_json::from_value(json!({
+                "signals": {
+                    "robot_to_equipment": [],
+                    "equipment_to_robot": [{ "bit": 0, "name": "READY", "behavior": "STATE_MIRROR", "role": "material" }]
+                },
+                "stages": body
+            }))
+            .expect("a body")
+        };
+        let pinned = |id: &str| PinnedProtocol::new(id.into(), 1, "IR".into(), false, seeded(id));
+        let protocols = [pinned("gives"), pinned("takes")];
+        let mut overlay = square();
+        let runs = |protocol: &str| json!({ "protocol_id": protocol });
+        overlay["ports"] = json!([
+            { "id": "P-OK", "node_id": "a" },
+            { "id": "P-TAKES", "node_id": "a", "direct_comm": runs("takes") },
+            { "id": "P-GIVES", "node_id": "a", "direct_comm": runs("gives") },
+            { "id": "P-OFF", "node_id": "a", "enabled": false },
+            { "id": "P-NOWHERE", "node_id": "gone" },
+        ]);
+        let judge = |policy: Value, of_type: Option<OnMismatch>, overlay: Option<&Value>| {
+            let typed = DeclaredPayload {
+                on_mismatch: of_type,
+                ..payload("box", None)
+            };
+            put_away_check(Some(&policy), &[typed], overlay, &protocols)
+        };
+        let at = |port: &str| json!({ "payload_hold": { "on_mismatch": "put_away", "put_away_at": port } });
+        for (port, code) in [
+            ("P-OK", None),
+            ("P-TAKES", None),
+            ("P-GIVES", Some(code::PUT_AWAY_PORT_TAKES_NONE)),
+            ("P-NOWHERE", Some(code::PUT_AWAY_PORT_TAKES_NONE)),
+            ("P-OFF", Some(code::PUT_AWAY_PORT_ABSENT)),
+            ("P-GONE", Some(code::PUT_AWAY_PORT_ABSENT)),
+        ] {
+            let check = judge(at(port), None, Some(&overlay));
+            assert_eq!(check.detail_code.as_deref(), code, "{port}");
+            let failed = check.status == CheckStatus::Failed;
+            assert_eq!(failed, code.is_some(), "{port}");
+        }
+
+        let unnamed = json!({ "payload_hold": { "on_mismatch": "put_away" } });
+        let nothing = Some(code::NOTHING_PUT_AWAY);
+        let none_named = Some(code::PUT_AWAY_PORT_UNNAMED);
+        for (policy, of_type, code) in [
+            (unnamed.clone(), None, none_named),
+            (json!({}), Some(OnMismatch::PutAway), none_named),
+            (json!({}), None, nothing),
+            (unnamed, Some(OnMismatch::Wait), nothing),
+            (json!({ "work": 1 }), None, Some(code::POLICY_UNREAD)),
+        ] {
+            let check = judge(policy.clone(), of_type, Some(&overlay));
+            assert_eq!(check.detail_code.as_deref(), code, "{policy} {of_type:?}");
+        }
+
+        // A type nobody reads is never found to be another payload, whatever it says.
+        let unread = |of_type| DeclaredPayload {
+            on_mismatch: of_type,
+            is_read: false,
+            ..payload("bin", None)
+        };
+        let says = json!({ "payload_hold": { "on_mismatch": "put_away" } });
+        for types in [
+            vec![],
+            vec![unread(None), unread(Some(OnMismatch::PutAway))],
+        ] {
+            let check = put_away_check(Some(&says), &types, Some(&overlay), &protocols);
+            assert_eq!(check.status, CheckStatus::Skipped);
+            assert_eq!(check.detail_code.as_deref(), nothing);
+        }
+        let undrawn = judge(at("P-OK"), None, None);
+        assert_eq!(undrawn.status, CheckStatus::Skipped);
+        assert_eq!(
+            cat::spec(cat::PUT_AWAY_PORT_USABLE).unwrap().severity,
+            cat::GateSeverity::Advisory
+        );
     }
 
     fn status(checks: &[CheckResult], key: &str) -> CheckStatus {

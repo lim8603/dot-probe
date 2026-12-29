@@ -8,7 +8,7 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
-use probe_fleet_interface::policy::LadenCancel;
+use probe_fleet_interface::policy::{LadenCancel, OnMismatch};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::prelude::FromRow;
@@ -129,6 +129,15 @@ pub struct Payload {
     /// `payload_hold.on_cancel` says. See ADR-035.
     #[schema(value_type = Option<LadenCancel>)]
     pub on_cancel: Option<String>,
+    /// What the fleet does with a payload of this type read to be another than the one
+    /// its order names. `null` = as the solution policy's `payload_hold.on_mismatch` says.
+    /// Read only of a type that is tracked by instance with a way to read it. See ADR-115.
+    #[schema(value_type = Option<OnMismatch>)]
+    pub on_mismatch: Option<String>,
+    /// Whether a payload of this type whose identifier nobody could read is carried to
+    /// where its order says all the same, and told to be unread. `false` = the robot waits
+    /// with it until a person says which it is. See ADR-115.
+    pub carry_unread: bool,
     /// Seeded generic payload type (ADR-069): undeletable, never the target of a
     /// swap from a real type. Two are seeded — one instance-tracked, one not.
     pub is_system: bool,
@@ -178,6 +187,15 @@ pub struct UpsertPayload {
     /// `payload_hold.on_cancel`. `null` or omitted = by that policy.
     #[serde(default)]
     pub on_cancel: Option<LadenCancel>,
+    /// What the fleet does with a payload of this type read to be another than the one
+    /// its order names: stands above the solution policy's `payload_hold.on_mismatch`.
+    /// `null` or omitted = by that policy.
+    #[serde(default)]
+    pub on_mismatch: Option<OnMismatch>,
+    /// Whether a payload of this type whose identifier nobody could read is carried on all
+    /// the same. Omitted = it is not.
+    #[serde(default)]
+    pub carry_unread: bool,
 }
 
 /// `/payloads` CRUD routes.
@@ -310,8 +328,8 @@ async fn create(
         "INSERT INTO payloads
             (name, weight_kg, volume_m3, material, handling_notes, instance_tracking,
              max_exposure_secs, length_mm, width_mm, height_mm, handling, label_rule,
-             cog_height_mm, drive_limits, on_cancel)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+             cog_height_mm, drive_limits, on_cancel, on_mismatch, carry_unread)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
          RETURNING id",
     )
     .bind(&body.name)
@@ -329,6 +347,8 @@ async fn create(
     .bind(body.cog_height_mm)
     .bind(&drive_limits)
     .bind(body.on_cancel.map(LadenCancel::as_str))
+    .bind(body.on_mismatch.map(OnMismatch::as_str))
+    .bind(body.carry_unread)
     .fetch_one(&mut *tx)
     .await?;
     set_tags(&mut tx, id, &body.tag_ids).await?;
@@ -381,6 +401,7 @@ async fn update(
             handling_notes = $6, instance_tracking = $7, max_exposure_secs = $8,
             length_mm = $10, width_mm = $11, height_mm = $12, handling = $13, label_rule = $14,
             cog_height_mm = $15, drive_limits = $16, on_cancel = $17,
+            on_mismatch = $18, carry_unread = $19,
             updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING id",
@@ -402,6 +423,8 @@ async fn update(
     .bind(body.cog_height_mm)
     .bind(&drive_limits)
     .bind(body.on_cancel.map(LadenCancel::as_str))
+    .bind(body.on_mismatch.map(OnMismatch::as_str))
+    .bind(body.carry_unread)
     .fetch_optional(&mut *tx)
     .await?;
     if updated.is_none() {

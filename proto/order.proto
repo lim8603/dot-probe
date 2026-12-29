@@ -153,7 +153,9 @@ enum OrderKind {
 // How far an order had got when it was withdrawn.
 enum CancelKind {
   CANCEL_KIND_UNSPECIFIED = 0;
+  // Nothing of it had gone to a robot, also where the order names one.
   CANCEL_BEFORE_START = 1;
+  // Work of it had gone to a robot, which may have answered or not.
   CANCEL_IN_FLIGHT = 2;
 }
 
@@ -197,7 +199,8 @@ enum PayloadPlace {
   // Aboard `robot_id`.
   PAYLOAD_PLACE_ON_ROBOT = 2;
   PAYLOAD_PLACE_DESTINATION = 3;
-  // Where a person said it is (`place`).
+  // Where a person said it is, or where it was put down after it was sent on there: by a
+  // person, or by the site to its put-away port (`place`).
   PAYLOAD_PLACE_NAMED = 4;
   // Someone has to go and look.
   PAYLOAD_PLACE_UNKNOWN = 5;

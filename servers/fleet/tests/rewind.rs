@@ -566,6 +566,7 @@ fn timeline_db_at(now: u64) -> std::path::PathBuf {
         detail: Some("pre-connect".into()),
         code: None,
         params: None,
+        end_reason: None,
     };
     let idx = TimelineIndex::open(&path).expect("open index");
     idx.insert_batch(&[

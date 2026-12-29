@@ -1654,10 +1654,15 @@
       "volume": "Volume (m³)",
       "maxExposure": "Exposure limit",
       "maxExposureHint": "The fleet ends an order as overdue when it is not done within this time from when it was received. Empty = no limit",
-      "onCancelByPolicy": "Follows the solution policy",
-      "onCancelPolicyNow": "Policy now: {{answer}}",
-      "onCancelPolicyMixed": "Policy now: differs by solution",
+      "byPolicy": "Follows the solution policy",
+      "policyNow": "Policy now: {{answer}}",
+      "policyMixed": "Policy now: differs by solution",
       "onCancelHint": "What to do when the upstream cancels an order while a robot has this payload. An order made from a job template names no payload type, so it always follows the solution policy",
+      "onMismatchHint": "What happens when the identifier read from this payload is not the one the order names. What is set here comes before the solution policy. The put-away port is picked on the solution’s policies tab. Whether to put it away is decided once: a robot that could not get there and waits does not leave when the settings are put right, so press “Send elsewhere” in the monitor",
+      "unread": "When the payload ID cannot be read",
+      "unreadWaits": "Wait at a wait node for a person to enter it",
+      "unreadCarried": "Carry it to the order destination",
+      "unreadHint": "Carried on, the robot does not stop, the order completes and its identity stays “not read”. Which unit it is is not known, so no unit’s location or use count changes. An identifier that is read and is not the order’s follows “When the robot takes on another payload” whatever is set here",
       "seconds": "s",
       "material": "Material",
       "length_mm": "Depth D (mm)",
@@ -1680,6 +1685,33 @@
     "instances": {
       "title": "Units",
       "notTracked": "This type does not track individual units",
+      "maxReached": "At its maximum",
+      "place": {
+        "kind": {
+          "port": "Port",
+          "node": "Node",
+          "robot": "On a robot",
+          "unknown": "Unknown · in words"
+        },
+        "at": {
+          "port": "Port {{id}}",
+          "node": "Node {{id}}",
+          "robot": "On robot {{id}}"
+        },
+        "solution": "Solution",
+        "words": "Where it is",
+        "wordsHint": "Empty = location unknown"
+      },
+      "correct": {
+        "title": "Correct location and uses",
+        "tip": "when somebody moved it, or the count is not so",
+        "submit": "Correct",
+        "usageHelp": "How often it was used so far. Each time a robot puts it down from here on is added",
+        "givePlace": "Pick where it is",
+        "reread": "A robot moved the unit or somebody changed it meanwhile. These are the new values: check them and correct again",
+        "unchanged": "Nothing was changed",
+        "done": "{{serial}} · corrected"
+      },
       "columns": {
         "serial": "Serial",
         "organization": "Organization",
@@ -1687,7 +1719,8 @@
         "registeredAt": "Registered",
         "location": "Location",
         "locationUnknown": "Location unknown",
-        "locationSeenAt": "Last {{time}}"
+        "locationSeenAt": "Last {{time}}",
+        "usage": "Uses"
       },
       "states": {
         "Active": "Active",
@@ -1700,7 +1733,7 @@
         "serial": "Serial number",
         "state": "State",
         "maxUsage": "Max usage count",
-        "maxUsageHelp": "Empty = unlimited — recorded only for now; reaching it raises no alert"
+        "maxUsageHelp": "Empty = unlimited. Once reached, the list says so; it does not stop the unit from being moved"
       },
       "validation": {
         "serialRequired": "This field is required",
@@ -2131,11 +2164,16 @@
           },
           "on_mismatch": {
             "label": "When the robot takes on another payload",
-            "hint": "What happens when the identifier read is not the one the order names. An identifier that cannot be read waits for a person whatever this says",
+            "hint": "What happens when the identifier read is not the one the order names. An identifier that cannot be read is no other payload. What a payload type says itself comes first. The order of a payload put away fails. Whether to put it away is decided once: a robot that could not get there and waits at a wait node does not leave when the settings are put right, so press “Send elsewhere” in the monitor",
             "values": {
               "wait": "Wait at a wait node to be told where it goes",
+              "put_away": "Put it away at the put-away port",
               "carry_on": "Carry it to the order destination"
             }
+          },
+          "put_away_at": {
+            "label": "Put-away port",
+            "hint": "The port a payload that is not the order’s is put away at. Read where the option above, or the payload type, says to put it away. With none set, the robot waits at a wait node to be told where it goes"
           }
         }
       },
@@ -2144,6 +2182,12 @@
         "percent": "%",
         "seconds": "s",
         "nodes": "nodes"
+      },
+      "noPort": "Not set",
+      "port": {
+        "unset": "No put-away port is set, so the robot waits with the payload",
+        "absent": "This port is not in the layout, so the robot waits with the payload",
+        "noStand": "This port is switched off or no robot may stand there, so the robot waits with the payload"
       },
       "invalid": {
         "range": "Must be between 0 and 100 %",
@@ -2310,6 +2354,7 @@
       "rf_port_has_protocol": "RF port protocol",
       "signal_less_port_evidence": "Signal-less transfer evidence",
       "ports_told_apart": "Ports of one node told apart",
+      "put_away_port_usable": "Put-away port usable",
       "instruction_targets_resolve": "Job template targets resolve",
       "job_templates_have_steps": "Job templates have steps",
       "background_assembles": "Fixed background version · World IR assembly",
@@ -2434,6 +2479,9 @@
       },
       "ports_told_apart": {
         "pass": "Equipment ports that share a contact node differ in level"
+      },
+      "put_away_port_usable": {
+        "pass": "The port payloads that are not their order’s are put away at takes them"
       },
       "instruction_targets_resolve": {
         "pass": "Every job template target is in the layout"
@@ -3733,7 +3781,7 @@
         "sections": {
           "s1": {
             "title": "Types and units",
-            "body": "Only types with unit tracking enabled register units. On the same site RFID carriers are tracked while pallets run on type alone. Usage count, last location and last robot are not filled in automatically yet. The location in the list does not change when a payload is moved."
+            "body": "Only types with unit tracking enabled register units. On the same site RFID carriers are tracked while pallets run on type alone. Once a robot read the label or a person entered the ID, so that it is known which unit it is, its location and last robot change within a minute of each pick and drop, and each drop counts as one use. A payload that was not identified changes neither. One moved by hand is not counted as used. Where the list is not so, correct it with 'Correct location and uses' in the unit list."
           },
           "s2": {
             "title": "Adding units",
@@ -4324,6 +4372,10 @@
       "ports_unwitnessed": "{{count}} signal-less transfer port(s) with nothing to confirm the payload: {{names}} — mark payload detection on the port or assign a robot with a payload sensor. A site that runs on the upstream report alone waives this check",
       "ports_alike": "{{count}} contact node(s) with ports no level tells apart: {{nodes}} — a robot that takes no port name in its orders may work the wrong one. Give each port a contact node of its own, or make them levels of one equipment type",
       "node_ports_alike": "{{node}} ({{ports}})",
+      "nothing_put_away": "Not checked: no payload type whose identifier is read is put away",
+      "put_away_port_unnamed": "Payloads that are not their order’s are to be put away, and no put-away port is set — choose one on the policies tab. Until then the robot waits with the payload",
+      "put_away_port_absent": "The put-away port {{port}} is not in the layout, or is switched off — correct it on the policies tab or in the layout. Until then the robot waits with the payload",
+      "put_away_port_takes_none": "No robot can put a payload down at the put-away port {{port}} — choose a port that takes payloads. Until then the robot waits with the payload",
       "targets_unresolved": "{{count}} job template step(s) target nothing in the layout: {{steps}} — a target is a node id, a port id or a port alias",
       "targets_unresolved_ids": "{{count}} job template step(s) target nothing in the layout: {{steps}} — a target is a node id or a port id (site option order_targets = id)",
       "job_template_step": "{{name}} step {{step}} → {{target}}",

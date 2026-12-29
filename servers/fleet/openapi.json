@@ -1107,7 +1107,7 @@
     "/missions/{id}/hold": {
       "post": {
         "tags": [],
-        "summary": "`POST /missions/{id}/hold` — a person has work held whose payload is, or may be, aboard a\nrobot that is not at it, or is not heard. It does not go on by itself then: it is resumed,\nsent elsewhere or settled. Where a robot not heard meanwhile comes back with the drop done,\nthe order ends all the same as failed (`operator_cancel`), its payload at the destination.\nAny access token.",
+        "summary": "`POST /missions/{id}/hold` — a person has work held whose payload is, or may be, aboard a\nrobot that is not at it, or is not heard. It does not go on by itself then: it is resumed,\nsent elsewhere or settled. Where a robot not heard meanwhile comes back with the drop done,\nthe order ends all the same as failed (`held_by_person`), its payload at the destination.\nAny access token.",
         "operationId": "hold_mission_doc",
         "parameters": [
           {
@@ -4514,6 +4514,13 @@
             ],
             "description": "Free-form detail (error text, zone, charger, reason) — already the most\nspecific thing the event knows."
           },
+          "end_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the order or mission of an event that says one ended did so, by the codes of\n[`OrderEndingCount::end_reason`]. Absent for any other event, a plain completion, and an end the fleet has no code\nfor: `detail` alone says that."
+          },
           "kind": {
             "type": "string",
             "description": "`ProbeEvent` discriminant name (the i18n key)."
@@ -4927,7 +4934,7 @@
           },
           "cause": {
             "type": "string",
-            "description": "What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·\n`upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·\n`solution_stop` · `operator_cancel` · `restart_suspect` · `payload_mismatch` ·\n`payload_unread`."
+            "description": "What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·\n`upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·\n`solution_stop` · `operator_cancel` · `held_by_person` (a person had it held, not\ncancelled) · `restart_suspect` · `payload_mismatch` · `payload_unread`."
           },
           "evidence": {
             "type": [
@@ -4956,6 +4963,20 @@
           "mission_id": {
             "type": "string",
             "description": "The held mission — the id `/missions/{id}/resume` and `/settle` take."
+          },
+          "not_put_away": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a payload that is not the order's was not taken to the site's put-away port, where\nthe site or the payload type has it put away: `no_port` (the site names none) ·\n`unknown_port` · `port_unusable` (switched off, or no robot may stand there) ·\n`cannot_put_down` (the port takes no payloads, or not from this robot) · `no_way` ·\n`not_one_drop` (more is left of the work) · `not_aboard` (it is not known to be aboard,\nor to be aboard still after the robot stood with it) · `held_otherwise` (the robot stands\nfor something else, which `cause` says) · `stopped_on_the_way`. The robot waits with it\nuntil it is said where it goes. Absent otherwise."
+          },
+          "on_mismatch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What becomes of the payload once a person enters another identifier than the order's:\n`wait` (the robot waits to be told where it goes) · `put_away` (it takes the payload to\nthe site's put-away port, or waits where it cannot) · `carry_on` (it goes on as ordered).\nThe payload type's word stands above the site's. Only where `waits_for` is `payload_id`."
           },
           "order_id": {
             "type": "string",
@@ -5482,7 +5503,7 @@
           },
           "waiting_for_robot": {
             "type": "boolean",
-            "description": "The mission stands waiting for a robot: a task whose dependencies are\ndone is not yet allocated to any robot. An order becomes the fleet's\nthe moment it arrives, so this, not the order's state, is what an\nunassigned count reads."
+            "description": "The mission waits to be given to a robot: none is chosen for it. One whose robot\nstands between two of its tasks does not, and a held one waits for a person. Work whose\norder names its robot waits until that robot is sent the first of it. An order becomes\nthe fleet's the moment it arrives, so this, not the order's state, is what an unassigned\ncount reads, and while it is set the order takes another priority."
           }
         }
       },
@@ -5798,6 +5819,7 @@
         "description": "What becomes of a payload read to be another than the one its order names.\nSee ADR-115.",
         "enum": [
           "wait",
+          "put_away",
           "carry_on"
         ]
       },
@@ -5821,7 +5843,7 @@
               "string",
               "null"
             ],
-            "description": "Why it ended (`task_failed`, `emergency_stop`, `settled_by_person`, …);\nabsent for a plain completion."
+            "description": "Why it ended (`task_failed`, `emergency_stop`, `settled_by_person`, …);\nabsent for a plain completion. The fleet's own reason: `held_by_person`, which the\nupstream hears as cancelled by an operator, and `payload_unread`, which it is not told,\nare among them. An order that ended before the fleet kept those has the one the\nupstream heard, or none."
           },
           "orders": {
             "type": "integer",
@@ -6132,6 +6154,14 @@
               }
             ],
             "default": "inherit"
+          },
+          "put_away_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the port a payload is put away at where `on_mismatch`, or the payload\ntype's own word above it, is `put_away`. Not set = the robot waits with it.",
+            "default": null
           }
         },
         "additionalProperties": false
@@ -6230,7 +6260,8 @@
               "min_grade": "L2",
               "on_cancel": "refuse_continue",
               "on_mismatch": "wait",
-              "on_stop": "inherit"
+              "on_stop": "inherit",
+              "put_away_at": null
             }
           },
           "restart": {
@@ -6515,7 +6546,8 @@
         "type": "object",
         "description": "A redirect a robot is carrying out, as its frame shows it.",
         "required": [
-          "place"
+          "place",
+          "put_away"
         ],
         "properties": {
           "by": {
@@ -6523,11 +6555,15 @@
               "string",
               "null"
             ],
-            "description": "Who sent it on: the access token's subject (a user id); `None` where\nit is not known."
+            "description": "Who sent it on: the access token's subject (a user id); `None` where\nit is not known, and where `put_away` is set."
           },
           "place": {
             "type": "string",
             "description": "Where it goes, as the person named it: a port or a node."
+          },
+          "put_away": {
+            "type": "boolean",
+            "description": "No person sent it: the payload is not the order's, and the site has such a one put\naway at this port (`payload_hold.put_away_at`)."
           }
         }
       },
@@ -7147,7 +7183,7 @@
               },
               {
                 "$ref": "#/components/schemas/RedirectLive",
-                "description": "Where the robot is taking a held payload a person sent on with it\n(`POST /missions/{id}/redirect`), and who sent it; `None` for a robot\ncarrying out no redirect, and on rewind frames recorded before this\nfield existed."
+                "description": "Where the robot is taking a held payload it was sent on with, by a person\n(`POST /missions/{id}/redirect`) or by the site's policy, and who sent it;\n`None` for a robot carrying out no redirect, and on rewind frames recorded\nbefore this field existed."
               }
             ]
           },
@@ -7910,6 +7946,13 @@
               "null"
             ],
             "description": "Free-form detail (error text, zone, reason)."
+          },
+          "end_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the order or mission of a row that says one ended did so: the event's\n[`end_reason`](FleetEvent::end_reason). Absent also for a row recorded before rows had\none."
           },
           "grade": {
             "type": [

@@ -55,7 +55,7 @@ import { groupAlarmQueues } from './alarmQueues';
 import AlarmQueueRow, { AlarmGradeChip } from './AlarmQueueRow';
 import { useUserName } from '../auth/userNames';
 import { alarmSubject, eventDetail, eventHeadline, formatElapsed, standingAlarmSentence, stopActor } from './alarmText';
-import { HeldList } from './HeldMissions';
+import { HeldList, type HeldListProps } from './HeldMissions';
 import OrderList from './OrderList';
 import { heldCause } from './heldText';
 import { cancelRefusedWhy, cancelWaitsRobots } from './orderRow';
@@ -188,7 +188,7 @@ export interface OperationsPanelProps {
   onResumeHeld?: (missionId: string, found: PayloadFound | null) => Promise<void>;
   onSettleHeld?: (missionId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
   onRedirectHeld?: (missionId: string, place: string) => Promise<void>;
-  onEnterPayloadId?: (row: HeldMission, payloadId: string, ordered: boolean) => Promise<void>;
+  onEnterPayloadId?: HeldListProps['onEnterPayloadId'];
   /**
    * Orders this fleet version cannot read, which wait on a person like held missions and are
    * counted and listed with them. `null` = not received, or hidden as `held` is.
@@ -1305,6 +1305,8 @@ const TimelineRow = memo(function TimelineRow({
     ? [detail, name ?? (event.params?.actor ? stopActor(t, event.params.actor) : null)].filter(Boolean).join(' · ')
     : (name ?? detail);
   const extra = said && !UUID_RE.test(said) ? said : null;
+  // The server's own line may say more than the reason it is worded from.
+  const full = extra && event.end_reason && event.detail && event.detail !== extra ? `${extra}\n${event.detail}` : extra;
   return (
     <Stack direction="row" spacing={1.25}>
       {/* Rail: icon badge plus connecting line */}
@@ -1341,7 +1343,7 @@ const TimelineRow = memo(function TimelineRow({
           // one block. Size and tone create the hierarchy.
           <Typography
             noWrap
-            title={extra}
+            title={full ?? undefined}
             sx={{ fontSize: fs.help, fontWeight: 400, color: 'text.secondary', mt: 0.5 }}
           >
             {extra}

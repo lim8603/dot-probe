@@ -45,6 +45,7 @@ use crate::entities::{
         probe_fleet_interface::policy::ExceptionReport,
         probe_fleet_interface::policy::HeldOnStop,
         probe_fleet_interface::policy::LadenCancel,
+        probe_fleet_interface::policy::OnMismatch,
         probe_fleet_interface::policy::TargetNaming,
         probe_fleet_interface::policy::ChargeDone,
         probe_fleet_interface::policy::WorkDone,

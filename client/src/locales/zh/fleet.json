@@ -414,6 +414,17 @@
       "robot_payload_mismatch_unexpected": "机器人的载货传感器检测到管控不知道的载荷 — 不再分配新任务。请卸下载荷，或发送指定该机器人的放货订单",
       "robot_payload_mismatch_missing": "管控认为机器人上载有载荷，但载货传感器显示为空 — 即使是指定该机器人的放货订单也不会下发。请确认载荷去向；传感器检测到载荷后自动解除",
       "order_payload_id_mismatch": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 请指定送往处或进行处理",
+      "order_payload_id_mismatch_put_away": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 正在运往整理端口 {{put_away_at}}",
+      "order_payload_id_mismatch_no_port": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 未指定整理端口，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_mismatch_unknown_port": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 整理端口 {{put_away_at}} 不在布局中，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_mismatch_port_unusable": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 整理端口 {{put_away_at}} 已关闭或机器人不能停在该处，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_mismatch_cannot_put_down": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 该机器人无法在整理端口 {{put_away_at}} 放下载荷，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_mismatch_no_way": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 没有通往整理端口 {{put_away_at}} 的路径，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_mismatch_not_one_drop": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 该订单还有其他作业，无法运到整理端口，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_mismatch_not_aboard": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 无法确定载荷是否在机器人上，不能运到整理端口，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_mismatch_held_otherwise": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 机器人因其他原因停下，不会自行前往整理端口。请指定送往处或进行处理",
+      "order_payload_id_mismatch_stopped_on_the_way": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 在运往整理端口 {{put_away_at}} 的途中停下。请指定送往处或进行处理",
+      "order_payload_id_unread_carried_on": "未能读取订单 {{order}} 的载荷 ID，正照常运往原目的地 — 完成报告中将记为「无法读取」",
       "order_payload_id_unread": "无法读取订单 {{order}} 的载荷 ID — 请确认后输入 ID、指定送往处或进行处理",
       "fleet_ledger_stalled": "无法写入管控数据库 — 不接收新订单，未写入订单的机器人指令暂缓；数据库恢复响应后自动解除",
       "fleet_counters_untaken": "{{robots}} 台机器人的累计记录行正在管控数据库中堆积（最多的一台 {{most}} 行）— Solution 服务器未取走这些行。超过每台上限后从最旧的行开始删除（当前达到上限 {{at_cap}} 台；机器人仍保有完整记录）。请检查 Solution 服务器连接。Solution 服务器取走行、所有机器人的堆积行降到报警阈值以下后自动解除",
@@ -596,22 +607,25 @@
     "thisPeriod": "最近{{count}}天",
     "previousPeriod": "之前{{count}}天",
     "change": "变化",
+    "other": "其他",
     "previousTip": "紧邻其前、长度相同的期间",
     "heldFrom": "订单记录从 {{since}} 起保留，不与前一期间比较",
     "acts": {
-      "title": "人工介入的原因",
+      "title": "操作员处置",
       "tip": "按订单暂停的原因统计人对暂停订单的处置",
       "cause": "原因",
       "noCause": "未记录原因",
-      "empty": "此期间没有人工介入的订单",
+      "empty": "此期间没有操作员处置的订单",
+      "held": "移至异常等待",
       "resumed": "恢复",
       "settled": "处理",
       "redirected": "改送他处"
     },
     "unfinished": {
-      "title": "未完成的订单",
+      "title": "未完成订单",
       "tip": "按结束原因统计未完成即结束的订单",
       "totals": "完成 {{completed}} · 未完成 {{unfinished}}",
+      "rejected": "接收时拒绝 {{rejected}}",
       "reason": "原因",
       "noReason": "未记录原因",
       "empty": "此期间没有未完成的订单",
@@ -621,16 +635,16 @@
       "deadline_exceeded": "超出期限"
     },
     "payload": {
-      "title": "载荷留在何处",
+      "title": "载荷滞留位置",
       "tip": "按载荷留下的位置统计未完成即结束的订单 — 在机器人上或未知的载荷需要有人去查找确认",
-      "place": "留在",
+      "place": "位置",
       "named": "指定位置",
       "none": "未记录位置"
-    },
-    "reasons": {
-      "world_swap": "世界替换",
-      "settled_by_person": "人工处理"
     }
+  },
+  "cancelReached": {
+    "BeforeStart": "开始前",
+    "InFlight": "执行中"
   },
   "orderList": {
     "priority": "优先级",
@@ -702,6 +716,23 @@
       },
       "again": "进入异常等待时未能下发给机器人 · {{why}}。若情况不变，恢复后仍会等待。"
     },
+    "notPutAway": {
+      "label": "未能运走的原因",
+      "why": {
+        "no_port": "未指定整理端口",
+        "unknown_port": "整理端口不在布局中",
+        "port_unusable": "整理端口已关闭，或机器人不能停在该处",
+        "cannot_put_down": "该机器人无法在整理端口放下载荷",
+        "no_way": "没有通往整理端口的路径",
+        "not_one_drop": "除放下载荷外还有未完成的作业",
+        "not_aboard": "未确认载荷是否在机器人上",
+        "held_otherwise": "机器人因其他原因停车",
+        "stopped_on_the_way": "在前往整理端口途中停下"
+      },
+      "other": "未能前往整理端口",
+      "redirect": "即使消除原因，机器人也不会自行离开 — 请点击「改送他处」",
+      "settle": "即使消除原因，机器人也不会自行离开 — 请移走载荷后点击「处理」"
+    },
     "causes": {
       "task_failed": "任务失败",
       "emergency_stop": "急停",
@@ -711,9 +742,11 @@
       "restored_unclaimed": "执行机器人未确认",
       "solution_stop": "解决方案立即停止",
       "operator_cancel": "操作员取消",
+      "held_by_person": "由人工移至异常等待",
       "restart_suspect": "管控连续重启",
       "payload_mismatch": "载荷不符",
       "payload_unread": "载荷 ID 读取失败",
+      "settled_by_person": "人工处理",
       "unreadable_record": "管控无法读取的记录",
       "world_swap": "世界替换"
     },
@@ -855,8 +888,9 @@
     "differs": "与订单的 ID 不同。请再次查看标签。若按此输入，将判定为其他载荷且无法撤销。",
     "then": {
       "wait": "之后机器人将等待指定放置位置，订单将以失败结束。",
-      "carry_on": "之后将按本管控的策略照常运往原目的地。",
-      "unknown": "之后将按管控的策略等待指定位置，或照常运往原目的地。"
+      "put_away": "之后机器人将把它运到整理端口，订单将以失败结束。无法前往整理端口时，将等待指定放置位置。",
+      "carry_on": "之后将按设定照常运往原目的地。",
+      "unknown": "之后将按设定等待指定位置、运到整理端口，或照常运往原目的地。"
     },
     "looked": "已再次查看标签，输入的 ID 与标签一致",
     "lookFirst": "请再次查看标签后勾选",
@@ -866,7 +900,8 @@
       "match": "{{order}} · 已确认载荷 ID",
       "mismatch": "{{order}} · 已判定为其他载荷",
       "waits": "{{order}} · 已判定为其他载荷 — 请指定送往位置或进行处理",
-      "carried": "{{order}} · 已判定为其他载荷 — 按策略照常运往原目的地"
+      "put_away": "{{order}} · 已判定为其他载荷 — 正在运往整理端口",
+      "carried": "{{order}} · 已判定为其他载荷 — 按设定照常运往原目的地"
     }
   },
   "payload": {
@@ -1360,6 +1395,7 @@
       "title": "任务",
       "to": "目的地",
       "redirectTo": "改送目的地",
+      "putAwayTo": "正在运往整理端口",
       "from": "从 {{place}} 出发 →",
       "inPlace": "正在原地作业",
       "none": "无任务"
@@ -1396,6 +1432,8 @@
     "speedLimitAtCeiling": "当前限速 {{limit}} m/s · 硬件最高 {{ceiling}} m/s",
     "speedCeilingOnly": "硬件最高 {{ceiling}} m/s · 机器人未上报限速",
     "redirect": "改送 · {{place}}",
+    "putAway": "正在运往整理端口 · {{place}}",
+    "putAwayWhy": "载荷与订单不符，按设定运往整理端口",
     "redirectBy": "发送人 {{name}}",
     "unknownUser": "未知用户",
     "redirectByUnknown": "未记录发送人",

@@ -350,7 +350,8 @@ impl FleetCore {
     /// [`Self::take_update_hold`]).
     ///
     /// A drive no route reaches is not sent: the task stays pending, is held, and
-    /// is allocated and planned again next tick. A task at an
+    /// is allocated and planned again next tick. So is a pick or drop in a dock whose
+    /// robot stands off its nodes; from a node it goes out with no route. A task at an
     /// equipment port whose protocol body the world lacks is held the same way, and
     /// so is a pick or drop whose robot lacks the port's PIO module; `held` sorts
     /// them by why.
@@ -393,7 +394,9 @@ impl FleetCore {
             let spec = match routed {
                 Routed::Planned(spec) => spec,
                 Routed::Failed(spec, why) => {
-                    if spec.task_type == NAVIGATE {
+                    if spec.task_type == NAVIGATE
+                        || self.needs_a_way_to_its_dock(allocation.robot_id, &spec, inputs)
+                    {
                         if self.has_no_way(allocation.robot_id, &spec, inputs) {
                             held.wayless.push(allocation.task_id);
                         }
@@ -602,6 +605,18 @@ impl FleetCore {
             .is_some_and(|((world, input), to)| {
                 world.can_set_off(input) && world.start_toward(input, to).is_none()
             })
+    }
+
+    /// Whether `robot` can only begin `spec`, work at a port in a dock, by a route: it stands
+    /// at none of the dock's nodes, and sent the work without one it would fail it.
+    fn needs_a_way_to_its_dock(&self, robot: Uuid, spec: &TaskSpec, inputs: &[RobotInput]) -> bool {
+        let input = inputs.iter().find(|i| i.robot_id == robot);
+        let to = spec.target.as_ref().map(TaskBinding::place);
+        let world = self.world.as_ref();
+        world
+            .zip(input)
+            .zip(to)
+            .is_some_and(|((world, input), to)| world.off_the_nodes_of_its_dock(input, to))
     }
 
     /// Counts this tick into how long each work waits for what does not come by itself
@@ -1358,6 +1373,7 @@ impl FleetCore {
         };
         // Failed work goes out again as pending. An answer that finds it failed came
         // too late, and would bring back what the fleet has ended.
+        task.note_never_had(false);
         let assigned = !called_off && task.state() == TaskState::Pending && task.assign().is_ok();
         if assigned {
             let _ = task.dispatch();
@@ -1545,6 +1561,15 @@ impl FleetCore {
     /// drives to, or stand in for the route of work the robot is running. The task stays as
     /// it was and is offered again.
     pub fn dispatch_not_taken(&mut self, task_uuid: Uuid, robot_id: Uuid) {
+        if let Some(task) = self.find_task_mut(task_uuid) {
+            task.note_never_had(true);
+        }
+        self.let_dispatch_go(task_uuid, robot_id);
+    }
+
+    /// Lets go what the dispatch of `task_uuid` took for `robot_id`, as
+    /// [`Self::dispatch_not_taken`] says, where nobody says whether the robot had the work.
+    pub(super) fn let_dispatch_go(&mut self, task_uuid: Uuid, robot_id: Uuid) {
         self.awaited_answers.remove(&task_uuid);
         if self
             .route_heads

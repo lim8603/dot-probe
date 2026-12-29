@@ -32,6 +32,9 @@ pub enum EndReason {
     DeadlineExceeded,
     /// An operator cancelled the work.
     OperatorCancel,
+    /// A person had the work held whose payload is, or may be, aboard a robot. Before it had
+    /// a reason of its own such a hold said [`OperatorCancel`](Self::OperatorCancel).
+    HeldByPerson,
     /// The robot failed a task.
     TaskFailed,
     /// The robot failed a task while emergency-stopped.
@@ -57,15 +60,23 @@ pub enum EndReason {
 }
 
 impl EndReason {
+    /// The code it is stored and sent under.
+    #[must_use]
+    pub fn code(self) -> String {
+        let code = serde_json::to_value(self).unwrap_or_default();
+        code.as_str().unwrap_or_default().to_owned()
+    }
+
     /// The reason as the upstream hears it. It hears none for an identifier not
-    /// read: the report's payload identity says that.
+    /// read: the report's payload identity says that. Work a person had held it
+    /// hears as cancelled by an operator.
     #[must_use]
     pub const fn told(self) -> Option<probe_host_interface::HostEndReason> {
         use probe_host_interface::HostEndReason as Told;
         Some(match self {
             Self::UpstreamCancel => Told::UpstreamCancel,
             Self::DeadlineExceeded => Told::DeadlineExceeded,
-            Self::OperatorCancel => Told::OperatorCancel,
+            Self::OperatorCancel | Self::HeldByPerson => Told::OperatorCancel,
             Self::TaskFailed => Told::TaskFailed,
             Self::EmergencyStop => Told::EmergencyStop,
             Self::CircuitBreaker => Told::CircuitBreaker,
@@ -306,6 +317,71 @@ pub enum HeldOutcome {
     PayloadMismatch,
 }
 
+/// Whether a payload that is not its order's goes to the site's put-away port, where the
+/// site or the payload's type has it put away. See ADR-115.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PutAway {
+    /// Found wrong since the last tick: the next one judges it.
+    Due,
+    /// Not judged as it was found wrong, as the solution was stopping or the robot not heard.
+    /// The robot has stood with it since, and people may have taken it off: judged at last,
+    /// it goes only where it is known to be aboard still.
+    PutOff,
+    /// It does not, and the robot waits with it as where the site has it wait. Judged once:
+    /// a robot people may have come for by then does not set off by itself.
+    Not {
+        /// Why.
+        why: NotPutAway,
+        /// The port the site named as that was judged, if it did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        port: Option<String>,
+    },
+}
+
+/// Why a payload does not go to the site's put-away port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotPutAway {
+    /// The site names no port.
+    NoPort,
+    /// The site has no port of that id.
+    UnknownPort,
+    /// The port is switched off, or no robot may stand at it.
+    PortUnusable,
+    /// The port takes no payloads, or not from this robot.
+    CannotPutDown,
+    /// No way leads the robot there.
+    NoWay,
+    /// More is left of the work than to put this payload down.
+    NotOneDrop,
+    /// The payload is not known to be aboard, or to be aboard still, or is being put down.
+    NotAboard,
+    /// The robot stands for something else than a word of where the payload goes: a fault, an
+    /// emergency stop, a person, or its order being over.
+    HeldOtherwise,
+    /// It was on its way there, and stopped.
+    StoppedOnTheWay,
+}
+
+impl NotPutAway {
+    /// The word an alarm and the console name it by.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoPort => "no_port",
+            Self::UnknownPort => "unknown_port",
+            Self::PortUnusable => "port_unusable",
+            Self::CannotPutDown => "cannot_put_down",
+            Self::NoWay => "no_way",
+            Self::NotOneDrop => "not_one_drop",
+            Self::NotAboard => "not_aboard",
+            Self::HeldOtherwise => "held_otherwise",
+            Self::StoppedOnTheWay => "stopped_on_the_way",
+        }
+    }
+}
+
 /// Work held because its robot kept refusing it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefusedWork {
@@ -368,6 +444,10 @@ pub struct Hold {
     /// does. Asked through [`is_wrong`](Self::is_wrong).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mismatched: bool,
+    /// Whether that payload is put away. `None` where neither the site nor its type has it put
+    /// away, and where a person sent it on since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub put_away: Option<PutAway>,
     /// What the robot kept refusing, where that is what held the work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<RefusedWork>,
@@ -436,11 +516,27 @@ impl Hold {
     /// person who has the work go on.
     #[must_use]
     pub fn waits_at_a_wait_node(&self) -> bool {
+        self.waits_for_place() || self.is_for_a_word() && self.waits_for_identity()
+    }
+
+    /// Whether such a word is what stopped it, wherever the payload is by now.
+    #[must_use]
+    pub fn is_for_a_word(&self) -> bool {
         let of_reading = matches!(
             self.cause,
             EndReason::PayloadMismatch | EndReason::PayloadUnread
         );
-        self.waits_for_place() || of_reading && self.waits_for_identity()
+        of_reading || self.waits_for_place()
+    }
+
+    /// Why its payload was not put away, and the port the site named for that. `None` too
+    /// once the upstream has said where it goes.
+    #[must_use]
+    pub fn not_put_away(&self) -> Option<(NotPutAway, Option<&str>)> {
+        match &self.put_away {
+            Some(PutAway::Not { why, port }) if !self.place_given => Some((*why, port.as_deref())),
+            _ => None,
+        }
     }
 
     /// Whether the payload aboard is known to be another than the order names.
@@ -650,7 +746,8 @@ pub enum HoldRefusal {
     AtWork,
 }
 
-/// A held mission a person sent on to another place. Its robot runs it again,
+/// A held mission sent on to another place, by a person or by the site's policy
+/// ([`put_away`](Self::put_away)). Its robot runs it again,
 /// and on arrival the order ends as a settlement there would end it: delivered
 /// at the order's own destination, otherwise as it would have ended when it was
 /// held, with the payload at that place.
@@ -658,14 +755,17 @@ pub enum HoldRefusal {
 pub struct Redirect {
     /// The hold it left.
     pub hold: Hold,
-    /// Where it goes, as the person named it: a port or a node.
+    /// Where it goes, as the person or the site's policy named it: a port or a node.
     pub place: String,
     /// The node its last leg drove to before: the order's own destination.
     pub original: Option<String>,
     /// Who sent it on: the access token's subject. `None` where the sender is
-    /// not known, as for one sent on before this was kept.
+    /// not known, as for one sent on before this was kept, and where no person did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// The site's policy has the payload put away there, and no person sent it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub put_away: bool,
 }
 
 /// The pick and drop step kinds, during which the payload is changing hands.
@@ -694,12 +794,37 @@ fn first_handover<'a>(ordered: &[&'a Task]) -> Option<&'a str> {
     kinds.find(|kind| HANDOVER_STEPS.contains(kind))
 }
 
+/// Where `mission` picks its payload: at the pick it came to last, else at its first. `None`
+/// where it starts with the payload aboard, as an earlier order picked that. With no pick or
+/// drop people load at its first place.
+///
+/// A drive says nothing of it: an order may send the robot elsewhere before the pick, and the
+/// drive to the pick goes to the node of its port.
+pub(crate) fn picked_at(mission: &Mission) -> Option<&str> {
+    let ordered = in_order(mission);
+    if first_handover(&ordered).is_none() {
+        return ordered.first()?.target();
+    }
+    let picks = || ordered.iter().filter(|t| t.task_type() == "pick");
+    let came_to = |t: &&&Task| t.state() != TaskState::Pending || t.went_out_before();
+    let pick = picks().rfind(came_to).or_else(|| picks().next());
+    pick.filter(|_| !starts_laden(mission))?.target()
+}
+
+/// Where `mission` leaves its payload once it has run its course: at its last drop, wherever
+/// the robot drives after that. With no drop it is the last place it goes to.
+pub(crate) fn put_down_at(mission: &Mission) -> Option<&str> {
+    let ordered = in_order(mission);
+    let drop = ordered.iter().rfind(|t| t.task_type() == "drop");
+    drop.or(ordered.last())?.target()
+}
+
 /// Judge from `mission`'s progress whether `robot` carries its payload, where
 /// the payload is and how that is known. `never_started` names the failed tasks the robot
 /// failed before reporting it had started them.
 ///
-/// The first leg goes to the pickup, so before it is done nothing was handed
-/// over, unless the mission's first pick or drop is a drop: then it starts with
+/// Until the robot comes to the first pick nothing was handed over, however many drives
+/// that takes, unless the mission's first pick or drop is a drop: then it starts with
 /// its payload aboard, left there by an earlier order. Inside a pick or drop
 /// step it may be either side. Past one, the last
 /// pick or drop the robot finished says where the payload is: aboard after a
@@ -725,8 +850,14 @@ pub fn judge<S: BuildHasher>(
     if starts_laden && first.state() != TaskState::Completed {
         return aboard;
     }
-    if first.state() != TaskState::Completed {
-        let target = first.target().map(str::to_owned);
+    let untouched = if first_handover(&ordered) == Some("pick") {
+        let mut before = ordered.iter().take_while(|t| t.task_type() != "pick");
+        before.any(|t| t.state() != TaskState::Completed)
+    } else {
+        first.state() != TaskState::Completed
+    };
+    if untouched {
+        let target = picked_at(mission).map(str::to_owned);
         return Judged::off(PayloadPlace::Origin { target }, inferred);
     }
     let Some(current) = current_step(&ordered) else {
@@ -1092,6 +1223,28 @@ mod tests {
         );
         mission.start().unwrap();
         mission
+    }
+
+    /// The ends of a mission's payload are its pick and its drop, not the drives around them.
+    /// What it did not pick itself was picked at a place it does not know.
+    #[test]
+    fn a_payload_is_picked_and_put_down_at_the_ports_of_the_handovers() {
+        let mission = handover_transport();
+        assert_eq!(picked_at(&mission), Some("P-1"));
+        assert_eq!(put_down_at(&mission), Some("P-4"));
+
+        let go = Task::new("navigate").with_target("N-4");
+        let drop = Task::new("drop")
+            .with_target("P-4")
+            .with_dependency(go.id());
+        let dag = TaskDag::new(vec![go, drop]).unwrap();
+        let mission = Mission::new(MissionSpec::new("m"), dag);
+        assert_eq!(picked_at(&mission), None);
+        assert_eq!(put_down_at(&mission), Some("P-4"));
+
+        let mission = transport();
+        assert_eq!(picked_at(&mission), Some("P-1"));
+        assert_eq!(put_down_at(&mission), Some("P-4"));
     }
 
     /// A pick the robot reported done put the payload aboard, whether or not

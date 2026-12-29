@@ -4,8 +4,7 @@
 use std::cmp::Reverse;
 
 use super::{
-    FleetCore, HashMap, HashSet, Mission, MissionId, OrderId, OrderRecord, TaskState, TaskView,
-    Uuid,
+    FleetCore, HashMap, HashSet, Mission, MissionId, OrderId, OrderRecord, Task, TaskView, Uuid,
 };
 use crate::order::{OrderPriority, OrderSource, PrioritySetBy};
 
@@ -98,34 +97,39 @@ impl FleetCore {
             .collect()
     }
 
-    /// Whether nothing of `mission` has gone to a robot. A dispatch the robot has
-    /// yet to answer has gone out, and so has a drive taken back to go another way:
-    /// the mission stays with its robot.
-    fn awaits_robot(&self, mission: &Mission) -> bool {
+    /// Whether nothing of `mission` has gone to a robot, and none was chosen for it but by its
+    /// order. A dispatch the robot has yet to answer has gone out, and so has a drive taken
+    /// back to go another way: the mission stays with its robot. Work offered anew, as that of
+    /// a robot taken off the roster, waits again. Held work waits for a person.
+    ///
+    /// The one judgement of it: what the console counts as unassigned is what takes another
+    /// priority.
+    #[must_use]
+    pub fn awaits_robot(&self, mission: &Mission) -> bool {
         let id = mission.id();
-        let named = self.named_missions.contains(&id);
-        !mission.state().is_terminal()
-            && !Self::under_way(mission)
-            && !self.held.contains_key(&id)
-            && (named || !self.mission_robot.contains_key(&id))
-            && mission.dag().tasks().iter().all(|t| {
-                let task = t.id().as_uuid();
-                !self.unanswered.contains_key(&task)
-                    && !self.awaited_answers.contains_key(&task)
-                    && (!named || !t.went_out_before())
-            })
+        if mission.state().is_terminal() || self.held.contains_key(&id) {
+            return false;
+        }
+        if self.named_missions.contains(&id) {
+            return self.nothing_sent(mission);
+        }
+        !Self::under_way(mission)
+            && !self.mission_robot.contains_key(&id)
+            && !mission.dag().tasks().iter().any(|t| self.answer_due(t))
     }
 
-    /// Whether no task of `mission`, bound to its robot, ever went out to it. Asked of
-    /// one that is ending too, before its tasks are cancelled.
+    /// Whether `task` was sent and no answer to that has settled whether its robot has it.
+    fn answer_due(&self, task: &Task) -> bool {
+        let task = task.id().as_uuid();
+        self.unanswered.contains_key(&task) || self.awaited_answers.contains_key(&task)
+    }
+
+    /// Whether no task of `mission` ever went out to a robot. A dispatch whose answer is yet
+    /// to come, or was lost, went out: the robot may have it. One the robot refused did not.
+    /// Asked of a mission that is ending too, before its tasks are cancelled.
     pub(super) fn nothing_sent(&self, mission: &Mission) -> bool {
-        mission.dag().tasks().iter().all(|t| {
-            let task = t.id().as_uuid();
-            t.state() == TaskState::Pending
-                && !t.went_out_before()
-                && !self.unanswered.contains_key(&task)
-                && !self.awaited_answers.contains_key(&task)
-        })
+        let mut tasks = mission.dag().tasks().iter();
+        tasks.all(|t| !t.went_out() && !self.answer_due(t))
     }
 
     /// The dispatches sent and not yet answered, whose tasks still read pending, each

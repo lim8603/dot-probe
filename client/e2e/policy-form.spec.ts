@@ -73,6 +73,61 @@ test('policy form - what to do with a wrong payload is picked and saved, its hel
   expect(await stored()).toEqual({ payload_hold: { on_mismatch: 'carry_on' } });
 });
 
+test('policy form - the put-away port is picked from the layout by name, and one a robot cannot use says so', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const name = 'e2e-policy-put-away';
+  cleanup.track('solutions', name);
+  await cleanup.reclaim();
+  const { id, stored } = await seedDraft(request, name, { payload_hold: { put_away_at: 'P-gone' } });
+  const node = (at: string, x: number) => ({ id: at, position: { x, y: 0, theta: 0 }, constraints: [] });
+  await page.route(`**/api/v1/solutions/${id}/overlay`, (route) =>
+    route.fulfill({
+      json: {
+        solution_id: id,
+        version: 1,
+        data: {
+          nodes: [node('N-1', 0), node('N-2', 5)],
+          equipments: [{ id: 'E-1', label: 'Reject rack', equipment_type: 'rack', pose: { x: 0, y: 1, theta: 0 } }],
+          ports: [
+            { id: 'P-9', node_id: 'N-1', label: 'Reject 1', equip_id: 'E-1', direction: 'In' },
+            { id: 'P-off', node_id: 'N-2', label: 'Reject 2', enabled: false },
+          ],
+        },
+      },
+    }),
+  );
+  await openPolicies(page, id);
+  const port = 'payload_hold.put_away_at';
+  const note = row(page, port).locator('[data-policy-note="port"]');
+  await expect(row(page, port)).toContainText('P-gone');
+  await expect(note).toHaveText(words.port.absent);
+  // The help says that a robot that waits does not leave once the port is put right.
+  await row(page, 'payload_hold.on_mismatch').getByText(words.options.payload_hold.on_mismatch.label).hover();
+  await expect(page.getByRole('tooltip').filter({ hasText: '스스로 떠나지 않으니' })).toBeVisible();
+
+  await page.getByTestId('detail-edit').click();
+  const field = row(page, port).getByRole('combobox');
+  await field.click();
+  await page.getByRole('option', { name: words.noPort }).click();
+  await expect(note).toHaveCount(0);
+  await choose(page, 'payload_hold.on_mismatch', words.options.payload_hold.on_mismatch.values.put_away);
+  await expect(note).toHaveText(words.port.unset);
+
+  // Typing narrows by the equipment too; a port that is off is not offered.
+  await field.click();
+  await expect(page.getByRole('option')).toHaveCount(2);
+  await field.fill('reject rack');
+  await page.getByRole('option', { name: /Reject 1/ }).click();
+  await expect(note).toHaveCount(0);
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
+  expect(await stored()).toEqual({ payload_hold: { on_mismatch: 'put_away', put_away_at: 'P-9' } });
+  await expect(row(page, port)).toContainText('Reject 1');
+});
+
 test('policy form - a draft saves only what changed, and keeps a value it can see is wrong from leaving', async ({
   page,
   request,
