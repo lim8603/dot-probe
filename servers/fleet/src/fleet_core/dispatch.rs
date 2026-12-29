@@ -5,15 +5,15 @@ use super::progress::sends_routeless_move_again;
 use super::route_word::holds_no_nodes;
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, Allocation, AllocationContext,
-    BTreeMap, BTreeSet, ChargeStage, DISPATCH_REFUSED_CODE, DispatchIntent, EquipmentStep,
-    ExecutionPlan, FleetCore, HashMap, HashSet, HeldBack, Interrupt, InterruptIntent,
-    MissingProtocol, Mission, MissionState, NAVIGATE, PORT_PROTOCOL_MISSING_CODE, Place,
-    PlaceEstimates, PlanError, PlanRequest, REFUSAL_ALARM_AFTER_MS, REFUSAL_RETRY_FIRST_MS,
-    REFUSAL_RETRY_MAX_MS, ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, Reach, Refusal,
-    RobotInput, RobotView, SOFTWARE_UPDATE, StepKind, TaskBinding, TaskId, TaskSpec, TaskState,
-    TaskView, TransferDirection, Unworkable, Uuid, WorldContext, alarm_params,
-    awaits_boot_announce, drives_by_release, hold_let_on, joins_links, may_be_sent, stands_still,
-    whole_link,
+    BTreeMap, BTreeSet, BlockedWork, ChargeStage, DISPATCH_REFUSED_CODE, DispatchIntent,
+    EquipmentStep, ExecutionPlan, FleetCore, HashMap, HashSet, HeldBack, Interrupt,
+    InterruptIntent, MissingProtocol, Mission, MissionId, MissionState, NAVIGATE,
+    PORT_PROTOCOL_MISSING_CODE, Place, PlaceEstimates, PlanError, PlanRequest,
+    REFUSAL_ALARM_AFTER_MS, REFUSAL_RETRY_FIRST_MS, REFUSAL_RETRY_MAX_MS, ROBOT_PIO_MISSING_CODE,
+    ROUTE_UNAVAILABLE_CODE, Reach, Refusal, RobotInput, RobotView, SOFTWARE_UPDATE, StepKind,
+    TaskBinding, TaskId, TaskSpec, TaskState, TaskView, TransferDirection, Unworkable, Uuid,
+    WorldContext, alarm_params, awaits_boot_announce, drives_by_release, hold_let_on, joins_links,
+    may_be_sent, stands_still, whole_link,
 };
 use crate::task::RouteSent;
 use probe_fleet_interface::equipment::dock_refusal::{DEVICE_MOVES, LIFT_BETWEEN, PAYLOAD_BETWEEN};
@@ -394,6 +394,9 @@ impl FleetCore {
                 Routed::Planned(spec) => spec,
                 Routed::Failed(spec, why) => {
                     if spec.task_type == NAVIGATE {
+                        if self.has_no_way(allocation.robot_id, &spec, inputs) {
+                            held.wayless.push(allocation.task_id);
+                        }
                         held.unroutable.push((allocation.task_id, why));
                         continue;
                     }
@@ -583,6 +586,70 @@ impl FleetCore {
         self.judge_unworkable(&held.unworkable, planned);
         self.judge_unequipped(&held.unequipped, planned);
         self.judge_behind_idle(&held.behind_idle, planned, inputs);
+        self.time_blocked(held, planned);
+    }
+
+    /// Whether no way leads `robot` to the target of `spec` on the network as it is, whoever
+    /// stands on it and whatever doors are shut. One that could set off for no node at all
+    /// from where it stands is no case of it: an alarm of its own tells of that.
+    fn has_no_way(&self, robot: Uuid, spec: &TaskSpec, inputs: &[RobotInput]) -> bool {
+        let input = inputs.iter().find(|i| i.robot_id == robot && i.localized);
+        let to = spec.target.as_ref().map(TaskBinding::place);
+        let world = self.world.as_ref();
+        world
+            .zip(input)
+            .zip(to)
+            .is_some_and(|((world, input), to)| {
+                world.can_set_off(input) && world.start_toward(input, to).is_none()
+            })
+    }
+
+    /// Counts this tick into how long each work waits for what does not come by itself
+    /// ([`BlockedWork`]). Decided otherwise once, it is counted anew.
+    fn time_blocked(&mut self, held: &HeldBack, planned: &HashSet<Uuid>) {
+        let now = self.clock.sim_time_ms();
+        let unequipped = held.unequipped.iter().map(|(task, _)| *task);
+        let unequipped = unequipped.map(|task| (task, ROBOT_PIO_MISSING_CODE));
+        let wayless = held.wayless.iter();
+        let wayless = wayless.map(|task| (*task, ROUTE_UNAVAILABLE_CODE));
+        let blocked: BTreeMap<Uuid, &'static str> = unequipped.chain(wayless).collect();
+        let mut before = std::mem::take(&mut self.blocked_work);
+        before.retain(|task, work| {
+            let decided = planned.contains(task) && !held.not_yet.contains(task);
+            if blocked.get(task) != Some(&work.code) {
+                work.since_ms += now.saturating_sub(work.seen_ms);
+            }
+            work.seen_ms = now;
+            // Held for that, it is counted anew once it goes on.
+            let mission = self.mission_of_task(*task);
+            if mission.is_some_and(|m| self.held.contains_key(&m)) {
+                return false;
+            }
+            (blocked.get(task) == Some(&work.code) || !decided) && self.waits_to_start(*task)
+        });
+        for (task, code) in blocked {
+            before.entry(task).or_insert(BlockedWork {
+                code,
+                since_ms: now,
+                seen_ms: now,
+            });
+        }
+        self.blocked_work = before;
+    }
+
+    /// The code of the alarm that says why `mission` waits, where one stands for that.
+    pub(super) fn what_blocks(&self, mission: MissionId) -> Option<&'static str> {
+        let tasks = self.missions.of_id(mission)?.dag().tasks();
+        let mut waits = tasks.iter().map(|t| t.id().as_uuid());
+        waits.find_map(|task| {
+            [
+                (&self.unequipped, ROBOT_PIO_MISSING_CODE),
+                (&self.unworkable, PORT_PROTOCOL_MISSING_CODE),
+                (&self.unroutable, ROUTE_UNAVAILABLE_CODE),
+            ]
+            .into_iter()
+            .find_map(|(held, code)| held.contains(&task).then_some(code))
+        })
     }
 
     /// Which orders the work `tasks` held back is of, for the alarm that stands once over
@@ -711,8 +778,8 @@ impl FleetCore {
                     ROBOT_PIO_MISSING_CODE,
                     AlarmGrade::Warning,
                     "a pick or drop waits: its robot lacks the PIO module the port's protocol \
-                     asks for — fit the module or settle the order; the payload may be aboard, \
-                     so the work does not move to another robot",
+                     asks for — fit the module; the payload may be aboard, so the work does not \
+                     move to another robot, and is held for a person before long",
                     "fleet",
                     now_ms,
                 )
@@ -821,7 +888,8 @@ impl FleetCore {
     }
 
     /// The tasks held after this tick: those `held` now, and those held before
-    /// that this tick did not offer again and that still wait to start.
+    /// that this tick did not offer again and that still wait to start. Work held for a
+    /// person waits for them, whatever kept it from going out.
     fn still_held(
         &self,
         before: &HashSet<Uuid>,
@@ -832,6 +900,10 @@ impl FleetCore {
             .iter()
             .copied()
             .filter(|task| !planned.contains(task) && self.waits_to_start(*task))
+            .filter(|task| {
+                let mission = self.mission_of_task(*task);
+                !mission.is_some_and(|m| self.held.contains_key(&m))
+            })
             .collect();
         held.chain(waiting).collect()
     }
@@ -1543,15 +1615,20 @@ impl FleetCore {
         let goes_on = |r: &Refusal| r.robot == robot_id && (!r.unasked || r.reason == reason);
         let refusal = if let Some(r) = before.filter(goes_on) {
             let same = r.reason == reason;
-            let longer = (r.wait_ms * 2).min(REFUSAL_RETRY_MAX_MS);
+            // Asked out of its turn, it is asked again at the pace it had come to.
+            let early = !r.unasked && now < r.next_ms;
+            let wait_ms = match (r.unasked, early) {
+                (true, _) => REFUSAL_RETRY_FIRST_MS,
+                (false, true) => r.wait_ms,
+                (false, false) => (r.wait_ms * 2).min(REFUSAL_RETRY_MAX_MS),
+            };
             Refusal {
                 reason: reason.to_owned(),
                 reason_since_ms: if same { r.reason_since_ms } else { now },
-                wait_ms: if r.unasked {
-                    REFUSAL_RETRY_FIRST_MS
-                } else {
-                    longer
-                },
+                last_ms: now,
+                wait_ms,
+                next_ms: if early { r.next_ms } else { now + wait_ms },
+                seen_ms: now,
                 unasked: false,
                 ..r
             }
@@ -1562,14 +1639,14 @@ impl FleetCore {
                 reason: reason.to_owned(),
                 since_ms: now,
                 reason_since_ms: now,
+                last_ms: now,
                 wait_ms: REFUSAL_RETRY_FIRST_MS,
-                next_ms: 0,
+                next_ms: now + REFUSAL_RETRY_FIRST_MS,
+                seen_ms: now,
                 unasked: false,
             }
         };
-        let next_ms = now + refusal.wait_ms;
-        self.refusals
-            .insert(task_uuid, Refusal { next_ms, ..refusal });
+        self.refusals.insert(task_uuid, refusal);
     }
 
     /// Whether `task` is not to go out to `robot` yet, which refused it and has not waited
@@ -1589,7 +1666,16 @@ impl FleetCore {
 
     fn is_refused_yet(&self, task: Uuid, robot: Uuid) -> bool {
         let refusal = self.refusals.get(&task).filter(|r| r.robot == robot);
-        refusal.is_some_and(|r| !r.unasked && self.clock.sim_time_ms() < r.next_ms)
+        let now = self.clock.sim_time_ms();
+        refusal.is_some_and(|r| !r.is_due(now, self.may_be_held_for(task, robot)))
+    }
+
+    /// Whether `robot` may have the payload of the mission of `task` by any judgement a
+    /// refusal holds that by (see [`Self::hold_refused_work`]).
+    fn may_be_held_for(&self, task: Uuid, robot: Uuid) -> bool {
+        self.mission_of_task(task).is_some_and(|mission| {
+            self.may_carry(mission).is_some() || self.step_left_in_dock(mission, robot).is_some()
+        })
     }
 
     /// The robots given something this tick: those of `dispatches`, and those that wait out
@@ -1602,7 +1688,8 @@ impl FleetCore {
     /// Holds back this tick's dispatches of work a robot refused until its
     /// wait is over, and keeps [`DISPATCH_REFUSED_CODE`]. A refusal is forgotten
     /// once its work went out, ended or went to another robot, and as
-    /// [`Self::outlasts_a_pause`] says while it is not offered.
+    /// [`Self::outlasts_a_pause`] says while it is not offered. Work decided and not sent,
+    /// as while the ledger does not hold it yet, is not refused meanwhile.
     ///
     /// What is held back here drives no way: work that does was kept from being planned (see
     /// [`Self::waits_out_refusal`]).
@@ -1618,7 +1705,18 @@ impl FleetCore {
         offered.extend(self.awaited_answers.iter().map(|(t, r)| (*t, *r)));
         let mut refusals = std::mem::take(&mut self.refusals);
         refusals.retain(|task, r| {
-            offered.get(task) == Some(&r.robot) || self.outlasts_a_pause(*task, r, inputs)
+            let stands = if offered.get(task) == Some(&r.robot) {
+                // Due a tick ago already, it did not go out then.
+                let awaited = self.awaited_answers.contains_key(task);
+                if !awaited && r.is_due(r.seen_ms, self.may_be_held_for(*task, r.robot)) {
+                    r.pass_over(now);
+                }
+                true
+            } else {
+                self.outlasts_a_pause(*task, r, inputs)
+            };
+            r.seen_ms = now;
+            stands
         });
         self.refusals = refusals;
         dispatches.retain(|d| !self.is_refused_yet(d.task_uuid, d.robot_id));
@@ -1626,7 +1724,7 @@ impl FleetCore {
         let mut refusing: BTreeMap<Uuid, (Uuid, String)> = BTreeMap::new();
         for (task, r) in &self.refusals {
             let asked = offered.contains_key(task) && !r.unasked;
-            if asked && now.saturating_sub(r.since_ms) >= REFUSAL_ALARM_AFTER_MS {
+            if asked && r.lasted_ms() >= REFUSAL_ALARM_AFTER_MS {
                 refusing.insert(r.robot, (*task, r.reason.clone()));
             }
         }
@@ -1672,11 +1770,15 @@ impl FleetCore {
     /// Whether `refusal` of `task` stands though the work is not offered this tick: only for
     /// work under way that still waits for its robot.
     ///
-    /// A robot that could be offered it, as while its way is not free, is not asked, and the
-    /// time does not count. One that cannot, as under an emergency stop, may take the work
-    /// when it is back, so its refusals begin anew then. But a robot that does not come out
-    /// of a dock stops itself by that very refusal, and is offered nothing until a person
-    /// resets it: begun anew by each reset, the refusal would never last.
+    /// Not asked, as while its way is not free, or as it can take no work at all, the robot
+    /// does not refuse it, and the time does not count. One that could take none may take
+    /// this when it is back: only the reason it gave last, given again then, is counted on
+    /// from where it was ([`Self::refuse_dispatch`]). Forgotten instead, the refusals of a
+    /// robot that is out of reach for a moment now and then would never last.
+    ///
+    /// The time does count for a robot that does not come out of a dock. It stops itself by
+    /// that very refusal and is offered nothing until a person resets it, so that what it
+    /// refuses between the resets alone would never add up.
     fn outlasts_a_pause(&self, task: Uuid, refusal: &mut Refusal, inputs: &[RobotInput]) -> bool {
         let robot = refusal.robot;
         let bound = self.mission_of_task(task).is_some_and(|m| {
@@ -1688,15 +1790,16 @@ impl FleetCore {
             return false;
         }
         let mut free = inputs.iter().filter(|i| i.available);
-        if free.any(|i| i.robot_id == robot) && self.takes_work(robot) {
-            let tick = self.clock.tick_interval_ms();
-            refusal.since_ms += tick;
-            refusal.reason_since_ms += tick;
-            return true;
+        let stays = [DEVICE_MOVES, LIFT_BETWEEN, PAYLOAD_BETWEEN];
+        let could = free.any(|i| i.robot_id == robot) && self.takes_work(robot);
+        if !could {
+            refusal.unasked = true;
+            refusal.since_ms = refusal.reason_since_ms;
         }
-        refusal.unasked = true;
-        refusal.since_ms = refusal.reason_since_ms;
-        [DEVICE_MOVES, LIFT_BETWEEN, PAYLOAD_BETWEEN].contains(&refusal.reason.as_str())
+        if could || !stays.contains(&refusal.reason.as_str()) {
+            refusal.pass_over(self.clock.sim_time_ms());
+        }
+        true
     }
 }
 

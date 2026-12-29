@@ -2515,6 +2515,30 @@ impl FleetRuntime {
             .settle_unreadable(order_id, external_id, settlement)
     }
 
+    /// Hold a mission for a person who asks for it, and have a robot that may still have
+    /// some of it stop once it is heard. Returns the robot. See
+    /// [`FleetCore::hold_by_person`].
+    ///
+    /// # Errors
+    /// See [`FleetCore::hold_by_person`].
+    pub async fn hold_by_person(
+        &mut self,
+        mission: Uuid,
+    ) -> Result<HeldAct<Uuid>, crate::payload_hold::HoldRefusal> {
+        use crate::payload_hold::HoldRefusal;
+        self.tell_awaited_answers();
+        let inputs = self.robot_states();
+        let (robot, stops) = self.core.hold_by_person(mission, &inputs)?;
+        self.deliver_cancels(stops).await;
+        let held = self.held_order(mission);
+        let (order, cause) = held.map_err(|_| HoldRefusal::Unknown)?;
+        Ok(HeldAct {
+            result: robot,
+            order,
+            cause,
+        })
+    }
+
     /// Resume a held mission on the same robot and clear that robot's circuit
     /// breaker, from where the person `found` the payload if they say. See
     /// [`FleetCore::resume_from`].
@@ -2527,7 +2551,8 @@ impl FleetRuntime {
         found: Option<crate::payload_hold::PayloadFound>,
     ) -> Result<HeldAct<Uuid>, crate::payload_hold::HoldError> {
         let (order, cause) = self.held_order(mission)?;
-        let robot = self.core.resume_from(mission, found)?;
+        let inputs = self.robot_states();
+        let robot = self.core.resume_from(mission, found, &inputs)?;
         self.reset_breaker(robot).await;
         Ok(HeldAct {
             result: robot,

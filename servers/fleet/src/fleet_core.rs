@@ -1286,7 +1286,8 @@ pub enum HistorySink {
 /// target from where its robot is. Admission found a route, so the world has
 /// changed since (a node or link switched off) or the robot starts where none
 /// begins; the drive is planned again every tick rather than failed, so the
-/// order is not lost to something that may pass.
+/// order is not lost to something that may pass. One whose payload may be aboard
+/// is held for a person where no way at all leads there for [`REFUSAL_HOLD_AFTER_MS`].
 pub const ROUTE_UNAVAILABLE_CODE: &str = "fleet_route_unavailable";
 
 /// Alarm code standing once a drive has been held back longer than the
@@ -1306,15 +1307,16 @@ pub const PORT_PROTOCOL_MISSING_CODE: &str = "fleet_port_protocol_missing";
 /// mission is bound to lacks the PIO module the port's protocol medium asks
 /// for. A world swapped in after the robot was bound can bring a protocol it
 /// cannot run. The work is not handed to another robot: the payload may be
-/// aboard this one, so a person settles it.
+/// aboard this one, and then the work is held for a person after
+/// [`REFUSAL_HOLD_AFTER_MS`].
 pub const ROBOT_PIO_MISSING_CODE: &str = "fleet_robot_pio_missing";
 
 /// Raised for a robot that has kept refusing work sent to it for
 /// [`REFUSAL_ALARM_AFTER_MS`]: the work waits, and its order stays open, until the
 /// robot takes it or the upstream withdraws the order. Work whose payload the robot
-/// has, or may have, the upstream may not withdraw: that is held for a person in
-/// [`REFUSAL_HOLD_AFTER_MS`] at the latest, and the hold's alarm takes this one's
-/// place. Clears once nothing it refused is still offered to it.
+/// has, or may have, the upstream may not withdraw: that is held for a person once the
+/// robot has refused it for [`REFUSAL_HOLD_AFTER_MS`], and the hold's alarm takes this
+/// one's place. Clears once nothing it refused is still offered to it.
 pub const DISPATCH_REFUSED_CODE: &str = "fleet_dispatch_refused";
 
 /// A restore left unfinished orders in the ledger that this fleet version could
@@ -1333,7 +1335,8 @@ pub const BREAKER_TRIPPED_CODE: &str = "robot_circuit_breaker_tripped";
 const REFUSAL_ALARM_AFTER_MS: u64 = 10_000;
 
 /// How long a robot may keep refusing work whose payload it has, or may have, before
-/// the work is held for a person, whatever its reason. Longer than
+/// the work is held for a person, whatever its reason; and how long such work may lack what
+/// does not come by itself ([`BlockedWork`]). Longer than
 /// [`REFUSAL_ALARM_AFTER_MS`]: held, the work does not go on by itself once the robot
 /// would take it, so what passes by itself is given the time to.
 const REFUSAL_HOLD_AFTER_MS: u64 = 60_000;
@@ -1411,6 +1414,9 @@ struct HeldBack {
     unworkable: Vec<(Uuid, MissingProtocol)>,
     /// Picks and drops whose robot lacks the port's PIO module.
     unequipped: Vec<(Uuid, &'static str)>,
+    /// Those of `unroutable` no way leads to however the floor clears (see
+    /// [`FleetCore::has_no_way`]).
+    wayless: Vec<Uuid>,
     /// The nodes idle robots with no wait node to go to stand on, each with
     /// its robot (see [`FleetCore::idle_with_nowhere`]): drives keep off them,
     /// or wait.
@@ -2034,19 +2040,73 @@ struct Refusal {
     robot: Uuid,
     /// The robot's reason, as it last gave it.
     reason: String,
-    /// Sim time of the first refusal in this run of them. It moves on with the clock while
-    /// the work is not offered, so what passed since is time the robot refused.
+    /// Sim time of the first refusal in this run of them. It and the two below move on with
+    /// the clock while the robot is not asked, so what lies between them is time it refused.
     since_ms: u64,
     /// The same of the first refusal in the run from which on it gave [`reason`](Self::reason)
     /// each time.
     reason_since_ms: u64,
+    /// The same of the last refusal heard.
+    last_ms: u64,
     /// The wait after the last refusal.
     wait_ms: u64,
     /// Sim time the work may go out again.
     next_ms: u64,
-    /// The refusal stopped the robot by an alarm of its own, and nothing was offered to it
-    /// since: whether it still refuses is not known.
+    /// Sim time as of which it is judged whether the robot was asked.
+    seen_ms: u64,
+    /// The robot could take no work since: whether it still refuses this is not known.
     unasked: bool,
+}
+
+impl Refusal {
+    /// For how long (ms) the robot is heard to have refused the work. What it would say now
+    /// is not known, so the time since its last refusal is none of that.
+    fn lasted_ms(&self) -> u64 {
+        self.last_ms.saturating_sub(self.since_ms)
+    }
+
+    /// [`Self::lasted_ms`] for the reason it gives now.
+    fn reason_lasted_ms(&self) -> u64 {
+        self.last_ms.saturating_sub(self.reason_since_ms)
+    }
+
+    /// Whether the work may go out again at `now_ms`: once the wait is over, and where the
+    /// refusal `may_hold` it, once out of its turn as each limit is reached that it is judged
+    /// by. A robot that would take the work by then does, and one that still refuses is a
+    /// person's matter with no wait more.
+    fn is_due(&self, now_ms: u64, may_hold: bool) -> bool {
+        let limits = [
+            (self.since_ms, REFUSAL_ALARM_AFTER_MS),
+            (self.reason_since_ms, REFUSAL_ALARM_AFTER_MS),
+            (self.since_ms, REFUSAL_HOLD_AFTER_MS),
+        ];
+        let mut limits = limits.iter().map(|(since, limit)| since + limit);
+        self.unasked
+            || self.next_ms <= now_ms
+            || may_hold && limits.any(|at| self.last_ms < at && at <= now_ms)
+    }
+
+    /// Leaves the time up to `now_ms`, in which the robot was not asked, out of how long it
+    /// has refused.
+    fn pass_over(&mut self, now_ms: u64) {
+        let ms = now_ms.saturating_sub(self.seen_ms);
+        self.since_ms += ms;
+        self.reason_since_ms += ms;
+        self.last_ms += ms;
+    }
+}
+
+/// Work that does not go out for want of what does not come by waiting: its robot lacks the
+/// PIO module the port asks for, or no way at all leads to where it is to go.
+#[derive(Debug, Clone, Copy)]
+struct BlockedWork {
+    /// The alarm that stands for it.
+    code: &'static str,
+    /// Sim time since which each decision found it so. It moves on with the clock over the
+    /// ticks that decided nothing of it, as while its robot could not have gone either.
+    since_ms: u64,
+    /// Sim time of the last decision, or of the last tick passed over.
+    seen_ms: u64,
 }
 
 /// One robot's fleet-managed charging cycle.
@@ -2867,6 +2927,9 @@ pub struct FleetCore {
     offered_refused: HashMap<Uuid, Uuid>,
     /// Robots [`DISPATCH_REFUSED_CODE`] stands for.
     refusing: BTreeSet<Uuid>,
+    /// The work that waits for what does not come by itself, by task. See
+    /// [`hold_blocked_work`](Self::hold_blocked_work).
+    blocked_work: BTreeMap<Uuid, BlockedWork>,
     /// Picks and drops held back last tick because their robot lacks the PIO
     /// module the port asks for.
     unequipped: HashSet<Uuid>,

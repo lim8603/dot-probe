@@ -72,7 +72,7 @@ fn stops(run: &mut Run) {
 
 fn found(run: &mut Run, found: PayloadFound) {
     let mission = run.mission();
-    let resumed = run.core.resume_from(mission, Some(found));
+    let resumed = run.core.resume_from(mission, Some(found), &[]);
     resumed.expect("it goes on");
 }
 

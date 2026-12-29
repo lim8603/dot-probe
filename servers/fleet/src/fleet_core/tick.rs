@@ -129,12 +129,14 @@ impl FleetCore {
             self.note_sent_out(&dispatch.spec);
         }
         part.end(Phase::AfterRest);
+        #[cfg(test)]
+        self.witness_ways_to_end(inputs);
         interrupts
     }
 
     /// Settles the work taken away and the held work by what this tick's reports say of it,
-    /// holds that of loaded robots that are gone and of those that keep refusing it, and ends
-    /// the orders the upstream withdrew that nothing is left to wait for. A held robot's load
+    /// holds that of loaded robots that are gone, of those that keep refusing it and of those it
+    /// cannot go out to, and ends the orders the upstream withdrew that nothing is left to wait for. A held robot's load
     /// is read first: it says where the payload of an order ending now is. Last the robots
     /// that go on turn to where their payloads are to go now. Returns the interrupts to
     /// deliver.
@@ -146,6 +148,7 @@ impl FleetCore {
         interrupts.extend(self.end_withdrawn_holds(inputs));
         interrupts.extend(self.hold_those_to_wait(inputs));
         self.hold_refused_work(inputs);
+        self.hold_blocked_work();
         interrupts.extend(self.turn_to_new_destinations(inputs));
         interrupts
     }

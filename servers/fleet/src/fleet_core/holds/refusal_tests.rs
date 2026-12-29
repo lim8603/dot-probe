@@ -1,23 +1,28 @@
 //! Work whose robot has, or may have, the payload and keeps refusing it: held, so that a
 //! person may settle it or have it go on.
 
-use super::super::refused_cancels::tests::{ORDER, Run, core_of};
-use super::super::tests::{handshake_report, order_alarm_on, through_the_ledger, tick};
+use super::super::destination::tests::{completes_at, key, wider_core};
+use super::super::refused_cancels::tests::{ORDER, Run, core_of, floor, port};
+use super::super::tests::{
+    declare_pallet, handshake_report, order_alarm_on, through_the_ledger, tick,
+};
 use super::super::{
     Alarm, DISPATCH_REFUSED_CODE, EvidenceGrade, FleetCore, HoldError, HostOrderState, LadenCancel,
-    REFUSAL_ALARM_AFTER_MS, RobotFaultState, RobotInput, Settlement, SitePolicy, TaskState, Uuid,
-    order_alarm,
+    Overrides, REFUSAL_ALARM_AFTER_MS, RobotFaultState, RobotInput, Settlement, SitePolicy,
+    TaskState, Uuid, order_alarm,
 };
 use super::word_tests::{
     AND_AWAY, PICK_AND_DROP, completes, next, row, said_aboard, says, step, stopped_in,
 };
-use crate::payload_hold::PayloadFound::{AtEquipment, OnRobot};
+use crate::payload_hold::PayloadFound::{AtEquipment, Between, OnRobot};
 use probe_fleet_interface::equipment::dock_refusal::{
     ALREADY_CARRYING, DEVICE_MOVES, LIFT_BETWEEN, NOTHING_TO_HAND_OVER, PAYLOAD_BETWEEN,
 };
 use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
 use probe_fleet_interface::{BUSY, HANDSHAKE, LoadAboard};
-use probe_host_interface::{HostCancelRefusalReason, HostEndReason, HostStepKind};
+use probe_host_interface::{
+    HostCancelRefusalReason, HostEndReason, HostPayloadLocation, HostStepKind,
+};
 
 /// What a robot of another make says of a node whose ports nothing tells apart.
 const NO_PORT_NAMED: &str = "vda5050: several ports stand at the node, and none is named";
@@ -74,13 +79,14 @@ fn refuses(run: &mut Run, reason: &str, robot: As) -> usize {
     sent.len()
 }
 
-/// [`refuses`] once for each second of `ms`.
+/// [`refuses`] once for each second of `ms`, and in the tick after, which judges the last.
 fn goes_on_refusing(run: &mut Run, ms: u64, reason: &str, robot: As) {
     for _ in 0..ms / STEP_MS {
         let on = STEP_MS - run.core.tick_interval_ms();
         run.core.clock.advance(on).expect("it runs");
         refuses(run, reason, robot);
     }
+    refuses(run, reason, robot);
 }
 
 fn is_held(run: &Run) -> bool {
@@ -192,7 +198,7 @@ fn a_pick_the_robot_finished_is_in_doubt_once_its_payload_may_hang() {
                 assert!(row(&run).stopped_step_done);
                 assert!(!refusal_alarm(&run), "the hold says it");
                 let mission = run.mission();
-                assert_eq!(run.core.resume_from(mission, found), Ok(run.robot));
+                assert_eq!(run.core.resume_from(mission, found, &[]), Ok(run.robot));
                 let sent = next(&mut run).spec;
                 if found == Some(AtEquipment) {
                     assert_eq!((sent.task_type.as_str(), sent.attempt), ("pick", 2));
@@ -217,7 +223,7 @@ fn a_drop_the_robot_finished_is_in_doubt_once_its_payload_may_hang() {
         assert_eq!(stopped_in(&run).as_deref(), Some("drop"));
         assert_eq!(row(&run).judgement, "unknown");
         let mission = run.mission();
-        assert_eq!(run.core.resume_from(mission, found), Ok(run.robot));
+        assert_eq!(run.core.resume_from(mission, found, &[]), Ok(run.robot));
         let sent = next(&mut run).spec;
         if found == Some(OnRobot) {
             assert_eq!((sent.task_type.as_str(), sent.attempt), ("drop", 2));
@@ -644,4 +650,392 @@ fn a_persons_word_is_in_doubt_whatever_the_reason() {
     assert_eq!(stopped_in(&run).as_deref(), Some("pick"));
     let robot: Uuid = run.robot;
     assert_eq!(says(&mut run, AtEquipment), Ok(robot));
+}
+
+// ── The limit is reached by a refusal, not by the clock ─────────────────
+
+/// A robot that would take the work by the time the limit is reached is asked once more then,
+/// however long the wait it had come to, and takes it: nobody is called.
+#[test]
+fn a_robot_is_asked_once_more_before_a_person_is_called() {
+    // The step before is in doubt after ten seconds, and anything else after a minute.
+    type Case = (&'static str, fn() -> Run, u64, u64);
+    let cases: [Case; 2] = [
+        ("after ten seconds", said_aboard, 8_000, 10_000),
+        ("after a minute", at_the_drop, 32_000, MINUTE_MS),
+    ];
+    for (name, run, refused_ms, limit_ms) in cases {
+        let mut run = run();
+        refuses(&mut run, BUSY, WELL);
+        goes_on_refusing(&mut run, refused_ms, BUSY, WELL);
+        let mut waited_ms = refused_ms;
+        while run.on.is_none() {
+            assert!(waited_ms < limit_ms, "{name}: not asked by {waited_ms} ms");
+            let on = STEP_MS - run.core.tick_interval_ms();
+            run.core.clock.advance(on).expect("it runs");
+            run.tick();
+            waited_ms += STEP_MS;
+        }
+        assert!(!is_held(&run), "{name}");
+        completes(&mut run);
+    }
+}
+
+/// Asked at a limit out of its turn, the robot is asked again at the pace it had come to.
+/// With nothing aboard the work is never held, and there is no limit to ask at.
+#[test]
+fn the_question_at_the_limit_does_not_change_the_pace() {
+    let with_nothing_aboard = || Run::of(core(), &PICK_AND_DROP);
+    let cases: [(&dyn Fn() -> Run, &[u64]); 2] = [
+        (&at_the_drop, &[0, 1, 3, 7, 10, 15, 31, 60]),
+        (&with_nothing_aboard, &[0, 1, 3, 7, 15, 31, 61, 91]),
+    ];
+    for (run, asked) in cases {
+        let mut run = run();
+        let mut sent = Vec::new();
+        for second in 0..=95 {
+            if refuses(&mut run, NO_PORT_NAMED, WELL) > 0 {
+                sent.push(second);
+            }
+            let on = STEP_MS - run.core.tick_interval_ms();
+            run.core.clock.advance(on).expect("it runs");
+        }
+        assert_eq!(sent, asked);
+    }
+}
+
+/// Work decided and not sent, as while the ledger does not take what it is to hold first, is
+/// not refused meanwhile: neither that time nor one more refusal after it calls a person.
+#[test]
+fn time_the_work_is_decided_and_does_not_go_out_does_not_count() {
+    let cases: [(fn() -> Run, u64); 2] = [(said_aboard, 10_000), (at_the_drop, MINUTE_MS)];
+    for (run, hold_ms) in cases {
+        let mut run = run();
+        refuses(&mut run, BUSY, WELL);
+        let mut decided = 0;
+        for _ in 0..2 * MINUTE_MS / run.core.tick_interval_ms() {
+            let input = run.input();
+            for sent in tick(&mut run.core, &[input]).dispatches {
+                run.core.hold_for_ledger(sent.task_uuid, run.robot);
+                decided += 1;
+            }
+            assert!(!is_held(&run), "refused once");
+        }
+        assert!(decided > 0);
+        refuses(&mut run, BUSY, WELL);
+        refuses(&mut run, BUSY, WELL);
+        assert!(!is_held(&run), "refused twice in {hold_ms} ms");
+        goes_on_refusing(&mut run, hold_ms, BUSY, WELL);
+        assert!(is_held(&run));
+    }
+}
+
+// ── A robot that is not there for a moment ──────────────────────────────
+
+const SILENT: As = |input| RobotInput {
+    available: false,
+    silent: true,
+    ..input
+};
+
+/// A robot that takes no work for a moment now and then, whatever the reason, is counted on
+/// where it was as it refuses the same again. The upstream may not withdraw the order, so with
+/// the count begun anew each time nobody could ever end it.
+#[test]
+fn a_robot_out_of_reach_for_a_moment_is_counted_on() {
+    for away in [SILENT, STOPPED] {
+        let mut run = at_the_drop();
+        refuses(&mut run, NO_PORT_NAMED, WELL);
+        let mut refused_ms = 0;
+        while !is_held(&run) {
+            assert!(refused_ms <= 80_000, "{refused_ms} ms of refusing");
+            goes_on_refusing(&mut run, 20_000, NO_PORT_NAMED, WELL);
+            refused_ms += 20_000;
+            goes_on_refusing(&mut run, 3_000, NO_PORT_NAMED, away);
+        }
+        assert!(refused_ms >= 60_000, "{refused_ms} ms of refusing");
+        settles(&mut run);
+    }
+}
+
+/// Refusing something else once it is back, it is counted anew. While it could take work all
+/// along, a change of the reason counts on.
+#[test]
+fn another_reason_after_a_pause_is_another_refusal() {
+    for pauses in [true, false] {
+        let mut run = at_the_drop();
+        refuses(&mut run, BUSY, WELL);
+        goes_on_refusing(&mut run, 40_000, BUSY, WELL);
+        if pauses {
+            goes_on_refusing(&mut run, 2_000, BUSY, SILENT);
+        }
+        goes_on_refusing(&mut run, 40_000, NO_PORT_NAMED, WELL);
+        assert_eq!(is_held(&run), !pauses);
+    }
+}
+
+// ── A drop in doubt whose robot left the dock ───────────────────────────
+
+/// Off the node it worked at.
+const OUTSIDE: (f64, f64) = (15.0, 0.0);
+
+/// How the drop came to be taken for done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DoneBy {
+    ThePerson,
+    TheRobot,
+}
+
+/// The payload is said to be put down, and the robot refused to drive on from there. People
+/// have moved it out of the dock since.
+fn left_the_drop(done_by: DoneBy, load: As) -> Run {
+    let mut run = Run::of(core(), &AND_AWAY);
+    run.until("drop", 1);
+    match done_by {
+        DoneBy::TheRobot => run.does_it(),
+        DoneBy::ThePerson => {
+            let (drop, _) = run.on.take().expect("on it");
+            let report = handshake_report(TransferPhase::During, PayloadHolder::Unknown);
+            run.fails(drop, HANDSHAKE, Some(report));
+            run.tick();
+            assert_eq!(says(&mut run, AtEquipment), Ok(run.robot));
+        }
+    }
+    refuses(&mut run, PAYLOAD_BETWEEN, WELL);
+    refuses(&mut run, PAYLOAD_BETWEEN, STOPPED);
+    assert_eq!(stopped_in(&run).as_deref(), Some("drop"));
+    run.at = OUTSIDE;
+    refuses(&mut run, PAYLOAD_BETWEEN, load);
+    run
+}
+
+/// Its payload read aboard, or found there by a person, was not put down: the order does not
+/// go on by itself to its end with the payload on the robot. The robot takes it back to the
+/// port and puts it down.
+#[test]
+fn a_payload_aboard_after_its_drop_is_put_down_before_the_work_goes_on() {
+    for done_by in [DoneBy::ThePerson, DoneBy::TheRobot] {
+        for (load, found) in [
+            (LOADED, None),
+            (LOADED, Some(OnRobot)),
+            (WELL, Some(OnRobot)),
+        ] {
+            let mut run = left_the_drop(done_by, load);
+            run.core.set_site_policy(SitePolicy {
+                min_grade: EvidenceGrade::L3,
+                ..SitePolicy::default()
+            });
+            for _ in 0..5 {
+                assert_eq!(refuses(&mut run, PAYLOAD_BETWEEN, load), 0, "{done_by:?}");
+            }
+            assert_eq!(stopped_in(&run).as_deref(), Some("drop"), "{done_by:?}");
+            assert!(row(&run).stopped_step_done);
+            assert!(!row(&run).can_finish_midway);
+            assert_eq!(says(&mut run, Between), Err(HoldError::NotMidway));
+
+            let mission = run.mission();
+            let input = run.input();
+            let resumed = run.core.resume_from(mission, found, &[input]);
+            assert_eq!(resumed, Ok(run.robot), "{done_by:?}, {found:?}");
+            let sent = next(&mut run).spec;
+            assert_eq!(sent.task_type, "navigate");
+            assert_eq!(sent.target.expect("a place").place(), "B", "back to it");
+            assert!(matches!(sent.load, LoadAboard::Laden(_)));
+            run.tick();
+            run.does_it();
+            let sent = next(&mut run).spec;
+            assert_eq!((sent.task_type.as_str(), sent.attempt), ("drop", 2));
+            completes(&mut run);
+        }
+    }
+}
+
+/// Found at the equipment, the payload is where the work left it, and that goes on. Not where
+/// the robot, away from the port, reads it aboard: the order would end with it there.
+#[test]
+fn a_payload_at_the_equipment_after_its_drop_has_the_work_go_on() {
+    for done_by in [DoneBy::ThePerson, DoneBy::TheRobot] {
+        for load in [WELL, EMPTY] {
+            let mut run = left_the_drop(done_by, load);
+            assert_eq!(says(&mut run, AtEquipment), Ok(run.robot), "{done_by:?}");
+            let sent = next(&mut run).spec;
+            assert_eq!(sent.task_type, "navigate");
+            assert_eq!(sent.target.expect("a place").place(), "A");
+            completes(&mut run);
+        }
+        let mut run = left_the_drop(done_by, LOADED);
+        let refused = says(&mut run, AtEquipment);
+        assert_eq!(refused, Err(HoldError::PayloadReadAboard));
+        assert!(is_held(&run));
+        settles(&mut run);
+    }
+}
+
+/// With no way back to the port, or a robot nobody hears, the person hears that the payload
+/// cannot be put down there. Nothing is changed.
+#[test]
+fn a_drop_that_cannot_be_done_again_is_refused() {
+    type Case = (&'static str, fn(&mut Run) -> Vec<RobotInput>);
+    let no_way = |run: &mut Run| {
+        let shut = [("link", "MB", false), ("link", "AB", false)];
+        run.core.set_overrides(Overrides::from_wire(shut));
+        vec![run.input()]
+    };
+    let no_place = |run: &mut Run| {
+        let ports = [port("P-SRC", "M")];
+        run.core
+            .set_world_with_ports(floor(true), Vec::new(), &ports);
+        vec![run.input()]
+    };
+    let unheard = |_: &mut Run| Vec::new();
+    let cases: [Case; 3] = [
+        ("no way", no_way),
+        ("no place", no_place),
+        ("not heard", unheard),
+    ];
+    for (name, breaks) in cases {
+        let mut run = left_the_drop(DoneBy::TheRobot, WELL);
+        run.at = (10.0, 0.0);
+        let inputs = breaks(&mut run);
+        let before = step(&run, "drop").clone();
+        let mission = run.mission();
+        let refused = run.core.resume_from(mission, Some(OnRobot), &inputs);
+        assert_eq!(refused, Err(HoldError::CannotPutDownThere), "{name}");
+        assert_eq!(step(&run, "drop"), &before, "{name}");
+        settles(&mut run);
+    }
+}
+
+/// A payload never put down is not sent on by the drive that was to come after its drop:
+/// coming there would end the order as one that delivered it.
+#[test]
+fn a_payload_never_put_down_is_not_sent_on_by_the_drive_after() {
+    let mut run = left_the_drop(DoneBy::TheRobot, LOADED);
+    assert!(!row(&run).can_redirect);
+    let mission = run.mission();
+    let input = run.input();
+    let sent = run.core.redirect_held(mission, "A", Some("kim"), &[input]);
+    assert_eq!(sent, Err(HoldError::NotRedirectable));
+    settles(&mut run);
+}
+
+/// So it is with work put aside for something else after its drop: found on the robot, the
+/// payload is put down before anything goes on.
+#[test]
+fn a_payload_found_aboard_after_a_drop_of_quarantined_work_is_put_down() {
+    let mut run = Run::of(core(), &AND_AWAY);
+    run.until("navigate", 3);
+    run.at = OUTSIDE;
+    let order = run.core.orders()[0].order().id().as_uuid();
+    assert_eq!(run.core.quarantine_order(order).0, 1);
+    run.on = None;
+    refuses(&mut run, BUSY, WELL);
+    assert_eq!(row(&run).judgement, "absent");
+    assert_eq!(stopped_in(&run), None);
+    assert_eq!(says(&mut run, OnRobot), Ok(run.robot));
+    let sent = next(&mut run).spec;
+    assert_eq!(sent.target.expect("a place").place(), "B");
+    run.until("drop", 1);
+    completes(&mut run);
+}
+
+// ── A pick that never went out ──────────────────────────────────────────
+
+/// What the sensor reads of a robot that has yet to start its pick is not known to be the
+/// payload of its order, whatever the robot refused the pick for: only a person says so.
+#[test]
+fn a_pick_that_never_went_out_is_not_done_by_a_reading() {
+    for found in [None, Some(OnRobot)] {
+        let mut run = at_the_pick();
+        refuses(&mut run, NO_PORT_NAMED, WELL);
+        goes_on_refusing(&mut run, MINUTE_MS, NO_PORT_NAMED, WELL);
+        for _ in 0..3 {
+            refuses(&mut run, NO_PORT_NAMED, LOADED);
+        }
+        assert_eq!(row(&run).judgement, "unknown");
+        let mission = run.mission();
+        assert_eq!(run.core.resume_from(mission, found, &[]), Ok(run.robot));
+        let kind = if found.is_some() { "navigate" } else { "pick" };
+        assert_eq!(next(&mut run).spec.task_type, kind);
+        completes(&mut run);
+    }
+}
+
+// ── What else becomes of work held for a refusal ────────────────────────
+
+/// The robot has refused its drive to the destination for a minute.
+fn held_on_its_way(core: FleetCore, steps: &[(HostStepKind, &str)]) -> Run {
+    let mut run = Run::of(core, steps);
+    run.until("pick", 1);
+    run.does_it();
+    refuses(&mut run, NO_PORT_NAMED, WELL);
+    goes_on_refusing(&mut run, MINUTE_MS, NO_PORT_NAMED, WELL);
+    assert!(is_held(&run));
+    run
+}
+
+/// A person sends the payload elsewhere. Refused there as well, the work is held again.
+#[test]
+fn work_held_for_a_refusal_is_sent_elsewhere_by_a_person() {
+    for refused_again in [false, true] {
+        let people_take_it_off = [PICK_AND_DROP[0], (HostStepKind::Move, "B")];
+        let mut run = held_on_its_way(core(), &people_take_it_off);
+        let mission = run.mission();
+        let input = run.input();
+        let sent = run.core.redirect_held(mission, "W", Some("kim"), &[input]);
+        assert_eq!(sent, Ok(run.robot));
+        if refused_again {
+            while refuses(&mut run, BUSY, WELL) == 0 {}
+            goes_on_refusing(&mut run, MINUTE_MS, BUSY, WELL);
+            assert_eq!(row(&run).refused_reason.as_deref(), Some(BUSY));
+            settles(&mut run);
+            continue;
+        }
+        let end = run.runs_to_its_end();
+        assert_eq!(end.state, HostOrderState::Failed);
+        let place = "W".to_owned();
+        assert_eq!(
+            end.payload_location,
+            Some(HostPayloadLocation::Named { place })
+        );
+    }
+}
+
+/// The upstream gives the payload another destination: the work stands until a person has it
+/// go on, and goes there then.
+#[test]
+fn work_held_for_a_refusal_takes_a_new_destination_and_stands() {
+    let mut run = held_on_its_way(wider_core(LadenCancel::RefuseContinue), &PICK_AND_DROP);
+    let input = run.input();
+    let change = run
+        .core
+        .change_destination(&key(), "P-ALT", Some("r-1"), &[input]);
+    assert_eq!(change.expect("taken").went_on, None);
+    for _ in 0..3 {
+        assert_eq!(refuses(&mut run, BUSY, WELL), 0);
+    }
+    let mission = run.mission();
+    assert_eq!(run.core.resume_held(mission), Ok(run.robot));
+    completes_at(&mut run, "P-ALT");
+}
+
+/// The payload outstays its limit while the work is held: gone on with, the order ends overdue.
+/// Settled, it ends for what held it.
+#[test]
+fn work_held_for_a_refusal_ends_overdue_once_its_limit_passes() {
+    for settled in [false, true] {
+        let mut core = core();
+        declare_pallet(&mut core, Some(3_600));
+        let mut run = held_on_its_way(core, &PICK_AND_DROP);
+        run.core.clock.advance(3_600_000).expect("the limit passes");
+        assert_eq!(refuses(&mut run, BUSY, WELL), 0);
+        if settled {
+            settles(&mut run);
+            continue;
+        }
+        let mission = run.mission();
+        assert_eq!(run.core.resume_held(mission), Ok(run.robot));
+        let end = run.runs_to_its_end();
+        assert_eq!(end.end_reason, Some(HostEndReason::DeadlineExceeded));
+    }
 }

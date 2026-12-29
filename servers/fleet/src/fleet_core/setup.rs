@@ -193,6 +193,7 @@ impl FleetCore {
             unworkable: HashSet::new(),
             unworkable_chargers: BTreeSet::new(),
             refusals: BTreeMap::new(),
+            blocked_work: BTreeMap::new(),
             offered_refused: HashMap::new(),
             refusing: BTreeSet::new(),
             unequipped: HashSet::new(),

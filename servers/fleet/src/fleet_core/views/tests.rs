@@ -236,7 +236,7 @@ fn a_handover_resumed_on_a_word_goes_out_with_the_load_it_says() {
         let step = step.id().as_uuid();
         let mut loads = Vec::new();
         for (attempt, found) in [(2, Some(found)), (3, None)] {
-            core.resume_from(mission.as_uuid(), found)
+            core.resume_from(mission.as_uuid(), found, &[])
                 .expect("resumable");
             let next = core.begin_tick(&[loader(robot, 0.0)]);
             let again = next.dispatches.iter().find(|d| d.task_uuid == step);

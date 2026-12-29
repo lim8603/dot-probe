@@ -1718,9 +1718,11 @@ pub struct HeldMission {
     pub can_redirect: bool,
     /// The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.
     /// Absent where it stopped on a drive, or before that step went out, unless the robot kept
-    /// refusing it. Also a step that is done, while its robot does not come out of the dock on the drive after it: a person said
-    /// so, the fleet took it to be, or the robot said so and then that its payload may be
-    /// between it and the port. `/resume` may be told otherwise.
+    /// refusing it. Also a step that is done, while its robot does not come out of the dock on
+    /// the drive after it: a person said so, the fleet took it to be, or the robot said so and
+    /// then that its payload may be between it and the port. A `drop` stays named once the
+    /// robot is out of the dock: its payload may be aboard all the same. `/resume` may be told
+    /// otherwise.
     pub stopped_in: Option<String>,
     /// Whether the step `stopped_in` names was taken for done: the mission counts it among its
     /// done tasks. `false` for one that failed, and where there is none.
@@ -1731,6 +1733,11 @@ pub struct HeldMission {
     /// Why the robot refused the work, in its own words, where the work is held because it kept
     /// refusing it.
     pub refused_reason: Option<String>,
+    /// The code of the alarm that said why the work did not go out to its robot as it was
+    /// held: `fleet_robot_pio_missing` · `fleet_route_unavailable` ·
+    /// `fleet_port_protocol_missing`. Resumed with that as it was, the work waits again.
+    /// Absent where none stood for it.
+    pub blocked_by: Option<String>,
     /// What the robot stands for a word of: `destination` (where the payload is to go) or
     /// `payload_id` (which payload it is, given to `/payload-id`). Absent where it is held
     /// for neither.
@@ -1770,6 +1777,13 @@ pub struct EnterPayloadId {
     pub payload_id: String,
 }
 
+/// `POST /missions/{id}/hold` response.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct MissionPutOnHold {
+    /// The robot that carries, or may carry, the payload.
+    pub robot_id: String,
+}
+
 /// `POST /missions/{id}/resume` body, which may be left out: where the person found the
 /// payload of a pick or drop that failed. With it aboard, a failed pick is done and the robot
 /// goes on to the destination, and a failed drop is run again; with it at the equipment, the
@@ -1777,7 +1791,8 @@ pub struct EnterPayloadId {
 /// the transfer from there, where `can_finish_midway` says so. Left out, the fleet goes by
 /// what it knows, and runs the step again where it does not know. A step that is done is done
 /// over where the payload is found elsewhere than it was taken to be, for as long as
-/// `stopped_in` names it.
+/// `stopped_in` names it. A robot that has left such a drop goes back to the port first, and
+/// is not resumed where it cannot.
 #[derive(Clone, Copy, Debug, Default, serde::Deserialize, ToSchema)]
 pub struct ResumeHeldMission {
     /// `on_robot`, `at_equipment` or `between`.
@@ -1949,7 +1964,7 @@ pub struct OrderEndingCount {
 /// People's acts on held orders alike.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct HeldActCount {
-    /// `resumed` · `settled` · `redirected`.
+    /// `held` · `resumed` · `settled` · `redirected`.
     pub act: String,
     /// What held the order (`emergency_stop`, `circuit_breaker`, …); absent for
     /// acts recorded before the cause was.
