@@ -917,6 +917,144 @@ fn a_tick_of_300_idle_robots_stays_under_its_ceiling() {
     assert_under_ceiling(&mut core, &inputs, 20, 18.0);
 }
 
+/// [`SCENE`]'s robots, the work of each on a route under way, with one of the idle ones broken
+/// down in the middle of a link ahead of every third robot on a route.
+fn with_links_shut() -> (FleetCore, Vec<RobotInput>) {
+    let (seed, frame) = scene();
+    let mut core = core_of(&seed);
+    core.site.reroute_after_ms = 0;
+    let mut inputs = frame_inputs(&mut core, &seed, &frame, true, Some(0));
+    // Each let on to the next node for the work it is on: what lies past it is judged anew.
+    for input in &mut inputs {
+        let (Some(task), Some(next)) = (input.reported_task, input.route_next) else {
+            continue;
+        };
+        input.release = Some(ReleaseHeld::dispatched(
+            u32::try_from(next).expect("a node"),
+        ));
+        let attempt = core.find_task_mut(task).map_or(1, |t| t.attempt());
+        if let Some(release) = core.releases.get_mut(&input.robot_id) {
+            (release.task, release.attempt, release.until) = (task, attempt, next);
+        }
+        if let Some(head) = core.route_heads.get_mut(&input.robot_id) {
+            head.attempt = attempt;
+        }
+    }
+    let world = core.world.as_ref().expect("a world");
+    let mut shut = HashSet::new();
+    let mut ahead: Vec<(f64, f64)> = Vec::new();
+    for input in inputs.iter().filter(|i| i.reported_task.is_some()) {
+        let route = &core.routes[&input.robot_id];
+        let next = input.route_next.unwrap_or(1).max(1);
+        let Some([from, to]) = route.get(next..next + 2) else {
+            continue;
+        };
+        let at = |id: &str| world.graph.get_node(id).expect("a node").position.clone();
+        let (a, b) = (at(from), at(to));
+        if a.distance_to(&b) > 3.0 && shut.insert((from.clone(), to.clone())) {
+            ahead.push((f64::midpoint(a.x, b.x), f64::midpoint(a.y, b.y)));
+        }
+    }
+    let idle = inputs.iter_mut().filter(|i| i.reported_task.is_none());
+    for (input, at) in idle.zip(ahead.into_iter().step_by(3)) {
+        input.position = at;
+        input.available = false;
+        input.reported_fault = RobotFaultState::Fault;
+    }
+    (core, inputs)
+}
+
+/// Runs `count` ticks of `inputs` on `core`, each robot answering the fleet as it would but
+/// driving nowhere: it lets go of a drive that is called off, and takes what it is sent.
+/// Returns each tick's `begin_tick`, ms, and how many drives were called off.
+fn ticks_answered(
+    core: &mut FleetCore,
+    inputs: &mut [RobotInput],
+    count: usize,
+) -> (Vec<f64>, usize) {
+    let mut called_off = 0;
+    let mut attempts: HashMap<Uuid, u32> = HashMap::new();
+    let ticks = (0..count)
+        .map(|_| {
+            let t = Instant::now();
+            let decision = core.begin_tick(inputs);
+            let took = t.elapsed().as_secs_f64() * 1e3;
+            for input in inputs.iter_mut() {
+                input.task_events.clear();
+            }
+            for dispatch in &decision.dispatches {
+                let input = inputs
+                    .iter_mut()
+                    .find(|i| i.robot_id == dispatch.robot_id)
+                    .expect("a robot");
+                core.confirm_dispatch(dispatch.task_uuid, dispatch.robot_id);
+                attempts.insert(dispatch.task_uuid, dispatch.spec.attempt);
+                input.reported_task = Some(dispatch.task_uuid);
+                input.reported_executing = input.reported_task;
+                input.route_next = Some(1);
+                let until = dispatch.spec.released_until.unwrap_or(0);
+                input.release = Some(ReleaseHeld::dispatched(until));
+            }
+            for sent in &decision.interrupts {
+                let Interrupt::CancelTask { task_id } = sent.interrupt else {
+                    continue;
+                };
+                let attempt = attempts.get(&task_id).copied();
+                let attempt = attempt
+                    .or_else(|| core.find_task_mut(task_id).map(|t| t.attempt()))
+                    .unwrap_or(1);
+                let input = inputs
+                    .iter_mut()
+                    .find(|i| i.robot_id == sent.robot_id)
+                    .expect("a robot");
+                called_off += 1;
+                (input.reported_task, input.reported_executing) = (None, None);
+                (input.route_next, input.release) = (None, None);
+                input.task_events.push(RobotTaskEvent::TaskFailed {
+                    door: None,
+                    robot_id: sent.robot_id,
+                    task_id,
+                    error: probe_fleet_interface::CANCELLED.to_owned(),
+                    handshake: None,
+                    attempt,
+                });
+            }
+            core.finish_tick();
+            took
+        })
+        .collect();
+    (ticks, called_off)
+}
+
+/// A tick stays under its ceiling while many of 300 robots are held by robots broken down on
+/// links, are sent round them, and are judged again on the way they were sent.
+#[test]
+#[ignore = "timing: run alone, see the module"]
+fn a_tick_of_300_robots_sent_round_shut_links_stays_under_its_ceiling() {
+    let (mut core, mut inputs) = with_links_shut();
+    // Until those broken down count as stopped.
+    ticks_answered(&mut core, &mut inputs, 2);
+    core.clock.advance(STOPPED_AFTER_MS).expect("a clock");
+    let (ticks, called_off) = ticks_answered(&mut core, &mut inputs, 40);
+    let most = ticks.iter().copied().fold(0.0, f64::max);
+    let held = core.node_waits.len();
+    println!(
+        "a tick took {:.1} ms, the longest {most:.1} · {called_off} called off · {held} held · {} with no way round",
+        median(&ticks),
+        core.no_way_round.len()
+    );
+    assert!(
+        called_off > 0 && held > 100,
+        "{called_off} sent round, {held} held"
+    );
+    let ceiling = CEILING_FACTOR * 363.0;
+    assert!(
+        median(&ticks) <= ceiling,
+        "a tick took {:.1} ms, over {ceiling} ms",
+        median(&ticks)
+    );
+}
+
 /// What a whole `begin_tick` costs on [`SCENE`]'s frame, or on the frame at
 /// `PROBE_FRAME` on the seed at `PROBE_SEED_DIR` when both are set, and each timed
 /// step of it; then what each part costs called alone.
