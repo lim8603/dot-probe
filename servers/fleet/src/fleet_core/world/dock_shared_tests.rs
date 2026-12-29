@@ -1,4 +1,5 @@
-//! A robot that stands on the link into a dock while another is bound there too.
+//! Two robots that keep each other from setting off, one of them on a link: on the link into a
+//! dock while another is bound there too, and the same on a way driven both ways.
 
 use super::super::tests::{
     announcing_drive, equipment_port, loader, node, pinned, tick, two_way, with_serial,
@@ -7,6 +8,7 @@ use super::super::{
     DRIVE_STALLED_CODE, FleetCore, OrderState, ProtocolExecutor, RobotInput, RobotTaskEvent, Uuid,
     WorldContext,
 };
+use crate::node_pairs::Footprint;
 use probe_fleet_interface::{CANCELLED, Interrupt, ReleaseHeld, RobotRunState, capability};
 use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind, HostSystem, OrderIntent};
 use probe_router_astar::AstarRouter;
@@ -14,6 +16,15 @@ use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
 use probe_world::{LinkDrive, RouteGraph, RouteNode, node_constraint};
 
+/// Between `B` (20) and `D` (24), clear of a robot at `B`.
+const PART_WAY: f64 = 22.0;
+/// The body of either robot.
+const BODY: Footprint = Footprint {
+    length_m: 1.2,
+    width_m: 0.8,
+    field_side_margin_m: 0.2,
+    field_front_margin_m: 0.3,
+};
 /// How far a robot drives in a tick, m.
 const STEP_M: f64 = 0.2;
 /// How many ticks both orders may take; far past what they need.
@@ -25,7 +36,7 @@ const NODES: [(&str, (f64, f64)); 5] = [
     ("M", (10.0, 0.0)),
     ("S", (10.0, 6.0)),
     ("B", (20.0, 0.0)),
-    ("D", (21.5, 0.0)),
+    ("D", (24.0, 0.0)),
 ];
 
 fn place(id: &str) -> (f64, f64) {
@@ -33,7 +44,8 @@ fn place(id: &str) -> (f64, f64) {
     at.expect("a node").1
 }
 
-fn core() -> FleetCore {
+/// The floor, with `D` a dock, or a plain node the way goes on to.
+fn core(dock: bool) -> FleetCore {
     let precise = |orientation| LinkDrive {
         orientation,
         precise: true,
@@ -48,8 +60,8 @@ fn core() -> FleetCore {
     .concat();
     for link in &mut links {
         match (link.from.as_str(), link.to.as_str()) {
-            ("B", "D") => link.drive = Some(precise(0.0)),
-            ("D", "B") => link.drive = Some(precise(-std::f64::consts::PI)),
+            ("B", "D") if dock => link.drive = Some(precise(0.0)),
+            ("D", "B") if dock => link.drive = Some(precise(-std::f64::consts::PI)),
             _ => {}
         }
     }
@@ -57,7 +69,7 @@ fn core() -> FleetCore {
         .iter()
         .map(|(id, (x, y))| RouteNode {
             constraints: match *id {
-                "D" => [node_constraint::DOCK, node_constraint::NO_ROTATION]
+                "D" if dock => [node_constraint::DOCK, node_constraint::NO_ROTATION]
                     .map(str::to_owned)
                     .into(),
                 _ => Vec::new(),
@@ -94,12 +106,14 @@ struct Under {
 /// comes back out there from it, as ours do.
 struct Robot {
     input: RobotInput,
+    /// `D` is a dock.
+    dock: bool,
     under: Option<Under>,
     events: Vec<RobotTaskEvent>,
 }
 
 impl Robot {
-    fn new(serial: &str, id: u128, x: f64) -> Self {
+    fn new(serial: &str, id: u128, x: f64, dock: bool) -> Self {
         let mut input = announcing_drive(loader(Uuid::from_u128(id), x), false);
         input.capabilities.add(capability::PIO_RF);
         let announce = input.handover.announce.as_mut().expect("announced");
@@ -111,8 +125,10 @@ impl Robot {
         announce.capabilities = has.map(str::to_owned).into();
         announce.drive.as_mut().expect("its drive").joins_links = true;
         input.reported_load = Some(false);
+        input.footprint = Some(BODY);
         Self {
             input: with_serial(input, serial),
+            dock,
             under: None,
             events: Vec::new(),
         }
@@ -172,7 +188,7 @@ impl Robot {
             }
             return;
         }
-        let into = under.route.last().is_some_and(|last| last == "D");
+        let into = self.dock && under.route.last().is_some_and(|last| last == "D");
         let ends = under.route.len() - usize::from(into && !under.in_dock);
         if under.next >= ends {
             self.end(true);
@@ -201,14 +217,16 @@ enum Went {
     Told,
 }
 
-/// Runs two robots with an order each to pick in the dock and take the payload to a place of
-/// its own, one on the link into the dock and the other at `other_at`, until both are done or
-/// an alarm says that they wait for each other. Fails where neither comes about.
-fn both_go_to_work(other_at: f64, other_first: bool) -> Went {
-    let mut core = core();
+/// Runs two robots with an order each, one on the link between `B` and `D` at `within_at`
+/// and the other at `other_at`, until both are done or an alarm says that they wait for each other. Fails where
+/// neither comes about. With a `dock` both pick in it and take the payload to a place of their
+/// own; without, the one on the link faces `B` and goes by it, and the other goes to `D`.
+fn both_go_to_work(dock: bool, within_at: f64, other_at: f64, other_first: bool) -> Went {
+    let mut core = core(dock);
     let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
     core.set_host(Box::new(host.clone()));
-    let mut orders = [("O-WITHIN", "WITHIN", "A"), ("O-OTHER", "OTHER", "S")];
+    let other_to = if dock { "S" } else { "D" };
+    let mut orders = [("O-WITHIN", "WITHIN", "A"), ("O-OTHER", "OTHER", other_to)];
     if other_first {
         orders.reverse();
     }
@@ -218,16 +236,23 @@ fn both_go_to_work(other_at: f64, other_first: bool) -> Went {
             robot: Some(robot.to_owned()),
         };
         let mut order = HostOrder::from_intent(id, intent);
-        order.steps = vec![
-            HostOrderStep::new(HostStepKind::Pick, "P-RACK"),
-            HostOrderStep::new(HostStepKind::Drop, to),
-        ];
+        if dock {
+            order.steps = vec![
+                HostOrderStep::new(HostStepKind::Pick, "P-RACK"),
+                HostOrderStep::new(HostStepKind::Drop, to),
+            ];
+        }
         host.submit(order);
     }
     let mut robots = [
-        Robot::new("WITHIN", 1, 20.8),
-        Robot::new("OTHER", 2, other_at),
+        Robot::new("WITHIN", 1, within_at, dock),
+        Robot::new("OTHER", 2, other_at, dock),
     ];
+    if !dock {
+        robots[0].input.theta = std::f64::consts::PI;
+    }
+    // On the line to the dock they stand one behind the other.
+    let touching = BODY.length_m.min((within_at - other_at).abs() - 0.01);
     let mut log = Vec::new();
     for at in 0..PATIENCE {
         let said: Vec<RobotInput> = robots.iter_mut().map(Robot::report).collect();
@@ -275,7 +300,11 @@ fn both_go_to_work(other_at: f64, other_first: bool) -> Went {
         robots.iter_mut().for_each(Robot::step);
         let [a, b] = robots.each_ref().map(|r| r.input.position);
         let apart = (a.0 - b.0).hypot(a.1 - b.1);
-        assert!(apart > 0.6, "they meet at {a:?} {b:?}\n{}", log.join("\n"));
+        assert!(
+            apart > touching,
+            "they meet at {a:?} {b:?}\n{}",
+            log.join("\n")
+        );
         let done = |id: &str| {
             let mut orders = core.orders().iter();
             orders.any(|o| o.external_id() == id && o.order().state() == OrderState::Completed)
@@ -300,19 +329,47 @@ fn both_go_to_work(other_at: f64, other_first: bool) -> Went {
 #[test]
 fn a_robot_bound_for_the_dock_waits_off_its_entry_node_for_one_in_it() {
     for other_first in [false, true] {
-        let went = both_go_to_work(10.0, other_first);
+        let went = both_go_to_work(true, PART_WAY, 10.0, other_first);
         assert!(matches!(went, Went::Done), "{other_first}: {went:?}");
     }
 }
 
-/// With the other one left on the link to the entry node or at that node itself, as people or
-/// a power cut may leave it, the two may keep each other from setting off. They never stand
-/// so without a word: the stall alarm names both.
+/// With the other one at the entry node, where people or a power cut may leave it, or first to
+/// drive there, it gives way to the one in the dock and both do their work: that one stands on
+/// its link with no route, and is no reason to stay on the way that leads away from it.
 #[test]
-fn robots_left_on_both_sides_of_the_entry_node_do_not_stand_unsaid() {
-    for other_at in [15.0, 20.0] {
-        for other_first in [false, true] {
-            both_go_to_work(other_at, other_first);
-        }
+fn a_robot_at_the_entry_node_gives_way_to_one_in_the_dock() {
+    for (other_at, other_first) in [(20.0, false), (20.0, true), (15.0, true)] {
+        let went = both_go_to_work(true, PART_WAY, other_at, other_first);
+        assert!(
+            matches!(went, Went::Done),
+            "{other_at} {other_first}: {went:?}"
+        );
+    }
+}
+
+/// So it does on any way driven both ways: at the node the one on the link has to come by.
+#[test]
+fn a_robot_at_a_node_gives_way_to_one_on_a_link_to_it() {
+    for other_first in [false, true] {
+        let went = both_go_to_work(false, PART_WAY, 20.0, other_first);
+        assert!(matches!(went, Went::Done), "{other_first}: {went:?}");
+    }
+}
+
+/// With the other one left on the only link to the entry node, neither can get out of the
+/// other's way without turning on a link. They do not stand unsaid: the stall alarm names both.
+#[test]
+fn robots_on_both_links_of_the_entry_node_do_not_stand_unsaid() {
+    both_go_to_work(true, PART_WAY, 15.0, false);
+}
+
+/// One whose body the other touches where it stands is not sent off past it, whatever leads
+/// away: the bodies are judged as for any drive, and the stall alarm calls a person.
+#[test]
+fn a_robot_that_touches_the_one_on_the_link_does_not_leave() {
+    for other_first in [false, true] {
+        let went = both_go_to_work(false, 20.9, 20.0, other_first);
+        assert!(matches!(went, Went::Told), "{other_first}: {went:?}");
     }
 }

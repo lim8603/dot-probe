@@ -987,6 +987,21 @@ impl NodeHolds {
         }
     }
 
+    /// Notes that `robot`, standing at `spot` on a link with no route, holds the lanes of the
+    /// links it is on only for standing there.
+    pub(super) fn stands_in_lanes_of(&mut self, spot: &Spot, robot: Uuid, world: &WorldContext) {
+        for (from, to) in &world.links_under(spot) {
+            if let Some((lane, _)) = world.lanes.link(from, to) {
+                self.stood_in.insert((lane, robot));
+            }
+        }
+    }
+
+    /// Reads `robot` as one that gives way (see [`Self::leads_away`]).
+    pub(super) fn gives_way(&mut self, robot: Uuid) {
+        self.giving_way.insert(robot);
+    }
+
     /// Takes for `robot` the links `reach`, the nodes they end at, and their
     /// lanes both ways: what a robot may drive whose way the fleet does not
     /// know (see [`FleetCore::unheld_reach`]), taken whole so that none of it
@@ -1209,7 +1224,8 @@ impl NodeHolds {
     /// drive to such a node holds the lanes there both ways, and the other
     /// robot would wait for its node with its way on through the lane, while
     /// this one's next way may come back through it. A lane starting at `from`
-    /// itself stops the robot where it is.
+    /// itself stops the robot where it is, unless it gives way and the lane leads it away from
+    /// the robot in it (see [`Self::leads_away`]).
     ///
     /// The entry node is judged when the window first reaches it, not once it
     /// reaches the contact node: by then the release is past the entry node,
@@ -1267,6 +1283,9 @@ impl NodeHolds {
                 .into_iter()
                 .flatten()
                 .filter(|(r, held)| *r != robot && *held != Some(way))
+                .filter(|(r, held)| {
+                    held.is_some() || !self.leads_away(lane, *r, robot, &route[i + 1..])
+                })
                 .map(|(r, _)| *r)
                 .collect();
             against.dedup();
@@ -1279,6 +1298,17 @@ impl NodeHolds {
             }
         }
         None
+    }
+
+    /// Whether `robot`, giving way, may leave by the rest of its way, `ahead`, along a lane
+    /// `other` holds both ways: `other` only stands in it, on a link with no route, and holds
+    /// no node of that way. It comes on no sooner than `robot` has left the node between them,
+    /// and behind it. Kept from leaving, `robot` would wait for the one it gives way to.
+    fn leads_away(&self, lane: usize, other: Uuid, robot: Uuid, ahead: &[String]) -> bool {
+        let holds = |node: &String| self.nodes.get(node).is_some_and(|by| by.contains(&other));
+        self.giving_way.contains(&robot)
+            && self.stood_in.contains(&(lane, other))
+            && !ahead.iter().any(holds)
     }
 
     /// The robots other than `robot` that hold a lane the way toward `node`,

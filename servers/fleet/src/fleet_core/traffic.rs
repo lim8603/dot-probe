@@ -1075,6 +1075,9 @@ impl FleetCore {
             return NodeHolds::default();
         };
         let mut holds = NodeHolds::of(world, inputs);
+        for (robot, _) in self.wait_moves.iter().filter(|(_, to)| to.aside) {
+            holds.gives_way(*robot);
+        }
         for input in inputs {
             let robot = input.robot_id;
             let spot = self.spot_of(input, world);
@@ -1162,6 +1165,9 @@ impl FleetCore {
                 && let Some(spot) = &spot
             {
                 holds.take_links_under(spot, robot, world);
+                if self.stands_with_no_way(input) {
+                    holds.stands_in_lanes_of(spot, robot, world);
+                }
             }
             // It may be where it says it is as well as where it was last believed to be.
             if let Some((x, y)) = input.placing.unsure {
@@ -1180,6 +1186,17 @@ impl FleetCore {
             }
         }
         holds
+    }
+
+    /// Whether `input`'s robot is heard to stand still with no route, and no way it was let
+    /// drive before that it may yet be on: it drives nowhere before the fleet sends it.
+    fn stands_with_no_way(&self, input: &RobotInput) -> bool {
+        let robot = &input.robot_id;
+        !self.routes.contains_key(robot)
+            && !self.unheard_ways.contains_key(robot)
+            && !input.silent
+            && input.placing.unsure.is_none()
+            && !self.moves(input)
     }
 
     /// Takes in `holds` for `input`'s robot the link it drives to the first node of its way,

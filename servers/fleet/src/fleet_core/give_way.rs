@@ -1022,7 +1022,9 @@ impl FleetCore {
     /// node one of them holds, along a lane one of them holds the other way
     /// or stands in (see [`NodeHolds::first_held`]), or too close to one of them
     /// (see [`super::Shadows::first_held`]). The nodes a move aside keeps
-    /// off are only the nodes they hold, not their lanes. Giving way there
+    /// off are only the nodes they hold, not their lanes. A lane one of them stands in on a
+    /// link with no route does not hold it where its way leads away from that one (see
+    /// [`NodeHolds::leads_away`]). Giving way where it is held
     /// frees nothing: the move waits for the robots it gives way to, and the
     /// ring stands again with it in it.
     fn way_out_held_by(
@@ -1032,7 +1034,8 @@ impl FleetCore {
         inputs: &[RobotInput],
         ring: &[Uuid],
     ) -> bool {
-        let holds = self.holds_of_others(robot, inputs);
+        let mut holds = self.holds_of_others(robot, inputs);
+        holds.gives_way(robot);
         let Some(world) = self.world.as_ref() else {
             return false;
         };

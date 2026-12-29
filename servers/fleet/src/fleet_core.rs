@@ -591,6 +591,11 @@ struct NodeHolds {
     /// with there.
     beside_links: HashMap<String, Vec<(Uuid, LinkEnds)>>,
     lanes: HashMap<usize, Vec<(Uuid, Option<bool>)>>,
+    /// The lanes a robot holds both ways only as it stands on a link of them with no route: it
+    /// sets off by a node at an end of that link, which it holds as well.
+    stood_in: HashSet<(usize, Uuid)>,
+    /// The robots on their way aside, out of the way of others. See [`Self::leads_away`].
+    giving_way: HashSet<Uuid>,
     /// Node id → the nodes it interferes with, and for which robots.
     partners: Arc<HashMap<String, Vec<crate::node_pairs::Partner>>>,
     /// Link → the nodes off it a robot driving it interferes with, and for
