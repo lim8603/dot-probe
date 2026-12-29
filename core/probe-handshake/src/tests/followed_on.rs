@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// How long people keep the robot, in ms: longer than any step may take.
+const AWAY_MS: u64 = 1_800_000;
+
 /// Runs `executor` in `world` to its end and returns the drives it ordered, with what the run
 /// showed last.
 fn drives(world: &mut World, executor: &mut Executor) -> (Vec<DriveTo>, Outputs) {
@@ -87,5 +90,93 @@ fn a_run_told_to_stay_that_fails_comes_out() {
         let out = [DriveTo::EntryNode];
         let expected = if start_docked { &out[..] } else { &[] };
         assert_eq!(drives, expected, "{start_docked} {link}");
+    }
+}
+
+/// People who take the robot over once the payload has arrived may move it. One that is to
+/// stay docked ends its work only once it is back on automatic and has seen it in place.
+#[test]
+fn a_run_that_stays_docked_ends_only_once_people_gave_the_robot_back() {
+    for (plan, direction) in both() {
+        for (then, put_back) in [
+            (Mode::People, false),
+            (Mode::People, true),
+            (Mode::Unknown, true),
+        ] {
+            let case = format!("{direction:?}, then {then:?}, put back {put_back}");
+            let mut world = World::new(direction, Script::default());
+            let mut executor = Executor::new(plan.clone(), 0).unwrap();
+            executor.stay_docked();
+            let cycle = |world: &mut World, executor: &mut Executor, moved: bool| {
+                let mut inputs = world.inputs();
+                if moved {
+                    inputs.own_load = inputs.own_load.map(|loaded| !loaded);
+                }
+                let out = executor.step(&inputs, &mut world.events);
+                world.apply(&out);
+                world.advance();
+            };
+            while !executor.landed() {
+                assert!(world.now < HOUR, "{case}");
+                cycle(&mut world, &mut executor, false);
+            }
+            world.mode = Mode::People;
+            cycle(&mut world, &mut executor, put_back);
+            world.mode = then;
+            for _ in 0..AWAY_MS / TICK_MS {
+                cycle(&mut world, &mut executor, put_back);
+            }
+            assert_eq!(world.finished(), None, "{case}: not while they have it");
+            world.mode = Mode::Automatic;
+            let until = world.now + HOUR;
+            while !executor.is_over() {
+                assert!(world.now < until, "{case}: it never ended");
+                cycle(&mut world, &mut executor, put_back);
+            }
+            let ended = world.finished().unwrap().map_err(|failure| failure.cause);
+            let astray = Err(Cause::LoadMismatch);
+            assert_eq!(ended, if put_back { astray } else { Ok(()) }, "{case}");
+        }
+    }
+}
+
+/// Let go by the equipment and still docked, the robot runs its last steps: people who take it
+/// over there may move its payload as well, and are waited for.
+#[test]
+fn people_who_have_the_robot_on_its_last_steps_are_waited_for_too() {
+    for (plan, direction) in both() {
+        for put_back in [false, true] {
+            let case = format!("{direction:?}, put back {put_back}");
+            let mut world = World::new(direction, Script::default());
+            let mut executor = Executor::new(plan.clone(), 0).unwrap();
+            executor.stay_docked();
+            let cycle = |world: &mut World, executor: &mut Executor, moved: bool| {
+                let mut inputs = world.inputs();
+                if moved {
+                    inputs.own_load = inputs.own_load.map(|loaded| !loaded);
+                }
+                let out = executor.step(&inputs, &mut world.events);
+                world.apply(&out);
+                world.advance();
+            };
+            while !world.entered().contains(&9) {
+                assert!(world.now < HOUR, "{case}");
+                cycle(&mut world, &mut executor, false);
+            }
+            world.mode = Mode::People;
+            for _ in 0..AWAY_MS / TICK_MS {
+                cycle(&mut world, &mut executor, put_back);
+            }
+            assert_eq!(world.finished(), None, "{case}: not while they have it");
+            world.mode = Mode::Automatic;
+            let until = world.now + HOUR;
+            while !executor.is_over() {
+                assert!(world.now < until, "{case}: it never ended");
+                cycle(&mut world, &mut executor, put_back);
+            }
+            let ended = world.finished().unwrap().map_err(|failure| failure.cause);
+            let astray = Err(Cause::LoadMismatch);
+            assert_eq!(ended, if put_back { astray } else { Ok(()) }, "{case}");
+        }
     }
 }

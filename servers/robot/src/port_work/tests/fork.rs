@@ -118,7 +118,8 @@ fn a_fork_left_in_the_dock_stays_with_its_lift_between_or_unread() {
     };
     assert_eq!(stays(Some(UNDER)), None);
     assert_eq!(stays(Some(OVER)), None);
-    for lift_mm in [Some(i32::midpoint(UNDER, OVER)), None] {
+    let astray = [i32::midpoint(UNDER, OVER), OVER + 100, 500];
+    for lift_mm in astray.map(Some).into_iter().chain([None]) {
         assert_eq!(
             stays(lift_mm),
             Some(StaysInDock::LiftBetween),

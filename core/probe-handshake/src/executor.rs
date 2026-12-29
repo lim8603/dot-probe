@@ -1739,12 +1739,14 @@ impl Executor {
                         self.wait_to_depart();
                     }
                     // Nor does it leave a payload unlooked at that people may have moved
-                    // since it arrived.
+                    // since it arrived, or end its work with it while they have it still.
                     if ready
                         && action == StepAction::Undock
                         && self.people_had_it
-                        && inputs.mode == Mode::Automatic
+                        && !self.may_drive(inputs)
                     {
+                        ready = false;
+                    } else if ready && action == StepAction::Undock && self.people_had_it {
                         self.people_had_it = false;
                         if let Some(cause) = self.left_astray(inputs, seen) {
                             return self.stay_astray(inputs, seen, index, cause, events);
@@ -1850,6 +1852,17 @@ impl Executor {
             if self.departure_held {
                 self.wait_to_depart();
                 return;
+            }
+            // Let go and still docked, people may have moved its payload since. The next
+            // one may stand at the port already: only the robot's own sensor tells.
+            if self.release == Release::Stayed && self.people_had_it {
+                if !self.may_drive(inputs) {
+                    return;
+                }
+                let before = self.plan.direction.map(Direction::loaded_before);
+                if before.is_some() && inputs.own_load == before {
+                    return self.stay_astray(inputs, seen, index, Cause::LoadMismatch, events);
+                }
             }
             return self.finish(Ok(()), events);
         }

@@ -2623,17 +2623,23 @@ fn readiness(
     let tilt = inputs.imu_tilt().filter(|_| imu_current);
     let intruded =
         fields.estop || fields.hw_protective || fields.sw_protective || fields.warnings != 0;
-    let any_reads = |reading| {
-        let mut sensors = plan.load.iter();
-        sensors.any(|load| probe_robot::Load::sensed(true, load.get().loaded) == reading)
-    };
+    // Each sensor is read once: one that reads a payload for the first time in between would
+    // pass for reading none.
+    let (mut laden, mut unread) = (false, false);
+    for load in &plan.load {
+        match probe_robot::Load::sensed(true, load.get().loaded) {
+            probe_robot::Load::Present => laden = true,
+            probe_robot::Load::Unknown => unread = true,
+            probe_robot::Load::Absent => {}
+        }
+    }
     if plan.docked {
         Readiness::No("the robot may stand docked")
     } else if plan.load.is_empty() {
         Readiness::No("no load sensor tells the robot carries nothing")
-    } else if any_reads(probe_robot::Load::Present) {
+    } else if laden {
         Readiness::NotYet("the robot carries a payload")
-    } else if any_reads(probe_robot::Load::Unknown) {
+    } else if unread {
         Readiness::NotYet("the load sensor cannot tell whether the robot carries a payload")
     } else if !inputs.run_permitted() {
         Readiness::NotYet("a stop is demanded")
@@ -4414,6 +4420,39 @@ mod tests {
                 (BootVerdict::Passed, [false, false])
             );
         }
+    }
+
+    /// A load sensor that first reads as the test is judged, a payload aboard, is unread or
+    /// reads it: never neither.
+    #[test]
+    fn a_payload_first_read_as_the_release_test_is_judged_holds_the_brakes() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let mut sensor = None;
+        let (inputs, fields) = release_scene(|_, plan, _| sensor = plan.load.last().cloned());
+        let sensor = sensor.expect("a load sensor");
+        let read = |loaded| {
+            sensor.set(crate::teleop_interlock::AttachmentSnapshot {
+                loaded,
+                ..Default::default()
+            });
+        };
+        read(None);
+        let plan = inputs.release_test.get().expect("the plan");
+        let judged = AtomicBool::new(false);
+        let went = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !judged.load(Ordering::Acquire) {
+                    read(Some(true));
+                    read(None);
+                }
+            });
+            let went = (0..2_000_000)
+                .filter(|_| readiness(plan, &inputs, fields, true) == Readiness::Go)
+                .count();
+            judged.store(true, Ordering::Release);
+            went
+        });
+        assert_eq!(went, 0, "released with a payload aboard");
     }
 
     /// A test that cannot run leaves the brakes held and the warning standing, and

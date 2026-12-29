@@ -95,6 +95,23 @@ impl Deck {
         })
     }
 
+    /// The first named slot but `own` whose sensor reads otherwise than the fleet says in
+    /// `told`: its payload may hang between the robot and the port it stands at, or people
+    /// moved it. One of which the fleet does not know, or whose sensor cannot tell, is none.
+    #[must_use]
+    pub fn astray_beside(&self, own: Option<&str>, told: &LoadAboard) -> Option<&DeckSlot> {
+        self.slots.iter().find(|slot| {
+            let Some(name) = slot.name.as_deref().filter(|name| Some(*name) != own) else {
+                return false;
+            };
+            match told.in_slot(name) {
+                LoadAboard::Unknown | LoadAboard::PartlyKnown(_) => false,
+                LoadAboard::Empty => slot.load() == Load::Present,
+                LoadAboard::Laden(_) => slot.load() == Load::Absent,
+            }
+        })
+    }
+
     /// Whether the sensor of a named slot reads a payload where the fleet says in `told`
     /// that there is none.
     #[must_use]
@@ -205,6 +222,11 @@ mod tests {
             let case = format!("{senses} {reads:?} {told:?}");
             assert_eq!(deck.agrees_beside(Some("right"), &told), agrees, "{case}");
             assert_eq!(deck.carries_untold(&told), untold, "{case}");
+            // Known on both sides, and not the same.
+            let known = reads.is_some() && senses && told.in_slot("left") != LoadAboard::Unknown;
+            let astray = deck.astray_beside(Some("right"), &told).is_some();
+            assert_eq!(astray, known && !agrees, "{case}");
+            assert!(deck.astray_beside(Some("left"), &told).is_none(), "{case}");
         }
         // One slot without a name is the transfer's own.
         let one = Deck::new(vec![slot(None, true, Some(true))]);
