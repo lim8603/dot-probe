@@ -667,6 +667,9 @@ pub struct Executor {
     /// People have had the robot since its payload arrived, and it has not looked at the
     /// payload since.
     people_had_it: bool,
+    /// Since when the port's material signal has stood on after people gave the robot back,
+    /// in ms. See [`given_back_astray`](Self::given_back_astray).
+    port_reads_since: Option<u64>,
     /// What the robot's own wait has done to the step in progress.
     held: HeldStep,
     /// Only [`hold_departure`](Self::hold_departure) kept the run from driving out or
@@ -739,6 +742,7 @@ impl Executor {
             held_in_dock: false,
             looks_again: false,
             people_had_it: false,
+            port_reads_since: None,
             held: HeldStep::default(),
             departing: false,
             by_hand: ByHand::No,
@@ -1290,6 +1294,34 @@ impl Executor {
         }
     }
 
+    /// [`left_astray`](Self::left_astray) for a robot people have just given back, which the
+    /// equipment has yet to let go. It is not asked for that first: with the payload back at
+    /// the port it lets no robot go, and the robot would stand the step out unsaid.
+    ///
+    /// The robot's own sensors tell at once. The port's material signal may be slow to go off
+    /// after a transfer nobody touched, and tells once it has stood on for
+    /// [`MOVE_SETTLE_MS`]. Of a robot that stays docked it tells nothing: the next payload may
+    /// stand at the port.
+    fn given_back_astray(&mut self, inputs: &Inputs, seen: Seen) -> Option<Cause> {
+        let direction = self.plan.direction?;
+        if inputs.own_load == Some(direction.loaded_before()) {
+            return Some(Cause::LoadMismatch);
+        }
+        if self.release == Release::Stayed {
+            return None;
+        }
+        if !inputs.device_at_goal {
+            return Some(Cause::LiftHeight);
+        }
+        let at_port = seen.link_up && self.answers_lines(inputs) && self.went_back(inputs, seen);
+        if !at_port {
+            self.port_reads_since = None;
+            return None;
+        }
+        let since = *self.port_reads_since.get_or_insert(inputs.now_ms);
+        (inputs.now_ms.saturating_sub(since) >= MOVE_SETTLE_MS).then_some(Cause::LoadMismatch)
+    }
+
     /// Whether the payload and the robot's device are where the transfer was to leave
     /// them, by the robot's own sensors. One it cannot read tells nothing.
     fn moved_all_the_way(&self, inputs: &Inputs) -> bool {
@@ -1591,6 +1623,20 @@ impl Executor {
                 ActionFailure::PoseTolerance | ActionFailure::Blocked => Cause::RobotAction,
             };
             return self.fail(inputs, seen, index, cause, events);
+        }
+        // People gave it back docked, its payload arrived. On its way out it has looked, and
+        // looks again where it still stood docked as they took it over.
+        if self.people_had_it && inputs.mode == Mode::Automatic {
+            let undock = self.plan.action_index(StepAction::Undock, self.branch);
+            let docked = undock.is_some_and(|out| index < out || index == out && !acted);
+            if (docked || self.release == Release::Stayed)
+                && !self.looks_again
+                && let Some(cause) = self.given_back_astray(inputs, seen)
+            {
+                return self.stay_astray(inputs, seen, index, cause, events);
+            }
+        } else {
+            self.port_reads_since = None;
         }
         // Safety opened the contactor under the charge.
         if self.charge && self.contact == Contact::Closed && inputs.charge_contactor != Some(true) {

@@ -2,10 +2,10 @@
 //! a person or no longer read. The switch is turned at every cycle of a run in turn, so
 //! no moment of it is left out.
 
-use super::{HOUR, R_ERROR, Script, TICK_MS, World, deliver_plan, receive_plan};
+use super::{HOUR, MAT, R_ERROR, Script, TICK_MS, World, deliver_plan, receive_plan};
 use crate::executor::{
-    ActionFailure, Cause, DriveTo, Event, Executor, Inputs, Mode, Outputs, Phase, Progress,
-    TransferCommand,
+    ActionFailure, Cause, DriveTo, Event, Executor, Inputs, MOVE_SETTLE_MS, Mode, Outputs, Phase,
+    Progress, TransferCommand,
 };
 use crate::plan::{Direction, Plan};
 
@@ -135,6 +135,93 @@ fn a_person_taking_the_robot_over_stops_a_transfer_and_only_delays_the_rest() {
             assert!(run.first.peer.is_some(), "{told}");
         }
         assert!(seen.iter().all(|n| *n > 5), "{direction:?}: {seen:?}");
+    }
+}
+
+/// A run whose payload has arrived and whose robot people have had since, back on automatic
+/// with the inputs as `with` leaves them: its end, and how long after it was given back.
+fn given_back(
+    direction: Direction,
+    with: impl Fn(u64, &mut Inputs),
+) -> (Option<Result<(), Cause>>, u64) {
+    let mut world = World::new(direction, Script::default());
+    let mut executor = Executor::new(plan(direction), 0).unwrap();
+    let mut out = executor.step(&world.inputs(), &mut world.events);
+    let mut cycle = |world: &mut World, with: &dyn Fn(&mut Inputs)| {
+        world.apply(&out);
+        world.advance();
+        let mut inputs = world.inputs();
+        with(&mut inputs);
+        out = executor.step(&inputs, &mut world.events);
+        (out.step, executor.is_over())
+    };
+    // The step that tells the equipment that the transfer is done.
+    while cycle(&mut world, &|_| {}).0 != Some(7) {}
+    world.mode = Mode::People;
+    for _ in 0..10 {
+        cycle(&mut world, &|_| {});
+    }
+    world.mode = Mode::Automatic;
+    let back = world.now;
+    while world.now < back + HOUR {
+        let since = world.now - back;
+        if cycle(&mut world, &|inputs| with(since, inputs)).1 {
+            break;
+        }
+    }
+    let ended = world.finished().map(|end| end.map_err(|f| f.cause));
+    (ended, world.now - back)
+}
+
+/// Shows the port's material signal as `on`.
+fn port_reads(inputs: &mut Inputs, on: bool) {
+    let sample = inputs.pio.as_mut().expect("the link is up");
+    sample.inputs = if on {
+        sample.inputs | MAT
+    } else {
+        sample.inputs & !MAT
+    };
+}
+
+/// Given back with its payload where it was before the transfer, the robot says so at once,
+/// by its own sensor: the equipment does not let it go, and would have it wait the step out.
+/// So it does by the port's signal alone, once that has stood long enough to be believed.
+#[test]
+fn a_payload_put_back_is_told_as_the_robot_is_given_back() {
+    let astray = Some(Err(Cause::LoadMismatch));
+    for direction in [Direction::Receive, Direction::Deliver] {
+        let before = direction == Direction::Deliver;
+        let (ended, after) = given_back(direction, |_, inputs| {
+            inputs.own_load = Some(before);
+            port_reads(inputs, !before);
+        });
+        assert_eq!(ended, astray, "{direction:?}");
+        assert!(after <= 2 * TICK_MS, "{direction:?}: {after} ms after");
+    }
+    for own_load in [None, Some(true)] {
+        let (ended, after) = given_back(Direction::Receive, |_, inputs| {
+            inputs.own_load = own_load;
+            port_reads(inputs, true);
+        });
+        assert_eq!(ended, astray, "the robot reads {own_load:?}");
+        assert!(after >= MOVE_SETTLE_MS, "{own_load:?}: {after} ms after");
+        assert!(after < 2 * MOVE_SETTLE_MS, "{own_load:?}: {after} ms after");
+    }
+}
+
+/// Given back with nothing touched, the robot goes on though the port's material signal is
+/// slow to go off, or comes back for a moment.
+#[test]
+fn a_slow_material_signal_is_no_payload_put_back() {
+    let slow = |since: u64| since < MOVE_SETTLE_MS - 100;
+    let again = |since: u64| !(600..700).contains(&since) && since < 1_500;
+    for (told, on) in [("slow", &slow as &dyn Fn(u64) -> bool), ("again", &again)] {
+        let (ended, _) = given_back(Direction::Receive, |since, inputs| {
+            if on(since) {
+                port_reads(inputs, true);
+            }
+        });
+        assert_eq!(ended, Some(Ok(())), "{told}");
     }
 }
 
