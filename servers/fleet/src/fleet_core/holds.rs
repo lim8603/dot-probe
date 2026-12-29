@@ -9,7 +9,7 @@ use super::{
     OrderId, OrderIntent, OrderStatusReport, ParkMove, PayloadEvidence, PayloadJudgement,
     PayloadPlace, ProbeEvent, REFUSAL_ALARM_AFTER_MS, REFUSAL_HOLD_AFTER_MS, Redirect, Refusal,
     ReportedAlarm, RobotFaultState, RobotInput, RobotTaskEvent, SentToPutAway, Settlement,
-    StepKind, Task, TaskId, TaskState, TransferDirection, Uuid,
+    SlotLeft, StepKind, Task, TaskId, TaskState, TransferDirection, Uuid,
 };
 
 use super::DestinationRefusal;
@@ -1600,13 +1600,19 @@ impl FleetCore {
         let robot = redirect.hold.robot;
         let aboard = self.last_handover(mission_id) != Some(false);
         let aboard = aboard.then(|| self.payload_in_hand(mission_id, robot));
+        let slot = self.slot_in_hand(mission_id).map(str::to_owned);
         self.held.insert(mission_id, redirect.hold);
         let said = if redirect.put_away { PUT_AWAY } else { SETTLED };
         if let Err(e) = self.settle_by(mission_id.as_uuid(), &settlement, by, said) {
             tracing::warn!(%mission_id, "redirected mission could not end its order: {e}");
         }
         if let Some(payload) = aboard.flatten() {
-            self.aboard_ids.insert(robot, payload);
+            if let Some(slot) = slot {
+                let order = self.order_of_mission(mission_id.as_uuid());
+                self.keep_id_in_slot(robot, &slot, payload, order);
+            } else {
+                self.aboard_ids.insert(robot, payload);
+            }
         }
     }
 
@@ -1693,13 +1699,23 @@ impl FleetCore {
             self.close_withdrawn_or_overdue(order_id, outcome, carrier, &ending);
         }
         self.endings.insert(order_id, ending);
+        let slots: BTreeSet<Option<String>> = missions
+            .iter()
+            .map(|mission| self.slot_in_hand(*mission).map(str::to_owned))
+            .collect();
         for &mission_id in missions {
             self.end_settled_mission(mission_id, delivered, reason, said);
         }
         self.endings.remove(&order_id);
         // A person settled where the payload is: not on the robot. Not evidence
         // the robot is empty: a redirected robot arrives here with its load.
-        self.remember_payload(robot, false, Some(order_id.as_uuid()), false);
+        let order = Some(order_id.as_uuid());
+        for slot in slots {
+            match slot {
+                Some(slot) => self.remember_in_slot(robot, &slot, SlotLeft::default(), order),
+                None => self.remember_payload(robot, false, order, false),
+            }
+        }
     }
 
     /// The pick or drop `task` of a held mission whose robot is `robot`, as the

@@ -182,6 +182,12 @@ pub struct RobotLive {
     /// during an order. `None` on rewind frames recorded before this field
     /// existed.
     pub carrying: Option<CarryingLive>,
+    /// What each slot of the robot's payload deck holds, in the order of its model's deck.
+    /// Left out for a robot that does not work its slots by name, whose payload the fields
+    /// above say all of, and on rewind frames recorded before this field existed. See
+    /// ADR-115.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deck: Vec<SlotLive>,
     /// Where the robot is taking a held payload it was sent on with, by a person
     /// (`POST /missions/{id}/redirect`) or by the site's policy, and who sent it;
     /// `None` for a robot carrying out no redirect, and on rewind frames recorded
@@ -609,6 +615,7 @@ impl RobotLive {
             route: Vec::new(),
             payload_aboard: None,
             carrying: None,
+            deck: Vec::new(),
             redirect: None,
             load: snapshot.load,
             self_check: snapshot.self_check.as_ref().map(SelfCheckLive::from_check),
@@ -747,6 +754,46 @@ impl RobotLive {
     pub fn with_carrying(mut self, carrying: CarryingLive) -> Self {
         self.carrying = Some(carrying);
         self
+    }
+
+    /// Attach what each slot of the robot holds. Builder form for the reason
+    /// [`with_payload_aboard`](Self::with_payload_aboard) is one.
+    #[must_use]
+    pub fn with_deck(mut self, deck: Vec<crate::fleet_core::SlotAboard>) -> Self {
+        self.deck = deck.into_iter().map(SlotLive::from).collect();
+        self
+    }
+}
+
+/// What one slot of a robot's payload deck holds now.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct SlotLive {
+    /// The slot, as the robot's model names it.
+    pub slot: String,
+    /// Whether a payload is in it, as the fleet judges it for its own decisions. `unknown`
+    /// also where nothing is known to be in it and it has no sensor to say so.
+    pub carrying: CarryingLive,
+    /// Whether the fleet remembers one there between orders.
+    pub payload_aboard: bool,
+    /// The slot's own sensor: `true` a payload in it, `false` none, `null` where it has
+    /// none or the robot is silent.
+    pub load: Option<bool>,
+    /// The type of the payload the fleet judges to be there, where it is known.
+    pub payload_type: Option<String>,
+    /// Its identifier, where it is known.
+    pub payload_id: Option<String>,
+}
+
+impl From<crate::fleet_core::SlotAboard> for SlotLive {
+    fn from(slot: crate::fleet_core::SlotAboard) -> Self {
+        Self {
+            slot: slot.slot,
+            carrying: slot.judgement.into(),
+            payload_aboard: slot.remembered,
+            load: slot.reads,
+            payload_type: slot.payload_type,
+            payload_id: slot.payload_id,
+        }
     }
 }
 
@@ -3413,6 +3460,24 @@ mod tests {
             RobotLive::from_snapshot(&snap, None, false).with_carrying(CarryingLive::Unknown);
         let json = serde_json::to_value(&carrying).expect("serializes");
         assert_eq!(json["carrying"], "unknown");
+
+        assert!(json.get("deck").is_none(), "a robot of one slot: {json}");
+        let slot = crate::fleet_core::SlotAboard {
+            slot: "A1".to_owned(),
+            judgement: crate::payload_hold::PayloadJudgement::Present,
+            remembered: true,
+            reads: None,
+            payload_type: Some("pallet".to_owned()),
+            payload_id: None,
+        };
+        let json = serde_json::to_value(bare.with_deck(vec![slot])).expect("serializes");
+        assert_eq!(
+            json["deck"],
+            serde_json::json!([{
+                "slot": "A1", "carrying": "present", "payload_aboard": true, "load": null,
+                "payload_type": "pallet", "payload_id": null
+            }])
+        );
     }
 
     #[test]

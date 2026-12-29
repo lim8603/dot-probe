@@ -14,7 +14,7 @@ use crate::payload_moves::{MoveKind, MovePlace, PayloadMove};
 use crate::task::{Task, TaskState};
 
 /// The steps of `mission` in the order they are done.
-fn steps(mission: &Mission) -> impl DoubleEndedIterator<Item = &Task> {
+pub(super) fn steps(mission: &Mission) -> impl DoubleEndedIterator<Item = &Task> {
     let order = mission.dag().topological_order().unwrap_or_default();
     order.into_iter().filter_map(|id| mission.dag().task(id))
 }
@@ -159,7 +159,8 @@ impl FleetCore {
             let first = handovers.find(|t| HANDOVER_STEPS.contains(&t.task_type()));
             first.is_some_and(|t| t.id().as_uuid() == task && t.task_type() == "drop")
         });
-        let brought = self.aboard_ids.get(&robot).filter(|_| comes_first).cloned();
+        let slot = self.find_task(task).and_then(Task::slot);
+        let brought = self.id_aboard(robot, slot).filter(|_| comes_first).cloned();
         if let Some(task) = self.find_task_mut(task) {
             task.note_done_by(robot);
             if brought.is_some() {
@@ -180,7 +181,7 @@ impl FleetCore {
             return known(&reading, type_read).map(str::to_owned);
         }
         if starts_laden(found) {
-            return self.aboard_ids.get(&robot).cloned();
+            return self.id_aboard(robot, self.slot_in_hand(mission)).cloned();
         }
         let last = found.scans().last().filter(|_| type_read)?;
         last.report.id.clone()
@@ -199,6 +200,7 @@ impl FleetCore {
         for robot in taken_off {
             self.aboard_ids.remove(&robot);
         }
+        self.forget_ids_taken_out();
     }
 
     /// Remembers which payload `mission`, over now with one aboard `robot`, leaves there.

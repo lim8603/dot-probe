@@ -22,6 +22,8 @@ pub struct Carrier {
     pub accepts: Option<BTreeSet<String>>,
     /// Its rated payload, kg; `None` = not recorded, and weight is not judged.
     pub max_payload_kg: Option<f64>,
+    /// The slots of its payload deck; none = its model names no slots.
+    pub slots: Vec<crate::deck::DeclaredSlot>,
 }
 
 /// What a declared payload type says about itself.
@@ -103,6 +105,13 @@ impl PayloadFacts {
         declared.is_some_and(|payload| payload.carry_unread)
     }
 
+    /// The payload deck of `robot`'s model; `None` for a robot no roster describes.
+    #[must_use]
+    pub fn deck(&self, robot: Uuid) -> Option<&[crate::deck::DeclaredSlot]> {
+        let carrier = self.carriers.get(&robot)?;
+        Some(&carrier.slots)
+    }
+
     /// Whether `robot` can carry `payload`: a slot takes it and the robot bears
     /// its weight. A robot no roster describes is not judged, and carries it. Nor
     /// is a payload not declared: one that left the declaration after its order
@@ -160,6 +169,7 @@ mod tests {
                     Carrier {
                         accepts: Some(BTreeSet::from(["roll".to_owned()])),
                         max_payload_kg: Some(1500.0),
+                        slots: Vec::new(),
                     },
                 ),
                 (
@@ -167,6 +177,7 @@ mod tests {
                     Carrier {
                         accepts: None,
                         max_payload_kg: Some(600.0),
+                        slots: Vec::new(),
                     },
                 ),
             ]),

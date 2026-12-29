@@ -4,8 +4,8 @@
 use super::{
     AboardPayload, CapabilityId, Dock, FleetCore, HashMap, HashSet, HostOrder, LoadAboard, Mission,
     MissionId, MissionState, OrderIntent, PayloadBusy, PayloadJudgement, PayloadMark, RobotInput,
-    RobotView, SOFTWARE_UPDATE, StepKind, Task, TaskId, TaskSpec, TaskState, TaskView,
-    TransferDirection, Uuid, WorldContext, dock_fit, may_be_sent, payload_fit,
+    RobotView, SOFTWARE_UPDATE, SlotLeft, SlotMark, StepKind, Task, TaskId, TaskSpec, TaskState,
+    TaskView, TransferDirection, Uuid, WorldContext, dock_fit, may_be_sent, payload_fit,
 };
 
 impl FleetCore {
@@ -14,7 +14,7 @@ impl FleetCore {
     /// ADR-035.
     #[must_use]
     pub fn remembers_payload(&self, robot: Uuid) -> bool {
-        self.laden.contains(&robot)
+        self.laden.contains(&robot) || self.remembers_in_a_slot(robot)
     }
 
     /// Whether each robot carries a payload now, as the fleet judges it for its
@@ -63,7 +63,12 @@ impl FleetCore {
         for hold in self.held.values().filter(|h| !h.robot.is_nil()) {
             note(hold.robot, hold.judgement);
         }
-        for &robot in &self.laden {
+        for robot in self
+            .laden
+            .iter()
+            .copied()
+            .chain(self.robots_laden_by_slot())
+        {
             judged.insert(robot, PayloadJudgement::Present);
         }
         judged
@@ -93,7 +98,7 @@ impl FleetCore {
         let Some(robot) = self.mission_robot.get(&mission.id()) else {
             return false;
         };
-        if self.laden.contains(robot) {
+        if self.remembers_payload(*robot) {
             return self.payload_is_anothers(mission, *robot);
         }
         let reads_loaded = self.loads_read.get(robot) == Some(&true);
@@ -132,7 +137,7 @@ impl FleetCore {
             return false;
         };
         let puts_down = crate::payload_hold::starts_laden(mission);
-        let mut drops_first = self.laden.contains(&robot);
+        let mut drops_first = self.remembers_payload(robot);
         for other in self.missions.iter().rev() {
             if other.id() == mission.id() {
                 // Those left came before it.
@@ -148,7 +153,7 @@ impl FleetCore {
     }
 
     /// Whether `mission` is `robot`'s and not ended, other than an update.
-    fn is_for(&self, mission: &Mission, robot: Uuid) -> bool {
+    pub(super) fn is_for(&self, mission: &Mission, robot: Uuid) -> bool {
         !mission.state().is_terminal()
             && self.mission_robot.get(&mission.id()) == Some(&robot)
             && !Self::updates_software(mission)
@@ -188,7 +193,7 @@ impl FleetCore {
     /// Whether the fleet remembers a payload aboard `robot`, or its load sensor read
     /// one in its last report.
     pub(super) fn known_or_read_laden(&self, robot: Uuid) -> bool {
-        self.laden.contains(&robot) || self.last_read_loaded.contains(&robot)
+        self.remembers_payload(robot) || self.last_read_loaded.contains(&robot)
     }
 
     /// Whether the payload `mission` starts by putting down is not aboard its robot:
@@ -204,7 +209,7 @@ impl FleetCore {
             return false;
         };
         match self.loads_read.get(robot) {
-            Some(aboard) if !self.laden.contains(robot) => {
+            Some(aboard) if !self.remembers_payload(*robot) => {
                 !aboard || self.payload_is_anothers(mission, *robot)
             }
             _ => {
@@ -240,6 +245,20 @@ impl FleetCore {
             let aboard = step.task_type() == "pick";
             let confirmed = !aboard && step.is_signalled();
             let order = self.order_of_mission(mission_id.as_uuid());
+            if let Some(slot) = step.slot().map(str::to_owned) {
+                let known = |id| (self.payload_type_of(id), self.payload_in_hand(id, robot));
+                let (payload_type, payload_id) = Some(mission_id)
+                    .filter(|_| aboard)
+                    .map_or((None, None), known);
+                let left = SlotLeft {
+                    aboard,
+                    confirmed,
+                    payload_type,
+                    payload_id,
+                };
+                self.remember_in_slot(robot, &slot, left, order);
+                return;
+            }
             self.remember_payload(robot, aboard, order, confirmed);
             if aboard {
                 self.remember_which(mission_id, robot);
@@ -247,7 +266,7 @@ impl FleetCore {
         }
     }
 
-    /// Remembers whether `robot` carries a payload, marking a change that
+    /// Remembers whether `robot` carries a payload in no slot it was told, marking a change that
     /// `order`'s ending made for the ledger. `confirmed` says an empty robot is
     /// known empty on evidence ([`confirmed_empty`](Self::confirmed_empty)).
     ///
@@ -278,14 +297,15 @@ impl FleetCore {
         {
             self.payload_marks.push(PayloadMark {
                 robot,
-                aboard,
-                order,
+                aboard: self.remembers_payload(robot),
+                order: Some(order),
+                slots: self.unnamed_mark(robot).into_iter().collect(),
             });
         }
     }
 
-    /// The changes ending orders made to what the fleet remembers aboard its
-    /// robots since the last call, oldest first.
+    /// The changes made to what the fleet remembers aboard its robots since the
+    /// last call, but by a person, oldest first.
     pub fn take_payload_marks(&mut self) -> Vec<PayloadMark> {
         std::mem::take(&mut self.payload_marks)
     }
@@ -293,13 +313,18 @@ impl FleetCore {
     /// A person says whether `robot` carries a payload: for a robot with no
     /// load sensor, the only way its memory is cleared, and for one whose
     /// sensor and memory disagree, how they are put back in line. The caller
-    /// records the act with its author.
+    /// records the act with its author, and with what is returned: what each slot of a
+    /// robot that works by slots holds by it.
     ///
     /// # Errors
     /// [`PayloadBusy`] while the robot has work under way or held: that work's
     /// own evidence says where its payload is, and a hold is settled on the
     /// hold. See ADR-035 Amendment 2.
-    pub fn settle_payload(&mut self, robot: Uuid, aboard: bool) -> Result<(), PayloadBusy> {
+    pub fn settle_payload(
+        &mut self,
+        robot: Uuid,
+        aboard: bool,
+    ) -> Result<Vec<SlotMark>, PayloadBusy> {
         if self.held.values().any(|h| h.robot == robot) {
             return Err(PayloadBusy::Held);
         }
@@ -309,8 +334,7 @@ impl FleetCore {
             return Err(PayloadBusy::UnderWay);
         }
         tracing::info!(%robot, aboard, "a person settled the payload aboard a robot");
-        self.remember_payload(robot, aboard, None, true);
-        Ok(())
+        Ok(self.remember_said(robot, aboard))
     }
 
     /// Whether the last pick or drop `mission_id` finished was a pick; `None`
@@ -393,9 +417,9 @@ impl FleetCore {
     /// when that went out. A leg people load for went out with it aboard.
     pub(super) fn load_at_start(&self, robot: Uuid, task: Uuid) -> LoadAboard {
         let between_orders = || {
-            if self.laden.contains(&robot) {
+            if self.remembers_payload(robot) {
                 LoadAboard::Laden(Vec::new())
-            } else if self.confirmed_empty.contains(&robot) {
+            } else if self.is_known_empty(robot) {
                 LoadAboard::Empty
             } else {
                 LoadAboard::Unknown
@@ -833,5 +857,7 @@ impl PayloadBusy {
     }
 }
 
+#[cfg(test)]
+mod one_slot_tests;
 #[cfg(test)]
 mod tests;

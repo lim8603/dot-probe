@@ -11,6 +11,7 @@ use super::{
     WorldParts, Zone, recovery_policy_for, robot_outline,
 };
 use crate::payload_hold::PutAway;
+use crate::persist::SlotPayloadRow;
 use std::cmp::Reverse;
 
 /// Why restored work no robot reclaimed failed.
@@ -52,12 +53,14 @@ impl FleetCore {
             ended_tasks,
             laden,
             confirmed_empty,
+            slots,
+            slots_overtaken,
             fleet_state,
             // The runtime's to apply: it holds the live settings.
             settings: _,
         } = snapshot;
         self.note_ended_tasks(ended_tasks);
-        self.restore_payload_memory(laden, confirmed_empty);
+        self.restore_payload_memory(laden, confirmed_empty, slots, &slots_overtaken);
         self.waiting_withdrawals.extend(withdrawals);
         // A deadline is a sim instant of the process that wrote it; this one's
         // clock started over, so it is moved to the same wall instant.
@@ -156,17 +159,29 @@ impl FleetCore {
         }
     }
 
-    /// Takes back which robots carry a payload and which are known to be empty. A ledger
-    /// reached after boot holds older news than what was settled since.
+    /// Takes back which robots carry a payload and which are known to be empty, and the same
+    /// of the slots of those that work by slots. A ledger reached after boot holds older news
+    /// than what was settled since.
+    ///
+    /// Of a robot whose slots it tells of, what it says of the whole is of the same payloads:
+    /// that one is aboard counts only where no slot has it, and that a person said it is empty
+    /// is said by each slot. Nor does that word stand for the slots it says are `overtaken`.
     fn restore_payload_memory(
         &mut self,
-        laden: impl IntoIterator<Item = Uuid>,
-        empty: impl IntoIterator<Item = Uuid>,
+        mut laden: Vec<Uuid>,
+        mut empty: Vec<Uuid>,
+        slots: Vec<SlotPayloadRow>,
+        overtaken: &[Uuid],
     ) {
-        let mut laden: Vec<Uuid> = laden.into_iter().collect();
-        laden.retain(|robot| !self.confirmed_empty.contains(robot));
-        let mut empty: Vec<Uuid> = empty.into_iter().collect();
-        empty.retain(|robot| !self.laden.contains(robot));
+        let by_slot = self.restore_slots(slots);
+        laden.retain(|robot| {
+            by_slot.get(robot) != Some(&true) && !self.confirmed_empty.contains(robot)
+        });
+        empty.retain(|robot| {
+            !by_slot.contains_key(robot)
+                && !overtaken.contains(robot)
+                && !self.laden.contains(robot)
+        });
         self.laden.extend(laden);
         self.confirmed_empty.extend(empty);
     }
