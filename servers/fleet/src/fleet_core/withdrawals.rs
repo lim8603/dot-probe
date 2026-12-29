@@ -296,7 +296,7 @@ impl FleetCore {
     }
 
     /// Whether a robot may have any of `mission`.
-    fn may_be_had(&self, mission: MissionId) -> bool {
+    pub(super) fn may_be_had(&self, mission: MissionId) -> bool {
         if let Some(withdrawn) = self.withdrawn.get(&mission) {
             return !withdrawn.out.is_empty();
         }

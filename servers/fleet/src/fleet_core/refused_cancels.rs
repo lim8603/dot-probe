@@ -124,7 +124,7 @@ impl FleetCore {
     /// [`Self::payload_kept_by`] for one mission: as its hold has it, for one that is held.
     /// `None` for one taken away already, whose robot has yet to say what became of it: the
     /// order is ending.
-    fn payload_of(&self, mission: MissionId) -> Option<Judged> {
+    pub(super) fn payload_of(&self, mission: MissionId) -> Option<Judged> {
         if self.withdrawn.contains_key(&mission) {
             return None;
         }

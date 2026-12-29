@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them, `/missions/{id}/payload-id` says which payload one of them has and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099), `/robots/{id}/settings` what it makes of the settings its model sets (ADR-088) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/robots/{id}/estop` stops one robot, `/estop/release` releases an emergency stop and `/estop/resume` lets the robots go on (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, `/missions/{id}/hold` has one held whose robot is not at it, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them, `/missions/{id}/payload-id` says which payload one of them has and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099), `/robots/{id}/settings` what it makes of the settings its model sets (ADR-088) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/robots/{id}/estop` stops one robot, `/estop/release` releases an emergency stop and `/estop/resume` lets the robots go on (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
     "license": {
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
@@ -1083,6 +1083,79 @@
           },
           "401": {
             "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/missions/{id}/hold": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /missions/{id}/hold` — a person has work held whose payload is, or may be, aboard a\nrobot that is not at it, or is not heard. It does not go on by itself then: it is resumed,\nsent elsewhere or settled. Any access token.",
+        "operationId": "hold_mission_doc",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Mission id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Held.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissionPutOnHold"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Carried out, but the ledger has not recorded it yet; the record follows once it does"
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No unfinished mission of an order has that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Held already, being cancelled, with no payload aboard a robot (the order is withdrawn instead), or its robot is heard and at the work",
             "content": {
               "application/json": {
                 "schema": {
@@ -4796,7 +4869,7 @@
         "properties": {
           "act": {
             "type": "string",
-            "description": "`resumed` · `settled` · `redirected`."
+            "description": "`held` · `resumed` · `settled` · `redirected`."
           },
           "cause": {
             "type": [
@@ -4833,6 +4906,13 @@
           "can_finish_midway"
         ],
         "properties": {
+          "blocked_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The code of the alarm that said why the work did not go out to its robot as it was\nheld: `fleet_robot_pio_missing` · `fleet_route_unavailable` ·\n`fleet_port_protocol_missing`. Resumed with that as it was, the work waits again.\nAbsent where none stood for it."
+          },
           "can_finish_midway": {
             "type": "boolean",
             "description": "Whether `/resume` takes `between`: the robot, and the protocol of the port it stopped\nat, finish a transfer from midway."
@@ -5325,6 +5405,11 @@
           "fleet.no_estop_released",
           "fleet.estop_unread",
           "fleet.mission_not_held",
+          "fleet.unknown_mission",
+          "fleet.mission_already_held",
+          "fleet.mission_being_cancelled",
+          "fleet.mission_without_payload",
+          "fleet.mission_under_way",
           "fleet.mission_not_resumable",
           "fleet.payload_mismatched",
           "fleet.payload_id_unread",
@@ -5393,6 +5478,19 @@
           "waiting_for_robot": {
             "type": "boolean",
             "description": "The mission stands waiting for a robot: a task whose dependencies are\ndone is not yet allocated to any robot. An order becomes the fleet's\nthe moment it arrives, so this, not the order's state, is what an\nunassigned count reads."
+          }
+        }
+      },
+      "MissionPutOnHold": {
+        "type": "object",
+        "description": "`POST /missions/{id}/hold` response.",
+        "required": [
+          "robot_id"
+        ],
+        "properties": {
+          "robot_id": {
+            "type": "string",
+            "description": "The robot that carries, or may carry, the payload."
           }
         }
       },

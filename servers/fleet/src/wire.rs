@@ -1733,6 +1733,11 @@ pub struct HeldMission {
     /// Why the robot refused the work, in its own words, where the work is held because it kept
     /// refusing it.
     pub refused_reason: Option<String>,
+    /// The code of the alarm that said why the work did not go out to its robot as it was
+    /// held: `fleet_robot_pio_missing` · `fleet_route_unavailable` ·
+    /// `fleet_port_protocol_missing`. Resumed with that as it was, the work waits again.
+    /// Absent where none stood for it.
+    pub blocked_by: Option<String>,
     /// What the robot stands for a word of: `destination` (where the payload is to go) or
     /// `payload_id` (which payload it is, given to `/payload-id`). Absent where it is held
     /// for neither.
@@ -1770,6 +1775,13 @@ impl From<probe_host_interface::HostPayloadIdentity> for HeldPayloadIdentity {
 pub struct EnterPayloadId {
     /// The identifier on the payload, under the rule of an order's `payload_id`.
     pub payload_id: String,
+}
+
+/// `POST /missions/{id}/hold` response.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct MissionPutOnHold {
+    /// The robot that carries, or may carry, the payload.
+    pub robot_id: String,
 }
 
 /// `POST /missions/{id}/resume` body, which may be left out: where the person found the
@@ -1952,7 +1964,7 @@ pub struct OrderEndingCount {
 /// People's acts on held orders alike.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct HeldActCount {
-    /// `resumed` · `settled` · `redirected`.
+    /// `held` · `resumed` · `settled` · `redirected`.
     pub act: String,
     /// What held the order (`emergency_stop`, `circuit_breaker`, …); absent for
     /// acts recorded before the cause was.

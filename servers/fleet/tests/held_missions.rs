@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use probe_fleet_server::fleet_core::{IdEntered, PayloadBusy};
 use probe_fleet_server::payload_hold::{
-    EndReason, HoldError, PayloadFound, PayloadPlace, Settlement,
+    EndReason, HoldError, HoldRefusal, PayloadFound, PayloadPlace, Settlement,
 };
 use probe_fleet_server::runtime::{
     HeldAct, ReleaseBreakerError, Released, SendPoseError, SettlePayloadError,
@@ -112,6 +112,7 @@ async fn stand_in_tick(
                     stopped_step_done: false,
                     can_finish_midway: false,
                     refused_reason: None,
+                    blocked_by: None,
                 }]);
             }
             ServerCommand::ResumeHeld {
@@ -185,8 +186,35 @@ async fn stand_in_tick(
                     Err(HoldError::NotHeld)
                 });
             }
+            ServerCommand::HoldMission {
+                mission_id, reply, ..
+            } => {
+                let held = hold_answer(mission_id, (failed, withdrawn, robot));
+                let _ = reply.send(held.map(|()| HeldAct {
+                    result: robot,
+                    order,
+                    cause: EndReason::OperatorCancel,
+                }));
+            }
             other => answer_robot_act(other, failed, robot),
         }
+    }
+}
+
+/// The nil mission waits for its robot and is held, `failed` is held already, `withdrawn` is
+/// being cancelled, the one with `robot`'s id is under way, and the one with the last id there
+/// is has nothing aboard.
+fn hold_answer(
+    mission: Uuid,
+    (failed, withdrawn, robot): (Uuid, Uuid, Uuid),
+) -> Result<(), HoldRefusal> {
+    match mission {
+        m if m.is_nil() => Ok(()),
+        m if m == failed => Err(HoldRefusal::AlreadyHeld),
+        m if m == withdrawn => Err(HoldRefusal::BeingCancelled),
+        m if m == robot => Err(HoldRefusal::AtWork),
+        m if m.is_max() => Err(HoldRefusal::NothingAboard),
+        _ => Err(HoldRefusal::Unknown),
     }
 }
 
@@ -390,6 +418,7 @@ async fn every_path_needs_an_access_token() {
     let failed = known.failed;
     for (method, path) in [
         ("GET", "/missions/held".to_owned()),
+        ("POST", format!("/missions/{failed}/hold")),
         ("POST", format!("/missions/{failed}/resume")),
         ("POST", format!("/missions/{failed}/settle")),
         ("POST", format!("/missions/{failed}/redirect")),
@@ -460,6 +489,29 @@ async fn resuming_may_say_where_the_payload_is() {
     ] {
         let (_, answer) = call(port, "POST", path, body, Some(&token)).await;
         assert!(answer.contains(code), "{body}: {answer}");
+    }
+}
+
+#[tokio::test]
+async fn holding_answers_the_robot_or_why_not() {
+    let (port, known) = serve().await;
+    let token = token_as("Operator");
+    let hold = |mission: Uuid| format!("/missions/{mission}/hold");
+    let (status, body) = call(port, "POST", &hold(Uuid::nil()), "", Some(&token)).await;
+    assert_eq!(status, 200, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(json["robot_id"], known.robot.to_string());
+
+    for (mission, expected, code) in [
+        (known.failed, 409, "fleet.mission_already_held"),
+        (known.withdrawn, 409, "fleet.mission_being_cancelled"),
+        (known.robot, 409, "fleet.mission_under_way"),
+        (Uuid::max(), 409, "fleet.mission_without_payload"),
+        (Uuid::new_v4(), 404, "fleet.unknown_mission"),
+    ] {
+        let (status, answer) = call(port, "POST", &hold(mission), "", Some(&token)).await;
+        assert_eq!(status, expected, "{answer}");
+        assert!(answer.contains(code), "{answer}");
     }
 }
 

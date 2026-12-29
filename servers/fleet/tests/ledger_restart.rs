@@ -1388,6 +1388,7 @@ async fn hold_on_a_laden_robot(pool: &PgPool, order_id: Uuid) -> (Uuid, Uuid) {
         place_given: false,
         mismatched: false,
         refused: None,
+        blocked_by: None,
         word_to_come: false,
     };
     sqlx::query("UPDATE ledger.orders SET bindings = jsonb_set(bindings, '{holds}', $2) WHERE order_id = $1")
@@ -2788,4 +2789,114 @@ async fn an_entered_payload_id_is_on_record_once_and_outlives_a_restart() {
         let by = Some("person-1".to_owned());
         assert_eq!(acts, [(by, Some("C-OTHER".to_owned()))]);
     }
+}
+
+/// A person has the work of a loaded robot held that the site has switched off: who asked is on
+/// record before they are answered, and the hold outlives the fleet.
+#[tokio::test]
+async fn a_hold_a_person_asked_for_is_on_record_and_outlives_a_restart() {
+    use probe_fleet_server::overrides::Overrides;
+    use probe_fleet_server::payload_hold::EndReason;
+    use probe_fleet_server::serve::{ActRecord, ServerCommand};
+
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port, outbox) = ledger_outbox::spawn(&ledger, host.clone());
+    let mut caps = Capabilities::new();
+    caps.add(capability::NAVIGATION);
+    let robot = Uuid::new_v4();
+    let mut rt = runtime_of(robot, 2.0, caps.clone(), 10.0);
+    rt.set_host(Box::new(port));
+    let every = Duration::from_millis(50);
+    let fleet = spawn_fleet_loop(rt, every, None, None, None, Some(outbox));
+    let grpc = OrderGrpc::new(host.clone(), Intake::Ledger(ledger.clone()));
+    let order = external_id(PREFIX);
+    let receipt = grpc.submit_order(Request::new(transport(&order, "B")));
+    assert!(receipt.await.unwrap().into_inner().success);
+    wait_until("the order to be taken in", || {
+        host.status_of(&order).is_some()
+    })
+    .await;
+    let order_id = host.status_of(&order).unwrap().order_id;
+    let first_leg = "SELECT COALESCE((SELECT missions #>> '{0,dag,tasks,0,state}' = $2 \
+                                        FROM ledger.orders WHERE order_id = $1), false)";
+    wait_for_row(
+        &pool,
+        "the robot to drive to the payload",
+        &first_leg.replace("$2", "'InProgress'"),
+        order_id,
+    )
+    .await;
+    // On its way it goes on, and gets nothing after that.
+    let id = robot.to_string();
+    let (reply, switched_off) = tokio::sync::oneshot::channel();
+    let off = ServerCommand::SetOverrides {
+        overrides: Overrides::from_wire([("robot", id.as_str(), false)]),
+        generation: 0,
+        handover: true,
+        reply,
+    };
+    fleet.commands.send(off).await.unwrap();
+    switched_off.await.unwrap();
+    wait_for_row(
+        &pool,
+        "the robot to stand at the payload",
+        &first_leg.replace("$2", "'Completed'"),
+        order_id,
+    )
+    .await;
+
+    let mission: String =
+        sqlx::query_scalar("SELECT missions #>> '{0,id}' FROM ledger.orders WHERE order_id = $1")
+            .bind(order_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let (reply, answer) = tokio::sync::oneshot::channel();
+    let (done, recorded) = tokio::sync::oneshot::channel();
+    let ask = ServerCommand::HoldMission {
+        mission_id: mission.parse().unwrap(),
+        record: Some(ActRecord {
+            actor: Some(probe_fleet_server::ledger::Actor {
+                sub: "person-1".to_owned(),
+                role: "Operator".to_owned(),
+            }),
+            done,
+        }),
+        reply,
+    };
+    fleet.commands.send(ask).await.unwrap();
+    assert_eq!(answer.await.unwrap().expect("held").result, robot);
+    let recorded = tokio::time::timeout(WAIT, recorded).await;
+    recorded.expect("in time").expect("recorded");
+    let acts: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT actor_sub, body->>'cause' FROM ledger.order_events \
+          WHERE order_id = $1 AND kind = 'PayloadHeld'",
+    )
+    .bind(order_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let by = Some("person-1".to_owned());
+    assert_eq!(acts, [(by, Some("operator_cancel".to_owned()))]);
+    drop(grpc);
+    drop(fleet);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let mut host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let mut rt = runtime_of(robot, 2.0, caps, 0.0);
+    rt.set_host(Box::new(host.clone()));
+    ledger_restore::restore_at_boot(&ledger, &mut rt, &mut host)
+        .await
+        .expect("restore");
+    for _ in 0..20 {
+        rt.tick().await;
+    }
+    let hold = rt.held().values().next().expect("held");
+    assert_eq!((hold.robot, hold.cause), (robot, EndReason::OperatorCancel));
+    rt.shutdown().await;
 }

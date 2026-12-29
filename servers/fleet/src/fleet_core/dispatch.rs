@@ -5,15 +5,15 @@ use super::progress::sends_routeless_move_again;
 use super::route_word::holds_no_nodes;
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, Allocation, AllocationContext,
-    BTreeMap, BTreeSet, ChargeStage, DISPATCH_REFUSED_CODE, DispatchIntent, EquipmentStep,
-    ExecutionPlan, FleetCore, HashMap, HashSet, HeldBack, Interrupt, InterruptIntent,
-    MissingProtocol, Mission, MissionState, NAVIGATE, PORT_PROTOCOL_MISSING_CODE, Place,
-    PlaceEstimates, PlanError, PlanRequest, REFUSAL_ALARM_AFTER_MS, REFUSAL_RETRY_FIRST_MS,
-    REFUSAL_RETRY_MAX_MS, ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, Reach, Refusal,
-    RobotInput, RobotView, SOFTWARE_UPDATE, StepKind, TaskBinding, TaskId, TaskSpec, TaskState,
-    TaskView, TransferDirection, Unworkable, Uuid, WorldContext, alarm_params,
-    awaits_boot_announce, drives_by_release, hold_let_on, joins_links, may_be_sent, stands_still,
-    whole_link,
+    BTreeMap, BTreeSet, BlockedWork, ChargeStage, DISPATCH_REFUSED_CODE, DispatchIntent,
+    EquipmentStep, ExecutionPlan, FleetCore, HashMap, HashSet, HeldBack, Interrupt,
+    InterruptIntent, MissingProtocol, Mission, MissionId, MissionState, NAVIGATE,
+    PORT_PROTOCOL_MISSING_CODE, Place, PlaceEstimates, PlanError, PlanRequest,
+    REFUSAL_ALARM_AFTER_MS, REFUSAL_RETRY_FIRST_MS, REFUSAL_RETRY_MAX_MS, ROBOT_PIO_MISSING_CODE,
+    ROUTE_UNAVAILABLE_CODE, Reach, Refusal, RobotInput, RobotView, SOFTWARE_UPDATE, StepKind,
+    TaskBinding, TaskId, TaskSpec, TaskState, TaskView, TransferDirection, Unworkable, Uuid,
+    WorldContext, alarm_params, awaits_boot_announce, drives_by_release, hold_let_on, joins_links,
+    may_be_sent, stands_still, whole_link,
 };
 use crate::task::RouteSent;
 use probe_fleet_interface::equipment::dock_refusal::{DEVICE_MOVES, LIFT_BETWEEN, PAYLOAD_BETWEEN};
@@ -394,6 +394,9 @@ impl FleetCore {
                 Routed::Planned(spec) => spec,
                 Routed::Failed(spec, why) => {
                     if spec.task_type == NAVIGATE {
+                        if self.has_no_way(allocation.robot_id, &spec, inputs) {
+                            held.wayless.push(allocation.task_id);
+                        }
                         held.unroutable.push((allocation.task_id, why));
                         continue;
                     }
@@ -583,6 +586,70 @@ impl FleetCore {
         self.judge_unworkable(&held.unworkable, planned);
         self.judge_unequipped(&held.unequipped, planned);
         self.judge_behind_idle(&held.behind_idle, planned, inputs);
+        self.time_blocked(held, planned);
+    }
+
+    /// Whether no way leads `robot` to the target of `spec` on the network as it is, whoever
+    /// stands on it and whatever doors are shut. One that could set off for no node at all
+    /// from where it stands is no case of it: an alarm of its own tells of that.
+    fn has_no_way(&self, robot: Uuid, spec: &TaskSpec, inputs: &[RobotInput]) -> bool {
+        let input = inputs.iter().find(|i| i.robot_id == robot && i.localized);
+        let to = spec.target.as_ref().map(TaskBinding::place);
+        let world = self.world.as_ref();
+        world
+            .zip(input)
+            .zip(to)
+            .is_some_and(|((world, input), to)| {
+                world.can_set_off(input) && world.start_toward(input, to).is_none()
+            })
+    }
+
+    /// Counts this tick into how long each work waits for what does not come by itself
+    /// ([`BlockedWork`]). Decided otherwise once, it is counted anew.
+    fn time_blocked(&mut self, held: &HeldBack, planned: &HashSet<Uuid>) {
+        let now = self.clock.sim_time_ms();
+        let unequipped = held.unequipped.iter().map(|(task, _)| *task);
+        let unequipped = unequipped.map(|task| (task, ROBOT_PIO_MISSING_CODE));
+        let wayless = held.wayless.iter();
+        let wayless = wayless.map(|task| (*task, ROUTE_UNAVAILABLE_CODE));
+        let blocked: BTreeMap<Uuid, &'static str> = unequipped.chain(wayless).collect();
+        let mut before = std::mem::take(&mut self.blocked_work);
+        before.retain(|task, work| {
+            let decided = planned.contains(task) && !held.not_yet.contains(task);
+            if blocked.get(task) != Some(&work.code) {
+                work.since_ms += now.saturating_sub(work.seen_ms);
+            }
+            work.seen_ms = now;
+            // Held for that, it is counted anew once it goes on.
+            let mission = self.mission_of_task(*task);
+            if mission.is_some_and(|m| self.held.contains_key(&m)) {
+                return false;
+            }
+            (blocked.get(task) == Some(&work.code) || !decided) && self.waits_to_start(*task)
+        });
+        for (task, code) in blocked {
+            before.entry(task).or_insert(BlockedWork {
+                code,
+                since_ms: now,
+                seen_ms: now,
+            });
+        }
+        self.blocked_work = before;
+    }
+
+    /// The code of the alarm that says why `mission` waits, where one stands for that.
+    pub(super) fn what_blocks(&self, mission: MissionId) -> Option<&'static str> {
+        let tasks = self.missions.of_id(mission)?.dag().tasks();
+        let mut waits = tasks.iter().map(|t| t.id().as_uuid());
+        waits.find_map(|task| {
+            [
+                (&self.unequipped, ROBOT_PIO_MISSING_CODE),
+                (&self.unworkable, PORT_PROTOCOL_MISSING_CODE),
+                (&self.unroutable, ROUTE_UNAVAILABLE_CODE),
+            ]
+            .into_iter()
+            .find_map(|(held, code)| held.contains(&task).then_some(code))
+        })
     }
 
     /// Which orders the work `tasks` held back is of, for the alarm that stands once over
@@ -711,8 +778,8 @@ impl FleetCore {
                     ROBOT_PIO_MISSING_CODE,
                     AlarmGrade::Warning,
                     "a pick or drop waits: its robot lacks the PIO module the port's protocol \
-                     asks for — fit the module or settle the order; the payload may be aboard, \
-                     so the work does not move to another robot",
+                     asks for — fit the module; the payload may be aboard, so the work does not \
+                     move to another robot, and is held for a person before long",
                     "fleet",
                     now_ms,
                 )
@@ -821,7 +888,8 @@ impl FleetCore {
     }
 
     /// The tasks held after this tick: those `held` now, and those held before
-    /// that this tick did not offer again and that still wait to start.
+    /// that this tick did not offer again and that still wait to start. Work held for a
+    /// person waits for them, whatever kept it from going out.
     fn still_held(
         &self,
         before: &HashSet<Uuid>,
@@ -832,6 +900,10 @@ impl FleetCore {
             .iter()
             .copied()
             .filter(|task| !planned.contains(task) && self.waits_to_start(*task))
+            .filter(|task| {
+                let mission = self.mission_of_task(*task);
+                !mission.is_some_and(|m| self.held.contains_key(&m))
+            })
             .collect();
         held.chain(waiting).collect()
     }

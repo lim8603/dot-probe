@@ -205,10 +205,32 @@ impl FleetCore {
     }
 
     /// Whether work `robot` let go of for a person waits for it (see
-    /// [`Self::kept_for_robot`]).
+    /// [`Self::kept_for_robot`]), or work it has the payload of, or may have.
     fn work_waits_for(&self, robot: Uuid) -> bool {
         let mut kept = self.kept_for_robot.iter();
         kept.any(|mission| self.mission_robot.get(mission) == Some(&robot))
+            || self.waits_with_payload(robot)
+    }
+
+    /// Whether `robot` has the payload of work, or may have, of which nothing is out with it:
+    /// it finished a leg, and the next waits for it. Held, that waits for a person.
+    fn waits_with_payload(&self, robot: Uuid) -> bool {
+        self.missions.iter().any(|mission| {
+            let id = mission.id();
+            self.mission_robot.get(&id) == Some(&robot)
+                && Self::between_tries(mission)
+                && !self.held.contains_key(&id)
+                && !self.withdrawn.contains_key(&id)
+                && !self.may_be_had(id)
+                && self.may_carry(id).is_some()
+        })
+    }
+
+    /// Whether `input`'s robot takes no work, so that what waits for it ([`Self::work_waits_for`])
+    /// waits for as long as that lasts: people have it, the site switched it off, or it says
+    /// that it is not ready.
+    fn takes_none(&self, input: &RobotInput) -> bool {
+        !input.available || !self.overrides.robot_available(input.robot_id)
     }
 
     /// Whether `robot`, which stalls, drives restored work the fleet kept no route for.
@@ -237,7 +259,9 @@ impl FleetCore {
     /// Watched = the fleet holds a route for the robot, or a move it holds back
     /// while the robot's first leg is held, or the drive shadow holds it on the way of work
     /// taken away from it (see [`Self::waits_to_set_off`]), or a person has the robot while
-    /// work it let go of for that waits for it. Left out while the robot works at a place
+    /// work it let go of for that waits for it, or it takes no work while the next leg of what
+    /// it has the payload of does: that people have a robot is no alarm, and that a payload
+    /// goes nowhere for it is one. Left out while the robot works at a place
     /// on automatic (it stands there by design, and its own step limits watch the
     /// handshake; people having taken it over, those stand still, and it waits with its
     /// work in hand), charges (it has no way to drive, and the charge's
@@ -329,7 +353,8 @@ impl FleetCore {
         (self.routes.contains_key(&robot)
             || self.drives_unheld_release(input) && self.on_live_work(input)
             || self.waits_to_set_off(robot)
-            || taken_over && self.work_waits_for(robot))
+            || taken_over && self.work_waits_for(robot)
+            || self.takes_none(input) && self.waits_with_payload(robot))
             && (input.run_state != RobotRunState::Working || taken_over)
             && !self.at_its_charge(input)
             && !input.silent
@@ -354,6 +379,9 @@ impl FleetCore {
             self.drive_watch.remove(&robot);
             return None;
         }
+        // Nor is one blocked on a way that takes no work at all.
+        let taken_over = !input.automatic && !input.mode_unsaid
+            || self.takes_none(input) && self.waits_with_payload(robot);
         let now_ms = self.clock.sim_time_ms();
         let here = DriveWatch {
             task: self
@@ -374,7 +402,6 @@ impl FleetCore {
             (at, was) => at != was,
         };
         let new_task = watch.task != here.task;
-        let taken_over = !input.automatic && !input.mode_unsaid;
         let mut blocked = watch
             .blocked
             .filter(|b| !new_task && !taken_over && !b.left_by(here.at));

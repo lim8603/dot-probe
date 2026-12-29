@@ -15,7 +15,7 @@ use super::{
 use super::DestinationRefusal;
 use super::destination::Delivery;
 use crate::order_manager::{action_at, drive_to};
-use crate::payload_hold::{PayloadFound, RefusedWork};
+use crate::payload_hold::{HoldRefusal, PayloadFound, RefusedWork};
 use probe_fleet_interface::equipment::dock_refusal::{
     ALREADY_CARRYING, LIFT_BETWEEN, NOTHING_TO_HAND_OVER, PAYLOAD_BETWEEN,
 };
@@ -135,6 +135,7 @@ impl FleetCore {
             unread,
             mismatched,
             refused,
+            blocked_by: None,
             word_to_come: false,
         };
         // What was read since the hold before, if there was one, is taken up now.
@@ -195,6 +196,112 @@ impl FleetCore {
             );
         }
         interrupts
+    }
+
+    /// Holds each mission whose robot has its payload aboard, or may, and that has lacked what
+    /// does not come by itself for [`REFUSAL_HOLD_AFTER_MS`] ([`BlockedWork`]). Waiting does
+    /// not help it, and the upstream may not withdraw its order.
+    ///
+    /// Work that waits for anything else is not held by the clock, as it may go on at any
+    /// moment and would then wait for a person: they have it held ([`Self::hold_by_person`]).
+    ///
+    /// [`BlockedWork`]: super::BlockedWork
+    pub(super) fn hold_blocked_work(&mut self) {
+        let long = self.blocked_work.iter();
+        let long = long.filter(|(_, w)| {
+            let lasted_ms = w.seen_ms.saturating_sub(w.since_ms);
+            lasted_ms >= REFUSAL_HOLD_AFTER_MS
+        });
+        let work = long.filter_map(|(task, w)| Some((self.mission_of_task(*task)?, w.code)));
+        let work = work.filter(|(mission, _)| {
+            !self.held.contains_key(mission)
+                && !self.withdrawn.contains_key(mission)
+                && !self.may_be_had(*mission)
+                && self.may_carry(*mission).is_some()
+        });
+        for (mission, code) in work.collect::<Vec<_>>() {
+            tracing::warn!(%mission, code, "work whose robot may carry the payload lacks what does not come by itself");
+            let (cause, outcome) = (EndReason::TaskFailed, HeldOutcome::MissionFailed);
+            // Nothing of it is out: it could not be sent.
+            self.try_hold(mission, cause, outcome);
+            if let Some(hold) = self.held.get_mut(&mission) {
+                hold.blocked_by = Some(code.to_owned());
+            }
+        }
+    }
+
+    /// Holds `mission` for a person who asks for it: they resume it, send it elsewhere or
+    /// settle it, and until then it does not go on, whatever becomes of its robot. Returns the
+    /// robot, and the `(robot, task)` pairs to be stopped.
+    ///
+    /// The upstream may not withdraw an order whose payload is, or may be, aboard, so where
+    /// such work waits for its robot, for as long as that takes, this is how a person ends
+    /// it. It goes by the same judgement ([`Self::may_carry`]), so that no work is left that
+    /// neither may end. It stops no robot at its work, which an emergency stop is for: held is
+    /// only what no robot has, or one nobody hears, which stops once it is heard.
+    ///
+    /// # Errors
+    /// [`HoldRefusal`]. Nothing is changed then.
+    pub fn hold_by_person(
+        &mut self,
+        mission: Uuid,
+        inputs: &[RobotInput],
+    ) -> Result<(Uuid, Vec<(Uuid, Uuid)>), HoldRefusal> {
+        let id = MissionId::from_uuid(mission);
+        let robot = self.may_be_held(id, inputs)?;
+        let blocked_by = self.what_blocks(id);
+        let (cause, outcome) = (EndReason::OperatorCancel, HeldOutcome::MissionFailed);
+        let stops = self.try_hold(id, cause, outcome);
+        let stops = stops.ok_or(HoldRefusal::NothingAboard)?;
+        if let Some(hold) = self.held.get_mut(&id) {
+            hold.blocked_by = blocked_by.map(str::to_owned);
+        }
+        self.signal_order_holds();
+        tracing::info!(%mission, %robot, "a person has the mission held");
+        Ok((robot, stops))
+    }
+
+    /// The robot of `mission`, where a person may have it held ([`Self::hold_by_person`]).
+    fn may_be_held(&self, mission: MissionId, inputs: &[RobotInput]) -> Result<Uuid, HoldRefusal> {
+        if self.held.contains_key(&mission) {
+            return Err(HoldRefusal::AlreadyHeld);
+        }
+        if self.live_of(&[mission]).is_empty() || self.orders.record_of_mission(mission).is_none() {
+            return Err(HoldRefusal::Unknown);
+        }
+        if self.withdrawn.contains_key(&mission) {
+            return Err(HoldRefusal::BeingCancelled);
+        }
+        let (robot, _) = self.may_carry(mission).ok_or(HoldRefusal::NothingAboard)?;
+        // One not heard since a restart is no robot gone quiet: it may say in a moment that it
+        // is at the work, and the work of one that never does is held by itself.
+        let input = inputs.iter().find(|i| i.robot_id == robot && !i.silent);
+        let says = |i: &RobotInput| i.said_on().is_some_and(|t| self.is_or_was_of(mission, t));
+        if input.is_some_and(|i| self.may_be_had(mission) || says(i)) {
+            return Err(HoldRefusal::AtWork);
+        }
+        Ok(robot)
+    }
+
+    /// Fails where the upstream may not withdraw an order and a person has no way to end it
+    /// either: its work is not held, and may not be. Every tick of every test of this crate
+    /// goes through it. A robot heard at its work comes to an end of that.
+    #[cfg(test)]
+    pub(super) fn witness_ways_to_end(&self, inputs: &[RobotInput]) {
+        for mission in self.missions.iter().filter(|m| !m.state().is_terminal()) {
+            let id = mission.id();
+            if self.orders.record_of_mission(id).is_none()
+                || self.held.contains_key(&id)
+                || self.payload_of(id).is_none()
+            {
+                continue;
+            }
+            let way = self.may_be_held(id, inputs);
+            assert!(
+                matches!(way, Ok(_) | Err(HoldRefusal::AtWork)),
+                "mission {id} may be neither withdrawn nor held: {way:?}"
+            );
+        }
     }
 
     /// The robot that carries, or may carry, the payload of `mission`, with whether it is
@@ -289,13 +396,13 @@ impl FleetCore {
     }
 
     /// The pick or drop held `mission` stopped in: the one it would do next, where that went
-    /// out already or is what the robot refused, or the one done last where that is in doubt
-    /// ([`Self::step_in_doubt`], [`Self::drop_in_doubt`]).
+    /// out already or is what the robot refused or could not be sent, or the one done last
+    /// where that is in doubt ([`Self::step_in_doubt`], [`Self::drop_in_doubt`]).
     fn stopped_step(&self, mission: MissionId, robot: Uuid) -> Option<&Task> {
         let hold = self.held.get(&mission);
-        let refused = hold.is_some_and(|hold| hold.refused.is_some());
+        let of_it = hold.is_some_and(Hold::is_of_next_step);
         let next = self.missions.of_id(mission);
-        next.and_then(|next| crate::payload_hold::stopped_handover(next, refused))
+        next.and_then(|next| crate::payload_hold::stopped_handover(next, of_it))
             .or_else(|| self.step_in_doubt(mission, robot))
             .or_else(|| self.drop_in_doubt(mission))
     }
@@ -546,6 +653,7 @@ impl FleetCore {
                 unread: false,
                 mismatched: false,
                 refused: None,
+                blocked_by: None,
                 word_to_come: false,
             };
             if let Some(stop) = stop.filter(|_| judgement != PayloadJudgement::Absent) {
@@ -619,6 +727,7 @@ impl FleetCore {
                             .pick_in_doubt(*mission, hold.robot)
                             .is_some_and(|_| hold.may_go_on_once_picked_again()),
                     refused_reason: hold.refused.as_ref().map(|r| r.reason.clone()),
+                    blocked_by: hold.blocked_by.clone(),
                     can_redirect: if hold.of_identity() {
                         hold.judgement == PayloadJudgement::Present
                             && self.what_puts_it_down(*mission).is_some()
@@ -1600,9 +1709,9 @@ impl FleetCore {
     /// wrong. It does not close the hold, which would end the order with its
     /// payload unaccounted for; a person settles that.
     ///
-    /// A reading says nothing to a pick the robot refused for it, or refused without ever
-    /// having started one: whether what it reads is the payload of the order is what a person
-    /// is to say, and taken for that it would have the pick be done.
+    /// A reading says nothing to a pick the robot refused for it, or one that never went out:
+    /// whether what it reads is the payload of the order is what a person is to say, and taken
+    /// for that it would have the pick be done.
     pub(super) fn learn_load_of_holds(&mut self, inputs: &[RobotInput]) {
         let read: Vec<(MissionId, Uuid, bool)> = self
             .held
@@ -1618,12 +1727,11 @@ impl FleetCore {
                 let load = robot
                     .reported_load
                     .filter(|_| robot.reported_task.is_none())?;
-                let no_word = |refused: &RefusedWork| {
-                    let live = self.missions.of_id(*mission);
-                    refused.reason == ALREADY_CARRYING
-                        || live.is_some_and(crate::payload_hold::has_yet_to_pick)
-                };
-                if load && hold.refused.as_ref().is_some_and(no_word) {
+                let live = self.missions.of_id(*mission);
+                let no_pick = || live.is_some_and(crate::payload_hold::has_yet_to_pick);
+                let mut refused = hold.refused.iter();
+                let for_it = refused.any(|refused| refused.reason == ALREADY_CARRYING);
+                if load && (for_it || hold.is_of_next_step() && no_pick()) {
                     return None;
                 }
                 (load != known).then_some((*mission, hold.robot, load))
@@ -1837,7 +1945,7 @@ impl FleetCore {
     /// ([`Self::step_in_doubt`], [`Self::drop_in_doubt`]: that the payload is aboard is
     /// against a drop, and not for it); any other waits for a person. So does work its robot kept
     /// refusing: sent again by itself it would be refused and held again, and nobody would
-    /// have the time to see to it.
+    /// have the time to see to it. So does work that could not go out to it.
     ///
     /// The robot's circuit breaker keeps its count: work that fails each time it goes on trips
     /// it in the end, and a person is called.
@@ -1869,6 +1977,7 @@ impl FleetCore {
                 let found = self.missions.of_id(mission);
                 found.is_some_and(crate::payload_hold::goes_on_alone)
                     && !refused
+                    && hold.blocked_by.is_none()
                     && self.step_in_doubt(mission, hold.robot).is_none()
                     && self.drop_in_doubt(mission).is_none()
             };
@@ -1919,6 +2028,8 @@ fn why_not(hold: &Hold) -> HoldError {
 mod grounds_tests;
 #[cfg(test)]
 mod refusal_tests;
+#[cfg(test)]
+mod stuck_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

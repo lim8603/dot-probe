@@ -779,6 +779,17 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
   한도는 시계가 아니라 **거절로** 넘는다: 한도에 닿으면 기다림이 남았어도 한 번 더 묻고, 그때도 거절하면 보류한다. 세지 않는 시간 = 일을 내주지 않았거나 정하고도 내보내지 못한 동안(길이 비지 않음 · 원장이 밀림) · 로봇이 일을 받을 수 없던 동안(무응답 · 비상정지 · 알람). 돌아와 같은 까닭으로 거절하면 이어서 세고 다른 까닭이면 새로 센다. 예외 = 도크에서 나오지 않는 까닭 셋(`DEVICE_MOVES` · `LIFT_BETWEEN` · `PAYLOAD_BETWEEN`)은 로봇이 그 거절로 스스로 서므로 선 동안도 센다. 까닭을 가리지 않고 이어 세는 것은 로봇이 줄곧 일을 받을 수 있던 동안뿐이다.
 
   관제는 이 까닭들을 글자 그대로 알아본다(`probe-fleet-interface` `dock_refusal`). 문구를 바꾸면 계약 변경이다.
+
+  **보내지 못해 막힌 짐 실린 일** — 거절이 아니라 관제가 내보내지 못하는 일이다. 상위가 취소할 수 없는 일에는 언제나 사람이 끝낼 길이 있다.
+
+  | 막힌 까닭 | 하는 일 |
+  |---|---|
+  | 기다려도 풀리지 않음 — PIO 모듈이 없음(`fleet_robot_pio_missing`) · 목적지까지 길 자체가 없음(`fleet_route_unavailable`) | 60 s 뒤 보류(원인 `task_failed` · 보류 행 `blocked_by` = 그 알람 코드). 다른 로봇 · 닫힌 문 때문에 기다리는 것과 로봇이 갈 수 없던 동안은 세지 않는다. 길을 다시 찾으면 새로 센다. 서면 그 일의 알람은 내려간다 |
+  | 그 밖의 모든 것 — 비상정지 · 고장 · 무응답 · 위치 상실 · 수동 · 운영 해제 · 규약 본문 없음(`fleet_port_protocol_missing`) 등 | 시간으로 보류하지 않는다. 사람이 `POST /missions/{id}/hold` 로 보류한다(원인 `operator_cancel` · 그때 서 있던 알람이 있으면 `blocked_by`) |
+
+  `POST /missions/{id}/hold` — 본문 없음 · 권한과 기록은 `/resume` 과 같다(원장 사건 `PayloadHeld` 에 누가 · 언제). 받는 조건 = 짐이 실렸을 수 있음 · 아직 보류 · 취소 처리 중이 아님 · 로봇이 그 일을 하고 있지 않음(나간 태스크가 없거나, 로봇이 들리지 않음). 아니면 409 와 코드 `fleet.mission_already_held` · `fleet.mission_being_cancelled` · `fleet.mission_without_payload` · `fleet.mission_under_way`, 그런 임무가 없으면 404 `fleet.unknown_mission`. 일하는 로봇을 세우는 길이 아니다(그것은 비상정지다). 들리지 않던 로봇이 돌아오면 그 태스크를 멈추라고 다시 알리고, 그동안 끝낸 받기 · 놓기는 그대로 받아들인다. 보류되면 로봇이 돌아와도 저절로 이어 가지 않고, 관제가 다시 켜져도 남는다.
+
+  짐을 실은 로봇이 일을 받지 못하는 채(수동 · 운영 해제 · 준비 안 됨) 다음 구간이 기다리면, 이동 정체 한도(기본 30 s) 뒤 `robot_drive_stalled`(Warning)가 선다. 수동 자체는 알람이 아니며, 로봇의 고장 · 작업을 막는 알람 · 무응답이 이미 말하는 정지는 두 번 말하지 않는다.
 - **콘솔 프레임** — `RobotLive.intake` = 지금 새 일을 못 받는 이유(ADR-088 D2). `refused` 는 사유 낱말 목록이다. 먼저 로봇 상태 사유가 많아야 하나(`silent` · `settling` · `no_handover` · `initializing` · `not_automatic` · `emergency_stop` · `fault` · `alarm:<코드>` · `not_localized` = 로봇이 위치를 모른다고 알림 — 작업을 막는 알람이 있으면 그 사유가 먼저) 오고, 이어서 관제 판정(`contract_unsupported` · `layout_mismatch` · `clock_off` · `payload_mismatch`)이 온다. 비어 있으면 막는 것이 없다. 쥔 작업은 사유가 아니며(그 작업 때문에 알람 사유가 가려지지 않는다), 운영 투입 해제(`enabled`)는 자기 칸에 있다. `missing_capabilities` = 로스터에는 있는데 신고에 없는 부착물 능력(그 능력이 필요한 일만 제외). `not_judged` = 관제가 판정할 입력이 없는 항목(`contract` · `layout` · `clock` · `payload` · `capabilities`) — `refused` 에 없다고 맞음이 아니다. 계약 · 부착물 능력은 로봇의 신고가, 레이아웃은 관제가 든 레이아웃과 로봇이 알리는 레이아웃이, 시간은 프레임의 시각이, 짐은 읽히는 적재 센서가 있고 하는 일이 없어야 판정한다. 첫 판정 전에는 다섯 다. `contract_version` = 이번 부팅의 신고 계약 판 · `null` = 신고 없는 로봇(인계도 판정하지 않음). `intake` 자체의 `null` = 칸이 생기기 전의 되감기 프레임.
 - **시계 문턱** = `GET` / `PUT /config/clock-tolerance`(관리자 이상이 바꾼다) — `warn_ms` 기본 1000 · `error_ms` 기본 5000(솔루션의 호스트 허용 오차와 같은 값 · 둘 다 100 – 3600000 · `warn_ms` ≤ `error_ms`). 관제가 저장하고 다음 틱부터 그 값으로 판정한다. 오류 문턱이 3 분 이어지면 `clock_off`(ADR-088 D3).
 

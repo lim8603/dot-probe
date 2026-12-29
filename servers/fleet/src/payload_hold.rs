@@ -371,6 +371,10 @@ pub struct Hold {
     /// What the robot kept refusing, where that is what held the work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<RefusedWork>,
+    /// The code of the alarm that said why the work did not go out to its robot, where one
+    /// stood for that as it was held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_by: Option<String>,
     /// The robot was on the work, or not heard, as of the latest tick. How its step
     /// ended may come a tick behind the state that shows it off the work.
     #[serde(skip)]
@@ -400,6 +404,13 @@ impl Hold {
                     | EndReason::RestoredUnclaimed
                     | EndReason::SolutionStop
             )
+    }
+
+    /// Whether what holds the work is its next step, which the robot refused or was never
+    /// sent, and not one that stopped on its way.
+    #[must_use]
+    pub(crate) const fn is_of_next_step(&self) -> bool {
+        self.refused.is_some() || self.blocked_by.is_some()
     }
 
     /// Whether the robot waits, its order still under way for the upstream, for a word of
@@ -614,6 +625,27 @@ pub enum HoldError {
     /// leads there, or that robot has not been heard to say.
     #[error("the robot cannot put the payload down there, or has no way there")]
     CannotPutDownThere,
+}
+
+/// Why the work of an order is not held as a person asks. Nothing is changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum HoldRefusal {
+    /// No unfinished work of an order has that id.
+    #[error("no unfinished mission of an order has that id")]
+    Unknown,
+    /// It is held already.
+    #[error("the mission is held already; resume or settle it")]
+    AlreadyHeld,
+    /// It was taken away, and ends once its robot says what became of it.
+    #[error("the mission is being cancelled; it ends once its robot has let go of it")]
+    BeingCancelled,
+    /// No robot has its payload, or may have: whoever ordered it may withdraw it.
+    #[error("no payload of it is aboard a robot; withdraw the order instead")]
+    NothingAboard,
+    /// Its robot is heard and has the work, or may have. A robot at work is stopped by an
+    /// emergency stop, not by this.
+    #[error("the robot is at the work; stop the robot first if it is not to go on")]
+    AtWork,
 }
 
 /// A held mission a person sent on to another place. Its robot runs it again,

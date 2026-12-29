@@ -257,6 +257,15 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<Vec<crate::wire::HeldMission>>,
     },
+    /// Hold a mission whose robot carries, or may carry, the payload, for a person who asks.
+    HoldMission {
+        /// The mission.
+        mission_id: Uuid,
+        /// Who acts, when this fleet keeps a ledger.
+        record: Option<ActRecord>,
+        /// The robot and the mission's order, or why it is not held.
+        reply: oneshot::Sender<Result<HeldAct<Uuid>, crate::payload_hold::HoldRefusal>>,
+    },
     /// Resume a held mission on the same robot.
     ResumeHeld {
         /// Held mission id.
@@ -1445,6 +1454,9 @@ async fn apply_hold_command(
         ServerCommand::HeldMissions { reply } => {
             let _ = reply.send(runtime.held_missions());
         }
+        command @ ServerCommand::HoldMission { .. } => {
+            apply_hold_request(runtime, command, outbox).await;
+        }
         ServerCommand::ResumeHeld {
             mission_id,
             found,
@@ -1517,6 +1529,35 @@ async fn apply_hold_command(
         }
         _ => {}
     }
+}
+
+/// A person has a mission held.
+async fn apply_hold_request(
+    runtime: &mut FleetRuntime,
+    command: ServerCommand,
+    outbox: Option<&mut crate::ledger_outbox::OutboxHandle>,
+) {
+    let ServerCommand::HoldMission {
+        mission_id,
+        record,
+        reply,
+    } = command
+    else {
+        return;
+    };
+    let done = runtime.hold_by_person(mission_id).await;
+    if let Ok(held) = &done {
+        hand_over_act(
+            outbox,
+            record,
+            held.order,
+            crate::ledger::EVENT_PAYLOAD_HELD,
+            serde_json::json!({
+                "mission_id": mission_id, "robot_id": held.result, "cause": held.cause
+            }),
+        );
+    }
+    let _ = reply.send(done);
 }
 
 /// A person settling what they found on site: where a payload is, on a held
@@ -1854,6 +1895,7 @@ async fn apply_command(
         | ServerCommand::WorldStatus { .. }
         | ServerCommand::WithdrawWorld { .. }) => apply_world_command(runtime, command),
         command @ (ServerCommand::HeldMissions { .. }
+        | ServerCommand::HoldMission { .. }
         | ServerCommand::ResumeHeld { .. }
         | ServerCommand::EnterPayloadId { .. }
         | ServerCommand::RedirectHeld { .. }
@@ -5033,6 +5075,10 @@ pub fn ws_router(
             get(order_endings_handler).options(world_preflight),
         )
         .route(
+            "/missions/{id}/hold",
+            post(hold_mission_handler).options(world_preflight),
+        )
+        .route(
             "/missions/{id}/resume",
             post(resume_held_handler).options(world_preflight),
         )
@@ -5341,6 +5387,7 @@ async fn order_endings_handler(
     };
     let count = |n: i64| u64::try_from(n).unwrap_or(0);
     let act = |kind: &str| match kind {
+        crate::ledger::EVENT_PAYLOAD_HELD => "held",
         crate::ledger::EVENT_PAYLOAD_RESUMED => "resumed",
         crate::ledger::EVENT_PAYLOAD_SETTLED => "settled",
         _ => "redirected",
@@ -5430,6 +5477,55 @@ async fn recorded_status(recorded: Option<oneshot::Receiver<()>>, id: Uuid) -> S
     } else {
         tracing::warn!("{id}: the act is carried out, but the ledger has not recorded it yet");
         StatusCode::ACCEPTED
+    }
+}
+
+/// `POST /missions/{id}/hold` — a person has work held whose payload is, or may be, aboard
+/// a robot that is not at it: nobody else may end its order, and held it is resumed, sent
+/// elsewhere or settled. Any access token.
+async fn hold_mission_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(mission_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    use crate::payload_hold::HoldRefusal;
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => return token_refused(e),
+    };
+    let (record, recorded) = act_record(&state.intake, &claims);
+    let (tx, rx) = oneshot::channel();
+    let asked = ServerCommand::HoldMission {
+        mission_id,
+        record,
+        reply: tx,
+    };
+    if state.commands.send(asked).await.is_err() {
+        return not_answering("fleet loop is not running");
+    }
+    match rx.await {
+        Ok(Ok(HeldAct { result: robot, .. })) => {
+            let status = recorded_status(recorded, mission_id).await;
+            let robot_id = robot.to_string();
+            let body = crate::wire::MissionPutOnHold { robot_id };
+            with_cors((status, axum::Json(body)).into_response())
+        }
+        Ok(Err(refusal)) => {
+            let (status, code) = match refusal {
+                HoldRefusal::Unknown => (StatusCode::NOT_FOUND, codes::UNKNOWN_MISSION),
+                HoldRefusal::AlreadyHeld => (StatusCode::CONFLICT, codes::MISSION_ALREADY_HELD),
+                HoldRefusal::BeingCancelled => {
+                    (StatusCode::CONFLICT, codes::MISSION_BEING_CANCELLED)
+                }
+                HoldRefusal::NothingAboard => {
+                    (StatusCode::CONFLICT, codes::MISSION_WITHOUT_PAYLOAD)
+                }
+                HoldRefusal::AtWork => (StatusCode::CONFLICT, codes::MISSION_UNDER_WAY),
+            };
+            refuse(status, ErrorBody::coded(code, refusal.to_string()))
+        }
+        Err(_) => not_answering("fleet loop is not running"),
     }
 }
 

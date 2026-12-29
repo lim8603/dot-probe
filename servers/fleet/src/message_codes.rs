@@ -30,6 +30,16 @@ pub const NO_ESTOP_RELEASED: &str = "fleet.no_estop_released";
 pub const ESTOP_UNREAD: &str = "fleet.estop_unread";
 /// The mission is not held, or not any more.
 pub const MISSION_NOT_HELD: &str = "fleet.mission_not_held";
+/// No unfinished mission of an order has that id.
+pub const UNKNOWN_MISSION: &str = "fleet.unknown_mission";
+/// The mission is held already.
+pub const MISSION_ALREADY_HELD: &str = "fleet.mission_already_held";
+/// The mission is being cancelled, and waits for its robot.
+pub const MISSION_BEING_CANCELLED: &str = "fleet.mission_being_cancelled";
+/// No payload of the mission is aboard a robot: its order is withdrawn, not held.
+pub const MISSION_WITHOUT_PAYLOAD: &str = "fleet.mission_without_payload";
+/// The robot is at the mission, or may be: it is not held.
+pub const MISSION_UNDER_WAY: &str = "fleet.mission_under_way";
 /// The held order is not wanted any more: it is settled, not resumed.
 pub const MISSION_NOT_RESUMABLE: &str = "fleet.mission_not_resumable";
 /// The payload aboard is not the one the order names: it is sent elsewhere or settled.
@@ -108,6 +118,11 @@ pub const ALL: &[&str] = &[
     NO_ESTOP_RELEASED,
     ESTOP_UNREAD,
     MISSION_NOT_HELD,
+    UNKNOWN_MISSION,
+    MISSION_ALREADY_HELD,
+    MISSION_BEING_CANCELLED,
+    MISSION_WITHOUT_PAYLOAD,
+    MISSION_UNDER_WAY,
     MISSION_NOT_RESUMABLE,
     PAYLOAD_MISMATCHED,
     PAYLOAD_ID_UNREAD,

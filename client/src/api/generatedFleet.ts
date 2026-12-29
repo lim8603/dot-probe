@@ -298,6 +298,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/missions/{id}/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /missions/{id}/hold` — a person has work held whose payload is, or may be, aboard a
+         *     robot that is not at it, or is not heard. It does not go on by itself then: it is resumed,
+         *     sent elsewhere or settled. Any access token.
+         */
+        post: operations["hold_mission_doc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/missions/{id}/payload-id": {
         parameters: {
             query?: never;
@@ -1985,7 +2006,7 @@ export interface components {
         HaMode: "off" | "external" | "builtin";
         /** @description People's acts on held orders alike. */
         HeldActCount: {
-            /** @description `resumed` · `settled` · `redirected`. */
+            /** @description `held` · `resumed` · `settled` · `redirected`. */
             act: string;
             /**
              * @description What held the order (`emergency_stop`, `circuit_breaker`, …); absent for
@@ -2004,6 +2025,13 @@ export interface components {
          *     Its order counts as held while any of its missions is.
          */
         HeldMission: {
+            /**
+             * @description The code of the alarm that said why the work did not go out to its robot as it was
+             *     held: `fleet_robot_pio_missing` · `fleet_route_unavailable` ·
+             *     `fleet_port_protocol_missing`. Resumed with that as it was, the work waits again.
+             *     Absent where none stood for it.
+             */
+            blocked_by?: string | null;
             /**
              * @description Whether `/resume` takes `between`: the robot, and the protocol of the port it stopped
              *     at, finish a transfer from midway.
@@ -2340,7 +2368,7 @@ export interface components {
          * @description The code of a message worded in the operator's language. See ADR-076.
          * @enum {string}
          */
-        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.mission_not_resumable" | "fleet.payload_mismatched" | "fleet.payload_id_unread" | "fleet.no_payload_id_awaited" | "fleet.payload_not_aboard" | "fleet.payload_read_aboard" | "fleet.transfer_not_midway" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.payload_not_confirmed_aboard" | "fleet.cannot_put_down_there" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.link_drop_gap_over_offline" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
+        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.unknown_mission" | "fleet.mission_already_held" | "fleet.mission_being_cancelled" | "fleet.mission_without_payload" | "fleet.mission_under_way" | "fleet.mission_not_resumable" | "fleet.payload_mismatched" | "fleet.payload_id_unread" | "fleet.no_payload_id_awaited" | "fleet.payload_not_aboard" | "fleet.payload_read_aboard" | "fleet.transfer_not_midway" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.payload_not_confirmed_aboard" | "fleet.cannot_put_down_there" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.link_drop_gap_over_offline" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
         /** @description One active mission, as the console's mission lane lists it. */
         MissionLive: {
             /**
@@ -2367,6 +2395,11 @@ export interface components {
              *     unassigned count reads.
              */
             waiting_for_robot: boolean;
+        };
+        /** @description `POST /missions/{id}/hold` response. */
+        MissionPutOnHold: {
+            /** @description The robot that carries, or may carry, the payload. */
+            robot_id: string;
         };
         /**
          * @description The settings by group. A group is taken or refused whole; of the alarms, each
@@ -4980,6 +5013,72 @@ export interface operations {
             };
             /** @description Missing, invalid, or non-access bearer token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The fleet loop is not running */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    hold_mission_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Mission id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Held. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MissionPutOnHold"];
+                };
+            };
+            /** @description Carried out, but the ledger has not recorded it yet; the record follows once it does */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No unfinished mission of an order has that id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Held already, being cancelled, with no payload aboard a robot (the order is withdrawn instead), or its robot is heard and at the work */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

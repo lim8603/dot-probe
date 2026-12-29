@@ -856,6 +856,9 @@ const ANSWERED: &str = "EXISTS (SELECT 1 FROM ledger.order_events s \
                    IS NOT DISTINCT FROM c.body->>'message_id')) \
      OR COALESCE(o.bindings @? $2::jsonpath, false)";
 
+/// A person had work with its payload aboard held: the event carries who.
+pub const EVENT_PAYLOAD_HELD: &str = "PayloadHeld";
+
 /// A person resumed a held order (TASK-169): the event carries who.
 pub const EVENT_PAYLOAD_RESUMED: &str = "PayloadResumed";
 
@@ -1357,6 +1360,7 @@ impl Ledger {
         )
         .bind(days)
         .bind([
+            EVENT_PAYLOAD_HELD,
             EVENT_PAYLOAD_RESUMED,
             EVENT_PAYLOAD_SETTLED,
             EVENT_PAYLOAD_REDIRECTED,
