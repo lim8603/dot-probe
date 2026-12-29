@@ -24,6 +24,12 @@ class Verdicts(unittest.TestCase):
         for table in ("orders", "order_events", "robot_payload", "fleet_state", "payload_moves"):
             self.assertEqual(len(drill.judge_silent([*quiet, (OLD, table, 1)], OLD)), 1, table)
 
+    def test_what_is_committed_late_counts_whenever_it_was_written(self):
+        before = {(OLD, "orders"): 3, (NEW, "orders"): 1}
+        self.assertEqual(drill.committed_since(before, before), [])
+        after = before | {(OLD, "orders"): 4, (OLD, "fleet_state"): 2}
+        self.assertEqual(drill.committed_since(before, after), [(OLD, "orders", 1), (OLD, "fleet_state", 2)])
+
     def test_an_ended_order_stays_as_it_ended(self):
         before = {"a": "completed", "b": "failed", "c": "processing"}
         self.assertEqual(drill.judge_kept(before, before | {"c": "completed"}), [])

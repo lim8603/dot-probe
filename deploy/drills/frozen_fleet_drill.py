@@ -156,8 +156,7 @@ def fresh_ledger() -> None:
 
 def note_writers() -> int:
     """Has the database note who writes each row of the ledger; how many tables it notes."""
-    sql("CREATE TABLE public.writes (at timestamptz NOT NULL DEFAULT clock_timestamp(), "
-        "who text NOT NULL, tab text NOT NULL)")
+    sql("CREATE TABLE public.writes (who text NOT NULL, tab text NOT NULL)")
     sql("CREATE FUNCTION public.note_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
         "INSERT INTO public.writes (who, tab) VALUES (current_setting('application_name'), TG_TABLE_NAME); "
         "RETURN NULL; END $$")
@@ -171,9 +170,16 @@ def note_writers() -> int:
     return len(tables)
 
 
-def writes_since(at: str) -> list[tuple[str, str, int]]:
-    rows = sql(f"SELECT who, tab, count(*) FROM public.writes WHERE at > '{at}' GROUP BY 1, 2 ORDER BY 1, 2")
-    return [(w, t, int(n)) for w, t, n in (row.split("|") for row in rows.splitlines() if row)]
+def written() -> dict[tuple[str, str], int]:
+    """The rows committed so far, by who wrote them and to which table."""
+    rows = sql("SELECT who, tab, count(*) FROM public.writes GROUP BY 1, 2 ORDER BY 1, 2")
+    return {(w, t): int(n) for w, t, n in (row.split("|") for row in rows.splitlines() if row)}
+
+
+def committed_since(before: dict, after: dict) -> list[tuple[str, str, int]]:
+    """What came to be committed between two looks. Told by what shows, not by when it was
+    written: a write under way as its fleet froze was made before, and is committed after."""
+    return [(w, t, n - before.get((w, t), 0)) for (w, t), n in after.items() if n > before.get((w, t), 0)]
 
 
 def states() -> dict[str, str]:
@@ -229,10 +235,11 @@ def order_service(side: str, method: str, body: dict) -> dict | None:
 # --- the scenes --------------------------------------------------------------------------------
 
 def freeze_mid_write(side: str) -> None:
-    """Freezes the fleet of `side` while the database holds a write of its up."""
+    """Freezes the fleet of `side` while the database holds a batch of its records up at the
+    table each batch writes last, so that nothing but its commit is left for when it wakes."""
     lock = subprocess.Popen(
         ["docker", "exec", LEDGER, "psql", "-U", "probe", "-d", DB, "-c",
-         "BEGIN; LOCK TABLE ledger.orders, ledger.fleet_state IN SHARE ROW EXCLUSIVE MODE; "
+         "BEGIN; LOCK TABLE ledger.fleet_state IN SHARE ROW EXCLUSIVE MODE; "
          "SELECT pg_sleep(3); COMMIT"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -266,7 +273,7 @@ def scene(name: str, old: str, new: str, key: str, upstream: Upstream) -> None:
         step("the standby takes over", [] if took else ["it did not"], f"{time.monotonic() - began:.1f} s")
         if not took:
             raise NotReached("nothing took over")
-        since = sql("SELECT clock_timestamp()")
+        before = written()
         upstream.to = new
         time.sleep(max(0.0, FROZEN_S - (time.monotonic() - began)))
     finally:
@@ -279,7 +286,7 @@ def scene(name: str, old: str, new: str, key: str, upstream: Upstream) -> None:
     step("woken, the old one ends as one that lost its lease",
          [] if code == EXIT_LEASE_LOST else [f"exit code {code}"], f"exit code {code}")
     time.sleep(3)
-    writes = writes_since(since)
+    writes = committed_since(before, written())
     step("it writes nothing a restart reads", judge_silent(writes, who(old)), f"since the takeover: {writes}")
     if not any(w == who(new) and t == "orders" for w, t, _ in writes):
         raise NotReached("the new fleet's writes were not noted, so nothing is told of the old one's")
