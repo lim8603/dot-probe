@@ -735,6 +735,22 @@ describe('alarmSentence', () => {
   });
 });
 
+describe('slots a robot and its model do not both name', () => {
+  it('says each side only where it has some', () => {
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const said = (robot_only: string, model_only: string) =>
+        alarmSentence(tOf(lng), 'robot_deck_mismatch', { robot_only, model_only }, 'server words')!;
+      const both = said('R1, R2', 'M1');
+      expect(both, lng).toMatch(/R1, R2.*M1/);
+      const [robot, model] = [said('R1', '-'), said('-', 'M1')];
+      expect(robot, lng).toContain('R1');
+      expect(model, lng).toContain('M1');
+      expect(new Set([both, robot, model]).size, lng).toBe(3);
+      for (const text of [both, robot, model]) expect(text, lng).not.toMatch(/server words|\{\{|[:：] ?-/);
+    }
+  });
+});
+
 describe('work given out again', () => {
   const [a, b] = ['0195c1d2-0000-7000-8000-000000000001', '0195c1d2-0000-7000-8000-000000000002'];
   const nameOf = (id: string) => ({ [a]: 'AMR-1', [b]: 'AMR-2' })[id] ?? null;
