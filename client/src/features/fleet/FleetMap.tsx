@@ -67,7 +67,7 @@ import RobotPopup, { type PopupRedirect } from './RobotPopup';
 import RobotNavigation, { NAVIGATION_BOTTOM_PX } from './RobotNavigation';
 import { nearestNode } from './nearestNode';
 import SignalCard from './SignalCard';
-import { mediaOf, mediumShown, nodeNear, zoneKey, type SignalMedium, type SignalPeriod, type SignalZone } from './signalMap';
+import { mediumShown, nodeNear, zoneKey, type SignalMedium, type SignalPeriod, type SignalZone } from './signalMap';
 import { useSignalMap } from './useSignalMap';
 import { placeLabel, routeEnds } from './fleetPlaces';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
@@ -493,24 +493,20 @@ export default function FleetMap({
   const [signalDrops, setSignalDrops] = useState(false);
   const [signalZone, setSignalZone] = useState<string | null>(null);
   const signalMap = useSignalMap({ on: signalOn, solutionId, days: signalDays, withDrops: signalDrops });
-  const signalMedia = useMemo(() => mediaOf(signalMap.read?.cells ?? null), [signalMap.read]);
-  const mediumNow = mediumShown(signalMedia, signalMedium);
-  const signalZones = useMemo(
-    () => signalMap.read?.zones?.zones.filter((zone) => zone.medium === mediumNow) ?? [],
-    [signalMap.read, mediumNow],
-  );
+  const signalShown = mediumShown(signalMap.read?.map?.media ?? [], signalMedium);
   const signalMarks = useMemo(() => {
-    const { cells, drops } = signalMap.read ?? {};
-    if (!cells) return null;
+    if (!signalShown) return null;
+    const { cells, zones, drops } = signalShown;
     return {
       cellM: cells.window.cell_m,
-      cells: cells.cells.filter((cell) => cell.medium === mediumNow),
-      drops: (signalDrops ? (drops?.drops ?? []) : [])
-        .filter((drop) => drop.medium === mediumNow)
-        .map((drop) => ({ from: [drop.from_x, drop.from_y] as [number, number], to: [drop.to_x, drop.to_y] as [number, number] })),
-      picked: signalZones.find((zone) => zoneKey(zone) === signalZone) ?? null,
+      cells: cells.cells,
+      drops: (signalDrops ? (drops?.drops ?? []) : []).map((drop) => ({
+        from: [drop.from_x, drop.from_y] as [number, number],
+        to: [drop.to_x, drop.to_y] as [number, number],
+      })),
+      picked: zones.zones.find((zone) => zoneKey(zone) === signalZone) ?? null,
     };
-  }, [signalMap.read, mediumNow, signalDrops, signalZones, signalZone]);
+  }, [signalShown, signalDrops, signalZone]);
   // A robot's menu, opened on its marker by a right click or a long press, at the page point.
   const [robotMenu, setRobotMenu] = useState<{ robotId: string; x: number; y: number } | null>(null);
   // What the navigation's bottom cards take; one row until they report a wrap.
@@ -1445,14 +1441,12 @@ export default function FleetMap({
       {signalOn && !following && (
         <SignalCard
           map={signalMap}
-          media={signalMedia}
-          medium={mediumNow}
+          shown={signalShown}
           onMedium={setSignalMedium}
           days={signalDays}
           onDays={setSignalDays}
           showDrops={signalDrops}
           onShowDrops={setSignalDrops}
-          zones={signalZones}
           picked={signalZone}
           onPick={(zone: SignalZone) => {
             setSignalZone(zoneKey(zone));
