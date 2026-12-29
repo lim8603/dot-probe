@@ -59,6 +59,7 @@ import { LADEN_CANCELS, useRunningOnCancel, type LadenCancel } from './useRunnin
 
 type Payload = components['schemas']['Payload'];
 type UpsertPayload = components['schemas']['UpsertPayload'];
+type OnMismatch = components['schemas']['OnMismatch'];
 
 interface PayloadFormValues {
   name: string;
@@ -70,6 +71,10 @@ interface PayloadFormValues {
   max_exposure_secs: string;
   /** Empty = the solution policy's answer. */
   on_cancel: LadenCancel | '';
+  /** Empty = the solution policy's answer. Kept as stored until the card has a field for it. */
+  on_mismatch: OnMismatch | '';
+  /** Kept as stored until the card has a field for it. */
+  carry_unread: boolean;
   material: string;
   handling: string;
   label_rule: string;
@@ -86,6 +91,8 @@ const EMPTY_FORM: PayloadFormValues = {
   volume_m3: '',
   max_exposure_secs: '',
   on_cancel: '',
+  on_mismatch: '',
+  carry_unread: false,
   material: '',
   handling: '',
   label_rule: '',
@@ -161,6 +168,8 @@ export default function PayloadsView() {
           volume_m3: z.string(),
           max_exposure_secs: z.string(),
           on_cancel: z.enum(['', ...LADEN_CANCELS]),
+          on_mismatch: z.enum(['', 'wait', 'put_away', 'carry_on']),
+          carry_unread: z.boolean(),
           material: z.string(),
           handling: z.string(),
           label_rule: z.string(),
@@ -209,6 +218,8 @@ export default function PayloadsView() {
         volume_m3: data?.volume_m3 != null ? String(data.volume_m3) : '',
         max_exposure_secs: data?.max_exposure_secs != null ? String(data.max_exposure_secs) : '',
         on_cancel: data?.on_cancel ?? '',
+        on_mismatch: data?.on_mismatch ?? '',
+        carry_unread: data?.carry_unread ?? false,
         material: data?.material ?? '',
         handling: data?.handling ?? '',
         label_rule: data?.label_rule ?? '',
@@ -302,6 +313,8 @@ export default function PayloadsView() {
     volume_m3: optionalNumber(values.volume_m3),
     max_exposure_secs: optionalNumber(values.max_exposure_secs),
     on_cancel: values.on_cancel || null,
+    on_mismatch: values.on_mismatch || null,
+    carry_unread: values.carry_unread,
     material: values.material.trim() || null,
     // Combo values are codes and empty means none; stored values were normalized to codes, so no free text reaches the form.
     handling: asHandling(values.handling),

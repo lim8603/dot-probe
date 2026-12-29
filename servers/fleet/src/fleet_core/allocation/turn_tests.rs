@@ -209,7 +209,7 @@ impl Play {
         if let Some(trouble) = case.trouble {
             core.set_site_policy(SitePolicy {
                 min_grade: trouble.min_grade,
-                ..core.site
+                ..core.site.clone()
             });
         }
         let host = QueuedHost::new("order-sim", HostSystem::Simulator);

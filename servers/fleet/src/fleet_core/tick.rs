@@ -137,7 +137,8 @@ impl FleetCore {
 
     /// Settles the work taken away and the held work by what this tick's reports say of it,
     /// holds that of loaded robots that are gone, of those that keep refusing it and of those it
-    /// cannot go out to, and ends the orders the upstream withdrew that nothing is left to wait for. A held robot's load
+    /// cannot go out to, sends on the payloads the site has put away, and ends the orders the
+    /// upstream withdrew that nothing is left to wait for. A held robot's load
     /// is read first: it says where the payload of an order ending now is. Last the robots
     /// that go on turn to where their payloads are to go now. Returns the interrupts to
     /// deliver.
@@ -148,6 +149,7 @@ impl FleetCore {
         self.learn_who_finishes_midway(inputs);
         interrupts.extend(self.end_withdrawn_holds(inputs));
         interrupts.extend(self.hold_those_to_wait(inputs));
+        self.put_wrong_payloads_away(inputs);
         self.hold_refused_work(inputs);
         self.hold_blocked_work();
         self.forget_ids_taken_off();

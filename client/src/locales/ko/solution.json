@@ -2159,11 +2159,16 @@
           },
           "on_mismatch": {
             "label": "다른 운반물을 실었을 때",
-            "hint": "읽은 개체 ID 가 주문이 말한 것과 다를 때의 처리입니다. ID 를 읽지 못하면 이 값과 상관없이 사람의 확인을 기다립니다",
+            "hint": "읽은 개체 ID 가 주문이 말한 것과 다를 때의 처리입니다. ID 를 읽지 못한 것은 다른 운반물로 치지 않습니다. 정리 포트로 옮긴 주문은 실패로 끝나고, 정리 포트로 갈 수 없으면 대기 노드에서 기다립니다. 운반물 종류에 따로 정한 값이 있으면 그 값이 이깁니다",
             "values": {
               "wait": "대기 노드에서 둘 곳을 기다림",
+              "put_away": "정리 포트로 옮김",
               "carry_on": "원래 목적지로 그대로 나름"
             }
+          },
+          "put_away_at": {
+            "label": "정리 포트",
+            "hint": "주문의 것이 아닌 운반물을 옮겨 둘 포트의 id 입니다. 「정리 포트로 옮김」일 때 씁니다. 비우면 그런 운반물은 대기 노드에서 둘 곳을 기다립니다"
           }
         }
       },
@@ -2338,6 +2343,7 @@
       "rf_port_has_protocol": "RF 포트 규약",
       "signal_less_port_evidence": "신호 없는 이재의 근거",
       "ports_told_apart": "한 노드의 포트 구분",
+      "put_away_port_usable": "정리 포트를 쓸 수 있음",
       "instruction_targets_resolve": "작업양식 목적지 해석",
       "job_templates_have_steps": "작업양식 단계 있음",
       "background_assembles": "배경 고정 버전 · 월드 IR 조립",
@@ -2462,6 +2468,9 @@
       },
       "ports_told_apart": {
         "pass": "접점 노드를 함께 쓰는 설비 포트가 층으로 구분됩니다"
+      },
+      "put_away_port_usable": {
+        "pass": "주문의 것이 아닌 운반물을 옮겨 둘 정리 포트가 쓸 수 있는 포트입니다"
       },
       "instruction_targets_resolve": {
         "pass": "작업양식의 목적지가 모두 레이아웃에 있습니다"
@@ -4352,6 +4361,10 @@
       "ports_unwitnessed": "신호 없는 이재 포트 {{count}}개에 짐을 확인할 근거가 없습니다: {{names}} — 포트에 재하 감지를 표시하거나 짐 센서를 가진 로봇을 배정하세요. 상위 보고만 믿고 운영한다면 이 검사를 예외로 두세요",
       "ports_alike": "층으로 구분되지 않는 포트가 함께 있는 접점 노드 {{count}}개: {{nodes}} — 주문에서 포트 이름을 받지 않는 로봇은 다른 포트에서 작업할 수 있습니다. 포트마다 접점 노드를 따로 두거나, 한 설비 타입의 여러 층으로 만드세요",
       "node_ports_alike": "{{node}} ({{ports}})",
+      "nothing_put_away": "다른 운반물을 정리 포트로 옮기는 설정이 없어 검사하지 않았습니다",
+      "put_away_port_unnamed": "다른 운반물을 정리 포트로 옮기도록 했는데 정리 포트가 비어 있습니다 — 정책 탭에서 정리 포트를 정하세요. 그 전에는 로봇이 운반물을 실은 채 기다립니다",
+      "put_away_port_absent": "정리 포트 「{{port}}」 이(가) 레이아웃에 없거나 꺼져 있습니다 — 정책 탭의 정리 포트나 레이아웃을 고치세요. 그 전에는 로봇이 운반물을 실은 채 기다립니다",
+      "put_away_port_takes_none": "정리 포트 「{{port}}」 에는 로봇이 운반물을 내려놓을 수 없습니다 — 받는 포트를 정하세요. 그 전에는 로봇이 운반물을 실은 채 기다립니다",
       "targets_unresolved": "레이아웃에 없는 목적지를 가리키는 작업양식 단계 {{count}}개: {{steps}} — 노드 id · 포트 id · 포트 별칭 중 하나여야 합니다",
       "targets_unresolved_ids": "레이아웃에 없는 목적지를 가리키는 작업양식 단계 {{count}}개: {{steps}} — 노드 id · 포트 id 중 하나여야 합니다(정책 옵션 order_targets = id)",
       "job_template_step": "「{{name}}」 {{step}}단계 → {{target}}",

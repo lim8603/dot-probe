@@ -17,7 +17,7 @@ pub use probe_fleet_interface::policy::{
 
 /// The site's options the fleet core acts on at every tick, read out of the
 /// document's sections into one place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SitePolicy {
     /// The lowest evidence accepted that a held payload is still aboard (ADR-035).
     pub min_grade: EvidenceGrade,
@@ -29,6 +29,9 @@ pub struct SitePolicy {
     pub on_cancel: LadenCancel,
     /// See [`OnMismatch`].
     pub on_mismatch: OnMismatch,
+    /// The id of the port a payload that is not the order's is put away at, if the site
+    /// names one.
+    pub put_away_at: Option<String>,
     /// See [`TargetNaming`].
     pub order_targets: TargetNaming,
     /// See [`ChargeDone`]. `when_done` of the document's `charge` object.
@@ -72,6 +75,7 @@ impl From<&PolicyDocument> for SitePolicy {
             on_stop: doc.payload_hold.on_stop,
             on_cancel: doc.payload_hold.on_cancel,
             on_mismatch: doc.payload_hold.on_mismatch,
+            put_away_at: doc.payload_hold.put_away_at.clone(),
             order_targets: doc.order_targets,
             charge_done: doc.charge.when_done,
             work_done: doc.work.when_done,
@@ -154,6 +158,7 @@ mod tests {
             on_stop: HeldOnStop::Inherit,
             on_cancel: LadenCancel::RefuseContinue,
             on_mismatch: OnMismatch::Wait,
+            put_away_at: None,
             order_targets: TargetNaming::Auto,
             charge_done: ChargeDone::WaitNode,
             work_done: WorkDone::WaitNode,
@@ -197,7 +202,8 @@ mod tests {
                     "exception_report": "notify",
                     "on_stop": "wait",
                     "on_cancel": "accept_hold",
-                    "on_mismatch": "carry_on",
+                    "on_mismatch": "put_away",
+                    "put_away_at": "P-9",
                     "later": true
                 }
             }"#,
@@ -210,7 +216,8 @@ mod tests {
                 exception_report: ExceptionReport::Notify,
                 on_stop: HeldOnStop::Wait,
                 on_cancel: LadenCancel::AcceptHold,
-                on_mismatch: OnMismatch::CarryOn,
+                on_mismatch: OnMismatch::PutAway,
+                put_away_at: Some("P-9".to_owned()),
                 order_targets: TargetNaming::Id,
                 charge_done: ChargeDone::Stay,
                 work_done: WorkDone::Stay,

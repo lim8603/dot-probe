@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use probe_fleet_interface::ScanSource;
-use probe_fleet_interface::policy::LadenCancel;
+use probe_fleet_interface::policy::{LadenCancel, OnMismatch};
 use uuid::Uuid;
 
 /// The capability a mission carrying `payload` asks for, and a robot that can
@@ -37,6 +37,11 @@ pub struct DeclaredPayload {
     /// What its identifier is read from; `None` = it is not read: the type is not
     /// tracked by instance, or names no way to read it. See ADR-115.
     pub scan_by: Option<ScanSource>,
+    /// What becomes of one read to be another than its order names; `None` = by the
+    /// site's policy.
+    pub on_mismatch: Option<OnMismatch>,
+    /// Whether one nobody could read is carried on all the same.
+    pub carry_unread: bool,
 }
 
 /// The payload facts the fleet judges by: what the serving solutions declare
@@ -82,6 +87,20 @@ impl PayloadFacts {
     #[must_use]
     pub fn scan_by(&self, payload: &str) -> Option<ScanSource> {
         self.declared.as_ref()?.get(payload)?.scan_by
+    }
+
+    /// What `payload` itself says becomes of one read to be another than its order names.
+    /// `None` for a type that leaves it to the site's policy and for one not declared.
+    #[must_use]
+    pub fn on_mismatch(&self, payload: &str) -> Option<OnMismatch> {
+        self.declared.as_ref()?.get(payload)?.on_mismatch
+    }
+
+    /// Whether a `payload` nobody could read is carried on all the same.
+    #[must_use]
+    pub fn carries_unread(&self, payload: &str) -> bool {
+        let declared = self.declared.as_ref().and_then(|all| all.get(payload));
+        declared.is_some_and(|payload| payload.carry_unread)
     }
 
     /// Whether `robot` can carry `payload`: a slot takes it and the robot bears
@@ -220,5 +239,29 @@ mod tests {
         assert_eq!(facts.on_cancel("roll"), None, "declared, says nothing");
         assert_eq!(facts.on_cancel("drum"), None, "not declared");
         assert_eq!(PayloadFacts::default().on_cancel("wafer"), None);
+    }
+
+    /// So with what it says of a wrong payload, and of one nobody could read: where it
+    /// says nothing, that is not carried on.
+    #[test]
+    fn only_a_declared_type_says_what_becomes_of_a_wrong_or_an_unread_payload() {
+        let mut facts = facts();
+        facts.declared.as_mut().unwrap().insert(
+            "wafer".to_owned(),
+            DeclaredPayload {
+                on_mismatch: Some(OnMismatch::PutAway),
+                carry_unread: true,
+                ..DeclaredPayload::default()
+            },
+        );
+        for (payload, on_mismatch, unread) in [
+            ("wafer", Some(OnMismatch::PutAway), true),
+            ("roll", None, false),
+            ("drum", None, false),
+        ] {
+            assert_eq!(facts.on_mismatch(payload), on_mismatch, "{payload}");
+            assert_eq!(facts.carries_unread(payload), unread, "{payload}");
+        }
+        assert!(!PayloadFacts::default().carries_unread("wafer"));
     }
 }

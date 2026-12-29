@@ -95,6 +95,7 @@ pub const DOOR_LEAF_CLEAR: &str = "door_leaf_clear";
 pub const RF_PORT_HAS_PROTOCOL: &str = "rf_port_has_protocol";
 pub const SIGNAL_LESS_PORT_EVIDENCE: &str = "signal_less_port_evidence";
 pub const PORTS_TOLD_APART: &str = "ports_told_apart";
+pub const PUT_AWAY_PORT_USABLE: &str = "put_away_port_usable";
 pub const INSTRUCTION_TARGETS_RESOLVE: &str = "instruction_targets_resolve";
 pub const JOB_TEMPLATES_HAVE_STEPS: &str = "job_templates_have_steps";
 pub const PINS_RESOLVE: &str = "pins_resolve";
@@ -254,6 +255,11 @@ pub const CATALOG: &[CheckSpec] = &[
     ),
     spec_of(
         PORTS_TOLD_APART,
+        GateGroup::PortsInstructions,
+        GateSeverity::Advisory,
+    ),
+    spec_of(
+        PUT_AWAY_PORT_USABLE,
         GateGroup::PortsInstructions,
         GateSeverity::Advisory,
     ),
@@ -562,6 +568,21 @@ pub mod detail_codes {
     /// `ports`.
     pub const NODE_PORTS_ALIKE: &str = "gate.node_ports_alike";
 
+    /// A skipped `put_away_port_usable`: neither the policy nor a declared payload type has
+    /// a payload that is not its order's put away.
+    pub const NOTHING_PUT_AWAY: &str = "gate.nothing_put_away";
+
+    /// A failed `put_away_port_usable`: the policy names no port.
+    pub const PUT_AWAY_PORT_UNNAMED: &str = "gate.put_away_port_unnamed";
+
+    /// A failed `put_away_port_usable`: the layout has no port of that id, or it is switched
+    /// off. Params: `port`.
+    pub const PUT_AWAY_PORT_ABSENT: &str = "gate.put_away_port_absent";
+
+    /// A failed `put_away_port_usable`: no robot can put a payload down there. Params:
+    /// `port`.
+    pub const PUT_AWAY_PORT_TAKES_NONE: &str = "gate.put_away_port_takes_none";
+
     /// A failed `instruction_targets_resolve` where a port's label may name it.
     /// Params: `count`, `steps` (each a [`JOB_TEMPLATE_STEP`]).
     pub const TARGETS_UNRESOLVED: &str = "gate.targets_unresolved";
@@ -776,6 +797,10 @@ pub mod detail_codes {
         NODE_PORTS_ALIKE,
         TARGETS_UNRESOLVED,
         TARGETS_UNRESOLVED_IDS,
+        NOTHING_PUT_AWAY,
+        PUT_AWAY_PORT_UNNAMED,
+        PUT_AWAY_PORT_ABSENT,
+        PUT_AWAY_PORT_TAKES_NONE,
         JOB_TEMPLATE_STEP,
         CURVES_TOO_TIGHT,
         CURVE_MIN_RADIUS,

@@ -37,7 +37,7 @@ use uuid::Uuid;
 
 use crate::fleet_core::{
     DestinationChange, LedgerOffer, LedgerStamp, OrderLedgerRow, PayloadMark, PriorityChange,
-    SENT_RECORDS,
+    SENT_RECORDS, SentToPutAway,
 };
 use crate::host_queue::QueuedHost;
 use crate::ledger::{Actor, EVENT_ORDER_STATUS, Ledger, snake_name};
@@ -136,6 +136,18 @@ impl ActEvent {
 }
 
 impl ActEvent {
+    /// The event of `sent`, which the site's policy has the fleet do.
+    pub(crate) fn put_away(sent: &SentToPutAway) -> Self {
+        Self {
+            kind: crate::ledger::EVENT_PAYLOAD_PUT_AWAY,
+            body: serde_json::json!({
+                "mission_id": sent.mission, "robot_id": sent.robot, "place": sent.place,
+                "cause": sent.cause
+            }),
+            actor: None,
+        }
+    }
+
     /// The event of `change`, which the upstream asked for.
     pub(crate) fn destination(change: &DestinationChange) -> Self {
         Self {
@@ -353,6 +365,13 @@ impl OutboxHandle {
             self.act(Act {
                 order_id: raise.order,
                 event: Some(ActEvent::priority(&raise, PrioritySetBy::Waiting, None)),
+                done: None,
+            });
+        }
+        for put_away in offer.put_aways {
+            self.act(Act {
+                order_id: put_away.order,
+                event: Some(ActEvent::put_away(&put_away)),
                 done: None,
             });
         }

@@ -414,6 +414,15 @@
       "robot_payload_mismatch_unexpected": "机器人的载货传感器检测到管控不知道的载荷 — 不再分配新任务。请卸下载荷，或发送指定该机器人的放货订单",
       "robot_payload_mismatch_missing": "管控认为机器人上载有载荷，但载货传感器显示为空 — 即使是指定该机器人的放货订单也不会下发。请确认载荷去向；传感器检测到载荷后自动解除",
       "order_payload_id_mismatch": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 请指定送往处或进行处理",
+      "order_payload_id_mismatch_put_away": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 正在运往整理端口 {{put_away_at}}",
+      "order_payload_id_mismatch_no_port": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 未指定整理端口，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_mismatch_unknown_port": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 整理端口 {{put_away_at}} 不在布局中，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_mismatch_port_unusable": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 整理端口 {{put_away_at}} 已关闭或机器人不能停在该处，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_mismatch_cannot_put_down": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 该机器人无法在整理端口 {{put_away_at}} 放下载荷，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_mismatch_no_way": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 没有通往整理端口 {{put_away_at}} 的路径，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_mismatch_not_one_drop": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 该订单还有其他作业，无法运到整理端口，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_mismatch_not_aboard": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 无法确定载荷是否在机器人上，不能运到整理端口，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_unread_carried_on": "未能读取订单 {{order}} 的载荷 ID，正照常运往原目的地 — 完成报告中将记为「无法读取」",
       "order_payload_id_unread": "无法读取订单 {{order}} 的载荷 ID — 请确认后输入 ID、指定送往处或进行处理",
       "fleet_ledger_stalled": "无法写入管控数据库 — 不接收新订单，未写入订单的机器人指令暂缓；数据库恢复响应后自动解除",
       "fleet_counters_untaken": "{{robots}} 台机器人的累计记录行正在管控数据库中堆积（最多的一台 {{most}} 行）— Solution 服务器未取走这些行。超过每台上限后从最旧的行开始删除（当前达到上限 {{at_cap}} 台；机器人仍保有完整记录）。请检查 Solution 服务器连接。Solution 服务器取走行、所有机器人的堆积行降到报警阈值以下后自动解除",
@@ -856,7 +865,7 @@
     "then": {
       "wait": "之后机器人将等待指定放置位置，订单将以失败结束。",
       "carry_on": "之后将按本管控的策略照常运往原目的地。",
-      "unknown": "之后将按管控的策略等待指定位置，或照常运往原目的地。"
+      "unknown": "之后将按设定等待指定位置、运到整理端口，或照常运往原目的地。"
     },
     "looked": "已再次查看标签，输入的 ID 与标签一致",
     "lookFirst": "请再次查看标签后勾选",

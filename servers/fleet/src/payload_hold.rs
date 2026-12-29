@@ -306,6 +306,54 @@ pub enum HeldOutcome {
     PayloadMismatch,
 }
 
+/// Whether a payload that is not its order's goes to the site's put-away port, where the
+/// site or the payload's type has it put away. See ADR-115.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PutAway {
+    /// Yet to be judged, as soon as its robot is heard.
+    Due,
+    /// It does not, and the robot waits with it as where the site has it wait. Judged once:
+    /// a robot people may have come for by then does not set off by itself.
+    Not(NotPutAway),
+}
+
+/// Why a payload does not go to the site's put-away port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotPutAway {
+    /// The site names no port.
+    NoPort,
+    /// The site has no port of that id.
+    UnknownPort,
+    /// The port is switched off, or no robot may stand at it.
+    PortUnusable,
+    /// The port takes no payloads, or not from this robot.
+    CannotPutDown,
+    /// No way leads the robot there.
+    NoWay,
+    /// More is left of the work than to put this payload down.
+    NotOneDrop,
+    /// The payload is not known to be aboard, or is being put down.
+    NotAboard,
+}
+
+impl NotPutAway {
+    /// The word an alarm and the console name it by.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoPort => "no_port",
+            Self::UnknownPort => "unknown_port",
+            Self::PortUnusable => "port_unusable",
+            Self::CannotPutDown => "cannot_put_down",
+            Self::NoWay => "no_way",
+            Self::NotOneDrop => "not_one_drop",
+            Self::NotAboard => "not_aboard",
+        }
+    }
+}
+
 /// Work held because its robot kept refusing it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefusedWork {
@@ -368,6 +416,10 @@ pub struct Hold {
     /// does. Asked through [`is_wrong`](Self::is_wrong).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mismatched: bool,
+    /// Whether that payload is put away. `None` where the site does not have it put away,
+    /// and where that was tried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub put_away: Option<PutAway>,
     /// What the robot kept refusing, where that is what held the work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<RefusedWork>,
@@ -650,7 +702,8 @@ pub enum HoldRefusal {
     AtWork,
 }
 
-/// A held mission a person sent on to another place. Its robot runs it again,
+/// A held mission sent on to another place, by a person or by the site's policy
+/// ([`put_away`](Self::put_away)). Its robot runs it again,
 /// and on arrival the order ends as a settlement there would end it: delivered
 /// at the order's own destination, otherwise as it would have ended when it was
 /// held, with the payload at that place.
@@ -663,9 +716,12 @@ pub struct Redirect {
     /// The node its last leg drove to before: the order's own destination.
     pub original: Option<String>,
     /// Who sent it on: the access token's subject. `None` where the sender is
-    /// not known, as for one sent on before this was kept.
+    /// not known, as for one sent on before this was kept, and where no person did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// The site's policy has the payload put away there, and no person sent it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub put_away: bool,
 }
 
 /// The pick and drop step kinds, during which the payload is changing hands.

@@ -36,6 +36,25 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('says what becomes of a payload that is not the order’s where the site has it put away', () => {
+    // The words of `NotPutAway` in the fleet, and that it is on its way.
+    const variants = [
+      'put_away', 'no_port', 'unknown_port', 'port_unusable', 'cannot_put_down', 'no_way', 'not_one_drop', 'not_aboard',
+    ];
+    const values = { order: 'W-1', robot: 'AMR-1', expected: 'C-1', read: 'C-2' };
+    for (const lng of ['ko', 'en', 'zh']) {
+      const said = variants.map((variant) => {
+        const params = { ...values, variant, put_away_at: variant === 'no_port' ? '' : 'P-9' };
+        return alarmSentence(tOf(lng), 'order_payload_id_mismatch', params, 'server text');
+      });
+      const plain = alarmSentence(tOf(lng), 'order_payload_id_mismatch', values, 'server text');
+      expect(new Set([...said, plain, 'server text']).size, lng).toBe(variants.length + 2);
+      const unread = { ...values, read: '' };
+      const carried = alarmSentence(tOf(lng), 'order_payload_id_unread', { ...unread, variant: 'carried_on' }, 'server text');
+      expect(new Set([carried, alarmSentence(tOf(lng), 'order_payload_id_unread', unread, 'x'), 'server text']).size).toBe(3);
+    }
+  });
+
   it('words an alarm in the viewer’s language from its code and values', () => {
     expect(alarmSentence(tOf('ko'), 'off_graph', offGraph, 'server text')).toContain('경로망에서 3.2 m');
     expect(alarmSentence(tOf('en'), 'off_graph', offGraph, 'server text')).toContain('3.2 m off the route network');
