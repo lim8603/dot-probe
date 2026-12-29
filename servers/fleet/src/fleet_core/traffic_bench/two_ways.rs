@@ -423,7 +423,7 @@ fn a_small_robot_is_sent_round_by_a_node_only_a_large_one_could_not_pass() {
 }
 
 /// `W` stands with no way round behind `H`, which has stopped: a robot behind `W` keeps off
-/// what the two hold and the nodes beside that, and not off those beside these again.
+/// what the two hold and the nodes and links beside that, and not off those beside these again.
 #[test]
 fn a_robot_stuck_behind_a_stopped_one_closes_no_node_past_those_beside_what_they_hold() {
     let nodes = vec![
@@ -470,7 +470,7 @@ fn a_robot_stuck_behind_a_stopped_one_closes_no_node_past_those_beside_what_they
     core.no_way_round.insert(w);
     core.find_stuck_behind_stopped(&inputs);
     let off = core.standing_in_the_way(r, &inputs).expect("they stand");
-    assert_eq!(named_off(&off), ["B", "M", "N"]);
+    assert_eq!(named_off(&off), ["B", "M", "N", "P-M", "P-N"]);
 }
 
 /// `P` to `X` to `G`, the first link shut by `V`, which stands beside it at a node of its own
@@ -629,7 +629,7 @@ fn link_with_a_way_round() -> (Vec<RouteNode>, Vec<RouteLink>) {
 
 /// Runs `scene` with its robots in either order: no two meet, and each of `robots` gets where
 /// it was sent, sent round once.
-fn all_go_round_once(scene: &Scene, robots: &[&str]) {
+pub(super) fn all_go_round_once(scene: &Scene, robots: &[&str]) {
     for reversed in [false, true] {
         let outcome = scene.run_whole(reversed);
         assert!(outcome.clash.is_none(), "{outcome:#?}");

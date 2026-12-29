@@ -9,7 +9,7 @@ use super::{
     alarm_params, drives_by_release, index_places, on_the_way, places, robot_outline,
     speaks_another_contract, standing_off_route, standing_on, stands_still, touching, whole_link,
 };
-use crate::drive_shadow::{LinkIndex, LinkSpans, RobotPlaces, whole_way};
+use crate::drive_shadow::{LinkIndex, LinkKey, LinkSpans, RobotPlaces, shut_from, whole_way};
 use std::sync::Arc;
 
 /// What the robots are and were let on, for a robot about to be let on: the one
@@ -200,6 +200,24 @@ impl FleetCore {
     pub(crate) fn link_stretches_worked_out_again(&mut self) -> impl Sized + use<> {
         let world = self.world.as_mut().expect("a world");
         world.shadow.work_out_again()
+    }
+
+    /// The links the body of `other` keeps `robot` off: the one it stands on, both ways, and
+    /// each it stands too close beside. See ADR-103.
+    pub(super) fn links_shut_by_body(&self, other: Uuid, robot: Uuid) -> Vec<LinkKey> {
+        let (Some(world), Some(at)) = (self.world.as_ref(), self.robot_places.get(&other)) else {
+            return Vec::new();
+        };
+        let me = self.robot_places.get(&robot).and_then(|at| at.outline);
+        let spans = world.shadow.spans();
+        let mut links: Vec<LinkKey> = shut_from(&spans, &at.body, at.outline, me)
+            .cloned()
+            .collect();
+        for Place { link, .. } in &at.body {
+            links.extend([link.clone(), (link.1.clone(), link.0.clone())]);
+        }
+        links.retain(|(from, to)| world.drives(from, to));
+        links
     }
 
     pub(super) fn shadows(&self) -> Shadows<'_> {

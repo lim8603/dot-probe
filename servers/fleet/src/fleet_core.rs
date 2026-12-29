@@ -2430,6 +2430,8 @@ struct Closers {
     busy: HashSet<Uuid>,
     /// The idle robots with nowhere to be moved to.
     nowhere: HashSet<Uuid>,
+    /// The robots whose bodies stand on each link.
+    bodies: HashMap<LinkKey, Vec<Uuid>>,
 }
 
 /// What shuts ways round this tick (see [`FleetCore::reroute_blocked`]).

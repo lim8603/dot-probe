@@ -690,6 +690,28 @@ pub fn touching<K: Copy + PartialEq>(
     near
 }
 
+/// The links a robot of outline `me` may not drive for one of outline `outline` at `here`, by
+/// `table`: [`touching`] read from the robot in the way. An outline the table does not know
+/// interferes with any it could.
+pub fn shut_from<'a>(
+    table: &'a LinkSpans,
+    here: &'a [Place],
+    outline: Option<usize>,
+    me: Option<usize>,
+) -> impl Iterator<Item = &'a LinkKey> {
+    here.iter().flat_map(move |h| {
+        let partners = table.get(&h.link).into_iter().flatten();
+        partners
+            .filter(move |p| {
+                outline.is_none_or(|o| o == p.outlines.0)
+                    && me.is_none_or(|m| m == p.outlines.1)
+                    && h.from_m <= p.here_m.1
+                    && h.to_m >= p.here_m.0
+            })
+            .map(|p| &p.link)
+    })
+}
+
 /// The robots of `index` other than `me` whose body stands on the links of
 /// `here` itself, or on their way back, from the start of the stretch `here`
 /// covers there to `reach(k)` past its end: how far ahead of my centre a body

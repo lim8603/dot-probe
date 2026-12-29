@@ -471,8 +471,12 @@ impl FleetCore {
     }
 
     /// What `robot` keeps off so as to go round the robots of `kept`: what they hold and shut,
-    /// and the nodes beside those they hold where a robot of its size and the one that holds the node would
-    /// interfere, as node holds judge it (see [`super::NodeHolds::holders_of`]).
+    /// the nodes and the links beside the nodes they hold where a robot of its size and the one
+    /// that holds the node would interfere, as node holds judge it (see
+    /// [`super::NodeHolds::holders_of`]), and every link their bodies shut (see
+    /// [`Self::links_shut_by_body`]). The one count of it, whatever `robot` waits at and whatever
+    /// it is sent round for: a link left out would be the way it is sent by, up to the robot
+    /// it goes round.
     pub(super) fn off_with_beside(
         &self,
         kept: &KeptBy,
@@ -488,11 +492,15 @@ impl FleetCore {
             world.node_pairs.index_of(&robot_outline(input)?)
         };
         let (own, table) = (outline(robot), world.node_pairs.table());
-        for (holder, held) in kept {
-            let holder = outline(*holder);
+        for (robot_there, held) in kept {
+            let holder = outline(*robot_there);
             let beside = nodes_of(held).filter_map(|node| table.get(node)).flatten();
             let interfere = beside.filter(|partner| partner.between(holder, own));
             off.extend(off_nodes(interfere.map(|partner| partner.node.clone())));
+            let pairs = &world.node_pairs;
+            let links = nodes_of(held).flat_map(|node| pairs.shut_from(node, holder, own));
+            off.extend(off_links(links.cloned()));
+            off.extend(off_links(self.links_shut_by_body(*robot_there, robot)));
         }
         off
     }
@@ -663,7 +671,14 @@ impl FleetCore {
         idle: &BTreeMap<String, Uuid>,
     ) -> Closers {
         let (holds, occupancy) = self.holds_and_zones(inputs);
+        let mut bodies: HashMap<LinkKey, Vec<Uuid>> = HashMap::new();
+        for (robot, at) in &self.robot_places {
+            for place in &at.body {
+                bodies.entry(place.link.clone()).or_default().push(*robot);
+            }
+        }
         Closers {
+            bodies,
             holds,
             occupancy,
             busy: self.busy_in_the_way(inputs),
@@ -749,6 +764,10 @@ impl FleetCore {
         let way = [link.0.clone(), link.1.clone()];
         let held = self.shadows().first_held(world, robot, &way, (0, 1));
         holders.extend(held.into_iter().flat_map(|held| held.holders));
+        let back = (link.1.clone(), link.0.clone());
+        let on_it = [link, &back].map(|way| closers.bodies.get(way));
+        let on_it = on_it.into_iter().flatten().flatten().copied();
+        holders.extend(on_it.filter(|other| *other != robot));
         holders
     }
 
@@ -764,8 +783,7 @@ impl FleetCore {
         shut: &mut Shut,
         inputs: &[RobotInput],
     ) -> KeepOff {
-        let wait = self.node_waits.get(&robot);
-        if wait.is_none_or(|wait| wait.kind.lane()) {
+        if !self.node_waits.contains_key(&robot) {
             return off;
         }
         let idle = shut.idle.take();
@@ -782,7 +800,8 @@ impl FleetCore {
         if holders.iter().any(waits_for) {
             return off;
         }
-        let from = self.link_held_on(robot).map(|(from, _)| from);
+        let held_on = self.link_held_on(robot);
+        let from = held_on.as_ref().map(|(from, _)| from.clone());
         let near = [Some(&wait.node), from.as_ref()].into_iter().flatten();
         let links = near.filter_map(|node| world.node_links.get(node)).flatten();
         let shut = off_links(
@@ -792,11 +811,35 @@ impl FleetCore {
                 .filter(|link| self.shut_by(link, robot, closers).iter().any(waits_for))
                 .cloned(),
         );
-        if !shut.is_empty() {
+        // Held short of the node for something else, it goes by no other link to it either.
+        if held_on.is_some_and(|link| shut.contains(&Barred::Link(link))) {
             off.remove(&Barred::Node(wait.node.clone()));
-            off.extend(shut);
         }
+        off.extend(shut);
         off
+    }
+
+    /// Whether `robot`, held for `waited` ms short of a node, is to wait there rather than go
+    /// round: its drive leads to that node, `target`, and none of those it waits for is one
+    /// that does not go. Such a one has stopped, or is idle with nowhere to go, or has shut the
+    /// way for good (see [`Self::closes`]) for as long as one stands before it counts as
+    /// stopped: a robot in between two states, as one just heard again or driven by hand,
+    /// reads so for a moment. Round any other the way is mostly longer than the wait.
+    pub(super) fn waits_for_its_end(
+        &self,
+        robot: Uuid,
+        (target, waited): (&str, u64),
+        shut: &Shut,
+        inputs: &[RobotInput],
+    ) -> bool {
+        let wait = self.node_waits.get(&robot);
+        let (Some(wait), Some(closers)) = (wait, shut.closers.as_ref()) else {
+            return false;
+        };
+        let stays = |h: &Uuid| self.stuck_but_for(*h, robot) || closers.nowhere.contains(h);
+        wait.node == target
+            && !wait.holders.iter().any(stays)
+            && !(waited >= STOPPED_AFTER_MS && self.held_for_good(robot, inputs, closers))
     }
 
     /// The zones with a node of `sent` in them that `input`'s robot, which is in none of them,

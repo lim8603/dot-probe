@@ -40,6 +40,7 @@ use speed::Rolling;
 
 mod let_on_beside;
 mod seed;
+mod shut_links;
 mod speed;
 mod two_ways;
 

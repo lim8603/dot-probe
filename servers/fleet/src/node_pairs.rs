@@ -144,6 +144,8 @@ pub struct NodePairs {
     /// The same nodes, for whichever robots.
     partners: Arc<HashMap<String, Vec<String>>>,
     links: Arc<LinkPartners>,
+    /// Node → the links of `links` it is off.
+    links_beside: Arc<HashMap<String, Vec<(String, String)>>>,
 }
 
 impl NodePairs {
@@ -185,6 +187,14 @@ impl NodePairs {
                     along_m: pair.along_m,
                 });
         }
+        let mut beside: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        for (link, partners) in &by_link {
+            for partner in partners {
+                let links = beside.entry(partner.node.clone()).or_default();
+                links.push(link.clone());
+            }
+        }
+        self.links_beside = Arc::new(beside);
         self.links = Arc::new(by_link);
         let pairs = interfering_pairs(&nodes, &site_links, &models, drives);
         let mut table: HashMap<String, Vec<Partner>> = HashMap::new();
@@ -255,6 +265,22 @@ impl NodePairs {
     #[must_use]
     pub fn links(&self) -> Arc<LinkPartners> {
         Arc::clone(&self.links)
+    }
+
+    /// The links a robot of outline `driving` may not drive for one of outline `there` on
+    /// `node`, off them.
+    pub fn shut_from<'a>(
+        &'a self,
+        node: &'a str,
+        there: Option<usize>,
+        driving: Option<usize>,
+    ) -> impl Iterator<Item = &'a (String, String)> {
+        let links = self.links_beside.get(node).into_iter().flatten();
+        links.filter(move |link| {
+            let partners = self.links.get(*link).into_iter().flatten();
+            let mut here = partners.filter(|partner| partner.node == node);
+            here.any(|partner| partner.between(driving, there))
+        })
     }
 
     /// The table as it stands, for whichever robots: where it matters which

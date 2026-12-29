@@ -32,8 +32,8 @@ fn a_way_aside_across_the_way_another_of_the_ring_was_let_on_is_held() {
 
 /// A robot standing with no route on a link across the way a robot asks
 /// for holds it short of it, and stands in its way: the way round keeps
-/// off the node past that link. One held short of a node another stands
-/// at waits for the node, as before.
+/// off that link and the one the robot stands on, not the nodes at their ends. One held
+/// short of a node another stands at waits for the node, as before.
 #[test]
 fn a_robot_standing_on_a_link_across_the_way_stands_in_it() {
     let (mut core, [a, b], inputs) = crossing(1.0, true);
@@ -42,7 +42,11 @@ fn a_robot_standing_on_a_link_across_the_way_stands_in_it() {
     assert!(matches!(wait.kind, WaitKind::Shadow(_)), "{wait:?}");
     assert_eq!(wait.holders, [b]);
     let off = core.standing_in_the_way(a, &inputs).expect("in the way");
-    assert_eq!(named_off(&off), ["A0-A1"], "the link, not its end");
+    assert_eq!(
+        named_off(&off),
+        ["A0-A1", "B0-B1"],
+        "the links, not their ends"
+    );
 
     let (mut core, [a, _], mut inputs) = crossing(-6.0, false);
     let at_a1 = Uuid::new_v4();

@@ -1007,17 +1007,7 @@ impl FleetCore {
             let Some(mut off) = self.standing_in_the_way(robot, inputs) else {
                 continue;
             };
-            // A robot it waits for, or one of its ring, already being sent
-            // round, this tick or with the cancel still unanswered, frees the
-            // way once it goes: sending this one too would only stir the ring.
-            // One that has stopped does not go, whatever was asked of it.
-            let ring = self.traffic_rings.get(&robot).into_iter().flatten();
-            if self
-                .holders_of_wait(robot)
-                .iter()
-                .chain(ring.filter(|member| **member != robot))
-                .any(|other| !self.has_stopped(*other) && self.being_sent_round(*other, &cancels))
-            {
+            if self.one_ahead_is_sent_round(robot, &cancels) {
                 continue;
             }
             let waited = self
@@ -1053,6 +1043,10 @@ impl FleetCore {
             let Some(target) = self.drive_target(robot, task) else {
                 continue;
             };
+            if self.waits_for_its_end(robot, (&target, waited), &shut, inputs) {
+                self.no_way_round.insert(robot);
+                continue;
+            }
             // Kept off what its route ahead never meets, the robot would be
             // planned the same way again: no way round.
             if !on_its_way(&self.route_ahead(input), &off) {
@@ -1085,6 +1079,18 @@ impl FleetCore {
         self.note_zone_waits_in_rings(inputs, &cancels);
         self.find_stuck_behind_stopped(inputs);
         cancels
+    }
+
+    /// Whether a robot that `robot` waits for, or one of its ring, is already being sent
+    /// round, this tick or with the cancel still unanswered: it frees the way once it goes, and
+    /// sending `robot` too would only stir the ring. One that has stopped does not go,
+    /// whatever was asked of it.
+    fn one_ahead_is_sent_round(&self, robot: Uuid, cancels: &[InterruptIntent]) -> bool {
+        let ring = self.traffic_rings.get(&robot).into_iter().flatten();
+        self.holders_of_wait(robot)
+            .iter()
+            .chain(ring.filter(|member| **member != robot))
+            .any(|other| !self.has_stopped(*other) && self.being_sent_round(*other, cancels))
     }
 
     /// What to keep `drive` of `input`'s robot off (its task, and where that leads), so
