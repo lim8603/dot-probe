@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::background::draw;
-use super::bundle::{bundle, drive_jerk, field_front_margin, stand_decel};
+use super::bundle::{ModelRow, bundle, drive_jerk, field_front_margin, stand_decel};
 use super::knowledge::KnowledgePack;
 use super::layout::{Params, PlacedKind, Site, lay_out};
 use super::net::{EdgeKind, dist, xy};
@@ -422,9 +422,9 @@ fn every_wait_spot_lists_the_models_of_its_zone() {
     }
 }
 
-/// Every payload the seed declares has a weight and a model whose slot takes
-/// it, and every model's slot names only declared payloads: the fleet gives a
-/// payload's work only to a robot whose slot takes it.
+/// Every payload the seed declares has a weight and a model whose slot takes it and
+/// which bears it, and every model's slot names only declared payloads: the fleet
+/// gives a payload's work only to such a robot.
 #[test]
 fn every_payload_has_a_model_that_takes_it() {
     let (spec, site, pack) = battery_50();
@@ -432,11 +432,13 @@ fn every_payload_has_a_model_that_takes_it() {
     assert!(!seed.payloads.is_empty());
     let declared: BTreeSet<&str> = seed.payloads.iter().map(|p| p.name.as_str()).collect();
     for p in &seed.payloads {
-        assert!(p.body["weight_kg"].as_f64().unwrap() > 0.0, "{}", p.name);
+        let weight = p.body["weight_kg"].as_f64().unwrap();
+        assert!(weight > 0.0, "{}", p.name);
+        let bears = |m: &ModelRow| m.body["max_payload_kg"].as_f64().unwrap() >= weight;
         assert!(
             seed.robot_models
                 .iter()
-                .any(|m| m.payloads.contains(&p.name)),
+                .any(|m| m.payloads.contains(&p.name) && bears(m)),
             "{} has no model",
             p.name
         );

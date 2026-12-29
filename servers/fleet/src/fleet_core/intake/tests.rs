@@ -1,8 +1,8 @@
 use super::super::tests::{
-    back_without, cancelled_by_robot, core_with_service_points, core_with_world, declare_pallet,
-    event_names, fake_wall, finished, input, order_state, refusal, released_over, report, set_wall,
-    takes_new_work, through_the_ledger, transport_order, transport_past_the_pickup, with_serial,
-    with_upstream,
+    any_robot, back_without, cancelled_by_robot, core_with_service_points, core_with_world,
+    declare_pallet, event_names, fake_wall, finished, input, order_state, payload_facts, refusal,
+    released_over, report, roll_robot, set_wall, takes_new_work, through_the_ledger,
+    transport_order, transport_past_the_pickup, with_serial, with_upstream,
 };
 use super::super::{
     EndReason, FleetCore, FleetPersistSnapshot, HostOrderState, Interrupt, MissionState,
@@ -944,4 +944,109 @@ fn without_a_ledger_finished_orders_leave_by_count() {
     assert_eq!(core.orders().len(), TERMINAL_ORDER_RETENTION);
     assert_eq!(core.missions().len(), TERMINAL_ORDER_RETENTION);
     assert_eq!(core.recent_orders().count(), 0);
+}
+
+/// A core holding one template, `JT-CARRY`, that goes by M to B and whose orders carry
+/// `payload`, with the order `MES-JTP` from it submitted.
+fn core_with_template(payload: Option<&str>) -> (FleetCore, crate::host_queue::QueuedHost) {
+    use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind, OrderIntent};
+    let mut core = core_with_world();
+    core.set_payload_facts(payload_facts());
+    core.set_templates(crate::template::TemplateRegistry::from_templates([(
+        "JT-CARRY".to_owned(),
+        crate::template::JobTemplate::new(vec![
+            HostOrderStep::new(HostStepKind::Move, "M"),
+            HostOrderStep::new(HostStepKind::Move, "B"),
+        ])
+        .with_payload_type(payload.map(str::to_owned)),
+    )]));
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    core.set_host(Box::new(host.clone()));
+    host.submit(HostOrder::from_intent(
+        "MES-JTP",
+        OrderIntent::JobTemplate {
+            template_id: "JT-CARRY".to_owned(),
+            bindings: std::collections::BTreeMap::new(),
+        },
+    ));
+    (core, host)
+}
+
+/// An order from a template that says its payload type is judged by it as a transport is: an
+/// undeclared one is refused, one no robot here carries is refused, and the work passes over
+/// a nearer robot that does not carry it.
+#[test]
+fn a_job_template_order_is_judged_by_the_payload_its_template_says() {
+    let (mut core, host) = core_with_template(Some("drum"));
+    core.begin_tick(&[any_robot(0.0)]);
+    assert_eq!(
+        refusal(&host, "MES-JTP"),
+        HostRejectionReason::UnknownPayloadType
+    );
+
+    let (mut core, host) = core_with_template(Some("pallet"));
+    core.begin_tick(&[roll_robot(0.0)]);
+    assert_eq!(
+        refusal(&host, "MES-JTP"),
+        HostRejectionReason::NoCapableRobot
+    );
+
+    let (mut core, _host) = core_with_template(Some("pallet"));
+    let (near, far) = (roll_robot(0.0), any_robot(19.0));
+    let carrier = far.robot_id;
+    let robots = [near, far];
+    let mut sent = Vec::new();
+    for _ in 0..4 {
+        let decision = core.begin_tick(&robots);
+        sent.extend(decision.dispatches.iter().map(|d| d.robot_id));
+        core.finish_tick();
+    }
+    assert!(!sent.is_empty(), "the work went out");
+    assert!(sent.iter().all(|robot| *robot == carrier), "{sent:?}");
+    assert_eq!(
+        core.orders()[0].order().spec().payload_type(),
+        Some("pallet")
+    );
+}
+
+/// A template that says none has its orders taken as before the word for it: whichever robot
+/// is nearest, whatever its slots take, and with no exposure deadline.
+#[test]
+fn a_job_template_order_without_a_payload_is_judged_by_none() {
+    let (mut core, _host) = core_with_template(None);
+    let robots = [roll_robot(0.0), any_robot(19.0)];
+    let nearest = robots[0].robot_id;
+    let mut sent = Vec::new();
+    for _ in 0..4 {
+        let decision = core.begin_tick(&robots);
+        sent.extend(decision.dispatches.iter().map(|d| d.robot_id));
+        core.finish_tick();
+    }
+    assert_eq!(sent.first(), Some(&nearest), "{sent:?}");
+    assert_eq!(core.orders()[0].order().spec().payload_type(), None);
+    assert_eq!(core.orders()[0].deadline_ms(), None);
+}
+
+/// The type an order was taken in with stays with it: through a template changed since, and
+/// through the ledger. Its exposure limit runs from the intake.
+#[test]
+fn a_job_template_order_keeps_the_payload_it_was_taken_in_with() {
+    let robot = Uuid::new_v4();
+    let (mut core, _host) = core_with_template(Some("pallet"));
+    declare_pallet(&mut core, Some(30));
+    core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+    let taken_in = core.sim_time_ms();
+    assert_eq!(core.orders()[0].deadline_ms(), Some(taken_in + 30_000));
+
+    core.set_templates(crate::template::TemplateRegistry::default());
+    let snapshot = through_the_ledger(&core, &[input(robot, 0.0, 0.0, true)]);
+    let mut after = core_with_world();
+    after.restore(snapshot);
+    after.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+    let restored = after
+        .orders()
+        .iter()
+        .find(|r| r.external_id() == "MES-JTP")
+        .expect("restored");
+    assert_eq!(restored.order().spec().payload_type(), Some("pallet"));
 }

@@ -36,6 +36,17 @@ describe('messageParams', () => {
     expect(messageParams(tOf('zh'), params)).toEqual({ ports: 'R-1 @ c（未标记“停靠位”）, 另有 2 项' });
   });
 
+  it('words why no robot carries a payload, its name in each', () => {
+    const why = (code: string, params: object) => ({ code, params: { name: 'roll', ...params }, text: 'server words' });
+    const payloads = [why('gate.payload_no_slot_takes', {}), why('gate.payload_too_heavy', { weight: 800 })];
+    for (const lng of ['ko', 'en', 'zh']) {
+      const said = tOf(lng)('server.gate.payloads_uncarried', messageParams(tOf(lng), { count: 2, payloads }));
+      expect(said.match(/roll/g), lng).toHaveLength(2);
+      expect(said, lng).toContain('800 kg');
+      expect(said, lng).not.toMatch(/server words|\{\{/);
+    }
+  });
+
   it('keeps the English text of a code it does not know', () => {
     const later = { code: 'gate.not_yet_known', params: {}, text: 'as the server said it' };
     expect(messageParams(tOf('ko'), { names: ['A', later] })).toEqual({

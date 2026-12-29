@@ -2315,7 +2315,12 @@ async fn field_checks(
         ),
         None => (0, Vec::new(), HashMap::new()),
     };
-    let skeletons = declared_skeletons(state, &pins.job_template).await?;
+    let templates = declared_templates(state, &pins.job_template).await?;
+    let undeclared_payload = undeclared_payload(&templates, &current.payload_ids);
+    let skeletons: Vec<(String, Value)> = templates
+        .into_iter()
+        .map(|template| (template.name, template.mission_skeleton))
+        .collect();
     let charger_ratio = super::settings::charger_ratio(&state.pool).await?;
     let (payloads, payloads_missing) = declared_payloads(state, &current.payload_ids).await?;
     let (robots, models) = assigned_envelopes(state, &current.robot_assignments).await?;
@@ -2327,6 +2332,7 @@ async fn field_checks(
         skeletons: &skeletons,
         payloads: &payloads,
         payloads_missing,
+        templates_undeclared: &undeclared_payload,
         models: &models,
         swap_stations: &swap_stations,
         labels_name_ports: labels_name_ports(current.policy_json.as_ref()),
@@ -2361,28 +2367,27 @@ async fn field_checks(
     Ok(checks)
 }
 
-/// `(id, name, width_mm, depth_mm, drive, turning_radius_mm, robot_kind,
-/// payload_slots, runtime_min, charge_time_min, path_deviation_mm,
-/// heading_deviation_deg, curve_radius_floor_mm, support_width_mm,
-/// deck_height_mm, body_cog_height_mm)` of one robot model.
-type EnvelopeRow = (
-    Uuid,
-    String,
-    Option<i32>,
-    Option<i32>,
-    Option<String>,
-    Option<i32>,
-    String,
-    Value,
-    Option<i32>,
-    Option<i32>,
-    Option<i32>,
-    Option<i32>,
-    i32,
-    Option<i32>,
-    Option<i32>,
-    Option<i32>,
-);
+/// What the gate reads of one robot model.
+#[derive(FromRow)]
+struct EnvelopeRow {
+    id: Uuid,
+    name: String,
+    width_mm: Option<i32>,
+    depth_mm: Option<i32>,
+    drive: Option<String>,
+    turning_radius_mm: Option<i32>,
+    robot_kind: String,
+    payload_slots: Value,
+    max_payload_kg: Option<f64>,
+    runtime_min: Option<i32>,
+    charge_time_min: Option<i32>,
+    path_deviation_mm: Option<i32>,
+    heading_deviation_deg: Option<i32>,
+    curve_radius_floor_mm: i32,
+    support_width_mm: Option<i32>,
+    deck_height_mm: Option<i32>,
+    body_cog_height_mm: Option<i32>,
+}
 
 /// `(id, name, handling, length_mm, width_mm, weight_kg, height_mm, cog_height_mm,
 /// on_mismatch, label_rule)` of one payload type; the last is `None` too for a type not
@@ -2469,6 +2474,23 @@ async fn declared_payloads(
     ))
 }
 
+/// The names of the `templates` whose orders carry a payload type `declared` does not
+/// list, one deleted since included.
+fn undeclared_payload(
+    templates: &[super::job_templates::RuntimeTemplate],
+    declared: &Value,
+) -> Vec<String> {
+    let listed = |id: Uuid| {
+        let mut ids = declared.as_array().into_iter().flatten();
+        ids.any(|v| v.as_str().and_then(|s| Uuid::parse_str(s).ok()) == Some(id))
+    };
+    templates
+        .iter()
+        .filter(|template| template.payload_id.is_some_and(|id| !listed(id)))
+        .map(|template| template.name.clone())
+        .collect()
+}
+
 /// Units per model in a roster: a model may appear on several rows.
 fn units_per_model(assignments: &Value) -> HashMap<Uuid, usize> {
     let mut units: HashMap<Uuid, usize> = HashMap::new();
@@ -2505,8 +2527,9 @@ async fn assigned_envelopes(
     }
     let rows: Vec<EnvelopeRow> = sqlx::query_as(
         "SELECT id, name, width_mm, depth_mm, drive, turning_radius_mm, robot_kind, payload_slots,
-                runtime_min, charge_time_min, path_deviation_mm, heading_deviation_deg,
-                curve_radius_floor_mm, support_width_mm, deck_height_mm, body_cog_height_mm
+                max_payload_kg, runtime_min, charge_time_min, path_deviation_mm,
+                heading_deviation_deg, curve_radius_floor_mm, support_width_mm, deck_height_mm,
+                body_cog_height_mm
          FROM robot_models WHERE id = ANY($1) ORDER BY name",
     )
     .bind(&ids)
@@ -2539,61 +2562,48 @@ async fn assigned_envelopes(
     let metres = |mm: Option<i32>| mm.map(|v| f64::from(v) / 1000.0);
     let mut envelopes = Vec::with_capacity(rows.len());
     let mut models = Vec::with_capacity(rows.len());
-    for (
-        id,
-        name,
-        width,
-        depth,
-        drive,
-        radius,
-        kind,
-        slots,
-        runtime,
-        charge,
-        line,
-        heading,
-        floor,
-        support_width,
-        deck_height,
-        body_cog_height,
-    ) in rows
-    {
+    for row in rows {
         // A stored slot array always deserializes (the write validated it);
         // a row older than the column reads as no slots.
-        let slots: probe_world::CellArray = serde_json::from_value(slots).unwrap_or_default();
+        let slots: probe_world::CellArray =
+            serde_json::from_value(row.payload_slots).unwrap_or_default();
+        let accepts = slots.accepted_payloads();
         envelopes.push(super::gate_geometry::RobotEnvelope {
-            name: name.clone().into(),
-            width_m: metres(width),
-            depth_m: metres(depth),
-            drive,
-            turning_radius_m: metres(radius),
-            curve_radius_floor_m: f64::from(floor) / 1000.0,
-            kind: kind.clone(),
+            name: row.name.clone().into(),
+            width_m: metres(row.width_mm),
+            depth_m: metres(row.depth_mm),
+            drive: row.drive,
+            turning_radius_m: metres(row.turning_radius_mm),
+            curve_radius_floor_m: f64::from(row.curve_radius_floor_mm) / 1000.0,
+            kind: row.robot_kind.clone(),
             slot_rows: slots.rows,
             slot_cols: slots.cols,
-            accepts: slots.accepted_payloads(),
+            accepts: accepts.clone(),
             pio: pio
                 .iter()
-                .filter(|(model, _)| *model == id)
+                .filter(|(model, _)| *model == row.id)
                 .map(|(_, module)| module.clone())
                 .collect(),
-            side_margin_m: margins.get(&id).map_or(0.0, |m| m.0),
-            front_margin_m: margins.get(&id).map_or(0.0, |m| m.1),
+            side_margin_m: margins.get(&row.id).map_or(0.0, |m| m.0),
+            front_margin_m: margins.get(&row.id).map_or(0.0, |m| m.1),
         });
         models.push(super::gate_checks::AssignedModel {
-            id: id.to_string(),
-            name,
-            kind,
+            id: row.id.to_string(),
+            name: row.name,
+            kind: row.robot_kind,
             slots: slots.enabled_count(),
-            units: units.get(&id).copied().unwrap_or(0),
-            runtime_min: runtime,
-            charge_time_min: charge,
-            path_deviation_mm: line,
-            heading_deviation_deg: heading,
-            senses_payload: sensing.contains(&id),
-            support_width_mm: support_width,
-            deck_height_mm: deck_height,
-            body_cog_height_mm: body_cog_height,
+            // A model with no deck at all is judged by its kind, as the fleet does.
+            accepts: accepts.filter(|_| !slots.cells.is_empty()),
+            max_payload_kg: row.max_payload_kg,
+            units: units.get(&row.id).copied().unwrap_or(0),
+            runtime_min: row.runtime_min,
+            charge_time_min: row.charge_time_min,
+            path_deviation_mm: row.path_deviation_mm,
+            heading_deviation_deg: row.heading_deviation_deg,
+            senses_payload: sensing.contains(&row.id),
+            support_width_mm: row.support_width_mm,
+            deck_height_mm: row.deck_height_mm,
+            body_cog_height_mm: row.body_cog_height_mm,
         });
     }
     Ok((envelopes, models))
@@ -2813,20 +2823,20 @@ async fn placement_sizes(
         .collect())
 }
 
-/// The job templates' skeletons by name that the solution will run, whose literal
-/// step targets the gate resolves against the layout.
+/// The job templates the solution will run, by name: the gate resolves their literal step
+/// targets against the layout, and their payload types against the declaration.
 ///
 /// `pins` are the job template pins this promotion stores: a draft's heads as
 /// frozen a moment ago, a retired solution's pins. The gate reads those snapshots
 /// rather than the heads again, so a template saved while the gate runs cannot make
 /// it judge one version and pin another. See ADR-065.
-async fn declared_skeletons(state: &AppState, pins: &Value) -> ApiResult<Vec<(String, Value)>> {
-    let mut rows = super::job_templates::pinned_skeletons(&state.pool, pins).await?;
-    rows.sort_by(|a, b| a.1.cmp(&b.1));
-    Ok(rows
-        .into_iter()
-        .map(|(_, name, skeleton)| (name, skeleton))
-        .collect())
+async fn declared_templates(
+    state: &AppState,
+    pins: &Value,
+) -> ApiResult<Vec<super::job_templates::RuntimeTemplate>> {
+    let mut rows = super::job_templates::pinned_templates(&state.pool, pins).await?;
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(rows)
 }
 
 /// Every catalogue verdict for `current` — catalogue order, the solution's

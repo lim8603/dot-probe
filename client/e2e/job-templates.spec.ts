@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { apiToken, rowByName } from './helpers';
 import { expect, test } from './fixtures';
 
@@ -11,6 +12,8 @@ import { expect, test } from './fixtures';
  * confirms the v2 snapshot's mission_skeleton (with target) → delete → row disappears.
  * Second spec: add by JSON import; a skeleton array file shows the slot chips right away.
  * Third spec: a PackRef step's select lists work instructions (card edit).
+ * Fourth spec: the payload type of a template is picked in card edit and kept by the versions; the
+ * type is not deleted while a template carries it, and a version whose type is gone is not restored.
  *
  * Success is judged by the dialog closing and the row appearing or disappearing, since
  * toasts overlap.
@@ -231,4 +234,89 @@ test('job template PackRef step: work instructions show as select options', asyn
   await page.keyboard.press('Escape');
   await page.getByTestId('edit-toggle-bar').getByRole('button', { name: '취소' }).click();
   await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
+});
+
+test('job template payload type: picked in card edit, kept by each version, and held while a template carries it', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const name = 'e2e-jt-payload';
+  const payloadName = 'e2e-jt-cart';
+  cleanup.track('payloads', payloadName);
+  cleanup.track('job-templates', name);
+  await cleanup.reclaim();
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const payload = await request.post('/api/v1/payloads', { ...auth, data: { name: payloadName } });
+  expect(payload.ok(), await payload.text()).toBeTruthy();
+  const payloadId = ((await payload.json()) as { id: string }).id;
+  const created = await request.post('/api/v1/job-templates', {
+    ...auth,
+    data: { name, mission_skeleton: [{ kind: 'Primitive', action: 'navigate', target: '{to}' }] },
+  });
+  expect(created.ok()).toBeTruthy();
+  const at = `/api/v1/job-templates/${((await created.json()) as { id: string }).id}`;
+  const saved = async () => ((await (await request.get(at, auth)).json()) as { payload_id: string | null }).payload_id;
+
+  await page.goto('/master/job-templates');
+  await page.getByPlaceholder('이름으로 검색…').fill(name);
+  await rowByName(page, name).click();
+  const pick = page.locator('[data-template-payload]');
+  const save = async (note: string) => {
+    await expect(page.getByTestId('edit-toggle-note')).toHaveText(note);
+    await page.getByTestId('edit-toggle-save').click();
+    await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
+  };
+
+  // Unset, it reads so; picked by typing, it is saved.
+  await page.getByTestId('detail-edit').click();
+  await expect(pick).toHaveValue('정하지 않음');
+  await pick.fill(payloadName);
+  await page.getByRole('option', { name: payloadName }).click();
+  await save('저장하면 v2');
+  await expect(page.getByText(payloadName, { exact: true })).toBeVisible();
+  expect(await saved()).toBe(payloadId);
+
+  // An edit of something else keeps it.
+  await page.getByTestId('detail-edit').click();
+  await page.getByLabel('설명').fill('한 줄');
+  await save('저장하면 v3');
+  expect(await saved()).toBe(payloadId);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/template-payload.png` });
+
+  // The file an export writes names it.
+  const download = page.waitForEvent('download');
+  await page.getByTestId('job-template-export').click();
+  const file = JSON.parse(readFileSync(await (await download).path(), 'utf8')) as { payload: string };
+  expect(file.payload).toBe(payloadName);
+
+  // A template carries it, so it is not deleted, and the refusal names no constraint.
+  await page.goto('/master/payloads');
+  await page.getByPlaceholder('이름으로 검색…').fill(payloadName);
+  await rowByName(page, payloadName).getByRole('button', { name: '삭제' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
+  await expect(page.getByText('작업양식이 싣는 운반물이라 지울 수 없습니다', { exact: false })).toBeVisible();
+  await expect(page.getByText('fkey', { exact: false })).toHaveCount(0);
+
+  // Taken off the template it goes, and the versions that said it are not restored.
+  await page.goto('/master/job-templates');
+  await page.getByPlaceholder('이름으로 검색…').fill(name);
+  await rowByName(page, name).click();
+  await page.getByTestId('detail-edit').click();
+  await pick.click();
+  await page.getByRole('option', { name: '정하지 않음' }).click();
+  await save('저장하면 v4');
+  expect(await saved()).toBeNull();
+  expect((await request.delete(`/api/v1/payloads/${payloadId}`, auth)).ok()).toBeTruthy();
+  await page.reload();
+  await page.getByPlaceholder('이름으로 검색…').fill(name);
+  await rowByName(page, name).click();
+  await page.getByTestId('detail-tab-versions').click();
+  const restore = (version: number) =>
+    page.locator(`[data-version-row="${version}"]`).getByRole('button', { name: '되돌리기' });
+  await expect(restore(1)).toBeEnabled();
+  await expect(restore(2)).toBeDisabled();
+  await expect(restore(3)).toBeDisabled();
+  await restore(2).locator('..').hover();
+  await expect(page.getByRole('tooltip')).toHaveText('이 버전의 운반물이 지워져 되돌릴 수 없습니다');
 });

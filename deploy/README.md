@@ -211,7 +211,9 @@ powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintex
 It signs in as the bootstrap `developer` seat (registering the stand-in fleet
 package needs the Developer role), and makes: a fleet install named after this
 host pointing at the local fleet; a robot model with `pio_rf` and the stack's two
-robots `CONDUIT-01` and `CONDUIT-02` under it; and on a blank background a cell
+robots `CONDUIT-01` and `CONDUIT-02` under it; the payload type `pallet`, which the
+solution declares (an order of a type it does not declare is refused); and on a
+blank background a cell
 per robot — the node it starts on, a conveyor whose port hands a payload over
 (the standard transfer protocol) and one whose port takes it (the standard load
 protocol):

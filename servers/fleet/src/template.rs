@@ -5,7 +5,8 @@
 //! robot roster (see `probe_host_interface::OrderIntent::JobTemplate`). This
 //! module holds those templates and expands one — substituting the order's
 //! bindings into each step's `{placeholder}` target — into the steps the planner
-//! runs.
+//! runs. A template may also say which payload type its orders carry; the order
+//! then goes the way of a transport of that type. See ADR-086.
 //!
 //! The registry is master data **delivered, not authored here**: a template's
 //! CRUD lives in Solution (the `job_templates` table). The fleet reads it the
@@ -25,13 +26,25 @@ use probe_host_interface::HostOrderStep;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobTemplate {
     steps: Vec<HostOrderStep>,
+    /// The payload type its orders carry; `None` = the template says none.
+    payload_type: Option<String>,
 }
 
 impl JobTemplate {
-    /// A template from its ordered steps.
+    /// A template from its ordered steps, saying no payload type.
     #[must_use]
     pub fn new(steps: Vec<HostOrderStep>) -> Self {
-        Self { steps }
+        Self {
+            steps,
+            payload_type: None,
+        }
+    }
+
+    /// Say which payload type its orders carry; `None` or an empty one says none.
+    #[must_use]
+    pub fn with_payload_type(mut self, payload_type: Option<String>) -> Self {
+        self.payload_type = payload_type.filter(|name| !name.is_empty());
+        self
     }
 }
 
@@ -88,6 +101,12 @@ impl TemplateRegistry {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.templates.is_empty()
+    }
+
+    /// The payload type orders from `template_id` carry, if it is held and says one.
+    #[must_use]
+    pub fn payload_type(&self, template_id: &str) -> Option<&str> {
+        self.templates.get(template_id)?.payload_type.as_deref()
     }
 
     /// Expand `template_id` into concrete steps, filling each `{placeholder}`

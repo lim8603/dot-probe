@@ -5,11 +5,20 @@ import type { ProblemDetail } from './types';
 /** The namespaces holding a server's codes: Solution's, the fleet's and the order simulator's. */
 type ProblemNamespace = 'solution' | 'fleet' | 'simulation';
 
-/** Codes with words of their own for one value of a parameter, under the code and the suffix `as`. */
-const VARIANTS: Readonly<Record<string, { param: string; value: string; as: string }>> = {
+/**
+ * Codes with words of their own for one value of a parameter, under the code and the suffix `as`; a
+ * refused delete reads under `onDelete` where the same code and value mean another thing there.
+ */
+const VARIANTS: Readonly<Record<string, { param: string; value: string; as: string; onDelete?: string }>> = {
   'fleet_pair.other_running': { param: 'by_report', value: 'true', as: 'by_report' },
   'fleet_pair.takes_over': { param: 'last_records', value: 'unknown', as: 'records_unknown' },
   'fleet_pair.other_held_last': { param: 'last_records', value: 'unknown', as: 'records_unknown' },
+  'record.reference_invalid': {
+    param: 'constraint',
+    value: 'job_templates_payload_id_fkey',
+    as: 'payload_gone',
+    onDelete: 'payload_held',
+  },
 };
 
 /**
@@ -19,16 +28,19 @@ const VARIANTS: Readonly<Record<string, { param: string; value: string; as: stri
  * request to under `software.refusal`. See ADR-076.
  *
  * @param t - Bound to the namespace of the server that answered.
+ * @param deleting - Whether a delete was refused.
  */
 export function problemText<Ns extends ProblemNamespace>(
   t: TFunction<Ns>,
   problem: ProblemDetail | undefined,
+  deleting = false,
 ): string | null {
   const code = problem?.reason_code;
   if (typeof code !== 'string' || !code) return null;
   const params = (problem?.reason_params ?? {}) as Record<string, string>;
   const variant = VARIANTS[code];
-  const context = variant && params[variant.param] === variant.value ? variant.as : undefined;
+  const applies = variant && params[variant.param] === variant.value;
+  const context = applies ? ((deleting && variant.onDelete) || variant.as) : undefined;
   // The key is built from what the server sent, so it is outside the typed key set.
   const word = t as unknown as (key: string, options: Record<string, unknown>) => unknown;
   const words = [`server.${code}`, `software.refusal.${code}`]

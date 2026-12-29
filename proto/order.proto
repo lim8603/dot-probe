@@ -330,7 +330,8 @@ message SubmitOrderRequest {
   // field keep the original meaning.
   OrderKind kind = 9;
 
-  // Used by transport. A move order uses `dest_zone_id` only.
+  // Used by transport. A move order uses `dest_zone_id` only. A job template order
+  // carries the payload type its template says: a `payload_type` sent with it is not read.
   string source_zone_id = 3;
   string dest_zone_id = 4;
   string payload_type = 5;
