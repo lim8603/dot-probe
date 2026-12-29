@@ -939,6 +939,17 @@ fn a_crash_nothing_told_the_fleet_of_is_counted_apart() {
     }
 }
 
+/// Four robots wait for each other round a node in the middle of the floor. The one at the head
+/// of the queue for it gets it, and two others do not give way to it and to each other for good.
+#[test]
+fn robots_that_give_way_round_one_node_all_get_on() {
+    let played = judged(5_369, Duration::ZERO);
+    let Played::Ended(ends) = &played else {
+        panic!("{played:?}");
+    };
+    assert!(!ends.keys().any(|end| end.starts_with("stuck")), "{ends:?}");
+}
+
 #[test]
 fn a_seed_is_one_run() {
     for seed in [2, 4] {

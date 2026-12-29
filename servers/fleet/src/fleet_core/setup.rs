@@ -167,6 +167,7 @@ impl FleetCore {
             sw_updates: BTreeMap::new(),
             sw_update_timeout_ms: DEFAULT_SW_UPDATE_TIMEOUT_MS,
             drive_watch: HashMap::new(),
+            sent_off: HashMap::new(),
             traffic_waits: HashMap::new(),
             node_waits: HashMap::new(),
             first_legs: HashMap::new(),
