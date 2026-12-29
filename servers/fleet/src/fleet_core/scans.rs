@@ -390,14 +390,38 @@ impl FleetCore {
         if says != OnMismatch::PutAway {
             return says;
         }
-        let port = self.world.as_ref().zip(self.site.put_away_at.as_deref());
-        let usable = port
-            .is_some_and(|(world, port)| world.is_port(port) && world.place_node(port).is_some());
-        if usable && hold.is_for_a_word() && !self.has_more_to_do(mission) {
+        if self.put_away_port().is_some() && hold.is_for_a_word() && !self.has_more_to_do(mission) {
             says
         } else {
             OnMismatch::Wait
         }
+    }
+
+    /// The port the site has payloads put away at, where it is one a robot can go to.
+    fn put_away_port(&self) -> Option<&str> {
+        let world = self.world.as_ref()?;
+        let port = self.site.put_away_at.as_deref()?;
+        (world.is_port(port) && world.place_node(port).is_some()).then_some(port)
+    }
+
+    /// The port the payload of `mission`, found wrong, is about to be put away at: its robot
+    /// ends the step it is on first. `None` where it will not be, as far as that is known by
+    /// now: the robot's way there is judged as it sets off.
+    fn about_to_put_away_at(&self, mission: MissionId) -> Option<&str> {
+        let stops = !self.held.contains_key(&mission)
+            && !self.withdrawn.contains_key(&mission)
+            && !self.redirects.contains_key(&mission)
+            && self.identity_stop(mission) == Some(IdentityStop::Mismatch)
+            && !self.answered(mission);
+        if !stops || !self.is_to_be_put_away(mission) {
+            return None;
+        }
+        let tasks = self.missions.of_id(mission)?.dag().tasks().iter();
+        let to_come = tasks.filter(|t| {
+            t.state() == TaskState::Pending
+                && crate::payload_hold::HANDOVER_STEPS.contains(&t.task_type())
+        });
+        self.put_away_port().filter(|_| to_come.count() <= 1)
     }
 
     /// Whether a payload of `mission` that is not its order's is put away.
@@ -574,11 +598,14 @@ impl FleetCore {
     }
 
     /// What becomes of the payload of `mission`, which is wrong, where the site has such a one
-    /// put away: that it is on its way, or why it waits instead, and the port.
+    /// put away: that it is on its way or about to be, or why it waits instead, and the port.
     fn put_away_said(&self, mission: MissionId) -> Option<(&'static str, String)> {
         let sent_on = self.redirects.get(&mission);
         if let Some(sent_on) = sent_on.filter(|sent_on| sent_on.put_away) {
             return Some((PUT_AWAY, sent_on.place.clone()));
+        }
+        if let Some(port) = self.about_to_put_away_at(mission) {
+            return Some((PUT_AWAY, port.to_owned()));
         }
         let (why, port) = self.held.get(&mission)?.not_put_away()?;
         Some((why.as_str(), port.unwrap_or_default().to_owned()))

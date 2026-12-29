@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { fs } from '../../theme/tokens';
 import AdvancedToggle from './AdvancedToggle';
 import CountChip from '../CountChip';
+import HintLabel from '../master/HintLabel';
 
 /**
  * Field labels inside grid cells and the header editor are hidden **visually only**: the cell label
@@ -26,6 +27,8 @@ const HIDE_FIELD_LABEL = {
 /** One detail property cell: a label/value pair. */
 export interface DetailAttribute {
   label: string;
+  /** What the property means, on hover over its label. A hint on the editor's own label would never show: that label is hidden here. */
+  hint?: ReactNode;
   /** An empty value keeps its slot with `—`; a vanished cell would misalign rows against other models. */
   value: ReactNode;
   /**
@@ -167,7 +170,7 @@ export default function MasterDetailShell({
           mb: 0.5,
         }}
       >
-        {attr.label}
+        {attr.hint ? <HintLabel label={attr.label} hint={attr.hint} /> : attr.label}
         {attr.pending && (
           // Decoration only: kept out of the accessible name so label lookups still match.
           <Box component="span" aria-hidden sx={{ ml: 0.4, color: 'warning.main' }}>

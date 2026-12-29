@@ -341,6 +341,52 @@ fn a_robot_held_for_a_failure_does_not_put_it_away() {
 
 // ── What the upstream says ──────────────────────────────────────────────
 
+/// Read while the robot is still at the pick, which it ends before it sets off: nobody is asked
+/// where a payload goes that is about to be put away, and people are where it will not be.
+#[test]
+fn a_wrong_payload_calls_nobody_while_the_robot_ends_its_pick() {
+    let twice = [
+        (Pick, "P-SRC"),
+        (Drop, "P-DST"),
+        (Pick, "P-SRC"),
+        (Drop, "P-DST"),
+    ];
+    let waits = SitePolicy {
+        on_mismatch: OnMismatch::Wait,
+        ..puts_away()
+    };
+    for (name, site, steps, said) in [
+        ("put away", puts_away(), &twice[..2], Some("put_away")),
+        ("only picked", puts_away(), &twice[..1], Some("put_away")),
+        ("more to do", puts_away(), &twice[..], None),
+        ("no port", puts_away_at(None), &twice[..2], None),
+        (
+            "no such port",
+            puts_away_at(Some("P-GONE")),
+            &twice[..2],
+            None,
+        ),
+        ("waits", waits, &twice[..2], None),
+    ] {
+        let mut run = running_at(site, steps);
+        let pick = on_the_pick(&mut run);
+        run.reads = Some(reading(pick, WRONG));
+        run.tick();
+        assert!(run.on.is_some(), "{name}: still at the pick");
+        assert!(standing(&run, PAYLOAD_ID_MISMATCH_CODE).is_some(), "{name}");
+        let told = variant(&run, PAYLOAD_ID_MISMATCH_CODE);
+        assert_eq!(told.as_deref(), said, "{name}");
+    }
+    let mut run = running(puts_away());
+    let pick = on_the_pick(&mut run);
+    run.reads = Some(reading(pick, WRONG));
+    run.tick();
+    sends_to(&mut run, "P-DST");
+    run.tick();
+    let told = variant(&run, PAYLOAD_ID_MISMATCH_CODE);
+    assert_eq!(told, None, "the upstream has said where it goes");
+}
+
 /// Told where the wrong payload goes before the robot is through with the pick, it goes there.
 #[test]
 fn a_destination_the_upstream_gave_wins() {

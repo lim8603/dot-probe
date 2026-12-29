@@ -1654,10 +1654,15 @@
       "volume": "Volume (m³)",
       "maxExposure": "Exposure limit",
       "maxExposureHint": "The fleet ends an order as overdue when it is not done within this time from when it was received. Empty = no limit",
-      "onCancelByPolicy": "Follows the solution policy",
-      "onCancelPolicyNow": "Policy now: {{answer}}",
-      "onCancelPolicyMixed": "Policy now: differs by solution",
+      "byPolicy": "Follows the solution policy",
+      "policyNow": "Policy now: {{answer}}",
+      "policyMixed": "Policy now: differs by solution",
       "onCancelHint": "What to do when the upstream cancels an order while a robot has this payload. An order made from a job template names no payload type, so it always follows the solution policy",
+      "onMismatchHint": "What happens when the identifier read from this payload is not the one the order names. What is set here comes before the solution policy. The put-away port is picked on the solution’s policies tab. Whether to put it away is decided once: a robot that could not get there and waits does not leave when the settings are put right, so press “Send elsewhere” in the monitor",
+      "unread": "When the payload ID cannot be read",
+      "unreadWaits": "Wait at a wait node for a person to enter it",
+      "unreadCarried": "Carry it to the order destination",
+      "unreadHint": "Carried on, the robot does not stop, the order completes and its identity stays “not read”. Which unit it is is not known, so no unit’s location or use count changes. An identifier that is read and is not the order’s follows “When the robot takes on another payload” whatever is set here",
       "seconds": "s",
       "material": "Material",
       "length_mm": "Depth D (mm)",
@@ -2159,7 +2164,7 @@
           },
           "on_mismatch": {
             "label": "When the robot takes on another payload",
-            "hint": "What happens when the identifier read is not the one the order names. An identifier that cannot be read is no other payload. The order of a payload put away fails, and where the robot cannot get it there it waits at a wait node. What a payload type says itself comes first",
+            "hint": "What happens when the identifier read is not the one the order names. An identifier that cannot be read is no other payload. What a payload type says itself comes first. The order of a payload put away fails. Whether to put it away is decided once: a robot that could not get there and waits at a wait node does not leave when the settings are put right, so press “Send elsewhere” in the monitor",
             "values": {
               "wait": "Wait at a wait node to be told where it goes",
               "put_away": "Put it away at the put-away port",
@@ -2168,7 +2173,7 @@
           },
           "put_away_at": {
             "label": "Put-away port",
-            "hint": "The id of the port a payload that is not the order’s is put away at. Read where such a payload is put away. Left empty, the robot waits at a wait node to be told where it goes"
+            "hint": "The port a payload that is not the order’s is put away at. Read where the option above, or the payload type, says to put it away. With none set, the robot waits at a wait node to be told where it goes"
           }
         }
       },
@@ -2177,6 +2182,12 @@
         "percent": "%",
         "seconds": "s",
         "nodes": "nodes"
+      },
+      "noPort": "Not set",
+      "port": {
+        "unset": "No put-away port is set, so the robot waits with the payload",
+        "absent": "This port is not in the layout, so the robot waits with the payload",
+        "noStand": "This port is switched off or no robot may stand there, so the robot waits with the payload"
       },
       "invalid": {
         "range": "Must be between 0 and 100 %",

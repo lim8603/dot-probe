@@ -844,7 +844,8 @@ export default function FleetMap({
   const popupRedirect = useMemo((): PopupRedirect | null => {
     const redirect = selectedRobot?.redirect;
     if (!redirect) return null;
-    return { place: placeLabel(doc, redirect.place), by: redirect.by ?? null };
+    // A frame recorded before the word existed was a person's.
+    return { place: placeLabel(doc, redirect.place), by: redirect.by ?? null, putAway: redirect.put_away ?? false };
   }, [selectedRobot?.redirect, doc]);
 
   // Planned route and trail: selected robot only, and only while the route toggle is on. The route is
@@ -1236,6 +1237,7 @@ export default function FleetMap({
           origin={popupRoute.from}
           destination={popupDestination}
           redirectPlace={popupRedirect?.place ?? null}
+          putAway={popupRedirect?.putAway ?? false}
           onBottomHeight={setNavigationBottom}
         />
       )}

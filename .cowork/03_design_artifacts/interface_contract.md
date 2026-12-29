@@ -499,7 +499,7 @@ enum EndReason {
 }
 
 message PayloadLocation {
-  PayloadPlace kind = 1;         // ORIGIN 출발 포트 · ON_ROBOT 로봇 위 · DESTINATION 도착 포트 · NAMED 사람이 적은 곳 · UNKNOWN 모름
+  PayloadPlace kind = 1;         // ORIGIN 출발 포트 · ON_ROBOT 로봇 위 · DESTINATION 도착 포트 · NAMED 사람이 적은 곳, 또는 다시 운반이나 정리 포트로 보내 내려놓은 곳 · UNKNOWN 모름
   string target = 2;             // ORIGIN · DESTINATION 의 노드 또는 포트
   string robot_id = 3;           // ON_ROBOT
   string place = 4;              // NAMED
@@ -535,7 +535,7 @@ enum OrderState {
 - `put_away` 는 사람의 「다시 운반」과 같은 판정 · 같은 끝이다. 정리 포트로 가는 중에 온 `ChangeOrderDestination` 은 `NOT_ONE_DROP` 으로 거절한다. 다름을 안 뒤 로봇이 멈추기 전에 온 목적지 변경은 정리 포트를 이긴다.
 - 정리 포트로 갈지는 다름을 안 때에 한 번 정한다. 갈 수 없어 기다리는 로봇은 뒤에 포트나 정책을 고쳐도 스스로 떠나지 않고, 상위의 목적지 변경이나 사람을 기다린다. 정리 포트로 가다가 멈췄거나 거기서 놓기가 실패한 로봇도 스스로 다시 가지 않는다. 고장 · 비상정지 · 사람의 보류 · 재시작 의심 · 받아들인 취소 · 기한 초과로 선 로봇은 다른 짐임을 알아도 움직이지 않는다.
 - 솔루션이 정지하는 중이거나 로봇의 말을 아직 듣지 못했으면 정하기를 미룬다. 미룬 출발은 짐이 아직 실려 있다고 볼 수 있을 때만 한다: 로봇의 적재 센서가 있음으로 읽거나, 센서가 없고 `payload_hold.min_grade` 가 `L3` 일 때다. 아니면 떠나지 않고 `not_aboard` 로 기다린다(서 있는 동안 사람이 짐을 내렸을 수 있음).
-- 알람 `order_payload_id_mismatch`(`Warning`)의 `variant` = `put_away`(옮기는 중) · `no_port` · `unknown_port` · `port_unusable` · `cannot_put_down` · `no_way` · `not_one_drop` · `not_aboard` · `held_otherwise`(로봇이 다른 까닭으로 서 있음) · `stopped_on_the_way`(가다가 멈추거나 놓기가 실패함) — 뒤의 아홉은 옮기지 않고 기다리는 까닭이다. `put_away_at` = 그것을 정한 때의 포트. `variant` 가 없으면 `wait` · `carry_on` 이거나, 사람 또는 상위가 갈 곳을 말했거나, 정하기를 미루는 중이다.
+- 알람 `order_payload_id_mismatch`(`Warning`)의 `variant` = `put_away`(옮기는 중 · 다름을 안 때부터 로봇이 받기를 마치고 떠날 때까지도 같음) · `no_port` · `unknown_port` · `port_unusable` · `cannot_put_down` · `no_way` · `not_one_drop` · `not_aboard` · `held_otherwise`(로봇이 다른 까닭으로 서 있음) · `stopped_on_the_way`(가다가 멈추거나 놓기가 실패함) — 뒤의 아홉은 옮기지 않고 기다리는 까닭이다. `put_away_at` = 그것을 정한 때의 포트. `variant` 가 없으면 `wait` · `carry_on` 이거나, 사람 또는 상위가 갈 곳을 말했거나, 정하기를 미루는 중이다.
 - 알람 `order_payload_id_unread` 는 사람을 기다리면 `Warning`, 확인 없이 나르는 동안은 `Caution` 이고 `variant` = `carried_on` 이다.
 - `GET /missions/held` 의 줄에 `on_mismatch` 가 있다. 사람이 ID 를 넣기를 기다리는 줄(`waits_for` = `payload_id`)에만 있고, 주문의 것과 다른 ID 를 넣으면 할 일을 관제가 푼 값이다: `wait` · `put_away` · `carry_on`. 종류의 값이 현장 값보다 먼저이고, `put_away` 라도 쓸 수 있는 정리 포트가 없거나 로봇이 다른 까닭으로 서 있거나 주문에 할 일이 더 남았으면 `wait` 다. 길과 그 로봇이 내려놓을 수 있는지는 떠날 때 보므로, `put_away` 여도 기다리게 될 수 있다.
 - `GET /missions/held` 의 줄에 `not_put_away`(위의 까닭 낱말), 로봇 프레임의 `redirect` 에 `put_away`(참이면 사람이 아니라 설정이 보낸 것 · `by` 는 빔)가 있다. 원장에는 사람 없는 이벤트 `PayloadPutAway`(`mission_id` · `robot_id` · `place` · `cause`)가 남는다.
