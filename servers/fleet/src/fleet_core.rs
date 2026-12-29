@@ -341,7 +341,7 @@ struct ClosedHop {
 /// may take it into ([`WorldContext::exits`]).
 #[derive(Debug, Clone, Copy)]
 enum Bound<'a> {
-    /// To this node: a restricted zone holding it lets the robot in.
+    /// To this node, or to work at this port: a restricted zone holding it lets the robot in.
     To(&'a str),
     /// To a node outside every zone routes keep out of: no restricted zone lets
     /// it in.

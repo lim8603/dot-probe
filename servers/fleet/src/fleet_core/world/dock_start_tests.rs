@@ -10,9 +10,10 @@ use super::super::{
     DRIVE_STALLED_CODE, FleetCore, Overrides, ProtocolExecutor, ROUTE_UNAVAILABLE_CODE, RobotInput,
     RobotTaskEvent, TaskSpec, Uuid,
 };
+use crate::host_queue::QueuedHost;
 use probe_charger::StubCharger;
 use probe_fleet_interface::{CONTRACT_VERSION, capability};
-use probe_host_interface::HostStepKind;
+use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind, HostSystem};
 
 /// Between the entry node `B` (20) and the contact node `D` (21.5).
 const PART_WAY: f64 = 20.8;
@@ -350,4 +351,77 @@ fn work_with_no_way_back_out_is_held_as_its_drive_is() {
             assert_eq!(alarm.expect("it stands").params["orders"], "MES-1");
         }
     }
+}
+
+/// Docked by the contact node's radius and beside the way out, or past the node, a robot does not
+/// come out by itself to start a pick or a drop, and refuses it each time: none is sent, and the
+/// alarm says that there is no way. Its charge begins there, and so does work it runs no
+/// handshake for. A drive to anywhere else goes out from there as ever.
+#[test]
+fn a_robot_docked_beside_the_way_out_is_given_no_transfer_there() {
+    let robot_at = |x: f64, y: f64| {
+        let mut robot = robot(x, true, Some(false));
+        robot.position.1 = y;
+        robot
+    };
+    for (x, y, starts) in [
+        (21.5, 0.04, true),
+        (21.54, 0.0, true),
+        (21.5, 0.06, false),
+        (21.5, -0.19, false),
+        (21.56, 0.0, false),
+    ] {
+        let robot = robot_at(x, y);
+        for (step, load) in [
+            (HostStepKind::Pick, Some(false)),
+            (HostStepKind::Drop, Some(true)),
+        ] {
+            let mut core = core();
+            let robot = RobotInput {
+                reported_load: load,
+                ..robot.clone()
+            };
+            let sent = first_sent(&mut core, step, &robot);
+            let there = starts.then(|| vec!["D".to_owned()]);
+            assert_eq!(sent, there, "{step:?} at {x}, {y}");
+            let mut alarms = core.active_alarms();
+            let alarm = alarms.any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE);
+            assert_eq!(alarm, !starts, "{step:?} at {x}, {y}");
+            let sent = sent_after_the_drive(&mut self::core(), step, robot);
+            assert_eq!(sent.is_some(), starts, "the {step:?} itself at {x}, {y}");
+        }
+        let core = core();
+        let world = core.world.as_ref().expect("a world");
+        assert!(!world.in_its_dock(&robot, "D"), "docked, for a charge");
+        let contact = Some(("D".to_owned(), None));
+        assert_eq!(world.start_toward(&robot, "D"), contact);
+        assert_eq!(world.start_toward(&robot, "A"), contact);
+        let by_fleet = core_at_dock_with(equipment_port(ProtocolExecutor::Fleet), vec![], 0.0);
+        let world = by_fleet.world.as_ref().expect("a world");
+        assert_eq!(world.start_toward(&robot, "P-RACK"), contact);
+    }
+}
+
+/// Work that names no robot goes to one that can begin it, though the one in the dock is nearest.
+#[test]
+fn work_at_a_dock_does_not_wait_for_a_robot_beside_the_way_out_of_it() {
+    let mut core = core();
+    let mut beside = robot(21.5, true, Some(false));
+    beside.position.1 = 0.1;
+    let mut other = with_serial(robot(10.0, true, Some(false)), "R-2");
+    other.robot_id = Uuid::from_u128(8);
+    if let Some(announce) = &mut other.handover.announce {
+        announce.robot_id = other.robot_id;
+    }
+    let host = QueuedHost::new("mes", HostSystem::Mes);
+    core.set_host(Box::new(host.clone()));
+    let order = HostOrder::new("MES-1", "P-RACK", "A", "pallet");
+    let steps = vec![
+        HostOrderStep::new(HostStepKind::Pick, "P-RACK"),
+        HostOrderStep::new(HostStepKind::Drop, "A"),
+    ];
+    host.submit(order.with_steps(steps));
+    let robots = [beside, other];
+    let sent = (0..3).find_map(|_| tick(&mut core, &robots).dispatches.pop());
+    assert_eq!(sent.expect("it goes out").robot_id, robots[1].robot_id);
 }

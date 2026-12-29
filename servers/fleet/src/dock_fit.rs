@@ -75,10 +75,35 @@ impl Dock {
     /// line between the two nodes, and past the contact node, as a robot counts as at either.
     #[must_use]
     pub fn holds_undocked(&self, drive: &AnnouncedDrive, at: (f64, f64), theta: f64) -> bool {
+        if self.within(at).is_none() {
+            return false;
+        }
+        let depart = f64::from(drive.depart_mrad) / 1000.0;
+        let turned = arrival_heading(drive, self)
+            .is_some_and(|heading| wrapped(theta - heading).abs() > depart);
+        let off = (at.0 - self.contact.0).hypot(at.1 - self.contact.1);
+        off > self.contact_radius || turned
+    }
+
+    /// Whether a robot that stands so begins no pick or drop at the dock whose handshake it runs
+    /// itself. Docked, it comes out before it goes in for that, and only from the line of the way
+    /// out: with its body beside that line, or past the contact node, it refuses the work as it
+    /// does undocked ([`Self::holds_undocked`]). A charge begins where it stands docked.
+    #[must_use]
+    pub fn keeps_from_transfer(&self, drive: &AnnouncedDrive, at: (f64, f64), theta: f64) -> bool {
+        let off_the_way_out =
+            |(past, aside): (f64, f64)| past > ON_WAY_OUT_M || aside > ON_WAY_OUT_M;
+        self.holds_undocked(drive, at, theta) || self.within(at).is_some_and(off_the_way_out)
+    }
+
+    /// Where `at` lies in the dock, m: how far past the contact node, less than nothing short of
+    /// it, and how far to either side of the line between the two nodes. `None` outside the dock
+    /// ([`Self::holds_undocked`]).
+    fn within(&self, at: (f64, f64)) -> Option<(f64, f64)> {
         let (dx, dy) = (self.contact.0 - self.entry.0, self.contact.1 - self.entry.1);
         let length = dx.hypot(dy);
         if length <= 0.0 {
-            return false;
+            return None;
         }
         let (ox, oy) = (at.0 - self.entry.0, at.1 - self.entry.1);
         let ahead = (ox * dx + oy * dy) / length;
@@ -88,16 +113,15 @@ impl Dock {
             .entry_radius
             .min((length - self.contact_radius).max(0.0));
         let about = self.entry_radius.max(self.contact_radius) + NODE_AT_SLACK_M;
-        if ahead <= out || ahead > length + about || aside > about {
-            return false;
-        }
-        let depart = f64::from(drive.depart_mrad) / 1000.0;
-        let turned = arrival_heading(drive, self)
-            .is_some_and(|heading| wrapped(theta - heading).abs() > depart);
-        let off = (at.0 - self.contact.0).hypot(at.1 - self.contact.1);
-        off > self.contact_radius || turned
+        let is_in = ahead > out && ahead <= length + about && aside <= about;
+        is_in.then_some((ahead - length, aside))
     }
 }
+
+/// How far off the way out of a dock a docked robot may stand, to either side or past the
+/// contact node, and still come out along it by itself, m: the position a precise drive is held
+/// to. The robot judges with the same bound, and the two judgements must agree.
+const ON_WAY_OUT_M: f64 = 0.05;
 
 /// How close a tangent rule must face along its link or straight back, and how
 /// closely a fixed-heading dock link must run along that heading, for a robot
@@ -265,6 +289,101 @@ mod tests {
         };
         assert!(!wide.holds_undocked(&front, (13.9, 30.0), PI), "docked");
         assert!(wide.holds_undocked(&front, (13.94, 30.05), 0.0), "turned");
+    }
+
+    /// Held against the robot itself, which refuses a pick, a drop or a charge it cannot begin
+    /// where it stands, all over the dock and just around it.
+    #[test]
+    fn what_a_robot_in_the_dock_may_begin_is_what_it_says_itself() {
+        use probe_fleet_interface::TransferDirection::{Deliver, Receive};
+        use probe_fleet_interface::equipment::EquipmentStep;
+        use probe_robot::types::{Attitude, Leg, Pose, Waypoint};
+        use probe_robot_server::layout_store;
+        use probe_robot_server::port_work::{DockingModel, IN_THE_DOCK, PortWork};
+        use probe_world::protocol::PinnedProtocol;
+
+        let model = DockingModel::default();
+        let drive = model.announced().expect("a drive");
+        let own = Dock {
+            entry: (0.0, 0.0),
+            contact: (1.5, 0.0),
+            entry_radius: 0.2,
+            contact_radius: 0.2,
+            into: Some(tangential(0.0)),
+            back: Some(tangential(PI)),
+        };
+        let leg = |x: f64, offset: f64| Waypoint {
+            arrival_m: Some(0.2),
+            ..Waypoint::new(x, 0.0).with_leg(Leg {
+                attitude: Attitude::Tangent { offset },
+                turn_at_start: offset == 0.0,
+                precise: true,
+                speed_limit: None,
+            })
+        };
+        let its = layout_store::Dock {
+            entry: (0.0, 0.0),
+            into: leg(1.5, 0.0),
+            out: leg(0.0, PI),
+        };
+        let works = [
+            ("Probe standard transfer IR", Some(Receive)),
+            ("Probe standard transfer IR", Some(Deliver)),
+            ("Probe standard charger", None),
+        ];
+        let bound = probe_robot::path_follower::NODE_PRECISE_M;
+        assert!((ON_WAY_OUT_M - bound).abs() < f64::EPSILON);
+        let mut judged = [0, 0];
+        for (name, direction) in works {
+            let body = probe_world::seeded::standard_body(name);
+            let protocol = PinnedProtocol::new("p-1".into(), 1, "IR".into(), false, body);
+            let step = EquipmentStep {
+                equipment_id: "EQ-1".into(),
+                port: "P-1".into(),
+                contact_node: "D".into(),
+                level: None,
+                contact_offset: None,
+                dock_tolerance: None,
+                direction,
+                protocol: Some(protocol),
+                comm_id: None,
+                retries: 0,
+                slot: None,
+                midway: false,
+                already_docked: false,
+            };
+            for (n, m) in (0..67).flat_map(|n| (0..14).map(move |m| (n, m))) {
+                let at = (
+                    f64::from(n).mul_add(0.03, -0.311),
+                    f64::from(m).mul_add(0.03, -0.193),
+                );
+                for theta in [0.0, 0.08, -0.08, 0.2, PI] {
+                    let stands = Pose {
+                        x: at.0,
+                        y: at.1,
+                        theta,
+                    };
+                    let refused = match PortWork::start(&step, stands, &its, &model, 0) {
+                        Ok(work) => {
+                            assert!(work.is_some(), "{name}");
+                            false
+                        }
+                        Err(why) => {
+                            assert_eq!(why, IN_THE_DOCK, "{name}");
+                            true
+                        }
+                    };
+                    let held = if direction.is_some() {
+                        own.keeps_from_transfer(&drive, at, theta)
+                    } else {
+                        own.holds_undocked(&drive, at, theta)
+                    };
+                    assert_eq!(held, refused, "{name} {direction:?} at {at:?} {theta}");
+                    judged[usize::from(refused)] += 1;
+                }
+            }
+        }
+        assert!(judged.iter().all(|n| *n > 1_000), "{judged:?}");
     }
 
     #[test]

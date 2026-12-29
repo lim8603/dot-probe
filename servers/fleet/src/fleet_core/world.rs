@@ -13,6 +13,7 @@ use super::{
     standing_off_route,
 };
 use crate::node_pairs::DEFAULT_FIELD_SIDE_MARGIN_M;
+use probe_fleet_interface::AnnouncedDrive;
 
 /// How far off a node's centre a robot at the node still stands where node
 /// holds read it, in metres. One that stops at the centre, to turn on the spot
@@ -515,7 +516,10 @@ impl WorldContext {
     /// A way to a dock begins at the dock's entry node, where a robot starts its handshake. One
     /// that stands past it and not docked, as a robot stopped on its way out does, has only the
     /// link back out to that node, or no way at all where it cannot set off along that
-    /// ([`Self::in_its_dock`]). See ADR-094.
+    /// ([`Self::in_its_dock`]). Nor has one docked beside the way out a way to a port it runs a
+    /// handshake at, which it would refuse each time ([`Dock::keeps_from_transfer`]): `bound` to
+    /// the port and not to its node, it is to pick or drop there, as nothing else is sent into a
+    /// dock. See ADR-094.
     pub(super) fn exits(
         &self,
         input: &RobotInput,
@@ -526,10 +530,14 @@ impl WorldContext {
         };
         let at_node = || self.node_at(x, y).map(|node| (node.to_owned(), 0.0, None));
         let into_dock = match bound {
-            Bound::To(goal) if joins_links(input) => self.dock_at(goal),
+            Bound::To(place) if joins_links(input) => self.dock_at(place),
             _ => None,
         };
-        let in_dock = into_dock.is_some_and(|(_, dock)| undocked_in(input, &dock));
+        let shakes_hands = || matches!(bound, Bound::To(at) if self.robot_shakes_hands_at(at));
+        let in_dock = into_dock.is_some_and(|(_, dock)| {
+            undocked_in(input, &dock)
+                || shakes_hands() && stands_so(input, &dock, Dock::keeps_from_transfer)
+        });
         let into_dock = into_dock.map(|(contact, _)| contact);
         if !in_dock && let Some(node) = at_node() {
             return vec![node];
@@ -566,13 +574,19 @@ impl WorldContext {
         joins_links(input) && dock().is_some_and(|(_, dock)| undocked_in(input, &dock))
     }
 
-    /// Whether `input`'s robot, bound for the dock `goal` lies in, stands at no node it could
-    /// begin its work from as it is: on a link, or where it can set off by none. Never one
-    /// that does not join links: it docks its own way.
-    pub(super) fn off_the_nodes_of_its_dock(&self, input: &RobotInput, goal: &str) -> bool {
-        let goal = self.ports.node_of(goal);
-        joins_links(input) && self.dock_at(goal).is_some() && {
-            let exits = self.exits(input, Bound::To(goal));
+    /// Whether `place` is a port whose protocol the robot runs.
+    fn robot_shakes_hands_at(&self, place: &str) -> bool {
+        let port = self.design.ports.iter().find(|p| p.id == place);
+        let comm = port.and_then(|port| port.direct_comm.as_ref());
+        comm.is_some_and(|comm| comm.executor == ProtocolExecutor::Robot)
+    }
+
+    /// Whether `input`'s robot, bound for `place` in a dock, a port or its node, stands at no
+    /// node it could begin its work from as it is: on a link, or where it can set off by none.
+    /// Never one that does not join links: it docks its own way.
+    pub(super) fn off_the_nodes_of_its_dock(&self, input: &RobotInput, place: &str) -> bool {
+        joins_links(input) && self.dock_at(place).is_some() && {
+            let exits = self.exits(input, Bound::To(place));
             exits.iter().all(|(_, _, from)| from.is_some())
         }
     }
@@ -620,7 +634,7 @@ impl WorldContext {
             let admitted = keep.area.contains_point(x, y)
                 || (!keep.safety
                     && match bound {
-                        Bound::To(goal) => keep.nodes.contains(goal),
+                        Bound::To(place) => keep.nodes.contains(self.node_of(place)),
                         Bound::Outside => false,
                         Bound::Anywhere => true,
                     });
@@ -640,7 +654,7 @@ impl WorldContext {
         let goal = self.ports.node_of(destination);
         let reach = Reach::of(input);
         let travel = self.travel(&reach);
-        self.exits(input, Bound::To(goal))
+        self.exits(input, Bound::To(destination))
             .into_iter()
             .filter_map(|(node, lead, from)| {
                 if self.costing.times.by_time
@@ -1300,7 +1314,7 @@ impl WorldContext {
         }
         let round = self.door_links(avoid);
         let reach = Reach::of(input);
-        self.exits(input, Bound::To(goal))
+        self.exits(input, Bound::To(place))
             .into_iter()
             .any(|(node, _, _)| {
                 if node == goal {
@@ -1798,10 +1812,20 @@ fn follows_curves(input: &RobotInput) -> bool {
 
 /// Whether `input`'s robot stands in `dock` and is not docked, by the drive it announced.
 fn undocked_in(input: &RobotInput, dock: &Dock) -> bool {
+    stands_so(input, dock, Dock::holds_undocked)
+}
+
+/// What `judge` says of where `input`'s robot stands in `dock`, by the drive it announced:
+/// `false` where either is not known.
+fn stands_so(
+    input: &RobotInput,
+    dock: &Dock,
+    judge: fn(&Dock, &AnnouncedDrive, (f64, f64), f64) -> bool,
+) -> bool {
     let announce = input.handover.announce.as_ref();
     let drive = announce.and_then(|announce| announce.drive.as_ref());
     let known = drive.zip(input.place_now());
-    known.is_some_and(|(drive, at)| dock.holds_undocked(drive, at, input.theta))
+    known.is_some_and(|(drive, at)| judge(dock, drive, at, input.theta))
 }
 
 /// Whether `input`'s robot said it sets off along a link from where it stands
