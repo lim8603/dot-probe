@@ -5257,7 +5257,7 @@
               "string",
               "null"
             ],
-            "description": "What becomes of the payload once a person enters another identifier than the order's:\n`wait` (the robot waits to be told where it goes) · `put_away` (it takes the payload to\nthe site's put-away port, or waits where it cannot) · `carry_on` (it goes on as ordered).\nThe payload type's word stands above the site's. Only where `waits_for` is `payload_id`."
+            "description": "What becomes of the payload once a person enters another identifier than the order's:\n`wait` (the robot waits to be told where it goes) · `put_away` (it takes the payload to\nthe site's put-away port, or waits where it cannot) · `carry_on` (it goes on as ordered).\nThe payload type's word stands above the site's. Only where `waits_for` is `payload_id`,\nand absent there too where it would be carried on and the work waits for more than the\nidentifier: for a person after a fault, or for where the payload of a withdrawn order goes."
           },
           "order_id": {
             "type": "string",

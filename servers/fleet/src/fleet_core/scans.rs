@@ -391,16 +391,20 @@ impl FleetCore {
 
     /// What becomes of the payload of held `mission`, whose identifier is awaited, once a person
     /// enters another than the order's. Where it would be put away and the site has no port to
-    /// use, or the robot stands for something else, that is to wait.
-    pub(super) fn on_other_id(&self, mission: MissionId, hold: &Hold) -> OnMismatch {
+    /// use, the order is over or the robot stands for something else, that is to wait. `None`
+    /// where it would be carried on and the work stands for more than the identifier.
+    pub(super) fn on_other_id(&self, mission: MissionId, hold: &Hold) -> Option<OnMismatch> {
         let says = self.on_mismatch_of(mission);
-        if says != OnMismatch::PutAway {
-            return says;
-        }
-        if self.put_away_port().is_some() && hold.is_for_a_word() && !self.has_more_to_do(mission) {
-            says
-        } else {
-            OnMismatch::Wait
+        match says {
+            OnMismatch::Wait => Some(says),
+            OnMismatch::CarryOn => hold.goes_on_once_identified().then_some(says),
+            OnMismatch::PutAway => {
+                let sets_off = self.put_away_port().is_some()
+                    && hold.is_for_a_word()
+                    && !hold.is_of_an_order_over()
+                    && !self.has_more_to_do(mission);
+                Some(if sets_off { says } else { OnMismatch::Wait })
+            }
         }
     }
 
@@ -585,13 +589,7 @@ impl FleetCore {
         if let Some(stop) = stop {
             stop.stamp(hold, put_away);
         }
-        let goes = hold.judgement == PayloadJudgement::Present
-            && hold.may_go_on()
-            && match hold.cause {
-                EndReason::PayloadUnread => true,
-                EndReason::UpstreamCancel | EndReason::DeadlineExceeded => hold.place_given,
-                _ => false,
-            };
+        let goes = hold.goes_on_once_identified();
         if !goes && hold.cause == EndReason::PayloadUnread {
             hold.cause = match hold.outcome {
                 _ if hold.is_wrong() => EndReason::PayloadMismatch,

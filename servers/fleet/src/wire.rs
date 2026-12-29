@@ -1833,7 +1833,9 @@ pub struct HeldMission {
     /// What becomes of the payload once a person enters another identifier than the order's:
     /// `wait` (the robot waits to be told where it goes) · `put_away` (it takes the payload to
     /// the site's put-away port, or waits where it cannot) · `carry_on` (it goes on as ordered).
-    /// The payload type's word stands above the site's. Only where `waits_for` is `payload_id`.
+    /// The payload type's word stands above the site's. Only where `waits_for` is `payload_id`,
+    /// and absent there too where it would be carried on and the work waits for more than the
+    /// identifier: for a person after a fault, or for where the payload of a withdrawn order goes.
     pub on_mismatch: Option<String>,
     /// The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.
     /// Absent where it stopped on a drive, or before that step went out, unless the robot kept

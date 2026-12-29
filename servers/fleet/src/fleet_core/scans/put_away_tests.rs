@@ -832,6 +832,64 @@ fn a_wrong_payload_of_an_order_over_by_then_says_that_the_robot_stands_for_that(
     }
 }
 
+/// Nor is it once the order is over, however late the payload is found wrong, or falls due to
+/// be put away.
+#[test]
+fn a_payload_found_wrong_after_its_order_was_over_is_not_put_away() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Over {
+        Withdrawn,
+        PastItsLimit,
+        WithdrawnWhilePutOff,
+    }
+    for over in [
+        Over::Withdrawn,
+        Over::PastItsLimit,
+        Over::WithdrawnWhilePutOff,
+    ] {
+        let site = SitePolicy {
+            on_cancel: LadenCancel::AcceptHold,
+            ..puts_away()
+        };
+        let mut run = running(site.clone());
+        if over == Over::WithdrawnWhilePutOff {
+            run = put_off(PutOff::Unheard, &site);
+            let mut unheard = run.input();
+            (unheard.heard, unheard.available) = (false, false);
+            run.host.cancel_request(ORDER, "m-1");
+            tick(&mut run.core, &[unheard]);
+            run.load = Some(true);
+        } else {
+            if over == Over::Withdrawn {
+                picks_and_reads(&mut run, None);
+                run.withdraw("m-1");
+            } else {
+                // Held as the limit passed, and had go on since by a person.
+                super::stop_tests::declare(&mut run.core, Some(ScanSource::Barcode), Some(3_600));
+                let pick = on_the_pick(&mut run);
+                fails_at(&mut run, TransferPhase::During, PayloadHolder::Unknown);
+                run.core.clock.advance(3_600_000).expect("the limit passes");
+                run.tick();
+                let mission = run.mission();
+                run.core.resume_held(mission).expect("a person says so");
+                run.until("pick", 1);
+                run.reads = Some(read_on_try(pick, 2, None));
+                run.does_it();
+                run.tick();
+            }
+            let row = run.core.held_missions().remove(0);
+            assert_eq!(row.on_mismatch.as_deref(), Some("wait"), "{over:?}");
+            let mission = run.mission();
+            let entered = run.core.confirm_payload_id(mission, "C-2", Some("kim"));
+            assert!(!entered.expect("taken").went_on);
+        }
+        assert!(hold(&run).is_wrong(), "{over:?}");
+        run.tick();
+        assert!(!is_put_away(&run), "{over:?}: the robot stays");
+        stands_and_says(&mut run, "held_otherwise");
+    }
+}
+
 /// Stopped on its way there by what stops any drive, it is not set off again by itself.
 #[test]
 fn a_put_away_stopped_on_its_way_says_so() {
@@ -992,6 +1050,67 @@ fn a_row_that_waits_for_an_identifier_says_what_another_one_does() {
             let row = run.core.held_missions().remove(0);
             assert_eq!(row.on_mismatch, None, "it waits for no identifier");
         }
+    }
+}
+
+/// Where another payload is carried on, the row says so only as long as the identifier is all
+/// that the robot waits for.
+#[test]
+fn a_row_says_that_another_payload_goes_on_only_where_it_does() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Beside {
+        Nothing,
+        Failure,
+        Withdrawal,
+        RefusedWithdrawal,
+        RefusedWithdrawalAnswered,
+    }
+    for (beside, says) in [
+        (Beside::Nothing, Some("carry_on")),
+        (Beside::Failure, None),
+        (Beside::Withdrawal, None),
+        (Beside::RefusedWithdrawal, None),
+        (Beside::RefusedWithdrawalAnswered, Some("carry_on")),
+    ] {
+        let mut run = running(SitePolicy {
+            on_mismatch: OnMismatch::CarryOn,
+            on_cancel: if beside == Beside::Withdrawal {
+                LadenCancel::AcceptHold
+            } else {
+                LadenCancel::RefuseWait
+            },
+            ..SitePolicy::default()
+        });
+        let pick = on_the_pick(&mut run);
+        run.does_it();
+        if beside == Beside::Failure {
+            run.tick();
+            let drive = run.on.take().expect("driving on").0;
+            run.fails(drive, "blocked", None);
+            run.tick();
+        }
+        run.reads = Some(reading(pick, None));
+        run.tick();
+        match beside {
+            Beside::Nothing | Beside::Failure => {}
+            Beside::Withdrawal | Beside::RefusedWithdrawal => {
+                run.withdraw("m-1");
+            }
+            Beside::RefusedWithdrawalAnswered => {
+                run.withdraw("m-1");
+                sends_to(&mut run, "P-DST");
+            }
+        }
+        let row = run.core.held_missions().remove(0);
+        assert_eq!(row.waits_for.as_deref(), Some("payload_id"), "{beside:?}");
+        assert_eq!(row.on_mismatch.as_deref(), says, "{beside:?}");
+        let mission = run.mission();
+        let entered = run.core.confirm_payload_id(mission, "C-2", Some("kim"));
+        assert_eq!(
+            entered.expect("taken").went_on,
+            says.is_some(),
+            "{beside:?}"
+        );
     }
 }
 

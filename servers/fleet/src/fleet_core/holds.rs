@@ -765,7 +765,7 @@ impl FleetCore {
                     can_resume: hold.may_go_on()
                         || self
                             .pick_in_doubt(*mission, hold.robot)
-                            .is_some_and(|_| hold.may_go_on_once_picked_again()),
+                            .is_some_and(|_| hold.may_go_on_but_for_its_id()),
                     refused_reason: hold.refused.as_ref().map(|r| r.reason.clone()),
                     blocked_by: hold.blocked_by.clone(),
                     can_redirect: if hold.of_identity() {
@@ -774,10 +774,10 @@ impl FleetCore {
                     } else {
                         self.redirect_leg(*mission).is_some()
                     },
-                    on_mismatch: hold.unread.then(|| {
-                        let does = self.on_other_id(*mission, hold);
-                        does.as_str().to_owned()
-                    }),
+                    on_mismatch: self
+                        .on_other_id(*mission, hold)
+                        .filter(|_| hold.unread)
+                        .map(|does| does.as_str().to_owned()),
                     not_put_away: hold.not_put_away().map(|(why, _)| why.as_str().to_owned()),
                     stopped_in: self
                         .stopped_step(*mission, hold.robot)
@@ -888,7 +888,7 @@ impl FleetCore {
             _ => None,
         };
         let picks_again = over.is_some_and(|(_, pick)| pick);
-        if !(hold.may_go_on() || picks_again && hold.may_go_on_once_picked_again()) {
+        if !(hold.may_go_on() || picks_again && hold.may_go_on_but_for_its_id()) {
             return Err(why_not(hold));
         }
         if midway && !self.finishes_midway(id, robot) {
@@ -1312,7 +1312,7 @@ impl FleetCore {
         inputs: &[RobotInput],
     ) -> Result<(), Option<NotPutAway>> {
         let hold = &self.held[&mission];
-        if !hold.is_for_a_word() {
+        if !hold.is_for_a_word() || hold.is_of_an_order_over() {
             return Err(Some(NotPutAway::HeldOtherwise));
         }
         if hold.unread || self.stopping && !self.stop_waits_on_held {
