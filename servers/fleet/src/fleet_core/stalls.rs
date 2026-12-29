@@ -33,6 +33,11 @@ const STALL_TURN_RAD: f64 = 2.0 * std::f64::consts::PI / 180.0;
 /// longer: more than one that creeps on and stops again makes each time.
 pub(super) const STALL_CLEAR_M: f64 = 0.5;
 
+/// How often a robot must be sent off the way of its work, coming no nearer its end for the danger
+/// limit, to be taken to go to and fro for good. One sent off less often may as well drive a long
+/// way round, or stand in a queue, before it is as near as it was.
+const SENT_OFF_FOR_GOOD: u32 = 4;
+
 /// The alarm of a robot stopped by its software protective field, which drives
 /// on by itself once the field is clear.
 pub(super) const SW_PROTECTIVE_FIELD_CODE: &str = "SAFETY_FIELD_SW_PROTECTIVE";
@@ -298,8 +303,8 @@ impl FleetCore {
     /// stalls at once: nothing the fleet does moves it, and the limit would
     /// only keep the stop silent.
     ///
-    /// One the fleet sent aside or round off the way of its work stalls too, however much it
-    /// moves, once that work has come no nearer for the danger limit (see
+    /// One the fleet sends aside or round off the way of its work again and again stalls too,
+    /// however much it moves, once that work has come no nearer for the danger limit (see
     /// [`Self::comes_no_nearer`]).
     pub(super) fn watch_drive_stalls(&mut self, inputs: &[RobotInput], let_go: &[Uuid]) {
         let now_ms = self.clock.sim_time_ms();
@@ -414,6 +419,7 @@ impl FleetCore {
         if let Some(kept) = self.sent_off.get_mut(&robot)
             && kept.task == task
         {
+            kept.times += 1;
             kept.holders = holders.cloned();
             return;
         }
@@ -429,16 +435,18 @@ impl FleetCore {
             task,
             left_m,
             since_ms: stopped.map_or(now, |watch| watch.since_ms),
+            times: 1,
             holders: holders.cloned(),
         };
         self.sent_off.insert(robot, kept);
     }
 
-    /// Whether `input`'s robot, sent aside or round off the way of its work, has come no nearer
-    /// the end of that way for the danger limit, by more than [`STALL_CLEAR_M`]. The time runs
-    /// on while it drives aside and on every way it is sent again, and starts over while people
-    /// have the robot, or it stands for a reason of its own. A robot is no longer watched so
-    /// once that work has ended, or is another robot's.
+    /// Whether `input`'s robot, sent aside or round off the way of its work
+    /// [`SENT_OFF_FOR_GOOD`] times, has come no nearer the end of that way for the danger limit,
+    /// by more than [`STALL_CLEAR_M`]. The time runs on while it drives aside and on every way it
+    /// is sent again. It starts over, and so do the times, while people have the robot, or it
+    /// stands for a reason of its own. A robot is no longer watched so once that work has ended,
+    /// or is another robot's.
     fn comes_no_nearer(&mut self, input: &RobotInput) -> bool {
         let robot = input.robot_id;
         let Some(task) = self.sent_off.get(&robot).map(|kept| kept.task) else {
@@ -475,8 +483,9 @@ impl FleetCore {
         }
         if nearer.is_some() || starts_over {
             kept.since_ms = now;
+            kept.times = 0;
         }
-        now.saturating_sub(kept.since_ms) >= limit_ms
+        kept.times >= SENT_OFF_FOR_GOOD && now.saturating_sub(kept.since_ms) >= limit_ms
     }
 
     /// How far (m) `input`'s robot has still to drive on its route, from where it stands to the

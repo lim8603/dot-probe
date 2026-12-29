@@ -8,6 +8,7 @@ use super::super::{
     HashMap, Interrupt, NodeWait, ProbeEvent, ReportedAlarm, RobotFaultState, RobotInput,
     RobotRunState, Uuid, WaitKind, ZoneWait,
 };
+use super::SENT_OFF_FOR_GOOD;
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::{AlarmGrade as WireAlarmGrade, AlarmRecovery as WireAlarmRecovery};
 
@@ -559,8 +560,14 @@ fn a_robot_given_back_by_a_person_is_not_at_once_in_danger() {
 }
 
 /// A robot on its way for an order from `A` (0) by `M` (10) to `B` (20), which the fleet calls
-/// off now as robots stand in its way. The stall alarm rises to `Danger` after three seconds.
+/// off now for the last time it takes to be taken to go to and fro, as robots stand in its way.
+/// The stall alarm rises to `Danger` after three seconds.
 fn sent_off_core() -> (FleetCore, Uuid, Uuid) {
+    sent_off_times(SENT_OFF_FOR_GOOD)
+}
+
+/// [`sent_off_core`], the work called off `times` times.
+fn sent_off_times(times: u32) -> (FleetCore, Uuid, Uuid) {
     let mut core = core_with_world();
     core.set_drive_stall_danger_after_ms(3_000);
     let (mission, work) = nav_mission_to("B");
@@ -569,9 +576,14 @@ fn sent_off_core() -> (FleetCore, Uuid, Uuid) {
     let at = full_fidelity(robot, 0.0);
     tick(&mut core, std::slice::from_ref(&at));
     core.confirm_dispatch(work, robot);
-    let why = BTreeMap::from([("holders".to_owned(), "AMR-2".to_owned())]);
-    core.change_route(&at_x(robot, 0.0, work), work, why);
+    for _ in 0..times {
+        core.change_route(&at_x(robot, 0.0, work), work, for_another());
+    }
     (core, robot, work)
+}
+
+fn for_another() -> BTreeMap<String, String> {
+    BTreeMap::from([("holders".to_owned(), "AMR-2".to_owned())])
 }
 
 /// `robot` at `x` on its way to `M` for `task`.
@@ -605,8 +617,9 @@ fn ticks_in(ms: u64) -> usize {
     usize::try_from(ms / DEFAULT_TICK_DT_MS).expect("a few ticks") + 1
 }
 
-/// A robot the fleet sent off its way that moves and never comes nearer the end of its work
-/// calls a person once the danger limit is past, and is taken to get on once it has.
+/// A robot the fleet sends off its way again and again, that moves and never comes nearer the
+/// end of its work, calls a person once the danger limit is past, and is taken to get on once it
+/// has.
 #[test]
 fn a_robot_whose_work_comes_no_nearer_stalls_however_it_moves() {
     let no_nearer = Some("no_nearer".to_owned());
@@ -618,6 +631,9 @@ fn a_robot_whose_work_comes_no_nearer_stalls_however_it_moves() {
         no_nearer
     );
     assert_eq!(to_and_fro(&mut core, &at(1.0), 2.0, 2), None, "got on");
+    for _ in 0..SENT_OFF_FOR_GOOD {
+        core.change_route(&at(1.0), work, for_another());
+    }
     assert_eq!(to_and_fro(&mut core, &at(1.0), 2.0, ticks_in(2_500)), None);
     assert_eq!(
         to_and_fro(&mut core, &at(1.0), 2.0, ticks_in(500)),
@@ -629,14 +645,13 @@ fn a_robot_whose_work_comes_no_nearer_stalls_however_it_moves() {
 /// while it drives aside: none of them brings its work nearer.
 #[test]
 fn a_robot_sent_off_again_and_again_keeps_its_time() {
-    let (mut core, robot, work) = sent_off_core();
-    let why = || BTreeMap::from([("holders".to_owned(), "AMR-2".to_owned())]);
+    let (mut core, robot, work) = sent_off_times(1);
     let mut stood = None;
     for _ in 0..4 {
         let at = at_x(robot, 0.0, work);
         assert_eq!(stood, None, "within the limit");
         stood = to_and_fro(&mut core, &at, 2.0, ticks_in(500));
-        core.change_route(&at, work, why());
+        core.change_route(&at, work, for_another());
         let aside = Uuid::new_v4();
         core.giving_way.insert(robot, work);
         core.route_heads.get_mut(&robot).unwrap().task = aside;
@@ -645,7 +660,7 @@ fn a_robot_sent_off_again_and_again_keeps_its_time() {
         there.route_next = Some(1);
         core.routes.insert(robot, vec!["A".into(), "M".into()]);
         stood = stood.or(to_and_fro(&mut core, &there, 2.0, ticks_in(300)));
-        core.change_route(&there, aside, why());
+        core.change_route(&there, aside, for_another());
         core.route_heads.get_mut(&robot).unwrap().task = work;
         core.routes
             .insert(robot, ["A", "M", "B"].map(str::to_owned).to_vec());
@@ -655,13 +670,13 @@ fn a_robot_sent_off_again_and_again_keeps_its_time() {
     assert!(core.sent_off[&robot].left_m > 19.0);
 }
 
-/// It is not watched so where the fleet never sent it off, nor once its work has ended, and its
-/// time starts over while people have it or it stands for a reason of its own.
+/// It is not watched so where the fleet sent it off less often, as one that drives a long way
+/// round or stands in a queue there, nor once its work has ended. Its time starts over while
+/// people have it or it stands for a reason of its own.
 #[test]
 fn a_robot_that_was_not_sent_off_or_does_not_drive_is_not_taken_to_come_no_nearer() {
     let long = ticks_in(8_000);
-    let (mut core, robot, work) = sent_off_core();
-    core.sent_off.clear();
+    let (mut core, robot, work) = sent_off_times(SENT_OFF_FOR_GOOD - 1);
     assert_eq!(
         to_and_fro(&mut core, &at_x(robot, 0.0, work), 2.0, long),
         None
@@ -696,6 +711,9 @@ fn a_robot_that_was_not_sent_off_or_does_not_drive_is_not_taken_to_come_no_neare
         }
         assert_eq!(to_and_fro(&mut core, &at, 2.0, long), None, "{by_hand}");
         let at = at_x(robot, 0.0, work);
+        for _ in 0..SENT_OFF_FOR_GOOD {
+            core.change_route(&at, work, for_another());
+        }
         let since = to_and_fro(&mut core, &at, 2.0, ticks_in(2_500));
         assert_eq!(since, None, "{by_hand}: given back a moment ago");
     }

@@ -662,6 +662,8 @@ struct SentOff {
     left_m: f64,
     /// Sim ms.
     since_ms: u64,
+    /// How often the fleet has called the work off since.
+    times: u32,
     /// The robots it was last sent off for, as people read them.
     holders: Option<String>,
 }
