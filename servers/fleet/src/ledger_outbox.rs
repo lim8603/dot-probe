@@ -727,6 +727,7 @@ impl Batch {
             && self.states.is_empty()
     }
 
+    /// Takes in one message. The JSON it brings is written without a NUL ([`without_nul`]).
     fn push(&mut self, message: Message) {
         match message {
             Message::Report(report) => {
@@ -765,7 +766,12 @@ impl Batch {
                 self.events.push(*report);
             }
             Message::TickEnd(_) => {}
-            Message::Act(act) => self.acts.push(*act),
+            Message::Act(mut act) => {
+                if let Some(event) = &mut act.event {
+                    without_nul(&mut event.body);
+                }
+                self.acts.push(*act);
+            }
             Message::Payload(row) => {
                 self.payloads_made += 1;
                 self.payloads.push((self.payloads_made, *row));
@@ -774,8 +780,9 @@ impl Batch {
                 let StateChange {
                     robot_id,
                     kind,
-                    body,
+                    mut body,
                 } = *change;
+                body.iter_mut().for_each(without_nul);
                 self.states.insert((robot_id, kind), body);
             }
             Message::Row(row) => {
@@ -785,11 +792,14 @@ impl Batch {
                     source,
                     state,
                     cancel_kind,
-                    record,
-                    missions,
-                    bindings,
+                    mut record,
+                    mut missions,
+                    mut bindings,
                     moves,
                 } = *row;
+                for json in [&mut record, &mut missions, &mut bindings] {
+                    without_nul(json);
+                }
                 let patch = self.rows.entry(order_id).or_insert_with(|| RowPatch {
                     external_id: external_id.clone(),
                     source: None,
@@ -996,6 +1006,20 @@ impl Written {
     }
 }
 
+/// Takes every NUL out of the text in `json`: `PostgreSQL` keeps none, and refuses the row.
+///
+/// Robots put words of their own into the rows (why they refuse work, the map they are on),
+/// and a refused row does more than wait: the writer pauses after each failure, and every
+/// robot's next command waits for the ledger.
+fn without_nul(json: &mut serde_json::Value) {
+    match json {
+        serde_json::Value::String(text) if text.contains('\0') => text.retain(|c| c != '\0'),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(without_nul),
+        serde_json::Value::Object(fields) => fields.values_mut().for_each(without_nul),
+        _ => {}
+    }
+}
+
 /// A payload location as the ledger column holds it: `kind` in snake case
 /// beside the one field that kind carries, and what is said of how it is known.
 fn location_json(
@@ -1084,6 +1108,8 @@ async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<
     }
     let mut seqs = Vec::with_capacity(batch.events.len());
     for report in &batch.events {
+        let mut body = serde_json::to_value(report).unwrap_or_default();
+        without_nul(&mut body);
         let (seq,): (i64,) = sqlx::query_as(
             "INSERT INTO ledger.order_events (order_id, sim_time_ms, kind, body) \
              VALUES ($1, $2, $3, $4) RETURNING seq",
@@ -1091,7 +1117,7 @@ async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<
         .bind(report.order_id)
         .bind(i64::try_from(report.sim_time_ms).unwrap_or(i64::MAX))
         .bind(EVENT_ORDER_STATUS)
-        .bind(serde_json::to_value(report).unwrap_or_default())
+        .bind(body)
         .fetch_one(&mut *tx)
         .await?;
         seqs.push(seq);

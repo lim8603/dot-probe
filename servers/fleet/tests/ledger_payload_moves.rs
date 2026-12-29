@@ -196,7 +196,8 @@ async fn an_order_the_ledger_refuses_leaves_no_line() {
     let (_port, mut outbox) = ledger_outbox::spawn(&ledger, queue());
     let (refused, taken) = (put_down(1), put_down(2));
     let mut bad = row(Uuid::new_v4(), 1, std::slice::from_ref(&refused));
-    bad.record = serde_json::json!({ "no text to a database": "\u{0}" });
+    // No text to a database.
+    bad.external_id.push('\0');
     let good = row(Uuid::new_v4(), 1, std::slice::from_ref(&taken));
     let good_order = good.order_id;
     outbox.offer(vec![bad, good]);
