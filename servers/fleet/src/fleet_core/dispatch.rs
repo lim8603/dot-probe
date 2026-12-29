@@ -1052,12 +1052,8 @@ impl FleetCore {
                 return Routed::NotYet(spec);
             };
             let start = world.start_toward(input, &target);
-            // Off every node, or driving by no release, it would drive all of its way to a
-            // node with nothing to hold it. So would one just off a node of the dock it is to
-            // work at, which backs out along the link first.
-            let on_a_link = start.as_ref().is_some_and(|(_, from)| from.is_some());
-            let at_node = !on_a_link && world.node_at(from.0, from.1).is_some();
-            if !(at_node && drives_by_release(input)) && !self.shadow_judges(input) {
+            let along = start.as_ref().and_then(|(_, behind)| behind.as_deref());
+            if !held_at_node(world, input, from, along) && !self.shadow_judges(input) {
                 return Routed::NotYet(spec);
             }
             let Some((origin, link_from)) = start else {
@@ -1841,6 +1837,19 @@ impl FleetCore {
         }
         true
     }
+}
+
+/// Whether `input`'s robot, at `from`, is held at a node until a release lets it on. Off every
+/// node, or driving by no release, it would drive all of its way to a node with nothing to hold
+/// it. So would one just off a node of the dock it is to work at, which first backs out `along`
+/// the link that starts there.
+fn held_at_node(
+    world: &WorldContext,
+    input: &RobotInput,
+    from: (f64, f64),
+    along: Option<&str>,
+) -> bool {
+    along.is_none() && drives_by_release(input) && world.node_at(from.0, from.1).is_some()
 }
 
 /// The alarm a robot stops itself by as it refuses, for each reason, to drive out of a dock.

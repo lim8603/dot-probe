@@ -526,10 +526,11 @@ impl WorldContext {
         };
         let at_node = || self.node_at(x, y).map(|node| (node.to_owned(), 0.0, None));
         let into_dock = match bound {
-            Bound::To(goal) if joins_links(input) => self.dock_at(goal).map(|(at, _)| at),
+            Bound::To(goal) if joins_links(input) => self.dock_at(goal),
             _ => None,
         };
-        let in_dock = into_dock.is_some_and(|dock| self.in_its_dock(input, dock));
+        let in_dock = into_dock.is_some_and(|(_, dock)| undocked_in(input, &dock));
+        let into_dock = into_dock.map(|(contact, _)| contact);
         if !in_dock && let Some(node) = at_node() {
             return vec![node];
         }
@@ -561,12 +562,8 @@ impl WorldContext {
     ///
     /// Never one that does not join links, which docks its own way.
     pub(super) fn in_its_dock(&self, input: &RobotInput, goal: &str) -> bool {
-        let announce = input.handover.announce.as_ref();
-        let drive = announce.and_then(|announce| announce.drive.as_ref());
-        let drive = drive.filter(|_| joins_links(input));
-        let dock = self.dock_at(goal);
-        let known = drive.zip(dock).zip(input.place_now());
-        known.is_some_and(|((drive, (_, dock)), at)| dock.holds_undocked(drive, at, input.theta))
+        let dock = || self.dock_at(goal);
+        joins_links(input) && dock().is_some_and(|(_, dock)| undocked_in(input, &dock))
     }
 
     /// Whether `input`'s robot, bound for the dock `goal` lies in, stands at no node it could
@@ -1801,6 +1798,14 @@ fn follows_curves(input: &RobotInput) -> bool {
         .as_ref()
         .and_then(|announce| announce.drive.as_ref())
         .is_some_and(|drive| drive.follows_curves)
+}
+
+/// Whether `input`'s robot stands in `dock` and is not docked, by the drive it announced.
+fn undocked_in(input: &RobotInput, dock: &Dock) -> bool {
+    let announce = input.handover.announce.as_ref();
+    let drive = announce.and_then(|announce| announce.drive.as_ref());
+    let known = drive.zip(input.place_now());
+    known.is_some_and(|(drive, at)| dock.holds_undocked(drive, at, input.theta))
 }
 
 /// Whether `input`'s robot said it sets off along a link from where it stands
