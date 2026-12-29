@@ -429,7 +429,7 @@
       "order_payload_id_mismatch_port_unusable": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 정리 포트 {{put_away_at}} 이(가) 꺼져 있거나 로봇이 설 수 없는 자리라 로봇이 기다립니다. 보낼 곳을 정하거나 정리해 주세요",
       "order_payload_id_mismatch_cannot_put_down": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 정리 포트 {{put_away_at}} 에는 이 로봇이 내려놓을 수 없어 로봇이 기다립니다. 보낼 곳을 정하거나 정리해 주세요",
       "order_payload_id_mismatch_no_way": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 정리 포트 {{put_away_at}} (으)로 가는 길이 없어 로봇이 기다립니다. 보낼 곳을 정하거나 정리해 주세요",
-      "order_payload_id_mismatch_not_one_drop": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 이 주문에 할 일이 더 남아 정리 포트로 옮길 수 없어 로봇이 기다립니다. 보낼 곳을 정하거나 정리해 주세요",
+      "order_payload_id_mismatch_not_one_drop": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 이 주문은 운반물을 여럿 다루거나 할 일이 더 남아 정리 포트로 옮길 수 없어 로봇이 기다립니다. 예외 대기에서 정리해 주세요. 「다시 운반」을 누를 수 있으면 보낼 곳을 정해도 됩니다",
       "order_payload_id_mismatch_not_aboard": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 운반물이 로봇에 있는지 확실하지 않아 정리 포트로 옮길 수 없어 로봇이 기다립니다. 보낼 곳을 정하거나 정리해 주세요",
       "order_payload_id_mismatch_held_otherwise": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 로봇이 다른 이유로 서 있어 정리 포트로 스스로 가지 않습니다. 보낼 곳을 정하거나 정리해 주세요",
       "order_payload_id_mismatch_stopped_on_the_way": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 정리 포트 {{put_away_at}} (으)로 옮기다가 멈췄습니다. 보낼 곳을 정하거나 정리해 주세요",
@@ -781,7 +781,7 @@
         "port_unusable": "정리 포트가 꺼져 있거나 로봇이 설 수 없는 자리임",
         "cannot_put_down": "이 로봇이 정리 포트에 내려놓을 수 없음",
         "no_way": "정리 포트로 가는 길이 없음",
-        "not_one_drop": "내려놓기 말고도 할 일이 남아 있음",
+        "not_one_drop": "운반물을 여럿 다루는 주문이거나, 내려놓기 말고도 할 일이 남아 있음",
         "not_aboard": "운반물이 로봇에 있는지 확인되지 않음",
         "held_otherwise": "로봇이 다른 까닭으로 서 있음",
         "stopped_on_the_way": "정리 포트로 가던 중에 멈춤"

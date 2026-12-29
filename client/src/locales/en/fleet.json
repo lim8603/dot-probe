@@ -429,7 +429,7 @@
       "order_payload_id_mismatch_port_unusable": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — the put-away port {{put_away_at}} is switched off, or no robot may stand there, so the robot waits: send the payload where it is to go, or settle it",
       "order_payload_id_mismatch_cannot_put_down": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — this robot cannot put it down at the put-away port {{put_away_at}}, so the robot waits: send the payload where it is to go, or settle it",
       "order_payload_id_mismatch_no_way": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — no way leads to the put-away port {{put_away_at}}, so the robot waits: send the payload where it is to go, or settle it",
-      "order_payload_id_mismatch_not_one_drop": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — the order has more work left, so it cannot be put away, so the robot waits: send the payload where it is to go, or settle it",
+      "order_payload_id_mismatch_not_one_drop": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — the order handles several payloads or has more work left, so it cannot be put away and the robot waits: settle it under Held, or send it elsewhere where “Send elsewhere” can be pressed",
       "order_payload_id_mismatch_not_aboard": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — it is not certain that the payload is aboard, so it cannot be put away, so the robot waits: send the payload where it is to go, or settle it",
       "order_payload_id_mismatch_held_otherwise": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — it stands for another reason and does not go to the put-away port by itself: send the payload where it is to go, or settle it",
       "order_payload_id_mismatch_stopped_on_the_way": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — it stopped on its way to the put-away port {{put_away_at}}: send the payload where it is to go, or settle it",
@@ -781,7 +781,7 @@
         "port_unusable": "The put-away port is switched off, or no robot may stand there",
         "cannot_put_down": "This robot cannot put it down at the put-away port",
         "no_way": "No way leads to the put-away port",
-        "not_one_drop": "More is left of the work than putting it down",
+        "not_one_drop": "The order handles several payloads, or more is left of it than putting this one down",
         "not_aboard": "The payload is not confirmed aboard",
         "held_otherwise": "The robot stands for another reason",
         "stopped_on_the_way": "It stopped on the way to the put-away port"
