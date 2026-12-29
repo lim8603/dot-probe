@@ -87,11 +87,10 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(len(drill.judge_refused_cancel(None, "ORDER_CANCELLED")), 2)
         self.assertEqual(len(drill.judge_refused_cancel(aboard, "ORDER_FAILED")), 1)
 
-    def test_an_order_not_picked_yet_ends_by_the_stop_and_says_so(self):
-        ended = {"state": "ORDER_FAILED", "endReason": "END_REASON_EMERGENCY_STOP"}
-        self.assertEqual(drill.judge_ended_by_stop(ended), [])
-        for wrong in ({**ended, "state": "ORDER_PROCESSING"}, {"state": "ORDER_FAILED"}, {}):
-            self.assertEqual(len(drill.judge_ended_by_stop(wrong)), 1, wrong)
+    def test_an_order_not_picked_yet_outlives_the_stop(self):
+        self.assertEqual(drill.judge_outlives_stop("ORDER_PROCESSING", []), [])
+        self.assertEqual(len(drill.judge_outlives_stop("ORDER_FAILED", ["ORDER_FAILED"])), 2)
+        self.assertEqual(len(drill.judge_outlives_stop(None, [])), 1, "an order nobody knows of")
 
     def test_each_setting_is_where_it_belongs(self):
         self.assertEqual(drill.judge_settings(SAID), [])

@@ -11,7 +11,9 @@ use std::f64::consts::{PI, TAU};
 use std::time::Duration;
 
 use probe_robot::{HandOnWheels, RobotModeState, VelocityCommand};
+use probe_runtime::attachment_runtime::{AttachmentCommand, AttachmentEnds};
 use probe_runtime::control_thread::{DutySample, MotionSample};
+use probe_runtime::teleop::AttachmentAction;
 use serde::Deserialize;
 use tokio::sync::watch;
 
@@ -31,6 +33,9 @@ const LOOKS_EVERY: Duration = Duration::from_millis(20);
 /// How long the robot takes to come out of an automatic drive before the person takes the
 /// wheels.
 const STANDS_WITHIN: Duration = Duration::from_secs(10);
+/// How near the height the lift is left, mm, and how long it may take there.
+const LIFTED_MM: i32 = 5;
+const LIFTS_WITHIN: Duration = Duration::from_secs(20);
 
 /// A place on the robot's map.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -131,6 +136,46 @@ impl Hand {
     fn stands(&self) -> bool {
         let velocity = self.motion.borrow().velocity;
         velocity.vx == 0.0 && velocity.vy == 0.0 && velocity.omega == 0.0
+    }
+}
+
+/// The way to move one robot's lift by hand, as somebody does at its panel.
+pub struct LiftByHand {
+    /// The robot's transfer device, a lift or not.
+    pub device: AttachmentEnds,
+    pub duty: watch::Receiver<DutySample>,
+}
+
+impl LiftByHand {
+    /// How high the lift stands above its down end-stop, in mm; `None` for a robot whose
+    /// transfer device is no lift.
+    pub fn stands_at(&self) -> Option<i32> {
+        self.device.snapshot().lift_height_mm
+    }
+
+    /// Moves the lift to `height_mm` and returns once it stands there.
+    ///
+    /// # Errors
+    /// [`NotThere`]; the lift is then left on its way.
+    pub async fn move_to(&self, height_mm: i32) -> Result<(), NotThere> {
+        let on_manual = || self.duty.borrow().mode == RobotModeState::Manual;
+        if !on_manual() {
+            return Err(NotThere::NotManual);
+        }
+        let lift = AttachmentCommand::Action(AttachmentAction::LiftTo { height_mm });
+        self.device.send(lift).map_err(|_| NotThere::Busy)?;
+        let lifted = async {
+            while (self.stands_at()).is_none_or(|mm| (mm - height_mm).abs() > LIFTED_MM) {
+                if !on_manual() {
+                    return Err(NotThere::NotManual);
+                }
+                tokio::time::sleep(LOOKS_EVERY).await;
+            }
+            Ok(())
+        };
+        tokio::time::timeout(LIFTS_WITHIN, lifted)
+            .await
+            .map_err(|_| NotThere::Late)?
     }
 }
 
