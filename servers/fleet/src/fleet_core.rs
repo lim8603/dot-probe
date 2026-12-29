@@ -995,6 +995,11 @@ pub const CAPABILITY_MISSING_CODE: &str = "robot_capability_missing";
 /// list or the model's slots are put right.
 pub const LOAD_TYPE_UNLISTED_CODE: &str = "robot_load_type_unlisted";
 
+/// A robot says it works its slots by name, and does not name those its model has by the
+/// roster. It is taken for a robot of one slot and told none, until its own model file or
+/// the robot model is put right.
+pub const DECK_MISMATCH_CODE: &str = "robot_deck_mismatch";
+
 /// A robot that names its boot has not announced that boot within
 /// [`ANNOUNCE_GRACE_MS`](crate::readiness::ANNOUNCE_GRACE_MS). It clears once
 /// the announcement comes. A robot out of contact stands the comms alarm
@@ -1733,6 +1738,9 @@ pub struct RobotInput {
     /// The robot's load sensor as its latest report gives it: `Some(true)` a
     /// payload on board, `Some(false)` none, `None` not reported.
     pub reported_load: Option<bool>,
+    /// What each slot's own sensor reads as the robot's latest report gives it; empty from a
+    /// robot that does not work its slots by name.
+    pub reported_slot_loads: Vec<probe_fleet_interface::SlotLoad>,
     /// The robot's last reading of a payload's identifier, as its latest report to
     /// carry one gives it: the same reading comes on every tick. See ADR-115.
     pub last_scan: Option<probe_fleet_interface::ScanReport>,
@@ -1861,16 +1869,18 @@ pub struct DispatchIntent {
     pub spec: TaskSpec,
 }
 
-/// A change an ending order made to what the fleet remembers aboard a robot,
-/// for the robot payload ledger. See ADR-035 Amendment 2.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A change to what the fleet remembers aboard a robot that no person made, for the robot
+/// payload ledger. See ADR-035 Amendment 2.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PayloadMark {
     /// The robot.
     pub robot: Uuid,
-    /// Whether it carries a payload from here on.
+    /// Whether it carries a payload from here on, in whichever slot.
     pub aboard: bool,
-    /// The order whose ending made the change.
-    pub order: Uuid,
+    /// The order whose ending made the change; `None` for one a slot's sensor made.
+    pub order: Option<Uuid>,
+    /// What the slots it changed hold from here on; none for a robot of one slot.
+    pub slots: Vec<SlotMark>,
 }
 
 /// A robot's payload cannot be settled by hand now: its work's own evidence
@@ -3041,6 +3051,15 @@ pub struct FleetCore {
     /// What each robot's load sensor reads this tick: whether something is aboard. A
     /// robot without a reading, or out of contact, is not in it.
     loads_read: HashMap<Uuid, bool>,
+    /// The slots of each robot that works by slots, as of this tick. See
+    /// [`slots_of`](Self::slots_of).
+    decks: HashMap<Uuid, Vec<String>>,
+    /// What the sensor of each of those slots reads this tick. A slot without a reading is
+    /// not in it.
+    slots_read: HashMap<Uuid, HashMap<String, bool>>,
+    /// What work now over, or a person, left in each slot of the robots that work by slots,
+    /// or did when it was left there. One of a slot not in it is not known.
+    slots_left: HashMap<Uuid, BTreeMap<String, slots::SlotLeft>>,
     /// Robots whose load sensor read something aboard in their last report, those out
     /// of contact since included.
     last_read_loaded: HashSet<Uuid>,
@@ -3280,10 +3299,13 @@ mod refused_cancels;
 mod rejoin;
 mod restart_state;
 mod scans;
+mod slots;
 pub use restart_state::SENT_RECORDS;
 #[cfg(test)]
 pub(crate) use scans::core_with_a_use;
 pub use scans::{IdEntered, PAYLOAD_ID_MISMATCH_CODE, PAYLOAD_ID_UNREAD_CODE};
+use slots::SlotLeft;
+pub use slots::{SlotAboard, SlotMark};
 mod route_word;
 mod speed_cap;
 mod sw_update;

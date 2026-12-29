@@ -1,7 +1,11 @@
 //! The payload deck of a robot model as a roster declares it: where each slot sits on the
 //! body and which faces its payload passes through. See ADR-115.
 
+use std::collections::BTreeSet;
+
+use probe_fleet_interface::handover::features::PAYLOAD_SLOTS;
 use probe_fleet_interface::robot_settings::{DeckSlot, deck};
+use probe_fleet_interface::{RobotAnnounce, SlotLoad};
 use probe_world::BodyOffset;
 
 /// One slot of a robot model's payload deck.
@@ -33,6 +37,75 @@ fn named(slots: &[DeclaredSlot]) -> Vec<DeckSlot> {
             transfer_mrad: slot.transfer_mrad.clone(),
         })
         .collect()
+}
+
+/// How the slots a robot names fit the deck of its model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeckFit {
+    /// The robot is one of one slot: it does not say that it works slots by name, there is
+    /// no deck to hold its own against, or neither has a slot.
+    OneSlot,
+    /// The robot works by these slots, in the order of its model's deck.
+    BySlot(Vec<String>),
+    /// The robot names other slots than its model has. It is taken for one of one slot.
+    Apart {
+        /// What it names and its model has not.
+        robot: Vec<String>,
+        /// What its model has and it does not name.
+        model: Vec<String>,
+    },
+}
+
+/// Holds the slots `announce` names against those `declared`, the deck of the robot's model;
+/// `None` = no roster describes the robot.
+///
+/// A slot switched off counts as any other. It takes no payload while it is off and may hold
+/// one all the same, and a robot whose slots have names is told one with every transfer,
+/// however many of them are on.
+#[must_use]
+pub fn fit(announce: Option<&RobotAnnounce>, declared: Option<&[DeclaredSlot]>) -> DeckFit {
+    let announce = announce.filter(|announce| announce.carries(PAYLOAD_SLOTS));
+    let Some((announce, declared)) = announce.zip(declared) else {
+        return DeckFit::OneSlot;
+    };
+    let names: BTreeSet<&String> = announce.slots.iter().collect();
+    let has: BTreeSet<&String> = declared.iter().map(|slot| &slot.id).collect();
+    let less = |these: &BTreeSet<&String>, those: &BTreeSet<&String>| {
+        these.difference(those).copied().cloned().collect()
+    };
+    if names != has {
+        DeckFit::Apart {
+            robot: less(&names, &has),
+            model: less(&has, &names),
+        }
+    } else if has.is_empty() {
+        DeckFit::OneSlot
+    } else {
+        DeckFit::BySlot(declared.iter().map(|slot| slot.id.clone()).collect())
+    }
+}
+
+/// Whether a robot that `announce`s its slots has something aboard, by what `slots` read:
+/// with a payload in any slot, and nothing only with every slot read empty. A robot that
+/// does not work slots by name, or reports none, is taken at its one reading, `load`.
+#[must_use]
+pub fn load_of_all(
+    announce: Option<&RobotAnnounce>,
+    load: Option<bool>,
+    slots: &[SlotLoad],
+) -> Option<bool> {
+    let announce = announce.filter(|a| a.carries(PAYLOAD_SLOTS) && !slots.is_empty());
+    let Some(announce) = announce else {
+        return load;
+    };
+    if slots.iter().any(|slot| slot.load == Some(true)) {
+        return Some(true);
+    }
+    let empty = |name: &String| {
+        let mut read = slots.iter().filter(|slot| slot.slot == *name);
+        read.any(|slot| slot.load == Some(false))
+    };
+    announce.slots.iter().all(empty).then_some(false)
 }
 
 /// The slots a roster's entry carries, and why their faces are refused if they are: every
@@ -118,6 +191,77 @@ mod tests {
         let (slots, refused) = declared_from_wire(&[bare]);
         assert_eq!((slots[0].body_offset, refused), (None, None));
         assert_eq!(handed(&slots), []);
+    }
+
+    fn announce(features: &[&str], slots: &[&str]) -> RobotAnnounce {
+        let read = serde_json::from_value(serde_json::json!({
+            "robot_id": uuid::Uuid::nil(), "boot_id": "b1", "software_version": "1",
+            "contract_version": 1, "model": "m", "capabilities": [], "announced_at_ms": 0,
+            "software_features": features, "slots": slots,
+        }));
+        read.unwrap_or_else(|e| panic!("an announcement: {e}"))
+    }
+
+    /// A robot works by slots when it says so and names those its model has, on or off,
+    /// however many. Other names leave it a robot of one, and say which; so does saying
+    /// nothing, a robot no roster describes and a model of no slots.
+    #[test]
+    fn a_robot_works_by_the_slots_both_sides_name() {
+        let mut off = sent("A2", &[]);
+        off.enabled = false;
+        let (two, _) = declared_from_wire(&[sent("A1", &[]), off]);
+        let one = &two[..1];
+        let named = |slots: &[&str]| announce(&[PAYLOAD_SLOTS], slots);
+        let words = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        let by = |ids| DeckFit::BySlot(words(ids));
+        assert_eq!(
+            fit(Some(&named(&["A2", "A1"])), Some(&two)),
+            by(&["A1", "A2"])
+        );
+        assert_eq!(fit(Some(&named(&["A1"])), Some(one)), by(&["A1"]));
+        let apart = DeckFit::Apart {
+            robot: words(&["A3"]),
+            model: words(&["A2"]),
+        };
+        assert_eq!(fit(Some(&named(&["A1", "A3"])), Some(&two)), apart);
+        for (announce, declared) in [
+            (None, Some(&two[..])),
+            (Some(announce(&[], &["A1", "A2"])), Some(&two[..])),
+            (Some(named(&["A1"])), None),
+            (Some(named(&[])), Some(&[][..])),
+        ] {
+            assert_eq!(fit(announce.as_ref(), declared), DeckFit::OneSlot);
+        }
+    }
+
+    /// One slot full makes the robot laden and every slot empty makes it empty; a slot that
+    /// does not say leaves it unknown. A robot that does not work by slots is taken at its
+    /// one word, and so is one that reports none of them.
+    #[test]
+    fn a_robot_reads_loaded_by_any_slot_and_empty_by_all() {
+        let by_slot = announce(&[PAYLOAD_SLOTS], &["A1", "A2"]);
+        let read = |one, two| [SlotLoad::new("A1", one), SlotLoad::new("A2", two)];
+        for (slots, load) in [
+            (read(Some(false), Some(true)), Some(true)),
+            (read(None, Some(true)), Some(true)),
+            (read(Some(false), Some(false)), Some(false)),
+            (read(Some(false), None), None),
+        ] {
+            assert_eq!(
+                load_of_all(Some(&by_slot), Some(false), &slots),
+                load,
+                "{slots:?}"
+            );
+            let of_one = announce(&[], &[]);
+            assert_eq!(load_of_all(Some(&of_one), None, &slots), None);
+        }
+        let partly = [SlotLoad::new("A1", Some(false))];
+        assert_eq!(load_of_all(Some(&by_slot), Some(false), &partly), None);
+        assert_eq!(
+            load_of_all(Some(&by_slot), Some(false), &[]),
+            Some(false),
+            "no slot reported"
+        );
     }
 
     /// Faces no robot would take are left out and named, and the slots stay.

@@ -119,7 +119,7 @@ impl FleetCore {
     }
 
     /// Whether `task` was sent and no answer to that has settled whether its robot has it.
-    fn answer_due(&self, task: &Task) -> bool {
+    pub(super) fn answer_due(&self, task: &Task) -> bool {
         let task = task.id().as_uuid();
         self.unanswered.contains_key(&task) || self.awaited_answers.contains_key(&task)
     }

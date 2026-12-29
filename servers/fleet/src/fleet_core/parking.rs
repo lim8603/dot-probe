@@ -702,7 +702,7 @@ impl FleetCore {
                 || !input.localized
                 || input.reported_executing.is_some()
                 || input.reported_load == Some(true)
-                || self.laden.contains(&input.robot_id)
+                || self.remembers_payload(input.robot_id)
                 || self.wait_retry.contains_key(&input.robot_id)
                 || self.on_a_charger(input)
                 || self.on_a_wait_node(input)
@@ -828,7 +828,7 @@ impl FleetCore {
                     && Self::park_candidate(other, busy)
                     && !given.contains(&other.robot_id)
                     && other.reported_load != Some(true)
-                    && !self.laden.contains(&other.robot_id)
+                    && !self.remembers_payload(other.robot_id)
             })
             .filter_map(|other| {
                 let (x, y) = other.place_now()?;
@@ -1103,7 +1103,7 @@ impl FleetCore {
                 || !holders.iter().all(|h| nowhere.contains(h))
                 || waited < self.drive_stall_timeout_ms
                 || self.cancel_out(task)
-                || self.laden.contains(&robot)
+                || self.remembers_payload(robot)
                 || input.reported_load == Some(true)
             {
                 continue;

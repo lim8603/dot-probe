@@ -3427,6 +3427,13 @@ export interface components {
              */
             current_task?: string | null;
             /**
+             * @description What each slot of the robot's payload deck holds, in the order of its model's deck.
+             *     Left out for a robot that does not work its slots by name, whose payload the fields
+             *     above say all of, and on rewind frames recorded before this field existed. See
+             *     ADR-115.
+             */
+            deck?: components["schemas"]["SlotLive"][];
+            /**
              * @description Whether the site has this robot in service (ADR-068).
              *
              *     **Its own axis, not a status.** A robot switched off mid-task keeps
@@ -3950,6 +3957,27 @@ export interface components {
             window: components["schemas"]["SignalWindow"];
             /** @description The most link drops first, then the largest. */
             zones: components["schemas"]["SignalZone"][];
+        };
+        /** @description What one slot of a robot's payload deck holds now. */
+        SlotLive: {
+            /**
+             * @description Whether a payload is in it, as the fleet judges it for its own decisions. `unknown`
+             *     also where nothing is known to be in it and it has no sensor to say so.
+             */
+            carrying: components["schemas"]["CarryingLive"];
+            /**
+             * @description The slot's own sensor: `true` a payload in it, `false` none, `null` where it has
+             *     none or the robot is silent.
+             */
+            load?: boolean | null;
+            /** @description Whether the fleet remembers one there between orders. */
+            payload_aboard: boolean;
+            /** @description Its identifier, where it is known. */
+            payload_id?: string | null;
+            /** @description The type of the payload the fleet judges to be there, where it is known. */
+            payload_type?: string | null;
+            /** @description The slot, as the robot's model names it. */
+            slot: string;
         };
         /**
          * @description Whether the fleet slows a robot held short of another's way so it comes to

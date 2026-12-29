@@ -128,7 +128,8 @@ fn an_ending_order_marks_the_payload_it_left() {
         [PayloadMark {
             robot,
             aboard: true,
-            order
+            order: Some(order),
+            slots: Vec::new(),
         }]
     );
 
@@ -605,7 +606,8 @@ fn a_settled_hold_marks_the_robot_empty() {
         Some(&PayloadMark {
             robot,
             aboard: false,
-            order
+            order: Some(order),
+            slots: Vec::new(),
         })
     );
     assert!(!core.carrying_robots().contains(&robot));
