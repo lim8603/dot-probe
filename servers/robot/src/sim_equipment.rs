@@ -76,6 +76,8 @@ struct Station {
     part_way: Option<Arc<AtomicBool>>,
     /// What the payload a pick takes on there reads as.
     label: Option<String>,
+    /// The port takes and gives payloads: neither a charger's nor a door's.
+    hands_over: bool,
 }
 
 /// How ports behave where a simulation says so, by port id, in place of the scenario of
@@ -246,12 +248,16 @@ impl SimulatedEquipment {
     /// sensor and the port read it there from then on.
     ///
     /// # Errors
-    /// The robot faces no port to put it on.
+    /// The robot faces no port that takes a payload.
     pub fn move_payload(&self, to: MovedTo) -> Result<(), String> {
         let mut station = lock(&self.station);
         let port = station.facing.as_ref().and_then(Facing::material);
+        let port = port.filter(|_| station.hands_over);
         if to == MovedTo::Port && port.is_none() {
-            return Err("the robot faces no port".into());
+            return Err("the robot faces no port that takes a payload".into());
+        }
+        if to == MovedTo::Away {
+            station.label = None;
         }
         if let Some(port) = port {
             port.store(to == MovedTo::Port, Ordering::Release);
@@ -308,6 +314,9 @@ impl SimulatedEquipment {
         let misplaced = scenario == Scenario::Misplaced && step.direction.is_some();
         let material = (step.direction == Some(TransferDirection::Receive)) != misplaced;
         let stops = scenario == Scenario::Midway && !step.midway;
+        // Equipment that keeps its protocol moves one that stands part way on as well.
+        let finishes = scenario == Scenario::Normal && step.midway;
+        let scenario = if finishes { Scenario::Midway } else { scenario };
         let world = Arc::new(
             EquipmentWorld::new([PortSpec {
                 id: step.port.clone(),
@@ -335,6 +344,7 @@ impl SimulatedEquipment {
         station.part_way = stops.then(|| Arc::new(AtomicBool::new(material)));
         station.label = (step.direction == Some(TransferDirection::Receive))
             .then(|| reader::label_of(&step.equipment_id, &step.port));
+        station.hands_over = step.direction.is_some();
         Ok(())
     }
 
@@ -351,6 +361,7 @@ impl SimulatedEquipment {
         station.surface_mm = None;
         station.part_way = None;
         station.label = None;
+        station.hands_over = false;
         Ok(())
     }
 }
@@ -914,7 +925,11 @@ mod tests {
                 on_port,
                 "{to:?}: the robot's device moves it from there"
             );
+            let label = lock(&equipment.station).label.is_some();
+            assert_eq!(label, to != MovedTo::Away, "{to:?}: what a reader finds");
         }
+        equipment.set_up(&step("C1", charger_body(), None)).unwrap();
+        assert!(equipment.move_payload(MovedTo::Port).is_err(), "a charger");
     }
 
     /// A port behaves as it was told to, for every robot, until it is told no more.
