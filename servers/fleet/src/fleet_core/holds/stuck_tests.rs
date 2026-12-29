@@ -294,6 +294,39 @@ fn a_pick_that_never_went_out_is_not_done_by_a_reading_either() {
     assert_eq!(row(&run).judgement, "unknown");
 }
 
+/// Nor is it where a person had the work held before its pick went out. They are asked where the
+/// payload is, and only their word has the pick be done.
+#[test]
+fn a_pick_held_by_a_person_before_it_went_out_is_done_by_their_word_only() {
+    let loaded: As = |input| RobotInput {
+        reported_load: Some(true),
+        ..BY_HAND(input)
+    };
+    for (found, sent) in [
+        (Some(OnRobot), "navigate"),
+        (Some(AtEquipment), "pick"),
+        (None, "pick"),
+    ] {
+        let mut run = after(&PICK_AND_DROP, "navigate", 1);
+        stands(&mut run, 10 * STEP_MS, BY_HAND);
+        assert_eq!(asks(&mut run, BY_HAND), Ok(0));
+        assert_eq!(row(&run).blocked_by, None);
+        stands(&mut run, 3 * STEP_MS, loaded);
+        assert_eq!(row(&run).judgement, "unknown");
+        assert_eq!(stopped_in(&run).as_deref(), Some("pick"));
+        assert!(!row(&run).stopped_step_done);
+        let mission = run.mission();
+        let input = run.input();
+        let resumed = run.core.resume_from(mission, found, &[input]);
+        assert_eq!(resumed, Ok(run.robot), "{found:?}");
+        assert_eq!(
+            sent_next(&mut run, WELL).as_deref(),
+            Some(sent),
+            "{found:?}"
+        );
+    }
+}
+
 /// With nothing aboard the upstream may withdraw the order, and the work is not held.
 #[test]
 fn work_with_nothing_aboard_waits_on() {

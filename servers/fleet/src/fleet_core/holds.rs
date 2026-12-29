@@ -449,12 +449,17 @@ impl FleetCore {
     }
 
     /// The pick or drop held `mission` stopped in: the one it would do next, where that went
-    /// out already or is what the robot refused or could not be sent, or the one done last
-    /// where that is in doubt ([`Self::step_in_doubt`], [`Self::drop_in_doubt`]).
+    /// out already or is what the robot refused or could not be sent, or a pick that did not go
+    /// out whatever held the work, or the one done last where that is in doubt
+    /// ([`Self::step_in_doubt`], [`Self::drop_in_doubt`]).
+    ///
+    /// Before its pick the robot stands at the port with nothing to tell on which side the
+    /// payload is, so a person is asked, and one who put it on the robot has the pick be done.
     fn stopped_step(&self, mission: MissionId, robot: Uuid) -> Option<&Task> {
         let hold = self.held.get(&mission);
         let of_it = hold.is_some_and(Hold::is_of_next_step);
         let next = self.missions.of_id(mission);
+        let of_it = of_it || next.is_some_and(crate::payload_hold::has_yet_to_pick);
         next.and_then(|next| crate::payload_hold::stopped_handover(next, of_it))
             .or_else(|| self.step_in_doubt(mission, robot))
             .or_else(|| self.drop_in_doubt(mission))
@@ -882,12 +887,15 @@ impl FleetCore {
     ) -> Result<Uuid, HoldError> {
         let id = MissionId::from_uuid(mission);
         let hold = self.held.get(&id).ok_or(HoldError::NotHeld)?;
-        let (robot, known) = (hold.robot, hold.judgement == PayloadJudgement::Present);
+        let live = self.missions.of_id(id);
+        // Of a pick that never went out only a person's word says that it is done.
+        let known = hold.judgement == PayloadJudgement::Present
+            && !live.is_some_and(crate::payload_hold::has_yet_to_pick);
+        let robot = hold.robot;
         let said = found.is_some();
         let found = found.or(known.then_some(PayloadFound::OnRobot));
         let midway = found == Some(PayloadFound::Between);
-        let put_down = self.missions.of_id(id);
-        let put_down = put_down.and_then(crate::payload_hold::put_down_last);
+        let put_down = live.and_then(crate::payload_hold::put_down_last);
         let stopped = self.stopped_step(id, robot).or(put_down).map(|step| {
             let pick = step.task_type() == "pick";
             let is_done = found.map(|found| found == PayloadFound::where_done(pick));
@@ -987,7 +995,11 @@ impl FleetCore {
     ///
     /// In the dock the fork may stand under a payload that is down, and the word be right. It is
     /// refused all the same: with nothing left after the drop the order would be completed at
-    /// once, and nothing would tell of a payload that is on the robot.
+    /// once, and nothing would tell of a payload that is on the robot. So it is by what a robot
+    /// out of contact read last: nothing has told since that the payload came off. One not heard
+    /// since the fleet started has read nothing the fleet knows of.
+    ///
+    /// A robot that works by slots is asked of the slot the drop is out of.
     fn check_against_sensor(
         &self,
         mission: MissionId,
@@ -995,13 +1007,24 @@ impl FleetCore {
         found: Option<PayloadFound>,
         inputs: &[RobotInput],
     ) -> Result<(), HoldError> {
-        let mut heard = inputs.iter().filter(|i| i.heard && !i.silent);
-        let input = heard.find(|i| i.robot_id == robot);
-        if found.is_none() && input.is_none() && self.drop_in_doubt(mission).is_some() {
+        let input = inputs.iter().find(|i| i.robot_id == robot && i.heard);
+        let hears = input.is_some_and(|i| !i.silent);
+        if found.is_none() && !hears && self.drop_in_doubt(mission).is_some() {
             return Err(HoldError::NotConfirmedAboard);
         }
-        let reads = input.and_then(|i| i.reported_load);
-        let reads = reads.or_else(|| self.loads_read.get(&robot).copied());
+        let slot = self.slot_in_hand(mission);
+        let last = || {
+            let loaded = slot.is_none() && self.last_read_loaded.contains(&robot);
+            loaded.then_some(true)
+        };
+        let reads = input.and_then(|i| match slot {
+            Some(slot) => {
+                let mut slots = i.reported_slot_loads.iter();
+                slots.find(|read| read.slot == slot)?.load
+            }
+            None => i.reported_load,
+        });
+        let reads = reads.or_else(|| self.reads(robot, slot)).or_else(last);
         if found == Some(PayloadFound::AtEquipment) && reads == Some(true) {
             return Err(HoldError::PayloadReadAboard);
         }
@@ -1934,9 +1957,10 @@ impl FleetCore {
     /// wrong. It does not close the hold, which would end the order with its
     /// payload unaccounted for; a person settles that.
     ///
-    /// A reading says nothing to a pick the robot refused for it, or one that never went out:
-    /// whether what it reads is the payload of the order is what a person is to say, and taken
-    /// for that it would have the pick be done.
+    /// A reading says nothing to a pick the robot refused for it, or one that never went out,
+    /// whatever held the work: whether what it reads is the payload of the order is what a
+    /// person is to say, and taken for that it would have the pick be done. Of a robot that
+    /// works by slots the slot the payload goes through is read, and no other.
     pub(super) fn learn_load_of_holds(&mut self, inputs: &[RobotInput]) {
         let read: Vec<(MissionId, Uuid, bool)> = self
             .held
@@ -1953,13 +1977,13 @@ impl FleetCore {
                 };
                 let of_it = |i: &&RobotInput| i.robot_id == hold.robot && !i.silent;
                 let robot = inputs.iter().find(of_it)?;
-                let load = robot
-                    .reported_load
+                let load = self
+                    .reads(hold.robot, self.slot_in_hand(*mission))
                     .filter(|_| robot.reported_task.is_none())?;
                 let no_pick = || live.is_some_and(crate::payload_hold::has_yet_to_pick);
                 let mut refused = hold.refused.iter();
                 let for_it = refused.any(|refused| refused.reason == ALREADY_CARRYING);
-                if load && (for_it || hold.is_of_next_step() && no_pick()) {
+                if load && (for_it || no_pick()) {
                     return None;
                 }
                 (load != known).then_some((*mission, hold.robot, load))

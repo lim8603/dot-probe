@@ -931,14 +931,14 @@ pub(crate) fn goes_on_alone(mission: &Mission) -> bool {
 }
 
 /// The pick or drop a held `mission` stopped in: the next one it would do, where that went
-/// out already or its robot `refused` it.
-pub(crate) fn stopped_handover(mission: &Mission, refused: bool) -> Option<&Task> {
+/// out already or is what holds the work though it did not (`of_it`).
+pub(crate) fn stopped_handover(mission: &Mission, of_it: bool) -> Option<&Task> {
     let ordered = in_order(mission);
     let next = ordered
         .into_iter()
         .find(|t| t.state() != TaskState::Completed)?;
     let went_out = next.state() != TaskState::Pending || next.went_out_before();
-    ((went_out || refused) && HANDOVER_STEPS.contains(&next.task_type())).then_some(next)
+    ((went_out || of_it) && HANDOVER_STEPS.contains(&next.task_type())).then_some(next)
 }
 
 /// Whether a pick that never went out is what `mission` is to do next: what its robot reads
