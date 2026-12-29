@@ -11,7 +11,7 @@
 
 use axum::http::StatusCode;
 use probe_proto::fleet::PayloadMove;
-use probe_solution_server::payload_moves::{Pulled, pull_fleet};
+use probe_solution_server::payload_moves::{Pulled, pull_fleet, solutions_to_read};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -596,6 +596,40 @@ async fn a_time_still_to_come_does_not_hold_the_place() {
         .await;
     let after = site.read(&unit).await;
     assert_eq!(place(&after), ("port", Some("P-2")));
+}
+
+/// The last work of a solution that has just stopped is still read: its fleet holds the
+/// lines, and nothing else asks for them until it runs again.
+#[tokio::test]
+async fn the_fleet_of_a_solution_just_stopped_is_still_read() {
+    let Some(site) = Site::new().await else {
+        return;
+    };
+    for (state, since, read) in [
+        ("Running", "1 day", true),
+        ("Stopping", "1 day", true),
+        ("Stopped", "0 minutes", true),
+        ("Stopped", "10 minutes", false),
+    ] {
+        let solution = site.seed_solution().await;
+        sqlx::query(
+            "UPDATE solutions SET state = $2, updated_at = now() - $3::interval WHERE id = $1",
+        )
+        .bind(solution)
+        .bind(state)
+        .bind(since)
+        .execute(&site.fx.pool)
+        .await
+        .unwrap();
+        let listed = solutions_to_read(&site.fx.pool).await.unwrap();
+        // A solution left running by a test holds up the suites that share the database.
+        sqlx::query("DELETE FROM solutions WHERE id = $1")
+            .bind(solution)
+            .execute(&site.fx.pool)
+            .await
+            .unwrap();
+        assert_eq!(listed.contains(&solution), read, "{state} for {since}");
+    }
 }
 
 /// The list and the unit say that the highest number of uses is reached; nothing stops.
