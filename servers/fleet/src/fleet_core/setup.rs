@@ -216,6 +216,7 @@ impl FleetCore {
             loads_read: HashMap::new(),
             decks: HashMap::new(),
             slots_read: HashMap::new(),
+            read_beside_slots: HashSet::new(),
             slots_left: HashMap::new(),
             learned_since: HashMap::new(),
             last_read_loaded: HashSet::new(),

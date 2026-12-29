@@ -54,13 +54,21 @@ fn told(spec: &TaskSpec, slot: &str) -> TaskSpec {
 }
 
 /// One robot, `R-1`, whose model has the slots A1 and A2, on the line world.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is a fact of its own about the robot"
+)]
 struct Site {
     core: FleetCore,
     robot: Uuid,
     /// The slots the robot names.
     names: Vec<&'static str>,
     reads: Vec<(&'static str, Option<bool>)>,
+    /// What its load sensor for the whole robot reads.
+    load: Option<bool>,
     silent: bool,
+    /// It takes no work.
+    unfit: bool,
     /// Its software is an older one, which does not say that it works by slots.
     rolled_back: bool,
     /// The equipment confirms each pick and drop.
@@ -79,7 +87,9 @@ impl Site {
             robot,
             names: vec!["A1", "A2"],
             reads: Vec::new(),
+            load: None,
             silent: false,
+            unfit: false,
             rolled_back: false,
             signalled: false,
             pending: Vec::new(),
@@ -113,8 +123,9 @@ impl Site {
         let reads = self.reads.iter();
         input.reported_slot_loads = reads.map(|(s, load)| SlotLoad::new(*s, *load)).collect();
         let announce = input.handover.announce.as_ref();
-        input.reported_load = load_of_all(announce, None, &input.reported_slot_loads);
+        input.reported_load = load_of_all(announce, self.load, &input.reported_slot_loads);
         input.silent = self.silent;
+        input.available &= !self.unfit;
         input
     }
 
@@ -573,6 +584,41 @@ fn an_id_goes_with_the_payload_people_took_out_of_its_slot() {
         (marks[0].order, &marks[0].slots),
         (None, &vec![mark("A1", false)])
     );
+}
+
+/// What a robot reads of something aboard counts wherever it says so. Read by the whole robot
+/// while each of its slots reads empty, or in a slot its model has not, that may be in any of
+/// them; and a slot it reports twice is empty only where both say so. Where a slot without a
+/// sensor may have it, one that reads empty is. See ADR-099.
+#[test]
+fn a_reading_that_something_is_aboard_is_not_lost() {
+    let (yes, no) = (Some(true), Some(false));
+    let both = [("A1", no), ("A2", no)];
+    let and = |slot, load| vec![both[0], both[1], (slot, load)];
+    for (load, reads, judged) in [
+        (no, both.to_vec(), [Absent, Absent]),
+        (yes, both.to_vec(), [Unknown, Unknown]),
+        (None, and("A3", yes), [Unknown, Unknown]),
+        (None, and("A3", None), [Unknown, Unknown]),
+        (None, and("A3", no), [Absent, Absent]),
+        (None, vec![("A1", yes), both[0], both[1]], [Unknown, Absent]),
+        (None, and("A1", None), [Unknown, Absent]),
+        (yes, vec![("A1", yes), both[1]], [Unknown, Absent]),
+        (yes, vec![both[1]], [Unknown, Absent]),
+    ] {
+        let mut site = Site::new();
+        (site.load, site.reads) = (load, reads);
+        site.tick();
+        let what = (load, &site.reads);
+        assert_eq!(site.judged(), judged, "{what:?}");
+        let empty = judged == [Absent, Absent];
+        assert_eq!(site.core.is_known_empty(site.robot), empty, "{what:?}");
+    }
+    let mut site = Site::new();
+    site.runs("ONE", vec![(Pick, "M")], "A1", None);
+    (site.load, site.reads) = (yes, vec![("A2", no)]);
+    site.tick();
+    assert_eq!(site.judged(), [Present, Absent]);
 }
 
 #[cfg(feature = "serve")]

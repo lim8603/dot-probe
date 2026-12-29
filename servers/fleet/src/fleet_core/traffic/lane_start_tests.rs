@@ -168,6 +168,17 @@ fn a_robot_let_into_a_lane_this_tick_keeps_its_end_from_the_rest() {
     assert_eq!(merge.let_on(&robots), [false, true]);
 }
 
+/// A robot that comes to a lane from a wait elsewhere waits anew, after those that wait there: the
+/// tick it comes in as well, when the place it had in the other queue is no place in this one.
+#[test]
+fn a_place_in_another_queue_is_none_at_the_end_of_a_lane() {
+    let mut merge = Merge::waiting(Ends::Last);
+    let before = merge.core.turn_wait_since.get_mut(&merge.through);
+    before.expect("it waits").0 = WaitedFor::Node("N3".to_owned());
+    let robots = merge.robots();
+    assert_eq!(merge.let_on(&robots), [true, false]);
+}
+
 /// A robot is taken to stand at the start of a lane only where it is heard to, surely, and holds
 /// no way into the lane: let into it, by the fleet's word or by its own, it may be in it by now.
 #[test]

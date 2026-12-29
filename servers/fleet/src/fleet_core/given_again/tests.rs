@@ -122,6 +122,23 @@ fn work_of_a_robot_off_the_roster_is_done_by_another() {
     assert_eq!(site.last_told(), Some(HostOrderState::Processing));
 }
 
+/// One that let its first drive go for the fleet, to give way or go round, and is taken off
+/// the roster before that goes out again leaves the order open to the others as well.
+#[test]
+fn work_let_go_to_go_out_again_does_not_wait_for_a_robot_off_the_roster() {
+    let mut site = Site::new(PICK_AND_DROP);
+    let first = site.first_on_its_way();
+    let gone = site.bots[0].id;
+    site.bots[0].on = None;
+    site.bots[0].silent = true;
+    site.core.goes_again(gone, first);
+    site.core.robot_taken_off(gone, 0);
+    site.bots[1].free = true;
+    let told = site.runs_to_its_end();
+    assert_eq!(told.state, HostOrderState::Completed);
+    assert_eq!(site.picked_by(), [site.bots[1].id]);
+}
+
 /// A move takes no payload on, so it is given again from anywhere on its way, whole.
 #[test]
 fn a_move_with_nothing_to_carry_is_given_again() {

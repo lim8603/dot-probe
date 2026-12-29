@@ -341,7 +341,7 @@ struct ClosedHop {
 /// may take it into ([`WorldContext::exits`]).
 #[derive(Debug, Clone, Copy)]
 enum Bound<'a> {
-    /// To this node: a restricted zone holding it lets the robot in.
+    /// To this node, or to work at this port: a restricted zone holding it lets the robot in.
     To(&'a str),
     /// To a node outside every zone routes keep out of: no restricted zone lets
     /// it in.
@@ -663,6 +663,7 @@ struct SentOff {
     /// The least of that way it has had left to drive, m.
     left_m: f64,
     /// For how long it has come no nearer, ms, but for the time it stood for a reason of its own.
+    /// Of no meaning before it is called off again, with [`times`](Self::times) at none.
     no_nearer_ms: u64,
     /// Up to when that is counted, sim ms.
     counted_to: u64,
@@ -3111,6 +3112,8 @@ pub struct FleetCore {
     /// What the sensor of each of those slots reads this tick. A slot without a reading is
     /// not in it.
     slots_read: HashMap<Uuid, HashMap<String, bool>>,
+    /// The robots of those that report a slot their model has not, and not that it is empty.
+    read_beside_slots: HashSet<Uuid>,
     /// What work now over, or a person, left in each slot of the robots that work by slots,
     /// or did when it was left there. One of a slot not in it is not known.
     slots_left: HashMap<Uuid, BTreeMap<String, slots::SlotLeft>>,

@@ -4,8 +4,8 @@
 use super::{
     AboardPayload, CapabilityId, Dock, FleetCore, HashMap, HashSet, HostOrder, LearnedSince,
     LoadAboard, Mission, MissionId, MissionState, OrderIntent, PayloadBusy, PayloadJudgement,
-    PayloadMark, RobotInput, RobotView, SOFTWARE_UPDATE, SlotLeft, SlotMark, StepKind, Task,
-    TaskId, TaskSpec, TaskState, TaskView, TransferDirection, Uuid, WorldContext, dock_fit,
+    PayloadMark, RobotInput, RobotView, SOFTWARE_UPDATE, SlotAboard, SlotLeft, SlotMark, StepKind,
+    Task, TaskId, TaskSpec, TaskState, TaskView, TransferDirection, Uuid, WorldContext, dock_fit,
     may_be_sent, payload_fit,
 };
 
@@ -79,12 +79,16 @@ impl FleetCore {
     /// by slots, what its slots say, present with a payload in any, absent only with every
     /// slot known to be empty. The other leaves a robot with a slot not known to be empty
     /// free to take work: one whose slots have no sensors would get none otherwise.
+    ///
+    /// `decks` are [those of this tick](Self::decks_shown), which the screen is told as well.
     #[must_use]
-    pub fn payloads_shown(&self) -> HashMap<Uuid, PayloadJudgement> {
+    pub fn payloads_shown(
+        &self,
+        decks: &HashMap<Uuid, Vec<SlotAboard>>,
+    ) -> HashMap<Uuid, PayloadJudgement> {
         use PayloadJudgement::{Absent, Present, Unknown};
         let mut judged = self.payload_judgements();
-        for &robot in self.decks.keys() {
-            let deck = self.deck_of(robot);
+        for (&robot, deck) in decks {
             let shown = if deck.iter().all(|slot| slot.judgement == Absent) {
                 Absent
             } else if judged.get(&robot) == Some(&Present)
