@@ -114,3 +114,32 @@ TASK-201 S1 – S3(슬롯 · 운반물 기준정보) 뒤 · TASK-219 와 S0 을 
 - **받기로 끝나는 주문**도 멈춘다. 뒤의 놓기 주문은 그 짐을 나르지 않는다. 다만 스스로 취소되지는 않아 차례가 오면 빈 로봇이 나갈 수 있다(받기가 실패했을 때의 규칙과 같음).
 - **비상정지 · 고장의 보류**는 사람이 재개하기 전에 스스로 대기 노드로 가지 않는다.
 - **남는 틈** — 관제가 받기의 끝을 원장에 쓰기 전에 죽고 다음 지시가 이미 나갔으면 「읽지 못함」으로 선다(사람이 id 를 넣으면 이어 감).
+
+## 8. S7 의 실측 — 실제 스택 드릴 (#698 · 진행 중)
+
+스택 = Solution · 관제 · robot-sim(`-Conduit -Plaintext -NoPatrol` · debug) · 관제 `c70501cf4`. 로봇 = `scan-fork`(라벨 리더 · 랙) · `scan-conveyor`(신호 있는 포트). 드릴 = `deploy/drills/payload_identity_drill.py`(머리에 띄우는 법) · 시드 = `seed-protocol-port.ps1 -ScanDrill`(추적하는 운반물 `drill-tote` · 중간부터 이어 끝내는 규약 사본).
+
+| 장면 | 결과 | 본 것 |
+|---|---|---|
+| ① 맞는 짐 | 통과(고친 뒤) | **결함을 찾음**: 관제가 로봇 상태의 `last_scan` 을 옮기지 않아 추적하는 짐이 모두 「읽지 못함」으로 섰다 → `c70501cf4`. 고친 뒤 `ORDER_COMPLETED` · `MATCH` |
+| ② 다른 짐 · 상위의 목적지 변경 | 통과 | 보류 `payload_mismatch` · 대기 노드 W2 · 알람 `order_payload_id_mismatch` · 단순 재개 409 · 변경 한 번으로 출발 · `ORDER_FAILED` · `END_REASON_PAYLOAD_MISMATCH` · 원장 `DestinationChanged` |
+| ② 다른 짐 · 사람의 다시 운반 | 통과 | 같은 끝 · 원장 `PayloadRedirected` |
+| ③ 읽지 못함 · 같은 id 를 넣음 | 통과 | 보류 `payload_unread` · 알람 `order_payload_id_unread` · `ORDER_COMPLETED` · `PERSON_CONFIRMED` · 원장 `PayloadIdEntered` |
+| ③ 읽지 못함 · 다른 id 를 넣음 | 통과 | 곧바로 `payload_mismatch` 로 바뀌고 ② 와 같은 끝 |
+| ④ 중간에 걸린 받기 · 「사이에 있음」 | 통과(받기) | 규약의 첫 단계부터 돌아 받기를 끝내고 놓기 포트로 감. 이어진 놓기도 중간에 걸려 보류(`stopped_in` = `drop` · `can_finish_midway`) |
+| ④ 중간에 걸린 놓기 · 「사이에 있음」 | **미확인** | 장면 `midway` 의 뒷부분. 끝까지 돌지 못함 |
+| ④ 말 없이 재개 | 로봇은 통과 · **관제에 틈** | 로봇은 도크에 서서 `TRANSFER_LOAD_MISMATCH`. 관제는 보류 행을 만들지 않음(아래) |
+| ④ 로봇에 있음 · 설비에 있음 | **미확인** | 장면 `failed-robot` · `failed-equipment`(`-RobotEquipment normal,error:6`) |
+| ⑤ 스스로 실패한 로봇의 `ERROR` | 통과 | 시한으로 실패한 뒤 0.05 초에 설비가 본 신호선 `00010110` → `10010110`(7 번 = `ERROR`) · 리셋하고 신호를 내릴 때까지 유지 |
+| ⑥ 충전기의 모델 목록 | **미확인** | — |
+| ⑦ 보류 중에 관제만 다시 켬 | 통과(②) | 보류 행의 일곱 칸 · 알람 · 자리가 그대로 · 다시 운반으로 끝남 |
+
+**찾은 틈: 끝낼 수 없는 주문**(관제 몫 · `c70501cf4` 에서 관측)
+
+1. 중간에 걸린 받기를 말 없이 재개하면, 관제는 로봇 센서가 짐을 보므로 받기를 끝난 것으로 치고 이동을 보낸다. 로봇은 두 센서가 어긋나 거절한다. 보류 행이 없어 「사이에 있음」으로 고쳐 말할 수 없다.
+2. 로봇이 도크 밖에서 빈 채로 다시 켜지면(사람이 짐을 치우고 뺀 것과 같음) 놓기를 `load: the robot carries no payload to hand over` 로 거절하고, 관제는 30 초마다 다시 보낸다. 알람 `fleet_dispatch_refused` 는 「사람이 주문을 끝낼 때까지」라고 하지만 끝낼 길을 찾지 못했다: 상위의 취소 = `PAYLOAD_MAY_BE_ABOARD` 로 거절 · `/robots/{id}/payload` = 409 `under_way` · `/missions/{id}/settle` · `/resume` = 404 · 로봇 비상정지 뒤 30 초까지 보류 행 없음.
+3. 그 뒤 develop 에 들어온 「사람의 말을 거둠」(`d1295aca4`)이 1 을 덮는지는 다시 봐야 한다.
+
+**시험**: 어댑터에서 관제의 판정까지를 잇는 두 장면을 `linked_bench/scenes_scans.rs` 에 더했다(맞는 짐 · 다른 짐). 상태의 판독을 옮기는 줄을 빼면 둘 다 빨강이다. 시험대의 우리 로봇은 포트 일을 하지 못해 VDA5050 로봇의 `loadId` 로 본다.
+
+**드릴을 할 때**: 두 셀이 한 작업 구역을 함께 써서 로봇 둘이 동시에 일하지 못한다. 관제 설치본이 여럿인 PC 에서는 스택에 `-SwInstanceId` 를 준다. 가상 리더는 짐을 `<설비 id>/<포트 id>`(= `pl-5/pl-5-A1`)로 읽는다.
