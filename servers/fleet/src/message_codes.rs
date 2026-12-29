@@ -64,6 +64,8 @@ pub const PAYLOAD_NOT_CONFIRMED_ABOARD: &str = "fleet.payload_not_confirmed_aboa
 pub const CANNOT_PUT_DOWN_THERE: &str = "fleet.cannot_put_down_there";
 /// This fleet holds no robot with that id.
 pub const UNKNOWN_ROBOT: &str = "fleet.unknown_robot";
+/// The robot has no payload slot of that name, or works by none.
+pub const UNKNOWN_SLOT: &str = "fleet.unknown_slot";
 /// The robot's work is held: the hold is settled on the hold.
 pub const HELD: &str = "held";
 /// The robot has work under way, which says where its payload is.
@@ -135,6 +137,7 @@ pub const ALL: &[&str] = &[
     PAYLOAD_NOT_CONFIRMED_ABOARD,
     CANNOT_PUT_DOWN_THERE,
     UNKNOWN_ROBOT,
+    UNKNOWN_SLOT,
     HELD,
     UNDER_WAY,
     BREAKER_NOT_TRIPPED,

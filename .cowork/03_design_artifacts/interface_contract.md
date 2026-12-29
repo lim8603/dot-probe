@@ -1405,6 +1405,16 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 > 모델의 칸과 다르면 `robot_deck_mismatch` 알람(`params.robot_only` · `model_only`)이 서고
 > 그 로봇은 칸 하나짜리로 다룬다.
 >
+> **사람의 답에 칸(TASK-219 S4)** — `POST /robots/{id}/payload` 의 `slot`(선택)은 그 칸만
+> 말한다. 다른 칸의 기억은 그대로이고, 그 칸을 쓰는 일이 진행 중이거나 보류일 때만 409 다.
+> 로봇에 없는 칸이나 칸으로 일하지 않는 로봇 = 400 `fleet.unknown_slot`. 응답의 `aboard` 는
+> 로봇 전체의 기억이라, 다른 칸에 짐이 있으면 빈 칸을 말해도 `true` 다. 칸을 말하지 않으면
+> 로봇 전체의 답이다: `false` = 모든 칸이 빔 · `true` = 실려 있으나 어느 칸인지 모름.
+> `GET /missions/held` 의 줄에도 `slot` 이 있다(칸이 하나인 로봇과 모르는 칸은 `null`).
+> 사람의 조치 기록(`PayloadResumed` 등)의 본문에는 칸을 알 때만 `slot` 이 있다.
+> 원장의 요약 줄(`ledger.robot_payload`)은 한 칸의 「비었음」을 사람의 확인으로 적지 않는다.
+> 칸을 모르는 앞 버전의 관제가 로봇 전체가 비었다고 읽지 않게 하려는 것이다.
+>
 > **`pose_request` · `pose_blocked`(ADR-011)** — 사람이 이 로봇에 마지막으로 보낸 자리와
 > 로봇의 답(§5.3.6). `state` = `sent`(답을 기다림) · `working`(로봇이 잡는 중 · VDA5050
 > 만) · `taken` · `refused` · `no_answer`(보낸 때부터 10 초 · `working` 이면 60 초).

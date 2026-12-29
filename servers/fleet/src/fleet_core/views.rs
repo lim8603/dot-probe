@@ -374,6 +374,30 @@ impl FleetCore {
         Ok(self.remember_said(robot, aboard))
     }
 
+    /// [`Self::settle_payload`] of one `slot` of `robot`, one it has ([`Self::has_slot`]): what
+    /// is in the others, and the work that has it there, is left as it is.
+    ///
+    /// # Errors
+    /// [`PayloadBusy`] while the payload of work under way or held is in that slot, or in one
+    /// nobody knows.
+    pub fn settle_slot(
+        &mut self,
+        robot: Uuid,
+        slot: &str,
+        aboard: bool,
+    ) -> Result<Vec<SlotMark>, PayloadBusy> {
+        if let Some(mission) = self.work_through(robot, slot) {
+            let held = self.held.contains_key(&mission);
+            return Err(if held {
+                PayloadBusy::Held
+            } else {
+                PayloadBusy::UnderWay
+            });
+        }
+        tracing::info!(%robot, slot, aboard, "a person settled the payload in a slot of a robot");
+        Ok(self.remember_said_of(robot, slot, aboard))
+    }
+
     /// Whether the last pick or drop `mission_id` finished was a pick; `None`
     /// when it finished neither.
     pub(super) fn last_handover(&self, mission_id: MissionId) -> Option<bool> {

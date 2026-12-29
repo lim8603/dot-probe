@@ -255,6 +255,7 @@ async fn a_nul_in_a_place_or_a_slot_holds_nothing_back() {
         }],
         order_id: Some(order.order_id),
         actor: None,
+        of_slots: false,
         done: None,
     });
     let order_id = order.order_id;
@@ -298,6 +299,7 @@ async fn a_slots_payload_is_read_back_without_the_blanks_around_it() {
         }],
         order_id: None,
         actor: None,
+        of_slots: false,
         done: None,
     });
     outbox.offer(Vec::new());

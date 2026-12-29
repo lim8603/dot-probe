@@ -679,8 +679,8 @@ export interface paths {
         put?: never;
         /**
          * `POST /robots/{id}/payload` — a person says whether a payload is aboard the
-         *     robot; the fleet remembers it between orders (ADR-035 Amendment 2). Any
-         *     access token.
+         *     robot, or in one of its slots; the fleet remembers it between orders (ADR-035
+         *     Amendment 2). Any access token.
          */
         post: operations["settle_payload_doc"];
         delete?: never;
@@ -2208,6 +2208,11 @@ export interface components {
              */
             since_ms: number;
             /**
+             * @description The slot of the robot the payload is in or goes through, as `deck` names it. Absent for a
+             *     robot of one slot, and where nobody knows.
+             */
+            slot?: string | null;
+            /**
              * @description The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.
              *     Absent where it stopped on a drive, or before that step went out, unless the robot kept
              *     refusing it. Also a step that is done, while its robot does not come out of the dock on
@@ -2477,7 +2482,7 @@ export interface components {
          * @description The code of a message worded in the operator's language. See ADR-076.
          * @enum {string}
          */
-        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.unknown_mission" | "fleet.mission_already_held" | "fleet.mission_being_cancelled" | "fleet.mission_without_payload" | "fleet.mission_under_way" | "fleet.mission_not_resumable" | "fleet.payload_mismatched" | "fleet.payload_id_unread" | "fleet.no_payload_id_awaited" | "fleet.payload_not_aboard" | "fleet.payload_read_aboard" | "fleet.transfer_not_midway" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.payload_not_confirmed_aboard" | "fleet.cannot_put_down_there" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.link_drop_gap_over_offline" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
+        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.unknown_mission" | "fleet.mission_already_held" | "fleet.mission_being_cancelled" | "fleet.mission_without_payload" | "fleet.mission_under_way" | "fleet.mission_not_resumable" | "fleet.payload_mismatched" | "fleet.payload_id_unread" | "fleet.no_payload_id_awaited" | "fleet.payload_not_aboard" | "fleet.payload_read_aboard" | "fleet.transfer_not_midway" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.payload_not_confirmed_aboard" | "fleet.cannot_put_down_there" | "fleet.unknown_robot" | "fleet.unknown_slot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.link_drop_gap_over_offline" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
         /** @description One active mission, as the console's mission lane lists it. */
         MissionLive: {
             /**
@@ -3585,8 +3590,13 @@ export interface components {
          *     the robot.
          */
         RobotPayloadSettled: {
-            /** @description Whether the fleet remembers a payload aboard. */
+            /**
+             * @description Whether the fleet remembers a payload aboard, in whichever slot: with another slot
+             *     laden it is `true` where `slot` was said to be empty.
+             */
             aboard: boolean;
+            /** @description The slot it was said of; absent where it was said of the whole robot. */
+            slot?: string | null;
         };
         /** @description Answer to `POST /robots/{id}/pose`: the request the robot's frame follows from now on. */
         RobotPoseSent: {
@@ -3736,14 +3746,20 @@ export interface components {
         };
         /**
          * @description `POST /robots/{id}/payload` body: whether a person found a payload aboard
-         *     the robot.
+         *     the robot, or in one of its slots.
          */
         SettleRobotPayload: {
             /**
              * @description `true`: a payload is aboard, and the robot takes only work pinned to
-             *     it. `false`: the robot is empty and takes any work.
+             *     it. `false`: the robot is empty and takes any work. With `slot`, the same of that
+             *     slot alone.
              */
             aboard: boolean;
+            /**
+             * @description The slot it is said of, as `deck` names it, on a robot that works by slots. Absent, it is
+             *     said of the whole robot: `false` of every slot, and `true` of none in particular.
+             */
+            slot?: string | null;
         };
         /** @description One cell of the signal map, over one medium. */
         SignalCell: {
@@ -6492,7 +6508,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Malformed body */
+            /** @description Malformed body, or the robot has no such slot */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -6519,7 +6535,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description The robot has work under way or held: settle that work instead */
+            /** @description The robot has work under way or held, in that slot where one is named: settle that work instead */
             409: {
                 headers: {
                     [name: string]: unknown;

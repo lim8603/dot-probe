@@ -2375,7 +2375,7 @@
     "/robots/{id}/payload": {
       "post": {
         "tags": [],
-        "summary": "`POST /robots/{id}/payload` — a person says whether a payload is aboard the\nrobot; the fleet remembers it between orders (ADR-035 Amendment 2). Any\naccess token.",
+        "summary": "`POST /robots/{id}/payload` — a person says whether a payload is aboard the\nrobot, or in one of its slots; the fleet remembers it between orders (ADR-035\nAmendment 2). Any access token.",
         "operationId": "settle_payload_doc",
         "parameters": [
           {
@@ -2413,7 +2413,7 @@
             "description": "Carried out, but the ledger has not recorded it yet; the record follows once it does, or stays in the fleet's log alone where a later change of the same robot is recorded first"
           },
           "400": {
-            "description": "Malformed body",
+            "description": "Malformed body, or the robot has no such slot",
             "content": {
               "application/json": {
                 "schema": {
@@ -2443,7 +2443,7 @@
             }
           },
           "409": {
-            "description": "The robot has work under way or held: settle that work instead",
+            "description": "The robot has work under way or held, in that slot where one is named: settle that work instead",
             "content": {
               "application/json": {
                 "schema": {
@@ -5303,6 +5303,13 @@
             "description": "Fleet sim time (ms) it was held.",
             "minimum": 0
           },
+          "slot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The slot of the robot the payload is in or goes through, as `deck` names it. Absent for a\nrobot of one slot, and where nobody knows."
+          },
           "stopped_in": {
             "type": [
               "string",
@@ -5724,6 +5731,7 @@
           "fleet.payload_not_confirmed_aboard",
           "fleet.cannot_put_down_there",
           "fleet.unknown_robot",
+          "fleet.unknown_slot",
           "held",
           "under_way",
           "fleet.breaker_not_tripped",
@@ -7566,7 +7574,14 @@
         "properties": {
           "aboard": {
             "type": "boolean",
-            "description": "Whether the fleet remembers a payload aboard."
+            "description": "Whether the fleet remembers a payload aboard, in whichever slot: with another slot\nladen it is `true` where `slot` was said to be empty."
+          },
+          "slot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The slot it was said of; absent where it was said of the whole robot."
           }
         }
       },
@@ -7882,14 +7897,21 @@
       },
       "SettleRobotPayload": {
         "type": "object",
-        "description": "`POST /robots/{id}/payload` body: whether a person found a payload aboard\nthe robot.",
+        "description": "`POST /robots/{id}/payload` body: whether a person found a payload aboard\nthe robot, or in one of its slots.",
         "required": [
           "aboard"
         ],
         "properties": {
           "aboard": {
             "type": "boolean",
-            "description": "`true`: a payload is aboard, and the robot takes only work pinned to\nit. `false`: the robot is empty and takes any work."
+            "description": "`true`: a payload is aboard, and the robot takes only work pinned to\nit. `false`: the robot is empty and takes any work. With `slot`, the same of that\nslot alone."
+          },
+          "slot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The slot it is said of, as `deck` names it, on a robot that works by slots. Absent, it is\nsaid of the whole robot: `false` of every slot, and `true` of none in particular."
           }
         }
       },

@@ -1765,6 +1765,7 @@ async fn a_run_whose_lease_passed_on_writes_nothing_it_held_back() {
         slots: Vec::new(),
         order_id: Some(order_id),
         actor: None,
+        of_slots: false,
         done: Some(done),
     });
     outbox.offer(Vec::new());

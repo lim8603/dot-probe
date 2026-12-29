@@ -979,6 +979,18 @@ pub enum SettlePayloadError {
     /// payload is.
     #[error("{0}")]
     Busy(crate::fleet_core::PayloadBusy),
+    /// The robot has no such slot, or works by none.
+    #[error("the robot has no such payload slot")]
+    UnknownSlot,
+}
+
+/// A person's payload settlement on a robot as it was carried out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PayloadSettled {
+    /// Whether the fleet remembers a payload aboard the robot now, in whichever slot.
+    pub aboard: bool,
+    /// What each slot it was said of holds; none for a robot of one slot.
+    pub slots: Vec<crate::fleet_core::SlotMark>,
 }
 
 /// Why a person's release of a robot's circuit breaker was not carried out.
@@ -2766,19 +2778,34 @@ impl FleetRuntime {
     ///
     /// # Errors
     /// [`SettlePayloadError::UnknownRobot`] for a robot this fleet does not
-    /// hold, and [`SettlePayloadError::Busy`] as
-    /// [`FleetCore::settle_payload`] refuses.
+    /// hold, [`SettlePayloadError::UnknownSlot`] for a `slot` it has not, and
+    /// [`SettlePayloadError::Busy`] as [`FleetCore::settle_payload`] and
+    /// [`FleetCore::settle_slot`] refuse.
     pub fn settle_payload(
         &mut self,
         robot: Uuid,
+        slot: Option<&str>,
         aboard: bool,
-    ) -> Result<Vec<crate::fleet_core::SlotMark>, SettlePayloadError> {
+    ) -> Result<PayloadSettled, SettlePayloadError> {
         if !self.handles.iter().any(|h| h.robot_id == robot) {
             return Err(SettlePayloadError::UnknownRobot);
         }
-        self.core
-            .settle_payload(robot, aboard)
-            .map_err(SettlePayloadError::Busy)
+        let done = match slot {
+            Some(slot) if !self.core.has_slot(robot, slot) => {
+                return Err(SettlePayloadError::UnknownSlot);
+            }
+            Some(slot) => self.core.settle_slot(robot, slot, aboard),
+            None => self.core.settle_payload(robot, aboard),
+        };
+        let slots = done.map_err(SettlePayloadError::Busy)?;
+        let aboard = self.core.has_payload_left(robot);
+        Ok(PayloadSettled { aboard, slots })
+    }
+
+    /// The slot the payload of `mission` is in. See [`FleetCore::slot_of_mission`].
+    #[must_use]
+    pub fn slot_of_mission(&self, mission: Uuid) -> Option<String> {
+        self.core.slot_of_mission(mission)
     }
 
     /// A person saw `door` closed on site. See [`FleetCore::confirm_door_closed`].

@@ -501,6 +501,90 @@ impl FleetCore {
         marks
     }
 
+    /// Remembers what a person says is in `slot` of `robot`, a slot of its model, and returns
+    /// what it changed. Of the other slots that says nothing.
+    ///
+    /// A payload aboard in no slot anyone could name is the one they found there, unless the
+    /// fleet remembers another in it.
+    pub(super) fn remember_said_of(
+        &mut self,
+        robot: Uuid,
+        slot: &str,
+        aboard: bool,
+    ) -> Vec<SlotMark> {
+        let known = self.slots_left.get(&robot).and_then(|s| s.get(slot));
+        let known = known.filter(|left| left.aboard).cloned();
+        let mut found = false;
+        let left = match known {
+            _ if !aboard => SlotLeft {
+                confirmed: true,
+                ..SlotLeft::default()
+            },
+            Some(known) => known,
+            None => {
+                let payload_id = self.aboard_ids.remove(&robot);
+                found = self.laden.remove(&robot) | payload_id.is_some();
+                SlotLeft {
+                    aboard,
+                    payload_id,
+                    ..SlotLeft::default()
+                }
+            }
+        };
+        if found {
+            self.learn(robot, LearnedSince::UnnamedOff);
+        }
+        // Said of the whole robot, that is overtaken.
+        self.confirmed_empty.remove(&robot);
+        let mut marks = vec![SlotMark::of(slot, &left)];
+        let slots = self.slots_left.entry(robot).or_default();
+        slots.insert(slot.to_owned(), left);
+        marks.extend(self.unnamed_mark(robot).filter(|_| found));
+        marks
+    }
+
+    /// Whether the fleet remembers a payload aboard `robot` between orders, in whichever slot.
+    #[must_use]
+    pub fn has_payload_left(&self, robot: Uuid) -> bool {
+        self.remembers_payload(robot)
+    }
+
+    /// Whether `robot` works by slots and has one called `slot`.
+    #[must_use]
+    pub fn has_slot(&self, robot: Uuid, slot: &str) -> bool {
+        let mut slots = self.slots_of(robot).into_iter().flatten();
+        slots.any(|named| named == slot)
+    }
+
+    /// The slot of its robot the payload of `mission` is in or goes through, where the robot
+    /// works by slots and that is known.
+    #[must_use]
+    pub fn slot_of_mission(&self, mission: Uuid) -> Option<String> {
+        let mission = MissionId::from_uuid(mission);
+        let robot = *self.mission_robot.get(&mission)?;
+        self.slots_of(robot)?;
+        self.in_hand(mission, robot).slot()
+    }
+
+    /// The work of `robot`, begun or held, whose payload is or may be in `slot`: one in a slot
+    /// nobody was told may be in any.
+    pub(super) fn work_through(&self, robot: Uuid, slot: &str) -> Option<MissionId> {
+        let is_begun = |mission: &MissionId| {
+            let live = self.missions.of_id(*mission);
+            self.held.contains_key(mission) || live.is_some_and(Self::under_way)
+        };
+        let claims = self.claims(robot).into_iter();
+        let may_be_there = |claim: &Claim| {
+            claim.judgement != PayloadJudgement::Absent
+                && claim.slot.as_deref().is_none_or(|its| its == slot)
+                && is_begun(&claim.mission)
+        };
+        claims
+            .filter(may_be_there)
+            .map(|claim| claim.mission)
+            .next()
+    }
+
     /// Keeps `payload_id` for `slot` of `robot`, which was sent elsewhere with that payload
     /// by a person: the fleet does not remember it aboard, and the next drop may be of it.
     pub(super) fn keep_id_in_slot(

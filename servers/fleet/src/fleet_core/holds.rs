@@ -771,6 +771,7 @@ impl FleetCore {
                     external_id: record.external_id().to_owned(),
                     mission_id: mission.to_string(),
                     robot_id: hold.robot.to_string(),
+                    slot: self.slot_of_mission(mission.as_uuid()),
                     cause: name(serde_json::to_value(hold.cause).unwrap_or_default()),
                     judgement: name(serde_json::to_value(hold.judgement).unwrap_or_default()),
                     outcome: name(serde_json::to_value(hold.outcome).unwrap_or_default()),

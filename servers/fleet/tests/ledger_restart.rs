@@ -1300,6 +1300,7 @@ async fn a_restart_reads_back_the_robots_left_carrying_a_payload() {
         slots: Vec::new(),
         order_id: Some(Uuid::new_v4()),
         actor: None,
+        of_slots: false,
         done: None,
     };
     outbox.payload(by_order(laden, true));
@@ -1316,6 +1317,7 @@ async fn a_restart_reads_back_the_robots_left_carrying_a_payload() {
             sub: "person-1".to_owned(),
             role: "Operator".to_owned(),
         }),
+        of_slots: false,
         done: Some(done),
     });
     outbox.offer(Vec::new());
@@ -1470,6 +1472,7 @@ async fn a_person_settling_a_payload_after_a_hold_is_the_ledgers_last_word() {
         .commands
         .try_send(ServerCommand::SettlePayload {
             robot_id: robot,
+            slot: None,
             aboard: true,
             record: Some(ActRecord {
                 actor: Some(probe_fleet_server::ledger::Actor {
@@ -3094,6 +3097,7 @@ async fn a_robot_of_one_slot_leaves_the_payload_rows_it_always_did() {
     };
     let command = probe_fleet_server::serve::ServerCommand::SettlePayload {
         robot_id: robot,
+        slot: None,
         aboard: false,
         record: Some(probe_fleet_server::serve::ActRecord {
             actor: Some(actor),

@@ -330,12 +330,14 @@ pub enum ServerCommand {
     SettlePayload {
         /// The robot.
         robot_id: Uuid,
+        /// The slot it is said of; `None` = the whole robot.
+        slot: Option<String>,
         /// Whether a payload is aboard.
         aboard: bool,
         /// Who acts, when this fleet keeps a ledger.
         record: Option<ActRecord>,
-        /// Done, or why not.
-        reply: oneshot::Sender<Result<(), crate::runtime::SettlePayloadError>>,
+        /// Whether the fleet remembers one aboard the robot now, or why it was not done.
+        reply: oneshot::Sender<Result<bool, crate::runtime::SettlePayloadError>>,
     },
     /// Change how urgent a waiting order is.
     ChangePriority {
@@ -1433,6 +1435,14 @@ fn apply_destination_command(
     let _ = reply.send(done);
 }
 
+/// `body` of an act on record, with the `slot` of the payload where that is known.
+fn of_slot(slot: Option<String>, mut body: serde_json::Value) -> serde_json::Value {
+    if let Some(slot) = slot {
+        body["slot"] = slot.into();
+    }
+    body
+}
+
 /// The held-mission commands and the site's payload-hold options.
 async fn apply_hold_command(
     runtime: &mut FleetRuntime,
@@ -1459,6 +1469,7 @@ async fn apply_hold_command(
             record,
             reply,
         } => {
+            let slot = runtime.slot_of_mission(mission_id);
             let done = runtime.resume_held(mission_id, found).await;
             if let Ok(held) = &done {
                 hand_over_act(
@@ -1466,10 +1477,13 @@ async fn apply_hold_command(
                     record,
                     held.order,
                     crate::ledger::EVENT_PAYLOAD_RESUMED,
-                    serde_json::json!({
-                        "mission_id": mission_id, "robot_id": held.result, "cause": held.cause,
-                        "payload": found
-                    }),
+                    of_slot(
+                        slot,
+                        serde_json::json!({
+                            "mission_id": mission_id, "robot_id": held.result, "cause": held.cause,
+                            "payload": found
+                        }),
+                    ),
                 );
             }
             let _ = reply.send(done);
@@ -1481,6 +1495,7 @@ async fn apply_hold_command(
             by,
             reply,
         } => {
+            let slot = runtime.slot_of_mission(mission_id);
             let done = runtime
                 .confirm_payload_id(mission_id, &payload_id, Some(&by))
                 .await;
@@ -1493,10 +1508,13 @@ async fn apply_hold_command(
                     record,
                     held.order,
                     crate::ledger::EVENT_PAYLOAD_ID_ENTERED,
-                    serde_json::json!({
-                        "mission_id": mission_id, "robot_id": held.result.robot,
-                        "cause": held.cause, "payload_id": payload_id
-                    }),
+                    of_slot(
+                        slot,
+                        serde_json::json!({
+                            "mission_id": mission_id, "robot_id": held.result.robot,
+                            "cause": held.cause, "payload_id": payload_id
+                        }),
+                    ),
                 );
             }
             let _ = reply.send(done);
@@ -1508,6 +1526,7 @@ async fn apply_hold_command(
             by,
             reply,
         } => {
+            let slot = runtime.slot_of_mission(mission_id);
             let done = runtime.redirect_held(mission_id, &place, Some(&by)).await;
             if let Ok(held) = &done {
                 hand_over_act(
@@ -1515,10 +1534,13 @@ async fn apply_hold_command(
                     record,
                     held.order,
                     crate::ledger::EVENT_PAYLOAD_REDIRECTED,
-                    serde_json::json!({
-                        "mission_id": mission_id, "robot_id": held.result, "place": place,
-                        "cause": held.cause
-                    }),
+                    of_slot(
+                        slot,
+                        serde_json::json!({
+                            "mission_id": mission_id, "robot_id": held.result, "place": place,
+                            "cause": held.cause
+                        }),
+                    ),
                 );
             }
             let _ = reply.send(done);
@@ -1541,6 +1563,7 @@ async fn apply_hold_request(
     else {
         return;
     };
+    let slot = runtime.slot_of_mission(mission_id);
     let done = runtime.hold_by_person(mission_id).await;
     if let Ok(held) = &done {
         hand_over_act(
@@ -1548,9 +1571,12 @@ async fn apply_hold_request(
             record,
             held.order,
             crate::ledger::EVENT_PAYLOAD_HELD,
-            serde_json::json!({
-                "mission_id": mission_id, "robot_id": held.result, "cause": held.cause
-            }),
+            of_slot(
+                slot,
+                serde_json::json!({
+                    "mission_id": mission_id, "robot_id": held.result, "cause": held.cause
+                }),
+            ),
         );
     }
     let _ = reply.send(done);
@@ -1571,6 +1597,7 @@ fn apply_settle_command(
             record,
             reply,
         } => {
+            let slot = runtime.slot_of_mission(mission_id);
             let done = runtime.settle_held(mission_id, &settlement);
             if let Ok(held) = &done {
                 hand_over_act(
@@ -1578,10 +1605,13 @@ fn apply_settle_command(
                     record,
                     held.order,
                     crate::ledger::EVENT_PAYLOAD_SETTLED,
-                    serde_json::json!({
-                        "mission_id": mission_id, "settlement": settlement, "place": held.result,
-                        "cause": held.cause
-                    }),
+                    of_slot(
+                        slot,
+                        serde_json::json!({
+                            "mission_id": mission_id, "settlement": settlement, "place": held.result,
+                            "cause": held.cause
+                        }),
+                    ),
                 );
             }
             let _ = reply.send(done);
@@ -1610,12 +1640,13 @@ fn apply_settle_command(
         }
         ServerCommand::SettlePayload {
             robot_id,
+            slot,
             aboard,
             record,
             reply,
         } => {
-            let done = runtime.settle_payload(robot_id, aboard);
-            if let Ok(slots) = &done
+            let done = runtime.settle_payload(robot_id, slot.as_deref(), aboard);
+            if let Ok(settled) = &done
                 && let (Some(outbox), Some(ActRecord { actor, done })) = (outbox, record)
             {
                 // Behind what the core marked before it, so the robot's last
@@ -1623,14 +1654,15 @@ fn apply_settle_command(
                 hand_over_payload_marks(outbox, runtime);
                 outbox.payload(crate::ledger_outbox::PayloadRow {
                     robot_id,
-                    aboard,
-                    slots: slots.clone(),
+                    aboard: settled.aboard,
+                    slots: settled.slots.clone(),
                     order_id: None,
                     actor,
+                    of_slots: slot.is_some(),
                     done: Some(done),
                 });
             }
-            let _ = reply.send(done.map(drop));
+            let _ = reply.send(done.map(|settled| settled.aboard));
         }
         ServerCommand::ConfirmDoorClosed { door, reply } => {
             let _ = reply.send(runtime.confirm_door_closed(&door));
@@ -5923,8 +5955,8 @@ async fn robot_settings_handler(
 /// `POST /robots/{id}/payload` — a person says whether a payload is aboard
 /// the robot: for a robot with no load sensor, the only way the fleet forgets
 /// one, and for one whose sensor and the fleet's memory disagree, how they are
-/// put back in line. Refused while the robot has work under way or held. Any
-/// access token. See ADR-035 Amendment 2.
+/// put back in line. Refused while the robot has work under way or held, of one slot only
+/// for the work whose payload is there. Any access token. See ADR-035 Amendment 2.
 async fn settle_payload_handler(
     State(state): State<WsState>,
     axum::extract::Path(robot_id): axum::extract::Path<Uuid>,
@@ -5939,8 +5971,8 @@ async fn settle_payload_handler(
         Ok(claims) => claims,
         Err(e) => return token_refused(e),
     };
-    let aboard = match body {
-        Ok(axum::Json(body)) => body.aboard,
+    let crate::wire::SettleRobotPayload { aboard, slot } = match body {
+        Ok(axum::Json(body)) => body,
         Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
     let (record, recorded) = act_record(&state.intake, &claims);
@@ -5949,6 +5981,7 @@ async fn settle_payload_handler(
         .commands
         .send(ServerCommand::SettlePayload {
             robot_id,
+            slot: slot.clone(),
             aboard,
             record,
             reply: tx,
@@ -5959,16 +5992,20 @@ async fn settle_payload_handler(
         return not_answering("fleet loop is not running");
     }
     match rx.await {
-        Ok(Ok(())) => with_cors(
+        Ok(Ok(aboard)) => with_cors(
             (
                 recorded_status(recorded, robot_id).await,
-                axum::Json(crate::wire::RobotPayloadSettled { aboard }),
+                axum::Json(crate::wire::RobotPayloadSettled { aboard, slot }),
             )
                 .into_response(),
         ),
         Ok(Err(e @ crate::runtime::SettlePayloadError::UnknownRobot)) => refuse(
             StatusCode::NOT_FOUND,
             ErrorBody::coded(codes::UNKNOWN_ROBOT, e.to_string()),
+        ),
+        Ok(Err(e @ crate::runtime::SettlePayloadError::UnknownSlot)) => refuse(
+            StatusCode::BAD_REQUEST,
+            ErrorBody::coded(codes::UNKNOWN_SLOT, e.to_string()),
         ),
         Ok(Err(crate::runtime::SettlePayloadError::Busy(busy))) => refuse(
             StatusCode::CONFLICT,

@@ -1792,6 +1792,9 @@ pub struct HeldMission {
     pub external_id: String,
     /// The robot that may carry the payload.
     pub robot_id: String,
+    /// The slot of the robot the payload is in or goes through, as `deck` names it. Absent for a
+    /// robot of one slot, and where nobody knows.
+    pub slot: Option<String>,
     /// What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·
     /// `upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·
     /// `solution_stop` · `operator_cancel` · `held_by_person` (a person had it held, not
@@ -1934,20 +1937,29 @@ pub struct SettleHeldMission {
 }
 
 /// `POST /robots/{id}/payload` body: whether a person found a payload aboard
-/// the robot.
-#[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
+/// the robot, or in one of its slots.
+#[derive(Clone, Debug, serde::Deserialize, ToSchema)]
 pub struct SettleRobotPayload {
     /// `true`: a payload is aboard, and the robot takes only work pinned to
-    /// it. `false`: the robot is empty and takes any work.
+    /// it. `false`: the robot is empty and takes any work. With `slot`, the same of that
+    /// slot alone.
     pub aboard: bool,
+    /// The slot it is said of, as `deck` names it, on a robot that works by slots. Absent, it is
+    /// said of the whole robot: `false` of every slot, and `true` of none in particular.
+    #[serde(default)]
+    pub slot: Option<String>,
 }
 
 /// `POST /robots/{id}/payload` response: what the fleet now remembers aboard
 /// the robot.
-#[derive(Clone, Copy, Debug, serde::Serialize, ToSchema)]
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct RobotPayloadSettled {
-    /// Whether the fleet remembers a payload aboard.
+    /// Whether the fleet remembers a payload aboard, in whichever slot: with another slot
+    /// laden it is `true` where `slot` was said to be empty.
     pub aboard: bool,
+    /// The slot it was said of; absent where it was said of the whole robot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
 }
 
 /// Which console order a `POST /orders` body carries, one per tab of the
