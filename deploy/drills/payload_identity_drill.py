@@ -52,7 +52,11 @@ a person ends, on the robot of --robot (one with a label reader):
                     it; one whose robot is at the work is not held
   drop-wrong        a drop stopped, told it is at the port while the robot has it aboard: the order
                     does not end so, and told the truth the drop goes once more
-  drop-wrong-away   the same for an order that drives on after the drop
+  drop-wrong-away   the same for an order that drives on after the drop: its payload is at the port of
+                    the drop, not where the robot drove
+  withdrawn-away    an order that sends the robot to a wait node first, withdrawn on the drive from
+                    there to the pick: it is taken, and the payload is at the port of the pick. A wait
+                    node has to be free, with the robot not at it
   id-in-dock        the id entered for a payload that hangs in the dock: the robot refuses to come
                     out, the mission is held again, and finished from between
 
@@ -62,6 +66,7 @@ The drill neither starts nor stops the stack, but `restart` starts the fleet aga
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 import time
@@ -165,7 +170,8 @@ class World:
 
     # --- orders ---------------------------------------------------------------------
 
-    def order(self, serial: str, pick: str, drop: str, payload_id: str | None, then: str | None = None) -> str:
+    def order(self, serial: str, pick: str, drop: str, payload_id: str | None, then: str | None = None,
+              first: str | None = None) -> str:
         body = {
             "order_source": "MES", "envelope": {"message_id": str(uuid.uuid4())},
             "robot": serial,
@@ -174,6 +180,8 @@ class World:
         }
         if then:
             body["steps"].append({"kind": "STEP_MOVE", "target": then})
+        if first:
+            body["steps"].insert(0, {"kind": "STEP_MOVE", "target": first})
         if payload_id:
             body["payload_id"] = payload_id
         answer = grpc("SubmitOrder", body)
@@ -420,6 +428,14 @@ def completes(w: World, order: str) -> None:
     w.closes(order)
 
 
+def told_place(w: World, order: str, kind: str, target: str) -> None:
+    """The last status the upstream had of `order` says its payload is at `target`."""
+    told = w.told(order)
+    place = (told[-1].get("payloadLocation") or {}) if told else {}
+    w.check(f"the upstream is told the payload is at {target}",
+            (place.get("kind"), place.get("target")) == (kind, target), place)
+
+
 def midway_unsaid(w: World) -> None:
     order, row = stuck(w)
     row = again(w, order, row, None) or {}
@@ -632,7 +648,28 @@ def drop_wrong(w: World, then: str | None = None) -> None:
     w.need("it is a person's to say", bool(row), (code, (row or {}).get("refused_reason")))
     w.check("the drop goes once more", again(w, order, row, "on_robot") is None)
     completes(w, order)
+    told_place(w, order, "PAYLOAD_PLACE_DESTINATION", WORKS[TRANSFERS][1])
     w.check("the unit is put down once", put_down(w, order) == 1, put_down(w, order))
+
+
+def withdrawn_away(w: World) -> None:
+    serial, (pick, drop) = TRANSFERS, WORKS[TRANSFERS]
+
+    def off(node: str, robot: dict) -> float:
+        return math.dist(WAIT_NODES[node], (robot["x"], robot["y"]))
+    first = next((n for n in WAIT_NODES if all(off(n, r) > 1 for r in w.robots.values())), None)
+    w.need("a wait node is free", first is not None)
+    order = w.order(serial, pick, drop, label(pick) if reads(w, serial) else None, first=first)
+    w.need(f"it came to {first}", bool(w.wait("it", lambda: off(first, w.robots[serial]) < 0.5, 120)))
+    w.need("it drives on to the pick", bool(w.wait("it", lambda: off(first, w.robots[serial]) > 1.5, 60))
+           and not w.in_dock(serial) and w.robots[serial]["carrying"] != "present",
+           (w.robots[serial]["x"], w.robots[serial]["y"], w.robots[serial]["carrying"]))
+    answer = grpc("CancelOrder", {"envelope": {"message_id": str(uuid.uuid4())}, "external_id": order})
+    w.say(f"withdrawn: {answer}")
+    w.check("the order is withdrawn", w.ended(order, 60).get("state") == "ORDER_CANCELLED")
+    w.closes(order)
+    w.check("no withdrawal is refused", not any(s.get("cancelRefusal") for s in w.told(order)))
+    told_place(w, order, "PAYLOAD_PLACE_ORIGIN", pick)
 
 
 def id_in_dock(w: World) -> None:
@@ -656,6 +693,7 @@ SCENES = {
     "said-wrong-end": said_wrong_end,
     "instances": instances, "instances-restart": instances_restart, "hold": hold, "drop-wrong": drop_wrong,
     "drop-wrong-away": lambda w: drop_wrong(w, "W1"), "id-in-dock": id_in_dock,
+    "withdrawn-away": withdrawn_away,
     "drop-robot": lambda w: failed(w, "drop", "midway", "robot", "on_robot"),
     "drop-equipment": lambda w: failed(w, "drop", "midway", "port", "at_equipment"),
     "failed-robot": lambda w: failed(w, "pick", "error:6", None, "on_robot"),
