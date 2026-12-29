@@ -1358,6 +1358,7 @@ impl FleetCore {
         };
         // Failed work goes out again as pending. An answer that finds it failed came
         // too late, and would bring back what the fleet has ended.
+        task.note_never_had(false);
         let assigned = !called_off && task.state() == TaskState::Pending && task.assign().is_ok();
         if assigned {
             let _ = task.dispatch();
@@ -1546,6 +1547,9 @@ impl FleetCore {
     /// it was and is offered again.
     pub fn dispatch_not_taken(&mut self, task_uuid: Uuid, robot_id: Uuid) {
         self.awaited_answers.remove(&task_uuid);
+        if let Some(task) = self.find_task_mut(task_uuid) {
+            task.note_never_had(true);
+        }
         if self
             .route_heads
             .get(&robot_id)

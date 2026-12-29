@@ -208,6 +208,10 @@ pub struct Task {
     /// Whether a try of this pick or drop before this one was taken for done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     done_before: bool,
+    /// Whether the task was called off while its answer was still to come, and its robot turned
+    /// out not to have taken it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    never_had: bool,
 }
 
 const fn first_attempt() -> u32 {
@@ -244,6 +248,7 @@ impl Task {
             at_port: false,
             brought: None,
             done_before: false,
+            never_had: false,
         }
     }
 
@@ -455,6 +460,23 @@ impl Task {
     #[must_use]
     pub fn went_out_before(&self) -> bool {
         self.attempt > 1 || !self.instead_of.is_empty()
+    }
+
+    /// Whether some of it went to a robot: it did, or was sent to one before. One called off
+    /// that its robot never took did not.
+    #[must_use]
+    pub(crate) fn went_out(&self) -> bool {
+        let never = match self.state {
+            TaskState::Pending => true,
+            TaskState::Cancelled => self.never_had,
+            _ => false,
+        };
+        self.went_out_before() || !never
+    }
+
+    /// Notes whether the robot it was sent to never took it.
+    pub(crate) const fn note_never_had(&mut self, never_had: bool) {
+        self.never_had = never_had;
     }
 
     /// Whether the equipment confirms this pick or drop: it went out to a port that trades

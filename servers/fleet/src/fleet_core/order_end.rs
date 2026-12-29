@@ -666,11 +666,11 @@ impl FleetCore {
         }
     }
 
-    /// A mission was cancelled: drop its robot binding and, if it was the last
-    /// of its order, end the order. An order whose every mission was cancelled
-    /// ends cancelled, as when the upstream withdraws it — in flight when a
-    /// robot had any of them.
-    pub(super) fn release_cancelled_mission(&mut self, mission_id: MissionId) {
+    /// A mission was cancelled at `stage`: drop its robot binding and, if it was the
+    /// last of its order, end the order. An order whose every mission was cancelled
+    /// ends cancelled, as when the upstream withdraws it: in flight when any of
+    /// them was.
+    pub(super) fn release_cancelled_mission(&mut self, mission_id: MissionId, stage: CancelKind) {
         if let Some(hold) = self.winding_up.remove(&mission_id) {
             self.end_wound_up(mission_id, &hold, false);
         }
@@ -680,7 +680,7 @@ impl FleetCore {
         }
         if let Some(outcome) = self
             .orders
-            .note_mission_cancelled(mission_id, carrier.is_some())
+            .note_mission_cancelled(mission_id, stage == CancelKind::InFlight)
         {
             self.end_order(mission_id, carrier, &outcome);
         }
@@ -708,7 +708,9 @@ impl FleetCore {
                 envelope: self.envelope(),
                 order_id: outcome.order_id.to_string(),
                 kind: kind.name().to_string(),
-                robot_id: carrier.map(|id| id.to_string()),
+                robot_id: carrier
+                    .filter(|_| kind == CancelKind::InFlight)
+                    .map(|id| id.to_string()),
                 end_reason: ending.as_ref().and_then(Ending::code),
             };
             self.append(event);

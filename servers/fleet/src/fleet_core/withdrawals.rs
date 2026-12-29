@@ -740,9 +740,12 @@ impl FleetCore {
         self.end_at_once(mission, cause)
     }
 
-    /// Whether a robot took any of `missions`.
+    /// How far the work of `missions` got: in flight once anything of it went to a robot
+    /// ([`Self::nothing_sent`]). Being bound to a robot says nothing of that, as an order may
+    /// name its robot. Asked before the tasks are cancelled.
     pub(super) fn stage_of(&self, missions: &[MissionId]) -> CancelKind {
-        if missions.iter().any(|m| self.mission_robot.contains_key(m)) {
+        let mut missions = missions.iter().filter_map(|m| self.missions.of_id(*m));
+        if missions.any(|m| !self.nothing_sent(m)) {
             CancelKind::InFlight
         } else {
             CancelKind::BeforeStart

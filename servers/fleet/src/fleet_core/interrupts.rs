@@ -65,10 +65,11 @@ impl FleetCore {
             }
             return Ok(cancels_of(self.take_away_alone(mission_id, cause)));
         }
+        let stage = self.stage_of(&[mission_id]);
         let interrupts = self.stop_mission(mission_id)?;
         // A person cancelled it: when it was the order's last mission, the order
         // ends cancelled, not failed (the upstream still hears it).
-        self.release_cancelled_mission(mission_id);
+        self.release_cancelled_mission(mission_id, stage);
         Ok(interrupts)
     }
 
@@ -81,8 +82,9 @@ impl FleetCore {
         &mut self,
         mission_id: MissionId,
     ) -> Result<Vec<(Uuid, Uuid)>, crate::FleetDomainError> {
+        let stage = self.stage_of(&[mission_id]);
         let interrupts = self.stop_mission(mission_id)?;
-        self.release_cancelled_mission(mission_id);
+        self.release_cancelled_mission(mission_id, stage);
         Ok(interrupts)
     }
 
