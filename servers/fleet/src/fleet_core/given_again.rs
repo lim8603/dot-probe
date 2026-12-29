@@ -9,8 +9,8 @@ use super::views::KeptFromWork;
 use super::{
     Alarm, AlarmGrade, AlarmRecovery, BTreeMap, Capabilities, CapabilityId, EndReason, FleetCore,
     Mission, MissionId, MissionState, NAVIGATE, OrderId, OrderIntent, PayloadJudgement,
-    PayloadPlace, ProbeEvent, RobotInput, RobotTaskEvent, StepKind, Task, TaskId, TaskState, Uuid,
-    alarm_params,
+    PayloadPlace, ProbeEvent, ReportedAlarm, RobotInput, RobotTaskEvent, StepKind, Task, TaskId,
+    TaskState, Uuid, alarm_params,
 };
 
 /// Work of an order that broke off before its payload was taken on goes out again: `times`, how
@@ -444,12 +444,13 @@ impl FleetCore {
                 Some(KeptFromWork::Carrying | KeptFromWork::Standing) => return false,
             };
             // What it says of itself holds beside its work, which is all else that has it not
-            // available.
+            // available. An alarm that refuses work stands on past that.
             !i.silent
                 && i.heard
                 && i.localized
                 && i.automatic
                 && i.reported_fault.is_clear()
+                && !i.reported_alarms.iter().any(ReportedAlarm::refuses_work)
                 && !self.kept_stopped.keeps(robot)
                 && (i.available || on_something)
         });
