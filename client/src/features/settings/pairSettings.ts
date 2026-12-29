@@ -132,7 +132,7 @@ export function backupMayBeStarted(pair: FleetPair): boolean {
 
 /** One step of an order, with the sides it is about; `side: null` = the screen cannot tell which it is. */
 export interface RolloutStep {
-  kind: 'stop' | 'stopStandby' | 'install' | 'leaveStopped';
+  kind: 'stop' | 'stopStandby' | 'install' | 'leaveStopped' | 'stopLeft' | 'startLeft';
   sides: PairSide[];
   done: boolean;
 }
@@ -142,11 +142,31 @@ export interface RolloutStep {
  *
  * - `stopBoth`: the two may not run together until both have them, so both stop first.
  * - `turnOff`: only one fleet may run from then on.
+ * - `goOnAlone`: the same, but the host of the fleet that drove is lost, so nothing installs anything
+ *   there and nobody drives: the one left goes on once a person starts it and says the other stopped.
  * - `inTurn`: both may run on either length of lease, so one host follows the other.
  */
 export interface Rollout {
-  kind: 'stopBoth' | 'turnOff' | 'inTurn';
+  kind: 'stopBoth' | 'turnOff' | 'goOnAlone' | 'inTurn';
   steps: RolloutStep[];
+}
+
+/**
+ * With failover saved as off, the side left where the other one's host is lost and nobody drives; `null`
+ * when there is none. The lost one has to have run with failover on: only then does a lease nobody
+ * holds say that it does not drive. See ADR-081.
+ */
+function leftAlone(pair: FleetPair, facts: PairFacts): PairSide | null {
+  if (activeSide(pair, facts) !== null || !backupMayBeStarted(pair)) return null;
+  const sent = { main: pair.main_sent, backup: pair.backup_sent };
+  const lost = SIDES.filter(
+    (side) =>
+      facts[side].install === 'Unreachable' && facts[side].fleet.state === 'unknown' && !!sent[side] && sent[side].ha !== 'off',
+  );
+  if (lost.length !== 1) return null;
+  const left = otherSide(lost[0]);
+  const role = roleOf(facts[left]);
+  return role === 'standbyManual' || role === 'stopped' ? left : null;
 }
 
 /**
@@ -166,6 +186,16 @@ export function rolloutOf(pair: FleetPair, facts: PairFacts): Rollout | null {
   const active = activeSide(pair, facts);
 
   if (saved.ha === 'off') {
+    const left = leftAlone(pair, facts);
+    if (left !== null) {
+      return {
+        kind: 'goOnAlone',
+        steps: [
+          { kind: 'stopLeft', sides: [left], done: stopped(left) },
+          { kind: 'startLeft', sides: [left], done: false },
+        ],
+      };
+    }
     // With both stopped the one that drove last goes on alone, and the main where none did. On one
     // shared database the records are the same for both, so the one that has the settings comes first.
     const ready = SIDES.filter((side) => !awaits[side]);
