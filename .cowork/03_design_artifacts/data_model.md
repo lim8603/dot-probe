@@ -311,7 +311,8 @@ BC: Solution (INT-001)
 - `instance_tracking = true`인 운반물 타입에만 인스턴스 생성 가능
 - 자리(`place_*` · `last_robot_id` · `last_tracked_at`)와 `usage_count` 는 관제가 쌓은 줄(`payload_moves`)을 Solution 이 1 분마다 읽어 고친다([ADR-115](adrs/ADR-115.md) D10). 자리는 `last_tracked_at` 보다 새로운 줄만 덮고, 횟수는 줄이 온 순서와 관계없이 더한다. 이때 `updated_at` 은 바뀌지 않는다(사람의 수정과 겹치지 않는다)
 - `PUT /payload-instances/{id}` 는 등록 정보만 고친다. 본문에 온 횟수 · 자리는 받되 저장하지 않는다. `POST` 는 지금까지의 `usage_count` 만 받는다
-- 사람이 손으로 옮겼거나 횟수가 틀렸으면 `PUT /payload-instances/{id}/tracking` 으로 바로잡는다. 누가 무엇을 무엇으로 고쳤는지 `audit_log`(`payload_instance.tracking`)에 남는다. 바로잡은 자리는 그보다 오래된 줄이 덮지 못한다
+- 사람이 손으로 옮겼거나 횟수가 틀렸으면 `PUT /payload-instances/{id}/tracking` 으로 바로잡는다. 누가 무엇을 무엇으로 고쳤는지 `audit_log`(`payload_instance.tracking`)에 남는다. 바로잡은 자리는 그보다 오래된 줄이 덮지 못한다. 사람이 읽은 뒤 줄이 그 값을 바꿨으면 409 로 거절한다(읽었던 횟수 · `last_tracked_at` 을 함께 보낸다)
+- 때가 지금(Solution DB 의 시계)보다 뒤인 줄은 지금으로 잘라 자리에 적는다. 저장된 `last_tracked_at` 이 지금보다 뒤면 새 줄이 이긴다. 줄의 이력(`payload_moves.at`)에는 관제가 말한 때를 그대로 남긴다
 
 **`payload_moves`** — 관제에서 받은 줄. 관제가 다시 시작하면 같은 줄이 또 올 수 있어, 받은 `id` 를 남기고 처음 한 번만 반영한다. 반영과 기록은 한 트랜잭션이다. 지우지 않는다(짐의 이력).
 

@@ -6,9 +6,9 @@ use probe_fleet_interface::{HANDSHAKE, ScanReport};
 use probe_host_interface::HostStepKind::{self, Drop, Move, Pick};
 use probe_host_interface::{HostOrder, HostOrderState, HostOrderStep};
 
-use super::super::refused_cancels::tests::Run;
-use super::super::tests::handshake_report;
-use super::super::{Settlement, Uuid};
+use super::super::refused_cancels::tests::{Run, floor, port};
+use super::super::tests::{equipment_port, handshake_report, pinned};
+use super::super::{ProtocolExecutor, Settlement, Uuid, WorldContext};
 use super::stop_tests::{
     NAMED, WRONG, core_with, declare, picks_and_reads, reading, redirects, restarted, run, run_of,
 };
@@ -314,6 +314,166 @@ fn a_payload_put_down_by_another_order_is_used() {
         assert_eq!(last.as_deref(), Some("put_down C-1 port:P-DST +"));
         assert_eq!(uses(&run), 1);
         // The next payload it puts down is another, of which nothing is known.
+        assert!(!run.core.aboard_ids.contains_key(&run.robot));
+    }
+}
+
+/// People put the payload of a drop that stopped back on the robot, and one of them says that it
+/// is at the equipment while the robot, in the dock still, reads it aboard. The order does not
+/// end by that and there is no use of the payload; once the robot reads empty there is one.
+#[test]
+fn a_payload_read_aboard_is_not_used_by_a_persons_word() {
+    let mut run = run();
+    picks_and_reads(&mut run, NAMED);
+    run.until("drop", 1);
+    stops(&mut run);
+    let mission = run.mission();
+    for (load, taken) in [(true, false), (false, true)] {
+        let mut input = run.input();
+        input.reported_load = Some(load);
+        super::super::tests::tick(&mut run.core, &[input.clone()]);
+        let said = PayloadFound::AtEquipment;
+        let resumed = run.core.resume_from(mission, Some(said), &[input.clone()]);
+        assert_eq!(resumed.is_ok(), taken, "{resumed:?}");
+        super::super::tests::tick(&mut run.core, &[input]);
+        assert_eq!(run.core.held().is_empty(), taken);
+        assert_eq!(uses(&run), usize::from(taken), "{:?}", told(&run));
+        assert_eq!(told(&run).len(), 1 + usize::from(taken));
+    }
+    assert_eq!(run.runs_to_its_end().state, HostOrderState::Completed);
+}
+
+// ── A step that never went out ──────────────────────────────────────────
+
+/// The robot stands at the port `id` of `node` with no radio for it, long enough for the work
+/// to be held.
+fn held_for_want_of_a_radio(run: &mut Run, id: &str, node: &str) {
+    let mut asks = equipment_port(ProtocolExecutor::Robot);
+    (asks.id, asks.node_id) = (id.to_owned(), node.to_owned());
+    let others = [("P-SRC", "M"), ("P-DST", "B")];
+    let others = others.iter().filter(|(other, _)| *other != id);
+    let mut ports: Vec<_> = others.map(|(id, node)| port(id, node)).collect();
+    ports.push(asks);
+    let world = WorldContext::with_ports(floor(true), Vec::new(), &ports);
+    let world = world.with_protocols(vec![pinned("p-1")]);
+    run.core.install_world(world);
+    for _ in 0..62 {
+        let on = 1_000 - run.core.tick_interval_ms();
+        run.core.clock.advance(on).expect("it runs");
+        run.tick();
+    }
+    let rows = run.core.held_missions();
+    assert!(rows[0].blocked_by.is_some(), "{rows:?}");
+}
+
+/// Put down by hand, the payload is at the port as one a robot put down there.
+#[test]
+fn a_drop_that_never_went_out_is_one_at_its_port() {
+    let mut run = run();
+    picks_and_reads(&mut run, NAMED);
+    run.does_it();
+    held_for_want_of_a_radio(&mut run, "P-DST", "B");
+    found(&mut run, PayloadFound::AtEquipment);
+    assert_eq!(run.runs_to_its_end().state, HostOrderState::Completed);
+    assert_eq!(told(&run)[1..], ["put_down C-1 port:P-DST +"]);
+}
+
+/// Put on the robot by hand, nobody has read which payload it is: the work waits for a person
+/// to say, as after a reading that failed. One of a type nobody reads goes on.
+#[test]
+fn a_pick_that_never_went_out_leaves_its_payload_unread() {
+    for is_read in [true, false] {
+        let mut run = run();
+        if !is_read {
+            declare(&mut run.core, None, None);
+        }
+        run.until("navigate", 1);
+        run.does_it();
+        held_for_want_of_a_radio(&mut run, "P-SRC", "M");
+        found(&mut run, PayloadFound::OnRobot);
+        if !is_read {
+            assert_eq!(run.runs_to_its_end().state, HostOrderState::Completed);
+            assert_eq!(told(&run), [""; 0]);
+            continue;
+        }
+        run.stands_held_at_the_wait_node();
+        assert_eq!(run.core.held_missions()[0].cause, "payload_unread");
+        assert_eq!(told(&run), [""; 0]);
+        let mission = run.mission();
+        let entered = run.core.confirm_payload_id(mission, "C-1", None);
+        assert!(entered.expect("taken").went_on);
+        assert_eq!(run.runs_to_its_end().state, HostOrderState::Completed);
+        assert_eq!(
+            told(&run),
+            ["loaded C-1 robot", "put_down C-1 port:P-DST +"]
+        );
+    }
+}
+
+/// Found at the equipment after all, that pick is to be done over, and does not go out again
+/// either: put on the robot by hand once more, its payload is as little known.
+#[test]
+fn a_pick_done_over_that_never_went_out_leaves_its_payload_unread() {
+    let mut run = run();
+    run.until("pick", 1);
+    stops(&mut run);
+    let mission = run.mission();
+    run.reads = None;
+    found(&mut run, PayloadFound::OnRobot);
+    run.tick();
+    let (drive, _) = run.on.take().expect("the drive");
+    run.fails(drive, "blocked", None);
+    run.tick();
+    found(&mut run, PayloadFound::AtEquipment);
+    held_for_want_of_a_radio(&mut run, "P-SRC", "M");
+    found(&mut run, PayloadFound::OnRobot);
+    run.stands_held_at_the_wait_node();
+    assert_eq!(run.core.held_missions()[0].cause, "payload_unread");
+    let entered = run.core.confirm_payload_id(mission, "C-1", None);
+    assert!(entered.expect("taken").went_on);
+    assert_eq!(run.runs_to_its_end().state, HostOrderState::Completed);
+    assert_eq!(uses(&run), 1);
+}
+
+// ── Sent on by a person ─────────────────────────────────────────────────
+
+/// Work that ends with its payload aboard is sent elsewhere, and ends there: the robot still
+/// has that payload, and the order that puts it down is its use. Read empty with no work of
+/// its own, the robot has it no more.
+#[test]
+fn a_payload_sent_on_and_left_aboard_is_known_at_its_drop() {
+    for (load, line) in [
+        (None, Some("put_down C-1 port:P-DST +")),
+        (Some(true), Some("put_down C-1 port:P-DST +")),
+        (Some(false), None),
+    ] {
+        let mut run = running(&[(Pick, "P-SRC"), (Move, "A")]);
+        picks_and_reads(&mut run, NAMED);
+        let (drive, _) = run.on.take().expect("on its way");
+        run.fails(drive, "blocked", None);
+        run.tick();
+        redirects(&mut run, "W").expect("sent on");
+        run.runs_to_its_end();
+        assert_eq!(told(&run), ["loaded C-1 robot"], "it is still there");
+        for _ in 0..2 {
+            let mut input = run.input();
+            input.reported_load = load;
+            super::super::tests::tick(&mut run.core, &[input]);
+        }
+        let mut drop = HostOrder::new("MES-DROP", "P-SRC", "P-DST", "pallet")
+            .with_steps(vec![HostOrderStep::new(Drop, "P-DST")]);
+        drop.robot = Some("R-1".to_owned());
+        run.host.submit(drop);
+        for _ in 0..12 {
+            run.tick();
+            if run.on.is_some() {
+                run.does_it();
+            }
+        }
+        let dropped = run.host.status_of("MES-DROP").expect("a report");
+        assert_eq!(dropped.state, HostOrderState::Completed);
+        let told = told(&run);
+        assert_eq!(told.get(1).map(String::as_str), line, "{load:?}");
         assert!(!run.core.aboard_ids.contains_key(&run.robot));
     }
 }

@@ -40,10 +40,10 @@ pub mod ordersim_client;
 /// Whether the fleet has the live override layer, and the worker that re-sends it.
 pub mod override_delivery;
 pub mod page;
-/// Each robot's lifetime counters: pulled from the fleets, checked against the
-/// robot's chain, and served to the console.
 pub mod payload_moves;
 pub mod release_delivery;
+/// Each robot's lifetime counters: pulled from the fleets, checked against the
+/// robot's chain, and served to the console.
 pub mod robot_counters;
 pub mod seed;
 pub mod serve;

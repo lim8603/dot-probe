@@ -466,7 +466,9 @@ fn a_payload_said_to_be_put_down_may_be_found_aboard_after_all() {
             assert!(row(&run).stopped_step_done, "{how:?}: done by their word");
             assert_eq!(row(&run).judgement, "unknown");
             let mission = run.mission();
-            assert_eq!(run.core.resume_from(mission, found, &[]), Ok(run.robot));
+            let input = run.input();
+            let resumed = run.core.resume_from(mission, found, &[input]);
+            assert_eq!(resumed, Ok(run.robot));
             let sent = next(&mut run).spec;
             if found == Some(OnRobot) {
                 assert_eq!((sent.task_type.as_str(), sent.attempt), ("drop", 2));

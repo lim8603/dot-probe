@@ -510,7 +510,9 @@ fn held_missions_doc() {}
 
 /// `POST /missions/{id}/hold` — a person has work held whose payload is, or may be, aboard a
 /// robot that is not at it, or is not heard. It does not go on by itself then: it is resumed,
-/// sent elsewhere or settled. Any access token.
+/// sent elsewhere or settled. Where a robot not heard meanwhile comes back with the drop done,
+/// the order ends all the same as failed (`operator_cancel`), its payload at the destination.
+/// Any access token.
 #[utoipa::path(
     post,
     path = "/missions/{id}/hold",
@@ -540,7 +542,7 @@ fn hold_mission_doc() {}
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 404, description = "The mission is not held", body = ErrorBody),
         (status = 400, description = "Not a place a payload can be found at", body = ErrorBody),
-        (status = 409, description = "Withdrawn or overdue, with no word of where its payload goes, or found off the robot by work that carries it: settle it instead. Or the payload of a drop that was taken for done is aboard and cannot be put down there again, or is said to be put down while the robot, away from the port, reads it aboard", body = ErrorBody),
+        (status = 409, description = "Withdrawn or overdue, with no word of where its payload goes, or found off the robot by work that carries it: settle it instead. Or the payload of a drop that was taken for done is aboard and cannot be put down there again, or is said to be put down while the robot reads it aboard, or nobody says where it is while the robot is not heard", body = ErrorBody),
         (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]

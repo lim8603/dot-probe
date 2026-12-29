@@ -4067,7 +4067,8 @@
       "type_not_tracked": "该载荷类型未启用个体追踪——请先在载荷类型中启用",
       "already_this_type": "该个体已属于此载荷类型",
       "target_not_tracked": "“{{name}}”未启用个体追踪——请先为其启用",
-      "type_changes_by_swap": "个体的载荷类型只能通过“更换类型”修改——若期间已变更，请重新读取后保存"
+      "type_changes_by_swap": "个体的载荷类型只能通过“更换类型”修改——若期间已变更，请重新读取后保存",
+      "tracking_changed": "读取后机器人移动了该个体，其位置或使用次数已改变——请重新读取后再更正"
     },
     "robot_instance": {
       "serial_taken": "已存在相同序列号的机器人",

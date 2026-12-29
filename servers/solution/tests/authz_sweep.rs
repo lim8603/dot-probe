@@ -560,7 +560,9 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         })),
         ("PUT", "/robot-instances/{id}/model") => Some(json!({ "model_id": Uuid::new_v4() })),
         ("PUT", "/payload-instances/{id}/type") => Some(json!({ "payload_id": Uuid::new_v4() })),
-        ("PUT", "/payload-instances/{id}/tracking") => Some(json!({ "usage_count": 1 })),
+        ("PUT", "/payload-instances/{id}/tracking") => {
+            Some(json!({ "usage_count": 1, "seen_usage_count": 0 }))
+        }
         ("POST", "/equipments/batch") => Some(json!({
             "type_id": Uuid::new_v4(), "serial_prefix": "authz-", "start_no": 1, "count": 1
         })),

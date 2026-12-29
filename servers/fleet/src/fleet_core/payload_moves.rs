@@ -186,6 +186,21 @@ impl FleetCore {
         last.report.id.clone()
     }
 
+    /// Forgets which payload was left on a robot that reads empty with no work of its own,
+    /// where the fleet does not remember it laden: people have taken it off since a person sent
+    /// the robot there with it, and the next one it puts down is another.
+    pub(super) fn forget_ids_taken_off(&mut self) {
+        let read_empty = self.loads_read.iter().filter(|(_, aboard)| !**aboard);
+        let taken_off: Vec<Uuid> = read_empty
+            .map(|(robot, _)| *robot)
+            .filter(|robot| self.aboard_ids.contains_key(robot) && !self.laden.contains(robot))
+            .filter(|robot| !self.mission_robot.values().any(|of| of == robot))
+            .collect();
+        for robot in taken_off {
+            self.aboard_ids.remove(&robot);
+        }
+    }
+
     /// Remembers which payload `mission`, over now with one aboard `robot`, leaves there.
     pub(super) fn remember_which(&mut self, mission: MissionId, robot: Uuid) {
         match self.payload_in_hand(mission, robot) {

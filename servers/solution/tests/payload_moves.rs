@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 mod common;
 use common::stand_in_fleet::{StandIn, spawn_fleet};
-use common::{Fixture, fixture, name, send};
+use common::{Fixture, fixture, name, seed_robot, send};
 
 /// A wall clock long gone, so what a person does now is later than every line made from it.
 const T0: i64 = 1_765_000_000_000;
@@ -65,6 +65,29 @@ impl Site {
         let (status, unit) = self.call("POST", "/payload-instances", Some(body)).await;
         assert_eq!(status, StatusCode::CREATED, "{unit}");
         unit
+    }
+
+    /// A solution of the site, whose places a unit may be at.
+    async fn seed_solution(&self) -> Uuid {
+        let map: Uuid = sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
+            .bind(name("map"))
+            .fetch_one(&self.fx.pool)
+            .await
+            .unwrap();
+        sqlx::query_scalar(
+            "INSERT INTO solutions (name, map_id, robot_assignments) VALUES ($1, $2, '[]')
+             RETURNING id",
+        )
+        .bind(name("solution"))
+        .bind(map)
+        .fetch_one(&self.fx.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn correct(&self, unit: &Value, body: Value) -> (StatusCode, Value) {
+        let tracking = format!("{}/tracking", path(unit));
+        self.call("PUT", &tracking, Some(body)).await
     }
 
     async fn read(&self, unit: &Value) -> Value {
@@ -333,19 +356,21 @@ async fn a_person_corrects_the_place_and_the_count() {
     };
     let unit = site.unit(json!({})).await;
     site.pull(&carried(serial(&unit), "P-1", T0)).await;
-    let tracking = format!("{}/tracking", path(&unit));
 
     let (status, counted) = site
-        .call("PUT", &tracking, Some(json!({ "usage_count": 12 })))
+        .correct(&unit, json!({ "usage_count": 12, "seen_usage_count": 1 }))
         .await;
     assert_eq!(status, StatusCode::OK, "{counted}");
     assert_eq!(counted["usage_count"], 12);
     assert_eq!(place(&counted), ("port", Some("P-1")));
     assert_eq!(counted["last_tracked_at"], "2025-12-06T05:46:41Z");
 
-    let solution = Uuid::new_v4();
-    let there = json!({ "place": { "kind": "port", "id": "P-9", "solution_id": solution } });
-    let (status, moved) = site.call("PUT", &tracking, Some(there)).await;
+    let solution = site.seed_solution().await;
+    let there = json!({
+        "place": { "kind": "port", "id": "P-9", "solution_id": solution },
+        "seen_last_tracked_at": counted["last_tracked_at"],
+    });
+    let (status, moved) = site.correct(&unit, there).await;
     assert_eq!(status, StatusCode::OK, "{moved}");
     assert_eq!(place(&moved), ("port", Some("P-9")));
     assert_eq!(moved["place_solution_id"], json!(solution));
@@ -384,17 +409,27 @@ async fn a_correction_that_says_nothing_or_no_place_is_refused() {
         return;
     };
     let unit = site.unit(json!({ "usage_count": 2 })).await;
-    let tracking = format!("{}/tracking", path(&unit));
+    let solution = site.seed_solution().await;
+    let at = |place: Value| json!({ "place": place, "seen_last_tracked_at": null });
     for body in [
         json!({}),
-        json!({ "usage_count": -1 }),
-        json!({ "place": { "kind": "shelf", "id": "S-1" } }),
-        json!({ "place": { "kind": "port", "solution_id": Uuid::new_v4() } }),
-        json!({ "place": { "kind": "port", "id": "P-1" } }),
-        json!({ "place": { "kind": "robot", "id": "AMR-1" } }),
-        json!({ "place": { "kind": "unknown" }, "usage_count": -1 }),
+        json!({ "seen_usage_count": 2, "seen_last_tracked_at": null }),
+        json!({ "usage_count": -1, "seen_usage_count": 2 }),
+        json!({ "usage_count": 1_000_000_001, "seen_usage_count": 2 }),
+        at(json!({ "kind": "shelf", "id": "S-1" })),
+        at(json!({ "kind": "port", "solution_id": solution })),
+        at(json!({ "kind": "port", "id": "P-1" })),
+        at(json!({ "kind": "port", "id": "P-1", "solution_id": Uuid::new_v4() })),
+        at(json!({ "kind": "unknown", "solution_id": Uuid::new_v4() })),
+        at(json!({ "kind": "robot", "id": "AMR-1" })),
+        at(json!({ "kind": "robot", "id": Uuid::new_v4() })),
+        // What the person saw is part of the request.
+        json!({ "usage_count": 3 }),
+        json!({ "usage_count": 3, "seen_last_tracked_at": null }),
+        json!({ "place": { "kind": "unknown" } }),
+        json!({ "place": { "kind": "unknown" }, "seen_usage_count": 2 }),
     ] {
-        let (status, answer) = site.call("PUT", &tracking, Some(body.clone())).await;
+        let (status, answer) = site.correct(&unit, body.clone()).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}: {answer}");
     }
     let after = site.read(&unit).await;
@@ -402,15 +437,109 @@ async fn a_correction_that_says_nothing_or_no_place_is_refused() {
     assert_eq!(after["last_tracked_at"], Value::Null);
     let nobodys = format!("/payload-instances/{}/tracking", Uuid::new_v4());
     let (status, _) = site
-        .call("PUT", &nobodys, Some(json!({ "usage_count": 1 })))
+        .call(
+            "PUT",
+            &nobodys,
+            Some(json!({ "usage_count": 1, "seen_usage_count": 0 })),
+        )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let negative = json!({ "payload_id": unit["payload_id"], "serial_number": name("unit"),
-                           "usage_count": -1 });
-    let (status, _) = site
-        .call("POST", "/payload-instances", Some(negative))
+    for uses in [-1, 1_000_000_001] {
+        let body = json!({ "payload_id": unit["payload_id"], "serial_number": name("unit"),
+                           "usage_count": uses });
+        let (status, _) = site.call("POST", "/payload-instances", Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{uses}");
+    }
+}
+
+/// At the highest count a person may enter, uses still count on.
+#[tokio::test]
+async fn a_robot_and_the_highest_count_are_taken() {
+    let Some(mut site) = Site::new().await else {
+        return;
+    };
+    let unit = site.unit(json!({})).await;
+    let (robot, _) = seed_robot(&site.fx.pool).await;
+    let body = json!({
+        "place": { "kind": "robot", "id": robot }, "seen_last_tracked_at": null,
+        "usage_count": 1_000_000_000, "seen_usage_count": 0,
+    });
+    let (status, corrected) = site.correct(&unit, body).await;
+    assert_eq!(status, StatusCode::OK, "{corrected}");
+    assert_eq!(corrected["last_robot_id"], json!(robot));
+    site.pull(&carried(serial(&unit), "P-1", T0)).await;
+    assert_eq!(site.read(&unit).await["usage_count"], 1_000_000_001);
+}
+
+/// A robot moved the unit after the person read it: what they correct is no longer so, and
+/// neither the use nor the place is lost to them. Read again, it is corrected.
+#[tokio::test]
+async fn a_correction_of_what_has_changed_since_is_refused() {
+    let Some(mut site) = Site::new().await else {
+        return;
+    };
+    let unit = site.unit(json!({})).await;
+    let solution = site.seed_solution().await;
+    site.pull(&carried(serial(&unit), "P-1", T0)).await;
+    let seen = site.read(&unit).await;
+    site.pull(&carried(serial(&unit), "P-2", T0 + 60_000)).await;
+    let now = site.read(&unit).await;
+    assert_eq!(now["updated_at"], seen["updated_at"], "no ETag tells of it");
+
+    let there = json!({ "kind": "port", "id": "P-9", "solution_id": solution });
+    let of = |count: &Value, at: &Value| {
+        json!({ "usage_count": 12, "seen_usage_count": count["usage_count"],
+                "place": there, "seen_last_tracked_at": at["last_tracked_at"] })
+    };
+    for body in [
+        json!({ "usage_count": 12, "seen_usage_count": seen["usage_count"] }),
+        json!({ "place": there, "seen_last_tracked_at": seen["last_tracked_at"] }),
+        json!({ "place": there, "seen_last_tracked_at": null }),
+        of(&seen, &now),
+        of(&now, &seen),
+    ] {
+        let (status, answer) = site.correct(&unit, body.clone()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}: {answer}");
+        assert_eq!(answer["reason_code"], "payload_instance.tracking_changed");
+        assert_eq!(site.read(&unit).await, now, "{body}");
+    }
+    let (status, corrected) = site.correct(&unit, of(&now, &now)).await;
+    assert_eq!(status, StatusCode::OK, "{corrected}");
+    assert_eq!(corrected["usage_count"], 12);
+    assert_eq!(place(&corrected), ("port", Some("P-9")));
+}
+
+/// A fleet whose clock is ahead does not hold the place until that time has come, and neither
+/// does a time that was entered while people could enter any.
+#[tokio::test]
+async fn a_time_still_to_come_does_not_hold_the_place() {
+    let Some(mut site) = Site::new().await else {
+        return;
+    };
+    let unit = site.unit(json!({})).await;
+    let hour_ms = 3_600_000;
+    let ahead = chrono::Utc::now().timestamp_millis() + hour_ms;
+    site.pull(&[line(serial(&unit), "put_down", ("port", "P-1"), ahead)])
         .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let after = site.read(&unit).await;
+    assert_eq!(place(&after), ("port", Some("P-1")));
+    let at: chrono::DateTime<chrono::Utc> =
+        after["last_tracked_at"].as_str().unwrap().parse().unwrap();
+    assert!(at.timestamp_millis() < ahead - hour_ms / 2, "{at}");
+
+    sqlx::query(
+        "UPDATE payload_instances SET last_tracked_at = now() + interval '1 year'
+          WHERE id = $1::uuid",
+    )
+    .bind(unit["id"].as_str().unwrap())
+    .execute(&site.fx.pool)
+    .await
+    .unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
+    site.pull(&[line(serial(&unit), "put_down", ("port", "P-2"), now)])
+        .await;
+    let after = site.read(&unit).await;
+    assert_eq!(place(&after), ("port", Some("P-2")));
 }
 
 /// The list and the unit say that the highest number of uses is reached; nothing stops.

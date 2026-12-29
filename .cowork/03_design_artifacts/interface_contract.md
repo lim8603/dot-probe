@@ -787,7 +787,7 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
   | 적재 센서와 어긋남 — `NOTHING_TO_HAND_OVER`(놓기인데 짐이 없음) · `ALREADY_CARRYING`(받기인데 짐이 있음) | 같은 까닭이 10 s 이어지고 센서가 지금 반대로 읽지 않을 때(값을 주지 않는 로봇도 보류한다). 짐의 자리 = 모름 |
   | 그 밖의 모든 까닭 | 60 s |
 
-  한도는 시계가 아니라 **거절로** 넘는다: 한도에 닿으면 기다림이 남았어도 한 번 더 묻고, 그때도 거절하면 보류한다. 세지 않는 시간 = 일을 내주지 않았거나 정하고도 내보내지 못한 동안(길이 비지 않음 · 원장이 밀림) · 로봇이 일을 받을 수 없던 동안(무응답 · 비상정지 · 알람). 돌아와 같은 까닭으로 거절하면 이어서 세고 다른 까닭이면 새로 센다. 예외 = 도크에서 나오지 않는 까닭 셋(`DEVICE_MOVES` · `LIFT_BETWEEN` · `PAYLOAD_BETWEEN`)은 로봇이 그 거절로 스스로 서므로 선 동안도 센다. 까닭을 가리지 않고 이어 세는 것은 로봇이 줄곧 일을 받을 수 있던 동안뿐이다.
+  한도는 시계가 아니라 **거절로** 넘는다: 한도에 닿으면 기다림이 남았어도 한 번 더 묻고, 그때도 거절하면 보류한다. 세지 않는 시간 = 일을 내주지 않았거나 정하고도 내보내지 못한 동안(길이 비지 않음 · 원장이 밀림) · 로봇이 일을 받을 수 없던 동안(무응답 · 비상정지 · 알람). 돌아와 같은 까닭으로 거절하면 이어서 세고 다른 까닭이면 새로 센다. 예외 = 도크에서 나오지 않는 까닭 셋(`DEVICE_MOVES` · `LIFT_BETWEEN` · `PAYLOAD_BETWEEN`)은 로봇이 그 거절로 스스로 선 동안도 센다. 그 정지는 로봇이 거절하며 올리는 알람(차례로 `PIO_HALTED_IN_DOCK` · `LIFT_HEIGHT_NOT_REACHED` · `TRANSFER_LOAD_MISMATCH`)으로 알아보고, 비상정지 알람(`ESTOP_REQUESTED` · `INTERLOCK_ESTOP_INPUT`)이 함께 서 있거나 로봇이 들리지 않는 동안은 세지 않는다. 까닭을 가리지 않고 이어 세는 것은 로봇이 줄곧 일을 받을 수 있던 동안뿐이다.
 
   관제는 이 까닭들을 글자 그대로 알아본다(`probe-fleet-interface` `dock_refusal`). 문구를 바꾸면 계약 변경이다.
 
@@ -798,9 +798,11 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
   | 기다려도 풀리지 않음 — PIO 모듈이 없음(`fleet_robot_pio_missing`) · 목적지까지 길 자체가 없음(`fleet_route_unavailable`) | 60 s 뒤 보류(원인 `task_failed` · 보류 행 `blocked_by` = 그 알람 코드). 다른 로봇 · 닫힌 문 때문에 기다리는 것과 로봇이 갈 수 없던 동안은 세지 않는다. 길을 다시 찾으면 새로 센다. 서면 그 일의 알람은 내려간다 |
   | 그 밖의 모든 것 — 비상정지 · 고장 · 무응답 · 위치 상실 · 수동 · 운영 해제 · 규약 본문 없음(`fleet_port_protocol_missing`) 등 | 시간으로 보류하지 않는다. 사람이 `POST /missions/{id}/hold` 로 보류한다(원인 `operator_cancel` · 그때 서 있던 알람이 있으면 `blocked_by`) |
 
-  `POST /missions/{id}/hold` — 본문 없음 · 권한과 기록은 `/resume` 과 같다(원장 사건 `PayloadHeld` 에 누가 · 언제). 받는 조건 = 짐이 실렸을 수 있음 · 아직 보류 · 취소 처리 중이 아님 · 로봇이 그 일을 하고 있지 않음(나간 태스크가 없거나, 로봇이 들리지 않음). 아니면 409 와 코드 `fleet.mission_already_held` · `fleet.mission_being_cancelled` · `fleet.mission_without_payload` · `fleet.mission_under_way`, 그런 임무가 없으면 404 `fleet.unknown_mission`. 일하는 로봇을 세우는 길이 아니다(그것은 비상정지다). 들리지 않던 로봇이 돌아오면 그 태스크를 멈추라고 다시 알리고, 그동안 끝낸 받기 · 놓기는 그대로 받아들인다. 보류되면 로봇이 돌아와도 저절로 이어 가지 않고, 관제가 다시 켜져도 남는다.
+  `POST /missions/{id}/hold` — 본문 없음 · 권한과 기록은 `/resume` 과 같다(원장 사건 `PayloadHeld` 에 누가 · 언제). 받는 조건 = 짐이 실렸을 수 있음 · 아직 보류 · 취소 처리 중이 아님 · 로봇이 그 일을 하고 있지 않음(나간 태스크가 없거나, 로봇이 들리지 않음). 아니면 409 와 코드 `fleet.mission_already_held` · `fleet.mission_being_cancelled` · `fleet.mission_without_payload` · `fleet.mission_under_way`, 그런 임무가 없으면 404 `fleet.unknown_mission`. 일하는 로봇을 세우는 길이 아니다(그것은 비상정지다). 들리지 않던 로봇이 돌아오면 그 태스크를 멈추라고 다시 알리고, 그동안 끝낸 받기 · 놓기는 그대로 받아들인다. 돌아온 로봇이 그동안 놓기를 끝냈어도 주문은 완료가 아니라 실패(`operator_cancel`)로 끝나고, 짐의 자리는 목적지로 적힌다. 보류되면 로봇이 돌아와도 저절로 이어 가지 않고, 관제가 다시 켜져도 남는다.
 
-  짐을 실은 로봇이 일을 받지 못하는 채(수동 · 운영 해제 · 준비 안 됨) 다음 구간이 기다리면, 이동 정체 한도(기본 30 s) 뒤 `robot_drive_stalled`(Warning)가 선다. 수동 자체는 알람이 아니며, 로봇의 고장 · 작업을 막는 알람 · 무응답이 이미 말하는 정지는 두 번 말하지 않는다.
+  **짐이 어디 있는지 묻는 재개** — `/resume` 에 `payload` 를 「설비에 있음」으로 말했는데 멈췄거나 의심되는 단계가 놓기이고 로봇의 적재 센서가 지금 짐 있음으로 읽으면, 로봇이 도크 안에 있든 밖에 있든 409 `fleet.payload_read_aboard`. 짐이 정말 설비에 있으면 로봇을 도크에서 빼서 센서가 비었다고 읽게 하거나 `/settle` 로 끝낸다(`/settle` 은 센서를 보지 않는다). 센서 값이 없는 로봇은 사람의 말을 따른다. 놓기가 의심되고 로봇이 들리지 않는데 자리를 말하지 않으면 409 `fleet.payload_not_confirmed_aboard`. 한 번도 나가지 않은 받기를 「로봇에 있음」으로 끝내면 관제가 신원을 읽는 운반물 종류는 「읽지 못함」과 같이 보류되어 id 를 묻는다(ADR-115).
+
+  짐을 실은 로봇이 일을 받지 못하는 채(수동 · 운영 해제 · 준비 안 됨) 다음 구간이 기다리면, 이동 정체 한도(기본 30 s) 뒤 `robot_drive_stalled`(Warning)가 선다. 관제가 시킨 이동을 하는 로봇은 이 경우가 아니며, 막히면 다른 로봇과 같이 Danger 로 오른다. 수동 자체는 알람이 아니며, 로봇의 고장 · 작업을 막는 알람 · 무응답이 이미 말하는 정지는 두 번 말하지 않는다.
 - **콘솔 프레임** — `RobotLive.intake` = 지금 새 일을 못 받는 이유(ADR-088 D2). `refused` 는 사유 낱말 목록이다. 먼저 로봇 상태 사유가 많아야 하나(`silent` · `settling` · `no_handover` · `initializing` · `not_automatic` · `emergency_stop` · `fault` · `alarm:<코드>` · `not_localized` = 로봇이 위치를 모른다고 알림 — 작업을 막는 알람이 있으면 그 사유가 먼저) 오고, 이어서 관제 판정(`contract_unsupported` · `layout_mismatch` · `clock_off` · `payload_mismatch`)이 온다. 비어 있으면 막는 것이 없다. 쥔 작업은 사유가 아니며(그 작업 때문에 알람 사유가 가려지지 않는다), 운영 투입 해제(`enabled`)는 자기 칸에 있다. `missing_capabilities` = 로스터에는 있는데 신고에 없는 부착물 능력(그 능력이 필요한 일만 제외). `not_judged` = 관제가 판정할 입력이 없는 항목(`contract` · `layout` · `clock` · `payload` · `capabilities`) — `refused` 에 없다고 맞음이 아니다. 계약 · 부착물 능력은 로봇의 신고가, 레이아웃은 관제가 든 레이아웃과 로봇이 알리는 레이아웃이, 시간은 프레임의 시각이, 짐은 읽히는 적재 센서가 있고 하는 일이 없어야 판정한다. 첫 판정 전에는 다섯 다. `contract_version` = 이번 부팅의 신고 계약 판 · `null` = 신고 없는 로봇(인계도 판정하지 않음). `intake` 자체의 `null` = 칸이 생기기 전의 되감기 프레임.
 - **시계 문턱** = `GET` / `PUT /config/clock-tolerance`(관리자 이상이 바꾼다) — `warn_ms` 기본 1000 · `error_ms` 기본 5000(솔루션의 호스트 허용 오차와 같은 값 · 둘 다 100 – 3600000 · `warn_ms` ≤ `error_ms`). 관제가 저장하고 다음 틱부터 그 값으로 판정한다. 오류 문턱이 3 분 이어지면 `clock_off`(ADR-088 D3).
 
@@ -1049,7 +1051,7 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | PUT | `/api/v1/payloads/{id}` | 운반물 타입 수정 |
 | POST | `/api/v1/payload-instances` | 운반물 개체 등록. `usage_count` = 지금까지 쓴 횟수. 자리는 받지 않는다 |
 | PUT | `/api/v1/payload-instances/{id}` | 등록 정보 수정. 본문의 `usage_count` · `last_known_zone_id` · `last_robot_id` · `last_tracked_at` 은 받되 저장하지 않는다 |
-| PUT | `/api/v1/payload-instances/{id}/tracking` | 자리 · 횟수 바로잡기. `{ "place": { "kind", "id", "solution_id" }, "usage_count" }` — 둘 중 하나는 있어야 한다. 포트 · 노드는 `id` 와 `solution_id`, 로봇은 로봇 개체의 `id` 가 필요하다. 빈 요청 · 없는 종류 · 음수는 422. 감사 기록을 남긴다 |
+| PUT | `/api/v1/payload-instances/{id}/tracking` | 자리 · 횟수 바로잡기. `{ "place": { "kind", "id", "solution_id" }, "seen_last_tracked_at", "usage_count", "seen_usage_count" }` — `place` 와 `usage_count` 중 하나는 있어야 하고, 각각 사람이 읽었던 값(`seen_*`)을 함께 보낸다. `seen_last_tracked_at` 은 읽은 글자 그대로, 없었으면 `null`. 그사이 관제의 줄이 그 값을 바꿨으면 409 `payload_instance.tracking_changed`(줄은 `updated_at` 을 바꾸지 않아 `If-Match` 로는 알 수 없다). 포트 · 노드는 `id` 와 `solution_id`, 로봇은 로봇 개체의 `id` 가 필요하다. 솔루션과 로봇은 있는 것이어야 하고, 포트 · 노드가 있는지는 보지 않는다(배치가 바뀔 수 있다). 횟수는 0 – 1,000,000,000. 어긋나면 422. 감사 기록을 남긴다 |
 
 #### 5.2.7 작업지시서 관리
 

@@ -2991,7 +2991,10 @@ pub struct FleetCore {
     /// these start a task told they are empty. See ADR-099.
     confirmed_empty: HashSet<Uuid>,
     /// The identifiers of the payloads that work now over left on its robots, where they
-    /// are known: an order that only puts a payload down does not say which it is.
+    /// are known: an order that only puts a payload down does not say which it is. A robot sent
+    /// elsewhere with its payload by a person keeps it here though the fleet does not remember
+    /// it [`laden`](Self::laden), until it is read empty
+    /// ([`forget_ids_taken_off`](Self::forget_ids_taken_off)).
     aboard_ids: HashMap<Uuid, String>,
     /// The solution served, or served last since the start: the last work of one that stops
     /// is written after it is let go, and is that solution's all the same.

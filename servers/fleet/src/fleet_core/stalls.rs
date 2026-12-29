@@ -214,23 +214,35 @@ impl FleetCore {
 
     /// Whether `robot` has the payload of work, or may have, of which nothing is out with it:
     /// it finished a leg, and the next waits for it. Held, that waits for a person.
+    ///
+    /// Read off what the last tick left of such work
+    /// ([`Self::note_what_may_be_held`]) and not judged again: every robot is asked for here on
+    /// every tick.
     fn waits_with_payload(&self, robot: Uuid) -> bool {
-        self.missions.iter().any(|mission| {
-            let id = mission.id();
-            self.mission_robot.get(&id) == Some(&robot)
-                && Self::between_tries(mission)
-                && !self.held.contains_key(&id)
-                && !self.withdrawn.contains_key(&id)
-                && !self.may_be_had(id)
-                && self.may_carry(id).is_some()
+        self.may_be_held_since.keys().any(|id| {
+            self.mission_robot.get(id) == Some(&robot)
+                && !self.held.contains_key(id)
+                && !self.withdrawn.contains_key(id)
+                && self.missions.of_id(*id).is_some_and(Self::between_tries)
         })
     }
 
-    /// Whether `input`'s robot takes no work, so that what waits for it ([`Self::work_waits_for`])
-    /// waits for as long as that lasts: people have it, the site switched it off, or it says
-    /// that it is not ready.
-    fn takes_none(&self, input: &RobotInput) -> bool {
-        !input.available || !self.overrides.robot_available(input.robot_id)
+    /// Whether the fleet has `input`'s robot drive, or holds it back from that: a way it holds
+    /// for it, work or a move of the fleet's own alike.
+    fn has_a_way(&self, input: &RobotInput) -> bool {
+        self.routes.contains_key(&input.robot_id)
+            || self.drives_unheld_release(input) && self.on_live_work(input)
+            || self.waits_to_set_off(input.robot_id)
+    }
+
+    /// Whether `input`'s robot, at nothing the fleet gave it, takes no work while the next leg
+    /// of what it has the payload of waits for it, for as long as that lasts: people have it,
+    /// the site switched it off, or it says that it is not ready. One on a move of the fleet's
+    /// own takes none either, and is no such robot: blocked on that, it is blocked as any.
+    fn keeps_work_waiting(&self, input: &RobotInput) -> bool {
+        (!input.available || !self.overrides.robot_available(input.robot_id))
+            && !self.has_a_way(input)
+            && self.waits_with_payload(input.robot_id)
     }
 
     /// Whether `robot`, which stalls, drives restored work the fleet kept no route for.
@@ -350,11 +362,9 @@ impl FleetCore {
             .reported_alarms
             .iter()
             .any(|alarm| alarm.code == SW_PROTECTIVE_FIELD_CODE);
-        (self.routes.contains_key(&robot)
-            || self.drives_unheld_release(input) && self.on_live_work(input)
-            || self.waits_to_set_off(robot)
+        (self.has_a_way(input)
             || taken_over && self.work_waits_for(robot)
-            || self.takes_none(input) && self.waits_with_payload(robot))
+            || self.keeps_work_waiting(input))
             && (input.run_state != RobotRunState::Working || taken_over)
             && !self.at_its_charge(input)
             && !input.silent
@@ -379,9 +389,8 @@ impl FleetCore {
             self.drive_watch.remove(&robot);
             return None;
         }
-        // Nor is one blocked on a way that takes no work at all.
-        let taken_over = !input.automatic && !input.mode_unsaid
-            || self.takes_none(input) && self.waits_with_payload(robot);
+        // Nor is one blocked on a way that has none and takes no work.
+        let taken_over = !input.automatic && !input.mode_unsaid || self.keeps_work_waiting(input);
         let now_ms = self.clock.sim_time_ms();
         let here = DriveWatch {
             task: self
