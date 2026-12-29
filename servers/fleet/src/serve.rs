@@ -5034,11 +5034,11 @@ pub fn ws_router(
         )
         .route(
             "/missions/{id}/resume",
-            post(resume_held_handler).options(world_preflight),
+            post(resume_held_handler).options(orders_preflight),
         )
         .route(
             "/missions/{id}/payload-id",
-            post(enter_payload_id_handler).options(world_preflight),
+            post(enter_payload_id_handler).options(orders_preflight),
         )
         .route(
             "/missions/{id}/settle",
