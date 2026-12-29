@@ -754,8 +754,9 @@ impl FleetCore {
 
     /// `off`, what stands in the way of `robot` (see [`Self::standing_in_the_way`]), with the
     /// links the robots it waits for shut in place of the node it waits at where none of them
-    /// holds that: the one it is held short of and any other to the same node. A way round by
-    /// one of those would end where it began, held short of the node by the same robots.
+    /// holds that: the one it is held short of, any other to the same node, and any other from
+    /// where it sets off. A way round by one of those would end where it began, held by the
+    /// same robots, and it would be sent off once more for each.
     pub(super) fn links_for_ends(
         &mut self,
         robot: Uuid,
@@ -781,12 +782,15 @@ impl FleetCore {
         if holders.iter().any(waits_for) {
             return off;
         }
-        let links = world.graph.links().iter();
-        let to_it = links
-            .filter(|link| link.to == wait.node)
-            .map(|link| (link.from.clone(), link.to.clone()));
+        let from = self.link_held_on(robot).map(|(from, _)| from);
+        let near = [Some(&wait.node), from.as_ref()].into_iter().flatten();
+        let links = near.filter_map(|node| world.node_links.get(node)).flatten();
         let shut = off_links(
-            to_it.filter(|link| self.shut_by(link, robot, closers).iter().any(waits_for)),
+            links
+                .filter(|(a, b)| *b == wait.node || Some(a) == from.as_ref())
+                .filter(|(a, b)| world.drives(a, b))
+                .filter(|link| self.shut_by(link, robot, closers).iter().any(waits_for))
+                .cloned(),
         );
         if !shut.is_empty() {
             off.remove(&Barred::Node(wait.node.clone()));

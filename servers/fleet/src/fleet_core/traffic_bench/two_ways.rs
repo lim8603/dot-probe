@@ -533,6 +533,37 @@ fn every_way_to_a_node_one_robot_shuts_is_kept_off_at_once() {
     all_go_round_once(&scene, &["R"]);
 }
 
+/// A robot stands close by the fork, at a node of its own, and shuts two of the three ways out
+/// of it. The one at the fork takes the third at once: sent to the second, it would only be sent
+/// off again.
+#[test]
+fn every_way_out_of_a_fork_one_robot_shuts_is_kept_off_at_once() {
+    let nodes = vec![
+        node("P", 0.0, 0.0),
+        node("X", 12.0, 0.0),
+        node("Y", 12.0, 5.0),
+        node("O", 0.0, -12.0),
+        node("G", 24.0, 0.0),
+        node("V", 5.0, 1.0),
+        node("V0", 5.0, 12.0),
+    ];
+    let links = vec![
+        link("PX", "P", "X"),
+        link("XG", "X", "G"),
+        link("PY", "P", "Y"),
+        link("YG", "Y", "G"),
+        link("PO", "P", "O"),
+        link("OG", "O", "G"),
+        link("V0V", "V0", "V"),
+    ];
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .idle("V", "V")
+        .sent("R", &["P", "X", "G"]);
+    all_go_round_once(&scene, &["R"]);
+}
+
 /// `R` finds the way by `X` shut and drives on to the next fork, `Q`, where the way by `Y` is
 /// shut too. From there `X` is reached by a link nobody shuts.
 #[test]

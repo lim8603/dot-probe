@@ -4,14 +4,14 @@
 use super::keep_off::{KeepOff, sets_off_clear};
 use super::{
     Arc, BTreeSet, Bound, BundleRef, Busy, Closed, ContactOffset, Cow, Departure, Dock, DoorSpan,
-    DriveGrade, DriveTimes, Equipment, EquipmentStep, Exit, GradeTimes, HashMap, HashSet, KeepOut,
-    Kinematics, Lanes, LayoutBundle, LegTimes, LinkBy, LinkKey, MissingProtocol, NODE_AT_SLACK_M,
-    ON_LINK_HEADING_TOLERANCE_RAD, ON_LINK_M, OverrideKind, Overrides, PathResult, PinnedProtocol,
-    Place, PlanRequest, Port, PortMap, ProtocolExecutor, Reach, RobotInput, RouteCosts, RouteGraph,
-    RouteNode, Spot, TargetNaming, TaskBinding, TransferDirection, TravelTime,
-    UNLIMITED_LINK_SPEED_MPS, Unworkable, Uuid, WaitTier, WorldContext, WorldDesign, WorldError,
-    Zone, ZoneBox, ZoneTaxonomy, capability, congestion, links_by_near, node_constraint,
-    standing_off_route,
+    DriveGrade, DriveTimes, Equipment, EquipmentStep, Exit, GradeTimes, HashMap, HashSet, Hop,
+    KeepOut, Kinematics, Lanes, LayoutBundle, LegTimes, LinkBy, LinkKey, MissingProtocol,
+    NODE_AT_SLACK_M, ON_LINK_HEADING_TOLERANCE_RAD, ON_LINK_M, OverrideKind, Overrides, PathResult,
+    PinnedProtocol, Place, PlanRequest, Port, PortMap, ProtocolExecutor, Reach, RobotInput,
+    RouteCosts, RouteGraph, RouteNode, Spot, TargetNaming, TaskBinding, TransferDirection,
+    TravelTime, UNLIMITED_LINK_SPEED_MPS, Unworkable, Uuid, WaitTier, WorldContext, WorldDesign,
+    WorldError, Zone, ZoneBox, ZoneTaxonomy, capability, congestion, links_by_near,
+    node_constraint, standing_off_route,
 };
 use crate::node_pairs::DEFAULT_FIELD_SIDE_MARGIN_M;
 use probe_fleet_interface::AnnouncedDrive;
@@ -231,7 +231,7 @@ impl WorldContext {
             overrides,
             cost_floor: cost_floor(&graph),
             lanes: Lanes::of(&graph),
-            link_speeds: link_speeds(&graph),
+            hops: hops(&graph),
             graph,
             nearest,
             links_near,
@@ -1697,19 +1697,18 @@ fn links_by_node(graph: &RouteGraph) -> HashMap<String, Vec<LinkKey>> {
     node_links
 }
 
-/// The top speed (m/s) of each link of `graph`, by its `from` node and then its
-/// `to` node: a link with none is taken at [`UNLIMITED_LINK_SPEED_MPS`], and of
-/// two links between the same nodes the first as authored stands.
-fn link_speeds(graph: &RouteGraph) -> HashMap<String, HashMap<String, f64>> {
-    let mut speeds: HashMap<String, HashMap<String, f64>> = HashMap::new();
+/// The links of `graph`, by their `from` node and then their `to` node.
+fn hops(graph: &RouteGraph) -> HashMap<String, HashMap<String, Hop>> {
+    let mut hops: HashMap<String, HashMap<String, Hop>> = HashMap::new();
     for l in graph.links() {
-        speeds
-            .entry(l.from.clone())
-            .or_default()
-            .entry(l.to.clone())
-            .or_insert_with(|| l.speed_limit.unwrap_or(UNLIMITED_LINK_SPEED_MPS));
+        let by_to = hops.entry(l.from.clone()).or_default();
+        let hop = by_to.entry(l.to.clone()).or_insert_with(|| Hop {
+            speed_mps: l.speed_limit.unwrap_or(UNLIMITED_LINK_SPEED_MPS),
+            ids: Vec::new(),
+        });
+        hop.ids.push(l.id.clone());
     }
-    speeds
+    hops
 }
 
 /// The least a route on `graph` costs per straight metre between its ends: 1,

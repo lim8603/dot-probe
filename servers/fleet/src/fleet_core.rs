@@ -190,10 +190,10 @@ pub struct WorldContext {
     /// standing short of a node to be read on the link it stands on
     /// ([`Self::standing_short_of`]) without a pass over every link.
     node_links: HashMap<String, Vec<crate::drive_shadow::LinkKey>>,
-    /// Derived: the top speed (m/s) of each link of the graph above, by its
-    /// `from` node and then its `to` node, for a release window to read the
-    /// links of a route without a pass over every link.
-    link_speeds: HashMap<String, HashMap<String, f64>>,
+    /// Derived: the links of the graph above, by their `from` node and then their
+    /// `to` node, for what goes by two nodes, as a release window over a route
+    /// does, to read them without a pass over every link.
+    hops: HashMap<String, HashMap<String, Hop>>,
     /// Derived from the design and the robots that drive it: the nodes traffic
     /// holds together. Worked out again for a new design or new robots, not for
     /// what is switched on: a robot on a link switched off under it is there still.
@@ -627,6 +627,14 @@ struct Held {
     index: usize,
     holders: Vec<Uuid>,
     kind: WaitKind,
+}
+
+/// The links of a route graph from one node to another: mostly one.
+#[derive(Debug, Clone)]
+struct Hop {
+    /// The top speed (m/s) of the first as authored, [`UNLIMITED_LINK_SPEED_MPS`] with none.
+    speed_mps: f64,
+    ids: Vec<String>,
 }
 
 /// The two-way lanes of a route graph: each run of links driven both ways

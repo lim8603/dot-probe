@@ -69,15 +69,8 @@ impl WorldContext {
     /// The nodes and the links of `off`, by their ids, as a search for a route takes what is
     /// closed. A link the network has no more is none of them.
     pub(super) fn closed_by(&self, off: &KeepOff) -> (Vec<String>, Vec<String>) {
-        let nodes = nodes_of(off).cloned().collect();
-        let barred: BTreeSet<(&str, &str)> = links_of(off)
-            .map(|(from, to)| (from.as_str(), to.as_str()))
-            .collect();
-        if barred.is_empty() {
-            return (nodes, Vec::new());
-        }
-        let links = self.graph.links().iter();
-        let links = links.filter(|link| barred.contains(&(link.from.as_str(), link.to.as_str())));
-        (nodes, links.map(|link| link.id.clone()).collect())
+        let links = links_of(off).filter_map(|(from, to)| self.hops.get(from)?.get(to));
+        let links = links.flat_map(|hop| hop.ids.iter().cloned()).collect();
+        (nodes_of(off).cloned().collect(), links)
     }
 }
