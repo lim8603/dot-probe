@@ -473,6 +473,141 @@ fn a_robot_stuck_behind_a_stopped_one_closes_no_node_past_those_beside_what_they
     assert_eq!(Vec::from_iter(&off), ["B", "M", "N"]);
 }
 
+/// `W` and `E`, 16 m apart with a link each way, and two ways from `W` to `N`: by `E`, or by
+/// `V`. `S` leads to `W`.
+fn link_with_a_way_round() -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let nodes = vec![
+        node("W", 0.0, 0.0),
+        node("E", 16.0, 0.0),
+        node("V", 0.0, 12.0),
+        node("N", 16.0, 12.0),
+        node("S", 0.0, -12.0),
+    ];
+    let links = vec![
+        link("WE", "W", "E"),
+        link("EW", "E", "W"),
+        link("EN", "E", "N"),
+        link("WV", "W", "V"),
+        link("VN", "V", "N"),
+        link("SW", "S", "W"),
+    ];
+    (nodes, links)
+}
+
+/// Runs `scene` with its robots in either order: no two meet, and each of `robots` gets where
+/// it was sent, sent round once.
+fn all_go_round_once(scene: &Scene, robots: &[&str]) {
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        for robot in robots {
+            let done = outcome.finished.contains_key(robot);
+            assert!(done, "{robot}: {outcome:#?}");
+            let sent = outcome.cancels.get(robot).copied();
+            assert_eq!(sent, Some(1), "{robot}: {outcome:#?}");
+        }
+    }
+}
+
+/// A robot broken down on a link driven both ways shuts it, by an end or midway between the
+/// two: one that waits at its start goes round.
+#[test]
+fn a_link_a_robot_has_broken_down_on_is_gone_round() {
+    let (nodes, links) = link_with_a_way_round();
+    for x in [2.5, 8.0, 14.5] {
+        let scene = Scene::new(nodes.clone(), &links, Vec::new())
+            .bodied()
+            .staying()
+            .broken_down_at("H", (x, 0.0))
+            .sent("R", &["W", "E", "N"]);
+        all_go_round_once(&scene, &["R"]);
+    }
+}
+
+/// Robots at either end of such a link, each on its way over it, both go round.
+#[test]
+fn robots_at_both_ends_of_a_link_one_has_broken_down_on_go_round() {
+    let (mut nodes, mut links) = link_with_a_way_round();
+    nodes.extend([node("D", 16.0, -12.0), node("S0", -12.0, -12.0)]);
+    links.extend([
+        link("ED", "E", "D"),
+        link("DS", "D", "S"),
+        link("WS", "W", "S"),
+        link("SS0", "S", "S0"),
+    ]);
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .broken_down_at("H", (8.0, 0.0))
+        .sent("R", &["W", "E", "N"])
+        .sent("K", &["E", "W", "S", "S0"]);
+    all_go_round_once(&scene, &["R", "K"]);
+}
+
+/// `R` can get where it is sent by nothing but the link a robot has broken down on, and waits
+/// at its start. `K`, whose way leads past `R`, goes round them both.
+#[test]
+fn a_robot_behind_one_that_waits_for_a_broken_down_one_goes_round() {
+    let nodes = vec![
+        node("P", 0.0, -12.0),
+        node("W", 0.0, 0.0),
+        node("E", 16.0, 0.0),
+        node("V", 0.0, 12.0),
+        node("Q", -12.0, -12.0),
+        node("O", -12.0, 12.0),
+    ];
+    let links = vec![
+        link("PW", "P", "W"),
+        link("WE", "W", "E"),
+        link("EW", "E", "W"),
+        link("WV", "W", "V"),
+        link("PQ", "P", "Q"),
+        link("QO", "Q", "O"),
+        link("OV", "O", "V"),
+    ];
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .broken_down_at("H", (8.0, 0.0))
+        .sent("R", &["W", "E"])
+        .sent("K", &["P", "W", "V"]);
+    all_go_round_once(&scene, &["K"]);
+}
+
+/// A robot sent round another is not sent by the link one has broken down on, the shorter way.
+#[test]
+fn no_way_round_leads_over_a_link_a_robot_has_broken_down_on() {
+    let nodes = vec![
+        node("P", 0.0, -12.0),
+        node("X", 16.0, -12.0),
+        node("W", 0.0, 0.0),
+        node("E", 16.0, 0.0),
+        node("G", 28.0, -12.0),
+        node("V", 0.0, -40.0),
+        node("U", 28.0, -40.0),
+    ];
+    let links = vec![
+        link("PX", "P", "X"),
+        link("XG", "X", "G"),
+        link("PW", "P", "W"),
+        link("WE", "W", "E"),
+        link("EW", "E", "W"),
+        link("EG", "E", "G"),
+        link("PV", "P", "V"),
+        link("VU", "V", "U"),
+        link("UG", "U", "G"),
+    ];
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .broken_down_at("H", (8.0, 0.0))
+        .idle("I", "X")
+        .faulted("I", 0, LIMIT)
+        .rerouting_after(STOPPED_AFTER_MS / DEFAULT_TICK_DT_MS + 10)
+        .sent("R", &["P", "X", "G"]);
+    all_go_round_once(&scene, &["R"]);
+}
+
 /// Of `sent`, the nodes that count as closed for `R` as `scene` begins, `stopped` having
 /// stopped for good and each robot's report changed as `change` has it, by its name.
 fn closed_of(

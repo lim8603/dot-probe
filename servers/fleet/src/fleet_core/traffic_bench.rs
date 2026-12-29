@@ -449,6 +449,8 @@ struct Scene {
     speed_cap: SpeedCapMode,
     /// The robots whose model the fleet knows, each with it.
     models: Vec<(&'static str, &'static str)>,
+    /// The robots that stand at no node, each with where (m).
+    off_nodes: Vec<(&'static str, (f64, f64))>,
 }
 
 impl Scene {
@@ -473,6 +475,7 @@ impl Scene {
             tops: Vec::new(),
             speed_cap: SpeedCapMode::Off,
             models: Vec::new(),
+            off_nodes: Vec::new(),
         }
     }
 
@@ -598,6 +601,11 @@ impl Scene {
         self.graph
             .nodes()
             .map(|n| (n.id.clone(), (n.position.x, n.position.y)))
+            .chain(
+                self.off_nodes
+                    .iter()
+                    .map(|(name, at)| ((*name).to_owned(), *at)),
+            )
             .collect()
     }
 
@@ -669,6 +677,14 @@ impl Scene {
     fn idle(mut self, name: &'static str, node: &'static str) -> Self {
         self.robots.push((name, vec![(LIMIT, vec![node])]));
         self
+    }
+
+    /// A robot that stands faulted for good at the point `at` (m), off every node, under its
+    /// own name as its place.
+    fn broken_down_at(self, name: &'static str, at: (f64, f64)) -> Self {
+        let mut scene = self.idle(name, name).faulted(name, 0, LIMIT);
+        scene.off_nodes.push((name, at));
+        scene
     }
 
     fn run(&self, reversed: bool) -> Outcome {

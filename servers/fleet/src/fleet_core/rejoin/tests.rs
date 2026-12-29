@@ -10,7 +10,7 @@ use super::super::{
 use crate::node_pairs::Footprint;
 use crate::place_check::PlaceDoubt;
 use crate::task::RouteSent;
-use probe_fleet_interface::{Kinematics, ReleaseHeld};
+use probe_fleet_interface::{Kinematics, ReleaseHeld, RobotFaultState};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
@@ -673,6 +673,21 @@ fn passes_by_one_beyond(
     kinematics: Kinematics,
     other_is: impl Fn(&mut RobotInput),
 ) -> bool {
+    let (mut core, robots) = beside_one_beyond(off_axis, kinematics, other_is);
+    is_brought_back(&mut core, &robots)
+}
+
+/// Whether the first of `robots` is sent back onto its node within a few ticks.
+fn is_brought_back(core: &mut FleetCore, robots: &[RobotInput]) -> bool {
+    (0..3).any(|_| rejoins_to(&tick(core, robots), robots[0].robot_id) == 1)
+}
+
+/// The two robots of [`passes_by_one_beyond`], their keys on automatic for long enough.
+fn beside_one_beyond(
+    off_axis: f64,
+    kinematics: Kinematics,
+    other_is: impl Fn(&mut RobotInput),
+) -> (FleetCore, [RobotInput; 2]) {
     let mut core = rejoin_core(Some((20.0, 0.0)));
     let graph = RouteGraph::from_nodes_and_links(
         vec![
@@ -711,8 +726,7 @@ fn passes_by_one_beyond(
     let robots = [comes, other];
     tick(&mut core, &robots);
     core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
-    let sent = tick(&mut core, &robots);
-    rejoins_to(&sent, robots[0].robot_id) == 1
+    (core, robots)
 }
 
 /// A robot comes back onto its node only clear of another beyond it: of its body and of the
@@ -733,4 +747,23 @@ fn a_robot_brought_back_keeps_clear_of_what_the_other_really_takes_up() {
     assert!(!passes_by_one_beyond(0.0, turns, unknown));
     assert!(!passes_by_one_beyond(slant, turns, any), "it swings out");
     assert!(passes_by_one_beyond(slant, Kinematics::Mecanum, any));
+}
+
+/// It keeps as clear of one that has stopped there for good, which holds the node no more.
+#[test]
+fn a_robot_brought_back_keeps_clear_of_one_that_has_stopped() {
+    let stopped = |other: &mut RobotInput| {
+        (other.automatic, other.available) = (true, false);
+        other.reported_fault = RobotFaultState::Fault;
+    };
+    let turns = Kinematics::Differential;
+    let slant = 30.0_f64.to_radians() - 1e-6;
+    assert!(passes_by_one_beyond(0.0, turns, stopped));
+    let (mut core, mut robots) = beside_one_beyond(slant, turns, stopped);
+    assert!(!is_brought_back(&mut core, &robots), "it swings out");
+    // By then it has stood off the network as long itself: that is no bar to it.
+    core.clock.advance(2 * REJOIN_AFTER_AUTO_MS).unwrap();
+    assert!(!is_brought_back(&mut core, &robots), "it swings out");
+    robots[1].position = (20.0, 0.0);
+    assert!(is_brought_back(&mut core, &robots), "the other has gone");
 }

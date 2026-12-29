@@ -591,8 +591,12 @@ struct NodeHolds {
     /// with there.
     beside_links: HashMap<String, Vec<(Uuid, LinkEnds)>>,
     lanes: HashMap<usize, Vec<(Uuid, Option<bool>)>>,
+    /// Link → the robots that have stopped on it, each with where along it. Any other on a
+    /// link holds the nodes at its ends, which keeps the rest off the link; these do not (see
+    /// [`Self::take_where_it_stopped`]).
+    stopped_on: HashMap<LinkKey, Vec<(Uuid, Place)>>,
     /// The links each robot stands on with no route, for which alone it holds their lanes both
-    /// ways: it sets off by a node at an end of such a link, which it holds as well.
+    /// ways: it sets off by a node at an end of such a link, and only once nobody holds that.
     stood_on: HashMap<Uuid, Vec<LinkKey>>,
     /// The robots on their way aside, out of the way of others. See [`Self::leads_away`].
     giving_way: HashSet<Uuid>,
@@ -1760,6 +1764,10 @@ pub struct RobotInput {
     /// route, as a person moved it, and waits for another. Its own word alone: the fleet
     /// does not judge it by where the robot stands. See ADR-018.
     pub awaits_route: bool,
+    /// Whether the robot says that it has work left which
+    /// [`reported_executing`](Self::reported_executing) may not name: free to go again, it may
+    /// drive on for that by itself.
+    pub work_left: bool,
     /// Whether the robot reports a protective field breached: it stands until
     /// the field stays clear. An observation, not a fault. See ADR-097.
     pub field_violation: bool,
@@ -3389,5 +3397,7 @@ mod wait_bench;
 
 #[cfg(test)]
 mod set_off_tests;
+#[cfg(test)]
+mod stopped_on_link_tests;
 #[cfg(test)]
 pub(crate) mod tests;

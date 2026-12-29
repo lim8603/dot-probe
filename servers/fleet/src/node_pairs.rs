@@ -137,6 +137,9 @@ pub type LinkPartners = HashMap<(String, String), Vec<LinkPartner>>;
 #[derive(Debug, Clone, Default)]
 pub struct NodePairs {
     built_for: Option<Vec<RobotOutline>>,
+    /// Whether the body of every robot was entered as the table was last asked for: only then
+    /// is it known how far apart any two of them stand clear (see [`Self::clear_of`]).
+    pub every_size_known: bool,
     table: Arc<HashMap<String, Vec<Partner>>>,
     /// The same nodes, for whichever robots.
     partners: Arc<HashMap<String, Vec<String>>>,
@@ -226,6 +229,20 @@ impl NodePairs {
     #[must_use]
     pub fn index_of(&self, outline: &RobotOutline) -> Option<usize> {
         self.built_for.as_ref()?.iter().position(|o| o == outline)
+    }
+
+    /// The least distance (m) between the centre of a robot of `footprint` and that of any
+    /// robot the table was worked out for at which neither body is in the other's field,
+    /// whichever way they face.
+    #[must_use]
+    pub fn clear_of(&self, footprint: &Footprint) -> f64 {
+        let reach = |f: &Footprint| f.length_m.hypot(f.width_m) / 2.0;
+        let field = |f: &Footprint| f.field_side_margin_m.max(f.field_front_margin_m);
+        let others = self.built_for.iter().flatten().map(|o| o.footprint);
+        let (far, wide) = others.fold((0.0, field(footprint)), |(far, wide), other| {
+            (reach(&other).max(far), field(&other).max(wide))
+        });
+        reach(footprint) + far + wide
     }
 
     /// The table as it stands.

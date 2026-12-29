@@ -109,6 +109,7 @@ fn input_with_alarms(
         heard: true,
         ending_for_system_reset: false,
         awaits_route: false,
+        work_left: false,
         field_violation: false,
         automatic: true,
         mode_unsaid: false,
