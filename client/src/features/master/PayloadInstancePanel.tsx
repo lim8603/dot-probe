@@ -267,7 +267,7 @@ export default function PayloadInstancePanel({
       {
         field: 'usage_count',
         headerName: t('payloads.instances.columns.usage'),
-        width: 112,
+        width: 104,
         align: 'right',
         headerAlign: 'right',
         renderCell: (params) => {
@@ -299,8 +299,9 @@ export default function PayloadInstancePanel({
       {
         field: '_location',
         headerName: t('payloads.instances.columns.location'),
-        flex: 1,
-        minWidth: 150,
+        // Wide enough for the time to show to its minute.
+        flex: 1.5,
+        minWidth: 160,
         sortable: false,
         filterable: false,
         renderCell: (params) => {
