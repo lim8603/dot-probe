@@ -2309,6 +2309,7 @@
       "door_leaf_clear": "Door leaf vs stopping spots",
       "rf_port_has_protocol": "RF port protocol",
       "signal_less_port_evidence": "Signal-less transfer evidence",
+      "ports_told_apart": "Ports of one node told apart",
       "instruction_targets_resolve": "Job template targets resolve",
       "job_templates_have_steps": "Job templates have steps",
       "background_assembles": "Fixed background version · World IR assembly",
@@ -2430,6 +2431,9 @@
       },
       "signal_less_port_evidence": {
         "pass": "Every signal-less port has something to confirm the payload"
+      },
+      "ports_told_apart": {
+        "pass": "Equipment ports that share a contact node differ in level"
       },
       "instruction_targets_resolve": {
         "pass": "Every job template target is in the layout"
@@ -4317,6 +4321,8 @@
       "dock_offset_missing": "no offset from the contact node",
       "ports_without_protocol": "{{count}} port(s) with a communication ID and no protocol: {{names}} — set the protocol on the port of the equipment type",
       "ports_unwitnessed": "{{count}} signal-less transfer port(s) with nothing to confirm the payload: {{names}} — mark payload detection on the port or assign a robot with a payload sensor. A site that runs on the upstream report alone waives this check",
+      "ports_alike": "{{count}} contact node(s) with ports no level tells apart: {{nodes}} — a robot that takes no port name in its orders may work the wrong one. Give each port a contact node of its own, or make them levels of one equipment type",
+      "node_ports_alike": "{{node}} ({{ports}})",
       "targets_unresolved": "{{count}} job template step(s) target nothing in the layout: {{steps}} — a target is a node id, a port id or a port alias",
       "targets_unresolved_ids": "{{count}} job template step(s) target nothing in the layout: {{steps}} — a target is a node id or a port id (site option order_targets = id)",
       "job_template_step": "{{name}} step {{step}} → {{target}}",
