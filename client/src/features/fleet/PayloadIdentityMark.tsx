@@ -18,8 +18,9 @@ const LOOK: Record<IdentityState, { icon?: typeof CheckIcon; color: string }> = 
  * Which payload it is: how what was read compares with what the order names, in words, then the
  * identifiers. Both are named where they differ.
  *
- * `awaited` is for one a person has yet to read off the label. The order's identifier is then left out:
- * shown here it would be copied rather than read, and a wrong payload would pass for the right one.
+ * One that could not be read, or that a person has yet to read off its label (`awaited`), leaves the
+ * order's identifier out: shown here it would be copied rather than read, and a wrong payload would
+ * pass for the right one.
  */
 export default function PayloadIdentityMark({ identity, awaited = false }: { identity: PayloadIdentity; awaited?: boolean }) {
   const { t } = useTranslation('fleet');
@@ -28,12 +29,15 @@ export default function PayloadIdentityMark({ identity, awaited = false }: { ide
   const Icon = look?.icon;
   const { expected, scanned } = identity;
   const ids: Array<[string, string]> = [];
-  if (!awaited) {
+  if (!awaited && state !== 'unreadable') {
     if (expected && expected !== scanned) ids.push([t('payloadId.ordered'), expected]);
     if (scanned) ids.push([t('payloadId.aboard'), scanned]);
   }
   return (
-    <Box data-payload-identity={state ?? 'none'} sx={{ fontSize: fs.help, fontWeight: 600, minWidth: 0 }}>
+    <Box
+      data-payload-identity={state ?? 'none'}
+      sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 1, fontSize: fs.help, fontWeight: 600, minWidth: 0 }}
+    >
       {state && (
         <Stack component="span" direction="row" spacing={0.4} alignItems="center" sx={{ color: look?.color, fontWeight: 700 }}>
           {Icon && <Icon sx={{ fontSize: 12 }} />}

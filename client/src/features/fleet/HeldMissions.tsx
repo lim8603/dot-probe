@@ -178,8 +178,8 @@ export function HeldList({
                   <Typography noWrap sx={{ fontSize: fs.help, fontWeight: 600 }}>
                     {heldBecause(t, row)}
                   </Typography>
-                  {/* One that waits for a destination has no cause to clear. */}
-                  {!(waitsForPlace(row) && row.resumable) && (
+                  {/* One that waits for a word, of where the payload goes or which it is, has no cause to clear. */}
+                  {!((waitsForPlace(row) || row.waits_for) && row.resumable) && (
                     <Stack
                       direction="row"
                       spacing={0.4}

@@ -6,7 +6,9 @@ import { NIL_ROBOT, type HeldMission } from './heldApi';
 import {
   hasRobot,
   heldBecause,
+  heldCannotResume,
   heldEndsAs,
+  heldEndsAtHome,
   heldGrounds,
   heldNoResume,
   heldPlace,
@@ -113,6 +115,20 @@ describe('held mission words', () => {
     expect(resumeEnds('drop', 'at_equipment', stepsLeftAt(doubted, null))).toBe(false);
     // One that only failed is among them already.
     expect([stepsLeftAt(row({ stopped_in: 'drop' }), 1), stepsLeftAt(row({}), null)]).toEqual([1, null]);
+  });
+
+  it('fails the order of a wrong payload at its own destination too', () => {
+    const wrong = row({ cause: 'payload_mismatch', outcome: 'payload_mismatch', waits_for: 'destination' });
+    expect(heldEndsAtHome(t, wrong)).toBe('실패 · 다른 운반물');
+    expect(heldEndsAtHome(t, row({}))).toBe('완료');
+    // Withdrawn since, it ends as withdrawn, and still is not delivered.
+    expect(heldEndsAtHome(t, row({ cause: 'payload_mismatch', outcome: 'cancelled' }))).toBe('취소');
+  });
+
+  it('says what to do where a row cannot resume', () => {
+    expect(heldCannotResume(t, row({ cause: 'payload_unread', waits_for: 'payload_id' }))).toBe('운반물 ID 를 넣으면 이어 갑니다');
+    expect(heldCannotResume(t, row({ cause: 'payload_mismatch', waits_for: 'destination' }))).toContain('다시 운반하거나 정리하세요');
+    expect(heldCannotResume(t, row({ cause: 'upstream_cancel', outcome: 'cancelled' }))).toContain('상위 취소');
   });
 
   it('offers only the places the fleet takes', () => {

@@ -10,6 +10,7 @@ import { fs } from '../../theme/tokens';
 import { localShort } from './fleetRewind';
 import type { OrderLive } from './fleetTypes';
 import { PRIORITY_LEVELS, priorityLevel, type PriorityLevel } from './orderPriority';
+import PayloadIdentityMark from './PayloadIdentityMark';
 import { cancelRefusedWhy, cancelWaitsWhy, drawsAlike } from './orderRow';
 
 export interface OrderListProps {
@@ -92,6 +93,12 @@ const OrderRow = memo(
           <Typography noWrap title={route} sx={{ fontSize: fs.help, color: 'text.secondary' }}>
             {[route, order.payload_type].filter(Boolean).join(' · ')}
           </Typography>
+        )}
+        {order.payload_identity && (
+          <Stack direction="row" spacing={0.75} sx={{ minWidth: 0 }}>
+            <Typography sx={{ flex: 'none', fontSize: fs.help, color: 'probe.textFaint' }}>{t('payloadId.label')}</Typography>
+            <PayloadIdentityMark identity={order.payload_identity} />
+          </Stack>
         )}
         {cancelling && (
           <Typography data-cancel-waits={order.cancel_waits_for?.cause} sx={{ fontSize: fs.help, overflowWrap: 'anywhere' }}>

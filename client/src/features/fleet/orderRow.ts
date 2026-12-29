@@ -42,6 +42,9 @@ export function drawsAlike(a: OrderLive, b: OrderLive): boolean {
     a.cancel_refusal?.at_ms === b.cancel_refusal?.at_ms &&
     a.cancel_refusal?.reason === b.cancel_refusal?.reason &&
     a.payload_type === b.payload_type &&
+    a.payload_identity?.state === b.payload_identity?.state &&
+    a.payload_identity?.expected === b.payload_identity?.expected &&
+    a.payload_identity?.scanned === b.payload_identity?.scanned &&
     a.priority === b.priority &&
     a.priority_by === b.priority_by
   );

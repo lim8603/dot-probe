@@ -4627,7 +4627,7 @@ test('held missions - an order whose destination the upstream changed says where
 });
 
 /** The frame's order and mission of a held `row`: `left` of its four steps are still to do. */
-function heldOrderFrame(row: (typeof HELD_ROWS)[number], left: number) {
+function heldOrderFrame(row: (typeof HELD_ROWS)[number], left: number, [origin, destination] = ['P-1', 'P-8']) {
   return frame({
     missions: [{ mission_id: row.mission_id, state: 'Running', total_tasks: 4, completed_tasks: 4 - left, waiting_for_robot: false }],
     orders: [
@@ -4635,8 +4635,8 @@ function heldOrderFrame(row: (typeof HELD_ROWS)[number], left: number) {
         order_id: row.order_id,
         external_id: row.external_id,
         state: 'Processing',
-        origin: 'P-1',
-        destination: 'P-8',
+        origin,
+        destination,
         source: 'WMS',
         priority: 1,
         mission_ids: [row.mission_id],
@@ -4969,6 +4969,190 @@ test('held missions - sending a payload elsewhere takes a place the layout has a
   await expect(dialog).toBeHidden();
   expect(acts).toEqual([{ path: `/missions/${HELD_ROWS[0].mission_id}/redirect`, body: { place: 'n1' } }]);
   await expect(page.locator(`[data-held="${HELD_ROWS[0].mission_id}"]`)).toHaveCount(0);
+});
+
+/** A payload the robot could not identify: the work stands until a person says which it is. */
+const UNREAD_ROW = {
+  ...HELD_ROWS[0],
+  cause: 'payload_unread',
+  resumable: true,
+  can_resume: false,
+  evidence: 'robot_sensor',
+  waits_for: 'payload_id',
+  payload_identity: { expected: 'PLT-0042', state: 'unreadable' },
+};
+/** The payload of another order: it goes where a person or the upstream says, and the order fails. */
+const WRONG_ROW = {
+  ...UNREAD_ROW,
+  cause: 'payload_mismatch',
+  outcome: 'payload_mismatch',
+  waits_for: 'destination',
+  payload_identity: { expected: 'PLT-0042', scanned: 'PLT-0099', state: 'mismatch' },
+};
+
+test('payload id - a person enters what the label says, and is not shown what the order names', async ({ page }) => {
+  const acts = await mockHeld(page, [UNREAD_ROW]);
+  await mockFleetSocket(page, heldOrderFrame(UNREAD_ROW, 2));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+  const card = page.locator(`[data-held="${UNREAD_ROW.mission_id}"]`);
+  await expect(card.locator('[data-payload-identity="unreadable"]')).toHaveText(ko.payloadId.state.unreadable);
+  await expect(card).not.toContainText('PLT-0042');
+  // It waits for an answer: nothing has cleared.
+  await expect(card.locator('[data-held-resolved]')).toHaveCount(0);
+  await expect(card.locator('[data-held-resume]')).toBeDisabled();
+
+  await card.locator('[data-held-payload-id]').click();
+  const dialog = page.getByRole('dialog');
+  const field = dialog.locator('[data-payload-id]');
+  const submit = dialog.locator('button[type="submit"]');
+  await expect(dialog).toContainText(ko.payloadId.instruct);
+  await expect(dialog).not.toContainText('PLT-0042');
+  await expect(submit).toBeDisabled();
+
+  // A slip is not sent: it would fail the order for good. The dialog asks for a second look.
+  await field.fill('PLT-0024');
+  await field.press('Enter');
+  await expect(dialog.locator('[data-payload-id-differs]')).toHaveText(ko.payloadId.differs);
+  await expect(dialog).not.toContainText('PLT-0042');
+  await expect(submit).toBeDisabled();
+  expect(acts).toEqual([]);
+
+  // What a label scanner types next replaces the slip.
+  await page.keyboard.type('PLT-0042');
+  await expect(field).toHaveValue('PLT-0042');
+  await expect(dialog.locator('[data-payload-id-differs]')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(ko.payloadId.result.match.replace('{{order}}', UNREAD_ROW.external_id))).toBeVisible();
+  expect(acts).toEqual([{ path: `/missions/${UNREAD_ROW.mission_id}/payload-id`, body: { payload_id: 'PLT-0042' } }]);
+});
+
+test('payload id - another payload is marked wrong only once the person has looked again', async ({ page }) => {
+  const acts = await mockHeld(page, [UNREAD_ROW]);
+  await mockFleetSocket(page, heldOrderFrame(UNREAD_ROW, 2));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+  await page.locator('[data-held-payload-id]').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('[data-payload-id]').fill('PLT-0099');
+  await dialog.getByRole('button', { name: ko.payloadId.submit, exact: true }).click();
+  const mark = dialog.getByRole('button', { name: ko.payloadId.submitWrong });
+  await expect(mark).toBeDisabled();
+  await dialog.locator('[data-payload-id-looked]').getByRole('checkbox').check();
+  await mark.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(ko.payloadId.result.mismatch.replace('{{order}}', UNREAD_ROW.external_id))).toBeVisible();
+  expect(acts).toEqual([{ path: `/missions/${UNREAD_ROW.mission_id}/payload-id`, body: { payload_id: 'PLT-0099' } }]);
+});
+
+test('payload id - what the fleet refuses is said in the dialog, which stays', async ({ page }) => {
+  await mockHeld(page, [{ ...UNREAD_ROW, payload_identity: { state: 'unreadable' } } as typeof UNREAD_ROW]);
+  await page.route(/\/missions\/[^/]+\/payload-id$/, (route) =>
+    route.request().method() === 'OPTIONS'
+      ? route.fulfill({ status: 204, headers: CORS })
+      : route.fulfill({
+          status: 409,
+          headers: CORS,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'awaits none', reason_code: 'fleet.no_payload_id_awaited' }),
+        }),
+  );
+  await mockFleetSocket(page, heldOrderFrame(UNREAD_ROW, 2));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+  await page.locator('[data-held-payload-id]').click();
+  const dialog = page.getByRole('dialog');
+  // With nothing to compare with, any id is taken, and the dialog says so.
+  await expect(dialog.locator('[data-payload-id-any]')).toHaveText(ko.payloadId.noneOrdered);
+  await dialog.locator('[data-payload-id]').fill('PLT-0099');
+  await dialog.getByRole('button', { name: ko.payloadId.submit, exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText(ko.server.fleet.no_payload_id_awaited);
+  await expect(dialog).toBeVisible();
+});
+
+test('payload id - a wrong payload shows both ids and says before any act that its order fails', async ({ page, request, cleanup }) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const acts = await mockHeld(page, [WRONG_ROW]);
+  await mockFleetSocket(page, heldOrderFrame(WRONG_ROW, 2, ['n1', 'n2']));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-kpi="held"]').click();
+  const card = page.locator(`[data-held="${WRONG_ROW.mission_id}"]`);
+  const mark = card.locator('[data-payload-identity="mismatch"]');
+  await expect(mark).toContainText(ko.payloadId.state.mismatch);
+  await expect(mark).toContainText('PLT-0042');
+  await expect(mark).toContainText('PLT-0099');
+  const ends = ko.held.wrong.ends.replace('{{outcome}}', ko.held.outcomes.payload_mismatch);
+  await expect(card.locator('[data-held-wrong]')).toHaveText(ends);
+  await expect(card.locator('[data-held-resolved]')).toHaveCount(0);
+  await expect(card.locator('[data-held-payload-id]')).toHaveCount(0);
+  await expect(card.locator('[data-held-resume]')).toBeDisabled();
+  await card.locator('[data-held-resume]').locator('..').hover();
+  // The pointer may have crossed the button beside it, whose tooltip fades meanwhile.
+  await expect(page.getByRole('tooltip').filter({ hasText: ko.held.wrong.cannotResume })).toBeVisible();
+
+  // Taken to the order's own destination, it still is not what the order asked for.
+  const dialog = page.getByRole('dialog');
+  await card.locator('[data-held-settle]').click();
+  await expect(dialog.locator('[data-settle-notice]')).toHaveText(ends);
+  await expect(dialog.locator('[data-settle-option="delivered"]')).toContainText(ko.held.outcomes.payload_mismatch);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await card.locator('[data-held-redirect]').click();
+  await expect(dialog.locator('[data-redirect-wrong]')).toHaveText(ends);
+  await dialog.locator('[data-redirect-suggestion="n2"]').click();
+  await expect(dialog.locator('[data-redirect-home="false"]')).toContainText(ko.held.outcomes.payload_mismatch);
+  await dialog.getByRole('button', { name: ko.held.redirect.action }).click();
+  await expect(dialog).toBeHidden();
+  expect(acts).toEqual([{ path: `/missions/${WRONG_ROW.mission_id}/redirect`, body: { place: 'n2' } }]);
+});
+
+test('payload id - the order list says how what was read compares, in words', async ({ page }) => {
+  const identities = [
+    { expected: 'PLT-1', state: 'not_scanned' },
+    { expected: 'PLT-2', scanned: 'PLT-2', state: 'match' },
+    { expected: 'PLT-3', scanned: 'PLT-9', state: 'mismatch' },
+    { expected: 'PLT-4', state: 'unreadable' },
+    { expected: 'PLT-5', scanned: 'PLT-5', state: 'person_confirmed' },
+    // Nothing to compare with: only what was read.
+    { scanned: 'PLT-6' },
+    null,
+  ];
+  const orders = identities.map((payload_identity, i) => ({
+    order_id: `dddddddd-0000-0000-0000-00000000000${i}`,
+    external_id: `ID-${i}`,
+    state: 'Processing',
+    origin: 'P-1',
+    destination: 'P-8',
+    payload_type: 'tote',
+    source: 'WMS',
+    priority: 1,
+    mission_ids: [`eeeeeeee-0000-0000-0000-00000000000${i}`],
+    payload_identity,
+  }));
+  const missions = orders.map((o) => ({
+    mission_id: o.mission_ids[0],
+    state: 'Running',
+    total_tasks: 4,
+    completed_tasks: 1,
+    waiting_for_robot: false,
+  }));
+  await mockFleetSocket(page, frame({ orders, missions }));
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await ops.locator('[data-chip="order"]').click();
+  await ops.getByRole('button', { name: ko.stats.assigned }).click();
+  const mark = (i: number) => ops.locator(`[data-order="ID-${i}"] [data-payload-identity]`);
+  const said = ko.payloadId;
+  await expect(mark(0)).toHaveText(`${said.state.not_scanned}${said.ordered}PLT-1`);
+  await expect(mark(1)).toHaveText(`${said.state.match}${said.aboard}PLT-2`);
+  await expect(mark(2)).toHaveText(`${said.state.mismatch}${said.ordered}PLT-3${said.aboard}PLT-9`);
+  await expect(mark(3)).toHaveText(said.state.unreadable);
+  await expect(mark(4)).toHaveText(`${said.state.person_confirmed}${said.aboard}PLT-5`);
+  await expect(mark(5)).toHaveText(`${said.aboard}PLT-6`);
+  await expect(ops.locator('[data-order="ID-6"]')).toBeVisible();
+  await expect(mark(6)).toHaveCount(0);
 });
 
 /** One order this fleet cannot read, shaped like `GET /orders/unreadable` (`UnreadableOrder`). */
