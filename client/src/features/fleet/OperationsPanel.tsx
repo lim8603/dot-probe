@@ -62,7 +62,7 @@ import { cancelRefusedWhy, cancelWaitsRobots } from './orderRow';
 import { inAssignmentOrder, priorityLevel, type PriorityLevel } from './orderPriority';
 import { UNREADABLE_ORDERS_CODE, type HeldMission, type PayloadFound, type SettleOutcome, type UnreadableOrder } from './heldApi';
 import PayloadChip from './PayloadChip';
-import { payloadMark, robotPayload } from './payloadMemory';
+import { ladenSlots, payloadMark, robotPayload } from './payloadMemory';
 import RosterChip from './RosterChip';
 import { isSelfChecking } from './selfCheck';
 import { DOOR_LEFT_OPEN_CODE } from './doors';
@@ -1411,6 +1411,7 @@ function RobotRoster({
       {robots.map((robot) => {
         // A payload hold already says the robot carries something, and is the one to act on.
         const held = heldRobots.has(robot.robotId);
+        const payload = held ? null : robotPayload(robot, alarms);
         return (
           <RosterRow
             key={robot.robotId}
@@ -1423,7 +1424,8 @@ function RobotRoster({
             paused={robot.paused}
             selfChecking={isSelfChecking(robot)}
             held={held}
-            payload={held ? null : payloadMark(robotPayload(robot, alarms))}
+            payload={payloadMark(payload)}
+            payloadSlots={ladenSlots(payload)}
             selected={robot.robotId === selectedRobotId}
             tabStop={robot.robotId === tabStop}
             onSelectRobot={onSelectRobot}
@@ -1450,6 +1452,7 @@ const RosterRow = memo(function RosterRow({
   selfChecking,
   held,
   payload,
+  payloadSlots,
   selected,
   tabStop,
   onSelectRobot,
@@ -1466,6 +1469,8 @@ const RosterRow = memo(function RosterRow({
   selfChecking: boolean;
   held: boolean;
   payload: ReturnType<typeof payloadMark>;
+  /** See {@link ladenSlots}. */
+  payloadSlots: string | null;
   selected: boolean;
   /** Whether Tab lands on this row; the list's arrow keys move among the rest. */
   tabStop: boolean;
@@ -1533,7 +1538,7 @@ const RosterRow = memo(function RosterRow({
             {label}
           </Typography>
           {mark && <ModeTag mark={mark} color={markColor} />}
-          {payload && <PayloadChip mark={payload} />}
+          {payload && <PayloadChip mark={payload} slots={payloadSlots} />}
           {/*
            * The first place someone asking "why does it take no work" looks. Whether it takes
            * work is still the status chip's and the alarms' to say.

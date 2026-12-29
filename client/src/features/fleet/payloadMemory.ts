@@ -1,5 +1,5 @@
 import type { ProblemDetail } from '../../api/types';
-import type { AlarmLive, Robot } from './fleetTypes';
+import type { AlarmLive, Robot, SlotLive } from './fleetTypes';
 import { FleetRequestError, fleetRequest as send } from './fleetRest';
 
 /**
@@ -14,6 +14,17 @@ export const PAYLOAD_MISMATCH_CODE = 'robot_payload_mismatch';
 /** `unexpected` = a payload the fleet does not know of · `missing` = none where it remembers one. */
 export type PayloadMismatch = 'unexpected' | 'missing';
 
+/** The payloads of a robot that works its slots by name, slot by slot. See ADR-115. */
+export interface RobotDeck {
+  /** Every slot, in the order of the robot model's deck. */
+  slots: readonly SlotLive[];
+  /** How many hold a payload, and how many may: no sensor says, or the two disagree. */
+  laden: number;
+  unknown: number;
+  /** The fleet remembers a payload aboard and in no slot, so nobody knows where it is. */
+  unplaced: boolean;
+}
+
 export interface RobotPayload {
   /** What the fleet remembers aboard. */
   aboard: boolean;
@@ -21,6 +32,25 @@ export interface RobotPayload {
   sensor: boolean | null;
   /** The fleet's standing mismatch on this robot, or `null`. */
   mismatch: PayloadMismatch | null;
+  /** Slot by slot; `null` for a robot of one slot, whose payload the rest says all of. */
+  deck: RobotDeck | null;
+}
+
+function deckOf(robot: Pick<Robot, 'payloadAboard' | 'deck'>): RobotDeck | null {
+  const slots = robot.deck;
+  if (!slots?.length) return null;
+  const count = (carrying: SlotLive['carrying']) => slots.filter((slot) => slot.carrying === carrying).length;
+  return {
+    slots,
+    laden: count('present'),
+    unknown: count('unknown'),
+    unplaced: robot.payloadAboard === true && !slots.some((slot) => slot.payload_aboard),
+  };
+}
+
+/** Whether anything is, or may be, aboard: what a person has to see without opening the details. */
+export function deckHolds(deck: RobotDeck): boolean {
+  return deck.laden > 0 || deck.unknown > 0 || deck.unplaced;
 }
 
 /**
@@ -32,7 +62,7 @@ export interface RobotPayload {
  * step it is on.
  */
 export function robotPayload(
-  robot: Pick<Robot, 'robotId' | 'payloadAboard' | 'load'>,
+  robot: Pick<Robot, 'robotId' | 'payloadAboard' | 'load' | 'deck'>,
   alarms: readonly AlarmLive[],
 ): RobotPayload | null {
   if (robot.payloadAboard === undefined) return null;
@@ -47,14 +77,35 @@ export function robotPayload(
           ? 'missing'
           : 'unexpected';
   }
-  return { aboard: robot.payloadAboard, sensor: robot.load ?? null, mismatch };
+  return { aboard: robot.payloadAboard, sensor: robot.load ?? null, mismatch, deck: deckOf(robot) };
 }
 
-/** The mark a robot carries on the map and in lists: a mismatch outranks a remembered payload. */
+/**
+ * The mark a robot carries on the map and in lists: a mismatch outranks a payload. A robot with a deck
+ * is marked by what its slots hold now; one with only slots nobody knows of is not, as a deck without
+ * sensors reads so whenever it is empty.
+ */
 export function payloadMark(payload: RobotPayload | null): 'laden' | 'mismatch' | null {
   if (!payload) return null;
   if (payload.mismatch) return 'mismatch';
-  return payload.aboard ? 'laden' : null;
+  return payload.aboard || (payload.deck?.laden ?? 0) > 0 ? 'laden' : null;
+}
+
+/** Which payload a slot holds, by its type and its identifier; empty where neither is known. */
+export function slotWords(slot: SlotLive): string {
+  return [slot.payload_type, slot.payload_id].filter(Boolean).join(' · ');
+}
+
+/** What a slot's sensor reads where that is not what the fleet judges of the slot; else `null`. */
+export function sensorApart(slot: SlotLive): boolean | null {
+  const judged = slot.carrying === 'unknown' ? null : slot.carrying === 'present';
+  return typeof slot.load === 'boolean' && slot.load !== judged ? slot.load : null;
+}
+
+/** How many of a robot's slots hold a payload, as `1/2`; `null` for a robot of one slot, or with none placed. */
+export function ladenSlots(payload: RobotPayload | null): string | null {
+  const deck = payload?.deck;
+  return deck && deck.laden > 0 ? `${deck.laden}/${deck.slots.length}` : null;
 }
 
 /**

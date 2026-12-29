@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { Info as InfoIcon } from '../../components/icons';
 import { fs } from '../../theme/tokens';
-import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
+import { slotWords, type PayloadSettleResult, type RobotPayload } from './payloadMemory';
 
 export interface PayloadSettleDialogProps {
   /** Display name of the robot. */
@@ -31,6 +31,9 @@ export interface PayloadSettleDialogProps {
  * The same side as the memory is a confirmation too: someone on site saying "I looked" is worth a
  * record. A refusal (409) is not a failure: the robot has work under way or held, whose own evidence
  * says where its payload is, so the dialog turns into directions to that work, the one the fleet named.
+ *
+ * Of a robot with several slots the word is on all of them: "none" empties every slot, and "aboard"
+ * names none. The dialog says so, and which slots are known to hold a payload.
  */
 export default function PayloadSettleDialog({
   robot,
@@ -48,7 +51,11 @@ export default function PayloadSettleDialog({
   const [refused, setRefused] = useState<'held' | 'work' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const word = (v: boolean) => t(v ? 'payload.aboard' : 'payload.empty');
-  const title = t(aboard ? 'payload.confirmAboardTitle' : 'payload.confirmEmptyTitle');
+  const { deck } = payload;
+  const title = t(
+    aboard ? 'payload.confirmAboardTitle' : deck ? 'payload.deck.confirmEmptyTitle' : 'payload.confirmEmptyTitle',
+  );
+  const holding = deck?.slots.filter((slot) => slot.carrying === 'present') ?? [];
 
   if (refused) {
     const toHeld = refused === 'held';
@@ -80,7 +87,10 @@ export default function PayloadSettleDialog({
   // once the robot has no work under way.
   const sensorLine =
     payload.sensor === null
-      ? t('payload.sensorNone')
+      ? // Slots with sensors that do not all read leave the robot without one reading, not without sensors.
+        deck?.slots.some((slot) => typeof slot.load === 'boolean')
+        ? null
+        : t('payload.sensorNone')
       : payload.sensor === aboard
         ? payload.mismatch
           ? t('payload.sensorClears')
@@ -125,7 +135,20 @@ export default function PayloadSettleDialog({
         <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>
           {t(aboard ? 'payload.afterAboard' : 'payload.afterEmpty')}
         </Typography>
+        {holding.length > 0 && (
+          <>
+            <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>{t('payload.deck.holding')}</Typography>
+            <Typography sx={{ fontSize: fs.body, fontWeight: 600, overflowWrap: 'anywhere' }} data-payload-holding>
+              {holding.map((slot) => [slot.slot, slotWords(slot)].filter(Boolean).join(' ')).join(', ')}
+            </Typography>
+          </>
+        )}
       </Box>
+      {deck && (!aboard || !payload.aboard) && (
+        <Typography data-payload-deck-line sx={{ fontSize: fs.caption, fontWeight: 600, color: 'warning.dark' }}>
+          {t(aboard ? 'payload.deck.aboardNowhere' : 'payload.deck.emptiesAll', { count: deck.slots.length })}
+        </Typography>
+      )}
       {sensorLine && (
         <Typography
           data-payload-sensor-line

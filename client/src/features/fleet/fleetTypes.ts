@@ -54,6 +54,7 @@ export type LinkLive = components['schemas']['LinkLive'];
 
 /** Whether a robot carries a payload now, as the fleet judges it. */
 export type CarryingLive = components['schemas']['CarryingLive'];
+export type SlotLive = components['schemas']['SlotLive'];
 
 /** A redirect a robot is carrying out: where a person, or the site's put-away setting, sent the held payload. */
 export type RedirectLive = components['schemas']['RedirectLive'];
@@ -232,6 +233,12 @@ export interface Robot {
    * the field existed.
    */
   carrying?: CarryingLive;
+  /**
+   * What each slot of the robot's payload deck holds, in its model's order. `undefined` = the robot
+   * does not work its slots by name, so the fields above say all of its payload, or a rewind frame
+   * recorded before the field existed. See ADR-115.
+   */
+  deck?: SlotLive[];
   /** The robot's own load sensor; `null` = it reports none, so the fleet runs on its memory alone. */
   load?: boolean | null;
   /**
@@ -295,6 +302,7 @@ export function robotFromLive(r: RobotLive, held: Pick<Robot, 'seedPose' | 'last
     enabled: r.enabled ?? undefined,
     payloadAboard: r.payload_aboard ?? undefined,
     carrying: r.carrying ?? undefined,
+    deck: r.deck?.length ? r.deck : undefined,
     load: r.load ?? null,
     redirect: r.redirect,
     selfCheck: r.self_check ?? null,

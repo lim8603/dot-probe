@@ -961,6 +961,18 @@
     }
   },
   "payload": {
+    "deck": {
+      "unknown": "Unknown",
+      "empty": "Empty slots: {{slots}}",
+      "unplaced": "A payload is aboard, but nobody knows in which slot",
+      "sensorSays": "sensor: {{value}}",
+      "summary": "Laden slots {{laden}} · empty {{empty}} · unknown {{unknown}}",
+      "confirmEmpty": "All slots empty",
+      "confirmEmptyTitle": "Confirm no payload in any slot",
+      "holding": "Laden slots",
+      "emptiesAll": "All {{count}} slots are remembered as empty — do not confirm if you checked only one",
+      "aboardNowhere": "No slot is named — each stays unknown"
+    },
     "title": "Payload",
     "memory": "Fleet memory",
     "sensor": "Robot's load sensor",
@@ -1478,6 +1490,8 @@
     "loadAboard": "Laden",
     "loadEmpty": "Empty",
     "loadHandling": "Handing over",
+    "loadSlots": "{{slots}} slots",
+    "loadUnknown": "Unknown",
     "poseAt": "x {{x}} m · y {{y}} m · heading {{deg}}°",
     "alarm": "Alarm",
     "noAlarm": "No alarm",

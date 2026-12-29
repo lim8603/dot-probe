@@ -961,6 +961,18 @@
     }
   },
   "payload": {
+    "deck": {
+      "unknown": "모름",
+      "empty": "빈 칸: {{slots}}",
+      "unplaced": "짐이 있으나 어느 칸인지 모릅니다",
+      "sensorSays": "센서는 {{value}}",
+      "summary": "짐 {{laden}}칸 · 빈 칸 {{empty}} · 모름 {{unknown}}",
+      "confirmEmpty": "모든 칸 없음",
+      "confirmEmptyTitle": "모든 칸에 짐 없음으로 확인",
+      "holding": "짐이 있는 칸",
+      "emptiesAll": "칸 {{count}}개를 모두 비었다고 기억합니다 — 한 칸만 확인했다면 누르지 마십시오",
+      "aboardNowhere": "어느 칸인지는 정해지지 않습니다 — 칸마다 「모름」으로 남습니다"
+    },
     "title": "짐",
     "memory": "관제 기억",
     "sensor": "로봇 적재 센서",
@@ -1478,6 +1490,8 @@
     "loadAboard": "짐 있음",
     "loadEmpty": "짐 없음",
     "loadHandling": "주고받는 중",
+    "loadSlots": "{{slots}}칸",
+    "loadUnknown": "모름",
     "poseAt": "x {{x}} m · y {{y}} m · 방향 {{deg}}°",
     "alarm": "알람",
     "noAlarm": "알람 없음",
