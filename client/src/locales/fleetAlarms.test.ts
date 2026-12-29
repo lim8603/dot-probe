@@ -8,6 +8,7 @@ import ledgerRestoreSource from '../../../servers/fleet/src/ledger_restore.rs?ra
 import otherRunSource from '../../../servers/fleet/src/other_run.rs?raw';
 import replicationSource from '../../../servers/fleet/src/replication.rs?raw';
 import runtimeSource from '../../../servers/fleet/src/runtime.rs?raw';
+import signalSource from '../../../servers/fleet/src/signal_map/keeper.rs?raw';
 
 import koFleet from './ko/fleet.json';
 import enFleet from './en/fleet.json';
@@ -83,6 +84,7 @@ describe('fleet alarm wording', () => {
     replicationSource,
     runtimeSource,
     scansSource,
+    signalSource,
   );
 
   it('reads the codes', () => {
@@ -90,6 +92,7 @@ describe('fleet alarm wording', () => {
     expect(codes).toContain('fleet_ledger_stalled');
     expect(codes).toContain('fleet_recording_stalled');
     expect(codes).toContain('order_given_again');
+    expect(codes).toContain('signal_dead_zone_found');
   });
 
   for (const [lng, fleet] of [

@@ -28,6 +28,7 @@ use probe_fleet_interface::SelfCheck;
 
 use crate::fleet_core::{PoseRequest, PoseRequestState};
 use crate::readiness::{Input, Readiness};
+use crate::signal_map::{SignalGrade, SignalMedium};
 use crate::snapshot::{CIRCUIT_BREAKER, NotReady, PoseBlock, RobotSnapshot, UNCOMMANDED};
 
 /// What a robot is doing, as the console roster groups it.
@@ -2011,6 +2012,131 @@ pub struct OrderEndingTally {
     pub endings: Vec<OrderEndingCount>,
     /// People's acts on held orders, by what held them.
     pub acts: Vec<HeldActCount>,
+}
+
+/// What of the signal map an answer was read from (ADR-110).
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SignalWindow {
+    /// UTC days up to today, today counted.
+    pub days: u32,
+    /// Where they start, in ms since the Unix epoch.
+    pub from_ms: u64,
+    /// The first sample or link drop within them; `null` where there is none. Later than
+    /// `from_ms` on a map newer than the days asked for.
+    pub observed_since_ms: Option<u64>,
+    /// The last one written to the map; `null` where there is none.
+    pub last_ms: Option<u64>,
+    /// The map of the layout the fleet runs on; `null` while it has none. Only what was
+    /// gathered on this map is told, whichever of its layouts the fleet ran on then.
+    pub map_id: Option<String>,
+    /// The side of a cell, in metres.
+    pub cell_m: f64,
+    /// How often what was gathered is added to the map, in seconds.
+    pub every_secs: u64,
+}
+
+/// `GET /signal/cells` response: how good the wireless is, cell by cell.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SignalCells {
+    pub window: SignalWindow,
+    /// How many cells there are; more than `cells` holds where the best were left out.
+    pub total_cells: usize,
+    /// The worst grade first. A cell no robot was in is not listed: nothing is known of it.
+    pub cells: Vec<SignalCell>,
+}
+
+/// One cell of the signal map, over one medium.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SignalCell {
+    /// The middle of the cell, map metres.
+    pub x: f64,
+    pub y: f64,
+    pub medium: SignalMedium,
+    pub grade: SignalGrade,
+    /// About one for each second a robot was heard from the cell.
+    pub samples: u64,
+    /// Half the signal samples lie under it, dBm, to about 5 dB (Wi-Fi: the RSSI, cellular:
+    /// the RSRP). `null` where no robot said how strong it was.
+    pub median_dbm: Option<i32>,
+    /// A tenth of them lies under it, dBm: what the grade goes by. `null` as above.
+    pub low_dbm: Option<i32>,
+    /// Half the quality samples lie under it, dB (Wi-Fi: the SNR, cellular: the SINR). `null`
+    /// where no robot said.
+    pub median_quality_db: Option<i32>,
+    /// Link drops that began in the cell.
+    pub drops: u64,
+    /// How long they lasted together, in ms.
+    pub drop_ms: u64,
+    /// The last sample or drop, in ms since the Unix epoch.
+    pub last_ms: u64,
+}
+
+/// `GET /signal/zones` response: the dead cells that touch, joined.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SignalZones {
+    pub window: SignalWindow,
+    /// How many zones there are; more than `zones` holds where the least were left out.
+    pub total_zones: usize,
+    /// The most link drops first, then the largest.
+    pub zones: Vec<SignalZone>,
+}
+
+/// One dead zone, of one medium.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SignalZone {
+    pub medium: SignalMedium,
+    /// The middle of its cells, map metres.
+    pub x: f64,
+    pub y: f64,
+    /// The box around it, map metres.
+    pub min_x: f64,
+    pub min_y: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+    pub area_m2: f64,
+    /// Link drops that began in it. 0 for one that is dead by its signal alone.
+    pub drops: u64,
+    /// How long they lasted together, in ms.
+    pub drop_ms: u64,
+    /// `drops` over the hours since the window's `observed_since_ms`, one hour at least.
+    pub drops_per_hour: f64,
+    /// Robots those drops were of.
+    pub robots: u64,
+    /// The weakest `low_dbm` of its cells; `null` where no robot said how strong it was.
+    pub low_dbm: Option<i32>,
+}
+
+/// `GET /signal/drops` response: where robots' reports broke off, on the map the fleet runs
+/// on. The gap of a robot that was started anew is not among them: it was off.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SignalDrops {
+    /// UTC days up to today, today counted.
+    pub days: u32,
+    /// Where they start, in ms since the Unix epoch.
+    pub from_ms: u64,
+    /// Whether there are older ones than those listed.
+    pub more: bool,
+    /// The newest first.
+    pub drops: Vec<SignalDrop>,
+}
+
+/// A gap in one robot's reports.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SignalDrop {
+    pub robot_id: String,
+    /// When the robot was last heard before it, in ms since the Unix epoch.
+    pub started_ms: u64,
+    pub duration_ms: u64,
+    /// Where the robot was last heard, map metres.
+    pub from_x: f64,
+    pub from_y: f64,
+    /// Where it was heard again, map metres.
+    pub to_x: f64,
+    pub to_y: f64,
+    /// What it was connected over before the gap.
+    pub medium: SignalMedium,
+    /// The signal it reported last before the gap, dBm; `null` where it said none.
+    pub signal_dbm: Option<i32>,
 }
 
 /// Orders that ended alike.

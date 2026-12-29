@@ -591,6 +591,17 @@ struct NodeHolds {
     /// with there.
     beside_links: HashMap<String, Vec<(Uuid, LinkEnds)>>,
     lanes: HashMap<usize, Vec<(Uuid, Option<bool>)>>,
+    /// The links each robot stands on with no route, for which alone it holds their lanes both
+    /// ways: it sets off by a node at an end of such a link, which it holds as well.
+    stood_on: HashMap<Uuid, Vec<LinkKey>>,
+    /// The robots on their way aside, out of the way of others. See [`Self::leads_away`].
+    giving_way: HashSet<Uuid>,
+    /// The lane each robot waits at the start of, let drive no way into it. See
+    /// [`Self::comes_after`].
+    at_start_of: HashMap<Uuid, usize>,
+    /// The place of each robot that waits in the order they began to. See
+    /// [`FleetCore::by_wait`].
+    turns: HashMap<Uuid, u64>,
     /// Node id → the nodes it interferes with, and for which robots.
     partners: Arc<HashMap<String, Vec<crate::node_pairs::Partner>>>,
     /// Link → the nodes off it a robot driving it interferes with, and for
@@ -639,6 +650,26 @@ struct DriveWatch {
     since_ms: u64,
     /// `None` while the robot gets on.
     blocked: Option<Blocked>,
+}
+
+/// How near the end of its way for work of an order a robot came that the fleet called off it,
+/// to send it aside or round, and for how long it has come no nearer. Driving aside and back, or
+/// round and round, a robot moves all the time and its work does not.
+#[derive(Debug, Clone)]
+struct SentOff {
+    task: Uuid,
+    /// Where that work goes: sent elsewhere, it has another way.
+    to: Option<String>,
+    /// The least of that way it has had left to drive, m.
+    left_m: f64,
+    /// For how long it has come no nearer, ms, but for the time it stood for a reason of its own.
+    no_nearer_ms: u64,
+    /// Up to when that is counted, sim ms.
+    counted_to: u64,
+    /// How often the fleet has called the work off for other robots in that time.
+    times: u32,
+    /// The robots it was last sent off for, as people read them.
+    holders: String,
 }
 
 /// Where a robot stopped that has not got [`stalls::STALL_CLEAR_M`] from there
@@ -2889,6 +2920,8 @@ pub struct FleetCore {
     sw_update_timeout_ms: u64,
     /// Where each watched robot last made progress, and since when.
     drive_watch: HashMap<Uuid, DriveWatch>,
+    /// How near the end of its way each robot came that was sent off it.
+    sent_off: HashMap<Uuid, SentOff>,
     /// The robots traffic holds this tick, each with the zones it waits for.
     traffic_waits: HashMap<Uuid, Vec<ZoneWait>>,
     /// The robots whose release was held short of another robot's node this

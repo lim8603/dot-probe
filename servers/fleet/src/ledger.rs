@@ -1154,16 +1154,12 @@ impl Ledger {
             chrono::DateTime::from_timestamp_millis(drop.started_wall_ms).unwrap_or_default();
         let duration_ms = i64::try_from(drop.duration.as_millis()).unwrap_or(i64::MAX);
         let link = drop.link_before.as_ref();
-        let medium = link.map(|l| match l.medium {
-            probe_fleet_interface::LinkMedium::Wifi => "wifi",
-            probe_fleet_interface::LinkMedium::Cellular => "cellular",
-            probe_fleet_interface::LinkMedium::Unknown => "unknown",
-        });
+        let medium = link.map(|l| crate::signal_map::SignalMedium::of(Some(l)).as_str());
         sqlx::query(
             "INSERT INTO ledger.link_drops \
              (robot_id, started_at, duration_ms, from_x, from_y, to_x, to_y, \
-              medium, signal_dbm, quality_db, attach_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+              medium, signal_dbm, quality_db, attach_id, map_id, rebooted) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
         )
         .bind(drop.robot_id)
         .bind(started_at)
@@ -1176,6 +1172,8 @@ impl Ledger {
         .bind(link.and_then(|l| l.signal_dbm))
         .bind(link.and_then(|l| l.quality_db))
         .bind(link.and_then(|l| l.attach_id.clone()))
+        .bind(drop.map.as_deref())
+        .bind(drop.rebooted)
         .execute(&self.pool)
         .await?;
         Ok(())

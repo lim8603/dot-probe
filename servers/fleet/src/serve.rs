@@ -27,6 +27,7 @@
 #![allow(clippy::result_large_err)]
 
 mod estop_api;
+mod signal_api;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -560,6 +561,9 @@ pub struct FleetServerHandle {
     /// How far the order-event stream is behind the ledger, when the run
     /// copies one: `/status` shows it. See [`Self::with_stream_lag`].
     pub stream_lag: Option<Arc<crate::ledger_stream::StreamLag>>,
+    /// The signal map of the map the loop runs on, which the REST surface reads: by the
+    /// default settings unless another is put here before it serves.
+    pub signal_map: Arc<crate::signal_map::store::SignalMap>,
 }
 
 /// Opens the channel a robot declares, addressed by its master-data id. Blocking:
@@ -738,6 +742,10 @@ pub fn spawn_fleet_loop(
     let intake_config = runtime.intake_config();
     let network_config = runtime.network_config();
     let order_retention = runtime.order_retention_config();
+    let signal_map = Arc::new(crate::signal_map::store::SignalMap::new(
+        crate::signal_map::store::SignalSettings::default(),
+        runtime.map_told(),
+    ));
     let estop_latch = runtime.estop_latch();
     let publish_status = move |runtime: &FleetRuntime| {
         status_tx.send_if_modified(|current| {
@@ -1046,6 +1054,7 @@ pub fn spawn_fleet_loop(
         reached_ms,
         clock,
         stream_lag: None,
+        signal_map,
     }
 }
 
@@ -4957,6 +4966,8 @@ pub struct RunInfo {
     /// How far the order-event stream is behind the ledger, when the run copies
     /// one: `/status`.
     pub stream_lag: Option<Arc<crate::ledger_stream::StreamLag>>,
+    /// The run's signal map: `/signal`.
+    pub signal_map: Arc<crate::signal_map::store::SignalMap>,
 }
 
 impl Default for RunInfo {
@@ -4978,6 +4989,10 @@ impl Default for RunInfo {
             reached_ms: Arc::default(),
             clock: Arc::default(),
             stream_lag: None,
+            signal_map: Arc::new(crate::signal_map::store::SignalMap::new(
+                crate::signal_map::store::SignalSettings::default(),
+                watch::channel(None).1,
+            )),
         }
     }
 }
@@ -5108,6 +5123,18 @@ pub fn ws_router(
         .route(
             "/orders/endings",
             get(order_endings_handler).options(world_preflight),
+        )
+        .route(
+            "/signal/cells",
+            get(signal_api::cells_handler).options(rewind_preflight),
+        )
+        .route(
+            "/signal/zones",
+            get(signal_api::zones_handler).options(rewind_preflight),
+        )
+        .route(
+            "/signal/drops",
+            get(signal_api::drops_handler).options(rewind_preflight),
         )
         .route(
             "/missions/{id}/hold",
@@ -8453,6 +8480,7 @@ pub async fn serve(
             reached_ms: Arc::clone(&handle.reached_ms),
             clock: Arc::clone(&handle.clock),
             stream_lag: handle.stream_lag.clone(),
+            signal_map: Arc::clone(&handle.signal_map),
         },
     );
 

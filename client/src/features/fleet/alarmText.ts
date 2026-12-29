@@ -204,6 +204,12 @@ function failedBy(t: FleetT, params: Params): Params {
   return { ...params, failed_by };
 }
 
+/** What robots are connected over, by its name (`medium`). */
+function mediumName(t: FleetT, params: Params): Params {
+  if (!params?.medium) return params;
+  return { ...params, medium: t(`signalMap.media.${params.medium}`, { defaultValue: params.medium }) };
+}
+
 /** Codes with values the console puts into words before the sentence takes them. */
 const WORDED_VALUES: Readonly<Record<string, (t: FleetT, params: Params) => Params>> = {
   fleet_order_behind_idle: waitingOrders,
@@ -219,6 +225,7 @@ const WORDED_VALUES: Readonly<Record<string, (t: FleetT, params: Params) => Para
   robot_drive_stalled: stallWords,
   robot_settings_refused: settingNames,
   robot_settings_unsupported: settingNames,
+  signal_dead_zone_found: mediumName,
 };
 
 /** A robot's id as the fleet writes it into a sentence value, alone or with a reason: `<id> (silent)`. */
