@@ -2026,14 +2026,14 @@ fn a_payload_taken_aboard_or_set_down_is_kept_with_the_settings() {
         again.restore_settings(&file.load("r").unwrap().expect("kept"));
         let faster = creeps(70).settings.unwrap();
         again.take_settings(&faster, "", &mut crate::fleet_link::Orders::default());
-        (again.docking().tuning.creep_mps * 1e3).round()
+        (again.docking_of(None).tuning.creep_mps * 1e3).round()
     };
     let is = |a: f64, b: f64| (a - b).abs() < 1e-9;
     assert!(is(restarted_creeps(), 70.0), "nothing aboard");
-    seat.link().transfer_begins();
+    seat.link().transfer_begins(None);
     assert!(is(restarted_creeps(), 60.0), "one may be aboard");
     seat.link()
-        .transferred(crate::fleet_link::TransferDirection::Deliver);
+        .transferred(None, crate::fleet_link::TransferDirection::Deliver);
     assert!(is(restarted_creeps(), 70.0), "set down");
     std::fs::remove_dir_all(&dir).unwrap();
     runtime.block_on(process.shutdown()).unwrap();

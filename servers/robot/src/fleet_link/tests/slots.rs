@@ -1,0 +1,177 @@
+//! A robot that carries payloads in several slots: each transfer is of the slot it names, and
+//! judged by what the robot knows of that one.
+
+use super::*;
+use crate::deck::NamedSlot;
+
+/// A robot of the slots `slots`, by their names and whether each senses its load, ready for
+/// work on layout `on`.
+fn of_slots(slots: &[(&str, bool)], on: &(BundleNotice, Vec<u8>)) -> Link {
+    let one = link();
+    let named = slots.iter().map(|(name, senses_load)| NamedSlot {
+        name: (*name).to_owned(),
+        senses_load: *senses_load,
+    });
+    let link = Link::new(
+        Identity {
+            slots: named.collect(),
+            senses_load: slots.iter().all(|(_, senses_load)| *senses_load),
+            ..one.identity
+        },
+        boot(),
+        AlarmTable::catalog(),
+    );
+    made_ready(link, on)
+}
+
+/// A pick or drop by `direction` of the slot `slot`, over signals or not.
+fn transfer(
+    direction: TransferDirection,
+    slot: &str,
+    signals: bool,
+    on: &(BundleNotice, Vec<u8>),
+) -> pb::DispatchRequest {
+    let name = if signals {
+        "Probe standard bidirectional IR"
+    } else {
+        "Probe standard signal-less transfer"
+    };
+    let medium = if signals { "RF" } else { "NONE" };
+    let body = probe_world::protocol::seeded_body(SEED, name).unwrap();
+    let protocol = PinnedProtocol::new("b-1".into(), 2, medium.into(), false, body);
+    let mut request = port_task(&task(1), direction, Some(protocol), &on.0);
+    request.equipment.as_mut().expect("a step").slot = slot.into();
+    request
+}
+
+fn refused(link: &mut Link, request: &pb::DispatchRequest) -> Option<String> {
+    match link.offer(request) {
+        Dispatch::Refuse(reason) => Some(reason),
+        _ => None,
+    }
+}
+
+const PICK: TransferDirection = TransferDirection::Receive;
+const DROP: TransferDirection = TransferDirection::Deliver;
+
+/// It takes no transfer that does not say which of its slots it is for, or that names one it
+/// does not have: whichever it moved, the fleet would not know. A charge is for none.
+#[test]
+fn a_transfer_names_a_slot_the_robot_has() {
+    let on = docked("f1");
+    let mut link = of_slots(&[("left", true), ("right", true)], &on);
+    for slot in ["", "middle"] {
+        let why = refused(&mut link, &transfer(PICK, slot, true, &on));
+        let why = why.expect("refused");
+        assert!(why.starts_with("equipment.slot"), "{why}");
+        assert!(why.contains("left, right") && why.contains(slot), "{why}");
+    }
+    let mut charge = charge(&task(1), &on.0);
+    charge.equipment.as_mut().expect("a step").slot = "left".into();
+    let why = refused(&mut link, &charge).expect("refused");
+    assert!(why.contains("moves no payload"), "{why}");
+    assert_eq!(
+        refused(&mut link, &transfer(PICK, "right", true, &on)),
+        None
+    );
+}
+
+/// A pick is refused for a payload in its own slot, a drop for none there, whatever the
+/// robot's other slots hold.
+#[test]
+fn a_transfer_is_judged_by_its_own_slot() {
+    let on = docked("f1");
+    for (direction, slot, taken) in [
+        (PICK, "left", false),
+        (PICK, "right", true),
+        (DROP, "left", true),
+        (DROP, "right", false),
+    ] {
+        let mut link = of_slots(&[("left", true), ("right", true)], &on);
+        link.sense_load(Some("left"), Some(true));
+        link.sense_load(Some("right"), Some(false));
+        let why = refused(&mut link, &transfer(direction, slot, true, &on));
+        assert_eq!(why.is_none(), taken, "{direction:?} {slot}: {why:?}");
+    }
+}
+
+/// A transfer over signals ends on the sensor of its slot: one without is not worked so, and
+/// keeps no other from it.
+#[test]
+fn a_transfer_over_signals_needs_the_sensor_of_its_slot() {
+    let on = docked("f1");
+    for (slot, signals, taken) in [
+        ("left", true, true),
+        ("right", true, false),
+        ("right", false, true),
+    ] {
+        let mut link = of_slots(&[("left", true), ("right", false)], &on);
+        let why = refused(&mut link, &transfer(PICK, slot, signals, &on));
+        assert_eq!(why.is_none(), taken, "{slot} {signals}: {why:?}");
+        assert!(why.is_none_or(|why| why.contains("load sensor")));
+    }
+    let link = of_slots(&[("left", true), ("right", false)], &on);
+    assert!(link.docking_of(Some("left")).senses_load);
+    assert!(!link.docking_of(Some("right")).senses_load);
+    assert!(!link.docking_of(None).senses_load, "not all of them do");
+}
+
+/// A transfer leaves in doubt what its own slot holds and nothing else, and the robot carries
+/// a payload as long as any of its slots does or may.
+#[test]
+fn a_transfer_puts_only_its_own_slot_in_doubt() {
+    let on = docked("f1");
+    let mut link = of_slots(&[("left", true), ("right", true)], &on);
+    for slot in ["left", "right"] {
+        link.sense_load(Some(slot), Some(false));
+    }
+    assert!(!link.carries());
+    link.transfer_begins(Some("left"));
+    assert!(link.carries(), "it may be aboard");
+    // Known still to be empty.
+    let why = refused(&mut link, &transfer(DROP, "right", true, &on));
+    assert!(why.is_some_and(|why| why.contains("carries no payload")));
+
+    link.transferred(Some("left"), PICK);
+    link.transferred(Some("right"), PICK);
+    link.transferred(Some("left"), DROP);
+    assert!(link.carries(), "the right one is aboard still");
+    link.sense_load(Some("right"), Some(false));
+    assert!(!link.carries());
+}
+
+/// The fleet's word with a task is of each slot: one it does not know of may hold a payload,
+/// and one it names nothing in is empty.
+#[test]
+fn the_fleet_s_word_is_of_each_slot() {
+    let on = docked("f1");
+    for (unknown, sensed_empty, carries) in [
+        (vec!["right"], "left", true),
+        (vec!["right"], "right", false),
+        (vec!["left", "right"], "right", true),
+    ] {
+        let mut link = of_slots(&[("left", true), ("right", true)], &on);
+        let request = pb::DispatchRequest {
+            load: Some(pb::LoadAboard {
+                state: pb::LoadState::Unknown.into(),
+                unknown_slots: unknown.iter().map(|&slot| slot.to_owned()).collect(),
+                ..pb::LoadAboard::default()
+            }),
+            ..navigate(&task(1), MISSION, &["B"], &on.0)
+        };
+        take(&mut link, &request);
+        link.sense_load(Some(sensed_empty), Some(false));
+        assert_eq!(link.carries(), carries, "{unknown:?} {sensed_empty}");
+    }
+}
+
+/// What was read of a payload names the slot it was taken into.
+#[test]
+fn a_reading_names_the_slot_of_the_payload() {
+    let on = docked("f1");
+    let mut link = of_slots(&[("left", true), ("right", true)], &on);
+    let run = take(&mut link, &transfer(PICK, "right", true, &on));
+    assert!(link.scanned(run, Some("right".into()), PayloadRead::default()));
+    let said = state(&link).last_scan.expect("a reading");
+    assert_eq!(said.slot, "right");
+}

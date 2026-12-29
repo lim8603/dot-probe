@@ -110,6 +110,10 @@ enum Aux {
     BankFallsSilent,
 }
 
+/// A slot of the robot but the one its work is for, and what its load sensor reads.
+#[derive(Debug, Clone, Copy)]
+struct OtherSlot(Option<bool>);
+
 /// A robot around [`PortWork`], with knobs for the ways its own parts fail.
 #[allow(
     clippy::struct_excessive_bools,
@@ -245,6 +249,8 @@ struct SimRobot {
     pio_stale: bool,
     /// The transfer device has a load sensor of its own.
     senses_load: bool,
+    /// The slot the last work in the dock was for, where that is another.
+    left_slot: Option<OtherSlot>,
     /// The work reported a load otherwise than the transfer.
     load_mismatch: bool,
     /// The work reported no payload at the port.
@@ -396,6 +402,7 @@ impl SimRobot {
             sensors_silent_until: 0,
             pio_stale: false,
             senses_load: true,
+            left_slot: None,
             load_mismatch: false,
             payload_absent: false,
             stage_timeouts: Vec::new(),
@@ -476,6 +483,10 @@ impl SimRobot {
                 ..PioHeard::default()
             },
             own_load: self.senses_load.then_some(self.loaded),
+            left_load: match self.left_slot {
+                Some(OtherSlot(load)) => load,
+                None => self.senses_load.then_some(self.loaded),
+            },
             pose: self.pose,
             duty: self.duty,
             completed: &self.completed,
@@ -1184,6 +1195,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             now_ms: CYCLE_MS,
             pio: PioHeard::default(),
             own_load: Some(false),
+            left_load: Some(false),
             pose,
             duty: DutySample {
                 run: RobotRunState::Idle,

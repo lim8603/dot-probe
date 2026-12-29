@@ -26,6 +26,15 @@ impl DeckSlot {
     }
 }
 
+/// A named slot, as the robot is told of in a task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedSlot {
+    /// The slot's id in the robot model's payload deck.
+    pub name: String,
+    /// Its device has a load sensor.
+    pub senses_load: bool,
+}
+
 /// The slots of a robot, in the order its model names them; none on a robot with
 /// no transfer device.
 #[derive(Debug, Clone, Default)]
@@ -45,12 +54,18 @@ impl Deck {
         !self.slots.is_empty()
     }
 
-    /// The slot of a robot that knows it by no name, which a transfer that names
-    /// none is for. `None` on a robot of named slots: which of them is meant has
-    /// to be said.
+    /// The slot a transfer names; that of a robot that knows it by no name for one that
+    /// names none. `None` where the robot has no such slot, and for a transfer that names
+    /// none on a robot of named slots: which of them is meant has to be said.
     #[must_use]
-    pub fn unnamed(&self) -> Option<&DeckSlot> {
-        self.slots.iter().find(|slot| slot.name.is_none())
+    pub fn slot(&self, name: Option<&str>) -> Option<&DeckSlot> {
+        self.slots.iter().find(|slot| slot.name.as_deref() == name)
+    }
+
+    /// What the sensor of each slot reads, by the name a transfer gives it.
+    pub fn loads(&self) -> impl Iterator<Item = (Option<&str>, Load)> {
+        let slots = self.slots.iter();
+        slots.map(|slot| (slot.name.as_deref(), slot.load()))
     }
 
     /// Whether a transfer device moves now.
@@ -144,11 +159,15 @@ mod tests {
             deck.slot_loads(),
             said.map(|(name, load)| (name.to_owned(), load))
         );
-        assert!(deck.unnamed().is_none(), "which slot has to be said");
+        assert!(deck.slot(None).is_none(), "which slot has to be said");
+        let right = deck.slot(Some("right")).expect("a slot");
+        assert!(!right.senses_load);
+        assert!(deck.slot(Some("middle")).is_none(), "no slot of this robot");
 
         let one = Deck::new(vec![slot(None, true, Some(true))]);
         assert!(one.slot_loads().is_empty(), "the whole load says it");
         assert_eq!(one.load(), Load::Present);
-        assert!(one.unnamed().is_some());
+        assert!(one.slot(None).is_some());
+        assert!(one.slot(Some("left")).is_none(), "it has no name");
     }
 }

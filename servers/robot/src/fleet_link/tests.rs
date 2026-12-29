@@ -30,6 +30,7 @@ use crate::payload_scan::PayloadRead;
 /// A robot moved by hand on its task.
 mod hand_moved;
 mod model_settings;
+mod slots;
 
 const ROBOT: Uuid = Uuid::from_u128(0x5eed);
 const WALL_MS: i64 = 1_760_000_000_000;
@@ -291,7 +292,11 @@ fn layout_ref(notice: &BundleNotice) -> pb::LayoutRef {
 
 /// A link handed over for this boot and running on layout `on`.
 pub(super) fn ready(on: &(BundleNotice, Vec<u8>)) -> Link {
-    let mut link = link();
+    made_ready(link(), on)
+}
+
+/// `link` handed over for this boot and running on layout `on`.
+fn made_ready(mut link: Link, on: &(BundleNotice, Vec<u8>)) -> Link {
     let orders = taken(link.take_init(&pb::InitRobot {
         layout_current: Some(notice_pb(&on.0)),
         ..this_boot()
@@ -1202,7 +1207,7 @@ fn a_reading_rides_every_state_frame_until_the_next_dispatch_is_taken() {
         tries: 2,
     };
     assert_eq!(state(&link).last_scan, None);
-    assert!(link.scanned(one, read.clone()));
+    assert!(link.scanned(one, None, read.clone()));
     let report = pb::ScanReport {
         task_id: task(1),
         attempt: 2,
@@ -1215,7 +1220,10 @@ fn a_reading_rides_every_state_frame_until_the_next_dispatch_is_taken() {
     assert_eq!(state(&link).last_scan.as_ref(), Some(&report));
     assert!(link.completed(one));
     assert_eq!(state(&link).last_scan.as_ref(), Some(&report));
-    assert!(!link.scanned(one, PayloadRead::default()), "off the task");
+    assert!(
+        !link.scanned(one, None, PayloadRead::default()),
+        "off the task"
+    );
     assert_eq!(state(&link).last_scan.as_ref(), Some(&report));
 
     let mut restarted = ready(&on);
@@ -2493,13 +2501,11 @@ fn a_robot_that_does_not_choose_a_slot_refuses_a_named_one() {
     ));
 }
 
-/// A robot of several slots says what each of them senses, and takes no transfer that
-/// does not say which of them it is for: whichever it moved, the fleet would not know.
+/// A robot of several slots says what each of them senses.
 #[test]
-fn a_robot_of_several_slots_says_each_and_is_told_which() {
+fn a_robot_of_several_slots_says_what_each_senses() {
     let on = layout("f1", 2.0);
-    let mut link = ready(&on);
-    link.identity.slots = vec!["left".into(), "right".into()];
+    let link = ready(&on);
     let sensed = [
         ("left".to_owned(), probe_robot::Load::Present),
         ("right".to_owned(), probe_robot::Load::Unknown),
@@ -2518,10 +2524,6 @@ fn a_robot_of_several_slots_says_each_and_is_told_which() {
             ("right", pb::LoadSense::Unknown)
         ]
     );
-    assert!(matches!(
-        link.offer(&pick(&task(1), Some(rf_protocol()), &on.0)),
-        Dispatch::Refuse(reason) if reason.contains("equipment.slot") && reason.contains("left, right")
-    ));
 }
 
 /// A task's kind and its step's way go together: a pick takes, a drop hands over,
@@ -2574,17 +2576,17 @@ fn a_robot_refuses_a_pick_while_laden_and_a_drop_while_empty() {
     let on = docked("f1");
     let mut link = ready(&on);
 
-    link.sense_load(Some(true));
+    link.sense_load(None, Some(true));
     assert!(matches!(
         link.offer(&pick(&task(1), both(), &on.0)),
         Dispatch::Refuse(reason) if reason.contains("already carries a payload")
     ));
-    link.sense_load(Some(false));
+    link.sense_load(None, Some(false));
     assert!(matches!(
         link.offer(&port_task(&task(1), TransferDirection::Deliver, both(), &on.0)),
         Dispatch::Refuse(reason) if reason.contains("carries no payload")
     ));
-    link.sense_load(None);
+    link.sense_load(None, None);
     assert!(matches!(
         link.offer(&pick(&task(1), both(), &on.0)),
         Dispatch::Take(_)
@@ -4463,7 +4465,7 @@ fn a_transfer_is_finished_from_midway_only_docked_and_where_the_protocol_takes_i
         let deaf = work(direction, &["B"], false);
         assert_eq!(refused(&mut link, &deaf), MIDWAY_NOT_TAKEN_UP);
         for (n, aboard) in (2..).zip([Some(false), Some(true), None]) {
-            link.load = aboard;
+            link.sense_load(None, aboard);
             let next = pb::DispatchRequest {
                 task_id: task(n),
                 ..here.clone()

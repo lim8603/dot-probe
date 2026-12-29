@@ -803,7 +803,15 @@ impl FleetStart {
                 ),
                 charges: charge.is_some(),
                 senses_load,
-                slots: deck.iter().filter_map(|(slot, _)| slot.clone()).collect(),
+                slots: deck
+                    .iter()
+                    .filter_map(|(slot, senses_load)| {
+                        Some(crate::deck::NamedSlot {
+                            name: slot.clone()?,
+                            senses_load: *senses_load,
+                        })
+                    })
+                    .collect(),
                 docking,
                 corner_radius,
                 hardware,

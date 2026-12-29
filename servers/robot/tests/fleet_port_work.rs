@@ -741,6 +741,56 @@ fn a_robot_with_a_pio_module_picks_a_payload_up_and_drops_it_off() {
     assert_eq!(dropped.load, Some(false), "the payload is handed over");
 }
 
+/// A robot of two slots moves each payload in and out of the slot its task names, and says
+/// of each what its own sensor reads.
+#[test]
+fn a_robot_of_two_slots_works_the_one_each_task_names() {
+    let [transfer, load, _] = seeded_bodies();
+    let one = model(400, "normal");
+    let conveyor = |side: &str| {
+        format!(
+            "[[deck]]
+slot = \"{side}\"
+id = \"conveyor-{side}\"
+type = \"virtual_conveyor\"
+transfer_ms = 400
+
+"
+        )
+    };
+    let (head, rest) = one.split_once("[attachment]").expect("an attachment");
+    let (_, tail) = rest.split_once("[[transfer_sides]]").expect("its faces");
+    let deck = conveyor("left") + &conveyor("right");
+    let model = format!("{head}{deck}[[transfer_sides]]{tail}");
+    let mut linked = Linked::start("two-slots", &model);
+    let loads = |state: &RobotStateUpdated| -> Vec<(String, Option<bool>)> {
+        let slots = state.slot_loads.iter();
+        slots.map(|s| (s.slot.clone(), s.load)).collect()
+    };
+    let both = |left, right| {
+        let slots = [("left", left), ("right", right)];
+        slots
+            .map(|(slot, load): (&str, bool)| (slot.to_owned(), Some(load)))
+            .to_vec()
+    };
+    linked.await_state("with both read", |s| loads(s) == both(false, false));
+    let of = |body: &ProtocolBody, direction, slot: &str| EquipmentStep {
+        slot: Some(slot.into()),
+        ..step(body.clone(), direction)
+    };
+    let (receive, deliver) = (TransferDirection::Receive, TransferDirection::Deliver);
+    for (kind, body, direction, slot, left, right) in [
+        ("pick", &transfer, receive, "right", false, true),
+        ("pick", &transfer, receive, "left", true, true),
+        ("drop", &load, deliver, "right", true, false),
+    ] {
+        let task = linked.work(kind, of(body, direction, slot));
+        let ended = linked.done(task);
+        assert_eq!(loads(&ended), both(left, right), "{kind} {slot}");
+        assert_eq!(ended.load, Some(left || right), "{kind} {slot}");
+    }
+}
+
 /// How a precise leg is driven, as the fleet set it, is what the robot drives a dock by:
 /// creeping the whole way in, it never goes faster than the creep speed set.
 #[test]

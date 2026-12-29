@@ -24,7 +24,7 @@
 //! latest notice still names the bundle; a robot on a weak wireless link gets
 //! there in the end.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -539,15 +539,35 @@ impl Seat {
         }
     }
 
+    /// Has `link` take what the load sensor of each slot reads now.
+    fn sense_loads(&self, link: &mut Link) {
+        for (slot, load) in self.feed.deck.loads() {
+            link.sense_load(slot, load.reported());
+        }
+    }
+
+    /// Has the alarms a transfer of the slot `slot` may raise name it, for people to see to
+    /// that one; a robot that carries one payload names none.
+    fn alarms_name(&self, slot: Option<&str>) {
+        let named = slot.map(|slot| ("slot".to_owned(), slot.to_owned()));
+        let params: BTreeMap<String, String> = named.into_iter().collect();
+        for fault in [
+            WorkFault::LoadMismatch,
+            WorkFault::HaltedInDock,
+            WorkFault::LiftShort,
+        ] {
+            self.feed.alarm_params.set(fault.code(), params.clone());
+        }
+    }
+
     /// Looks for what changed since the last look: takes the load as it reads now, and
     /// tells the fleet what is no longer as the robot told it last.
     async fn look(self: &Arc<Self>) {
         self.drive_by().await;
-        let load = self.feed.load().reported();
         let raised = self.answered_alarms();
         {
             let mut link = self.link();
-            link.sense_load(load);
+            self.sense_loads(&mut link);
             link.sense_alarms(&raised);
         }
         self.forget_dock_left_by_hand();
@@ -1195,7 +1215,7 @@ impl Seat {
             let stays = self.stays_in_dock(&msg);
             let mut link = self.link();
             let alarms = self.answered_alarms();
-            link.sense_load(self.feed.load().reported());
+            self.sense_loads(&mut link);
             link.sense_pose(self.feed.motion.borrow().pose);
             link.sense_dock(stays);
             link.sense_device(self.feed.deck.moves());
@@ -1280,11 +1300,14 @@ impl Seat {
     /// work ended does not know of it.
     fn stays_in_dock(&self, msg: &pb::DispatchRequest) -> Option<StaysInDock> {
         let port = self.feed.port.as_ref()?;
-        let ends = self.feed.deck.unnamed().map(|slot| &slot.ends);
-        self.left_in_this_dock(port)?.stays(&AboutToLeave {
+        let left = self.left_in_this_dock(port)?;
+        let slot = self.feed.deck.slot(left.slot());
+        let ends = slot.map(|slot| &slot.ends);
+        self.alarms_name(left.slot());
+        left.stays(&AboutToLeave {
             device: ends.map(AttachmentEnds::mode),
             lift_mm: ends.and_then(|ends| ends.snapshot().lift_height_mm),
-            own_load: self.feed.load().reported(),
+            own_load: slot.and_then(|slot| slot.load().reported()),
             // Held by a handshake still under way, the module tells nothing here.
             pio: port
                 .pio
@@ -1904,7 +1927,7 @@ impl Seat {
         let (tell, told) = tokio::sync::oneshot::channel();
         let once_moved = async {
             if step.direction.is_some() && told.await.is_ok() {
-                self.link().transfer_begins();
+                self.link().transfer_begins(step.slot.as_deref());
                 lock(&self.feed.drive).set_aboard(LoadAboard::Unknown);
                 self.drive_by().await;
             }
@@ -1933,7 +1956,7 @@ impl Seat {
         };
         drop(pio);
         if let (Ok(()), Some(direction)) = (&ended, step.direction) {
-            self.link().transferred(direction);
+            self.link().transferred(step.slot.as_deref(), direction);
         }
         if let Some(book) = &self.feed.counters {
             count_transfer(book, step, &ended);
@@ -1981,7 +2004,8 @@ impl Seat {
                 read.tries
             );
         }
-        let kept = self.link().scanned(job.run, read);
+        let slot = job.equipment.as_ref().and_then(|step| step.slot.clone());
+        let kept = self.link().scanned(job.run, slot, read);
         if kept {
             self.report();
         }
@@ -2029,10 +2053,13 @@ impl Seat {
             set_up(step).map_err(Ending::of)?;
         }
         let checks = self.after_charge_checks(step);
-        let docking = self.link().docking().clone();
+        let docking = self.link().docking_of(step.slot.as_deref());
         // One table for the whole handshake: it changes only while the robot has no work.
         let table = self.feed.control.judged().now().alarm_table;
-        let slot = self.feed.deck.unnamed();
+        let slot = self.feed.deck.slot(step.slot.as_deref());
+        let left = self.left_in_this_dock(port);
+        let left = left.and_then(|left| self.feed.deck.slot(left.slot()));
+        self.alarms_name(step.slot.as_deref());
         let robot = Robot {
             control: self.feed.control.clone(),
             motion: &self.feed.motion,
@@ -2059,6 +2086,7 @@ impl Seat {
             payload_moves: Some(payload_moves),
             payload_landed: Some(payload_landed),
             in_dock: Some(&port.in_dock),
+            left,
             told,
             on_task: Some(on_task),
         };

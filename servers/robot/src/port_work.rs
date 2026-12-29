@@ -99,6 +99,7 @@
 //!
 //! See ADR-018 and ADR-085.
 
+use crate::deck::DeckSlot;
 use crate::dock_marker::DockMarker;
 use crate::layout_store::Dock;
 use std::sync::PoisonError;
@@ -188,8 +189,11 @@ pub struct Sensed<'a> {
     pub now_ms: u64,
     /// What the PIO module last heard.
     pub pio: PioHeard,
-    /// The robot's own load sensor, or `None` when the robot has none.
+    /// The load sensor of the slot the payload moves through, or `None` when it has none.
     pub own_load: Option<bool>,
+    /// That of the slot the robot's last work in the dock it stands in was for: the same
+    /// one, but on a robot of several slots.
+    pub left_load: Option<bool>,
     /// Where the robot stands.
     pub pose: Pose,
     /// What the robot's runtime is doing.
@@ -582,8 +586,10 @@ pub struct PortWork {
     said: bool,
     /// Where the payload was as the handshake failed; `None` until it does.
     failed_in: Option<Phase>,
-    /// The robot has a load sensor of its own. See [`DockingModel::senses_load`].
+    /// The slot has a load sensor of its own. See [`DockingModel::senses_load`].
     senses_load: bool,
+    /// The slot it is for; `None` on a robot that carries one payload.
+    slot: Option<String>,
     /// The drive out was let go before the robot set off, and is yet to be ordered anew: its
     /// fields stay those of the drive, as whoever has the robot may drive it out.
     kept_from_leaving: bool,
@@ -755,6 +761,7 @@ impl PortWork {
             said: false,
             failed_in: None,
             senses_load: model.senses_load,
+            slot: step.slot.clone(),
             kept_in: false,
             kept_from_leaving: false,
             hangs: None,
@@ -1054,7 +1061,7 @@ impl PortWork {
     fn tell_executor(&mut self, sensed: &Sensed<'_>, pio: Option<PioSample>) {
         self.executor.hold_departure(self.holds_departure());
         let hangs = |(left, told): &(LeftInDock, LoadAboard)| {
-            left.payload_between(sensed.own_load, pio, told)
+            left.payload_between(sensed.left_load, pio, told)
         };
         self.executor
             .hold_in_dock(self.hangs.as_ref().is_some_and(hangs));
@@ -1678,6 +1685,7 @@ impl PortWork {
             may_hang: self.failed_in.is_none_or(|phase| phase == Phase::During),
             unheard: false,
             senses_load: self.senses_load,
+            slot: self.slot.clone(),
             dock: self.drawn.clone(),
         })
     }
@@ -2152,8 +2160,10 @@ pub struct LeftInDock {
     /// The last work in the dock had the PIO module talk to other equipment: what it hears
     /// may no longer be this port's, and tells nothing.
     unheard: bool,
-    /// The robot has a load sensor of its own. See [`DockingModel::senses_load`].
+    /// The slot has a load sensor of its own. See [`DockingModel::senses_load`].
     senses_load: bool,
+    /// The slot the work was for; `None` on a robot that carries one payload.
+    slot: Option<String>,
     dock: Dock,
 }
 
@@ -2186,15 +2196,21 @@ pub struct AboutToLeave {
     pub device: Option<RuntimeMode>,
     /// The lift's height above its down end-stop, in mm.
     pub lift_mm: Option<i32>,
-    /// The robot's own load sensor.
+    /// The load sensor of the slot the robot's last work in the dock was for.
     pub own_load: Option<bool>,
     /// What the PIO module last heard.
     pub pio: PioHeard,
-    /// What the fleet says is aboard for the drive.
+    /// What the fleet says is aboard for the drive, in every slot.
     pub told: LoadAboard,
 }
 
 impl LeftInDock {
+    /// The slot the work was for; `None` on a robot that carries one payload.
+    #[must_use]
+    pub fn slot(&self) -> Option<&str> {
+        self.slot.as_deref()
+    }
+
     /// The PIO peer to go on listening to with every line down.
     #[must_use]
     pub fn peer(&self) -> Option<probe_device::PioPeer> {
@@ -2245,8 +2261,9 @@ impl LeftInDock {
     }
 
     /// Whether the payload may stand between the robot and the port, for all that the
-    /// robot's load sensor `own`, what the PIO module hears and the fleet's word `told` say.
-    /// See [`stays`](Self::stays).
+    /// load sensor `own` of the slot, what the PIO module hears and the fleet's word `told`
+    /// say. What the robot's other slots hold tells nothing of it. See
+    /// [`stays`](Self::stays).
     fn payload_between(
         &self,
         own: Option<bool>,
@@ -2259,7 +2276,8 @@ impl LeftInDock {
             .filter(|_| port_tells && !self.unheard)
             .filter(|sample| sample.link == probe_device::PioLink::Connected)
             .map(|sample| self.plan.from_lines(sample.inputs) & material != 0);
-        let aboard = match told {
+        let of_slot = self.slot.as_ref().map(|slot| told.in_slot(slot));
+        let aboard = match of_slot.as_ref().unwrap_or(told) {
             LoadAboard::Empty => Some(false),
             LoadAboard::Unknown => None,
             LoadAboard::Laden(_) => Some(true),
@@ -2294,8 +2312,9 @@ pub struct DockingModel {
     pub tuning: LegTuning,
     /// The fork on its lift, when it works ports with one rather than a conveyor.
     pub fork: Option<Fork>,
-    /// Its transfer device has a load sensor of its own: one that cannot be read is then
-    /// out of order, not missing.
+    /// The slot the payload moves through has a load sensor of its own: one that cannot be
+    /// read is then out of order, not missing. On a robot of several slots, for work not
+    /// known yet, that every one of them has.
     pub senses_load: bool,
 }
 
@@ -2791,7 +2810,9 @@ pub struct Robot<'a> {
     /// What the robot's last work left it with in the dock that ended in: read as this
     /// work ends, and written over by what it leaves. See [`PortWork::stands_with`].
     pub in_dock: Option<&'a std::sync::Mutex<Option<LeftInDock>>>,
-    /// What the fleet says is aboard for this work.
+    /// The slot that work was for, where the robot has it.
+    pub left: Option<&'a DeckSlot>,
+    /// What the fleet says is aboard for this work, in every slot.
     pub told: LoadAboard,
     /// Whether the robot's link still holds the task the handshake is for; `None`
     /// for a handshake no link runs, which always does.
@@ -2844,6 +2865,7 @@ impl<'a> Robot<'a> {
             payload_moves: None,
             payload_landed: None,
             in_dock: None,
+            left: None,
             told: LoadAboard::Unknown,
             on_task: None,
         }
@@ -2984,6 +3006,8 @@ fn sense<'a>(robot: &mut Robot<'_>, now_ms: u64, ends: &'a PathEnds) -> Sensed<'
     // be waiting to read the duty.
     let left = robot.on_task.is_some_and(|on_task| !on_task());
     let (transfer_device, transfer, transfer_answers) = transfer_reading(robot.transfer);
+    let own_load =
+        probe_robot::Load::sensed(robot.senses_load, transfer.and_then(|t| t.loaded)).reported();
     Sensed {
         left,
         now_ms,
@@ -2991,8 +3015,8 @@ fn sense<'a>(robot: &mut Robot<'_>, now_ms: u64, ends: &'a PathEnds) -> Sensed<'
             .pio
             .as_mut()
             .map_or_else(PioHeard::default, |pio| pio.heard()),
-        own_load: probe_robot::Load::sensed(robot.senses_load, transfer.and_then(|t| t.loaded))
-            .reported(),
+        own_load,
+        left_load: robot.left.map_or(own_load, |slot| slot.load().reported()),
         pose: robot.motion.borrow().pose,
         duty: *robot.duty.borrow(),
         completed: &ends.completed,
