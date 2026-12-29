@@ -57,6 +57,35 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('asks nothing of a person for a payload that is not the order’s once it is settled where it goes', () => {
+    const asks = { ko: /정해 주세요|정리해 주세요|정하거나/, en: /send it|settle it/, zh: /请/ } as const;
+    const values = { order: 'W-1', robot: 'AMR-1', expected: 'C-1', read: 'C-2' };
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const said = (more: Record<string, string>) =>
+        alarmSentence(tOf(lng), 'order_payload_id_mismatch', { ...values, ...more }, 'server text')!;
+      const [carried, sent] = [said({ variant: 'carried_on' }), said({ variant: 'sent_on', goes_to: 'P-9' })];
+      expect(said({}), lng).toMatch(asks[lng]);
+      expect(sent, lng).toContain('P-9');
+      expect(carried, lng).not.toBe(sent);
+      for (const text of [carried, sent]) {
+        expect(text, lng).toMatch(/W-1.*C-1.*C-2/);
+        expect(text, lng).not.toMatch(asks[lng]);
+        expect(text, lng).not.toMatch(/server text|\{\{/);
+      }
+    }
+  });
+
+  it('says a robot is still at an earlier cancel, whoever sent it and whenever', () => {
+    const restart = { ko: /다시 켜|재시작/, en: /restart/, zh: /重新启动/ } as const;
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const said = (more: Record<string, string>) => alarmSentence(tOf(lng), 'VDA5050_CANCEL_UNANSWERED', more, 'server text');
+      const ours = said({ variant: 'before_restart', task: 't-1' });
+      expect(ours, lng).toBe(said({ variant: 'before_restart', cancel: 'theirs.7' }));
+      expect(ours, lng).not.toMatch(restart[lng]);
+      expect(new Set([ours, said({}), 'server text']).size, lng).toBe(3);
+    }
+  });
+
   it('words an alarm in the viewer’s language from its code and values', () => {
     expect(alarmSentence(tOf('ko'), 'off_graph', offGraph, 'server text')).toContain('경로망에서 3.2 m');
     expect(alarmSentence(tOf('en'), 'off_graph', offGraph, 'server text')).toContain('3.2 m off the route network');
