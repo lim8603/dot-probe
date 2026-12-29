@@ -8960,6 +8960,23 @@ mod order_stream_tests {
         assert_eq!(ended.end_reason, Why::PayloadMismatch as i32);
     }
 
+    /// The upstream is told why an order ended in its own words alone: the fleet's own reason
+    /// is for the fleet's ledger, and changes nothing of what goes out.
+    #[test]
+    fn the_fleets_own_reason_does_not_go_to_the_upstream() {
+        use probe_host_interface::HostEndReason;
+        let mut ended = report("MES-1", HostOrderState::Failed);
+        ended.end_reason = Some(HostEndReason::OperatorCancel);
+        let wire = |own: Option<&str>| {
+            let report = ended.clone().with_fleet_reason(own.map(str::to_owned));
+            proto_status(&crate::host_queue::Published { report, seq: None })
+        };
+        let own = "held_by_person";
+        let told = wire(Some(own));
+        assert_eq!(told, wire(None));
+        assert!(!format!("{told:?}").contains(own), "{told:?}");
+    }
+
     /// The gRPC wire for a `JobTemplate` order: kind + `template_id` + bindings
     /// parse into the `JobTemplate` intent the fleet expands at intake. The
     /// transport fields are empty and irrelevant.

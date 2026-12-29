@@ -1916,6 +1916,8 @@ impl Reach {
 }
 
 #[cfg(test)]
+mod dock_shared_tests;
+#[cfg(test)]
 mod dock_start_tests;
 #[cfg(test)]
 mod tests;

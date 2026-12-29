@@ -1226,6 +1226,76 @@ fn a_simulated_robot_starts_where_its_model_says() {
     assert!((at.theta - 1.5).abs() < 1e-6, "heading {}", at.theta);
 }
 
+/// `model` with the robot starting on the dock's link, `x` m past its entry node.
+fn started_in_the_dock(model: &str, x: f64) -> String {
+    let placed = model.replace(
+        "level = \"localization\"\n",
+        &format!("level = \"localization\"\nstart = {{ x = {x}, y = 0.0, theta = 0.0 }}\n"),
+    );
+    assert_ne!(placed, model, "the model's simulation section");
+    placed
+}
+
+/// Sends a `kind` task at `step` to a robot that stands on the link into the dock, by the way
+/// out to the entry node and in again as the fleet routes it, and returns what the robot
+/// reports once done, having seen it reach the entry node before it worked in the dock.
+fn worked_by_the_way_out(
+    linked: &mut Linked,
+    kind: &str,
+    step: EquipmentStep,
+) -> RobotStateUpdated {
+    let route = ["N1", "N0", "N1"].map(String::from).to_vec();
+    let mut task = TaskSpec::new(Uuid::new_v4(), kind)
+        .with_equipment(step)
+        .with_route(route, linked.layout.clone());
+    task.starts_on_link = true;
+    let work = linked.work_on(&task);
+    let out = linked.await_state("back out at the entry node", |s| {
+        s.executing_task == Some(work) && s.x < 0.05
+    });
+    assert!(!out.completed_tasks.contains(&work), "before the work");
+    linked.await_state("in the dock", |s| {
+        s.executing_task == Some(work) && s.x > 0.55
+    });
+    linked.done(work)
+}
+
+/// A robot stopped on the link into a dock does the whole of a pick, a drop or a charge there: it
+/// backs out to the entry node, comes in again and works the equipment to the end. So it does
+/// from just past the entry node and from just off the contact node.
+#[test]
+fn a_robot_stopped_in_the_dock_does_its_work_there_by_the_way_out() {
+    std::thread::scope(|scope| {
+        for x in [0.22, 0.3, 0.38] {
+            scope.spawn(move || {
+                let [transfer, _, _] = seeded_bodies();
+                let model = started_in_the_dock(&model(400, "normal"), x);
+                let mut linked = Linked::start(&format!("in-dock-pick-{x}"), &model);
+                let pick = step(transfer, TransferDirection::Receive);
+                let picked = worked_by_the_way_out(&mut linked, "pick", pick);
+                assert_eq!(picked.load, Some(true), "from {x}: the payload is aboard");
+            });
+            scope.spawn(move || {
+                let [_, load, _] = seeded_bodies();
+                let laden = model(400, "normal")
+                    .replace("transfer_ms = 400\n", "transfer_ms = 400\nloaded = true\n");
+                let model = started_in_the_dock(&laden, x);
+                let mut linked = Linked::start(&format!("in-dock-drop-{x}"), &model);
+                linked.await_state("laden", |s| s.load == Some(true));
+                let drop = step(load, TransferDirection::Deliver);
+                let dropped = worked_by_the_way_out(&mut linked, "drop", drop);
+                assert_eq!(dropped.load, Some(false), "from {x}: handed over");
+            });
+            scope.spawn(move || {
+                let model = started_in_the_dock(&charging_model("normal", 0.9, 0.0005), x);
+                let mut linked = Linked::start(&format!("in-dock-charge-{x}"), &model);
+                let charged = worked_by_the_way_out(&mut linked, "charge", charge_step());
+                assert!(charged.battery > Some(0.99), "from {x}: {charged:?}");
+            });
+        }
+    });
+}
+
 #[test]
 fn a_robot_with_a_charge_contactor_charges_at_a_charger_until_its_battery_is_full() {
     let mut linked = Linked::start("charge", &charging_model("normal", 0.9, 0.0005));
