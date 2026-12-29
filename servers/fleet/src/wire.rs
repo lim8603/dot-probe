@@ -2004,15 +2004,13 @@ pub struct SignalWindow {
     /// Where they start, in ms since the Unix epoch.
     pub from_ms: u64,
     /// The first sample or link drop within them; `null` where there is none. Later than
-    /// `from_ms` on a layout newer than the days asked for.
+    /// `from_ms` on a map newer than the days asked for.
     pub observed_since_ms: Option<u64>,
     /// The last one written to the map; `null` where there is none.
     pub last_ms: Option<u64>,
-    /// The map the layout is drawn on; `null` while the fleet has no layout.
+    /// The map of the layout the fleet runs on; `null` while it has none. Only what was
+    /// gathered on this map is told, whichever of its layouts the fleet ran on then.
     pub map_id: Option<String>,
-    /// The layout the fleet runs on. Only what was gathered on it is told: another one starts
-    /// a map of its own, and has this one's again when it is put back.
-    pub layout_hash: Option<String>,
     /// The side of a cell, in metres.
     pub cell_m: f64,
     /// How often what was gathered is added to the map, in seconds.
@@ -2090,7 +2088,7 @@ pub struct SignalZone {
     pub low_dbm: Option<i32>,
 }
 
-/// `GET /signal/drops` response: where robots' reports broke off, on the layout the fleet runs
+/// `GET /signal/drops` response: where robots' reports broke off, on the map the fleet runs
 /// on. The gap of a robot that was started anew is not among them: it was off.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct SignalDrops {

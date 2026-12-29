@@ -8016,7 +8016,7 @@
       },
       "SignalDrops": {
         "type": "object",
-        "description": "`GET /signal/drops` response: where robots' reports broke off, on the layout the fleet runs\non. The gap of a robot that was started anew is not among them: it was off.",
+        "description": "`GET /signal/drops` response: where robots' reports broke off, on the map the fleet runs\non. The gap of a robot that was started anew is not among them: it was off.",
         "required": [
           "days",
           "from_ms",
@@ -8111,19 +8111,12 @@
             "description": "The last one written to the map; `null` where there is none.",
             "minimum": 0
           },
-          "layout_hash": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The layout the fleet runs on. Only what was gathered on it is told: another one starts\na map of its own, and has this one's again when it is put back."
-          },
           "map_id": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The map the layout is drawn on; `null` while the fleet has no layout."
+            "description": "The map of the layout the fleet runs on; `null` while it has none. Only what was\ngathered on this map is told, whichever of its layouts the fleet ran on then."
           },
           "observed_since_ms": {
             "type": [
@@ -8131,7 +8124,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The first sample or link drop within them; `null` where there is none. Later than\n`from_ms` on a layout newer than the days asked for.",
+            "description": "The first sample or link drop within them; `null` where there is none. Later than\n`from_ms` on a map newer than the days asked for.",
             "minimum": 0
           }
         }

@@ -13,7 +13,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use probe_fleet_interface::LinkSample;
-use probe_world::BundleRef;
 #[cfg(feature = "serve")]
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
@@ -41,9 +40,9 @@ pub struct LinkDrop {
     pub to: (f64, f64),
     /// The link sample of the last report before the gap, when it carried one.
     pub link_before: Option<LinkSample>,
-    /// The layout the fleet ran on when the robot was last heard before the gap;
+    /// The map the fleet ran on when the robot was last heard before the gap;
     /// `None` with none yet.
-    pub layout: Option<Arc<BundleRef>>,
+    pub map: Option<Arc<str>>,
     /// The robot started anew in the gap: it was off, which says nothing about
     /// the wireless.
     pub rebooted: bool,

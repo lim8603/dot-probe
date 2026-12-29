@@ -9,7 +9,6 @@ use probe_fleet_interface::{
     RobotAnnounce, RobotCounters, RobotFaultState, RobotSettingsReport, RobotStateUpdated,
     RobotTaskEvent, SyncRobot, TaskSpec,
 };
-use probe_world::BundleRef;
 use uuid::Uuid;
 
 use crate::clock;
@@ -99,10 +98,10 @@ pub struct RobotSession {
     link_drop_gap: Duration,
     /// Gaps in the reports since the last [`Self::take_link_drops`].
     link_drops: Vec<LinkDrop>,
-    /// The layout the fleet runs on.
-    layout: Option<Arc<BundleRef>>,
+    /// The map the fleet runs on.
+    map: Option<Arc<str>>,
     /// The one it ran on when the last report came.
-    heard_on: Option<Arc<BundleRef>>,
+    heard_on: Option<Arc<str>>,
     /// Reports for the signal map since the last [`Self::take_signal_notes`].
     signal_notes: Vec<SignalNote>,
     place_check: PlaceCheck,
@@ -171,18 +170,11 @@ impl RobotSession {
             link: LinkMarks::default(),
             link_drop_gap: Duration::from_secs(LinkNotes::default().link_drop_gap_secs),
             link_drops: Vec::new(),
-            layout: None,
+            map: None,
             heard_on: None,
             signal_notes: Vec::new(),
             place_check: PlaceCheck::default(),
         }
-    }
-
-    /// The fleet runs on `layout` from now on, and on its map: see
-    /// [`Self::set_map`].
-    pub fn set_layout(&mut self, layout: Option<Arc<BundleRef>>) {
-        self.set_map(layout.as_ref().map(|layout| layout.map.clone()));
-        self.layout = layout;
     }
 
     /// The fleet runs on `map` from now on. A robot that says it stands on another is not
@@ -190,6 +182,7 @@ impl RobotSession {
     /// same: this floor may go by another name with it. The snapshot says so before the robot's
     /// next report, which may be a while off. See ADR-103.
     pub fn set_map(&mut self, map: Option<String>) {
+        self.map = map.as_deref().map(Arc::from);
         if self.place_check.set_map(map) && self.snapshot.reported {
             let motion = self.snapshot.placing.motion;
             let placing = self.place_check.unplaced_now(motion, clock::now());
@@ -524,7 +517,7 @@ impl RobotSession {
             from,
             to: at.unwrap_or(from),
             link_before: self.snapshot.link.clone(),
-            layout: self.heard_on.clone(),
+            map: self.heard_on.clone(),
             rebooted: self.booted_before(state),
         });
     }
@@ -543,15 +536,15 @@ impl RobotSession {
     /// noted too: how long robots were heard from a place is what its drops are
     /// measured by.
     fn note_signal(&mut self, at: Option<(f64, f64)>, state: &RobotStateUpdated) {
-        self.heard_on.clone_from(&self.layout);
-        let (Some(at), Some(layout)) = (at, &self.layout) else {
+        self.heard_on.clone_from(&self.map);
+        let (Some(at), Some(map)) = (at, &self.map) else {
             return;
         };
         let link = state.link.as_ref();
         self.signal_notes.push(SignalNote {
             robot_id: self.snapshot.robot_id,
             wall_ms: clock::wall_ms(),
-            layout: Arc::clone(layout),
+            map: Arc::clone(map),
             at,
             medium: SignalMedium::of(link),
             said: SignalSaid::Heard {
@@ -1707,16 +1700,8 @@ mod tests {
         assert_eq!(hears(9.0, true), [(4.0, 9.0)]);
     }
 
-    fn layout(map: &str, hash: &str) -> Arc<BundleRef> {
-        Arc::new(BundleRef {
-            kind: "layout".to_owned(),
-            map: map.to_owned(),
-            hash: hash.to_owned(),
-        })
-    }
-
     /// A report is noted for the signal map where the robot is believed to be, on the
-    /// layout the fleet runs on then: not before there is one, not of a robot that does
+    /// map the fleet runs on then: not before there is one, not of a robot that does
     /// not know where it is, or names another map. One that says nothing of its link is
     /// noted with that.
     #[test]
@@ -1740,15 +1725,15 @@ mod tests {
                 ..Default::default()
             })
         };
-        assert_eq!(says(&mut session, true, "floor", wifi()), [], "no layout");
-        session.set_layout(Some(layout("floor", "one")));
+        assert_eq!(says(&mut session, true, "floor", wifi()), [], "no map");
+        session.set_map(Some("floor".to_owned()));
         let noted = says(&mut session, true, "floor", wifi());
         assert_eq!(noted.len(), 1);
         assert_eq!(
             (noted[0].at, noted[0].medium),
             ((5.0, 1.0), SignalMedium::Wifi)
         );
-        assert_eq!(noted[0].layout.hash, "one");
+        assert_eq!(&*noted[0].map, "floor");
         let said = SignalSaid::Heard {
             signal_dbm: Some(-71),
             quality_db: None,
@@ -1758,14 +1743,14 @@ mod tests {
         assert_eq!(mute[0].medium, SignalMedium::Unknown);
         assert_eq!(says(&mut session, false, "floor", wifi()), [], "lost");
         assert_eq!(says(&mut session, true, "upper", wifi()), [], "elsewhere");
-        session.set_layout(Some(layout("floor", "two")));
+        session.set_map(Some("upper".to_owned()));
         assert!(session.take_signal_notes().is_empty(), "no report since");
     }
 
-    /// A drop belongs to the layout the robot was last heard on, however the fleet
+    /// A drop belongs to the map the robot was last heard on, however the fleet
     /// changed it in the gap, and tells whether the robot was started anew in it.
     #[test]
-    fn a_link_drop_names_the_layout_it_began_on_and_whether_the_robot_was_off() {
+    fn a_link_drop_names_the_map_it_began_on_and_whether_the_robot_was_off() {
         for (after, rebooted) in [("boot-1", false), ("boot-2", true)] {
             let (mut session, _events, states) = session();
             let robot = session.robot_id();
@@ -1776,15 +1761,19 @@ mod tests {
                 states.send(state).unwrap();
                 session.reconcile();
             };
-            session.set_layout(Some(layout("floor", "one")));
+            session.set_map(Some("floor".to_owned()));
             says(&mut session, "boot-1");
             session.last_heard = Instant::now().checked_sub(2 * DROP_GAP);
-            session.set_layout(Some(layout("floor", "two")));
+            session.set_map(Some("upper".to_owned()));
             says(&mut session, after);
             let drops = session.take_link_drops();
             assert_eq!(drops.len(), 1, "{after}");
-            let on = drops[0].layout.as_ref().map(|on| on.hash.as_str());
-            assert_eq!((on, drops[0].rebooted), (Some("one"), rebooted), "{after}");
+            let on = drops[0].map.as_deref();
+            assert_eq!(
+                (on, drops[0].rebooted),
+                (Some("floor"), rebooted),
+                "{after}"
+            );
         }
     }
 

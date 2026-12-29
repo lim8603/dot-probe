@@ -1,11 +1,10 @@
 //! The signal map in the ledger: the rows a gathered batch adds to, and what
-//! the last days hold of a layout.
+//! the last days hold of a map.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use probe_world::BundleRef;
 use tokio::sync::{Mutex, watch};
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -44,7 +43,7 @@ const ROWS_AT_ONCE: usize = 1_000;
 /// hold one huge transaction.
 const PRUNED_AT_ONCE: i64 = 5_000;
 
-/// The most cells read of a layout: twice what is gathered of one at most.
+/// The most cells read of a map: twice what is gathered of one at most.
 const CELLS_READ: usize = 2 * GATHERED_LIMIT;
 
 /// How long the database may work on a read of the map. It shares the ledger's
@@ -98,10 +97,10 @@ pub struct DropRow {
     pub signal_dbm: Option<i32>,
 }
 
-/// What of the ledger is asked for: a layout from a day on.
+/// What of the ledger is asked for: a map from a day on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asked {
-    pub layout: Arc<BundleRef>,
+    pub map: Arc<str>,
     /// The first UTC day, in days since 1970.
     pub from_day: i32,
 }
@@ -148,15 +147,14 @@ impl Ledger {
         // One order for every writer, so no two wait for each other's rows.
         rows.sort_unstable_by(|(a, _), (b, _)| {
             let order = |key: &RowKey| (key.day, key.medium, key.cell);
-            (&a.layout.hash, order(a)).cmp(&(&b.layout.hash, order(b)))
+            (&a.map, order(a)).cmp(&(&b.map, order(b)))
         });
         for rows in rows.chunks(ROWS_AT_ONCE) {
             let rows: Vec<serde_json::Value> = rows
                 .iter()
                 .map(|(key, row)| {
                     serde_json::json!({
-                        "layout_hash": key.layout.hash,
-                        "map_id": key.layout.map,
+                        "map_id": &*key.map,
                         "day": key.day,
                         "medium": key.medium.as_str(),
                         "cx": key.cell.0,
@@ -173,16 +171,16 @@ impl Ledger {
                 .collect();
             sqlx::query(
                 "INSERT INTO ledger.signal_cells AS held \
-                 (layout_hash, cell_mm, day, medium, cx, cy, map_id, signal, quality, samples, \
+                 (map_id, cell_mm, day, medium, cx, cy, signal, quality, samples, \
                   drops, drop_ms, first_at, last_at, last_batch) \
-                 SELECT r.layout_hash, $2, DATE '1970-01-01' + r.day, r.medium, r.cx, r.cy, \
-                        r.map_id, r.signal, r.quality, r.samples, r.drops, r.drop_ms, \
+                 SELECT r.map_id, $2, DATE '1970-01-01' + r.day, r.medium, r.cx, r.cy, \
+                        r.signal, r.quality, r.samples, r.drops, r.drop_ms, \
                         to_timestamp(r.first_ms / 1000.0), to_timestamp(r.last_ms / 1000.0), $3 \
                    FROM jsonb_to_recordset($1) AS r( \
-                        layout_hash text, map_id text, day integer, medium text, cx integer, \
+                        map_id text, day integer, medium text, cx integer, \
                         cy integer, signal integer[], quality integer[], samples integer, \
                         drops integer, drop_ms bigint, first_ms bigint, last_ms bigint) \
-                 ON CONFLICT (layout_hash, cell_mm, day, medium, cx, cy) DO UPDATE SET \
+                 ON CONFLICT (map_id, cell_mm, day, medium, cx, cy) DO UPDATE SET \
                         signal = (SELECT array_agg(a + b ORDER BY step) \
                                     FROM unnest(held.signal, excluded.signal) \
                                          WITH ORDINALITY AS steps(a, b, step)), \
@@ -222,7 +220,7 @@ impl Ledger {
                     (extract(epoch FROM min(first_at)) * 1000)::bigint, \
                     (extract(epoch FROM max(last_at)) * 1000)::bigint \
                FROM ledger.signal_cells \
-              WHERE layout_hash = $1 AND cell_mm = $2 AND day >= DATE '1970-01-01' + $3 \
+              WHERE map_id = $1 AND cell_mm = $2 AND day >= DATE '1970-01-01' + $3 \
               GROUP BY medium, cx, cy LIMIT $4",
             summed("signal", SIGNAL_STEPS),
             summed("quality", QUALITY_STEPS),
@@ -230,7 +228,7 @@ impl Ledger {
         let mut read = self.pool().begin().await?;
         sqlx::query(READ_FOR).execute(&mut *read).await?;
         let rows: Vec<CellRow> = sqlx::query_as(&sql)
-            .bind(&asked.layout.hash)
+            .bind(&*asked.map)
             .bind(cell_mm)
             .bind(asked.from_day)
             .bind(i64::try_from(CELLS_READ).unwrap_or(i64::MAX))
@@ -277,11 +275,11 @@ impl Ledger {
                     duration_ms, from_x, from_y, to_x, to_y, \
                     coalesce(medium, 'unknown') AS medium, signal_dbm \
                FROM ledger.link_drops \
-              WHERE layout_hash = $1 AND started_at >= to_timestamp($2 / 1000.0) \
+              WHERE map_id = $1 AND started_at >= to_timestamp($2 / 1000.0) \
                 AND NOT rebooted AND ($3::text IS NULL OR coalesce(medium, 'unknown') = $3) \
               ORDER BY started_at DESC, id DESC LIMIT $4",
         )
-        .bind(&asked.layout.hash)
+        .bind(&*asked.map)
         .bind(day_start_ms(asked.from_day))
         .bind(medium.map(SignalMedium::as_str))
         .bind(i64::from(limit))
@@ -321,7 +319,7 @@ impl Ledger {
                JOIN ledger.link_drops d \
                  ON floor(d.from_x / $5) = z.cx AND floor(d.from_y / $5) = z.cy \
                 AND coalesce(d.medium, 'unknown') = z.medium \
-              WHERE d.layout_hash = $6 AND d.started_at >= to_timestamp($7 / 1000.0) \
+              WHERE d.map_id = $6 AND d.started_at >= to_timestamp($7 / 1000.0) \
                 AND NOT d.rebooted \
               GROUP BY z.zone",
         )
@@ -330,7 +328,7 @@ impl Ledger {
         .bind(cx)
         .bind(cy)
         .bind(f64::from(cell_mm) / 1_000.0)
-        .bind(&asked.layout.hash)
+        .bind(&*asked.map)
         .bind(day_start_ms(asked.from_day))
         .fetch_all(&mut *read)
         .await?;
@@ -387,7 +385,7 @@ struct Read {
     cells: Arc<Vec<CellSum>>,
 }
 
-/// The signal map of the layout the fleet runs on, as it is read.
+/// The signal map of the map the fleet runs on, as it is read.
 ///
 /// One read of the cells goes to the database at a time and answers the requests
 /// after it for a while: several consoles on a map of many days would otherwise
@@ -395,34 +393,34 @@ struct Read {
 #[derive(Debug)]
 pub struct SignalMap {
     pub settings: SignalSettings,
-    layout: watch::Receiver<Option<Arc<BundleRef>>>,
+    map_id: watch::Receiver<Option<String>>,
     last: Mutex<Option<Read>>,
 }
 
 impl SignalMap {
-    /// The map as `settings` keep it, of whatever `layout` says the fleet runs on.
+    /// The map as `settings` keep it, of whatever map `map_id` says the fleet runs on.
     #[must_use]
-    pub fn new(settings: SignalSettings, layout: watch::Receiver<Option<Arc<BundleRef>>>) -> Self {
+    pub fn new(settings: SignalSettings, map_id: watch::Receiver<Option<String>>) -> Self {
         Self {
             settings,
-            layout,
+            map_id,
             last: Mutex::new(None),
         }
     }
 
-    /// The layout the fleet runs on; `None` before it has one.
+    /// The map the fleet runs on; `None` before it has one.
     #[must_use]
-    pub fn layout(&self) -> Option<Arc<BundleRef>> {
-        self.layout.borrow().clone()
+    pub fn map_id(&self) -> Option<Arc<str>> {
+        self.map_id.borrow().as_deref().map(Arc::from)
     }
 
     /// The last `days` UTC days up to the one `wall_ms` falls on, that one
-    /// counted, of `layout`.
+    /// counted, of `map`.
     #[must_use]
-    pub fn last_days(layout: Arc<BundleRef>, days: u32, wall_ms: i64) -> Asked {
+    pub fn last_days(map: Arc<str>, days: u32, wall_ms: i64) -> Asked {
         let back = i32::try_from(days.max(1) - 1).unwrap_or(i32::MAX);
         Asked {
-            layout,
+            map,
             from_day: day_of(wall_ms).saturating_sub(back),
         }
     }

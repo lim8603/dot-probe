@@ -926,17 +926,29 @@ fn whatever_comes_together_the_work_ends_with_a_ledger_that_writes_late() {
     play_all(1_002..1_014, Duration::from_millis(700));
 }
 
-/// In each a person brings a robot elsewhere while it is out of reach, and the fleet sends
-/// another there before it hears of the first again.
+/// In the first two a person brings a robot elsewhere while it is out of reach, and the fleet
+/// sends another there before it hears of the first again. In the others the fleet last hears
+/// of a robot in a person's hands, who brings it on to where another was let drive before.
 #[test]
 fn a_crash_nothing_told_the_fleet_of_is_counted_apart() {
-    for seed in [1_745, 1_805] {
+    for seed in [1_745, 1_805, 1_739, 2_680] {
         let played = judged(seed, Duration::ZERO);
         assert!(
             matches!(played, Played::Unforeseen(_)),
             "seed {seed}: {played:?}"
         );
     }
+}
+
+/// Four robots wait for each other round a node in the middle of the floor. The one at the head
+/// of the queue for it gets it, and two others do not give way to it and to each other for good.
+#[test]
+fn robots_that_give_way_round_one_node_all_get_on() {
+    let played = judged(5_369, Duration::ZERO);
+    let Played::Ended(ends) = &played else {
+        panic!("{played:?}");
+    };
+    assert!(!ends.keys().any(|end| end.starts_with("stuck")), "{ends:?}");
 }
 
 #[test]

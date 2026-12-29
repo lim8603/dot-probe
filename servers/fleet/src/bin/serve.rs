@@ -1241,7 +1241,7 @@ fn spawn_robot_records(
     spawn_link_drops(intake, runtime);
     let feed = runtime.take_signal_notes_rx();
     Ok(SignalWiring {
-        map: Arc::new(SignalMap::new(signal_settings()?, runtime.layout_told())),
+        map: Arc::new(SignalMap::new(signal_settings()?, runtime.map_told())),
         feed: feed.map(|(notes, lost)| SignalFeed { notes, lost }),
     })
 }

@@ -106,6 +106,25 @@ async fn one_heard_since_a_person_took_it_breaks_the_rule() {
     }
 }
 
+/// Heard on the way as a person drives it, in reach as the person took it or not, it is
+/// brought on from there and left with no word of it. Near where it was heard the fleet had
+/// to keep others off.
+#[tokio::test(start_paused = true)]
+async fn one_last_heard_in_a_persons_hands_is_unforeseen_where_it_is_brought_on_to() {
+    for out_of_reach in [false, true] {
+        for (left_at, found) in [(BROUGHT_TO, Found::Unforeseen), ((7.2, 0.0), Found::Broken)] {
+            let crash = Crash::new();
+            crash.witness.is_taken_over(crash.moved, out_of_reach);
+            tokio::time::advance(Duration::from_secs(1)).await;
+            crash.says((6.0, 0.0), Some((6.0, 0.0)));
+            tokio::time::advance(Duration::from_secs(1)).await;
+            crash.witness.step(crash.moved, left_at, None);
+            crash.witness.is_given_back(crash.moved);
+            assert_eq!(crash.found_at(left_at), found, "{out_of_reach} {left_at:?}");
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn one_never_heard_breaks_the_rule() {
     let crash = Crash::new();

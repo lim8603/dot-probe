@@ -5,14 +5,6 @@ use super::*;
 /// 2026-12-29 00:00 UTC.
 const MIDNIGHT: i64 = 1_798_502_400_000;
 
-fn layout(hash: &str) -> Arc<BundleRef> {
-    Arc::new(BundleRef {
-        kind: "layout".to_owned(),
-        map: "floor".to_owned(),
-        hash: hash.to_owned(),
-    })
-}
-
 /// A robot at `(x, 0)` at `wall_ms`, over `medium` with `signal_dbm`.
 fn heard(
     robot_id: Uuid,
@@ -24,7 +16,7 @@ fn heard(
     SignalNote {
         robot_id,
         wall_ms,
-        layout: layout("one"),
+        map: "one".into(),
         at: (x, 0.0),
         medium,
         said: SignalSaid::Heard {
@@ -315,20 +307,20 @@ fn a_zone_is_new_once() {
         low_dbm: None,
     };
     let mut seen = SeenZones::default();
-    assert!(!seen.knows(&layout("one")));
-    seen.start(layout("one"), &[zone(&[(0, 0)])]);
-    assert!(seen.knows(&layout("one")));
+    assert!(!seen.knows("one"));
+    seen.start("one".into(), &[zone(&[(0, 0)])]);
+    assert!(seen.knows("one"));
     let far = zone(&[(9, 9)]);
     assert_eq!(seen.note(&[zone(&[(0, 0), (1, 0)]), far.clone()]), [far]);
     assert_eq!(seen.note(&[zone(&[(1, 0), (2, 0)])]), []);
     assert_eq!(seen.note(&[]), []);
     assert_eq!(seen.note(&[zone(&[(9, 9)])]), []);
-    seen.start(layout("two"), &[]);
-    assert!(!seen.knows(&layout("one")));
+    seen.start("two".into(), &[]);
+    assert!(!seen.knows("one"));
     assert_eq!(seen.note(&[zone(&[(0, 0)])]).len(), 1);
 }
 
-/// The gap of a robot that was off, and one of a fleet with no layout, mark no spot.
+/// The gap of a robot that was off, and one of a fleet with no map, mark no spot.
 #[test]
 fn a_drop_marks_where_the_robot_was_last_heard() {
     let drop = LinkDrop {
@@ -338,7 +330,7 @@ fn a_drop_marks_where_the_robot_was_last_heard() {
         from: (3.0, 4.0),
         to: (9.0, 4.0),
         link_before: None,
-        layout: Some(layout("one")),
+        map: Some("one".into()),
         rebooted: false,
     };
     let note = SignalNote::of_drop(&drop).expect("a spot");
@@ -350,9 +342,6 @@ fn a_drop_marks_where_the_robot_was_last_heard() {
         ..drop.clone()
     };
     assert_eq!(SignalNote::of_drop(&off), None);
-    let nowhere = LinkDrop {
-        layout: None,
-        ..drop
-    };
+    let nowhere = LinkDrop { map: None, ..drop };
     assert_eq!(SignalNote::of_drop(&nowhere), None);
 }

@@ -11,7 +11,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use probe_world::BundleRef;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -172,12 +171,12 @@ async fn write(ledger: &Ledger, map: &SignalMap, batch: &SignalBatch) -> Result<
 /// made, and deletes what is past its keep.
 async fn round(ledger: Ledger, links: KeeperLinks, mut kept: Kept) -> Kept {
     if let Some(batch) = kept.waiting.take() {
-        let layout = links.map.layout();
+        let map = links.map.map_id();
         // Read before the batch is in, so the zones it makes are new.
-        if let Some(layout) = layout.clone().filter(|layout| !kept.seen.knows(layout))
-            && let Some(zones) = dead_zones(&ledger, &links, &layout).await
+        if let Some(map) = map.clone().filter(|map| !kept.seen.knows(map))
+            && let Some(zones) = dead_zones(&ledger, &links, &map).await
         {
-            kept.seen.start(layout, &zones);
+            kept.seen.start(map, &zones);
         }
         if let Err(e) = write(&ledger, &links.map, &batch).await {
             if !kept.failing {
@@ -193,8 +192,8 @@ async fn round(ledger: Ledger, links: KeeperLinks, mut kept: Kept) -> Kept {
             tracing::info!("signal map: the ledger takes what is gathered again");
         }
         kept.failing = false;
-        if let Some(layout) = layout.filter(|layout| kept.seen.knows(layout))
-            && let Some(zones) = dead_zones(&ledger, &links, &layout).await
+        if let Some(map) = map.filter(|map| kept.seen.knows(map))
+            && let Some(zones) = dead_zones(&ledger, &links, &map).await
         {
             tell_new(&links, &kept.seen.note(&zones)).await;
         }
@@ -215,14 +214,10 @@ async fn round(ledger: Ledger, links: KeeperLinks, mut kept: Kept) -> Kept {
     kept
 }
 
-/// The dead zones of `layout` over the last days; `None` where they could not
+/// The dead zones of `map` over the last days; `None` where they could not
 /// be read.
-async fn dead_zones(
-    ledger: &Ledger,
-    links: &KeeperLinks,
-    layout: &Arc<BundleRef>,
-) -> Option<Vec<Zone>> {
-    let asked = SignalMap::last_days(Arc::clone(layout), JUDGED_DAYS, clock::wall_ms());
+async fn dead_zones(ledger: &Ledger, links: &KeeperLinks, map: &Arc<str>) -> Option<Vec<Zone>> {
+    let asked = SignalMap::last_days(Arc::clone(map), JUDGED_DAYS, clock::wall_ms());
     let read = in_time(ledger.signal_cells(&asked, links.map.settings.cell_mm)).await;
     let cells = match read {
         Ok(cells) => cells,

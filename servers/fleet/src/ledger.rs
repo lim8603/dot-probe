@@ -1158,7 +1158,7 @@ impl Ledger {
         sqlx::query(
             "INSERT INTO ledger.link_drops \
              (robot_id, started_at, duration_ms, from_x, from_y, to_x, to_y, \
-              medium, signal_dbm, quality_db, attach_id, layout_hash, rebooted) \
+              medium, signal_dbm, quality_db, attach_id, map_id, rebooted) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
         )
         .bind(drop.robot_id)
@@ -1172,7 +1172,7 @@ impl Ledger {
         .bind(link.and_then(|l| l.signal_dbm))
         .bind(link.and_then(|l| l.quality_db))
         .bind(link.and_then(|l| l.attach_id.clone()))
-        .bind(drop.layout.as_ref().map(|layout| layout.hash.as_str()))
+        .bind(drop.map.as_deref())
         .bind(drop.rebooted)
         .execute(&self.pool)
         .await?;

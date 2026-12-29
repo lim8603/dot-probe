@@ -584,8 +584,8 @@ struct RobotActor {
     command_rx: mpsc::Receiver<Command>,
     /// The way the robot is let drive.
     way_rx: watch::Receiver<Vec<Stretch>>,
-    /// The layout the fleet runs on.
-    layout_rx: watch::Receiver<Option<Arc<probe_world::BundleRef>>>,
+    /// The map the fleet runs on.
+    map_rx: watch::Receiver<Option<String>>,
     /// The place to send the robot.
     pose_rx: watch::Receiver<Option<PoseOrder>>,
     /// The request the robot was sent last and what it says to it.
@@ -854,9 +854,9 @@ impl RobotActor {
             let way = self.way_rx.borrow_and_update().clone();
             self.session.is_let_drive(way);
         }
-        if self.layout_rx.has_changed().unwrap_or(false) {
-            let layout = self.layout_rx.borrow_and_update().clone();
-            self.session.set_layout(layout);
+        if self.map_rx.has_changed().unwrap_or(false) {
+            let map = self.map_rx.borrow_and_update().clone();
+            self.session.set_map(map);
         }
         self.tend_pose();
         self.session
@@ -1073,8 +1073,8 @@ pub struct FleetRuntime {
     /// Written by whoever keeps the counters, read by the tick for the alarm.
     counters_backlog_tx: Option<watch::Sender<crate::fleet_core::CountersBacklog>>,
     counters_backlog_rx: watch::Receiver<crate::fleet_core::CountersBacklog>,
-    /// The layout the fleet runs on, for the robots' Actors and the signal map.
-    layout_tx: watch::Sender<Option<Arc<probe_world::BundleRef>>>,
+    /// The map the fleet runs on, for the robots' Actors and the signal map.
+    map_tx: watch::Sender<Option<String>>,
     link_drops_tx: mpsc::Sender<crate::link_drops::LinkDrop>,
     /// Taken once by whoever keeps the link drops for the dead-spot map.
     link_drops_rx: Option<mpsc::Receiver<crate::link_drops::LinkDrop>>,
@@ -1713,7 +1713,7 @@ impl FleetRuntime {
             counters_rx: Some(counters_rx),
             counters_backlog_tx: Some(counters_backlog_tx),
             counters_backlog_rx,
-            layout_tx: watch::channel(None).0,
+            map_tx: watch::channel(None).0,
             link_drops_tx,
             link_drops_rx: Some(link_drops_rx),
             signal_notes_tx,
@@ -1835,23 +1835,21 @@ impl FleetRuntime {
         }
     }
 
-    /// Tells each robot's Actor and the signal map the layout the fleet runs on,
+    /// Tells each robot's Actor and the signal map the map the fleet runs on,
     /// where that changed.
-    fn tell_layout(&self) {
-        let layout = self.core.layout();
-        self.layout_tx.send_if_modified(|told| {
-            let changed = told.as_deref() != layout;
-            if changed {
-                *told = layout.cloned().map(Arc::new);
-            }
+    fn tell_map(&self) {
+        let map = self.core.layout().map(|layout| layout.map.clone());
+        self.map_tx.send_if_modified(|told| {
+            let changed = *told != map;
+            *told = map;
             changed
         });
     }
 
-    /// The layout the fleet runs on, now and as it changes.
+    /// The map the fleet runs on, now and as it changes.
     #[must_use]
-    pub fn layout_told(&self) -> watch::Receiver<Option<Arc<probe_world::BundleRef>>> {
-        self.layout_tx.subscribe()
+    pub fn map_told(&self) -> watch::Receiver<Option<String>> {
+        self.map_tx.subscribe()
     }
 
     /// Drop a reserved swap and keep the current world. Returns the hash that was
@@ -2513,7 +2511,7 @@ impl FleetRuntime {
     /// and before the world its way lies on is in. Each hears of the map of that world first,
     /// which a place has to be on.
     fn tell_where_known(&mut self) {
-        self.tell_layout();
+        self.tell_map();
         self.known_untold = self.handles.iter().map(|handle| handle.robot_id).collect();
         self.tell_where_untold();
     }
@@ -3969,9 +3967,9 @@ impl FleetRuntime {
     pub fn register_robot(&mut self, mut session: RobotSession) -> Uuid {
         let robot_id = session.robot_id();
         session.was_on(self.core.known_of(robot_id), self.core.new_place_after());
-        self.tell_layout();
-        let layout_rx = self.layout_tx.subscribe();
-        session.set_layout(layout_rx.borrow().clone());
+        self.tell_map();
+        let map_rx = self.map_tx.subscribe();
+        session.set_map(map_rx.borrow().clone());
         if self.handles.iter().any(|h| h.robot_id == robot_id) {
             tracing::warn!(%robot_id, "robot is already registered — the second session is dropped");
             return robot_id;
@@ -4017,7 +4015,7 @@ impl FleetRuntime {
             signal_lost: Arc::clone(&self.signal_lost),
             command_rx,
             way_rx,
-            layout_rx,
+            map_rx,
             pose_rx,
             pose: None,
             pose_answers_tx: self.pose_answers_tx.clone(),
