@@ -75,6 +75,18 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('has a payload of an order of several settled first, and sent elsewhere only where that can be pressed', () => {
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const t = tOf(lng);
+      const params = { order: 'W-1', expected: 'C-1', read: 'C-2', variant: 'not_one_drop', put_away_at: 'P-9' };
+      const said = alarmSentence(t, 'order_payload_id_mismatch', params, 'server text')!;
+      const [settle, send] = [{ ko: '정리해 주세요', en: 'settle it', zh: '中处理' }[lng], t('held.redirect.action')];
+      expect(said.indexOf(settle), lng).toBeGreaterThan(-1);
+      expect(said.indexOf(send), lng).toBeGreaterThan(said.indexOf(settle));
+      expect(said, lng).toContain({ ko: '여럿', en: 'several payloads', zh: '多个载荷' }[lng]);
+    }
+  });
+
   it('says a robot is still at an earlier cancel, whoever sent it and whenever', () => {
     const restart = { ko: /다시 켜|재시작/, en: /restart/, zh: /重新启动/ } as const;
     for (const lng of ['ko', 'en', 'zh'] as const) {

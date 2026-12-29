@@ -429,7 +429,7 @@
       "order_payload_id_mismatch_port_unusable": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 整理端口 {{put_away_at}} 已关闭或机器人不能停在该处，机器人正在等待。请指定送往处或进行处理",
       "order_payload_id_mismatch_cannot_put_down": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 该机器人无法在整理端口 {{put_away_at}} 放下载荷，机器人正在等待。请指定送往处或进行处理",
       "order_payload_id_mismatch_no_way": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 没有通往整理端口 {{put_away_at}} 的路径，机器人正在等待。请指定送往处或进行处理",
-      "order_payload_id_mismatch_not_one_drop": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 该订单还有其他作业，无法运到整理端口，机器人正在等待。请指定送往处或进行处理",
+      "order_payload_id_mismatch_not_one_drop": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 该订单涉及多个载荷或还有其他作业，无法运到整理端口，机器人正在等待。请在「异常等待」中处理；若「改送他处」可点击，也可指定送往处",
       "order_payload_id_mismatch_not_aboard": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 无法确定载荷是否在机器人上，不能运到整理端口，机器人正在等待。请指定送往处或进行处理",
       "order_payload_id_mismatch_held_otherwise": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 机器人因其他原因停下，不会自行前往整理端口。请指定送往处或进行处理",
       "order_payload_id_mismatch_stopped_on_the_way": "订单 {{order}} 的机器人载上了其他载荷（订单 {{expected}} · 读取 {{read}}）— 在运往整理端口 {{put_away_at}} 的途中停下。请指定送往处或进行处理",
@@ -781,7 +781,7 @@
         "port_unusable": "整理端口已关闭，或机器人不能停在该处",
         "cannot_put_down": "该机器人无法在整理端口放下载荷",
         "no_way": "没有通往整理端口的路径",
-        "not_one_drop": "除放下载荷外还有未完成的作业",
+        "not_one_drop": "该订单涉及多个载荷，或除放下载荷外还有未完成的作业",
         "not_aboard": "未确认载荷是否在机器人上",
         "held_otherwise": "机器人因其他原因停车",
         "stopped_on_the_way": "在前往整理端口途中停下"
