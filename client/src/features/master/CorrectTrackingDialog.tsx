@@ -19,16 +19,20 @@ import type { PlaceNames } from './usePlaceNames';
 
 type PayloadInstance = components['schemas']['PayloadInstance'];
 
-const INT32_MAX = 2_147_483_647;
+/** The most uses the server takes. */
+const MAX_USES = 1_000_000_000;
 
 /**
  * Corrects where a payload unit is and how often it was used, where what the fleets told is not so:
  * somebody moved it by hand, or a use was missed. Only what was changed is sent, and the fleets go on
  * from there.
+ *
+ * Where the unit changed while the dialog stood open, the server refuses the correction. The dialog
+ * then shows the unit as it is now, and what was typed goes: it was meant for the values before.
  */
 export default function CorrectTrackingDialog({
-  row,
-  etag,
+  row: opened,
+  etag: openedEtag,
   names,
   onClose,
   onDone,
@@ -40,10 +44,11 @@ export default function CorrectTrackingDialog({
   onDone: (row: PayloadInstance) => void;
 }) {
   const { t } = useTranslation('solution');
-  const { t: tc } = useTranslation('common');
+  const [{ row, etag }, setRead] = useState({ row: opened, etag: openedEtag });
   const [values, setValues] = useState<TrackingValues>(() => trackingValues(row));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reread, setReread] = useState(false);
   const onSite = isOnSite(values.kind);
   const { doc } = useOverlayDocument(onSite && values.solutionId ? values.solutionId : undefined);
   const places = useMemo<PickOption[]>(
@@ -58,8 +63,8 @@ export default function CorrectTrackingDialog({
   const usage = values.usage.trim();
   const usageError = !/^\d+$/.test(usage)
     ? t('payloads.instances.validation.integer')
-    : Number(usage) > INT32_MAX
-      ? t('payloads.instances.validation.tooLarge', { max: INT32_MAX })
+    : Number(usage) > MAX_USES
+      ? t('payloads.instances.validation.tooLarge', { max: MAX_USES })
       : null;
   const change = usageError === null ? trackingChange(row, values) : null;
   const why =
@@ -71,6 +76,18 @@ export default function CorrectTrackingDialog({
         : null);
 
   const set = (next: Partial<TrackingValues>) => setValues((now) => ({ ...now, ...next }));
+  const failed = async (err: unknown) => {
+    const says = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+    if (!(err instanceof ApiError) || (err.status !== 409 && err.status !== 412)) return says(err);
+    try {
+      const now = await apiClient.getWithMeta<PayloadInstance>(`/payload-instances/${row.id}`);
+      setRead({ row: now.data, etag: now.etag });
+      setValues(trackingValues(now.data));
+      setReread(true);
+    } catch (e) {
+      says(e);
+    }
+  };
   return (
     <FormDialogFrame
       open
@@ -82,18 +99,11 @@ export default function CorrectTrackingDialog({
         if (why || !change) return;
         setBusy(true);
         setError(null);
+        setReread(false);
         apiClient
           .put<PayloadInstance>(`/payload-instances/${row.id}/tracking`, change, { ifMatch: etag ?? undefined })
           .then(onDone)
-          .catch((err: unknown) =>
-            setError(
-              err instanceof ApiError && err.status === 412
-                ? tc('crud.conflictTitle')
-                : err instanceof Error
-                  ? err.message
-                  : String(err),
-            ),
-          )
+          .catch(failed)
           .finally(() => setBusy(false));
       }}
       onClose={onClose}
@@ -101,7 +111,13 @@ export default function CorrectTrackingDialog({
       submitLabel={t('payloads.instances.correct.submit')}
       submitDisabled={why !== null}
       submitWhy={why ?? undefined}
-      banner={error ? <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert> : undefined}
+      banner={
+        error ? (
+          <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>
+        ) : reread ? (
+          <Alert severity="warning" data-tracking-reread sx={{ mb: 2 }}>{t('payloads.instances.correct.reread')}</Alert>
+        ) : undefined
+      }
     >
       <TextField
         select

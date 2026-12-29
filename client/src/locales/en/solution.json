@@ -1703,6 +1703,7 @@
         "submit": "Correct",
         "usageHelp": "How often it was used so far. Each time a robot puts it down from here on is added",
         "givePlace": "Pick where it is",
+        "reread": "A robot moved the unit or somebody changed it meanwhile. These are the new values: check them and correct again",
         "unchanged": "Nothing was changed",
         "done": "{{serial}} · corrected"
       },

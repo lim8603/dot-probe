@@ -232,7 +232,7 @@ test('payload unit - its place and uses are listed, and a person corrects each a
   await dialog.locator('[data-usage-count]').fill('1');
   const sent = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith(`/${id}/tracking`));
   await submit.click();
-  expect((await sent).postDataJSON()).toEqual({ usage_count: 1 });
+  expect((await sent).postDataJSON()).toEqual({ usage_count: 1, seen_usage_count: 3 });
   await expect(dialog).toBeHidden();
   expect(await unit()).toMatchObject({ usage_count: 1, place_kind: 'unknown', place_id: '창고 뒤편' });
 
@@ -253,13 +253,39 @@ test('payload unit - its place and uses are listed, and a person corrects each a
   await expect(row.getByTitle(new RegExp(`^포트 ${label} · .*BATT-50`))).toBeVisible();
   expect(await unit()).toMatchObject({ usage_count: 1, place_kind: 'port', place_id: label });
 
+  // Used and moved while the dialog is open: neither is written over, and the dialog shows them.
+  await correct.click();
+  await dialog.locator('[data-usage-count]').fill('5');
+  const read = await unit();
+  const meanwhile = await request.put(`/api/v1/payload-instances/${id}/tracking`, {
+    ...auth,
+    data: {
+      usage_count: 2,
+      seen_usage_count: 1,
+      place: { kind: 'unknown', id: '검사실' },
+      seen_last_tracked_at: read.last_tracked_at,
+    },
+  });
+  expect(meanwhile.status()).toBe(200);
+  await submit.click();
+  await expect(dialog.locator('[data-tracking-reread]')).toBeVisible();
+  await expect(dialog.locator('[data-usage-count]')).toHaveValue('2');
+  await expect(dialog.locator('[data-place-id]')).toHaveValue('검사실');
+  await expect(submit).toBeDisabled();
+  expect(await unit()).toMatchObject({ usage_count: 2, place_id: '검사실' });
+  await dialog.locator('[data-usage-count]').fill('1');
+  await dialog.locator('[data-place-id]').fill('창고');
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  expect(await unit()).toMatchObject({ usage_count: 1, place_kind: 'unknown', place_id: '창고' });
+
   // Saving the registration sends neither.
   await row.getByRole('button', { name: '편집' }).click();
   await dialog.getByLabel('최대 사용횟수').fill('9');
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
   await expect(row).toContainText('1 / 9');
-  expect(await unit()).toMatchObject({ usage_count: 1, place_kind: 'port', place_id: label, max_usage: 9 });
+  expect(await unit()).toMatchObject({ usage_count: 1, place_kind: 'unknown', place_id: '창고', max_usage: 9 });
 });
 
 test('payload type - a save keeps what the screen did not change, and the exposure limit and the answer to a cancel are set and cleared', async ({

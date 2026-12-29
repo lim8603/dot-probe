@@ -58,8 +58,9 @@ export function isPlaceGiven(values: TrackingValues): boolean {
 
 /**
  * What `values` change of `row`, or null where nothing does. Each part goes only if it was changed:
- * the fleets may have moved or used the unit since the form was opened, and a part sent back as it was
- * would undo that.
+ * the fleets may have moved or used the unit since `row` was read, and a part sent back as it was would
+ * undo that. With each goes what the person saw, by which the server refuses to write over newer news.
+ * The time seen goes back as the very text it came in: a `Date` would cut its microseconds.
  */
 export function trackingChange(row: PayloadInstance, values: TrackingValues): CorrectPayloadTracking | null {
   const was = trackingValues(row);
@@ -71,7 +72,8 @@ export function trackingChange(row: PayloadInstance, values: TrackingValues): Co
   return {
     ...(moved && {
       place: { kind: values.kind, id: id || null, solution_id: isOnSite(values.kind) ? values.solutionId : null },
+      seen_last_tracked_at: row.last_tracked_at ?? null,
     }),
-    ...(counted && { usage_count: Number(values.usage) }),
+    ...(counted && { usage_count: Number(values.usage), seen_usage_count: row.usage_count }),
   };
 }
