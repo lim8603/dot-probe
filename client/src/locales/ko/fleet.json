@@ -318,6 +318,7 @@
       "EQUIPMENT_PAUSED": "설비가 신호 교환 단계를 일시정지했습니다",
       "PERCEPTION_TARGET_DETECTED": "인식이 경로 위 물체를 감지해 속도를 낮춥니다",
       "FLEET_LINK_LOST": "관제와 몇 초 넘게 연결되지 않습니다(끊긴 동안 감속 · 허가받은 구간 끝에서 멈춰 다시 연결을 기다림)",
+      "signal_dead_zone_found": "새 무선 음영 구역이 생겼습니다 — {{medium}} · 위치 {{x}}, {{y}} m · 넓이 {{area_m2}} m²",
       "order_deadline_exceeded": "주문 {{order}} 이(가) 운반물 노출 기한을 넘겼습니다",
       "order_partially_completed": "주문 {{order}} 이(가) 일부만 완료됐습니다",
       "order_failed": "주문 {{order}} 이(가) 실패했습니다",
@@ -647,6 +648,41 @@
   "cancelReached": {
     "BeforeStart": "시작 전",
     "InFlight": "작업 중"
+  },
+  "signalMap": {
+    "title": "무선 신호 지도",
+    "close": "무선 신호 지도 끄기",
+    "fold": "설명과 목록",
+    "period": "기간",
+    "days": "{{count}}일",
+    "medium": "매체",
+    "media": {
+      "wifi": "Wi-Fi",
+      "cellular": "셀룰러",
+      "unknown": "매체 모름"
+    },
+    "grade": {
+      "good": "양호",
+      "weak": "약함",
+      "bad": "나쁨",
+      "dead": "음영",
+      "unknown": "신호 모름"
+    },
+    "bare": "표식이 없는 곳은 로봇이 가지 않은 곳입니다",
+    "leftOut": "칸이 너무 많아 신호가 좋은 {{n}}칸은 그리지 않았습니다",
+    "since": "{{since}}부터 모음 · {{minutes}}분마다 더해짐",
+    "nothingYet": "아직 모은 신호가 없습니다 · {{minutes}}분마다 더해짐",
+    "drops": "보고가 끊긴 자리",
+    "dropsNewest": "보고가 끊긴 자리 (새것부터 {{n}}개)",
+    "zones": "음영 구역 {{n}}",
+    "noZones": "음영 구역이 없습니다",
+    "zonesUnknown": "신호가 모이면 여기에 나옵니다",
+    "zoneDrops": "시간당 {{rate}}번 끊김 · 로봇 {{robots}}대",
+    "zoneBySignal": "끊긴 적 없음 · 신호가 매우 약함",
+    "loading": "불러오는 중…",
+    "noAnswer": "관제가 답하지 않습니다",
+    "noSession": "관제에 물을 로그인 정보가 없습니다",
+    "stale": "새로 읽지 못해 앞서 읽은 지도입니다: {{reason}}"
   },
   "orderList": {
     "priority": "우선순위",

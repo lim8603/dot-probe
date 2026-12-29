@@ -318,6 +318,7 @@
       "EQUIPMENT_PAUSED": "The equipment paused the handshake stage under way",
       "PERCEPTION_TARGET_DETECTED": "Perception sees a target; the robot slows and warns",
       "FLEET_LINK_LOST": "The link to the fleet server has been down for more than a few seconds (the robot slows while it lasts and stops at the end of its cleared path to wait for it)",
+      "signal_dead_zone_found": "A new wireless dead zone — {{medium}} · at {{x}}, {{y}} m · {{area_m2}} m²",
       "order_deadline_exceeded": "Order {{order}} passed its payload exposure deadline",
       "order_partially_completed": "Order {{order}} was only partly completed",
       "order_failed": "Order {{order}} failed",
@@ -647,6 +648,41 @@
   "cancelReached": {
     "BeforeStart": "before it started",
     "InFlight": "under way"
+  },
+  "signalMap": {
+    "title": "Wireless signal map",
+    "close": "Turn the signal map off",
+    "fold": "Details and list",
+    "period": "Period",
+    "days": "{{count}} d",
+    "medium": "Medium",
+    "media": {
+      "wifi": "Wi-Fi",
+      "cellular": "Cellular",
+      "unknown": "Medium unknown"
+    },
+    "grade": {
+      "good": "Good",
+      "weak": "Weak",
+      "bad": "Bad",
+      "dead": "Dead",
+      "unknown": "Signal unknown"
+    },
+    "bare": "No mark: no robot has been there",
+    "leftOut": "Too many cells: {{n}} with a good signal are not drawn",
+    "since": "Gathered since {{since}} · added to every {{minutes}} min",
+    "nothingYet": "Nothing gathered yet · added to every {{minutes}} min",
+    "drops": "Where reports broke off",
+    "dropsNewest": "Where reports broke off (newest {{n}})",
+    "zones": "Dead zones: {{n}}",
+    "noZones": "No dead zones",
+    "zonesUnknown": "They show here once signals are gathered",
+    "zoneDrops": "{{rate}} drops an hour · {{robots}} robot(s)",
+    "zoneBySignal": "Never broke off · signal very weak",
+    "loading": "Loading…",
+    "noAnswer": "The fleet does not answer",
+    "noSession": "No sign-in to ask the fleet with",
+    "stale": "Could not read it anew, so this is the map read before: {{reason}}"
   },
   "orderList": {
     "priority": "Priority",

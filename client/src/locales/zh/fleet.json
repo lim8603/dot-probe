@@ -318,6 +318,7 @@
       "EQUIPMENT_PAUSED": "设备暂停了进行中的交握步骤",
       "PERCEPTION_TARGET_DETECTED": "感知检测到目标，机器人降速并发出警告",
       "FLEET_LINK_LOST": "与管控服务器的连接已中断数秒以上（中断期间降速，在已放行区段末端停车等待重新连接）",
+      "signal_dead_zone_found": "发现新的无线盲区 — {{medium}} · 位置 {{x}}, {{y}} m · 面积 {{area_m2}} m²",
       "order_deadline_exceeded": "订单 {{order}} 已超过载荷暴露期限",
       "order_partially_completed": "订单 {{order}} 仅部分完成",
       "order_failed": "订单 {{order}} 失败",
@@ -647,6 +648,41 @@
   "cancelReached": {
     "BeforeStart": "开始前",
     "InFlight": "执行中"
+  },
+  "signalMap": {
+    "title": "无线信号地图",
+    "close": "关闭无线信号地图",
+    "fold": "说明和列表",
+    "period": "期间",
+    "days": "{{count}} 天",
+    "medium": "介质",
+    "media": {
+      "wifi": "Wi-Fi",
+      "cellular": "蜂窝",
+      "unknown": "介质未知"
+    },
+    "grade": {
+      "good": "良好",
+      "weak": "弱",
+      "bad": "差",
+      "dead": "盲区",
+      "unknown": "信号未知"
+    },
+    "bare": "没有标记的地方是机器人未到过的地方",
+    "leftOut": "单元格过多，未绘制信号良好的 {{n}} 格",
+    "since": "自 {{since}} 起收集 · 每 {{minutes}} 分钟更新",
+    "nothingYet": "尚未收集到信号 · 每 {{minutes}} 分钟更新",
+    "drops": "报告中断的位置",
+    "dropsNewest": "报告中断的位置（最新 {{n}} 个）",
+    "zones": "盲区 {{n}}",
+    "noZones": "没有盲区",
+    "zonesUnknown": "收集到信号后显示在此处",
+    "zoneDrops": "每小时中断 {{rate}} 次 · {{robots}} 台机器人",
+    "zoneBySignal": "未曾中断 · 信号极弱",
+    "loading": "加载中…",
+    "noAnswer": "管控未应答",
+    "noSession": "没有可用于查询管控的登录信息",
+    "stale": "无法重新读取，显示的是之前读取的地图：{{reason}}"
   },
   "orderList": {
     "priority": "优先级",
