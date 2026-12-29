@@ -1209,7 +1209,10 @@ pub(crate) fn build_update(
     let orders = runtime
         .recent_orders()
         .chain(runtime.orders())
-        .map(|record| order_live(record, runtime.cancel_waits_for(record)))
+        .map(|record| {
+            let identity = runtime.payload_identity(record);
+            order_live(record, runtime.cancel_waits_for(record), identity)
+        })
         .collect();
 
     let zones = runtime
@@ -1254,6 +1257,7 @@ pub(crate) fn build_update(
 fn order_live(
     record: &crate::order_manager::OrderRecord,
     cancel_waits_for: Option<crate::wire::CancelWaitsFor>,
+    identity: Option<probe_host_interface::HostPayloadIdentity>,
 ) -> crate::wire::OrderLive {
     let order = record.order();
     let spec = order.spec();
@@ -1281,6 +1285,7 @@ fn order_live(
             .map(|(_, _, p)| p.to_owned())
             .unwrap_or_default(),
         payload_id: spec.payload_id.clone(),
+        payload_identity: identity.map(Into::into),
         priority: spec.priority.into(),
         priority_by: record.priority_by(),
         mission_ids: record
@@ -8561,7 +8566,7 @@ mod order_stream_tests {
             orders.accept(order, "MES-1", None);
             let live = |orders: &OrderManager| {
                 let record = orders.records().first().expect("the order");
-                serde_json::to_value(order_live(record, None)).expect("JSON")
+                serde_json::to_value(order_live(record, None, None)).expect("JSON")
             };
             assert!(live(&orders).get("cancel_refusal").is_none());
             orders.note_cancel_refused(id, reason, 1_700_000_000_000);

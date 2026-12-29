@@ -1197,6 +1197,11 @@ pub struct OrderLive {
     /// The identifier of the payload the order moves, when it names one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payload_id: Option<String>,
+    /// Which payload the order names and which one its robot took on. Absent for an order that
+    /// names none and of which none was read, and for one that ended a while ago, whose
+    /// missions the fleet holds no more: the ledger keeps what was read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payload_identity: Option<HeldPayloadIdentity>,
     /// How urgent it is: `0` low, `1` normal, `2` high, `3` urgent.
     pub priority: u32,
     /// Who set the priority it has: the order itself, the upstream or a person

@@ -5853,6 +5853,17 @@
             ],
             "description": "The identifier of the payload the order moves, when it names one."
           },
+          "payload_identity": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HeldPayloadIdentity",
+                "description": "Which payload the order names and which one its robot took on. Absent for an order that\nnames none and of which none was read, and for one that ended a while ago, whose\nmissions the fleet holds no more: the ledger keeps what was read."
+              }
+            ]
+          },
           "payload_type": {
             "type": "string",
             "description": "Payload type identifier."

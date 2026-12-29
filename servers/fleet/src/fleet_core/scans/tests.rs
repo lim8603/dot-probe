@@ -322,14 +322,18 @@ fn the_report_that_ends_an_order_says_what_was_read() {
     }
     let told = last(&host);
     assert_eq!(told.state, HostOrderState::Completed);
+    let wrong = identity(Some("C-1"), Some("C-2"), Some(HostIdentityState::Mismatch));
     assert_eq!(
         told.payload_identity,
-        Some(identity(
-            Some("C-1"),
-            Some("C-2"),
-            Some(HostIdentityState::Mismatch)
-        )),
+        Some(wrong.clone()),
         "carried on as the site says, the wrong payload completes its order"
+    );
+    let record = core.orders()[0].clone();
+    assert_eq!(core.live_payload_identity(&record), Some(wrong));
+    let other = FleetCore::live_payload_identity(&reading().0, &record);
+    assert_eq!(
+        other, None,
+        "its missions gone, nothing is said of a reading"
     );
     assert_eq!(core.orders()[0].order().state(), OrderState::Completed);
 }
