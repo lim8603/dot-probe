@@ -359,6 +359,15 @@ impl FleetCore {
         world.equipment_step(place, direction).ok()?
     }
 
+    /// The mission `robot` has begun and not ended, one held for a person before any other.
+    fn begun_by(&self, robot: Uuid) -> Option<MissionId> {
+        let held = self.held.iter().find(|(_, hold)| hold.robot == robot);
+        held.map(|(mission, _)| *mission).or_else(|| {
+            let mut begun = self.missions.iter().filter(|m| Self::under_way(m));
+            begun.find(|m| self.is_for(m, robot)).map(Mission::id)
+        })
+    }
+
     /// What the fleet knows to be aboard `robot` as `task` starts. See
     /// ADR-099 and [`LoadAboard`].
     ///
@@ -370,6 +379,10 @@ impl FleetCore {
     /// without a load sensor leaves the dock by nothing else. A mission that finished neither yet starts as the robot was left:
     /// laden when its first handover is a drop or the fleet remembers a load,
     /// empty only when [`confirmed_empty`](Self::confirmed_empty).
+    ///
+    /// A move of the fleet's own is judged by the mission the robot is amid, held or not:
+    /// what the fleet remembers of a robot is of the work it ended last, and would call one
+    /// empty that has taken a payload on since.
     ///
     /// Work let go of for a person before any of it was begun
     /// ([`kept_for_robot`](Self::kept_for_robot)) moved no payload: the load is what it was
@@ -384,7 +397,8 @@ impl FleetCore {
                 LoadAboard::Unknown
             }
         };
-        let Some(mission_id) = self.mission_of_task(task) else {
+        let work = self.mission_of_task(task).or_else(|| self.begun_by(robot));
+        let Some(mission_id) = work else {
             return between_orders();
         };
         let Some(mission) = self.missions.iter().find(|m| m.id() == mission_id) else {

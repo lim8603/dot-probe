@@ -9,6 +9,7 @@ use super::super::{
 };
 use crate::host_queue::QueuedHost;
 use crate::order::{CancelRefusalReason, CancelRefused};
+use probe_fleet_interface::LoadAboard;
 use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
 use probe_fleet_interface::handover::features;
 use probe_fleet_interface::{CONTRACT_VERSION, RobotTaskEvent, capability};
@@ -949,4 +950,33 @@ fn a_refused_withdrawal_is_not_taken_once_a_persons_drive_fails() {
         assert!(!told.state.is_final(), "{told:?}");
         assert_eq!(run.core.resume_held(mission), Ok(run.robot));
     }
+}
+
+/// A robot whose work before ended with it empty, by the equipment's word, and that now has
+/// this one's payload aboard.
+fn laden_after_an_empty_end() -> Run {
+    let mut run = Run::new(LadenCancel::RefuseWait);
+    run.core.remember_payload(run.robot, false, None, true);
+    run.until("navigate", 2);
+    run
+}
+
+/// Held with its payload aboard, it is sent to a wait node as one that carries it.
+#[test]
+fn a_robot_held_with_its_payload_is_not_sent_to_wait_as_an_empty_one() {
+    let mut run = laden_after_an_empty_end();
+    run.withdraw("m-1");
+    let sent = (0..20).find_map(|_| run.tick().dispatches.pop());
+    let load = sent.expect("sent to the wait node").spec.load;
+    assert!(matches!(load, LoadAboard::Laden(_)), "{load:?}");
+}
+
+/// So is one amid its work that is given a move of the fleet's own, as one that brings it back
+/// onto the network after people moved it.
+#[test]
+fn a_move_of_the_fleets_own_amid_work_is_not_sent_as_to_an_empty_robot() {
+    let run = laden_after_an_empty_end();
+    assert!(run.core.held().is_empty());
+    let load = run.core.load_at_start(run.robot, Uuid::new_v4());
+    assert!(matches!(load, LoadAboard::Laden(_)), "{load:?}");
 }
