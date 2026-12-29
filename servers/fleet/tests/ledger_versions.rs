@@ -96,6 +96,8 @@ async fn the_previous_versions_statements_still_run_on_a_ledger_this_build_migra
         "INSERT INTO ledger.db_rejoins (host, how, timeline_from, timeline_to, discarded_bytes)          VALUES ('host-b', 'rewind', 1, 2, 0)",
         "SELECT id, host, how, discarded_bytes, detail FROM ledger.db_rejoins          WHERE alarmed_at IS NULL ORDER BY id",
         "UPDATE ledger.db_rejoins SET alarmed_at = now() WHERE id = 1",
+        "INSERT INTO ledger.robot_payload (robot_id, aboard, order_id, actor_sub, actor_role) \
+         VALUES (gen_random_uuid(), true, NULL, NULL, NULL)",
     ] {
         if let Err(e) = sqlx::query(statement).execute(ledger.pool()).await {
             failures.push(format!("{statement}: {e}"));
@@ -104,6 +106,38 @@ async fn the_previous_versions_statements_still_run_on_a_ledger_this_build_migra
     ledger.pool().close().await;
     scratch.drop_now().await;
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// A ledger may have a later migration and lack an earlier one, which a build that numbered it
+/// lower brings: it is applied all the same, and the ledger is whole.
+#[tokio::test]
+async fn a_migration_numbered_below_the_last_one_applied_is_applied_late() {
+    let Some(scratch) = Scratch::new().await else {
+        return;
+    };
+    let ledger = Ledger::connect(&scratch.url).await.unwrap();
+    for undone in [
+        "DROP TABLE ledger.slot_payload",
+        "DELETE FROM _sqlx_migrations WHERE version = 28",
+    ] {
+        sqlx::query(undone).execute(ledger.pool()).await.unwrap();
+    }
+    let newest: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
+        .fetch_one(ledger.pool())
+        .await
+        .unwrap();
+    ledger.pool().close().await;
+    let again = Ledger::connect(&scratch.url).await;
+    let read = match &again {
+        Ok(ledger) => ledger.slot_payloads().await.map_err(|e| e.to_string()),
+        Err(e) => Err(e.to_string()),
+    };
+    if let Ok(ledger) = &again {
+        ledger.pool().close().await;
+    }
+    scratch.drop_now().await;
+    assert!(newest > 28, "{newest}");
+    assert_eq!(read, Ok(Vec::new()));
 }
 
 /// A fleet from before a stop could be one robot's reads the last one alone, and one from

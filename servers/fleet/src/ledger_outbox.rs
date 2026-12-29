@@ -37,7 +37,7 @@ use uuid::Uuid;
 
 use crate::fleet_core::{
     DestinationChange, LedgerOffer, LedgerStamp, OrderLedgerRow, PayloadMark, PriorityChange,
-    SENT_RECORDS, SentToPutAway,
+    SENT_RECORDS, SentToPutAway, SlotMark,
 };
 use crate::host_queue::QueuedHost;
 use crate::ledger::{Actor, EVENT_ORDER_STATUS, Ledger, snake_name};
@@ -89,11 +89,13 @@ pub struct Refused {
     pub orders: HashSet<Uuid>,
     /// The fleet state rows it refuses, by robot and kind.
     pub states: HashSet<(Uuid, String)>,
+    /// The robots with a row of a slot it refuses.
+    pub slots: HashSet<Uuid>,
 }
 
 impl Refused {
     fn is_empty(&self) -> bool {
-        self.orders.is_empty() && self.states.is_empty()
+        self.orders.is_empty() && self.states.is_empty() && self.slots.is_empty()
     }
 }
 
@@ -165,8 +167,10 @@ impl ActEvent {
 pub struct PayloadRow {
     /// The robot.
     pub robot_id: Uuid,
-    /// Whether it carries a payload from here on.
+    /// Whether it carries a payload from here on, in whichever slot.
     pub aboard: bool,
+    /// What the slots it changed hold from here on; none for a robot of one slot.
+    pub slots: Vec<SlotMark>,
     /// The order whose ending made the change.
     pub order_id: Option<Uuid>,
     /// The person who settled it.
@@ -180,7 +184,8 @@ impl From<PayloadMark> for PayloadRow {
         Self {
             robot_id: mark.robot,
             aboard: mark.aboard,
-            order_id: Some(mark.order),
+            slots: mark.slots,
+            order_id: mark.order,
             actor: None,
             done: None,
         }
@@ -272,6 +277,8 @@ pub struct OutboxHandle {
     moves_sent: HashMap<Uuid, HashSet<Uuid>>,
     /// Each fleet state row last sent, by robot and kind.
     state_sent: HashMap<(Uuid, String), StateSent>,
+    /// The tick the last row of a slot of each robot was sent in.
+    slots_sent: HashMap<Uuid, u64>,
     /// Finished orders whose final snapshot the writer committed.
     committed: mpsc::UnboundedReceiver<Uuid>,
     /// Ticks ended so far.
@@ -318,6 +325,9 @@ impl OutboxHandle {
     /// Hand over a change to a robot's payload memory, made since the last
     /// offer: it commits with the next offer's rows.
     pub fn payload(&mut self, row: PayloadRow) {
+        if !row.slots.is_empty() {
+            self.slots_sent.insert(row.robot_id, self.ticks + 1);
+        }
         self.backlog.fetch_add(1, Ordering::Relaxed);
         if self.tx.send(Message::Payload(Box::new(row))).is_err() {
             tracing::warn!("order ledger writer stopped; a robot's payload memory is not recorded");
@@ -521,9 +531,9 @@ impl OutboxHandle {
     }
 
     /// [`offer`](Self::offer) `rows`, then wait up to `within` for the ledger
-    /// to hold them. Returns what it does not hold: the orders and the robots'
-    /// records whose content changed after the last tick it wrote, and those it
-    /// refuses to write. One that has not changed since a written tick is
+    /// to hold them. Returns what it does not hold: the orders, the robots'
+    /// records and their slots whose content changed after the last tick it wrote,
+    /// and those it refuses to write. One that has not changed since a written tick is
     /// held, however far behind the writer is with the rest.
     pub async fn settle(&mut self, rows: Vec<OrderLedgerRow>, within: Duration) -> Unwritten {
         let tick = self.offer(rows);
@@ -548,9 +558,14 @@ impl OutboxHandle {
         let records = records
             .filter(|((_, kind), _)| SENT_RECORDS.contains(&kind.as_str()))
             .filter(|(row, sent)| sent.tick > *tick || refused.states.contains(row));
+        let slots = self.slots_sent.iter();
+        let slots = slots.filter(|(robot, sent)| **sent > *tick || refused.slots.contains(robot));
         Unwritten {
             orders: orders.map(|(order, _)| *order).collect(),
-            robots: records.map(|((robot, _), _)| *robot).collect(),
+            robots: records
+                .map(|((robot, _), _)| *robot)
+                .chain(slots.map(|(robot, _)| *robot))
+                .collect(),
         }
     }
 }
@@ -652,6 +667,7 @@ pub fn spawn_when_connected(
             sent: HashMap::new(),
             moves_sent: HashMap::new(),
             state_sent: HashMap::new(),
+            slots_sent: HashMap::new(),
             committed,
             ticks: 0,
             marks,
@@ -688,9 +704,13 @@ struct Batch {
     /// Robot payload memory changes by the number they were made under, in that
     /// order. A per-order retry commits those an ending order made with that
     /// order, so none is ended with its payload forgotten, and the rest on their
-    /// own. The last row of a robot is what a restart reads, so none is written
-    /// after a newer one of its robot (see [`Self::drop_superseded`]).
+    /// own. The last row of a robot is what a restart reads, and that of each of
+    /// its slots, so none is written after a newer one of the same (see
+    /// [`Self::drop_superseded`]).
     payloads: Vec<(u64, PayloadRow)>,
+    /// The payload changes above whose robot's own row a newer one has overtaken, by
+    /// number: they are written for their slots alone.
+    slots_only: HashSet<u64>,
     /// How many payload changes were numbered.
     payloads_made: u64,
     /// Fleet state rows as they last stood, by robot and kind: a body to
@@ -814,6 +834,7 @@ impl Batch {
             .partition(|(_, p)| p.order_id == Some(order_id));
         part.payloads = mine;
         self.payloads = rest;
+        part.slots_only.clone_from(&self.slots_only);
         part
     }
 
@@ -824,6 +845,7 @@ impl Batch {
         self.payloads.extend(other.payloads);
         self.payloads.sort_by_key(|(made, _)| *made);
         self.payloads_made = self.payloads_made.max(other.payloads_made);
+        self.slots_only.extend(other.slots_only);
         self.states.extend(other.states);
     }
 
@@ -833,6 +855,13 @@ impl Batch {
             + self.acts.len()
             + self.payloads.len()
             + self.states.len()
+    }
+
+    /// The robots with a row of a slot among these.
+    fn robots_with_slots(&self) -> HashSet<Uuid> {
+        let rows = self.payloads.iter().map(|(_, row)| row);
+        let rows = rows.filter(|row| !row.slots.is_empty());
+        rows.map(|row| row.robot_id).collect()
     }
 
     /// Every order this batch touches, in row order first.
@@ -874,6 +903,7 @@ impl Batch {
             .collect();
         for payload in std::mem::take(&mut self.payloads) {
             let part = Self {
+                slots_only: self.slots_only.clone(),
                 payloads: vec![payload],
                 ..Self::default()
             };
@@ -899,15 +929,26 @@ impl Batch {
     }
 
     /// Lets go of each payload change older than one of its robot already
-    /// written, by `written`: the number of the last one written of each robot.
-    /// Written after it, the older would be the robot's last word. Whoever waits
-    /// to hear of its commit hears of none, so a person's is said in the log, the
-    /// one place left that holds it. See ADR-035.
-    fn drop_superseded(&mut self, written: &HashMap<Uuid, u64>) {
-        self.payloads.retain(|(made, row)| {
-            let kept = written
-                .get(&row.robot_id)
-                .is_none_or(|newest| newest < made);
+    /// written, by `written`. Written after it, the older would be the robot's
+    /// last word. Whoever waits to hear of its commit hears of none, so a person's
+    /// is said in the log, the one place left that holds it. See ADR-035.
+    ///
+    /// A slot is overtaken by a newer row of that slot alone: a change with one left
+    /// stays for it, without the row of the whole robot.
+    fn drop_superseded(&mut self, written: &Written) {
+        let slots_only = &mut self.slots_only;
+        self.payloads.retain_mut(|(made, row)| {
+            let robot = row.robot_id;
+            row.slots.retain(|mark| {
+                let slot = (robot, mark.slot.clone());
+                written.slots.get(&slot).is_none_or(|newest| *newest < *made)
+            });
+            let newest = written.robots.get(&robot);
+            let whole = newest.is_none_or(|newest| *newest < *made);
+            if !whole {
+                slots_only.insert(*made);
+            }
+            let kept = whole || !row.slots.is_empty();
             if !kept && let Some(actor) = &row.actor {
                 tracing::error!(
                     "order ledger: robot {}: a person's payload change is not recorded, a later one was written before it: aboard = {}, by {} ({})",
@@ -928,6 +969,28 @@ impl Batch {
         for (order_id, patch) in &self.rows {
             if patch.terminal && patch.snapshot.is_some() {
                 let _ = committed.send(*order_id);
+            }
+        }
+    }
+}
+
+/// The numbers of the last payload changes written while a batch is taken apart.
+#[derive(Default)]
+struct Written {
+    /// By robot.
+    robots: HashMap<Uuid, u64>,
+    /// By robot and slot.
+    slots: HashMap<(Uuid, Option<String>), u64>,
+}
+
+impl Written {
+    fn note(&mut self, payloads: &[(u64, PayloadRow)]) {
+        for (made, row) in payloads {
+            let robot = self.robots.entry(row.robot_id).or_default();
+            *robot = (*robot).max(*made);
+            for mark in &row.slots {
+                let slot = (row.robot_id, mark.slot.clone());
+                self.slots.insert(slot, *made);
             }
         }
     }
@@ -1046,21 +1109,40 @@ async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<
         )
         .await?;
     }
-    for (_, row) in &batch.payloads {
-        sqlx::query(
-            "INSERT INTO ledger.robot_payload (robot_id, aboard, order_id, actor_sub, actor_role)              VALUES ($1, $2, $3, $4, $5)",
-        )
-        .bind(row.robot_id)
-        .bind(row.aboard)
-        .bind(row.order_id)
-        .bind(row.actor.as_ref().map(|a| a.sub.as_str()))
-        .bind(row.actor.as_ref().map(|a| a.role.as_str()))
-        .execute(&mut *tx)
-        .await?;
+    for (made, row) in &batch.payloads {
+        write_payload(&mut tx, row, batch.slots_only.contains(made)).await?;
     }
     write_states(&mut tx, &batch.states).await?;
     tx.commit().await?;
     Ok(seqs)
+}
+
+/// Write what `row` says of the whole robot, unless it is written for its `slots_only`, and
+/// what it says of each slot.
+async fn write_payload(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    row: &PayloadRow,
+    slots_only: bool,
+) -> Result<(), sqlx::Error> {
+    let actor = row.actor.as_ref();
+    let mut summary = None;
+    if !slots_only {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO ledger.robot_payload \
+                 (robot_id, aboard, order_id, actor_sub, actor_role) \
+             VALUES ($1, $2, $3, $4, $5) RETURNING id",
+        )
+        .bind(row.robot_id)
+        .bind(row.aboard)
+        .bind(row.order_id)
+        .bind(actor.map(|a| a.sub.as_str()))
+        .bind(actor.map(|a| a.role.as_str()))
+        .fetch_one(&mut **tx)
+        .await?;
+        summary = Some(id);
+    }
+    let by = (row.order_id, actor);
+    crate::ledger_slots::insert(tx, row.robot_id, summary, &row.slots, by).await
 }
 
 /// Write each fleet state row as it last stood: its body, or deleted.
@@ -1139,16 +1221,12 @@ async fn flush(
                 ..Batch::default()
             };
             let mut last = None;
-            let mut written: HashMap<Uuid, u64> = HashMap::new();
+            let mut written = Written::default();
             for (id, mut part) in batch.take_apart() {
                 part.drop_superseded(&written);
                 match commit(pool, &part, system).await {
                     Ok(seqs) => {
-                        written.extend(
-                            part.payloads
-                                .iter()
-                                .map(|(made, row)| (row.robot_id, *made)),
-                        );
+                        written.note(&part.payloads);
                         publish(pool, host, &part, &seqs).await;
                         part.announce_finished(finished);
                         part.confirm_acts();
@@ -1260,6 +1338,7 @@ async fn run_writer(
                     let refused = Refused {
                         orders: batch.order_ids().into_iter().collect(),
                         states: batch.states.keys().cloned().collect(),
+                        slots: batch.robots_with_slots(),
                     };
                     mark(&marks, ended, refused);
                 }
@@ -1389,6 +1468,7 @@ mod tests {
             sent: HashMap::new(),
             moves_sent: HashMap::new(),
             state_sent: HashMap::new(),
+            slots_sent: HashMap::new(),
             committed,
             ticks: 0,
             marks,
@@ -1528,6 +1608,88 @@ mod tests {
         assert_eq!(unwritten.robots, HashSet::from([steady]));
         mark(&marks, 5, Refused::default());
         assert!(outbox.keeps_up());
+    }
+
+    fn slot(slot: &str, aboard: bool) -> SlotMark {
+        SlotMark {
+            slot: Some(slot.to_owned()),
+            aboard,
+            ..SlotMark::default()
+        }
+    }
+
+    fn change(robot_id: Uuid, order_id: Option<Uuid>, slots: Vec<SlotMark>) -> PayloadRow {
+        PayloadRow {
+            robot_id,
+            aboard: true,
+            slots,
+            order_id,
+            actor: None,
+            done: None,
+        }
+    }
+
+    /// No work goes to a robot while the ledger lacks what one of its slots holds, or refuses
+    /// it: the next run would take the slot for what it was. A robot of one slot is held back
+    /// for nothing it was not before.
+    #[tokio::test]
+    async fn a_robot_is_unwritten_until_the_rows_of_its_slots_are_in() {
+        let (mut outbox, _sent, marks) = handle();
+        let (by_slot, of_one) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        outbox.payload(change(by_slot, None, vec![slot("A1", true)]));
+        outbox.payload(change(of_one, None, Vec::new()));
+        let nothing = LedgerOffer::default;
+        let unwritten = outbox.settle_stamped(nothing(), Duration::ZERO).await;
+        assert_eq!(unwritten.robots, HashSet::from([by_slot]));
+        let refused = Refused {
+            slots: HashSet::from([by_slot]),
+            ..Refused::default()
+        };
+        mark(&marks, 1, refused);
+        assert!(!outbox.keeps_up());
+        let unwritten = outbox.settle_stamped(nothing(), Duration::ZERO).await;
+        assert_eq!(unwritten.robots, HashSet::from([by_slot]));
+        mark(&marks, 2, Refused::default());
+        let unwritten = outbox.settle_stamped(nothing(), Duration::ZERO).await;
+        assert_eq!(unwritten, Unwritten::default());
+    }
+
+    /// A change held back while a newer one of its robot is written stays for the slots the
+    /// newer one said nothing of, without the robot's own row, and is let go with none left.
+    #[test]
+    fn a_change_held_back_is_written_for_the_slots_none_has_spoken_of_since() {
+        let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut batch = Batch::default();
+        for row in [
+            change(robot, None, vec![slot("A1", true), slot("A2", true)]),
+            change(robot, None, vec![slot("A2", true)]),
+            change(other, None, vec![slot("A2", true)]),
+            change(robot, None, vec![slot("A2", false)]),
+        ] {
+            batch.push(Message::Payload(Box::new(row)));
+        }
+        let newest = batch.payloads.pop().expect("the last");
+        let mut written = Written::default();
+        written.note(&[newest]);
+        batch.drop_superseded(&written);
+        let left: Vec<_> = batch
+            .payloads
+            .iter()
+            .map(|(made, row)| (*made, row.robot_id, row.slots.clone()))
+            .collect();
+        assert_eq!(
+            left,
+            [
+                (1, robot, vec![slot("A1", true)]),
+                (3, other, vec![slot("A2", true)]),
+            ]
+        );
+        assert!(
+            batch.slots_only.contains(&1),
+            "its robot's row is overtaken"
+        );
+        assert!(!batch.slots_only.contains(&3));
+        assert_eq!(batch.robots_with_slots(), HashSet::from([robot, other]));
     }
 
     /// Taken apart, what the fleet decided about each robot stands alone, after all that is
@@ -1736,6 +1898,7 @@ mod tests {
             Message::Payload(Box::new(PayloadRow {
                 robot_id: Uuid::new_v4(),
                 aboard: true,
+                slots: Vec::new(),
                 order_id,
                 actor: None,
                 done: None,
@@ -1764,6 +1927,7 @@ mod tests {
             Message::Payload(Box::new(PayloadRow {
                 robot_id,
                 aboard,
+                slots: Vec::new(),
                 order_id,
                 actor: None,
                 done: None,
@@ -1791,7 +1955,11 @@ mod tests {
             ]
         );
         let (_, mut held) = parts.remove(0);
-        held.drop_superseded(&HashMap::from([(robot, 3)]));
+        let written = Written {
+            robots: HashMap::from([(robot, 3)]),
+            ..Written::default()
+        };
+        held.drop_superseded(&written);
         assert_eq!(
             held.payloads
                 .iter()
@@ -1801,7 +1969,7 @@ mod tests {
         );
         assert_eq!(held.rows.len(), 1, "its order is written all the same");
         let (_, mut newer) = parts.remove(1);
-        newer.drop_superseded(&HashMap::from([(robot, 3)]));
+        newer.drop_superseded(&written);
         assert_eq!(newer.payloads.len(), 1);
         held.payloads_made = 4;
         held.absorb(newer);

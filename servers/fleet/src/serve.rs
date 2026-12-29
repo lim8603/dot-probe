@@ -1168,7 +1168,7 @@ pub(crate) fn build_update(
     // The charge cycle lives in the core, not in a robot's reported state, so
     // the roster status has to be joined here.
     let charging: std::collections::HashSet<Uuid> = runtime.charging_robots().into_iter().collect();
-    let carrying = runtime.payload_judgements();
+    let carrying = runtime.payloads_shown();
     let snapshots = runtime.robot_snapshots_with_serial();
     let positions: Vec<(Uuid, f64, f64)> = snapshots
         .iter()
@@ -1206,6 +1206,7 @@ pub(crate) fn build_update(
                         .copied()
                         .map_or(crate::wire::CarryingLive::Absent, Into::into),
                 )
+                .with_deck(runtime.deck_of(snapshot.robot_id))
                 .with_redirect(runtime.redirect_of(snapshot.robot_id).map(|r| {
                     crate::wire::RedirectLive {
                         place: r.place.clone(),
@@ -1611,7 +1612,7 @@ fn apply_settle_command(
             reply,
         } => {
             let done = runtime.settle_payload(robot_id, aboard);
-            if done.is_ok()
+            if let Ok(slots) = &done
                 && let (Some(outbox), Some(ActRecord { actor, done })) = (outbox, record)
             {
                 // Behind what the core marked before it, so the robot's last
@@ -1620,12 +1621,13 @@ fn apply_settle_command(
                 outbox.payload(crate::ledger_outbox::PayloadRow {
                     robot_id,
                     aboard,
+                    slots: slots.clone(),
                     order_id: None,
                     actor,
                     done: Some(done),
                 });
             }
-            let _ = reply.send(done);
+            let _ = reply.send(done.map(drop));
         }
         ServerCommand::ConfirmDoorClosed { door, reply } => {
             let _ = reply.send(runtime.confirm_door_closed(&door));

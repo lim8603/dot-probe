@@ -1394,6 +1394,13 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 > `missing`)으로 세우고, 콘솔은 그 알람을 읽는다(일하는 로봇의 센서는 단계보다
 > 앞서 읽는다). 되감기의 옛 프레임에는 두 칸이 없다.
 >
+> **`deck`(ADR-115 · TASK-219)** — 칸으로 일하는 로봇(`payload.slots` 를 알리고 알린 칸이
+> 모델의 칸과 같음)의 칸마다의 짐. 줄마다 `slot` · `carrying`(관제의 판정 `present` ·
+> `unknown` · `absent`) · `payload_aboard`(주문 사이의 기억) · `load`(그 칸의 센서) ·
+> `payload_type` · `payload_id`. 다른 로봇에는 칸이 없고 위의 두 칸이 전부다. 알린 칸이
+> 모델의 칸과 다르면 `robot_deck_mismatch` 알람(`params.robot_only` · `model_only`)이 서고
+> 그 로봇은 칸 하나짜리로 다룬다.
+>
 > **`pose_request` · `pose_blocked`(ADR-011)** — 사람이 이 로봇에 마지막으로 보낸 자리와
 > 로봇의 답(§5.3.6). `state` = `sent`(답을 기다림) · `working`(로봇이 잡는 중 · VDA5050
 > 만) · `taken` · `refused` · `no_answer`(보낸 때부터 10 초 · `working` 이면 60 초).

@@ -14,7 +14,7 @@ use crate::payload_moves::{MoveKind, MovePlace, PayloadMove};
 use crate::task::{Task, TaskState};
 
 /// The steps of `mission` in the order they are done.
-fn steps(mission: &Mission) -> impl DoubleEndedIterator<Item = &Task> {
+pub(super) fn steps(mission: &Mission) -> impl DoubleEndedIterator<Item = &Task> {
     let order = mission.dag().topological_order().unwrap_or_default();
     order.into_iter().filter_map(|id| mission.dag().task(id))
 }
@@ -150,12 +150,12 @@ impl FleetCore {
     /// are to say: who did it, and for a drop that starts the mission which payload the
     /// robot came with.
     pub(super) fn note_handover_done(&mut self, task: Uuid, robot: Uuid) {
-        let comes_first = self.mission_of_task(task).is_some_and(|mission| {
-            let mut handovers = self.missions.of_id(mission).into_iter().flat_map(steps);
+        let mission = self.mission_of_task(task).filter(|mission| {
+            let mut handovers = self.missions.of_id(*mission).into_iter().flat_map(steps);
             let first = handovers.find(|t| HANDOVER_STEPS.contains(&t.task_type()));
             first.is_some_and(|t| t.id().as_uuid() == task && t.task_type() == "drop")
         });
-        let brought = self.aboard_ids.get(&robot).filter(|_| comes_first).cloned();
+        let brought = mission.and_then(|mission| self.id_brought(mission, robot));
         if let Some(task) = self.find_task_mut(task) {
             task.note_done_by(robot);
             if brought.is_some() {
@@ -176,7 +176,7 @@ impl FleetCore {
             return known(&reading, type_read).map(str::to_owned);
         }
         if starts_laden(found) {
-            return self.aboard_ids.get(&robot).cloned();
+            return self.id_brought(mission, robot);
         }
         let last = found.scans().last().filter(|_| type_read)?;
         last.report.id.clone()
@@ -195,6 +195,7 @@ impl FleetCore {
         for robot in taken_off {
             self.aboard_ids.remove(&robot);
         }
+        self.forget_ids_taken_out();
     }
 
     /// Remembers which payload `mission`, over now with one aboard `robot`, leaves there.

@@ -274,6 +274,7 @@ impl MemoryLedger {
         let said = reports.into_iter().map(|report| (tick, report));
         self.statuses.extend(said);
         for mark in offer.payload_marks {
+            assert!(mark.slots.is_empty(), "no robot of the bench names a slot");
             if mark.aboard {
                 self.laden.insert(mark.robot);
             } else {

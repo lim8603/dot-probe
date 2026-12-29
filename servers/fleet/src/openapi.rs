@@ -1015,6 +1015,7 @@ fn submit_order_doc() {}
     components(schemas(
         wire::FleetUpdate,
         wire::RobotLive,
+        wire::SlotLive,
         wire::SelfCheckLive,
         wire::CheckStepLive,
         wire::LinkLive,
@@ -1180,6 +1181,7 @@ mod tests {
         for name in [
             "FleetUpdate",
             "RobotLive",
+            "SlotLive",
             "SelfCheckLive",
             "CheckStepLive",
             "LinkLive",
