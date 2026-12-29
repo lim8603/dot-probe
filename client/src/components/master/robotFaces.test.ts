@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { facesText, facesTyped, sideAt, toggledFace } from './robotFaces';
+import { FACES_MAX, facesMrad, facesText, facesTyped, sideAt, toggledFace } from './robotFaces';
 
 describe('robot faces', () => {
+  it('turns what is typed into the angles saved, one side once however often it is named', () => {
+    expect(facesMrad('90, -90')).toEqual([1_571, -1_571]);
+    expect(facesMrad('90 90.0, 90.01')).toEqual([1_571]);
+    expect(facesMrad('180, -180')).toEqual([3_142]);
+    expect(facesMrad(' ')).toEqual([]);
+  });
+
+  it('gives no angles for a text half typed, past half a turn, or naming too many', () => {
+    for (const text of ['-', ',', '90, left', '270']) expect(facesMrad(text), text).toBeNull();
+    const angles = (n: number) => Array.from({ length: n }, (_, i) => i * 10).join(', ');
+    expect(facesMrad(angles(FACES_MAX))).toHaveLength(FACES_MAX);
+    expect(facesMrad(angles(FACES_MAX + 1))).toBeNull();
+  });
+
   it('reads the stored angles in degrees, a quarter turn as a whole one', () => {
     expect(facesText([0, 1571, 3142, -1571])).toBe('0, 90, 180, -90');
     expect(facesText([524])).toBe('30');

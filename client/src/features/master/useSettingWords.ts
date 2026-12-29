@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SETTING_FIELDS, nameKey, textAt, type RobotSettingField } from './robotSettingsForm';
-import { facesTyped, sideAt } from './robotFaces';
+import { useFaceWords } from '../../components/master/useFaceWords';
 import type { ModelSettings, SettingPath } from './robotSettingsTypes';
 
 /** Key of a choice's words, which differ by what is chosen. */
@@ -15,6 +15,7 @@ const WITHIN = SETTING_FIELDS.find((f) => f.path === 'fork.leave.within_mm')!;
 /** The words of a robot model's settings, one set for the model card and the robot on the control view. */
 export function useSettingWords() {
   const { t } = useTranslation('solution');
+  const faceWords = useFaceWords();
   const name = useCallback(
     (path: SettingPath) => (t as unknown as (key: string) => string)(`robotSettings.name.${nameKey(path)}`),
     [t],
@@ -28,18 +29,13 @@ export function useSettingWords() {
         return t('robotSettings.leaveWithin', { mm: textAt(settings, WITHIN) });
       }
       if (field.kind === 'faces') {
-        const word = (deg: number) => {
-          const side = sideAt(deg);
-          if (side) return t(`robotSettings.face.${side}`);
-          return t(deg > 0 ? 'robotSettings.face.leftBy' : 'robotSettings.face.rightBy', { deg: Math.abs(deg) });
-        };
-        return facesTyped(text).map(word).join(' · ');
+        return faceWords(text);
       }
       return field.unit
         ? t(`robotSettings.value.${field.unit}`, { value: text })
         : t(choiceKey(field, text as 'yes'));
     },
-    [t],
+    [t, faceWords],
   );
   return { name, valueOf };
 }

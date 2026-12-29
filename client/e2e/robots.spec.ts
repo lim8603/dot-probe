@@ -406,6 +406,129 @@ test('picking the payload types each robot model slot takes', async ({ page, req
 });
 
 /**
+ * Where a slot sits on the body and the sides its payload passes through (ADR-115): kept through
+ * edits of anything else, typed with a minus sign, refused half typed, and folded away on a model
+ * with one slot, where they are nearly always left empty.
+ */
+test('a robot model slot keeps and takes its place on the body and its loading sides', async ({ page, request, cleanup }) => {
+  const single = 'e2e-amr-place-one';
+  const multi = 'e2e-amr-place-two';
+  cleanup.track('robot-models', single);
+  cleanup.track('robot-models', multi);
+  await cleanup.reclaim();
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const orgRes = await request.get(`/api/v1/organizations?filter[name]=${encodeURIComponent(SEED.organization)}`, auth);
+  const manufacturerId = ((await orgRes.json()) as { items: Array<{ id: string }> }).items[0].id;
+  const rear = { body_offset: { x_mm: -700, y_mm: 0, z_mm: 620 }, transfer_mrad: [1_570] };
+  for (const [name, cells] of [
+    [single, [{ id: 'A1', row: 0, col: 0, level: 0 }]],
+    [multi, [{ id: 'A1', row: 0, col: 0, level: 0 }, { id: 'A2', row: 0, col: 1, level: 0, ...rear }]],
+  ] as const) {
+    const res = await request.post('/api/v1/robot-models', {
+      ...auth,
+      data: {
+        name,
+        robot_kind: 'amr',
+        manufacturer_id: manufacturerId,
+        multi_load: cells.length > 1,
+        payload_slots: { rows: 1, cols: cells.length, levels: 1, cells },
+      },
+    });
+    expect(res.status(), await res.text()).toBe(201);
+  }
+  type Placed = { id: string; body_offset?: object; transfer_mrad?: number[] };
+  const cellsOf = async (name: string) => {
+    const res = await request.get(`/api/v1/robot-models?filter[name]=${encodeURIComponent(name)}`, auth);
+    return ((await res.json()) as { items: Array<{ payload_slots: { cells: Placed[] } }> }).items[0].payload_slots.cells;
+  };
+  const open = async (name: string) => {
+    await page.getByPlaceholder('모델명으로 검색…').fill(name);
+    await rowByName(page, name).click();
+    await expect(page.getByRole('heading', { name })).toBeVisible();
+  };
+  const edit = async () => {
+    await page.getByTestId('detail-edit').click();
+    await expect(page.getByTestId('detail-editing')).toBeVisible();
+  };
+  const save = async () => {
+    await page.getByTestId('edit-toggle-save').click();
+    await expect(page.getByTestId('detail-editing')).toBeHidden();
+  };
+  const axis = (name: 'x' | 'y' | 'z') => page.getByTestId(`slot-place-${name}_mm`);
+  const faces = page.getByTestId('slot-faces');
+  const side = (name: string) =>
+    page.getByRole('group', { name: '운반물이 드나드는 쪽' }).getByRole('button', { name, exact: true });
+  await page.goto('/master/robots');
+
+  // An edit of something else leaves them to the digit, though 1,570 mrad reads as 90 degrees.
+  await open(multi);
+  await edit();
+  await page.getByLabel('폭 W (mm)').fill('901');
+  await save();
+  expect((await cellsOf(multi))[1]).toMatchObject({ id: 'A2', ...rear });
+
+  await edit();
+  await page.getByRole('button', { name: 'A1', exact: true }).click();
+  await expect(page.getByText('몸체 중심', { exact: true })).toBeVisible();
+  await expect(faces).toHaveAttribute('placeholder', '모델의 이재 쪽 모두');
+  await axis('x').pressSequentially('-350');
+  await expect(axis('x')).toHaveValue('-350');
+  await expect(axis('y')).toHaveValue('0');
+  await axis('z').fill('620');
+
+  // A side already in is taken out by its button, never put in twice.
+  await side('왼쪽').click();
+  await side('오른쪽').click();
+  await expect(faces).toHaveValue('90, -90');
+  await side('오른쪽').click();
+  await expect(faces).toHaveValue('90');
+  await faces.fill('90, 90, -');
+  await expect(page.getByText(/^-180부터 180까지의 각도를/)).toBeVisible();
+
+  // Half typed, it is neither lost on the way to another slot nor saved as something else.
+  await page.getByRole('button', { name: 'A2', exact: true }).click();
+  await expect(faces).toHaveValue('90');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByText('A1: 운반물이 드나드는 쪽을 고쳐야 저장할 수 있습니다')).toBeVisible();
+  await page.getByRole('button', { name: 'A1', exact: true }).click();
+  await expect(faces).toHaveValue('90, 90, -');
+  await faces.fill('90, 90');
+
+  // No two slots sit in one place, so picking both leaves only the sides to edit.
+  await page.getByRole('button', { name: 'A2', exact: true }).click({ modifiers: ['ControlOrMeta'] });
+  await expect(axis('x')).toHaveCount(0);
+  await expect(faces).toBeVisible();
+  await save();
+  expect(await cellsOf(multi)).toMatchObject([
+    { id: 'A1', body_offset: { x_mm: -350, y_mm: 0, z_mm: 620 }, transfer_mrad: [1_571] },
+    { id: 'A2', ...rear },
+  ]);
+
+  // Read, a slot shows what it was given.
+  await page.getByRole('button', { name: 'A1', exact: true }).click();
+  await expect(page.getByTestId('slot-place-given')).toHaveText([
+    /앞 -350 · 왼쪽 0 · 높이 620 mm$/,
+    /왼쪽$/,
+  ]);
+
+  // The one slot of a single-load model keeps them folded until they are given.
+  const fold = page.getByRole('button', { name: '위치와 드나드는 쪽' });
+  await open(single);
+  await edit();
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+  await expect(faces).toHaveCount(0);
+  await fold.click();
+  await side('앞').click();
+  await save();
+  const [one] = await cellsOf(single);
+  expect(one.transfer_mrad).toEqual([0]);
+  expect(one).not.toHaveProperty('body_offset');
+  await edit();
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  await expect(faces).toHaveValue('0');
+});
+
+/**
  * A field that also takes a value outside its list narrows the suggestions as one types, and Enter
  * keeps what was typed rather than the first suggestion that contains it; the arrow keys still pick
  * one. Many suggestions are mixed into the catalog, as a large site has.

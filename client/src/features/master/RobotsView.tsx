@@ -8,6 +8,7 @@ import {
   Box,
   Chip,
   FormControlLabel,
+  FormHelperText,
   Link,
   MenuItem,
   Stack,
@@ -26,12 +27,14 @@ import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import CellArrayField from '../../components/master/CellArrayField';
+import { SlotPlaceFold } from '../../components/master/SlotPlaceFields';
 import PickOrTypeField from '../../components/master/PickOrTypeField';
 import {
   type CellArray,
   EMPTY_CELL_ARRAY,
   LOAD_SLOT_LIMITS,
   acceptedPayloads,
+  facesRefused,
   parseCellArray,
   resizeCellArray,
   serializeCellArray,
@@ -307,6 +310,11 @@ export default function RobotsView() {
         capabilityParamsJson: z.string(),
       })
       .superRefine((values, ctx) => {
+        const slots = values.multi_load ? values.payload_slots : singleLoadSlot(values.payload_slots);
+        const refused = slots.cells.find(facesRefused);
+        if (refused) {
+          ctx.addIssue({ code: 'custom', path: ['payload_slots'], message: t('cellArray.facesInvalidAt', { slot: refused.id }) });
+        }
         const raw = values.capabilityParamsJson;
         if (!raw.trim()) return;
         let ok = false;
@@ -751,13 +759,16 @@ export default function RobotsView() {
             <Controller
               name="payload_slots"
               control={form.control}
-              render={({ field }) => (
-                <CellArrayField
-                  value={field.value}
-                  onChange={field.onChange}
-                  limits={LOAD_SLOT_LIMITS}
-                  payloadOptions={payloads}
-                />
+              render={({ field, fieldState }) => (
+                <>
+                  <CellArrayField
+                    value={field.value}
+                    onChange={field.onChange}
+                    limits={LOAD_SLOT_LIMITS}
+                    payloadOptions={payloads}
+                  />
+                  {fieldState.error && <FormHelperText error>{fieldState.error.message}</FormHelperText>}
+                </>
               )}
             />
           ) : (
@@ -773,11 +784,17 @@ export default function RobotsView() {
                   const one = singleLoadSlot(field.value);
                   const cell = one.cells[0];
                   return (
-                    <SlotPayloadField
-                      value={cell.payload_ids ?? []}
-                      options={payloads}
-                      onChange={(next) => field.onChange(updateCell(one, cell.id, { payload_ids: next }))}
-                    />
+                    <>
+                      <SlotPayloadField
+                        value={cell.payload_ids ?? []}
+                        options={payloads}
+                        onChange={(next) => field.onChange(updateCell(one, cell.id, { payload_ids: next }))}
+                      />
+                      <SlotPlaceFold
+                        slot={cell}
+                        onChange={(patch) => field.onChange(updateCell(one, cell.id, patch))}
+                      />
+                    </>
                   );
                 }}
               />
