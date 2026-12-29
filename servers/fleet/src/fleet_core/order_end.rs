@@ -642,26 +642,13 @@ impl FleetCore {
         )
     }
 
-    /// The first and last targets of `mission`: its pickup and destination.
-    pub(super) fn end_targets(&self, mission: MissionId) -> (Option<String>, Option<String>) {
-        let targets: Vec<Option<String>> = self
-            .missions
-            .iter()
-            .find(|m| m.id() == mission)
-            .map(|m| {
-                let dag = m.dag();
-                dag.topological_order()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|id| dag.task(id))
-                    .map(|t| t.target().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
-        (
-            targets.first().cloned().flatten(),
-            targets.last().cloned().flatten(),
-        )
+    /// Where `mission` [picks](crate::payload_hold::picked_at) its payload and where it
+    /// [leaves](crate::payload_hold::put_down_at) it.
+    pub(super) fn payload_ends(&self, mission: MissionId) -> (Option<String>, Option<String>) {
+        let mission = self.missions.of_id(mission);
+        let picked = mission.and_then(crate::payload_hold::picked_at);
+        let put_down = mission.and_then(crate::payload_hold::put_down_at);
+        (picked.map(str::to_owned), put_down.map(str::to_owned))
     }
 
     /// Hand one status report to the upstream, saying which payload its order names
@@ -833,7 +820,7 @@ impl FleetCore {
                 PayloadPlace::OnRobot { robot }
             }
             _ => PayloadPlace::Destination {
-                target: self.end_targets(mission_id).1,
+                target: self.payload_ends(mission_id).1,
             },
         };
         self.handed_to(mission_id, place)
@@ -892,5 +879,7 @@ impl std::io::Write for Hashed<'_> {
     }
 }
 
+#[cfg(test)]
+mod payload_place_tests;
 #[cfg(test)]
 mod tests;

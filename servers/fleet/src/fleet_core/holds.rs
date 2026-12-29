@@ -1879,7 +1879,7 @@ impl FleetCore {
 
     /// Where a settlement puts the payload of `mission`.
     fn settled_place(&self, mission: MissionId, settlement: &Settlement) -> PayloadPlace {
-        let (origin, mut destination) = self.end_targets(mission);
+        let (origin, mut destination) = self.payload_ends(mission);
         if self.drops_elsewhere(mission) {
             let record = self.orders.record_of_mission(mission);
             let goes = record.and_then(|r| r.order().spec().destination());
