@@ -318,6 +318,7 @@ impl FleetCore {
         why: BTreeMap<String, String>,
     ) {
         self.note_course_change(input, Some(task));
+        self.keep_way_made(input, task, why.get("holders"));
         if let Some(change) = self.changed_at.get_mut(&input.robot_id) {
             change.why = Some(why);
         }

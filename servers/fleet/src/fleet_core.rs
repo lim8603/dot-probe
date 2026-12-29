@@ -652,6 +652,20 @@ struct DriveWatch {
     blocked: Option<Blocked>,
 }
 
+/// How near the end of its way for work of an order a robot came that the fleet called off it,
+/// to send it aside or round, and since when it has come no nearer. Driving aside and back, or
+/// round and round, a robot moves all the time and its work does not.
+#[derive(Debug, Clone)]
+struct SentOff {
+    task: Uuid,
+    /// The least of that way it has had left to drive, m.
+    left_m: f64,
+    /// Sim ms.
+    since_ms: u64,
+    /// The robots it was last sent off for, as people read them.
+    holders: Option<String>,
+}
+
 /// Where a robot stopped that has not got [`stalls::STALL_CLEAR_M`] from there
 /// since, and when (sim ms).
 #[derive(Debug, Clone, Copy)]
@@ -2892,6 +2906,8 @@ pub struct FleetCore {
     sw_update_timeout_ms: u64,
     /// Where each watched robot last made progress, and since when.
     drive_watch: HashMap<Uuid, DriveWatch>,
+    /// How near the end of its way each robot came that was sent off it.
+    sent_off: HashMap<Uuid, SentOff>,
     /// The robots traffic holds this tick, each with the zones it waits for.
     traffic_waits: HashMap<Uuid, Vec<ZoneWait>>,
     /// The robots whose release was held short of another robot's node this

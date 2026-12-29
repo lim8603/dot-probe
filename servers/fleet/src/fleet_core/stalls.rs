@@ -4,9 +4,11 @@
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeMap, BTreeSet, Blocked,
     DRIVE_STALLED_CODE, DriveWatch, FIELD_STOP_PUSH_AFTER_MS, FleetCore, HashMap, HashSet,
-    LONG_WAIT_AFTER_MS, RobotFaultState, RobotInput, RobotRunState, STOP_WAITING_CODE, Uuid,
-    WORLD_SWAP_WAITING_CODE, WaitKind, alarm_params, body_reach, wait_rings,
+    LONG_WAIT_AFTER_MS, RobotFaultState, RobotInput, RobotRunState, RouteHead, STOP_WAITING_CODE,
+    SentOff, TaskState, Uuid, WORLD_SWAP_WAITING_CODE, WaitKind, alarm_params, body_reach,
+    wait_rings,
 };
+use crate::drive_shadow::whole_link;
 use crate::snapshot::{CIRCUIT_BREAKER, NOT_LOCALIZED, SILENT, UNCOMMANDED};
 use probe_fleet_interface::handover::{
     EMERGENCY_STOP, FAULT, NO_HANDOVER, NOT_AUTOMATIC, alarm_refusal,
@@ -295,6 +297,10 @@ impl FleetCore {
     /// A robot of a ring no robot can give way in (see [`Self::give_way`])
     /// stalls at once: nothing the fleet does moves it, and the limit would
     /// only keep the stop silent.
+    ///
+    /// One the fleet sent aside or round off the way of its work stalls too, however much it
+    /// moves, once that work has come no nearer for the danger limit (see
+    /// [`Self::comes_no_nearer`]).
     pub(super) fn watch_drive_stalls(&mut self, inputs: &[RobotInput], let_go: &[Uuid]) {
         let now_ms = self.clock.sim_time_ms();
         let names: HashMap<Uuid, String> = inputs
@@ -312,9 +318,12 @@ impl FleetCore {
         let no_way_aside = self.in_rings_with_no_way_aside();
         for input in inputs {
             let robot = input.robot_id;
-            match self.judge_drive(input, let_go, no_way_aside.contains(&robot)) {
-                Some(grade) => stalled.push((robot, grade)),
-                None => lower.push(robot),
+            let stands = self.judge_drive(input, let_go, no_way_aside.contains(&robot));
+            let no_nearer = self.comes_no_nearer(input);
+            if stands.is_some() || no_nearer {
+                stalled.push((robot, stands, no_nearer));
+            } else {
+                lower.push(robot);
             }
         }
         let gone: Vec<Uuid> = self
@@ -325,6 +334,7 @@ impl FleetCore {
             .collect();
         for robot in gone {
             self.drive_watch.remove(&robot);
+            self.sent_off.remove(&robot);
             lower.push(robot);
         }
 
@@ -334,10 +344,17 @@ impl FleetCore {
                 self.emit_alarm_transition(t);
             }
         }
-        for (robot, grade) in stalled {
-            let mut alarm = self.drive_stall_alarm(robot, &names, now_ms);
-            alarm.grade = grade;
-            if !self.traffic_rings.contains_key(&robot) {
+        for (robot, stands, no_nearer) in stalled {
+            // Where it stands now says more than that it came no nearer.
+            let mut alarm = match stands {
+                Some(_) => self.drive_stall_alarm(robot, &names, now_ms),
+                None => self.no_nearer_alarm(robot, now_ms),
+            };
+            alarm.grade = match stands {
+                Some(grade) if !no_nearer => grade,
+                _ => AlarmGrade::Danger,
+            };
+            if stands.is_some() && !self.traffic_rings.contains_key(&robot) {
                 let mut holders = self.holders_of_wait(robot);
                 if holders.is_empty() {
                     let zones = self.traffic_waits.get(&robot).into_iter().flatten();
@@ -354,7 +371,17 @@ impl FleetCore {
     /// Whether `input`'s robot is one [`Self::watch_drive_stalls`] counts the
     /// progress of. `no_way_aside` = it is in a ring no robot can give way in.
     fn drive_watched(&self, input: &RobotInput, no_way_aside: bool) -> bool {
-        let robot = input.robot_id;
+        let taken_over = !input.automatic && !input.mode_unsaid;
+        (self.has_a_way(input)
+            || taken_over && self.work_waits_for(input.robot_id)
+            || self.keeps_work_waiting(input))
+            && self.left_to_drive(input, no_way_aside)
+    }
+
+    /// Whether nothing but its way keeps `input`'s robot where it is: no work at a place, no
+    /// charge and no stop of its own that another alarm names. `no_way_aside` as for
+    /// [`Self::drive_watched`].
+    fn left_to_drive(&self, input: &RobotInput, no_way_aside: bool) -> bool {
         let taken_over = !input.automatic && !input.mode_unsaid;
         // Its own alarm names a stop on the software protective field, but
         // nothing the fleet does ends a ring that the stop is part of.
@@ -362,10 +389,7 @@ impl FleetCore {
             .reported_alarms
             .iter()
             .any(|alarm| alarm.code == SW_PROTECTIVE_FIELD_CODE);
-        (self.has_a_way(input)
-            || taken_over && self.work_waits_for(robot)
-            || self.keeps_work_waiting(input))
-            && (input.run_state != RobotRunState::Working || taken_over)
+        (input.run_state != RobotRunState::Working || taken_over)
             && !self.at_its_charge(input)
             && !input.silent
             && input.reported_fault == RobotFaultState::None
@@ -374,6 +398,126 @@ impl FleetCore {
                 .iter()
                 .any(|a| a.code != SW_PROTECTIVE_FIELD_CODE && a.refuses_work())
             && (!in_field || no_way_aside)
+    }
+
+    /// Keeps how near `input`'s robot has come to the end of its way for `task`, work of an
+    /// order the fleet calls off now to send the robot aside or round, and that it does so for
+    /// `holders`. Called off again before it has come nearer, the work keeps the time it has
+    /// come no nearer since.
+    pub(super) fn keep_way_made(
+        &mut self,
+        input: &RobotInput,
+        task: Uuid,
+        holders: Option<&String>,
+    ) {
+        let robot = input.robot_id;
+        if let Some(kept) = self.sent_off.get_mut(&robot)
+            && kept.task == task
+        {
+            kept.holders = holders.cloned();
+            return;
+        }
+        if self.driving_task(task).is_none() {
+            return;
+        }
+        let Some(left_m) = self.way_left_m(input) else {
+            return;
+        };
+        let now = self.clock.sim_time_ms();
+        let stopped = self.drive_watch.get(&robot);
+        let kept = SentOff {
+            task,
+            left_m,
+            since_ms: stopped.map_or(now, |watch| watch.since_ms),
+            holders: holders.cloned(),
+        };
+        self.sent_off.insert(robot, kept);
+    }
+
+    /// Whether `input`'s robot, sent aside or round off the way of its work, has come no nearer
+    /// the end of that way for the danger limit, by more than [`STALL_CLEAR_M`]. The time runs
+    /// on while it drives aside and on every way it is sent again, and starts over while people
+    /// have the robot, or it stands for a reason of its own. A robot is no longer watched so
+    /// once that work has ended, or is another robot's.
+    fn comes_no_nearer(&mut self, input: &RobotInput) -> bool {
+        let robot = input.robot_id;
+        let Some(task) = self.sent_off.get(&robot).map(|kept| kept.task) else {
+            return false;
+        };
+        let under_way = |state: TaskState| !state.is_terminal();
+        let mission = self.mission_of_task(task);
+        let its_own = mission.and_then(|mission| self.mission_robot.get(&mission)) == Some(&robot);
+        if !its_own
+            || !self
+                .find_task(task)
+                .is_some_and(|task| under_way(task.state()))
+        {
+            self.sent_off.remove(&robot);
+            return false;
+        }
+        let now = self.clock.sim_time_ms();
+        let on_it = |head: &RouteHead| head.task == task;
+        let left_m = self
+            .route_heads
+            .get(&robot)
+            .is_some_and(on_it)
+            .then(|| self.way_left_m(input))
+            .flatten();
+        let taken_over = !input.automatic && !input.mode_unsaid;
+        let starts_over = taken_over || !self.left_to_drive(input, false);
+        let limit_ms = self.drive_stall_danger_after_ms;
+        let Some(kept) = self.sent_off.get_mut(&robot) else {
+            return false;
+        };
+        let nearer = left_m.filter(|left| *left < kept.left_m - STALL_CLEAR_M);
+        if let Some(left_m) = nearer {
+            kept.left_m = left_m;
+        }
+        if nearer.is_some() || starts_over {
+            kept.since_ms = now;
+        }
+        now.saturating_sub(kept.since_ms) >= limit_ms
+    }
+
+    /// How far (m) `input`'s robot has still to drive on its route, from where it stands to the
+    /// node it says it drives to next and on; over the whole route where it does not say.
+    /// `None` for one with no route.
+    fn way_left_m(&self, input: &RobotInput) -> Option<f64> {
+        let route = self.routes.get(&input.robot_id)?;
+        let world = self.world.as_ref()?;
+        let next = self.said_next(input).unwrap_or(0);
+        let at = route.get(next).and_then(|id| world.drawn().get_node(id));
+        let onto = input.place().zip(at).map_or(0.0, |((x, y), node)| {
+            (x - node.position.x).hypot(y - node.position.y)
+        });
+        let links = (next + 1..route.len()).filter_map(|i| whole_link(world.drawn(), route, i));
+        Some(onto + links.map(|link| link.to_m).sum::<f64>())
+    }
+
+    /// The [`DRIVE_STALLED_CODE`] alarm for `robot`, which moves and whose work comes no nearer
+    /// (see [`Self::comes_no_nearer`]).
+    fn no_nearer_alarm(&self, robot: Uuid, now_ms: u64) -> Alarm {
+        let mut params = alarm_params([
+            (
+                "limit_s",
+                (self.drive_stall_danger_after_ms / 1000).to_string(),
+            ),
+            ("variant", "no_nearer".to_owned()),
+        ]);
+        let kept = self.sent_off.get(&robot);
+        if let Some(holders) = kept.and_then(|kept| kept.holders.clone()) {
+            params.insert("holders".to_owned(), holders);
+        }
+        Alarm::new(
+            DRIVE_STALLED_CODE,
+            AlarmGrade::Danger,
+            "the robot is sent aside or round again and again, and its work has come no nearer past the danger limit: robots that meet keep each other from their ways, however they move — move one of them or cancel its work",
+            robot.to_string(),
+            now_ms,
+        )
+        .with_params(self.with_stall_values(robot, params))
+        .with_recovery(AlarmRecovery::Auto)
+        .with_origin(AlarmOrigin::Control)
     }
 
     /// Counts this tick into `input`'s robot's watch, and gives the grade its
