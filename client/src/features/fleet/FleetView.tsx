@@ -83,7 +83,7 @@ import {
   type UnreadableOrder,
 } from './heldApi';
 import { FleetRequestError } from './fleetRest';
-import { hasRobot, oldestHeldMinutes } from './heldText';
+import { heldByRobot, oldestHeldMinutes } from './heldText';
 import { enteredResult } from './payloadIdentity';
 import WorldSwapBand from './WorldSwapBand';
 import { fetchWorldStatus, withdrawWorld, type WorldSwapStatus } from './worldApi';
@@ -133,7 +133,7 @@ import RunningSolutionPicker from './RunningSolutionPicker';
 import { useSeedPoses } from './useSeedPoses';
 import { knownRobotName, robotKind, robotNameOf, seedsToApply } from './robotRecords';
 import { robotTopAlarm, topAlarmGrades } from './robotStatus';
-import { payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
+import { payloadMark, robotPayload, settleRobotPayload, type PayloadWord } from './payloadMemory';
 import { speedCapMark } from './speedCap';
 import { fetchRobotDriveLimits } from './driveLimitsLive';
 import { robotFromLive, type ConnectionStatus, type FleetUpdate, type OrderLive, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
@@ -834,10 +834,7 @@ export default function FleetView() {
     },
     [navigate],
   );
-  const heldByRobot = useMemo(
-    () => new Map((liveHeld ?? []).filter(hasRobot).map((row) => [row.robot_id, row])),
-    [liveHeld],
-  );
+  const robotsHeld = useMemo(() => heldByRobot(liveHeld ?? []), [liveHeld]);
 
   const alarmGrades = useMemo(() => topAlarmGrades(displayAlarms), [displayAlarms]);
   const markers = useMemo<RobotMarker[]>(
@@ -858,7 +855,7 @@ export default function FleetView() {
             // Effective value carried by the frame (ADR-068). `undefined` is a rewind segment recorded
             // before this field existed and reads as enabled.
             inService: robot.enabled !== false,
-            payloadHold: heldByRobot.has(robot.robotId),
+            payloadHold: robotsHeld.has(robot.robotId),
             payload: payloadMark(robotPayload(robot, displayAlarms)),
             kind: robotKind(robot.robotId, seedStore.entries, kindOfModel),
             speedCap: speedCapMark(robot.speedCapMps),
@@ -866,7 +863,7 @@ export default function FleetView() {
           },
         ];
       }),
-    [displayRobots, heldByRobot, displayAlarms, alarmGrades, seedStore.entries, kindOfModel],
+    [displayRobots, robotsHeld, displayAlarms, alarmGrades, seedStore.entries, kindOfModel],
   );
 
   // The position about to be sent, drawn as a pale marker of its own beside the one the robot has now.
@@ -902,15 +899,21 @@ export default function FleetView() {
     if (!token) throw new Error(t('fleetSettings.noSession'));
     return token;
   }, [inRewind, t]);
-  // The answer comes back on the next frame, which carries the settled memory.
-  const settlePayload = useCallback(
-    async (aboard: boolean) => {
-      if (!selectedRobotUuid) throw new Error('no session');
-      return settleRobotPayload(selectedRobotUuid, aboard, commandToken());
-    },
-    [selectedRobotUuid, commandToken],
-  );
   const selectedRobotSerial = selectedRobot?.serialNumber ?? selectedRobotUuid?.slice(0, 8) ?? '';
+  // The settled memory comes back on the next frame. Whether another payload is still aboard once a slot
+  // is said to be empty is in the fleet's answer alone, so that is told here.
+  const settlePayload = useCallback(
+    async (word: PayloadWord) => {
+      if (!selectedRobotUuid) throw new Error('no session');
+      const result = await settleRobotPayload(selectedRobotUuid, word, commandToken());
+      if (word.slot !== undefined && !word.aboard && (result === 'laden' || result === 'clear')) {
+        const said = t(`payload.deck.emptied.${result}`, { robot: selectedRobotSerial, slot: word.slot });
+        dispatch(notificationEnqueued(said, result === 'clear' ? 'success' : 'info'));
+      }
+      return result;
+    },
+    [selectedRobotUuid, selectedRobotSerial, commandToken, dispatch, t],
+  );
   // The alarm clears on a later frame; the toast says what the fleet answered.
   const releaseSelectedBreaker = useCallback(async () => {
     if (!selectedRobotUuid) throw new Error('no session');
@@ -1617,7 +1620,7 @@ export default function FleetView() {
             selectedRobotAlarm={selectedRobotAlarm}
             alarms={displayAlarms}
             onOpenAlarms={openActiveAlarms}
-            selectedRobotHeld={selectedRobot ? (heldByRobot.get(selectedRobot.robotId) ?? null) : null}
+            selectedRobotHeld={selectedRobot ? robotsHeld.get(selectedRobot.robotId) : undefined}
             onOpenHeld={openHeld}
             selectedRobotPayload={selectedRobotPayload}
             onSettlePayload={live ? settlePayload : undefined}

@@ -1,3 +1,4 @@
+import type { components } from '../../api/generatedFleet';
 import type { ProblemDetail } from '../../api/types';
 import type { AlarmLive, Robot, SlotLive } from './fleetTypes';
 import { FleetRequestError, fleetRequest as send } from './fleetRest';
@@ -91,6 +92,22 @@ export function payloadMark(payload: RobotPayload | null): 'laden' | 'mismatch' 
   return payload.aboard || (payload.deck?.laden ?? 0) > 0 ? 'laden' : null;
 }
 
+/** What a person says is aboard: in one `slot` of a robot, or of the whole robot where none is named. */
+export interface PayloadWord {
+  aboard: boolean;
+  slot?: string;
+}
+
+/**
+ * Whether the fleet remembers a payload aboard the robot once `word` is taken; `null` where only its
+ * answer tells. A slot said to be empty leaves what is remembered of the others, and a payload in no
+ * known slot beside one that is known does not show in the frame.
+ */
+export function carriesAfter({ deck }: RobotPayload, { aboard, slot }: PayloadWord): boolean | null {
+  if (aboard || slot === undefined || !deck) return aboard;
+  return deck.unplaced || deck.slots.some((other) => other.slot !== slot && other.payload_aboard) || null;
+}
+
 /** Which payload a slot holds, by its type and its identifier; empty where neither is known. */
 export function slotWords(slot: SlotLive): string {
   return [slot.payload_type, slot.payload_id].filter(Boolean).join(' · ');
@@ -109,11 +126,12 @@ export function ladenSlots(payload: RobotPayload | null): string | null {
 }
 
 /**
- * How a person's settlement ended. A refusal names the robot's work that says where its payload is,
+ * How a person's settlement ended. Taken, it is `laden` or `clear`: whether the fleet remembers a
+ * payload aboard the robot now, in whichever slot. A refusal names the robot's work that says where its payload is,
  * so the person settles it there: `held` = a held mission, settled on the hold · `under_way` = work
  * under way · `refused` = a reason this console does not know.
  */
-export type PayloadSettleResult = 'settled' | 'held' | 'under_way' | 'refused';
+export type PayloadSettleResult = 'laden' | 'clear' | 'held' | 'under_way' | 'refused';
 
 /**
  * Which work a 409 names. A body that is not the fleet's JSON (a proxy's page, an empty body) names
@@ -125,24 +143,26 @@ function refusalOf(problem: ProblemDetail | undefined): PayloadSettleResult {
 }
 
 /**
- * A person says whether a payload is aboard `robotId`; recorded with who did it.
+ * A person says what is aboard `robotId`, or in a slot of it; recorded with who did it.
  *
- * @returns `settled`, or the refusal the fleet answered when the robot's own work says where its
+ * @returns `laden` or `clear`, or the refusal the fleet answered when the robot's own work says where its
  *   payload is.
- * @throws `Error` with the server's reason for anything else (404 = the fleet holds no such robot).
+ * @throws `Error` with the server's reason for anything else (404 = the fleet holds no such robot,
+ *   400 = the robot has no such slot).
  */
 export async function settleRobotPayload(
   robotId: string,
-  aboard: boolean,
+  word: PayloadWord,
   token: string,
 ): Promise<PayloadSettleResult> {
   try {
-    await send(`/robots/${encodeURIComponent(robotId)}/payload`, token, {
+    const taken = await send(`/robots/${encodeURIComponent(robotId)}/payload`, token, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ aboard }),
+      body: JSON.stringify(word),
     });
-    return 'settled';
+    const { aboard } = (await taken.json()) as components['schemas']['RobotPayloadSettled'];
+    return aboard ? 'laden' : 'clear';
   } catch (err) {
     if (err instanceof FleetRequestError && err.status === 409) return refusalOf(err.problem);
     throw err;

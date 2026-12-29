@@ -18,11 +18,12 @@ import type { AlarmLive, Robot } from './fleetTypes';
 import type { StopAnswer } from './estop';
 import { fleetFailureOf, type FleetFailure } from './fleetRest';
 import type { HeldMission } from './heldApi';
-import { heldGrounds, heldPlace } from './heldText';
+import { heldGrounds, heldPlace, heldSlot } from './heldText';
 import OverrideSwitch from './OverrideSwitch';
 import PayloadSettleDialog from './PayloadSettleDialog';
+import SlotSettleDialog from './SlotSettleDialog';
 import DeckSlots from './DeckSlots';
-import { deckHolds, type PayloadSettleResult, type RobotPayload } from './payloadMemory';
+import { deckHolds, type PayloadSettleResult, type PayloadWord, type RobotDeck, type RobotPayload } from './payloadMemory';
 import IntakeSection from './IntakeSection';
 import BreakerSection from './BreakerSection';
 import HintLabel from '../../components/master/HintLabel';
@@ -49,6 +50,7 @@ import { ROBOT_KINDS, robotKindOf } from '../master/robotKind';
 import { useUserName } from '../auth/userNames';
 
 const NO_ALARMS: readonly AlarmLive[] = [];
+const NO_HELD: readonly HeldMission[] = [];
 
 /** Height of the popup's own buttons and fold row: it is used by a finger beside the robot. */
 const TOUCH = 44;
@@ -87,8 +89,8 @@ export interface RobotPopupProps {
   robotName: (robotId: string) => string | null;
   /** Opens the alarm lane's active list from a self-check step's alarm. */
   onOpenAlarms?: () => void;
-  /** The held mission locking this robot (TASK-169); a row leads to it. */
-  held?: HeldMission | null;
+  /** The held missions locking this robot, one for each payload; a row leads to the list of them. */
+  held?: readonly HeldMission[];
   onOpenHeld?: () => void;
   onClose: () => void;
   /**
@@ -144,7 +146,7 @@ export interface RobotPopupProps {
    * A person settles the memory; without it the buttons are not shown. Not hidden by role: the fleet
    * takes any token, since it is whoever stands at the robot who knows.
    */
-  onSettlePayload?: (aboard: boolean) => Promise<PayloadSettleResult>;
+  onSettlePayload?: (word: PayloadWord) => Promise<PayloadSettleResult>;
   /** Why the memory cannot be settled now (rewind); the buttons stay visible and disabled. */
   payloadBlockedReason?: string;
   /** Lets the robot go from what holds it (see `releaseReasons`); without it the button is not shown. */
@@ -191,7 +193,7 @@ export default function RobotPopup({
   alarms = NO_ALARMS,
   robotName,
   onOpenAlarms,
-  held = null,
+  held = NO_HELD,
   onOpenHeld,
   onClose,
   onSendPose,
@@ -228,7 +230,7 @@ export default function RobotPopup({
   const { t: tSolution } = useTranslation('solution');
   const theme = useTheme();
   const senderName = useUserName(redirect?.by ?? null);
-  const [settling, setSettling] = useState<boolean | null>(null);
+  const [settling, setSettling] = useState<Settling | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopFailure, setStopFailure] = useState<FleetFailure | null>(null);
@@ -276,7 +278,6 @@ export default function RobotPopup({
   const mismatch = payload !== null && payload.mismatch !== null;
   // Which slot holds what is not on the dashboard, so it stays in view while there is anything to say.
   const payloadInView = mismatch || (payload?.deck != null && deckHolds(payload.deck));
-  const heldBy = held && heldGrounds(t, held, wallNowMs);
   // A self-check still running or ended short of a pass explains why the robot is standing, so it
   // stays in view; a passed check, or none, is a detail.
   const checkInView = !['allPassed', 'unknown'].includes(selfCheckView(robot.selfCheck).headline);
@@ -285,6 +286,14 @@ export default function RobotPopup({
   const intake = robot.intake ?? null;
   const intakeInView =
     intake !== null && !['met', 'unjudged', 'unconfirmed'].includes(intakeView(intake).headline);
+
+  const settleActs = onSettlePayload && {
+    robot: robot.serialNumber ?? robot.robotId.slice(0, 8),
+    onSettle: onSettlePayload,
+    onOpenHeld: () => onOpenHeld?.(),
+    onOpenOrders: () => onOpenOrders?.(),
+    onClose: () => setSettling(null),
+  };
 
   // What the fold holds, named on its row so a person knows whether to open it.
   const folded = [
@@ -415,42 +424,9 @@ export default function RobotPopup({
             </Stack>
           )}
           {/* Locked by a held mission: the robot takes no other work until a person acts on it there. */}
-          {held && (
-            <Tooltip title={onOpenHeld ? t('held.view') : ''}>
-              <Stack
-                spacing={0.5}
-                data-popup-held={held.mission_id}
-                {...buttonProps(onOpenHeld)}
-                sx={{ ...popupNotice(theme), ...FOCUS_RING, cursor: onOpenHeld ? 'pointer' : 'default' }}
-              >
-                <Stack direction="row" alignItems="center" spacing={1}>
-                  <PackageIcon sx={{ fontSize: 15, color: 'warning.dark', flex: 'none' }} />
-                  <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'warning.dark', flex: 'none' }}>
-                    {t('held.lock')}
-                  </Typography>
-                  <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 600, ml: 'auto' }}>
-                    {held.external_id}
-                  </Typography>
-                  {onOpenHeld && <ChevronIcon sx={{ fontSize: 14, color: 'probe.textFaint', flex: 'none' }} />}
-                </Stack>
-                {/* The popup stands at the robot, so where the robot is goes without saying. */}
-                {heldBy && (
-                  <Typography
-                    component="span"
-                    data-popup-held-grounds={heldBy.check ? 'check' : 'confirmed'}
-                    sx={{ fontSize: fs.help, color: 'text.secondary', overflowWrap: 'anywhere' }}
-                  >
-                    {`${heldPlace(t, held, { node: false })} · ${heldBy.text}`}
-                    {heldBy.check && (
-                      <Box component="span" sx={{ fontWeight: 700, color: 'probe.warningText' }}>
-                        {` · ${t('held.grounds.check')}`}
-                      </Box>
-                    )}
-                  </Typography>
-                )}
-              </Stack>
-            </Tooltip>
-          )}
+          {held.map((row) => (
+            <HeldNotice key={row.mission_id} row={row} wallNowMs={wallNowMs} onOpen={onOpenHeld} />
+          ))}
           <BreakerSection
             key={`breaker-${robot.robotId}`}
             robot={robot.serialNumber ?? robot.robotId.slice(0, 8)}
@@ -706,19 +682,77 @@ export default function RobotPopup({
           </Stack>
         </>
       )}
-      {payload && onSettlePayload && settling !== null && (
-        <PayloadSettleDialog
-          robot={robot.serialNumber ?? robot.robotId.slice(0, 8)}
-          payload={payload}
-          aboard={settling}
-          held={held !== null}
-          onSettle={onSettlePayload}
-          onOpenHeld={() => onOpenHeld?.()}
-          onOpenOrders={() => onOpenOrders?.()}
-          onClose={() => setSettling(null)}
-        />
-      )}
+      {payload && settleActs && settling !== null &&
+        (typeof settling === 'boolean' ? (
+          <PayloadSettleDialog {...settleActs} payload={payload} aboard={settling} held={held.length > 0} />
+        ) : (
+          <SlotSettleDialog {...settleActs} payload={payload} deck={payload.deck ?? settling} held={held} />
+        ))}
     </Paper>
+  );
+}
+
+/**
+ * What a person is about to say of the payload: whether one is aboard a robot of one slot, or the deck
+ * whose slots they choose from. The dialog keeps to that deck if the robot comes to work by none, and
+ * the fleet's refusal then says so.
+ */
+type Settling = boolean | RobotDeck;
+
+/** A held mission of the robot: which order, in which slot, and where its payload is by what grounds. */
+function HeldNotice({
+  row,
+  wallNowMs,
+  onOpen,
+}: {
+  row: HeldMission;
+  wallNowMs: number | null;
+  onOpen?: () => void;
+}) {
+  const { t } = useTranslation('fleet');
+  const theme = useTheme();
+  const slot = heldSlot(t, row);
+  const grounds = heldGrounds(t, row, wallNowMs);
+  return (
+    <Tooltip title={onOpen ? t('held.view') : ''}>
+      <Stack
+        spacing={0.5}
+        data-popup-held={row.mission_id}
+        {...buttonProps(onOpen)}
+        sx={{ ...popupNotice(theme), ...FOCUS_RING, cursor: onOpen ? 'pointer' : 'default' }}
+      >
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <PackageIcon sx={{ fontSize: 15, color: 'warning.dark', flex: 'none' }} />
+          <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'warning.dark', flex: 'none' }}>
+            {t('held.lock')}
+          </Typography>
+          <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 600, ml: 'auto' }}>
+            {row.external_id}
+          </Typography>
+          {onOpen && <ChevronIcon sx={{ fontSize: 14, color: 'probe.textFaint', flex: 'none' }} />}
+        </Stack>
+        {slot && (
+          <Typography data-popup-held-slot sx={{ fontSize: fs.help, fontWeight: 600, overflowWrap: 'anywhere' }}>
+            {slot}
+          </Typography>
+        )}
+        {/* The popup stands at the robot, so where the robot is goes without saying. */}
+        {grounds && (
+          <Typography
+            component="span"
+            data-popup-held-grounds={grounds.check ? 'check' : 'confirmed'}
+            sx={{ fontSize: fs.help, color: 'text.secondary', overflowWrap: 'anywhere' }}
+          >
+            {`${heldPlace(t, row, { node: false })} · ${grounds.text}`}
+            {grounds.check && (
+              <Box component="span" sx={{ fontWeight: 700, color: 'probe.warningText' }}>
+                {` · ${t('held.grounds.check')}`}
+              </Box>
+            )}
+          </Typography>
+        )}
+      </Stack>
+    </Tooltip>
   );
 }
 
@@ -733,7 +767,7 @@ function PayloadSection({
 }: {
   payload: RobotPayload;
   blockedReason?: string;
-  onConfirm?: (aboard: boolean) => void;
+  onConfirm?: (settling: Settling) => void;
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
@@ -804,8 +838,22 @@ function PayloadSection({
       )}
       {onConfirm && (
         <Tooltip title={blockedReason ?? t('payload.confirmTip')}>
-          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 0.75 }}>
-            {[true, false].map((aboard) => (
+          <Box sx={{ display: 'grid', gridTemplateColumns: deck ? '1fr' : '1fr 1fr', gap: 0.75 }}>
+            {/* Of several slots the person says first which they looked at, so there is no answer to press yet. */}
+            {deck && (
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                disabled={blockedReason !== undefined}
+                onClick={() => onConfirm(deck)}
+                data-payload-confirm="deck"
+                sx={{ fontSize: fs.help }}
+              >
+                {t('payload.deck.confirm')}
+              </Button>
+            )}
+            {(deck ? [] : [true, false]).map((aboard) => (
               <Button
                 key={String(aboard)}
                 variant="outlined"
@@ -816,8 +864,7 @@ function PayloadSection({
                 data-payload-confirm={aboard ? 'aboard' : 'empty'}
                 sx={{ fontSize: fs.help, px: 0.5, minWidth: 0, whiteSpace: 'nowrap' }}
               >
-                {/* The fleet takes a word on the whole robot only, so the button does not pass for one slot's. */}
-                {t(aboard ? 'payload.confirmAboard' : deck ? 'payload.deck.confirmEmpty' : 'payload.confirmEmpty')}
+                {t(aboard ? 'payload.confirmAboard' : 'payload.confirmEmpty')}
               </Button>
             ))}
           </Box>

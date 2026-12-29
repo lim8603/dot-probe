@@ -258,3 +258,23 @@ export function oldestHeldMinutes(held: HeldMission[], nowMs: number | null): nu
 export function hasRobot(row: HeldMission): boolean {
   return row.robot_id !== NIL_ROBOT;
 }
+
+/** The held missions of each robot. One that works by slots may have several, of a payload each. */
+export function heldByRobot(rows: readonly HeldMission[]): Map<string, HeldMission[]> {
+  const byRobot = new Map<string, HeldMission[]>();
+  for (const row of rows.filter(hasRobot)) byRobot.set(row.robot_id, [...(byRobot.get(row.robot_id) ?? []), row]);
+  return byRobot;
+}
+
+/**
+ * Those of a robot's held missions that a person's word on its `slot` is for them to settle: of that
+ * slot, or of one nobody knows, which may be any. Of the whole robot, with no slot named, all are.
+ */
+export function heldOver(rows: readonly HeldMission[], slot?: string): HeldMission[] {
+  return rows.filter((row) => slot === undefined || !row.slot || row.slot === slot);
+}
+
+/** The slot of its robot a held payload is in or goes through; null for a robot of one slot, and where nobody knows. */
+export function heldSlot(t: FleetT, row: HeldMission): string | null {
+  return row.slot ? t('held.inSlot', { slot: row.slot }) : null;
+}

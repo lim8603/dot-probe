@@ -70,7 +70,7 @@ import SignalCard from './SignalCard';
 import { mediumShown, nodeNear, zoneKey, type SignalMedium, type SignalPeriod, type SignalZone } from './signalMap';
 import { useSignalMap } from './useSignalMap';
 import { placeLabel, routeEnds } from './fleetPlaces';
-import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
+import type { PayloadSettleResult, PayloadWord, RobotPayload } from './payloadMemory';
 import { NON_MODAL, useCloseOnOutsidePress, useNonModalHost } from './nonModalPanel';
 import CheckMenuItem from '../../components/CheckMenuItem';
 import type { LiveDriveLimits } from './driveLimitsLive';
@@ -98,8 +98,8 @@ export interface FleetMapProps {
   robotName: (robotId: string) => string;
   /** Full state of the selected robot; the popup also shows battery and connection. */
   selectedRobot: Robot | null;
-  /** The held mission locking the selected robot, if any. */
-  selectedRobotHeld?: HeldMission | null;
+  /** The held missions locking the selected robot. */
+  selectedRobotHeld?: readonly HeldMission[];
   /** Opens the held list in the operations panel. */
   onOpenHeld?: () => void;
   /** Highest-grade active alarm on the selected robot; the popup's reason line. */
@@ -110,7 +110,7 @@ export interface FleetMapProps {
   onOpenAlarms?: () => void;
   /** The selected robot's payload memory and sensor (ADR-035); see `RobotPopup`. */
   selectedRobotPayload?: RobotPayload | null;
-  onSettlePayload?: (aboard: boolean) => Promise<PayloadSettleResult>;
+  onSettlePayload?: (word: PayloadWord) => Promise<PayloadSettleResult>;
   payloadBlockedReason?: string;
   onReleaseBreaker?: () => Promise<void>;
   breakerBlockedReason?: string;
@@ -414,7 +414,7 @@ export default function FleetMap({
   selectedRobotAlarm = null,
   alarms = NO_ALARMS,
   onOpenAlarms,
-  selectedRobotHeld = null,
+  selectedRobotHeld,
   onOpenHeld,
   selectedRobotPayload = null,
   onSettlePayload,
