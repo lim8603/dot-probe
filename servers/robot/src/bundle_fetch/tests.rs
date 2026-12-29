@@ -232,9 +232,10 @@ async fn a_url_is_fetched_only_over_the_robots_own_transport() {
 
 #[tokio::test]
 async fn a_listener_that_is_down_fails_the_fetch_at_once_as_refused() {
-    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    // Held and not listening: a port let go may be given to a test beside this one.
+    let closed = tokio::net::TcpSocket::new_v4().unwrap();
+    closed.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let port = closed.local_addr().unwrap().port();
-    drop(closed);
     let started = std::time::Instant::now();
     let mut bytes = b"kept".to_vec();
     let err = fetch(

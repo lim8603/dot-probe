@@ -5,17 +5,20 @@ use std::time::{Duration, Instant};
 
 use probe_net::{ATTEMPT, DialError, dial};
 
-/// A local port nobody listens on any more.
-fn closed_port() -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
+/// A local port nobody listens on, for as long as the socket is held: one let go may be given
+/// to a test that runs beside this one.
+fn closed_port() -> (tokio::net::TcpSocket, u16) {
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let port = held.local_addr().unwrap().port();
+    (held, port)
 }
 
 /// A refusal fails at once on every OS. Windows would take about two seconds
 /// on its own, re-sending the SYN after the RST.
 #[tokio::test]
 async fn a_refusal_fails_at_once() {
-    let port = closed_port();
+    let (_held, port) = closed_port();
     let started = Instant::now();
     let error = dial(&format!("127.0.0.1:{port}"), Duration::from_secs(3))
         .await
@@ -30,7 +33,7 @@ async fn a_refusal_fails_at_once() {
 /// refused at once too: each address refuses without the OS's retries.
 #[tokio::test]
 async fn a_name_whose_addresses_all_refuse_fails_at_once() {
-    let port = closed_port();
+    let (_held, port) = closed_port();
     let started = Instant::now();
     let error = dial(&format!("localhost:{port}"), Duration::from_secs(3))
         .await

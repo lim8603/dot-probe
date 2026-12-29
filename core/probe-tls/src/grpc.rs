@@ -206,11 +206,10 @@ mod tests {
     /// not as a bare "transport error" after the OS's retries.
     #[tokio::test]
     async fn a_refused_channel_fails_at_once_and_says_refused() {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        // Held and not listening: a port let go may be given to a test beside this one.
+        let held = tokio::net::TcpSocket::new_v4().unwrap();
+        held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = held.local_addr().unwrap().port();
         let endpoint = tonic::transport::Endpoint::from_shared(format!("http://127.0.0.1:{port}"))
             .unwrap()
             .connect_timeout(std::time::Duration::from_secs(3));
