@@ -398,11 +398,12 @@ impl FleetCore {
     /// The robots of `inputs` whose holds are no bar to `input`'s robot on its way over
     /// `nodes`, as they are not to drive before it has gone.
     ///
-    /// A robot stopped on a link holds the node at its end only because it may drive there
-    /// next, as this one does. Neither would set off if each kept the other, so it is no bar
-    /// while it stands clear of `nodes`, also where it says it is and is not believed; the
-    /// one sent first keeps the other from them. Nor is a robot that stands paused for this
-    /// one (see [`Shadows::stands_for`]). Where either stands is judged apart, by its body.
+    /// A robot stopped on a link holds the node at its end because it may drive there next, as
+    /// this one does, or because its body reaches it. Neither would set off if each kept the
+    /// other, so it is no bar while it stands clear of `nodes`, also where it says it is and is
+    /// not believed; the one sent first keeps the other from them. Nor is a robot that stands
+    /// paused for this one (see [`Shadows::stands_for`]). Where either stands is judged apart,
+    /// by its body.
     pub(super) fn no_bar_to(
         &self,
         input: &RobotInput,
@@ -560,6 +561,7 @@ impl FleetCore {
         };
         let outlines: Vec<_> = inputs.iter().filter_map(robot_outline).collect();
         world.shadow.ask(&world.design.graph, outlines.clone());
+        world.node_pairs.every_size_known = outlines.len() == inputs.len();
         world.node_pairs.refresh(&world.design.graph, outlines);
     }
 
@@ -1187,7 +1189,8 @@ impl FleetCore {
     /// Takes in `holds` what `input`'s robot keeps at `spot`, on a link with no route: both
     /// ends of the link, which it may yet drive to, or for one that has stopped there only
     /// what its body reaches (see [`Self::stays_where_it_stopped`]). The drive shadow judges
-    /// its body for those who pass; it cannot for one of no known size, which keeps both.
+    /// its body for those who pass; it cannot while the size of one of them is not known, and
+    /// then it keeps both.
     fn hold_on_its_links(
         &self,
         holds: &mut NodeHolds,
@@ -1196,7 +1199,9 @@ impl FleetCore {
         world: &WorldContext,
     ) {
         let robot = input.robot_id;
-        let body = input.footprint;
+        let body = input
+            .footprint
+            .filter(|_| world.node_pairs.every_size_known);
         if let Some(body) = body.filter(|_| self.stays_where_it_stopped(input)) {
             let clear_m = world.node_pairs.clear_of(&body);
             holds.take_where_it_stopped(spot, clear_m, robot, world);
@@ -1217,13 +1222,15 @@ impl FleetCore {
 
     /// Whether `input`'s robot has stopped on a link where it cannot drive on by itself (see
     /// [`Self::has_stopped`]), and nothing but the fleet can have it leave: it says it has no
-    /// work, which it might take up again once it is let go, no person drives it, and it was
-    /// not found moving with no order.
+    /// work, the fleet's or another's, which it might take up again once it is let go, no
+    /// person drives it or pushes it, and it was not found moving with no order.
     fn stays_where_it_stopped(&self, input: &RobotInput) -> bool {
         self.has_stopped(input.robot_id)
             && self.stands_with_no_way(input)
             && input.reported_executing.is_none()
+            && !input.work_left
             && input.automatic
+            && input.placing.motion == PlaceMotion::Stands
             && !self.is_stray(input.robot_id)
     }
 
@@ -1639,7 +1646,9 @@ impl FleetCore {
     /// answer for what others are kept from and what they are sent round. Off
     /// every node with no route and no way it may still drive, not those of the
     /// ends of the links it is on that another robot of `inputs` stands at: it
-    /// may set off for either.
+    /// may set off for either. One that has stopped on a link holds neither end it stands
+    /// clear of, but shuts the link: both ends are among these, whoever stands there, or a
+    /// robot sent round would be sent onto it.
     pub(super) fn nodes_held_ahead(
         &self,
         input: &RobotInput,
@@ -1672,6 +1681,8 @@ impl FleetCore {
                 }
             }
         }
+        let shut = holds.stopped_on.into_keys();
+        held.extend(shut.flat_map(|(from, to)| [from, to]));
         held
     }
 

@@ -236,6 +236,9 @@ pub struct RobotSnapshot {
     pub ending_for_system_reset: bool,
     /// See `RobotStateUpdated::awaits_route`, of the latest report.
     pub awaits_route: bool,
+    /// See `RobotStateUpdated::work_left`, of the latest report.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub work_left: bool,
     /// The robot's own load sensor as its latest report gives it: `Some(true)` a
     /// payload on board, `Some(false)` none, `None` not reported. Replaced on
     /// every fold.
@@ -347,6 +350,7 @@ impl RobotSnapshot {
             refusal_reports: Vec::new(),
             ending_for_system_reset: false,
             awaits_route: false,
+            work_left: false,
             load: None,
             slot_loads: Vec::new(),
             last_scan: None,
@@ -441,6 +445,7 @@ impl RobotSnapshot {
         self.link.clone_from(&state.link);
         self.ending_for_system_reset = state.ending_for_system_reset;
         self.awaits_route = state.awaits_route;
+        self.work_left = state.work_left;
         // The robot's current alarm set is its latest assertion of what is active,
         // and the fleet reconciles it against its `AlarmManager` each tick. An empty
         // list means "no active alarms now", a real fact the reconcile must see (it
@@ -872,11 +877,11 @@ mod tests {
         s.expire_brief_alarms(Instant::now() + BRIEF_ALARM_HOLD);
         assert!(s.system_reset_refusals.is_empty());
 
-        assert!(!s.ending_for_system_reset);
+        assert!(!s.ending_for_system_reset && !s.work_left);
         let mut ending = frame.clone();
-        ending.ending_for_system_reset = true;
+        (ending.ending_for_system_reset, ending.work_left) = (true, true);
         s.apply_state(&ending);
-        assert!(s.ending_for_system_reset);
+        assert!(s.ending_for_system_reset && s.work_left);
         s.apply_state(&frame);
         assert!(!s.ending_for_system_reset, "the latest frame's");
     }

@@ -10,6 +10,7 @@ use super::{
     RouteGraph, RouteSent, STOPPED_AFTER_MS, UnheardWay, Uuid,
 };
 use crate::node_pairs::Footprint;
+use crate::place_check::PlaceMotion;
 use probe_world::RouteLink;
 
 const BODY: Footprint = Footprint {
@@ -69,6 +70,14 @@ fn stopped_on(
     (core, [stopped, goes])
 }
 
+/// Which of the two ends of its link the first robot keeps the second from.
+fn kept_ends(core: &mut FleetCore, robots: &[RobotInput]) -> Vec<&'static str> {
+    let (stopped, other) = (robots[0].robot_id, robots[1].robot_id);
+    let holds = core.holds_of_others(other, robots);
+    let keeps = |end: &&str| holds.holders_of(end, other).contains(&stopped);
+    ["W", "E"].into_iter().filter(keeps).collect()
+}
+
 /// The ticks a robot stands before it counts as stopped, and a few more.
 fn ticks() -> u64 {
     STOPPED_AFTER_MS / DEFAULT_TICK_DT_MS + 10
@@ -90,9 +99,11 @@ fn a_robot_stopped_on_a_link_keeps_only_the_end_it_stands_by() {
             "it may yet drive on"
         );
         assert_eq!(is_let_on(&mut core, &robots), let_on, "{at} m along");
-        let kept = core.nodes_held_ahead(&robots[0], &robots);
         let near = if let_on { vec![] } else { vec!["E"] };
-        assert_eq!(Vec::from_iter(&kept), near, "{at} m along");
+        assert_eq!(kept_ends(&mut core, &robots), near, "{at} m along");
+        // Those sent round keep off both, or they would be sent onto the link it shuts.
+        let shut = core.nodes_held_ahead(&robots[0], &robots);
+        assert!(shut.contains("W") && shut.contains("E"), "{at}: {shut:?}");
     }
 }
 
@@ -119,7 +130,7 @@ fn no_robot_is_let_onto_a_link_another_has_stopped_on() {
 #[test]
 fn a_robot_that_may_yet_drive_keeps_both_ends_of_its_link() {
     type Change = fn(&mut FleetCore, &mut RobotInput);
-    let cases: [(&str, Change); 11] = [
+    let cases: [(&str, Change); 13] = [
         ("can drive on", |_, robot| {
             robot.reported_fault = RobotFaultState::None;
         }),
@@ -141,6 +152,12 @@ fn a_robot_that_may_yet_drive_keeps_both_ends_of_its_link() {
         ("moves", |_, robot| robot.drive.speed = 0.5),
         ("says it has work", |_, robot| {
             robot.reported_executing = Some(Uuid::new_v4());
+        }),
+        ("has work left of another's", |_, robot| {
+            robot.work_left = true;
+        }),
+        ("is pushed, and says that it stands", |_, robot| {
+            robot.placing.motion = PlaceMotion::MovesUnsaid;
         }),
         (ON_A_WAY, |core, robot| {
             let way = UnheardWay {
@@ -164,9 +181,39 @@ fn a_robot_that_may_yet_drive_keeps_both_ends_of_its_link() {
         }
         // The fleet lets such a way go once the robot is heard to stand off it.
         change(&mut core, &mut robots[0]);
-        let kept = core.nodes_held_ahead(&robots[0], &robots);
-        assert!(kept.contains("W") && kept.contains("E"), "{what}: {kept:?}");
+        assert_eq!(kept_ends(&mut core, &robots), ["W", "E"], "{what}");
     }
+}
+
+/// How far it stands clear of an end is known only for robots whose size is entered: with one
+/// on the floor whose size is not, it keeps both, be that the one that comes or another.
+#[test]
+fn a_stopped_robot_keeps_both_ends_while_the_size_of_any_robot_is_not_known() {
+    let unknown = |robot: &mut RobotInput| {
+        (robot.footprint, robot.longer_side_m) = (None, Some(2.0));
+    };
+    let (mut core, mut robots) = stopped_on_the_link(PART_WAY);
+    unknown(&mut robots[1]);
+    assert!(!is_let_on(&mut core, &robots), "of the one that comes");
+    assert_eq!(kept_ends(&mut core, &robots), ["W", "E"]);
+
+    let (mut core, robots) = stopped_on_the_link(PART_WAY);
+    let [stopped, goes] = robots;
+    let mut far = handed_over(
+        input(Uuid::new_v4(), 15.0, 12.0, false),
+        CONTRACT_VERSION,
+        &[],
+    );
+    far.automatic = false;
+    let mut robots = vec![stopped, goes, far];
+    unknown(&mut robots[2]);
+    tick(&mut core, &robots);
+    for _ in 0..ticks() {
+        tick(&mut core, &robots);
+    }
+    assert_eq!(kept_ends(&mut core, &robots), ["W", "E"]);
+    robots[2].footprint = Some(BODY);
+    assert!(kept_ends(&mut core, &robots).is_empty(), "every size known");
 }
 
 /// Once it can drive on, it keeps both ends again, and work for it past an end another has come
@@ -192,8 +239,7 @@ fn a_robot_that_can_drive_on_again_sets_off_for_no_node_another_has_come_to() {
     for _ in 0..ticks() {
         assert!(!sent(&mut core, &robots), "another stands at the node");
     }
-    let kept = core.nodes_held_ahead(&robots[0], &robots[..1]);
-    assert!(kept.contains("W") && kept.contains("E"), "{kept:?}");
+    assert_eq!(kept_ends(&mut core, &robots), ["W", "E"]);
     robots[1].position = (15.0, -12.0);
     assert!((0..ticks()).any(|_| sent(&mut core, &robots)));
 }

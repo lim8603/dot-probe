@@ -137,6 +137,9 @@ pub type LinkPartners = HashMap<(String, String), Vec<LinkPartner>>;
 #[derive(Debug, Clone, Default)]
 pub struct NodePairs {
     built_for: Option<Vec<RobotOutline>>,
+    /// Whether the body of every robot was entered as the table was last asked for: only then
+    /// is it known how far apart any two of them stand clear (see [`Self::clear_of`]).
+    pub every_size_known: bool,
     table: Arc<HashMap<String, Vec<Partner>>>,
     /// The same nodes, for whichever robots.
     partners: Arc<HashMap<String, Vec<String>>>,

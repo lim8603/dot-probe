@@ -41,7 +41,7 @@ use crate::order::{
     open_cancel_in,
 };
 use crate::pose::{Given, INITIALIZE_POSITION, initialize_position};
-use crate::report::{Progress, has_map, robot_state, stands_on};
+use crate::report::{Progress, has_map, has_work_left, robot_state, stands_on};
 use crate::work::{CANCEL_ORDER, CHARGE, ORDER_ID, PICK, instant, task_actions};
 
 /// How long a dispatch waits for the robot to say it holds the order.
@@ -2582,10 +2582,7 @@ fn free_to_go(state: &State) -> bool {
 
 /// Whether the robot still carries out the order it names.
 fn under_way(state: &State) -> bool {
-    let over = state.node_states.is_empty()
-        && state.edge_states.is_empty()
-        && state.action_states.iter().all(|a| ended(a.action_status));
-    !state.order_id.is_empty() && !over
+    !state.order_id.is_empty() && has_work_left(state)
 }
 
 /// Whether the robot is to be asked again for the end of `order`, last asked for at `sent_at`.

@@ -957,6 +957,16 @@ impl NodeHolds {
         holders
     }
 
+    /// The robots other than `robot` that have stopped on a link that ends at `node`, whether
+    /// they hold it or not.
+    pub(super) fn stopped_by(&self, node: &str, robot: Uuid) -> impl Iterator<Item = Uuid> {
+        let links = self.stopped_on.iter();
+        links
+            .filter(move |((from, to), _)| from == node || to == node)
+            .flat_map(|(_, stopped)| stopped.iter().map(|(other, _)| *other))
+            .filter(move |other| *other != robot)
+    }
+
     /// The robots other than `robot` that hold the node at the end of the link of `place`,
     /// or a node off that link the way over `place` reaches (see [`Self::across_link`]).
     pub(super) fn on_link(&self, place: &Place, robot: Uuid) -> Vec<Uuid> {
