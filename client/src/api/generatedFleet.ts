@@ -1819,6 +1819,13 @@ export interface components {
              *     specific thing the event knows.
              */
             detail?: string | null;
+            /**
+             * @description Why the order or mission of an event that says one ended did so, by the codes of
+             *     [`OrderEndingCount::end_reason`] and `payload_unread`, which the upstream is not told
+             *     of. Absent for any other event, a plain completion, and an end the fleet has no code
+             *     for: `detail` alone says that.
+             */
+            end_reason?: string | null;
             /** @description `ProbeEvent` discriminant name (the i18n key). */
             kind: string;
             /** @description Subject mission, when the variant names one. */
@@ -3808,6 +3815,12 @@ export interface components {
             code?: string | null;
             /** @description Free-form detail (error text, zone, reason). */
             detail?: string | null;
+            /**
+             * @description Why the order or mission of a row that says one ended did so: the event's
+             *     [`end_reason`](FleetEvent::end_reason). Absent also for a row recorded before rows had
+             *     one.
+             */
+            end_reason?: string | null;
             /** @description Severity grade for alarm-lane events, else `null`. */
             grade?: string | null;
             /**

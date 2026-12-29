@@ -379,6 +379,7 @@ impl FleetCore {
                 envelope,
                 mission_id: mission.to_string(),
                 error: why.into(),
+                end_reason: Some(EndReason::RestoredUnclaimed.code()),
             });
             self.release_mission(mission, false);
         }

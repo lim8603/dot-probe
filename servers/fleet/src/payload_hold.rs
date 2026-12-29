@@ -57,6 +57,13 @@ pub enum EndReason {
 }
 
 impl EndReason {
+    /// The code it is stored and sent under.
+    #[must_use]
+    pub fn code(self) -> String {
+        let code = serde_json::to_value(self).unwrap_or_default();
+        code.as_str().unwrap_or_default().to_owned()
+    }
+
     /// The reason as the upstream hears it. It hears none for an identifier not
     /// read: the report's payload identity says that.
     #[must_use]

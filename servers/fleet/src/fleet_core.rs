@@ -2382,6 +2382,13 @@ struct Ending {
     equipment: Option<HostEquipmentFailure>,
 }
 
+impl Ending {
+    /// The code of why, for the event that says the order ended.
+    fn code(&self) -> Option<String> {
+        self.reason.map(EndReason::code)
+    }
+}
+
 /// The Fleet decision core: orchestration plugins + missions + event log.
 pub struct FleetCore {
     scheduler: Box<dyn SchedulerPort>,

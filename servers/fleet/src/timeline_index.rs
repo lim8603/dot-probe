@@ -41,6 +41,8 @@ pub struct IndexRow {
     pub code: Option<String>,
     /// Values the alarm sentence is filled with.
     pub params: Option<std::collections::BTreeMap<String, String>>,
+    /// Why the order or mission of a row that says one ended did so.
+    pub end_reason: Option<String>,
 }
 
 /// One `(category, grade)` bucket's count within a window: the summary shape
@@ -160,20 +162,22 @@ mod store {
                     robot_id TEXT,
                     detail   TEXT,
                     code     TEXT,
-                    params   TEXT
+                    params   TEXT,
+                    end_reason TEXT
                 )",
                 [],
             )?;
-            // An index written before alarms carried their code gains the two columns;
-            // its old rows keep `detail` alone.
-            let has_code = conn
-                .prepare("SELECT 1 FROM pragma_table_info('ops_events') WHERE name = 'code'")?
-                .exists([])?;
-            if !has_code {
-                conn.execute_batch(
-                    "ALTER TABLE ops_events ADD COLUMN code TEXT;
-                     ALTER TABLE ops_events ADD COLUMN params TEXT;",
-                )?;
+            // An index written before rows had these columns gains them; its old rows
+            // keep `detail` alone.
+            for column in ["code", "params", "end_reason"] {
+                let has = conn
+                    .prepare("SELECT 1 FROM pragma_table_info('ops_events') WHERE name = ?1")?
+                    .exists([column])?;
+                if !has {
+                    conn.execute_batch(&format!(
+                        "ALTER TABLE ops_events ADD COLUMN {column} TEXT;"
+                    ))?;
+                }
             }
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS ix_ops_events_wall ON ops_events(wall_ms)",
@@ -194,8 +198,9 @@ mod store {
             let tx = self.conn.unchecked_transaction()?;
             let mut stmt = tx.prepare_cached(
                 "INSERT INTO ops_events
-                     (wall_ms, sim_ms, kind, category, grade, robot_id, detail, code, params)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                     (wall_ms, sim_ms, kind, category, grade, robot_id, detail, code, params,
+                      end_reason)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             )?;
             for r in rows {
                 let params_json = r
@@ -212,6 +217,7 @@ mod store {
                     r.detail,
                     r.code,
                     params_json,
+                    r.end_reason,
                 ])?;
             }
             drop(stmt);
@@ -294,7 +300,8 @@ mod store {
         ) -> Result<ListPage, rusqlite::Error> {
             let lim = i64::from(limit.max(1));
             let mut stmt = self.conn.prepare(
-                "SELECT id, wall_ms, sim_ms, kind, category, grade, robot_id, detail, code, params
+                "SELECT id, wall_ms, sim_ms, kind, category, grade, robot_id, detail, code, params,
+                        end_reason
                  FROM ops_events
                  WHERE wall_ms >= ?1 AND wall_ms < ?2 AND (?3 IS NULL OR id < ?3)
                  ORDER BY id DESC
@@ -315,6 +322,7 @@ mod store {
                         params: row
                             .get::<_, Option<String>>(9)?
                             .and_then(|raw| serde_json::from_str(&raw).ok()),
+                        end_reason: row.get(10)?,
                     },
                 })
             })?;
@@ -350,7 +358,8 @@ mod store {
             let sql = format!(
                 "SELECT (wall_ms - ?1) / ?3 AS bucket, COUNT(*),
                         MAX(({GRADE_RANK_SQL}) * {RANK_STEP} + id),
-                        id, wall_ms, sim_ms, kind, category, grade, robot_id, detail, code, params
+                        id, wall_ms, sim_ms, kind, category, grade, robot_id, detail, code, params,
+                        end_reason
                  FROM ops_events
                  WHERE wall_ms >= ?1 AND wall_ms < ?2 AND kind <> 'AlarmCleared'
                  GROUP BY bucket
@@ -382,6 +391,7 @@ mod store {
                             params: row
                                 .get::<_, Option<String>>(12)?
                                 .and_then(|raw| serde_json::from_str(&raw).ok()),
+                            end_reason: row.get(13)?,
                         },
                     },
                 })
@@ -417,6 +427,7 @@ mod store {
                 detail: Some("d".into()),
                 code: None,
                 params: None,
+                end_reason: None,
             }
         }
 
@@ -515,6 +526,7 @@ mod store {
                 detail: None,
                 code: None,
                 params: None,
+                end_reason: None,
             }
         }
 
@@ -575,24 +587,57 @@ mod store {
             assert_eq!(idx.list(0, 10_000, None, 5).unwrap().rows[0].row, alarm);
         }
 
-        /// An index file written before alarm rows carried a code opens, gains
-        /// the columns, and its old rows read back with `detail` alone.
+        /// A row that says an order ended reads back with why, in the list and in the marks.
         #[test]
-        fn an_index_from_before_alarm_codes_gains_the_columns() {
-            let conn = Connection::open_in_memory().unwrap();
-            conn.execute_batch(
-                "CREATE TABLE ops_events (
-                     id INTEGER PRIMARY KEY, wall_ms INTEGER NOT NULL, sim_ms INTEGER NOT NULL,
-                     kind TEXT NOT NULL, category TEXT NOT NULL, grade TEXT, robot_id TEXT,
-                     detail TEXT);
-                 INSERT INTO ops_events (wall_ms, sim_ms, kind, category, detail)
-                     VALUES (1000, 1, 'AlarmRaised', 'Alarm', 'old');",
-            )
-            .unwrap();
-            let idx = TimelineIndex::from_conn(conn).unwrap();
-            let rows = idx.list(0, 10_000, None, 5).unwrap().rows;
-            assert_eq!(rows[0].row.detail.as_deref(), Some("old"));
-            assert_eq!(rows[0].row.code, None);
+        fn an_ending_row_keeps_why_it_ended() {
+            let idx = TimelineIndex::open_in_memory().unwrap();
+            let mut ended = kind_row(1_000, "OrderFailed");
+            ended.end_reason = Some("task_failed".into());
+            idx.insert_batch(std::slice::from_ref(&ended)).unwrap();
+            assert_eq!(idx.list(0, 10_000, None, 5).unwrap().rows[0].row, ended);
+            assert_eq!(idx.marks(0, 10_000, 1_000).unwrap()[0].event.row, ended);
+        }
+
+        /// An index file written before rows carried a code, or before they carried why work
+        /// ended, opens and gains the columns, once. Its old rows read back with what they
+        /// have, and new ones beside them keep why.
+        #[test]
+        fn an_older_index_gains_the_columns() {
+            const FIRST: &str = "id INTEGER PRIMARY KEY, wall_ms INTEGER NOT NULL,
+                 sim_ms INTEGER NOT NULL, kind TEXT NOT NULL, category TEXT NOT NULL,
+                 grade TEXT, robot_id TEXT, detail TEXT";
+            for later in ["", ", code TEXT, params TEXT"] {
+                let dir = std::env::temp_dir().join(format!(
+                    "probe-ops-old-{}-{}",
+                    std::process::id(),
+                    later.len()
+                ));
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                let path = dir.join("ops.sqlite");
+                let old = Connection::open(&path).unwrap();
+                old.execute_batch(&format!(
+                    "CREATE TABLE ops_events ({FIRST}{later});
+                     INSERT INTO ops_events (wall_ms, sim_ms, kind, category, detail)
+                         VALUES (1000, 1, 'OrderFailed', 'Order', 'old');"
+                ))
+                .unwrap();
+                drop(old);
+                let mut ended = kind_row(2_000, "OrderFailed");
+                ended.end_reason = Some("task_failed".into());
+                let idx = TimelineIndex::open(&path).unwrap();
+                idx.insert_batch(std::slice::from_ref(&ended)).unwrap();
+                drop(idx);
+                let idx = TimelineIndex::open(&path).unwrap();
+                let rows = idx.list(0, 10_000, None, 5).unwrap().rows;
+                assert_eq!(rows[0].row, ended, "{later}");
+                let old = &rows[1].row;
+                assert_eq!(old.detail.as_deref(), Some("old"), "{later}");
+                assert_eq!((&old.code, &old.end_reason), (&None, &None), "{later}");
+                assert_eq!(rows.len(), 2);
+                drop(idx);
+                let _ = std::fs::remove_dir_all(&dir);
+            }
         }
 
         #[test]
@@ -871,6 +916,7 @@ mod writer_tests {
             detail: Some("d".into()),
             code: None,
             params: None,
+            end_reason: None,
         }
     }
 

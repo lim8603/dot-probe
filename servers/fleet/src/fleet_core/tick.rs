@@ -3,9 +3,9 @@
 
 use super::{
     Arc, ClockReading, DispatchIntent, EndReason, EventLog, FleetCore, HeldOutcome, InitIntent,
-    InterruptIntent, Lap, LeftWaiting, MissionId, MissionState, Phase, ProbeEvent, Retirement,
-    RobotInput, TERMINAL_ORDER_RETENTION, TaskState, TickDecision, TickTimes, UpdateReadySignal,
-    Uuid,
+    InterruptIntent, Lap, LeftWaiting, Mission, MissionId, MissionState, Phase, ProbeEvent,
+    Retirement, RobotInput, TERMINAL_ORDER_RETENTION, TaskState, TickDecision, TickTimes,
+    UpdateReadySignal, Uuid,
 };
 
 impl FleetCore {
@@ -337,6 +337,7 @@ impl FleetCore {
                     let event = ProbeEvent::MissionCompleted {
                         envelope: self.envelope(),
                         mission_id: mission_id.to_string(),
+                        end_reason: None,
                     };
                     self.append(event);
                     resolved.push((mission_id, true));
@@ -373,13 +374,7 @@ impl FleetCore {
             let Some(i) = self.missions.iter().position(|m| m.id() == mission_id) else {
                 continue;
             };
-            let failed: Vec<String> = self.missions[i]
-                .dag()
-                .tasks()
-                .iter()
-                .filter(|t| t.state() == TaskState::Failed)
-                .map(|t| t.id().to_string())
-                .collect();
+            let failed = failed_tasks(&self.missions[i]);
             let tasks: Vec<Uuid> = self.missions[i]
                 .dag()
                 .tasks()
@@ -397,7 +392,8 @@ impl FleetCore {
                     let event = ProbeEvent::MissionFailed {
                         envelope: self.envelope(),
                         mission_id: mission_id.to_string(),
-                        error: format!("task failed: {}", failed.join(", ")),
+                        error: format!("task failed: {failed}"),
+                        end_reason: Some(cause.code()),
                     };
                     self.append(event);
                     resolved.push((mission_id, false));
@@ -418,6 +414,16 @@ impl FleetCore {
         self.signal_order_holds();
         completed
     }
+}
+
+/// The ids of the tasks of `mission` that failed.
+fn failed_tasks(mission: &Mission) -> String {
+    let tasks = mission.dag().tasks().iter();
+    let failed = tasks.filter(|t| t.state() == TaskState::Failed);
+    failed
+        .map(|t| t.id().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(test)]

@@ -4514,6 +4514,13 @@
             ],
             "description": "Free-form detail (error text, zone, charger, reason) — already the most\nspecific thing the event knows."
           },
+          "end_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the order or mission of an event that says one ended did so, by the codes of\n[`OrderEndingCount::end_reason`] and `payload_unread`, which the upstream is not told\nof. Absent for any other event, a plain completion, and an end the fleet has no code\nfor: `detail` alone says that."
+          },
           "kind": {
             "type": "string",
             "description": "`ProbeEvent` discriminant name (the i18n key)."
@@ -7910,6 +7917,13 @@
               "null"
             ],
             "description": "Free-form detail (error text, zone, reason)."
+          },
+          "end_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the order or mission of a row that says one ended did so: the event's\n[`end_reason`](FleetEvent::end_reason). Absent also for a row recorded before rows had\none."
           },
           "grade": {
             "type": [

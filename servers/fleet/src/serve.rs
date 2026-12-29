@@ -2023,6 +2023,7 @@ fn index_row_of(e: &FleetEvent, wall_ms: u64) -> crate::timeline_index::IndexRow
         detail: e.detail.clone(),
         code: e.code.clone(),
         params: e.params.clone(),
+        end_reason: e.end_reason.clone(),
     }
 }
 
@@ -6975,6 +6976,7 @@ fn timeline_row(r: crate::timeline_index::ListedRow) -> crate::wire::TimelineRow
         detail: r.row.detail,
         code: r.row.code,
         params: r.row.params,
+        end_reason: r.row.end_reason,
     }
 }
 
@@ -9414,13 +9416,27 @@ mod tests {
             detail: Some("no route".to_owned()),
             code: None,
             params: None,
+            end_reason: Some("task_failed".to_owned()),
         };
         name_mission_event(&spec, &mut event);
         assert_eq!(event.detail.as_deref(), Some("Move → P-4 — no route"));
         assert_eq!(event.code.as_deref(), Some("move"));
-        let params = event.params.expect("params");
+        let params = event.params.as_ref().expect("params");
         assert_eq!(params.get("destination").map(String::as_str), Some("P-4"));
         assert_eq!(params.get("error").map(String::as_str), Some("no route"));
+        assert_eq!(event.end_reason.as_deref(), Some("task_failed"));
+
+        // The day's list says why beside the sentence, and of a row with no reason nothing.
+        let row = |event: &FleetEvent| {
+            let row = index_row_of(event, 1);
+            timeline_row(crate::timeline_index::ListedRow { id: 1, row })
+        };
+        let listed = serde_json::to_value(row(&event)).expect("json");
+        assert_eq!(listed["end_reason"], "task_failed");
+        assert_eq!(listed["detail"], "Move → P-4 — no route");
+        event.end_reason = None;
+        let old = serde_json::to_value(row(&event)).expect("json");
+        assert!(old.get("end_reason").is_none(), "{old}");
     }
     use probe_router_astar::AstarRouter;
     use probe_scheduler_greedy::GreedyScheduler;
