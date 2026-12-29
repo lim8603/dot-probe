@@ -11,7 +11,7 @@
 
 use axum::http::StatusCode;
 use probe_proto::fleet::PayloadMove;
-use probe_solution_server::payload_moves::{Pulled, pull_fleet};
+use probe_solution_server::payload_moves::{Pulled, pull_fleet, solutions_to_read};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -157,6 +157,62 @@ fn place(unit: &Value) -> (&str, Option<&str>) {
         unit["place_kind"].as_str().unwrap(),
         unit["place_id"].as_str(),
     )
+}
+
+/// A unit is registered under what a robot can read of it: the blanks around its serial
+/// number go, whichever way it is registered, and one no label can say is refused.
+#[tokio::test]
+async fn a_serial_number_is_kept_as_a_reading_would_name_it() {
+    let Some(mut site) = Site::new().await else {
+        return;
+    };
+    let plain = name("unit");
+    let unit = site
+        .unit(json!({ "serial_number": format!(" {plain}\r\n") }))
+        .await;
+    assert_eq!(serial(&unit), plain);
+    site.pull(&carried(&plain, "P-1", T0)).await;
+    assert_eq!(site.read(&unit).await["usage_count"], 1);
+
+    let of = |serial: &str| json!({ "payload_id": unit["payload_id"], "serial_number": serial });
+    let renamed = name("unit");
+    let (status, saved) = site
+        .call("PUT", &path(&unit), Some(of(&format!("{renamed}  "))))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(serial(&saved), renamed);
+
+    let batch = |prefix: &str| {
+        json!({ "payload_id": unit["payload_id"], "serial_prefix": prefix,
+                "start_no": 1, "count": 2 })
+    };
+    let prefix = name("lot");
+    let (status, made) = site
+        .call(
+            "POST",
+            "/payload-instances/batch",
+            Some(batch(&format!("\u{2}{prefix}-"))),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(serial(&made[0]), format!("{prefix}-1"));
+
+    for bad in ["", "   ", "U\t1", &"7".repeat(101)] {
+        for (method, to) in [("POST", "/payload-instances"), ("PUT", &*path(&unit))] {
+            let (status, said) = site.call(method, to, Some(of(bad))).await;
+            assert_eq!(
+                status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{method} {bad:?}: {said}"
+            );
+        }
+    }
+    for bad in ["U\t1-", &"7".repeat(100)] {
+        let (status, said) = site
+            .call("POST", "/payload-instances/batch", Some(batch(bad)))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad:?}: {said}");
+    }
 }
 
 #[tokio::test]
@@ -540,6 +596,57 @@ async fn a_time_still_to_come_does_not_hold_the_place() {
         .await;
     let after = site.read(&unit).await;
     assert_eq!(place(&after), ("port", Some("P-2")));
+}
+
+/// Two lines of one page, the later first, from a fleet whose clock is ahead: both are of
+/// now, and the place is still the later one's.
+#[tokio::test]
+async fn a_page_is_taken_in_by_when_its_lines_happened() {
+    let Some(mut site) = Site::new().await else {
+        return;
+    };
+    let unit = site.unit(json!({})).await;
+    let ahead = chrono::Utc::now().timestamp_millis() + 3_600_000;
+    let to = |port, at| line(serial(&unit), "put_down", ("port", port), at);
+    site.pull(&[to("P-2", ahead + 5_000), to("P-1", ahead)])
+        .await;
+    let after = site.read(&unit).await;
+    assert_eq!(place(&after), ("port", Some("P-2")));
+    assert_eq!(after["usage_count"], 2);
+}
+
+/// The last work of a solution that has just stopped is still read: its fleet holds the
+/// lines, and nothing else asks for them until it runs again.
+#[tokio::test]
+async fn the_fleet_of_a_solution_just_stopped_is_still_read() {
+    let Some(site) = Site::new().await else {
+        return;
+    };
+    for (state, since, read) in [
+        ("Running", "1 day", true),
+        ("Stopping", "1 day", true),
+        ("Stopped", "0 minutes", true),
+        ("Stopped", "10 minutes", false),
+    ] {
+        let solution = site.seed_solution().await;
+        sqlx::query(
+            "UPDATE solutions SET state = $2, updated_at = now() - $3::interval WHERE id = $1",
+        )
+        .bind(solution)
+        .bind(state)
+        .bind(since)
+        .execute(&site.fx.pool)
+        .await
+        .unwrap();
+        let listed = solutions_to_read(&site.fx.pool).await.unwrap();
+        // A solution left running by a test holds up the suites that share the database.
+        sqlx::query("DELETE FROM solutions WHERE id = $1")
+            .bind(solution)
+            .execute(&site.fx.pool)
+            .await
+            .unwrap();
+        assert_eq!(listed.contains(&solution), read, "{state} for {since}");
+    }
 }
 
 /// The list and the unit say that the highest number of uses is reached; nothing stops.

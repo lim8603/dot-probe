@@ -4052,8 +4052,8 @@ export interface components {
             origin?: string;
             /**
              * @description The identifier of the one payload the order moves, as its label or tag
-             *     reads. Empty = none. At most 100 characters and none of them a control
-             *     character.
+             *     reads. Empty = none. Blanks and control characters around it are left out; what is
+             *     left has at most 100 characters and no control character.
              */
             payload_id?: string;
             /**

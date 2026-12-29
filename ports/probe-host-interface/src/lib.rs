@@ -266,7 +266,7 @@ pub struct HostOrder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub robot: Option<String>,
     /// The identifier of the one payload the order moves, as its label or tag
-    /// reads; `None` when the upstream names none. Held to [`check_payload_id`].
+    /// reads, with no blank around it; `None` when the upstream names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload_id: Option<String>,
     /// The payload type a job template's order carries, as its template says. Never the
@@ -275,26 +275,6 @@ pub struct HostOrder {
     /// [`payload_type`](Self::payload_type).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template_payload_type: Option<String>,
-}
-
-/// The most characters a payload identifier may have: what the Solution keeps of a
-/// payload instance's serial number.
-pub const MAX_PAYLOAD_ID_CHARS: usize = 100;
-
-/// Refuses a payload identifier the fleet does not carry: one over
-/// [`MAX_PAYLOAD_ID_CHARS`] characters or holding a control character. An empty one
-/// names no payload and is the caller's to leave out.
-///
-/// # Errors
-/// Why it is refused.
-pub fn check_payload_id(id: &str) -> Result<(), &'static str> {
-    if id.chars().count() > MAX_PAYLOAD_ID_CHARS {
-        return Err("payload_id is longer than 100 characters");
-    }
-    if id.chars().any(char::is_control) {
-        return Err("payload_id holds a control character");
-    }
-    Ok(())
 }
 
 impl HostOrder {

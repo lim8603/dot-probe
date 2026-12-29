@@ -815,6 +815,25 @@ fn a_port_over_no_medium_needs_no_robot_pio_module() {
     }
 }
 
+/// A door's port hands nothing over, whichever side runs its protocol: no payload is picked
+/// up or put down there.
+#[test]
+fn a_doors_port_takes_and_gives_no_payload() {
+    let mut by_fleet = door_port("P-F", "D1");
+    if let Some(runs) = by_fleet.direct_comm.as_mut() {
+        runs.executor = ProtocolExecutor::Fleet;
+    }
+    let ports = [door_port("P-R", "D1"), by_fleet];
+    let world = WorldContext::with_ports(door_graph(), vec![], &ports)
+        .with_protocols(vec![door_protocol("door", "RF")]);
+    for port in ["P-R", "P-F"] {
+        for to_robot in [true, false] {
+            assert!(!world.port_takes(port, to_robot), "{port} {to_robot}");
+        }
+    }
+    assert!(world.port_takes("A", false), "no port");
+}
+
 /// A protocol that hands payloads out of the equipment: its material signal
 /// is expected on before the transfer.
 fn handing_out(id: &str) -> PinnedProtocol {

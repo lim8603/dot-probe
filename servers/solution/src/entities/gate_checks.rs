@@ -320,19 +320,23 @@ pub(crate) fn put_away_check(
 }
 
 /// Whether a robot can put a payload down at `port`, as the fleet judges a drop: it may stand
-/// at the contact node, and the protocol the port has it run moves payloads to the equipment. A
-/// protocol that does not say its way refuses nothing.
+/// at the contact node, which no `safety` zone holds, and the protocol the port has it run
+/// moves payloads to the equipment. A protocol that does not say its way refuses nothing, and
+/// a door's hands nothing over.
 fn takes_payloads(layout: &Layout<'_>, port: &Value, protocols: &[PinnedProtocol]) -> bool {
     let node = port.get("node_id").and_then(Value::as_str);
-    let stands =
-        node.is_some_and(|node| layout.nodes.contains_key(node) && !layout.no_stand.contains(node));
-    let runs = port.get("direct_comm").filter(|runs| {
-        let by = runs.get("executor").and_then(Value::as_str);
-        by.is_none_or(|by| by == "robot")
+    let stands = node.is_some_and(|node| {
+        let safe = |at: [f64; 2]| !layout.safety_zones.iter().any(|ring| inside(at, ring));
+        layout.nodes.get(node).is_some_and(|at| at.is_none_or(safe))
+            && !layout.no_stand.contains(node)
     });
+    let runs = port.get("direct_comm");
     let protocol = runs.and_then(|runs| runs.get("protocol_id")?.as_str());
     let body = protocols.iter().find(|p| Some(p.id.as_str()) == protocol);
-    stands && !runs_door(port) && body.is_none_or(|p| p.body.payload_ways().allows(false))
+    let is_door = body.map_or_else(|| runs_door(port), |p| p.body.passes_door());
+    let by = runs.and_then(|runs| runs.get("executor")?.as_str());
+    let by_robot = body.filter(|_| by.is_none_or(|by| by == "robot"));
+    stands && !is_door && by_robot.is_none_or(|p| p.body.payload_ways().allows(false))
 }
 
 /// Assigned units across every roster row (`{ model_id, instances: [...] }`).
@@ -514,6 +518,7 @@ pub(crate) struct Layout<'a> {
     pub nodes: HashMap<&'a str, Option<[f64; 2]>>,
     /// Enabled links whose endpoints are enabled nodes.
     pub links: Vec<Link<'a>>,
+    /// Enabled ports of equipment that is switched on: the fleet works no other.
     pub ports: Vec<&'a Value>,
     /// Enabled nodes flagged `service_point` (parking · maintenance spot).
     pub service_points: Vec<&'a str>,
@@ -536,6 +541,8 @@ pub(crate) struct Layout<'a> {
     /// Polygons of enabled `restricted` and `safety` zones: routes keep out of
     /// them and no robot is left waiting inside.
     pub keep_out_zones: Vec<Vec<[f64; 2]>>,
+    /// Polygons of the enabled `safety` zones alone: no move ends inside one.
+    pub safety_zones: Vec<Vec<[f64; 2]>>,
     /// The whole overlay, switched-off items included: the fleet reads a step's
     /// target against every node and port it was given, then asks whether the
     /// one it names is on.
@@ -611,10 +618,7 @@ impl<'a> Layout<'a> {
             })
             .collect();
         let links = links_of(obj, &nodes);
-        let ports = items(obj, "ports")
-            .iter()
-            .filter(|p| port_enabled(p))
-            .collect();
+        let ports = ports_in_use(obj);
         let service_points = items(obj, "nodes")
             .iter()
             .filter(|n| is_enabled(n))
@@ -653,6 +657,7 @@ impl<'a> Layout<'a> {
             .filter(|(_, models)| !models.is_empty())
             .collect();
         let keep_out_zones = rings(&["restricted", "safety"]);
+        let safety_zones = rings(&["safety"]);
         let mut layout = Self {
             nodes,
             links,
@@ -666,6 +671,7 @@ impl<'a> Layout<'a> {
             wait_zone_models,
             node_wait_models,
             keep_out_zones,
+            safety_zones,
             design: obj,
         };
         let drawn: HashSet<&str> = layout
@@ -679,6 +685,20 @@ impl<'a> Layout<'a> {
         }
         layout
     }
+}
+
+/// The enabled ports, less those of equipment that is switched off.
+fn ports_in_use(obj: &serde_json::Map<String, Value>) -> Vec<&Value> {
+    let off: HashSet<&str> = items(obj, "equipments")
+        .iter()
+        .filter(|e| !is_enabled(e))
+        .filter_map(|e| e.get("id").and_then(Value::as_str))
+        .collect();
+    let on = |port: &&Value| {
+        let unit = port.get("equip_id").and_then(Value::as_str);
+        port_enabled(port) && unit.is_none_or(|unit| !off.contains(unit))
+    };
+    items(obj, "ports").iter().filter(on).collect()
 }
 
 /// The enabled links between enabled nodes.
@@ -2692,6 +2712,53 @@ mod tests {
             cat::spec(cat::PUT_AWAY_PORT_USABLE).unwrap().severity,
             cat::GateSeverity::Advisory
         );
+    }
+
+    /// A port the fleet would send no robot to is none to put payloads away at: one inside a
+    /// `safety` zone, one of equipment that is off, and a door's, which nothing but the body
+    /// of its protocol may tell. A `restricted` zone is one a robot may end in.
+    #[test]
+    fn a_payload_is_put_away_only_where_the_fleet_sends_a_robot() {
+        let through = serde_json::from_value(json!({
+            "signals": { "robot_to_equipment": [], "equipment_to_robot": [] },
+            "stages": [{ "name": "1", "timeout_s": 5, "action": "pass" }]
+        }));
+        let through = through.expect("a body");
+        let door = PinnedProtocol::new("door".into(), 1, "IR".into(), false, through);
+        let around = |x: f64, y: f64| {
+            let (w, e, s, n) = (x - 0.2, x + 0.2, y - 0.2, y + 0.2);
+            json!([[w, s], [e, s], [e, n], [w, n]])
+        };
+        let mut overlay = square();
+        overlay["zones"] = json!([
+            { "id": "Z-S", "taxonomy": "safety", "polygon": around(1.0, 1.0) },
+            { "id": "Z-R", "taxonomy": "restricted", "polygon": around(0.0, 1.0) },
+        ]);
+        overlay["equipments"] = json!([{ "id": "E-ON" }, { "id": "E-OFF", "enabled": false }]);
+        overlay["ports"] = json!([
+            { "id": "P-SAFETY", "node_id": "c" },
+            { "id": "P-RESTRICTED", "node_id": "d" },
+            { "id": "P-UNIT-ON", "node_id": "a", "equip_id": "E-ON" },
+            { "id": "P-UNIT-OFF", "node_id": "a", "equip_id": "E-OFF" },
+            { "id": "P-DOOR", "node_id": "a", "direct_comm": { "protocol_id": "door" } },
+            { "id": "P-FLEET-DOOR", "node_id": "a",
+              "direct_comm": { "protocol_id": "door", "executor": "fleet" } },
+        ]);
+        for (port, code) in [
+            ("P-SAFETY", Some(code::PUT_AWAY_PORT_TAKES_NONE)),
+            ("P-RESTRICTED", None),
+            ("P-UNIT-ON", None),
+            ("P-UNIT-OFF", Some(code::PUT_AWAY_PORT_ABSENT)),
+            ("P-DOOR", Some(code::PUT_AWAY_PORT_TAKES_NONE)),
+            ("P-FLEET-DOOR", Some(code::PUT_AWAY_PORT_TAKES_NONE)),
+        ] {
+            let policy =
+                json!({ "payload_hold": { "on_mismatch": "put_away", "put_away_at": port } });
+            let types = [payload("box", None)];
+            let doors = std::slice::from_ref(&door);
+            let check = put_away_check(Some(&policy), &types, Some(&overlay), doors);
+            assert_eq!(check.detail_code.as_deref(), code, "{port}");
+        }
     }
 
     fn status(checks: &[CheckResult], key: &str) -> CheckStatus {

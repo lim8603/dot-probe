@@ -2623,6 +2623,74 @@ async fn the_fleet_state_is_written_with_its_tick_and_read_back() {
     assert_eq!(stored().await, None, "deleted once no longer held");
 }
 
+/// A NUL in what a robot said is no text to the database: its words are written without it,
+/// and neither its own order nor another robot's waits for them.
+#[tokio::test]
+async fn a_nul_in_a_robots_words_holds_nothing_back() {
+    use probe_fleet_server::fleet_core::{LedgerOffer, OrderLedgerRow};
+    use probe_fleet_server::order::{OrderSource, OrderState};
+    use probe_fleet_server::persist::FleetStateRow;
+
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (_port, mut outbox) = ledger_outbox::spawn(&ledger, host);
+    let row = |missions: serde_json::Value| OrderLedgerRow {
+        order_id: Uuid::new_v4(),
+        external_id: external_id(PREFIX),
+        source: OrderSource::OrderSimulator,
+        state: OrderState::Processing,
+        cancel_kind: None,
+        record: serde_json::json!({}),
+        missions,
+        bindings: serde_json::json!({}),
+        moves: Vec::new(),
+    };
+    let refused = row(serde_json::json!([{ "refused": { "reason": "no\0 room\0" } }]));
+    let robot = Uuid::new_v4();
+    let place = FleetStateRow {
+        robot_id: robot,
+        kind: "last_place".to_owned(),
+        body: serde_json::json!({ "x": 1.0, "map": "M\0-1" }),
+    };
+    outbox.offer(vec![refused.clone()]);
+    outbox.offer_stamped(LedgerOffer {
+        fleet_state: Some(vec![place]),
+        ..LedgerOffer::default()
+    });
+    let mut slowest = Duration::ZERO;
+    for _ in 0..6 {
+        let began = std::time::Instant::now();
+        let another = row(serde_json::json!([]));
+        outbox.settle(vec![refused.clone(), another], WAIT).await;
+        slowest = slowest.max(began.elapsed());
+    }
+    let last = outbox.settle(vec![refused.clone()], WAIT).await;
+    assert!(
+        last.orders.is_empty() && last.robots.is_empty() && slowest < Duration::from_secs(2),
+        "not written: {:?} of robots {:?}; another order waited {slowest:?}",
+        last.orders,
+        last.robots
+    );
+    let missions: serde_json::Value =
+        sqlx::query_scalar("SELECT missions FROM ledger.orders WHERE order_id = $1")
+            .bind(refused.order_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(missions[0]["refused"]["reason"], "no room");
+    let body: serde_json::Value =
+        sqlx::query_scalar("DELETE FROM ledger.fleet_state WHERE robot_id = $1 RETURNING body")
+            .bind(robot)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(body["map"], "M-1");
+}
+
 /// Fleet B, given a one-second claim window and room for one order by its host,
 /// restores on a ledger that holds more of both saved from the console: the robot
 /// of the order under way never comes back, and its order still waits long after

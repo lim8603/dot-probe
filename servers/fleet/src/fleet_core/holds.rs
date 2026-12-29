@@ -892,8 +892,7 @@ impl FleetCore {
         // Of a pick that never went out only a person's word says that it is done.
         let known = hold.judgement == PayloadJudgement::Present
             && !live.is_some_and(crate::payload_hold::has_yet_to_pick);
-        let robot = hold.robot;
-        let said = found.is_some();
+        let (robot, said) = (hold.robot, found.is_some());
         let found = found.or(known.then_some(PayloadFound::OnRobot));
         let midway = found == Some(PayloadFound::Between);
         let put_down = live.and_then(crate::payload_hold::put_down_last);

@@ -29,6 +29,7 @@ use uuid::Uuid;
 
 use super::equipment_types::CHARGE_MODELS;
 use super::gate_catalog::detail_codes as code;
+use super::gate_doors::DOOR_TEMPLATE;
 use crate::message_codes::{Item, Message, listed};
 
 /// The pinned background version, as promotion reads it from `map_versions`.
@@ -509,9 +510,16 @@ fn ir_port(p: &Value) -> Map<String, Value> {
 /// overlay's own names, so the IR ports stand in as they are. Nodes, links and
 /// zones are left as stored: a retired overlay cannot be edited, so they are the
 /// pack's. A port whose payload sensor the pack is silent on takes today's: the unit
-/// has the sensor whichever pack runs, and older packs did not carry it. See ADR-020.
+/// has the sensor whichever pack runs, and older packs did not carry it. A door's port,
+/// which the pack knows only by the protocol it carries, is marked as one again. See ADR-020.
 pub(crate) fn as_ran_overlay(today: &Value, pack_ir: &Value) -> Value {
     let mut out = today.clone();
+    let protocols = pack_ir.get("protocols").and_then(Value::as_array);
+    let protocols: Vec<PinnedProtocol> = protocols
+        .into_iter()
+        .flatten()
+        .filter_map(|protocol| serde_json::from_value(protocol.clone()).ok())
+        .collect();
     if let Some(obj) = out.as_object_mut() {
         let mut ports = pack_ir
             .pointer("/semantic/ports")
@@ -522,6 +530,7 @@ pub(crate) fn as_ran_overlay(today: &Value, pack_ir: &Value) -> Value {
             if let Some(port) = port.as_object_mut().filter(|_| senses) {
                 port.insert(SENSES_PAYLOAD.into(), Value::Bool(true));
             }
+            mark_door(port, &protocols);
         }
         obj.insert("ports".into(), ports);
     }
@@ -543,6 +552,21 @@ pub(crate) fn as_ran_overlay(today: &Value, pack_ir: &Value) -> Value {
         };
     }
     out
+}
+
+/// Gives `port`, as a pack carries it, what an enriched overlay says of a door's port, where
+/// the one of `protocols` it runs takes robots through a door: the checks tell such a port
+/// from a dock's by the template, and the robots that pass it by the medium.
+fn mark_door(port: &mut Value, protocols: &[PinnedProtocol]) {
+    let Some(Value::Object(dc)) = port.get_mut("direct_comm") else {
+        return;
+    };
+    let id = dc.get("protocol_id").and_then(Value::as_str);
+    let runs = protocols.iter().find(|p| Some(p.id.as_str()) == id);
+    if let Some(runs) = runs.filter(|p| p.body.passes_door()) {
+        dc.insert("protocol_template".into(), json!(DOOR_TEMPLATE));
+        dc.insert("protocol_medium".into(), json!(runs.medium));
+    }
 }
 
 /// Whether `port`'s unit has a payload sensor there in `today`'s enriched overlay.
@@ -1084,6 +1108,45 @@ mod tests {
         assert!(port_drift(&ir, &ran).is_empty());
         let judged = as_ran_overlay(&ran, &ir);
         assert_eq!(judged["ports"][0]["senses_payload"], true);
+    }
+
+    /// The pack says of a port which protocol it runs and not what kind that is: a rollback
+    /// tells a door's port from a dock's by the body the pack carries.
+    #[test]
+    fn a_rollback_knows_a_doors_port_by_the_protocol_the_pack_carries() {
+        let body = serde_json::from_value(json!({
+            "signals": { "robot_to_equipment": [], "equipment_to_robot": [] },
+            "stages": [{ "name": "through", "timeout_s": 5, "action": "pass" }]
+        }));
+        let door = PinnedProtocol::new("door-1".into(), 1, "IR".into(), false, body.unwrap());
+        let port = |id: &str, protocol: &str, template: &str| {
+            json!({ "id": id, "node_id": "N1", "equip_id": "pl-1",
+                    "direct_comm": { "protocol_id": protocol, "protocol_medium": "IR",
+                                     "protocol_template": template } })
+        };
+        let mut today = overlay();
+        today["ports"] = json!([
+            port("D-1", "door-1", "door"),
+            port("P-1", "p-1", "transfer")
+        ]);
+        let pins = [door, pinned_over("p-1", "IR")];
+        let ir = assemble(&background(), &today, &[unit()], &pins)
+            .unwrap()
+            .world_ir;
+        let judged = as_ran_overlay(&today, &ir);
+        let doors = |overlay: &Value| {
+            let ports = overlay["ports"].as_array().unwrap();
+            let ports = ports.iter().map(super::super::gate_doors::runs_door);
+            ports.collect::<Vec<_>>()
+        };
+        assert_eq!(doors(&today), [true, false]);
+        assert_eq!(doors(&judged), [true, false]);
+        // Which robots pass it is told by the medium.
+        assert_eq!(
+            judged["ports"][0]["direct_comm"]["protocol_medium"],
+            json!("IR")
+        );
+        assert!(port_drift(&ir, &today).is_empty());
     }
 
     /// A rollback runs the chargers with the models the pack lists: a list its type took

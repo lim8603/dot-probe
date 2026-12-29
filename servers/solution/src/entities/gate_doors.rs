@@ -37,7 +37,7 @@ pub(crate) struct PlacementSize {
 
 /// The protocol template whose runs drive the robot through a door; saving a
 /// protocol keeps the template and the pass action together.
-const DOOR_TEMPLATE: &str = "door";
+pub(crate) const DOOR_TEMPLATE: &str = "door";
 
 /// Room for rounding in metres, so a fit to the millimetre passes.
 const EPSILON_M: f64 = 1e-6;

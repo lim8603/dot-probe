@@ -2553,12 +2553,12 @@ impl OrderService for OrderGrpc {
         // Usually empty: the fleet decides who goes. A pin is for work only one robot
         // can do, such as unloading the payload it carries (ADR-035 Amendment 2).
         let robot = Some(req.robot).filter(|serial| !serial.is_empty());
-        probe_host_interface::check_payload_id(&req.payload_id)
+        let payload_id = probe_fleet_interface::payload_identifier(&req.payload_id)
             .map_err(Status::invalid_argument)?;
         let mut order = probe_host_interface::HostOrder::from_intent(external_id.clone(), intent)
             .with_priority(order_priority(req.priority)?)
             .pinned_to(robot)
-            .with_payload_id(Some(req.payload_id));
+            .with_payload_id(payload_id.map(str::to_owned));
         order.extra_json = order_extra_json(&req.extra_json)?;
         order.steps = order_steps(req.steps)?;
 
@@ -5665,22 +5665,23 @@ async fn enter_payload_id_handler(
         Ok(body) => body,
         Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
-    if body.payload_id.is_empty() {
-        return refuse(
-            StatusCode::BAD_REQUEST,
-            ErrorBody::new("enter the identifier"),
-        );
-    }
-    if let Err(e) = probe_host_interface::check_payload_id(&body.payload_id) {
-        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e));
-    }
+    let payload_id = match probe_fleet_interface::payload_identifier(&body.payload_id) {
+        Ok(Some(id)) => id.to_owned(),
+        Ok(None) => {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                ErrorBody::new("enter the identifier"),
+            );
+        }
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e)),
+    };
     let (record, recorded) = act_record(&state.intake, &claims);
     let (tx, rx) = oneshot::channel();
     if state
         .commands
         .send(ServerCommand::EnterPayloadId {
             mission_id,
-            payload_id: body.payload_id,
+            payload_id,
             record,
             by: claims.sub.to_string(),
             reply: tx,
@@ -6524,7 +6525,8 @@ fn build_console_order(
         .clone()
         .filter(|serial| !serial.is_empty())
         .filter(|_| !matches!(body.kind, ConsoleOrderKind::SoftwareUpdate));
-    probe_host_interface::check_payload_id(&body.payload_id)?;
+    let payload_id =
+        probe_fleet_interface::payload_identifier(&body.payload_id)?.map(str::to_owned);
     let intent = match body.kind {
         ConsoleOrderKind::Transport => {
             if body.origin.is_empty() {
@@ -6576,7 +6578,7 @@ fn build_console_order(
     Ok(
         probe_host_interface::HostOrder::from_intent(Uuid::new_v4().to_string(), intent)
             .pinned_to(pin)
-            .with_payload_id(Some(body.payload_id)),
+            .with_payload_id(payload_id),
     )
 }
 
@@ -8927,7 +8929,10 @@ mod order_stream_tests {
         let longest = "x".repeat(100);
         for (sent, kept) in [
             ("C-1", Some("C-1")),
+            (" C-1  ", Some("C-1")),
+            ("C-1\r\n", Some("C-1")),
             ("", None),
+            ("   ", None),
             (&*longest, Some(&*longest)),
         ] {
             service.submit_order(order(sent)).await.expect("taken");
