@@ -77,6 +77,8 @@ use probe_fleet_server::serve::{
     FleetServerHandle, ReplaySources, RobotConnector, ServerCommand, serve, spawn_fleet_loop,
 };
 use probe_fleet_server::session::RobotSession;
+use probe_fleet_server::signal_map::keeper::{self, KeeperLinks, SignalFeed};
+use probe_fleet_server::signal_map::store::{SignalMap, SignalSettings};
 use probe_fleet_server::task::{Task, TaskDag};
 use probe_fleet_server::tick_times::{self, TickTimes};
 use probe_fleet_server::wire::BootPhase;
@@ -1162,6 +1164,86 @@ fn spawn_link_drops(intake: &Intake, runtime: &mut FleetRuntime) {
         Intake::Connecting(opened) => link_drops::spawn(opened.clone(), drops),
         Intake::Volatile | Intake::Unavailable => drop(drops),
     }
+}
+
+/// How the signal map is kept, as the environment sets it: how often it is added
+/// to, the side of its cells, and how long it and the link drops are kept.
+fn signal_settings() -> Result<SignalSettings, Box<dyn std::error::Error + Send + Sync>> {
+    let unset = SignalSettings::default();
+    let within = |name: &str, default: u64, unit: &str, most: u64| {
+        let value = env_positive_u64(name, default, unit)?;
+        if value > most {
+            return Err(format!("{name} must be at most {most} ({unit}), got {value}").into());
+        }
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(value)
+    };
+    let every = within(
+        "FLEET_SIGNAL_MAP_MINUTES",
+        unset.every.as_secs() / 60,
+        "minutes",
+        24 * 60,
+    )?;
+    let cell_m = within("FLEET_SIGNAL_CELL_M", 2, "metres", 10)?;
+    let keep_days = within(
+        "FLEET_SIGNAL_RETENTION_DAYS",
+        u64::from(unset.keep_days),
+        "days",
+        3_650,
+    )?;
+    Ok(SignalSettings {
+        every: Duration::from_secs(every * 60),
+        cell_mm: i32::try_from(cell_m * 1_000)?,
+        keep_days: u32::try_from(keep_days)?,
+    })
+}
+
+/// What the signal map is kept from, between its taking from the runtime and the
+/// start of its keeper, which tells the running loop of a new dead zone.
+struct SignalWiring {
+    map: Arc<SignalMap>,
+    feed: Option<SignalFeed>,
+}
+
+impl SignalWiring {
+    /// What the robots say of their wireless goes to the ledger as the signal
+    /// map, once it is reached, and `handle` shows it. A fleet without a ledger
+    /// keeps none. The keeper ends, with what was gathered last written, after
+    /// the fleet loop did. See ADR-110.
+    fn spawn(
+        self,
+        intake: &Intake,
+        handle: &mut FleetServerHandle,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        handle.signal_map = Arc::clone(&self.map);
+        let ledger = match intake {
+            Intake::Ledger(ledger) => watch::channel(Some(ledger.clone())).1,
+            Intake::Connecting(opened) => opened.clone(),
+            Intake::Volatile | Intake::Unavailable => return None,
+        };
+        let links = KeeperLinks {
+            ledger,
+            map: self.map,
+            comms: Arc::clone(&handle.comms),
+            commands: handle.commands.clone(),
+        };
+        Some(keeper::spawn(self.feed?, links))
+    }
+}
+
+/// What the robot actors note past the tick goes to the ledger: their counters
+/// and link drops from now on, and what the signal map is kept from once the
+/// loop runs.
+fn spawn_robot_records(
+    intake: &Intake,
+    runtime: &mut FleetRuntime,
+) -> Result<SignalWiring, Box<dyn std::error::Error + Send + Sync>> {
+    spawn_counters_copy(intake, runtime);
+    spawn_link_drops(intake, runtime);
+    let feed = runtime.take_signal_notes_rx();
+    Ok(SignalWiring {
+        map: Arc::new(SignalMap::new(signal_settings()?, runtime.layout_told())),
+        feed: feed.map(|(notes, lost)| SignalFeed { notes, lost }),
+    })
 }
 
 /// Settings an administrator saved (offline threshold, retention) and the
@@ -2254,6 +2336,10 @@ const DEFAULT_SHUTDOWN_DEADLINE_SECS: u64 = 20;
 /// Taken off an asker's grace so the run record is written before it kills.
 const SHUTDOWN_MARGIN: Duration = Duration::from_secs(2);
 
+/// How long the process waits, once the shutdown sequence is done, for what the
+/// signal map gathered last to be written: inside [`SHUTDOWN_MARGIN`].
+const SIGNAL_MAP_WAIT: Duration = Duration::from_secs(1);
+
 /// The OS asks the process to stop: Ctrl-C everywhere, SIGTERM on Unix, Ctrl-Break
 /// and console close on Windows. A second signal ends the process at once.
 fn spawn_os_signal(shutdown: ShutdownRequest) {
@@ -2454,6 +2540,7 @@ fn spawn_shutdown_sequence(
     intake: Intake,
     epoch: Uuid,
     default_deadline: Duration,
+    signal_keeper: Option<tokio::task::JoinHandle<()>>,
 ) -> oneshot::Receiver<()> {
     let (done, finished) = oneshot::channel();
     tokio::spawn(async move {
@@ -2503,6 +2590,12 @@ fn spawn_shutdown_sequence(
                  boot reports an unclean stop"
             ),
         }
+        // After the lease is let go: the standby does not wait for a statistic.
+        if let Some(keeper) = signal_keeper
+            && tokio::time::timeout(SIGNAL_MAP_WAIT, keeper).await.is_err()
+        {
+            tracing::warn!("fleet: the signal map gathered last was not written in time");
+        }
         let _ = done.send(());
     });
     finished
@@ -2528,6 +2621,7 @@ fn wire_shutdown(
     intake: &Intake,
     epoch: Uuid,
     shutdown: ShutdownRequest,
+    signal_keeper: Option<tokio::task::JoinHandle<()>>,
 ) -> Result<oneshot::Receiver<()>, Box<dyn std::error::Error + Send + Sync>> {
     let shutdown_deadline = env_positive_u64(
         "FLEET_SHUTDOWN_DEADLINE_SECS",
@@ -2545,6 +2639,7 @@ fn wire_shutdown(
         intake.clone(),
         epoch,
         Duration::from_secs(shutdown_deadline),
+        signal_keeper,
     ))
 }
 
@@ -2688,8 +2783,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (order_host, outbox) = wire_order_host(&mut runtime, &intake);
     let last_solution = restore_from_ledger(&mut runtime, &intake, &order_host, epoch).await?;
     spawn_retention_sweep(&intake, &order_host);
-    spawn_counters_copy(&intake, &mut runtime);
-    spawn_link_drops(&intake, &mut runtime);
+    let signal = spawn_robot_records(&intake, &mut runtime)?;
 
     wire_runtime_options(&mut runtime)?;
 
@@ -2719,6 +2813,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         handle = handle.with_connector(connector);
     }
     handle = handle.with_stream_lag(stream_lag);
+    let signal_keeper = signal.spawn(&intake, &mut handle);
     spawn_pair_alarms(&intake, &handle, epoch);
     spawn_settings_restore(&intake, &handle, retention.as_ref());
     if let Some(late) = late_ledger {
@@ -2728,7 +2823,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     spawn_handover(&handle, &intake, epoch, last_solution);
     spawn_demo_patrol(world.is_some(), &handle);
 
-    let finished = wire_shutdown(&handle, &intake, epoch, shutdown)?;
+    let finished = wire_shutdown(&handle, &intake, epoch, shutdown, signal_keeper)?;
 
     // Resolve the transport before announcing the addresses: the banner is what
     // an operator copies, and a hard-coded `ws://` on a TLS build sends them to

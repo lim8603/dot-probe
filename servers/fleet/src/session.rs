@@ -9,6 +9,7 @@ use probe_fleet_interface::{
     RobotAnnounce, RobotCounters, RobotFaultState, RobotSettingsReport, RobotStateUpdated,
     RobotTaskEvent, SyncRobot, TaskSpec,
 };
+use probe_world::BundleRef;
 use uuid::Uuid;
 
 use crate::clock;
@@ -16,6 +17,7 @@ use crate::comms_config::LinkNotes;
 use crate::link_drops::LinkDrop;
 use crate::place_check::{Known, PlaceCheck, Said, Stretch};
 use crate::robot_handover::next_announcement;
+use crate::signal_map::{SignalMedium, SignalNote, SignalSaid};
 use crate::snapshot::RobotSnapshot;
 
 /// The endings the contract gives a task the fleet stopped: a cancel (withdrawn
@@ -97,6 +99,12 @@ pub struct RobotSession {
     link_drop_gap: Duration,
     /// Gaps in the reports since the last [`Self::take_link_drops`].
     link_drops: Vec<LinkDrop>,
+    /// The layout the fleet runs on.
+    layout: Option<Arc<BundleRef>>,
+    /// The one it ran on when the last report came.
+    heard_on: Option<Arc<BundleRef>>,
+    /// Reports for the signal map since the last [`Self::take_signal_notes`].
+    signal_notes: Vec<SignalNote>,
     place_check: PlaceCheck,
 }
 
@@ -163,8 +171,18 @@ impl RobotSession {
             link: LinkMarks::default(),
             link_drop_gap: Duration::from_secs(LinkNotes::default().link_drop_gap_secs),
             link_drops: Vec::new(),
+            layout: None,
+            heard_on: None,
+            signal_notes: Vec::new(),
             place_check: PlaceCheck::default(),
         }
+    }
+
+    /// The fleet runs on `layout` from now on, and on its map: see
+    /// [`Self::set_map`].
+    pub fn set_layout(&mut self, layout: Option<Arc<BundleRef>>) {
+        self.set_map(layout.as_ref().map(|layout| layout.map.clone()));
+        self.layout = layout;
     }
 
     /// The fleet runs on `map` from now on. A robot that says it stands on another is not
@@ -346,7 +364,9 @@ impl RobotSession {
         }
         let said = Said::of(state, self.snapshot.announced_top_mps());
         let placing = self.place_check.take(&said, clock::now());
-        self.note_link_drop(said.at.filter(|_| !placing.elsewhere));
+        let at = said.at.filter(|_| !placing.elsewhere);
+        self.note_link_drop(at, state);
+        self.note_signal(at.filter(|_| !placing.settling), state);
         self.snapshot.apply_checked(state, placing);
         self.take_completions(&state.completed_tasks);
         self.snapshot.handover.heard_wall_ms = Some(clock::wall_ms());
@@ -486,7 +506,7 @@ impl RobotSession {
     /// A gap marks a spot on the map: one of a robot that never said where it
     /// stands, or was on another map, is not recorded, and one whose report gives no place
     /// on this map, `at`, is taken to be where it was.
-    fn note_link_drop(&mut self, at: Option<(f64, f64)>) {
+    fn note_link_drop(&mut self, at: Option<(f64, f64)>, state: &RobotStateUpdated) {
         let from = self.snapshot.last_place;
         let from = from.filter(|_| !self.snapshot.placing.elsewhere);
         let (Some(heard), Some(from)) = (self.last_heard, from) else {
@@ -504,7 +524,47 @@ impl RobotSession {
             from,
             to: at.unwrap_or(from),
             link_before: self.snapshot.link.clone(),
+            layout: self.heard_on.clone(),
+            rebooted: self.booted_before(state),
         });
+    }
+
+    /// Whether the robot says it started anew between its last report and `state`.
+    /// A boot its adapter only guesses at is not one here: a robot out of reach for
+    /// long looks the same.
+    fn booted_before(&self, state: &RobotStateUpdated) -> bool {
+        let last = self.snapshot.handover.report.boot_id.as_ref();
+        let boots = last.zip(state.handover.boot_id.as_ref());
+        boots.is_some_and(|(last, now)| last != now)
+    }
+
+    /// Notes for the signal map what `state` says of the link at `at`, a place
+    /// the robot is believed to be at. A robot that says nothing of its link is
+    /// noted too: how long robots were heard from a place is what its drops are
+    /// measured by.
+    fn note_signal(&mut self, at: Option<(f64, f64)>, state: &RobotStateUpdated) {
+        self.heard_on.clone_from(&self.layout);
+        let (Some(at), Some(layout)) = (at, &self.layout) else {
+            return;
+        };
+        let link = state.link.as_ref();
+        self.signal_notes.push(SignalNote {
+            robot_id: self.snapshot.robot_id,
+            wall_ms: clock::wall_ms(),
+            layout: Arc::clone(layout),
+            at,
+            medium: SignalMedium::of(link),
+            said: SignalSaid::Heard {
+                signal_dbm: link.and_then(|link| link.signal_dbm),
+                quality_db: link.and_then(|link| link.quality_db),
+            },
+        });
+    }
+
+    /// Takes the reports noted for the signal map since the last call, oldest
+    /// first. See [`crate::signal_map`].
+    pub fn take_signal_notes(&mut self) -> Vec<SignalNote> {
+        std::mem::take(&mut self.signal_notes)
     }
 
     /// Takes the link drops recorded since the last call, oldest first. The
@@ -1645,6 +1705,87 @@ mod tests {
         assert_eq!(hears(4.0, true), [], "it never said where it stood");
         assert_eq!(hears(0.0, false), [(4.0, 4.0)]);
         assert_eq!(hears(9.0, true), [(4.0, 9.0)]);
+    }
+
+    fn layout(map: &str, hash: &str) -> Arc<BundleRef> {
+        Arc::new(BundleRef {
+            kind: "layout".to_owned(),
+            map: map.to_owned(),
+            hash: hash.to_owned(),
+        })
+    }
+
+    /// A report is noted for the signal map where the robot is believed to be, on the
+    /// layout the fleet runs on then: not before there is one, not of a robot that does
+    /// not know where it is, or names another map. One that says nothing of its link is
+    /// noted with that.
+    #[test]
+    fn a_report_is_noted_for_the_signal_map_where_the_robot_is_believed() {
+        let (mut session, _events, states) = session();
+        let robot = session.robot_id();
+        let says = |session: &mut RobotSession, localized: bool, map: &str, signal| {
+            let run_state = probe_fleet_interface::RobotRunState::Idle;
+            let mut state = RobotStateUpdated::new(robot, 5.0, 1.0, 0.0, run_state);
+            state.localized = localized;
+            state.map_id = Some(map.to_owned());
+            state.link = signal;
+            states.send(state).unwrap();
+            session.reconcile();
+            session.take_signal_notes()
+        };
+        let wifi = || {
+            Some(probe_fleet_interface::LinkSample {
+                medium: probe_fleet_interface::LinkMedium::Wifi,
+                signal_dbm: Some(-71),
+                ..Default::default()
+            })
+        };
+        assert_eq!(says(&mut session, true, "floor", wifi()), [], "no layout");
+        session.set_layout(Some(layout("floor", "one")));
+        let noted = says(&mut session, true, "floor", wifi());
+        assert_eq!(noted.len(), 1);
+        assert_eq!(
+            (noted[0].at, noted[0].medium),
+            ((5.0, 1.0), SignalMedium::Wifi)
+        );
+        assert_eq!(noted[0].layout.hash, "one");
+        let said = SignalSaid::Heard {
+            signal_dbm: Some(-71),
+            quality_db: None,
+        };
+        assert_eq!(noted[0].said, said);
+        let mute = says(&mut session, true, "floor", None);
+        assert_eq!(mute[0].medium, SignalMedium::Unknown);
+        assert_eq!(says(&mut session, false, "floor", wifi()), [], "lost");
+        assert_eq!(says(&mut session, true, "upper", wifi()), [], "elsewhere");
+        session.set_layout(Some(layout("floor", "two")));
+        assert!(session.take_signal_notes().is_empty(), "no report since");
+    }
+
+    /// A drop belongs to the layout the robot was last heard on, however the fleet
+    /// changed it in the gap, and tells whether the robot was started anew in it.
+    #[test]
+    fn a_link_drop_names_the_layout_it_began_on_and_whether_the_robot_was_off() {
+        for (after, rebooted) in [("boot-1", false), ("boot-2", true)] {
+            let (mut session, _events, states) = session();
+            let robot = session.robot_id();
+            let says = |session: &mut RobotSession, boot: &str| {
+                let run_state = probe_fleet_interface::RobotRunState::Idle;
+                let mut state = RobotStateUpdated::new(robot, 5.0, 1.0, 0.0, run_state);
+                state.handover.boot_id = Some(boot.to_owned());
+                states.send(state).unwrap();
+                session.reconcile();
+            };
+            session.set_layout(Some(layout("floor", "one")));
+            says(&mut session, "boot-1");
+            session.last_heard = Instant::now().checked_sub(2 * DROP_GAP);
+            session.set_layout(Some(layout("floor", "two")));
+            says(&mut session, after);
+            let drops = session.take_link_drops();
+            assert_eq!(drops.len(), 1, "{after}");
+            let on = drops[0].layout.as_ref().map(|on| on.hash.as_str());
+            assert_eq!((on, drops[0].rebooted), (Some("one"), rebooted), "{after}");
+        }
     }
 
     /// An adapter that dropped its sender will never report again; waiting out
