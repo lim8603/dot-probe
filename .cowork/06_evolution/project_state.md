@@ -110,7 +110,7 @@
 
 
 
-〔#702 · 12-29〕 **▶ 다음 시작점 = 푸시 하나(Master 승인 「끝나면 푸시」 · 한 번)** — 로컬 develop 에 `feature/forge-can-hold` · Lux 의 보류 요청 단추 · Pulse 의 드릴이 들어감. 시험(관제 2,691 · Solution 980 · 콘솔 1,349 · clippy)과 드릴 둘 통과. **남은 것 = Lux 가 보류 요청 단추를 실제 관제에서 누르는 것**(짐 실은 로봇을 비상정지하는 명령이 권한에서 거부되어 Master 의 답을 기다림). 그다음 = 짐 개체 화면 `feature/lux-payload-units`(코드 검수 끝 · 사진 대기) → 상위에 알리는 짐의 자리 `feature/pulse-payload-place`(Pulse) → 이력의 까닭 코드 → TASK-218 S6 → TASK-219(Master 의 답 셋) → 독립 리뷰 한 번. 기록 = session_2026-12-29_014.md.
+〔#702 · 12-29〕 **▶ 다음 시작점 = ① 이번 푸시의 CI 를 결론까지 봄 ② `feature/forge-after-push` 를 develop 으로 합침**(짐 개체 화면 · 상위에 알리는 짐의 자리 · 드릴 · 시험 통과). 푸시한 것 = 묶음 4 의 앞부분(`feature/forge-can-hold` · 보류 요청 단추 · 드릴 · 단추는 실제 관제에서 확인). 다음 푸시는 다시 물음. 하는 중 = TASK-218 S6(`feature/forge-put-away` · 서브 에이전트) · 이력의 까닭 코드(`feature/pulse-history-reason` · Pulse). 그다음 = TASK-219(물음 1 은 답함 · 2 · 3 남음 · §6.6) → 독립 리뷰 한 번. 기록 = session_2026-12-29_014.md.
 
 〔이어받음 #702〕 〔#699 · 12-29〕 **▶ 다음 시작점 = 푸시 하나(Master 승인 「끝나면 푸시」)** — 남은 것 = `feature/forge-can-hold`(둘째 교차 검토의 처리 · 구현 끝 `ada5b4ccc`)의 검수 → Lux `83f303cb4` 를 합침 → 합친 develop 의 시험 → Pulse 의 드릴 둘(`drop-wrong` · `drop-wrong-away`). 로컬 develop `63c70a6a1` 까지는 시험을 모두 지남. 원격 `d44a2efbc` 의 CI 빨강은 `openapi.json` 하나이고 고침은 로컬에 있음. 그다음 = 이력의 까닭 코드 → TASK-218 S6 → TASK-219(Master 의 답 셋) → 뒤 절반의 독립 리뷰 한 번. 차례 = session_2026-12-29_011.md 맨 끝 「인계」.
 
