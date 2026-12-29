@@ -1325,7 +1325,7 @@ export default function FleetView() {
       const held = ordered ? null : await fetchHeldMissions(token).catch(() => null);
       dispatch(
         notificationEnqueued(
-          t(`payloadId.result.${enteredResult(ordered, row.mission_id, held)}`, { order: row.external_id }),
+          t(`payloadId.result.${enteredResult(ordered, row, held)}`, { order: row.external_id }),
           ordered ? 'success' : 'warning',
         ),
       );

@@ -245,8 +245,7 @@ export default function AnalysisView() {
 
   const causes = t('held.causes', { returnObjects: true }) as Record<string, string>;
   // The server's own word where this console has none yet: a new cause still reads as something.
-  // An operator's cancel and work a person had held go by one code, and the tally does not part them.
-  const wordOf = (key: string) => (key === 'operator_cancel' ? t('analysis.byOperator') : (causes[key] ?? key));
+  const wordOf = (key: string) => causes[key] ?? key;
   // Where a payload was left, in the held list's own words.
   const places = t('held.places', { returnObjects: true }) as Record<string, string>;
 

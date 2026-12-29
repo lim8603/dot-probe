@@ -6,8 +6,7 @@ import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { WarningAmber as WarningIcon } from '../../components/icons';
 import { fontFamily, fs } from '../../theme/tokens';
 import type { HeldMission } from './heldApi';
-import { isOrdered, payloadIdRefusal } from './payloadIdentity';
-import { useOnMismatch } from './useOnMismatch';
+import { isOrdered, onMismatchOf, payloadIdRefusal } from './payloadIdentity';
 
 /**
  * A person reads the label of the payload aboard and enters what it says, where the robot could not.
@@ -39,7 +38,7 @@ export default function EnterPayloadIdDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
-  const onMismatch = useOnMismatch();
+  const onMismatch = onMismatchOf(row);
 
   const refusal = payloadIdRefusal(t, typed);
   const why = refusal ?? (differs && !looked ? t('payloadId.lookFirst') : null);

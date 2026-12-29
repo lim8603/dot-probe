@@ -23,9 +23,12 @@ export function waitsForPlace(row: HeldMission): boolean {
   return row.cause === 'upstream_cancel' && row.outcome === 'mission_failed';
 }
 
-/** Whether a person asked for the hold: the order goes on for the upstream, which a cancel ends. */
+/**
+ * Whether a person asked for the hold. A row held under a fleet that had no word for it says a cancel
+ * whose order goes on for the upstream, which a cancel ends.
+ */
 export function heldByPerson(row: HeldMission): boolean {
-  return row.cause === 'operator_cancel' && row.outcome === 'mission_failed';
+  return row.cause === 'held_by_person' || (row.cause === 'operator_cancel' && row.outcome === 'mission_failed');
 }
 
 /**
@@ -46,6 +49,15 @@ export function heldBecause(t: FleetT, row: HeldMission): string {
  */
 export function blockedWhy(t: FleetT, row: HeldMission): string | null {
   return row.blocked_by ? t(`held.blocked.why.${row.blocked_by}`, { defaultValue: row.blocked_by }) : null;
+}
+
+/**
+ * Why the wrong payload of `row` was not taken to the site's put-away port, where it is to be, or null.
+ * A code this console has no words for says only that it could not go there.
+ */
+export function notPutAwayWhy(t: FleetT, row: HeldMission): string | null {
+  if (!row.not_put_away) return null;
+  return t(`held.notPutAway.why.${row.not_put_away}`, { defaultValue: t('held.notPutAway.other') });
 }
 
 /** What became of the thing that stopped a row's work. */

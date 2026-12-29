@@ -377,3 +377,47 @@ test('payload type - a save keeps what the screen did not change, and the exposu
   await answerWith('솔루션 정책을 따름');
   expect(await stored()).toEqual({ ...before, max_exposure_secs: null });
 });
+
+test('payloads - a tracked type says itself what becomes of a wrong and of an unread payload', async ({ page, request, cleanup }) => {
+  const name = 'e2e-payload-identity';
+  cleanup.track('payloads', name);
+  await cleanup.reclaim();
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const created = await request.post('/api/v1/payloads', { ...auth, data: { name, label_rule: 'qr', instance_tracking: true } });
+  expect(created.status(), await created.text()).toBe(201);
+  const { id } = (await created.json()) as { id: string };
+  const stored = async () => {
+    const row = (await (await request.get(`/api/v1/payloads/${id}`, auth)).json()) as Record<string, unknown>;
+    return { on_mismatch: row.on_mismatch, carry_unread: row.carry_unread };
+  };
+  const running = { id: 's1', name: 's1', state: 'RunningLive', lifecycle: 'live', policy_json: { payload_hold: { on_mismatch: 'put_away' } } };
+  await page.route(/\/api\/v1\/solutions\?/, (route) =>
+    route.fulfill({ json: { items: [running], page: 0, page_size: 100, total: 1 } }),
+  );
+  await page.goto('/master/payloads');
+  await page.getByPlaceholder('이름으로 검색…').fill(name);
+  await page.getByRole('gridcell', { name, exact: true }).click();
+
+  await expect(page.getByText('솔루션 정책을 따름 · 지금 정책: 정리 포트로 옮김')).toBeVisible();
+  await expect(page.getByText('대기 노드에서 사람이 ID 를 넣기를 기다림')).toBeVisible();
+
+  await page.getByTestId('detail-edit').click();
+  const wrong = page.getByRole('combobox', { name: '다른 운반물을 실었을 때' });
+  const unread = page.getByRole('combobox', { name: '운반물 ID 를 읽지 못했을 때' });
+  await wrong.click();
+  await page.getByRole('option', { name: '대기 노드에서 둘 곳을 기다림' }).click();
+  await unread.click();
+  await page.getByRole('option', { name: '원래 목적지로 그대로 나름' }).click();
+  // Nothing is read off a type that is not tracked: neither applies.
+  const tracking = page.getByRole('switch', { name: '개체를 시리얼로 추적' });
+  await tracking.click();
+  await expect(wrong).toHaveCount(0);
+  await expect(unread).toHaveCount(0);
+  await tracking.click();
+  await page.getByText('운반물 ID 를 읽지 못했을 때', { exact: true }).first().hover();
+  await expect(page.getByRole('tooltip')).toContainText('주문은 완료로 끝나며 신원은 「읽지 못함」으로 남습니다');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
+  expect(await stored()).toEqual({ on_mismatch: 'wait', carry_unread: true });
+  await expect(page.getByText('원래 목적지로 그대로 나름')).toBeVisible();
+});

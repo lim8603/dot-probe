@@ -38,6 +38,7 @@ import {
   heldMinutes,
   heldOutcome,
   heldPlace,
+  notPutAwayWhy,
   resumeEnds,
   resumeNext,
   resumePlaces,
@@ -145,6 +146,7 @@ export function HeldList({
           const wrong = hasWrongPayload(row);
           const refused = refusedWhy(t, row);
           const blocked = blockedWhy(t, row);
+          const notPutAway = notPutAwayWhy(t, row);
           const placeFirst = saysPlaceFirst(row);
           // Before its payload is placed there is no cause to clear first.
           const cause = placeFirst ? null : causeState(row);
@@ -219,6 +221,14 @@ export function HeldList({
                     </Typography>
                   </>
                 )}
+                {notPutAway && (
+                  <>
+                    <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint', alignSelf: 'start' }}>{t('held.notPutAway.label')}</Typography>
+                    <Typography data-held-not-put-away sx={{ fontSize: fs.help, fontWeight: 600, overflowWrap: 'anywhere' }}>
+                      {notPutAway}
+                    </Typography>
+                  </>
+                )}
                 <PayloadFacts row={row} wallNowMs={wallNowMs} />
                 {changedTo && (
                   <>
@@ -242,6 +252,12 @@ export function HeldList({
               {wrong && (
                 <Typography data-held-wrong sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.warningText' }}>
                   {t('held.wrong.ends', { outcome: heldEndsAs(t, row) })}
+                </Typography>
+              )}
+              {/* It was decided once: putting the port right does not send this robot off. */}
+              {notPutAway && (
+                <Typography data-held-put-away-by-hand sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.warningText' }}>
+                  {t(row.can_redirect ? 'held.notPutAway.redirect' : 'held.notPutAway.settle')}
                 </Typography>
               )}
               {/* What the work stands for comes first; the other acts stay for a payload that is not aboard. */}

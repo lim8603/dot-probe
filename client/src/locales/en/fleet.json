@@ -610,7 +610,6 @@
     "other": "Other",
     "previousTip": "The period of the same length just before",
     "heldFrom": "The order record starts at {{since}}, so there is no earlier period to compare",
-    "byOperator": "Operator cancel or moved to held",
     "acts": {
       "title": "Operator actions",
       "tip": "Operator actions on held orders, counted by why the order was held",
@@ -717,6 +716,23 @@
       },
       "again": "It could not go out to the robot when it came to be held · {{why}}. With that as it was, it waits again once resumed."
     },
+    "notPutAway": {
+      "label": "Not put away because",
+      "why": {
+        "no_port": "No put-away port is set",
+        "unknown_port": "The put-away port is not in the layout",
+        "port_unusable": "The put-away port is switched off, or no robot may stand there",
+        "cannot_put_down": "This robot cannot put it down at the put-away port",
+        "no_way": "No way leads to the put-away port",
+        "not_one_drop": "More is left of the work than putting it down",
+        "not_aboard": "The payload is not confirmed aboard",
+        "held_otherwise": "The robot stands for another reason",
+        "stopped_on_the_way": "It stopped on the way to the put-away port"
+      },
+      "other": "It could not go to the put-away port",
+      "redirect": "Clearing the reason does not send the robot off — press “Send elsewhere”",
+      "settle": "Clearing the reason does not send the robot off — move the payload, then press “Settle”"
+    },
     "causes": {
       "task_failed": "Task failed",
       "emergency_stop": "Emergency stop",
@@ -726,6 +742,7 @@
       "restored_unclaimed": "Robot not accounted for",
       "solution_stop": "Solution stopped",
       "operator_cancel": "Operator cancel",
+      "held_by_person": "Moved to held by a person",
       "restart_suspect": "Control restart loop",
       "payload_mismatch": "Wrong payload",
       "payload_unread": "Payload ID not read",
@@ -871,7 +888,8 @@
     "differs": "This is not the order's ID. Look at the label again. Entered as it is, the payload is taken for a wrong one for good.",
     "then": {
       "wait": "The robot then waits to be told where to put it, and the order fails.",
-      "carry_on": "By this fleet's policy it is then carried on to the order's destination.",
+      "put_away": "The robot then puts it away at the put-away port, and the order fails. Where it cannot get there, it waits to be told where to put it.",
+      "carry_on": "As the site or the payload type has it, it is then carried on to the order's destination.",
       "unknown": "As the site or the payload type has it, it then waits to be told where to go, is put away at the put-away port, or is carried on to the order's destination."
     },
     "looked": "I looked again, and the ID I entered is the one on the label",
@@ -882,7 +900,8 @@
       "match": "{{order}} · payload ID confirmed",
       "mismatch": "{{order}} · marked as a wrong payload",
       "waits": "{{order}} · marked as a wrong payload — send it elsewhere or settle it",
-      "carried": "{{order}} · marked as a wrong payload — by policy it is carried on to the order's destination"
+      "put_away": "{{order}} · marked as a wrong payload — it is being put away at the put-away port",
+      "carried": "{{order}} · marked as a wrong payload — it is carried on to the order's destination, as set"
     }
   },
   "payload": {
@@ -1376,6 +1395,7 @@
       "title": "Task",
       "to": "Heading to",
       "redirectTo": "Sent elsewhere, heading to",
+      "putAwayTo": "Putting away at",
       "from": "From {{place}} →",
       "inPlace": "Working where it stands",
       "none": "No task"
@@ -1412,6 +1432,8 @@
     "speedLimitAtCeiling": "Limit now {{limit}} m/s · hardware top {{ceiling}} m/s",
     "speedCeilingOnly": "Hardware top {{ceiling}} m/s · the robot reports no speed limit",
     "redirect": "Sent elsewhere · {{place}}",
+    "putAway": "Putting away · {{place}}",
+    "putAwayWhy": "The payload is not its order’s, so it is put away as set",
     "redirectBy": "Sent by {{name}}",
     "unknownUser": "Unknown user",
     "redirectByUnknown": "Who sent it is not recorded",

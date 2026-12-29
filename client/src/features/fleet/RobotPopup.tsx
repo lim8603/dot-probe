@@ -58,6 +58,8 @@ export interface PopupRedirect {
   place: string;
   /** The sender's user id, read as a name here; `null` when the fleet did not record who. */
   by: string | null;
+  /** No person sent it: the payload is not its order's, and the site has such a one put away there. */
+  putAway: boolean;
 }
 
 export interface RobotPopupProps {
@@ -66,7 +68,7 @@ export interface RobotPopupProps {
   zoneLabel: string | null;
   /** Name of the last node of the robot's route, where it is heading; `null` when it has no route. */
   destinationLabel?: string | null;
-  /** Where a person sent the held payload instead, while the robot carries that out. */
+  /** Where the held payload was sent instead, while the robot carries that out. */
   redirect?: PopupRedirect | null;
   /**
    * Whether there is a pose to show. `false` = not localized and no seed.
@@ -372,22 +374,24 @@ export default function RobotPopup({
               </Typography>
             </Stack>
           )}
-          {/* Sent elsewhere by a person: the destination below is then that place, not the order's own. */}
+          {/* Sent elsewhere: the destination below is then that place, not the order's own. */}
           {redirect && (
             <Tooltip
               title={
-                redirect.by === null
-                  ? t('popup.redirectByUnknown')
-                  : t('popup.redirectBy', {
-                      // While the name is on its way, or when it could not be read, the id is not shown.
-                      name: senderName === undefined ? '…' : (senderName ?? t('popup.unknownUser')),
-                    })
+                redirect.putAway
+                  ? t('popup.putAwayWhy')
+                  : redirect.by === null
+                    ? t('popup.redirectByUnknown')
+                    : t('popup.redirectBy', {
+                        // While the name is on its way, or when it could not be read, the id is not shown.
+                        name: senderName === undefined ? '…' : (senderName ?? t('popup.unknownUser')),
+                      })
               }
             >
               <Stack direction="row" alignItems="center" spacing={0.75} data-popup-redirect sx={{ minWidth: 0 }}>
                 <PackageIcon sx={{ fontSize: 15, color: 'probe.textFaint', flex: 'none' }} />
                 <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 600, minWidth: 0 }}>
-                  {t('popup.redirect', { place: redirect.place })}
+                  {t(redirect.putAway ? 'popup.putAway' : 'popup.redirect', { place: redirect.place })}
                 </Typography>
               </Stack>
             </Tooltip>
