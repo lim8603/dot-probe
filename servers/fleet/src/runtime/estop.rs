@@ -13,14 +13,14 @@ use std::time::{Duration, Instant};
 use probe_alarm::AlarmGrade;
 
 use probe_fleet_interface::{InitRobot, Interrupt, ReleaseAnswer, ReleaseReceipt};
-use probe_fleet_interface::{RobotFaultState, RobotModeState, RobotRunState, capability};
+use probe_fleet_interface::{RobotFaultState, RobotModeState, capability};
 use uuid::Uuid;
 
 use super::{ESTOP_NOT_TAKEN_CODE, FleetRuntime, LATCH_RESEND_EVERY, RobotActor, off_worker};
 use crate::clock;
 use crate::estop_latch::Stage;
 use crate::estop_live::{EstopLive, EstopStanding, StandReason};
-use crate::fleet_core::{FleetCore, PauseEnds, RobotInput};
+use crate::fleet_core::{FleetCore, PauseEnds, RobotInput, STANDING_MPS};
 use crate::snapshot::RobotSnapshot;
 
 /// How long a robot may take to answer a release, or to be seen going on once it may, before
@@ -364,7 +364,8 @@ impl View<'_> {
         if !self.resumed {
             return Judged::kept(None);
         }
-        let moves = robot.run_state == RobotRunState::Navigating || robot.velocity.abs() > 0.0;
+        // One that took its work up again reports `Navigating` where its field keeps it, too.
+        let moves = robot.velocity.abs() >= STANDING_MPS;
         // Until then its report may be from before the stop.
         let let_go = self.release.said.is_some();
         if !robot.paused && let_go {

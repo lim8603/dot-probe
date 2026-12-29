@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use probe_fleet_interface::{
     AdapterAck, AdapterError, Capabilities, DispatchReceipt, FleetInterfacePort, InitRobot,
-    RobotAnnounce, RobotStateUpdated, RobotTaskEvent, TaskSpec, capability,
+    RobotAnnounce, RobotRunState, RobotStateUpdated, RobotTaskEvent, TaskSpec, capability,
 };
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
