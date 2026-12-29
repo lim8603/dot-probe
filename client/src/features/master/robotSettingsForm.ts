@@ -1,5 +1,5 @@
 import { alarmsSet, sameAlarms, type AlarmSet } from './alarmSettings';
-import { DEGREE_MRAD, facesText, facesTyped } from './robotFaces';
+import { DEGREE_MRAD, facesText, facesTyped } from '../../components/master/robotFaces';
 import {
   REFUSAL_REASONS,
   SETTING_PATHS,

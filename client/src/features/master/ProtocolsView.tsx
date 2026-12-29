@@ -429,6 +429,17 @@ export default function ProtocolsView() {
       })),
       (value) => patchDraft({ body: { ...edited, finish_midway: value === 'yes' } }),
     );
+  const followOnEditor = (edited: ProtocolBody) =>
+    consequenceSelect(
+      t('protocols.followOn.label'),
+      edited.follow_on ? 'yes' : 'no',
+      (['no', 'yes'] as const).map((value) => ({
+        value,
+        name: t(`protocols.followOn.${value}.name`),
+        then: t(`protocols.followOn.${value}.then`),
+      })),
+      (value) => patchDraft({ body: { ...edited, follow_on: value === 'yes' } }),
+    );
 
   const columns: GridColDef[] = useMemo(
     () => [
@@ -668,6 +679,12 @@ export default function ProtocolsView() {
                               wide: true,
                               value: <span data-finish-midway>{t(`protocols.midway.${selected.body.finish_midway ? 'yes' : 'no'}.name`)}</span>,
                               editor: editing ? midwayEditor(current.body) : undefined,
+                            },
+                            {
+                              label: t('protocols.followOn.label'),
+                              wide: true,
+                              value: <span data-follow-on>{t(`protocols.followOn.${selected.body.follow_on ? 'yes' : 'no'}.name`)}</span>,
+                              editor: editing ? followOnEditor(current.body) : undefined,
                             },
                           ]
                         : []),

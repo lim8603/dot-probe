@@ -462,6 +462,7 @@
       "robot_drive_stalled": "The robot holds a move but has not moved for over {{limit_s}} s — check on site and in its alarms what stops it. Clears by itself once it moves again or the work ends",
       "robot_drive_stalled_stuck": "The robot has stood for over {{limit_s}} s{{at}} — {{in_way}}. Fix the cause or move the robot in the way by hand. If it was already cleared off the floor, take it off the solution's Robot assignment tab. Clears by itself once the robot moves again",
       "robot_drive_stalled_restored": "The robot drives work taken back after a fleet restart with no route kept for it, and has not let it go for over {{limit_s}} s — it is held where it is and its drive is called off once it stands where it can set off; check the robot on site. Clears by itself once it lets the work go or the work ends",
+      "robot_drive_stalled_no_nearer": "The robot has moved aside or gone round again and again, yet has come no nearer to where its work goes for over {{limit_s}} s — {{gave_way}}move one of the robots that keep each other from their ways, or cancel its work. Clears by itself once the robot comes nearer or the work ends",
       "robot_drive_stalled_traffic": "The robot has stood for over {{limit_s}} s waiting for zone {{zones}}, where {{holders}} stands — move that robot or the work that keeps it there. Clears by itself once the robot moves again",
       "robot_drive_stalled_traffic_reserved": "The robot has stood for over {{limit_s}} s waiting for zone {{zones}}, which another robot was let into and has not entered — check that robot. Clears by itself once the robot moves again",
       "robot_drive_stalled_traffic_lane": "The robot has stood for over {{limit_s}} s short of node {{nodes}}, where a two-way lane starts that {{holders}} drives the other way — check that robot. Clears by itself once the robot moves again",
@@ -500,6 +501,7 @@
     "onChargers": " Robots with nothing to do stand on chargers ({{holders}}) — move them elsewhere.",
     "onChargersStuck": " Some of them the fleet cannot move: {{stuck}}. Fix the cause or move them by hand; if one was already cleared off the floor, take it off the solution's Robot assignment tab.",
     "stuckByAlarm": "robot alarm {{code}}",
+    "lastGaveWay": "it last gave way to {{holders}}; ",
     "stuckAt": {
       "nodes": " short of node {{nodes}}",
       "zones": " waiting for zone {{zones}}"

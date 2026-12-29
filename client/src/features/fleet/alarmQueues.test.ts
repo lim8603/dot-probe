@@ -40,6 +40,12 @@ describe('groupAlarmQueues', () => {
     expect(shape(alarms)).toEqual(['R1', 'R2', ['R7', ['R3', 'R5']], 'R4']);
   });
 
+  it('leaves out a robot that moves and gets no nearer, though it names the one it gave way to', () => {
+    const moving = (robot: string, holders: string) => stalled(robot, { holders, variant: 'no_nearer' });
+    expect(shape([moving('R1', 'R2'), moving('R2', 'R1')])).toEqual(['R1', 'R2']);
+    expect(shape([moving('R1', 'R2'), behind('R3', 'R1'), behind('R4', 'R3')])).toEqual(['R1', ['R1', ['R3', 'R4']]]);
+  });
+
   it('leads to a stalled robot that names nobody in front, whose own alarm stays a row', () => {
     const alarms = [stalled('R1'), behind('R2', 'R1'), behind('R3', 'R2')];
     expect(shape(alarms)).toEqual(['R1', ['R1', ['R2', 'R3']]]);
