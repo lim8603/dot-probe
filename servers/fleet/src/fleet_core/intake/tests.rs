@@ -200,7 +200,7 @@ fn a_failure_while_carrying_holds_the_order_and_locks_the_robot() {
     assert!(!takes_new_work(&mut core, carrier));
 }
 
-/// Before the pickup nothing was handed over: the order fails as before and
+/// Before the pickup nothing was handed over: failed for the last time, the order fails and
 /// the robot is free for other work.
 #[test]
 fn a_failure_before_the_pickup_ends_the_order_as_before() {
@@ -211,6 +211,7 @@ fn a_failure_before_the_pickup_ends_the_order_as_before() {
     let pickup = d1.dispatches[0].task_uuid;
     core.confirm_dispatch(pickup, carrier);
     core.finish_tick();
+    core.on_its_last_try();
     report(
         &mut core,
         carrier,

@@ -1066,6 +1066,7 @@ fn submit_order_doc() {}
         wire::EventCategory,
         wire::MissionLive,
         wire::OrderLive,
+        wire::GivenAgain,
         wire::CancelWaitsFor,
         crate::order::CancelRefused,
         crate::order::CancelRefusalReason,

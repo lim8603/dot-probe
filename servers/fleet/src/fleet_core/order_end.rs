@@ -48,6 +48,10 @@ struct LedgerBindings<'a> {
     /// ([`FleetCore::winding_up`]). Left out when empty.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     winding_up: BTreeMap<String, &'a Hold>,
+    /// How often the missions were given out again, who failed them and who is left out of
+    /// them. Left out when empty.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    given_again: BTreeMap<String, &'a super::given_again::GivenAgain>,
     /// Why the order began to end and where its payload was, noted where a
     /// mission of it ended with others still going: no robot reports why
     /// another robot's mission ended. Left out until then.
@@ -209,6 +213,10 @@ impl FleetCore {
             .iter()
             .filter_map(|id| self.winding_up.get(id).map(|hold| (id.to_string(), hold)))
             .collect();
+        let given_again = mission_ids
+            .iter()
+            .filter_map(|id| self.given_again.get(id).map(|g| (id.to_string(), g)))
+            .collect();
         LedgerBindings {
             missions,
             tasks,
@@ -219,6 +227,7 @@ impl FleetCore {
             to_wait: to_wait.map(MissionId::to_string).collect(),
             to_turn: to_turn.map(MissionId::to_string).collect(),
             winding_up,
+            given_again,
             ending: self.endings.get(&record.order().id()),
         }
     }
@@ -292,6 +301,7 @@ impl FleetCore {
             self.named_missions.remove(&id);
             self.kept_for_robot.remove(&id);
             self.never_picked_up.remove(&id);
+            self.given_again.remove(&id);
             if let Some(unclaimed) = &mut self.unclaimed {
                 unclaimed.missions.remove(&id);
             }
@@ -407,6 +417,12 @@ impl FleetCore {
             params,
             standing: false,
         });
+    }
+
+    /// Keeps the alarms that stand on orders for what became of their work.
+    pub(super) fn signal_orders(&mut self, inputs: &[RobotInput]) {
+        self.signal_order_holds();
+        self.signal_work_not_done(inputs);
     }
 
     /// Stand one alarm per order with a held mission, and the deadline alarm
@@ -770,6 +786,9 @@ impl FleetCore {
 
         // A failed or partial order is noted with a Warning grade: the operator
         // must notice work that did not complete. A completed order notes none.
+        let mut said = alarm_params([("order", outcome.external_id.clone())]);
+        let reason = ending.as_ref().and_then(|ending| ending.reason);
+        said.extend(self.failed_too_often(outcome.order_id, reason));
         match outcome.state {
             OrderState::Completed => {}
             OrderState::PartiallyCompleted => self.note_order_event(
@@ -777,14 +796,14 @@ impl FleetCore {
                 order_alarm::PARTIAL_CODE,
                 order_alarm::FAILED_GRADE,
                 format!("Order {} was only partly completed", outcome.external_id),
-                alarm_params([("order", outcome.external_id.clone())]),
+                said,
             ),
             _ => self.note_order_event(
                 outcome.order_id,
                 order_alarm::FAILED_CODE,
                 order_alarm::FAILED_GRADE,
                 format!("Order {} failed", outcome.external_id),
-                alarm_params([("order", outcome.external_id.clone())]),
+                said,
             ),
         }
 

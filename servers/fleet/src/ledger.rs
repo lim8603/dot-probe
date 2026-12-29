@@ -524,7 +524,8 @@ impl Ledger {
 
     /// The tasks of orders that finished within `within`, newest first, at most
     /// `limit`: work a robot may still be on after a restart, to be told to
-    /// stop rather than taken for a stranger.
+    /// stop rather than taken for a stranger. A task that took another's place brings that
+    /// one's id too: a robot out of reach may never have heard that it was replaced.
     ///
     /// # Errors
     ///
@@ -535,9 +536,12 @@ impl Ledger {
         limit: i64,
     ) -> Result<Vec<Uuid>, sqlx::Error> {
         let ids: Vec<String> = sqlx::query_scalar(
-            "SELECT t->>'id' FROM ledger.orders o \
+            "SELECT named.id FROM ledger.orders o \
                     CROSS JOIN LATERAL jsonb_array_elements(o.missions) m \
                     CROSS JOIN LATERAL jsonb_array_elements(m->'dag'->'tasks') t \
+                    CROSS JOIN LATERAL ( \
+                        SELECT t->>'id' UNION ALL \
+                        SELECT jsonb_array_elements_text(t->'instead_of')) named(id) \
               WHERE o.finished_at > now() - make_interval(secs => $1) \
               ORDER BY o.finished_at DESC \
               LIMIT $2",

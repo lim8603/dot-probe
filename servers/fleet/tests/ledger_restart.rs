@@ -2451,15 +2451,89 @@ async fn a_late_restore_held_by_a_lock_on(table: &str) {
     assert!(opened.borrow().is_some(), "intake opens");
 }
 
-/// The tasks of recently finished orders come back at a restore, so a robot still
-/// on one is told to stop rather than taken for a stranger.
+/// Work given out again is so for the next run of the fleet too, read back from the database:
+/// how often and why, and that its only robot waits before it has the work again.
+#[tokio::test]
+async fn work_given_out_again_is_read_back() {
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool);
+    let robot = Uuid::new_v4();
+    let caps = || {
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION);
+        caps
+    };
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port, mut outbox) = ledger_outbox::spawn(&ledger, host.clone());
+    let mut rt = runtime_of(robot, 0.05, caps(), 0.0);
+    rt.set_host(Box::new(port));
+    let name = external_id(PREFIX);
+    let given = |rt: &FleetRuntime| {
+        let mut orders = rt.orders().iter();
+        let order = orders.find(|r| r.external_id() == name)?;
+        rt.given_again(order)
+    };
+
+    let mut stopped = false;
+    for at in 0..100 {
+        if at == 5 {
+            host.submit(HostOrder::new(&name, "B", "A", "tote"));
+        }
+        let sent = rt.tick_gated(Some(&mut outbox)).await.dispatched;
+        if sent > 0 {
+            stopped = rt
+                .interrupt_robot(robot, probe_fleet_interface::Interrupt::EmergencyStop)
+                .await;
+        }
+        if given(&rt).is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(stopped, "it was on its way");
+    let before = given(&rt).expect("given out again");
+    assert_eq!((before.times, before.robot_id), (1, robot));
+    assert_eq!(before.reason, "emergency_stop");
+    let offer = rt.ledger_offer(|stamps| outbox.wants(stamps));
+    outbox.settle_stamped(offer, WAIT).await;
+    rt.shutdown().await;
+    outbox.closed().await;
+
+    let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
+    let mut rt = runtime_of(robot, 8.0, caps(), 0.0);
+    rt.restore(snapshot);
+    assert_eq!(given(&rt).as_ref(), Some(&before));
+    let mut sent_at = None;
+    for at in 0..200 {
+        if rt.tick().await.dispatched > 0 {
+            sent_at = Some(at);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let sent_at = sent_at.expect("the work goes out again");
+    // 30 s of the fleet's clock, 200 ms a tick.
+    assert!(sent_at >= 140, "it waits first: {sent_at}");
+    rt.shutdown().await;
+}
+
+/// The tasks of recently finished orders come back at a restore, those that others took the
+/// place of among them, so a robot still on one is told to stop rather than taken for a
+/// stranger.
 #[tokio::test]
 async fn the_tasks_of_recently_finished_orders_are_read_back() {
     let _serial = SERIAL.lock().await;
     let Some((_, pool)) = clean_ledger().await else {
         return;
     };
-    let task = Uuid::new_v4();
+    let [task, replaced, never_replaced] = [(); 3].map(|()| Uuid::new_v4());
+    let tasks = serde_json::json!([
+        { "id": task, "instead_of": [replaced] },
+        { "id": never_replaced },
+    ]);
     sqlx::query(
         "INSERT INTO ledger.orders \
              (order_id, host_system, external_id, source, state, record, missions, finished_at) \
@@ -2467,7 +2541,7 @@ async fn the_tasks_of_recently_finished_orders_are_read_back() {
     )
     .bind(Uuid::new_v4())
     .bind(external_id(PREFIX))
-    .bind(serde_json::json!([{ "id": Uuid::new_v4(), "dag": { "tasks": [{ "id": task }] } }]))
+    .bind(serde_json::json!([{ "id": Uuid::new_v4(), "dag": { "tasks": tasks } }]))
     .execute(&pool)
     .await
     .unwrap();
@@ -2476,7 +2550,9 @@ async fn the_tasks_of_recently_finished_orders_are_read_back() {
         .recently_ended_tasks(Duration::from_hours(1), 4096)
         .await
         .unwrap();
-    assert!(ended.contains(&task), "{ended:?}");
+    for id in [task, replaced, never_replaced] {
+        assert!(ended.contains(&id), "{id} of {ended:?}");
+    }
     let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
     assert!(
         snapshot.ended_tasks.contains(&task),

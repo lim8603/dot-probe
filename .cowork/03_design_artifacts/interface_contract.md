@@ -1149,6 +1149,17 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 
 주문 줄(`OrderLive` · 지금은 `/ws` 프레임의 `orders[]`)의 `cancel_refusal` = `{ reason, at_ms }` — 상위의 취소를 마지막으로 거절한 까닭(`payload_aboard` · `payload_may_be_aboard`)과 때(벽시계 · Unix ms). 거절한 적이 없으면 칸이 없고, 주문이 끝난 뒤에도 남는다(TASK-270 S1). `destination` 은 지금 가는 곳이고, 상위가 바꾼 적이 있으면 `destination_changed_from` 에 바로 앞의 곳이 온다(TASK-270 S2).
 
+`given_again` = `{ times, reason, robot_id }` — 짐을 받기 전에 끊긴 일을 관제가 스스로 다시 맡겼을 때만 있다([ADR-116](adrs/ADR-116.md)). `times` = 다시 맡긴 횟수(두 번째 시도면 1) · `robot_id` = 마지막에 끊긴 로봇 · `reason` = 그 까닭(`emergency_stop` · `task_failed` · `circuit_breaker` · `restored_unclaimed` = 로봇이 일을 잊었거나 재시작 뒤 때맞춰 돌아오지 않았거나 명단에서 빠짐 · `dispatch_refused` = 로봇이 나머지를 계속 거절). 주문은 처리 중 그대로이고 상위에는 알리지 않는다. 끝난 지 오래되어 임무가 관제의 메모리에서 나간 주문에는 없다.
+
+이 일에 쓰는 코드(모두 근원 = 주문 id):
+
+| 코드 | 무엇 | 값 |
+|---|---|---|
+| `order_given_again` | 이력 한 줄(서지 않음 · Caution). 다시 맡길 때마다 | `order` · `times` · `robot` · `reason` |
+| `order_keeps_breaking_off` | 서는 알람(Warning). 한 일이 세 번 이상 다시 맡겨짐 | `order` · `times` · `robot` · `reason` |
+| `order_robot_absent` | 서는 알람(Warning). 지명한 로봇이 명단에도 없고 들리지도 않음 | `order` · `robot` |
+| `order_failed` | 이력 한 줄(Warning). 되풀이의 한도로 끝났을 때만 값이 더해진다 | `order` + `times` · `robots`(쉼표) · `reason` |
+
 #### 5.3.3 이벤트 / 분석
 
 | Method | Path | 설명 |

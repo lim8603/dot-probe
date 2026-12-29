@@ -74,6 +74,7 @@ fn work_a_robot_failed_says_so() {
     let mut run = run();
     run.until("navigate", 1);
     let (task, _) = run.on.take().expect("on its way");
+    run.core.on_its_last_try();
     run.fails(task, "a wheel is stuck", None);
     run.tick();
     run.tick();
@@ -86,6 +87,8 @@ fn work_no_robot_reclaimed_says_so() {
     let mut run = run();
     run.until("navigate", 1);
     let mission = MissionId::from_uuid(run.mission());
+    // It drives to the pickup with something else aboard, or the work would go out again.
+    run.core.laden.insert(run.robot);
     run.core.end_unclaimed_mission(mission, None, &[], "gone");
     let unclaimed = Some("restored_unclaimed");
     assert_eq!(
