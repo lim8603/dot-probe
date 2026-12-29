@@ -1,6 +1,7 @@
 //! The world as the fleet reads it: routes and their costs, where a robot may set
 //! off, places, docks and wait nodes.
 
+use super::keep_off::{KeepOff, sets_off_clear};
 use super::{
     Arc, BTreeSet, Bound, BundleRef, Busy, Closed, ContactOffset, Cow, Departure, Dock, DoorSpan,
     DriveGrade, DriveTimes, Equipment, EquipmentStep, Exit, GradeTimes, HashMap, HashSet, KeepOut,
@@ -325,22 +326,24 @@ impl WorldContext {
         destination: &str,
         reach: &Reach,
     ) -> Result<PathResult, WorldError> {
-        self.route_keeping_off(origin, destination, reach, &BTreeSet::new())
+        self.route_keeping_off(origin, destination, reach, &(Vec::new(), Vec::new()))
     }
 
-    /// [`Self::route_for`] keeping off the nodes `off` as well.
+    /// [`Self::route_for`] keeping off `off` as well, the ids of nodes and those of links (see
+    /// [`Self::closed_by`]).
     ///
     /// # Errors
     /// As [`RouteGraph::shortest_path_avoiding`].
-    pub fn route_keeping_off(
+    pub(super) fn route_keeping_off(
         &self,
         origin: &str,
         destination: &str,
         reach: &Reach,
-        off: &BTreeSet<String>,
+        off: &(Vec<String>, Vec<String>),
     ) -> Result<PathResult, WorldError> {
-        let (mut nodes, links) = self.closed_for(origin, destination, reach);
-        nodes.extend(off.iter().cloned());
+        let (mut nodes, mut links) = self.closed_for(origin, destination, reach);
+        nodes.extend(off.0.iter().cloned());
+        links.extend(off.1.iter().cloned());
         self.graph
             .shortest_path_avoiding(origin, destination, &nodes, &links)
     }
@@ -1299,33 +1302,33 @@ impl WorldContext {
     }
 
     /// Whether `input`'s robot can reach `place` from where it stands as it may
-    /// drive, keeping round the doors `avoid` names by placement id and off the
-    /// nodes `off`.
+    /// drive, keeping round the doors `avoid` names by placement id and off `off`.
     pub(super) fn reaches_round(
         &self,
         input: &RobotInput,
         place: &str,
         avoid: &BTreeSet<String>,
-        off: &BTreeSet<String>,
+        off: &KeepOff,
     ) -> bool {
         let goal = self.ports.node_of(place);
-        if off.contains(goal) {
+        let (off_nodes, off_links) = self.closed_by(off);
+        if off_nodes.iter().any(|node| node == goal) {
             return false;
         }
         let round = self.door_links(avoid);
         let reach = Reach::of(input);
         self.exits(input, Bound::To(place))
             .into_iter()
-            .any(|(node, _, _)| {
+            .any(|(node, _, from)| {
+                if !sets_off_clear(&node, from.as_deref(), off) {
+                    return false;
+                }
                 if node == goal {
                     return true;
                 }
-                if off.contains(&node) {
-                    return false;
-                }
                 let (mut nodes, mut links) = self.closed_for(&node, goal, &reach);
-                nodes.extend(off.iter().cloned());
-                links.extend(round.iter().cloned());
+                nodes.extend(off_nodes.iter().cloned());
+                links.extend(round.iter().chain(&off_links).cloned());
                 self.graph
                     .shortest_path_avoiding(&node, goal, &nodes, &links)
                     .is_ok()

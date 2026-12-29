@@ -1,3 +1,4 @@
+use super::keep_off::{Barred, KeepOff, off_nodes};
 use super::*;
 use probe_fleet_interface::{Capabilities, capability};
 use probe_host_interface::{HostEndReason, HostPayloadLocation, HostRejectionReason, HostSystem};
@@ -2354,6 +2355,25 @@ pub(super) fn facing_back(robot: Uuid, (x, y): (f64, f64), contract: u32) -> Rob
     let mut input = handed_over(input(robot, x, y, true), contract, &[]);
     input.theta = std::f64::consts::PI;
     input
+}
+
+/// `nodes`, as a way keeps off them.
+pub(super) fn off_at(nodes: &[&str]) -> KeepOff {
+    off_nodes(nodes.iter().map(|node| (*node).to_owned()))
+}
+
+/// The link from `from` to `to`, as a way keeps off it.
+pub(super) fn off_link(from: &str, to: &str) -> Barred {
+    Barred::Link((from.to_owned(), to.to_owned()))
+}
+
+/// What `off` names, in its order: a node by its id, a link by those of its ends.
+pub(super) fn named_off<'a>(off: impl IntoIterator<Item = &'a Barred>) -> Vec<String> {
+    let name = |barred: &Barred| match barred {
+        Barred::Node(node) => node.clone(),
+        Barred::Link((from, to)) => format!("{from}-{to}"),
+    };
+    off.into_iter().map(name).collect()
 }
 
 pub(super) fn tick(core: &mut FleetCore, robots: &[RobotInput]) -> TickDecision {

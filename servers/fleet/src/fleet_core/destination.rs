@@ -7,11 +7,10 @@
 //! place's own handshake, unlike one a person sends on ([`FleetCore::redirect_held`]). See
 //! ADR-035.
 
-use std::collections::BTreeSet;
-
 use probe_host_interface::HostOrderStep;
 
 use super::interrupts::LetsGo;
+use super::keep_off::KeepOff;
 use super::priority::{OrderAbsent, OrderKey};
 use super::{
     EndReason, Ending, FleetCore, HeldOutcome, Hold, HostOrder, Interrupt, InterruptIntent,
@@ -634,7 +633,7 @@ impl FleetCore {
                 Some(LetsGo::Now) => {
                     tracing::info!(%mission, %robot, task = %drive, "a robot turns off to where its payload goes now");
                     self.note_course_change(input, Some(drive));
-                    self.reroute_cancels.insert(drive, BTreeSet::new());
+                    self.reroute_cancels.insert(drive, KeepOff::new());
                     interrupts.push(InterruptIntent {
                         robot_id: robot,
                         interrupt: Interrupt::CancelTask { task_id: drive },

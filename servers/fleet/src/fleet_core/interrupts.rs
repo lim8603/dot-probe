@@ -1,6 +1,7 @@
 //! Interrupts: cancelling, withdrawing and stopping missions, the fleet's own
 //! moves, course changes and reroutes.
 
+use super::keep_off::{Barred, KeepOff, nodes_of, off_nodes, on_its_way};
 use super::withdrawals::cancels_of;
 use super::{
     BTreeMap, BTreeSet, CapabilityId, ChargeCommand, ClosedHop, Closes, CourseChange, EndReason,
@@ -1037,13 +1038,14 @@ impl FleetCore {
             if waited < self.site.reroute_after_ms || self.cancel_out(task) {
                 continue;
             }
+            let sent = self.reroutes.get(&task).cloned().unwrap_or_default();
+            off = self.links_for_ends(robot, off, &mut shut, inputs);
             // It is no way round to keep off the node it sets off from.
             if let Some(here) = self.node_stood_at(input) {
-                off.remove(&here);
+                off.remove(&Barred::Node(here));
             }
-            // Sent round these nodes already and held by them again: going
+            // Sent round these already and held by them again: going
             // round frees nothing, so the ring is one for giving way.
-            let sent = self.reroutes.get(&task).cloned().unwrap_or_default();
             if off.is_subset(&sent) {
                 self.no_way_round.insert(robot);
                 continue;
@@ -1051,10 +1053,9 @@ impl FleetCore {
             let Some(target) = self.drive_target(robot, task) else {
                 continue;
             };
-            // Kept off nodes its route ahead never meets, the robot would be
+            // Kept off what its route ahead never meets, the robot would be
             // planned the same way again: no way round.
-            let ahead = self.route_ahead(input);
-            if !off.iter().any(|node| ahead.contains(node)) {
+            if !on_its_way(&self.route_ahead(input), &off) {
                 self.no_way_round.insert(robot);
                 continue;
             }
@@ -1086,12 +1087,12 @@ impl FleetCore {
         cancels
     }
 
-    /// The nodes to keep `drive` of `input`'s robot off (its task, and where that leads), so
-    /// as to go round the robots that stand at `off`, and what the robot has met on its way
+    /// What to keep `drive` of `input`'s robot off (its task, and where that leads), so
+    /// as to go round the robots that bar `off`, and what the robot has met on its way
     /// since; `None` where there is no way round.
     ///
-    /// Of the nodes earlier tries kept off, only those a robot still stands on, or still
-    /// closes from where it stands (see [`Self::closed_yet`]), count: a way one closed opens
+    /// Of what earlier tries kept off, only the nodes a robot still stands on, and what one
+    /// still closes from where it stands (see [`Self::closed_yet`]), count: a way one closed opens
     /// again once that robot has gone. Forgotten while it is closed, the way would be taken
     /// again from the next one closed, and that one from it, without end.
     ///
@@ -1102,10 +1103,10 @@ impl FleetCore {
         &mut self,
         input: &RobotInput,
         drive: (Uuid, &str),
-        off: &BTreeSet<String>,
+        off: &KeepOff,
         shut: &mut Shut,
         inputs: &[RobotInput],
-    ) -> Option<(BTreeSet<String>, WaysTried)> {
+    ) -> Option<(KeepOff, WaysTried)> {
         let robot = input.robot_id;
         let sent = self.reroutes.get(&drive.0).cloned().unwrap_or_default();
         let of_this_task = |tried: &&WaysTried| tried.task == drive.0 && !sent.is_empty();
@@ -1125,10 +1126,11 @@ impl FleetCore {
             closed = self.closed_yet(input, &sent, &tried, inputs, closers);
         }
         let here = self.node_stood_at(input);
-        for node in sent.iter().filter(|node| here.as_ref() != Some(*node)) {
+        for node in nodes_of(&sent).filter(|node| here.as_ref() != Some(*node)) {
             if shut.stood_on.contains(node) {
                 let by_one_that_drives = (Closes::ForGood, HeldFrom::new());
-                closed.entry(node.clone()).or_insert(by_one_that_drives);
+                let node = Barred::Node(node.clone());
+                closed.entry(node).or_insert(by_one_that_drives);
             }
         }
         // A way round a robot that leads up to one that has stopped is none.
@@ -1136,12 +1138,12 @@ impl FleetCore {
         let for_good = closed
             .iter()
             .filter(|(_, (how, _))| *how == Closes::ForGood);
-        keep_off.extend(for_good.map(|(node, _)| node.clone()));
-        keep_off.retain(|node| here.as_ref() != Some(node));
-        let for_now = closed.keys().filter(|node| !keep_off.contains(*node));
-        let mut for_now: BTreeSet<String> = for_now.cloned().collect();
+        keep_off.extend(for_good.map(|(barred, _)| barred.clone()));
+        keep_off.retain(|barred| here.is_none() || barred.node() != here.as_ref());
+        let for_now = closed.keys().filter(|barred| !keep_off.contains(*barred));
+        let mut for_now: KeepOff = for_now.cloned().collect();
         let every = &keep_off | &for_now;
-        let goes_round = |off: &BTreeSet<String>| self.goes_round(input, drive, off, &idle);
+        let goes_round = |off: &KeepOff| self.goes_round(input, drive, off, &idle);
         let mut found = goes_round(&every);
         if found {
             keep_off = every;
@@ -1153,17 +1155,18 @@ impl FleetCore {
         if !found {
             return None;
         }
-        tried.held_on.retain(|(_, to)| keep_off.contains(to));
+        let ends: BTreeSet<&String> = nodes_of(&keep_off).collect();
+        tried.held_on.retain(|(_, to)| ends.contains(to));
         tried.held_on.extend(self.link_held_on(robot));
         tried
             .in_vain
-            .retain(|node, _| off.contains(node) || closed.contains_key(node));
+            .retain(|barred, _| off.contains(barred) || closed.contains_key(barred));
         let gone_back_to = closed
             .into_iter()
-            .filter(|(node, _)| for_now.contains(node));
+            .filter(|(barred, _)| for_now.contains(barred));
         tried
             .in_vain
-            .extend(gone_back_to.map(|(node, (_, held_by))| (node, held_by)));
+            .extend(gone_back_to.map(|(barred, (_, held_by))| (barred, held_by)));
         let busy = self.busy_in_the_way(inputs);
         let holders = self.holders_of_wait(robot);
         let unpushed: HeldFrom = (inputs.iter())
@@ -1171,7 +1174,7 @@ impl FleetCore {
             .map(|i| (i.robot_id, self.could_move_aside_to(i, inputs, &busy)))
             .collect();
         if !unpushed.is_empty() {
-            let waited_at = off.iter().map(|node| (node.clone(), unpushed.clone()));
+            let waited_at = off.iter().map(|barred| (barred.clone(), unpushed.clone()));
             tried.in_vain.extend(waited_at);
         }
         Some((keep_off, tried))
@@ -1183,14 +1186,14 @@ impl FleetCore {
         self.world.as_ref()?.node_at(x, y).map(str::to_owned)
     }
 
-    /// Whether `drive` of `input`'s robot, sent out again kept off the nodes `off`, would
+    /// Whether `drive` of `input`'s robot, sent out again kept off `off`, would
     /// reach its place another way, `idle` being the nodes of the idle robots with nowhere to
     /// go (see [`Self::would_go_out_as_before`]).
     fn goes_round(
         &self,
         input: &RobotInput,
         (task, target): (Uuid, &str),
-        off: &BTreeSet<String>,
+        off: &KeepOff,
         idle: &BTreeMap<String, Uuid>,
     ) -> bool {
         let doors = self.door_detours.get(&task).cloned().unwrap_or_default();
@@ -1200,7 +1203,7 @@ impl FleetCore {
             && !self.would_go_out_as_before(input, task, target, off, idle)
     }
 
-    /// Whether the drive `task` of `input`'s robot to `target`, sent round the nodes
+    /// Whether the drive `task` of `input`'s robot to `target`, sent round
     /// `keep_off`, would be planned over them again: every way round them runs through an
     /// idle robot with nowhere to go, which keeps work off as well (see
     /// [`Self::plan_route_round_idle`]), and the way over them does not. Sent round all the
@@ -1211,7 +1214,7 @@ impl FleetCore {
         input: &RobotInput,
         task: Uuid,
         target: &str,
-        keep_off: &BTreeSet<String>,
+        keep_off: &KeepOff,
         idle: &BTreeMap<String, Uuid>,
     ) -> bool {
         let Some(world) = self.world.as_ref() else {
@@ -1221,13 +1224,12 @@ impl FleetCore {
             return false;
         }
         let at = input.place_now().and_then(|(x, y)| world.node_at(x, y));
-        let idle: BTreeSet<String> = idle
+        let elsewhere = idle
             .iter()
-            .filter(|(node, robot)| **robot != input.robot_id && Some(node.as_str()) != at)
-            .map(|(node, _)| node.clone())
-            .collect();
+            .filter(|(node, robot)| **robot != input.robot_id && Some(node.as_str()) != at);
+        let idle = off_nodes(elsewhere.map(|(node, _)| node.clone()));
         let doors = self.door_detours.get(&task).cloned().unwrap_or_default();
-        let reaches = |off: &BTreeSet<String>| world.reaches_round(input, target, &doors, off);
+        let reaches = |off: &KeepOff| world.reaches_round(input, target, &doors, off);
         !idle.is_empty() && !reaches(&(keep_off | &idle)) && reaches(&idle)
     }
 
@@ -1438,7 +1440,7 @@ impl FleetCore {
                 continue;
             }
             if self.driving_task(task).is_some() || self.own_move(robot, task).is_some() {
-                self.reroute_cancels.insert(task, BTreeSet::new());
+                self.reroute_cancels.insert(task, KeepOff::new());
             } else if self
                 .charge_assignments
                 .get(&robot)
@@ -1500,7 +1502,7 @@ impl FleetCore {
                 continue;
             }
             tracing::info!(%robot, %task, "a robot was moved off its route: its drive is called off to go out again from where it stands");
-            self.reroute_cancels.insert(task, BTreeSet::new());
+            self.reroute_cancels.insert(task, KeepOff::new());
             cancels.push(InterruptIntent {
                 robot_id: robot,
                 interrupt: Interrupt::CancelTask { task_id: task },

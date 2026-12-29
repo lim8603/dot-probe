@@ -5,6 +5,7 @@ use super::tests::{
     core_on_line, handed_over, hold_release, input, link, move_to, nav_mission_to, node,
     release_grew, tick, two_way,
 };
+use super::tests::{named_off, off_at};
 use super::{
     CONTRACT_VERSION, DEFAULT_TICK_DT_MS, FleetCore, ReleaseHeld, RobotFaultState, RobotInput,
     RouteGraph, RouteSent, STOPPED_AFTER_MS, UnheardWay, Uuid,
@@ -101,9 +102,10 @@ fn a_robot_stopped_on_a_link_keeps_only_the_end_it_stands_by() {
         assert_eq!(is_let_on(&mut core, &robots), let_on, "{at} m along");
         let near = if let_on { vec![] } else { vec!["E"] };
         assert_eq!(kept_ends(&mut core, &robots), near, "{at} m along");
-        // Those sent round keep off both, or they would be sent onto the link it shuts.
-        let shut = core.nodes_held_ahead(&robots[0], &robots);
-        assert!(shut.contains("W") && shut.contains("E"), "{at}: {shut:?}");
+        // Those sent round keep off that end, and off the link either way.
+        let shut = [&near[..], &["E-W", "W-E"]].concat();
+        let off = core.held_ahead(&robots[0], &robots);
+        assert_eq!(named_off(&off), shut, "{at} m along");
     }
 }
 
@@ -182,6 +184,8 @@ fn a_robot_that_may_yet_drive_keeps_both_ends_of_its_link() {
         // The fleet lets such a way go once the robot is heard to stand off it.
         change(&mut core, &mut robots[0]);
         assert_eq!(kept_ends(&mut core, &robots), ["W", "E"], "{what}");
+        let off = core.held_ahead(&robots[0], &robots);
+        assert!(off.is_superset(&off_at(&["W", "E"])), "{what}: {off:?}");
     }
 }
 

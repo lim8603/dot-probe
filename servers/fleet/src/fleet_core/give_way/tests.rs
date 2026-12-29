@@ -3,10 +3,12 @@ use super::super::tests::{
     full_fidelity, hold_release, input, link, nav_mission_to, node, push_core, refusal, releasing,
     square_zone, tick, two_way,
 };
+use super::super::tests::{named_off, off_at};
 use super::super::{
-    BTreeMap, BTreeSet, CourseChange, FIELD_STOP_PUSH_AFTER_MS, FleetCore, GiveWay, GiveWayTo,
-    HashSet, HeldFrom, Interrupt, NodeWait, Overrides, RobotFaultState, RobotInput, RouteGraph,
-    RouteSent, STOPPED_AFTER_MS, UnheardWay, Uuid, WaitKind, WaysTried, ZoneWait, node_constraint,
+    BTreeMap, BTreeSet, Barred, CourseChange, FIELD_STOP_PUSH_AFTER_MS, FleetCore, GiveWay,
+    GiveWayTo, HashSet, HeldFrom, Interrupt, NodeWait, Overrides, RobotFaultState, RobotInput,
+    RouteGraph, RouteSent, STOPPED_AFTER_MS, UnheardWay, Uuid, WaitKind, WaysTried, ZoneWait,
+    node_constraint,
 };
 use crate::place_check::PlaceMotion;
 use probe_fleet_interface::{AlarmGrade, AlarmRecovery, ReportedAlarm, RobotTaskEvent};
@@ -40,7 +42,7 @@ fn a_robot_standing_on_a_link_across_the_way_stands_in_it() {
     assert!(matches!(wait.kind, WaitKind::Shadow(_)), "{wait:?}");
     assert_eq!(wait.holders, [b]);
     let off = core.standing_in_the_way(a, &inputs).expect("in the way");
-    assert!(off.contains("A1"), "{off:?}");
+    assert_eq!(named_off(&off), ["A0-A1"], "the link, not its end");
 
     let (mut core, [a, _], mut inputs) = crossing(-6.0, false);
     let at_a1 = Uuid::new_v4();
@@ -69,7 +71,8 @@ fn a_robot_at_a_switched_off_node_beside_the_way_stands_in_it() {
         assert_eq!(core.node_waits[&a].holders, [b], "switched off: {off}");
         let round = core.standing_in_the_way(a, &inputs);
         let round = round.unwrap_or_default();
-        assert!(round.contains("C"), "switched off: {off}, {round:?}");
+        let round = named_off(&round);
+        assert!(round.contains(&"C".to_owned()), "off: {off}, {round:?}");
     }
 }
 
@@ -898,7 +901,7 @@ fn a_robot_is_not_sent_to_and_fro_between_two_ways_that_are_both_held() {
         let way = ["P", "O", "G"].map(str::to_owned).to_vec();
         hold_release(&mut core, behind, work, way, 0);
         core.confirm_dispatch(work, behind);
-        core.reroutes.insert(work, BTreeSet::from(["E".to_owned()]));
+        core.reroutes.insert(work, off_at(&["E"]));
         core.unheard_ways.insert(second, kept("O"));
         match first_does {
             "holds" => {
@@ -929,7 +932,8 @@ fn a_robot_is_not_sent_to_and_fro_between_two_ways_that_are_both_held() {
                 "was not the one waited for there" => (work, (Uuid::new_v4(), now)),
                 _ => (Uuid::new_v4(), (first, now)),
             };
-            let in_vain = BTreeMap::from([("E".to_owned(), HeldFrom::from([held_from]))]);
+            let held_from = HeldFrom::from([held_from]);
+            let in_vain = BTreeMap::from([(Barred::Node("E".to_owned()), held_from)]);
             let tried = WaysTried {
                 task,
                 in_vain,
@@ -1007,7 +1011,7 @@ fn a_robot_giving_way_keeps_its_move_until_it_can_go() {
         let attempt = core.find_task_mut(work).unwrap().attempt();
         let give_way = GiveWay {
             node: to.to_owned(),
-            off: BTreeSet::from(["Z".to_owned()]),
+            off: off_at(&["Z"]),
         };
         core.yield_cancels.insert(work, give_way);
         let let_go = RobotTaskEvent::TaskFailed {

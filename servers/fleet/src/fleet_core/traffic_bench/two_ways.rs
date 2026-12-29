@@ -272,7 +272,7 @@ fn a_robot_stopped_on_a_link_closes_the_link_beside_it() {
         .bodied()
         .sent("R", &["P", "O", "G"])
         .idle("H", "V");
-    for (at, closed) in [((9.0, 0.95), vec!["X"]), ((9.0, 6.0), vec![])] {
+    for (at, closed) in [((9.0, 0.95), vec!["P-X"]), ((9.0, 6.0), vec![])] {
         let put = |name: &str, robot: &mut RobotInput| {
             if name == "H" {
                 robot.position = at;
@@ -470,7 +470,109 @@ fn a_robot_stuck_behind_a_stopped_one_closes_no_node_past_those_beside_what_they
     core.no_way_round.insert(w);
     core.find_stuck_behind_stopped(&inputs);
     let off = core.standing_in_the_way(r, &inputs).expect("they stand");
-    assert_eq!(Vec::from_iter(&off), ["B", "M", "N"]);
+    assert_eq!(named_off(&off), ["B", "M", "N"]);
+}
+
+/// `P` to `X` to `G`, the first link shut by `V`, which stands beside it at a node of its own
+/// and can be moved nowhere, and a way from `P` to `X` by `Z`.
+fn link_shut_with_another_to_its_end() -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let nodes = vec![
+        node("P", 0.0, 0.0),
+        node("X", 16.0, 0.0),
+        node("G", 32.0, 0.0),
+        node("Z", 8.0, -12.0),
+        node("V", 8.0, 1.1),
+        node("V0", 8.0, 9.0),
+    ];
+    let links = vec![
+        link("PX", "P", "X"),
+        link("XG", "X", "G"),
+        link("PZ", "P", "Z"),
+        link("ZX", "Z", "X"),
+        link("V0V", "V0", "V"),
+    ];
+    (nodes, links)
+}
+
+/// A robot beside a link shuts the link, not the node at its end: that is reached by another
+/// way, to drive on from or as where the work is.
+#[test]
+fn the_end_of_a_shut_link_is_reached_by_another_way() {
+    let (nodes, links) = link_shut_with_another_to_its_end();
+    for way in [&["P", "X", "G"][..], &["P", "X"][..]] {
+        let scene = Scene::new(nodes.clone(), &links, Vec::new())
+            .bodied()
+            .staying()
+            .idle("V", "V")
+            .sent("R", way);
+        all_go_round_once(&scene, &["R"]);
+    }
+}
+
+/// Where the robot beside the link shuts the other way to its end as well, the one sent round
+/// takes a third at once, rather than drive up to the second.
+#[test]
+fn every_way_to_a_node_one_robot_shuts_is_kept_off_at_once() {
+    let (mut nodes, mut links) = link_shut_with_another_to_its_end();
+    for node in &mut nodes {
+        if node.id == "Z" {
+            (node.position.x, node.position.y) = (0.0, 4.4);
+        }
+    }
+    nodes.extend([node("O", 0.0, -20.0), node("O1", 32.0, -20.0)]);
+    links.extend([
+        link("PO", "P", "O"),
+        link("OO1", "O", "O1"),
+        link("O1G", "O1", "G"),
+    ]);
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .idle("V", "V")
+        .sent("R", &["P", "X", "G"]);
+    all_go_round_once(&scene, &["R"]);
+}
+
+/// `R` finds the way by `X` shut and drives on to the next fork, `Q`, where the way by `Y` is
+/// shut too. From there `X` is reached by a link nobody shuts.
+#[test]
+fn a_way_shut_at_one_fork_is_open_from_the_next() {
+    let nodes = vec![
+        node("P", 0.0, 0.0),
+        node("Q", 0.0, -16.0),
+        node("X", 16.0, 0.0),
+        node("Y", 16.0, -16.0),
+        node("Z", 8.0, -8.0),
+        node("G", 32.0, 0.0),
+        node("V", 8.0, 1.1),
+        node("V0", 8.0, 9.0),
+        node("W", 8.0, -17.1),
+        node("W0", 8.0, -25.0),
+    ];
+    let links = vec![
+        link("PX", "P", "X"),
+        link("XG", "X", "G"),
+        link("PQ", "P", "Q"),
+        link("QY", "Q", "Y"),
+        link("YG", "Y", "G"),
+        link("QZ", "Q", "Z"),
+        link("ZX", "Z", "X"),
+        link("V0V", "V0", "V"),
+        link("W0W", "W0", "W"),
+    ];
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .idle("V", "V")
+        .idle("W", "W")
+        .sent("R", &["P", "X", "G"]);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.finished.contains_key("R"), "{outcome:#?}");
+        let sent = outcome.cancels.get("R").copied().unwrap_or_default();
+        assert!(sent <= 2, "sent off {sent} times: {outcome:#?}");
+    }
 }
 
 /// `W` and `E`, 16 m apart with a link each way, and two ways from `W` to `N`: by `E`, or by
@@ -522,6 +624,19 @@ fn a_link_a_robot_has_broken_down_on_is_gone_round() {
             .sent("R", &["W", "E", "N"]);
         all_go_round_once(&scene, &["R"]);
     }
+}
+
+/// A robot on its way to the start of such a link, short of a fork there, goes by the way that
+/// leads round it.
+#[test]
+fn a_robot_short_of_the_fork_before_a_shut_link_goes_round_it() {
+    let (nodes, links) = link_with_a_way_round();
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .broken_down_at("H", (8.0, 0.0))
+        .sent("R", &["S", "W", "E", "N"]);
+    all_go_round_once(&scene, &["R"]);
 }
 
 /// Robots at either end of such a link, each on its way over it, both go round.
@@ -608,8 +723,8 @@ fn no_way_round_leads_over_a_link_a_robot_has_broken_down_on() {
     all_go_round_once(&scene, &["R"]);
 }
 
-/// Of `sent`, the nodes that count as closed for `R` as `scene` begins, `stopped` having
-/// stopped for good and each robot's report changed as `change` has it, by its name.
+/// What counts as closed for `R`, sent round the nodes `sent`, as `scene` begins, `stopped`
+/// having stopped for good and each robot's report changed as `change` has it, by its name.
 fn closed_of(
     scene: &Scene,
     stopped: &str,
@@ -637,9 +752,9 @@ fn closed_of(
     core.clock.advance(60_000).expect("a clock");
     core.stopped_since.insert(id(stopped), 0);
     let robot = inputs.iter().find(|i| i.robot_id == id("R")).expect("R");
-    let sent = sent.iter().map(|node| (*node).to_owned()).collect();
+    let sent = off_at(sent);
     let idle = core.idle_with_nowhere(&inputs);
     let closers = core.closers(&inputs, &idle);
     let closed = core.closed_yet(robot, &sent, &WaysTried::default(), &inputs, &closers);
-    closed.into_keys().collect()
+    named_off(closed.keys())
 }

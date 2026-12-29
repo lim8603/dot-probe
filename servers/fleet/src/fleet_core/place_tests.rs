@@ -11,6 +11,7 @@ use serde_json::json;
 
 use super::dispatch::Unsent;
 use super::restart_state::LAST_PLACE;
+use super::tests::named_off;
 use super::tests::{
     charge_input, core_with_world, handed_over, hold_release, input, line_world, node,
     off_graph_alarm, sent_to, standing_across, through_the_ledger, two_way, wait_core,
@@ -123,10 +124,7 @@ fn a_lost_robot_keeps_its_node_and_its_zone() {
         }
         let standing: Vec<String> = core.standing_nodes(other, &inputs).into_iter().collect();
         assert_eq!(standing, Vec::from_iter(node), "{was:?}");
-        let ahead: Vec<String> = core
-            .nodes_held_ahead(&inputs[0], &inputs)
-            .into_iter()
-            .collect();
+        let ahead = named_off(&core.held_ahead(&inputs[0], &inputs));
         assert_eq!(ahead, Vec::from_iter(node), "{was:?}");
 
         let (progress, holds) = core.progress_and_holds(&inputs);

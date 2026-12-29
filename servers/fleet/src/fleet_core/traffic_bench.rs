@@ -33,6 +33,7 @@ use probe_traffic_basic::BasicTrafficManager;
 use probe_world::{Polygon, RouteLink};
 
 use super::tests::{handed_over, input, link, nav_mission_to, node, square_zone, two_way};
+use super::tests::{named_off, off_at};
 use super::*;
 use crate::site_policy::SpeedCapMode;
 use speed::Rolling;
@@ -2654,7 +2655,7 @@ fn stale_way_round() {
         (0.0, 0.0),
     );
     core.confirm_dispatch(task, robot);
-    core.reroutes.insert(task, BTreeSet::from(["O".to_owned()]));
+    core.reroutes.insert(task, off_at(&["O"]));
     core.node_waits.insert(
         robot,
         NodeWait {
@@ -2673,10 +2674,7 @@ fn stale_way_round() {
             .any(|i| i.robot_id == robot && i.interrupt == Interrupt::CancelTask { task_id: task }),
         "{sent:?}"
     );
-    assert_eq!(
-        core.reroute_cancels.get(&task),
-        Some(&BTreeSet::from(["E2".to_owned()]))
-    );
+    assert_eq!(core.reroute_cancels.get(&task), Some(&off_at(&["E2"])));
 }
 
 /// A line `P` to `E` to `G`, and a dock off `E`: its contact node `D`, with a
@@ -3407,10 +3405,7 @@ fn a_way_round_a_robot_in_a_dock_keeps_off_the_entry_node() {
             .any(|i| i.robot_id == round && i.interrupt == Interrupt::CancelTask { task_id: task }),
         "{sent:?}"
     );
-    assert_eq!(
-        core.reroute_cancels.get(&task),
-        Some(&BTreeSet::from(["D".to_owned(), "E".to_owned()]))
-    );
+    assert_eq!(core.reroute_cancels.get(&task), Some(&off_at(&["D", "E"])));
 }
 
 /// The robot in the dock at `D` of
@@ -4301,7 +4296,7 @@ fn a_charge_trip_facing_a_laden_robot_with_no_way_round_gives_way() {
     assert!(
         core.reroutes
             .get(&aside.task)
-            .is_some_and(|off| off.contains("E2")),
+            .is_some_and(|off| off.is_superset(&off_at(&["E2"]))),
         "keeping off the node B stands at: {:?}",
         core.reroutes.get(&aside.task)
     );
@@ -4378,7 +4373,7 @@ fn a_move_to_a_wait_node_facing_a_laden_robot_with_no_way_round_gives_way() {
     assert!(
         core.reroutes
             .get(&aside.task)
-            .is_some_and(|off| off.contains("E2")),
+            .is_some_and(|off| off.is_superset(&off_at(&["E2"]))),
         "{:?}",
         core.reroutes.get(&aside.task)
     );
@@ -4520,8 +4515,7 @@ fn an_undelivered_stop_of_an_ended_move_keeps_the_course_change() {
             ["a", "b", "Ta"].map(str::to_owned).to_vec(),
             at.position,
         );
-        core.reroute_cancels
-            .insert(old, BTreeSet::from(["b".to_owned()]));
+        core.reroute_cancels.insert(old, off_at(&["b"]));
         core.note_course_change(&at, Some(old));
         core.apply_robot_event(&RobotTaskEvent::TaskFailed {
             robot_id: robot,
