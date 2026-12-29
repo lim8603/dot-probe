@@ -26,6 +26,7 @@ import { endsAtDestination, plannedNode, standPlaces } from './fleetPlaces';
 import { localShort } from './fleetRewind';
 import type { HeldMission, PayloadFound, SettleOutcome, UnreadableOrder } from './heldApi';
 import {
+  causeState,
   hasRobot,
   heldBecause,
   heldCannotResume,
@@ -36,9 +37,9 @@ import {
   heldMinutes,
   heldOutcome,
   heldPlace,
-  resumeChoices,
   resumeEnds,
   resumeNext,
+  resumePlaces,
   stepsLeftAt,
   stoppedStep,
   waitsForPlace,
@@ -46,7 +47,7 @@ import {
 } from './heldText';
 import PayloadIdentityMark from './PayloadIdentityMark';
 import { awaitsPayloadId, hasWrongPayload } from './payloadIdentity';
-import { refusedWhy, saysPlaceFirst } from './refusedWork';
+import { awaitsIdInDock, refusedWhy, saysPlaceFirst } from './refusedWork';
 import { useSolutionOverrides } from './useSolutionOverrides';
 
 /**
@@ -139,11 +140,12 @@ export function HeldList({
           const selected = selectable && row.robot_id === selectedRobotId;
           const minutes = heldMinutes(nowMs, row.since_ms);
           const changedTo = changedDestinationOf(row.order_id);
-          const resolvedColor = row.resumable ? theme.palette.success.main : theme.palette.warning.dark;
           const awaitsId = awaitsPayloadId(row);
           const wrong = hasWrongPayload(row);
           const refused = refusedWhy(t, row);
           const placeFirst = saysPlaceFirst(row);
+          // Before its payload is placed there is no cause to clear first.
+          const cause = placeFirst ? null : causeState(row);
           return (
             <Stack
               key={row.mission_id}
@@ -181,20 +183,21 @@ export function HeldList({
                   <Typography noWrap sx={{ fontSize: fs.help, fontWeight: 600 }}>
                     {heldBecause(t, row)}
                   </Typography>
-                  {/*
-                   * One that waits for a word, of where the payload goes or which it is, has no cause to
-                   * clear; nor has one to clear first, before its payload is placed.
-                   */}
-                  {!placeFirst && !((waitsForPlace(row) || row.waits_for) && row.resumable) && (
+                  {cause && (
                     <Stack
                       direction="row"
                       spacing={0.4}
                       alignItems="center"
-                      data-held-resolved={row.resumable}
-                      sx={{ flex: 'none', color: resolvedColor, fontSize: fs.badge, fontWeight: 700 }}
+                      data-held-resolved={cause === 'cleared'}
+                      sx={{
+                        flex: 'none',
+                        color: cause === 'cleared' ? 'success.main' : 'warning.dark',
+                        fontSize: fs.badge,
+                        fontWeight: 700,
+                      }}
                     >
-                      {row.resumable ? <CheckIcon sx={{ fontSize: 12 }} /> : <WarningIcon sx={{ fontSize: 12 }} />}
-                      <span>{row.resumable ? t('held.cleared') : t('held.stillActive')}</span>
+                      {cause === 'cleared' ? <CheckIcon sx={{ fontSize: 12 }} /> : <WarningIcon sx={{ fontSize: 12 }} />}
+                      <span>{cause === 'cleared' ? t('held.cleared') : t('held.stillActive')}</span>
                     </Stack>
                   )}
                 </Stack>
@@ -219,6 +222,11 @@ export function HeldList({
               {placeFirst && (
                 <Typography data-held-place-first sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.warningText' }}>
                   {t('held.refused.placeFirst')}
+                </Typography>
+              )}
+              {awaitsIdInDock(row) && (
+                <Typography data-held-id-in-dock sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.warningText' }}>
+                  {t('payloadId.inDock')}
                 </Typography>
               )}
               {wrong && (
@@ -502,7 +510,7 @@ function heldSubtitle(t: FleetT, row: HeldMission, robot: string): string {
 /**
  * Resuming on the same robot. Work that stopped in a pick or a drop asks where the payload is, since
  * that decides whether the step is done or runs again, and each choice says what follows it
- * ({@link resumeChoices}). Until one is chosen the button stays off: the fleet takes no answer as leave
+ * ({@link resumePlaces}). Until one is chosen the button stays off: the fleet takes no answer as leave
  * to run the step again, and a robot that failed midway may leave the dock on the answer alone.
  *
  * Stuck between the two is for a payload people cannot move, so the robot moves it on at once from
@@ -539,13 +547,13 @@ function ResumeHeldDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const step = stoppedStep(row);
-  const { places, chosen } = resumeChoices(row);
-  const [found, setFound] = useState<PayloadFound | null>(chosen);
+  const places = resumePlaces(row);
+  const [found, setFound] = useState<PayloadFound | null>(null);
   const [cleared, setCleared] = useState(false);
   const midway = step !== null && found === 'between';
   const placeFirst = saysPlaceFirst(row);
   const refused = refusedWhy(t, row);
-  const overrides = !row.resumable && !placeFirst;
+  const overrides = !placeFirst && causeState(row) === 'stands';
   const why =
     step !== null && found === null ? t('held.pickWhere') : midway && !cleared ? t('held.clearedFirst') : null;
   // Withdrawn or overdue, it resumes only to a place the upstream has named since, and ends as that says.

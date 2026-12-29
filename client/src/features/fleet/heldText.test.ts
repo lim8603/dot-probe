@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next';
 import ko from '../../locales/ko/fleet.json';
 import { NIL_ROBOT, type HeldMission } from './heldApi';
 import {
+  causeState,
   hasRobot,
   heldBecause,
   heldCannotResume,
@@ -13,7 +14,7 @@ import {
   heldNoResume,
   heldPlace,
   oldestHeldMinutes,
-  resumeChoices,
+  resumePlaces,
   resumeEnds,
   resumeNext,
   stepsLeftAt,
@@ -87,23 +88,27 @@ describe('held mission words', () => {
     expect(known('on_robot')).toEqual({ text: '설비와 신호를 주고받아 끝낸 이재', check: true });
   });
 
-  it('answers for the person who resumes only where the load sensor reads the payload aboard', () => {
-    const chosen = (evidence: string | null, judgement = 'present') => resumeChoices(row({ evidence, judgement })).chosen;
-    expect(chosen('robot_sensor')).toBe('on_robot');
-    // What a person said before may be what keeps the robot in the dock.
-    expect(['person', 'progress', 'handshake', 'port_sensor', 'next_year', null].map((by) => chosen(by))).toEqual(
-      Array(6).fill(null),
-    );
-    expect(chosen('robot_sensor', 'unknown')).toBeNull();
-    expect(resumeChoices(row({ evidence: 'robot_sensor', stopped_in: 'pick', stopped_step_done: true })).chosen).toBeNull();
+  it('says that a cause stands or cleared only where the fleet watches for it', () => {
+    const state = (over: Partial<HeldMission>) => causeState(row(over));
+    expect([state({ resumable: false }), state({ resumable: true })]).toEqual(['stands', 'cleared']);
+    // The fleet never turns these over: they wait for a word, robot in order or not.
+    for (const resumable of [false, true]) {
+      expect(state({ resumable, cause: 'payload_unread', waits_for: 'payload_id' })).toBeNull();
+      expect(state({ resumable, cause: 'payload_unread' })).toBeNull();
+      expect(state({ resumable, cause: 'payload_mismatch', outcome: 'payload_mismatch', waits_for: 'destination' })).toBeNull();
+      expect(state({ resumable, cause: 'upstream_cancel' })).toBeNull();
+    }
+    // Its robot is back, and would refuse the same work again.
+    expect(state({ refused_reason: 'load: the robot already carries a payload', resumable: true })).toBeNull();
+    expect(state({ refused_reason: 'load: the robot already carries a payload', resumable: false })).toBe('stands');
   });
 
   it('asks for a look at a payload whose place is a word the robot does not leave the dock on', () => {
     const asks = (evidence: string, stopped_step_done: boolean) =>
       heldGrounds(t, row({ evidence, stopped_in: 'pick', stopped_step_done }), null)?.check;
     expect([asks('person', true), asks('person', false)]).toEqual([true, false]);
-    // It may hang between the two though the robot's sensor reads it.
-    expect([asks('robot_sensor', true), asks('robot_sensor', false)]).toEqual([true, false]);
+    // It may hang between the two though the robot's sensor reads it, the step failed or taken for done.
+    expect([asks('robot_sensor', true), asks('robot_sensor', false)]).toEqual([true, true]);
   });
 
   it('counts a step done on a word among the steps left, so the drive after it does not end the order', () => {
@@ -140,12 +145,12 @@ describe('held mission words', () => {
   });
 
   it('offers only the places the fleet takes', () => {
-    const places = (over: Partial<HeldMission>) => resumeChoices(row(over)).places;
+    const places = (over: Partial<HeldMission>) => resumePlaces(row(over));
     expect(places({})).toEqual(['on_robot', 'at_equipment']);
     expect(places({ can_finish_midway: true })).toEqual(['on_robot', 'at_equipment', 'between']);
     // Aboard, a payload nobody could identify waits for its id rather than for its place.
     const unread = { waits_for: 'payload_id', evidence: 'robot_sensor' };
-    expect(resumeChoices(row(unread))).toEqual({ places: ['at_equipment'], chosen: null });
+    expect(places(unread)).toEqual(['at_equipment']);
     expect(places({ ...unread, can_finish_midway: true })).toEqual(['at_equipment', 'between']);
     expect(places({ waits_for: 'destination' })).toEqual(['on_robot', 'at_equipment']);
   });

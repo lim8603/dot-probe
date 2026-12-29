@@ -321,7 +321,7 @@
       "order_deadline_exceeded": "订单 {{order}} 已超过载荷暴露期限",
       "order_partially_completed": "订单 {{order}} 仅部分完成",
       "order_failed": "订单 {{order}} 失败",
-      "order_payload_held": "订单 {{order}} 的机器人在可能载有载荷的状态下停止 — 请恢复或处理",
+      "order_payload_held": "订单 {{order}} 的机器人在可能载有载荷的状态下停止 — 请在「异常等待」中确认并处理",
       "order_payload_held_restart_suspect": "订单 {{order}} 在前几次管控运行反复崩溃时正在执行 — 请确认后恢复或处理",
       "fleet_handover_overdue": "管控已等待方案交接超过 {{secs}} 秒 — 交接前不接收订单，也不分配任务",
       "fleet_unclean_stop": "管控未正常关闭 — 上一次运行（主机 {{host}}，开始于 {{started_at}}）未经关闭流程而结束",
@@ -793,8 +793,8 @@
     },
     "redirect": {
       "action": "改送他处",
-      "cannot": "该订单仍有取货或放货步骤 — 只能处理",
-      "cannotPutDown": "未确认载荷在机器人上，或机器人无法将其放到其他位置 — 只能处理",
+      "cannot": "仍有取货或放货步骤的订单不能改送他处",
+      "cannotPutDown": "未确认载荷在机器人上，或机器人无法将其放到其他位置",
       "place": "改送位置",
       "placeHint": "端口或节点 ID",
       "enterPlace": "请填写改送位置",
@@ -844,6 +844,7 @@
     "looked": "已再次查看标签，输入的 ID 与标签一致",
     "lookFirst": "请再次查看标签后勾选",
     "resumesOnceEntered": "输入载荷 ID 后继续",
+    "inDock": "机器人没有驶出停靠位。载荷已完全在机器人上时，请输入其 ID；否则请点击恢复并选择载荷所在位置。之后再重置机器人",
     "result": {
       "match": "{{order}} · 已确认载荷 ID",
       "mismatch": "{{order}} · 已判定为其他载荷",

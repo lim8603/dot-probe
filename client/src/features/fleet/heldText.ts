@@ -32,6 +32,21 @@ export function heldBecause(t: FleetT, row: HeldMission): string {
   return row.cause === 'task_failed' && row.refused_reason ? t('held.refused.cause') : heldCause(t, row.cause);
 }
 
+/** What became of the thing that stopped a row's work. */
+export type CauseState = 'stands' | 'cleared';
+
+/**
+ * Whether what stopped the work of `row` still stands, or null where the fleet does not say. Its
+ * `resumable` tells only that the robot is back, sound and free. It never turns true for work that waits
+ * for a word on the payload, which has no cause to clear; and it does for work the robot refused,
+ * though the robot would refuse the same again.
+ */
+export function causeState(row: HeldMission): CauseState | null {
+  if (waitsForPlace(row) || row.waits_for || row.cause === 'payload_unread' || hasWrongPayload(row)) return null;
+  if (!row.resumable) return 'stands';
+  return row.refused_reason ? null : 'cleared';
+}
+
 /**
  * Why a row cannot resume. An order withdrawn or overdue since it was held ends as that says, while
  * its cause goes on naming what stopped it, which would not have kept it from resuming.
@@ -95,19 +110,15 @@ export interface HeldGrounds {
 /**
  * Whether the place of `row`'s payload was read or told, and still holds. A handshake does not count
  * for a payload aboard: it says that the payload was taken on, not that it stayed, and people do take
- * one off a robot that stands. Nor does anything said of a step taken for done, a sensor's reading
- * included, while its robot does not leave the dock on it, nor grounds this console has no words for.
+ * one off a robot that stands. Nor does the robot's load sensor in a pick or drop: it reads a payload
+ * that hangs halfway as well. Nor does anything said of a step taken for done while its robot does not
+ * leave the dock on it, nor grounds this console has no words for.
  */
 function isConfirmed(row: HeldMission): boolean {
   if (row.evidence === 'handshake' && row.place.kind === 'on_robot') return false;
+  if (row.evidence === 'robot_sensor' && stoppedStep(row) !== null) return false;
   if (row.stopped_step_done) return false;
   return CONFIRMING.some((known) => known === row.evidence);
-}
-
-/** Where the payload may be said to be as the work resumes, and the answer chosen already. */
-export interface ResumeChoices {
-  places: PayloadFound[];
-  chosen: PayloadFound | null;
 }
 
 /**
@@ -115,16 +126,13 @@ export interface ResumeChoices {
  * offered as aboard: there it waits for its id. One stuck between the two is offered only where the
  * robot and the port's protocol can finish the transfer from there.
  *
- * Aboard is chosen already only where the robot's load sensor reads it. The fleet keeps the answer as
- * a person's word, so one only reasoned to be aboard is theirs to look for. So is one a person said
- * was aboard, and any whose step was taken for done: a robot that does not come out of the dock on it
- * puts it in doubt, and its payload may hang there though its sensor reads it.
+ * None is chosen for the person. The fleet keeps the answer as a person's word, and the load sensor
+ * reads a payload that hangs halfway just as it reads one aboard.
  */
-export function resumeChoices(row: HeldMission): ResumeChoices {
+export function resumePlaces(row: HeldMission): PayloadFound[] {
   const places: PayloadFound[] = awaitsPayloadId(row) ? ['at_equipment'] : ['on_robot', 'at_equipment'];
   if (row.can_finish_midway) places.push('between');
-  const aboard = row.judgement === 'present' && row.evidence === 'robot_sensor' && !row.stopped_step_done;
-  return { places, chosen: aboard && places.includes('on_robot') ? 'on_robot' : null };
+  return places;
 }
 
 /** How long ago `atMs` was, in its largest whole unit; both on the fleet's wall clock. */

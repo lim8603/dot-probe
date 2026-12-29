@@ -321,7 +321,7 @@
       "order_deadline_exceeded": "주문 {{order}} 이(가) 운반물 노출 기한을 넘겼습니다",
       "order_partially_completed": "주문 {{order}} 이(가) 일부만 완료됐습니다",
       "order_failed": "주문 {{order}} 이(가) 실패했습니다",
-      "order_payload_held": "주문 {{order}} 의 로봇이 운반물을 실었을 수 있는 채로 멈췄습니다 — 재개하거나 정리해 주세요",
+      "order_payload_held": "주문 {{order}} 의 로봇이 운반물을 실었을 수 있는 채로 멈췄습니다 — 예외 대기에서 확인하고 처리해 주세요",
       "order_payload_held_restart_suspect": "주문 {{order}} 은(는) 직전 관제 실행들이 죽을 때 움직이던 주문입니다 — 확인한 뒤 재개하거나 정리해 주세요",
       "fleet_handover_overdue": "관제가 솔루션 인계를 {{secs}}초 넘게 기다리고 있습니다 — 인계 전에는 주문을 받지 않고 작업을 할당하지 않습니다",
       "fleet_unclean_stop": "관제가 정상 종료되지 않았습니다 — 직전 실행(호스트 {{host}}, 시작 {{started_at}})이 종료 절차 없이 끝났습니다",
@@ -793,8 +793,8 @@
     },
     "redirect": {
       "action": "다시 운반",
-      "cannot": "적재 · 하역 단계가 남은 주문입니다 — 정리만 합니다",
-      "cannotPutDown": "운반물이 로봇에 있는지 확인되지 않았거나, 로봇이 다른 곳에 내려놓을 수 없습니다 — 정리만 합니다",
+      "cannot": "적재 · 하역 단계가 남은 주문은 다른 곳으로 보낼 수 없습니다",
+      "cannotPutDown": "운반물이 로봇에 있는지 확인되지 않았거나, 로봇이 다른 곳에 내려놓을 수 없습니다",
       "place": "보낼 자리",
       "placeHint": "포트 · 노드 id",
       "enterPlace": "보낼 자리를 적으세요",
@@ -844,6 +844,7 @@
     "looked": "라벨을 다시 보았고, 넣은 ID 가 라벨과 같다",
     "lookFirst": "라벨을 다시 본 뒤 체크하세요",
     "resumesOnceEntered": "운반물 ID 를 넣으면 이어 갑니다",
+    "inDock": "로봇이 도크에서 나오지 않았습니다. 운반물이 로봇에 다 올라와 있으면 ID 를 넣고, 아니면 재개를 눌러 자리를 고르세요. 로봇 리셋은 그다음입니다",
     "result": {
       "match": "{{order}} · 운반물 ID 를 확인했습니다",
       "mismatch": "{{order}} · 다른 운반물로 판정했습니다",

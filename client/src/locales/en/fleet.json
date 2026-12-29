@@ -321,7 +321,7 @@
       "order_deadline_exceeded": "Order {{order}} passed its payload exposure deadline",
       "order_partially_completed": "Order {{order}} was only partly completed",
       "order_failed": "Order {{order}} failed",
-      "order_payload_held": "The robot of order {{order}} stopped while it may carry the payload — resume or settle it",
+      "order_payload_held": "The robot of order {{order}} stopped while it may carry the payload — check it and see to it under Held",
       "order_payload_held_restart_suspect": "Order {{order}} was under way when the fleet runs before kept dying — check it, then resume or settle it",
       "fleet_handover_overdue": "The fleet has waited over {{secs}} s for the solution handover — no orders are taken and no work is assigned until then",
       "fleet_unclean_stop": "The fleet did not stop cleanly — the run before (host {{host}}, started {{started_at}}) ended without its shutdown sequence",
@@ -793,8 +793,8 @@
     },
     "redirect": {
       "action": "Send elsewhere",
-      "cannot": "This order still has a pick or drop to do — settle it",
-      "cannotPutDown": "The payload is not confirmed to be on the robot, or the robot cannot put it down elsewhere — settle it",
+      "cannot": "An order with a pick or drop still to do cannot be sent elsewhere",
+      "cannotPutDown": "The payload is not confirmed to be on the robot, or the robot cannot put it down elsewhere",
       "place": "Place to send to",
       "placeHint": "Port or node id",
       "enterPlace": "Enter the place to send to",
@@ -844,6 +844,7 @@
     "looked": "I looked again, and the ID I entered is the one on the label",
     "lookFirst": "Look at the label again, then tick the box",
     "resumesOnceEntered": "It goes on once the payload ID is entered",
+    "inDock": "The robot did not come out of the dock. With the payload fully on the robot, enter its ID; otherwise press resume and pick where it is. Reset the robot after that",
     "result": {
       "match": "{{order}} · payload ID confirmed",
       "mismatch": "{{order}} · marked as a wrong payload",
