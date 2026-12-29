@@ -40,8 +40,8 @@ pub struct LinkDrop {
     pub to: (f64, f64),
     /// The link sample of the last report before the gap, when it carried one.
     pub link_before: Option<LinkSample>,
-    /// The map the fleet ran on when the robot was last heard before the gap;
-    /// `None` with none yet.
+    /// The map [`from`](Self::from) is on, which need not be the one the fleet runs on by
+    /// now; `None` where that is not known.
     pub map: Option<Arc<str>>,
     /// The robot started anew in the gap: it was off, which says nothing about
     /// the wireless.
