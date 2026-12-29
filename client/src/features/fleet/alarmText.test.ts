@@ -735,6 +735,42 @@ describe('alarmSentence', () => {
   });
 });
 
+describe('work given out again', () => {
+  const [a, b] = ['0195c1d2-0000-7000-8000-000000000001', '0195c1d2-0000-7000-8000-000000000002'];
+  const nameOf = (id: string) => ({ [a]: 'AMR-1', [b]: 'AMR-2' })[id] ?? null;
+
+  it('says in every language at which robot and why it broke off', () => {
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const said = ['task_failed', 'emergency_stop', 'circuit_breaker', 'restored_unclaimed', 'dispatch_refused'].map(
+        (reason) =>
+          eventDetail(tOf(lng), { kind: 'AlarmRaised', code: 'order_given_again', params: { order: 'WMS-1', times: '2', robot: a, reason }, detail: 'server words' }, nameOf)!,
+      );
+      expect(new Set(said).size, lng).toBe(5);
+      for (const text of said) {
+        expect(text, lng).toMatch(/WMS-1.*2.*AMR-1/);
+        expect(text, lng).not.toMatch(/_|\{\{|server words/);
+      }
+    }
+  });
+
+  it('adds who failed to an order that failed for good, and leaves any other as it was', () => {
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      for (const code of ['order_failed', 'order_partially_completed']) {
+        const said = (params: Record<string, string>) => alarmSentence(tOf(lng), code, { order: 'WMS-1', ...params }, 'server words', nameOf)!;
+        const plain = said({});
+        const two = said({ times: '1', robots: `${a}, ${b}`, reason: 'task_failed' });
+        const one = said({ times: '2', robots: a, reason: 'emergency_stop' });
+        const bare = said({ times: '2', robots: a, reason: '' });
+        expect(plain, lng).not.toContain('AMR');
+        expect(two, lng).toContain('AMR-1, AMR-2');
+        expect(one, lng).toContain('AMR-1');
+        expect(new Set([plain, two, one, bare]).size, lng).toBe(4);
+        for (const text of [plain, two, one, bare]) expect(text, lng).not.toMatch(/_|\{\{|server words/);
+      }
+    }
+  });
+});
+
 describe('why an order or a mission ended', () => {
   const REASONS = [
     ...['upstream_cancel', 'deadline_exceeded', 'operator_cancel', 'task_failed', 'emergency_stop', 'circuit_breaker'],
