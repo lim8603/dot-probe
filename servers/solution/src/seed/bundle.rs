@@ -399,7 +399,7 @@ pub fn bundle(
         robots,
         equipment_types: types.into_values().collect(),
         equipment,
-        policy: spec.policy,
+        policy: spec.policy.clone(),
     })
 }
 

@@ -125,9 +125,7 @@ impl Site {
             .map(|payload| {
                 let says = DeclaredPayload {
                     weight_kg: payload["body"]["weight_kg"].as_f64(),
-                    max_exposure_secs: None,
-                    on_cancel: None,
-                    scan_by: None,
+                    ..DeclaredPayload::default()
                 };
                 (text(&payload["name"]), says)
             })
@@ -209,7 +207,7 @@ impl Site {
         let mut core = wait_bench::core_of(&self.seed);
         let graph = RouteGraph::from_nodes_and_links(self.seed.nodes.clone(), &self.seed.links);
         core.set_world_with_ports(graph, self.seed.zones.clone(), &self.ports);
-        core.site = self.policy.site;
+        core.site = self.policy.site.clone();
         core.set_payload_facts(PayloadFacts {
             declared: Some(self.declared.clone()),
             carriers: walkers

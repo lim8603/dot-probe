@@ -403,7 +403,8 @@ async fn a_fleet_is_handed_the_declared_payloads_and_each_models_drive_facts() {
     // the fleet reads them from it alone.
     sqlx::query(
         "UPDATE payloads SET max_exposure_secs = 120, on_cancel = 'accept_hold',
-                instance_tracking = true, label_rule = 'barcode'
+                instance_tracking = true, label_rule = 'barcode',
+                on_mismatch = 'put_away', carry_unread = true
           WHERE id = $1::uuid",
     )
     .bind(declared["id"].as_str().unwrap())
@@ -422,6 +423,10 @@ async fn a_fleet_is_handed_the_declared_payloads_and_each_models_drive_facts() {
     assert_eq!(
         (drum.instance_tracking, drum.label_rule.as_str()),
         (true, "barcode")
+    );
+    assert_eq!(
+        (drum.on_mismatch.as_str(), drum.carry_unread),
+        ("put_away", true)
     );
     let pinned = drum.pinned.as_ref().unwrap();
     assert_eq!(pinned.limits.unwrap().accel_mps2, Some(0.5));

@@ -2083,6 +2083,15 @@ export interface components {
             known_at_ms?: number | null;
             /** @description The held mission — the id `/missions/{id}/resume` and `/settle` take. */
             mission_id: string;
+            /**
+             * @description Why a payload that is not the order's was not taken to the site's put-away port, where
+             *     the site or the payload type has it put away: `no_port` (the site names none) ·
+             *     `unknown_port` · `port_unusable` (switched off, or no robot may stand there) ·
+             *     `cannot_put_down` (the port takes no payloads, or not from this robot) · `no_way` ·
+             *     `not_one_drop` (more is left of the work) · `not_aboard`. The robot waits with it until
+             *     it is said where it goes. Absent otherwise.
+             */
+            not_put_away?: string | null;
             /** @description Its Probe order. */
             order_id: string;
             /**
@@ -2560,7 +2569,7 @@ export interface components {
          *     See ADR-115.
          * @enum {string}
          */
-        OnMismatch: "wait" | "carry_on";
+        OnMismatch: "wait" | "put_away" | "carry_on";
         /** @description Orders that ended alike. */
         OrderEndingCount: {
             /** @description `before_start` · `in_flight`, for a cancelled order. */
@@ -2738,6 +2747,12 @@ export interface components {
             on_mismatch: components["schemas"]["OnMismatch"];
             /** @default inherit */
             on_stop: components["schemas"]["HeldOnStop"];
+            /**
+             * @description The id of the port a payload is put away at where `on_mismatch`, or the payload
+             *     type's own word above it, is `put_away`. Not set = the robot waits with it.
+             * @default null
+             */
+            put_away_at: string | null;
         };
         /** @description Where a held order's payload is. */
         PayloadPlaceWire: {
@@ -2783,7 +2798,8 @@ export interface components {
              *       "min_grade": "L2",
              *       "on_cancel": "refuse_continue",
              *       "on_mismatch": "wait",
-             *       "on_stop": "inherit"
+             *       "on_stop": "inherit",
+             *       "put_away_at": null
              *     }
              */
             payload_hold: components["schemas"]["PayloadHold"];
@@ -2957,11 +2973,16 @@ export interface components {
         RedirectLive: {
             /**
              * @description Who sent it on: the access token's subject (a user id); `None` where
-             *     it is not known.
+             *     it is not known, and where `put_away` is set.
              */
             by?: string | null;
             /** @description Where it goes, as the person named it: a port or a node. */
             place: string;
+            /**
+             * @description No person sent it: the payload is not the order's, and the site has such a one put
+             *     away at this port (`payload_hold.put_away_at`).
+             */
+            put_away: boolean;
         };
         /** @description `POST /estop/release` body. An empty body releases every stop. */
         ReleaseEstop: {

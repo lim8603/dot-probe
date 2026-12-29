@@ -108,6 +108,7 @@ async fn stand_in_tick(
                     resumable: true,
                     can_resume: true,
                     can_redirect: true,
+                    not_put_away: None,
                     stopped_in: Some("pick".to_owned()),
                     stopped_step_done: false,
                     can_finish_midway: false,

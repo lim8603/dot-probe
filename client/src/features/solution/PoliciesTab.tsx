@@ -75,6 +75,8 @@ export default function PoliciesTab({
       case 'seconds':
       case 'nodes':
         return `${value} ${t(`detail.policies.unit.${option.input.kind}`)}`;
+      case 'port':
+        return String(value) || '—';
     }
   };
 
@@ -99,6 +101,18 @@ export default function PoliciesTab({
             </MenuItem>
           ))}
         </TextField>
+      );
+    }
+    if (option.input.kind === 'port') {
+      return (
+        <TextField
+          size="small"
+          value={value}
+          error={error}
+          onChange={(e) => onChange(option.key, e.target.value)}
+          sx={{ width: INPUT_WIDTH }}
+          slotProps={{ htmlInput: { 'aria-label': label, 'data-policy-field': option.key } }}
+        />
       );
     }
     const soc = option.input.kind === 'soc';

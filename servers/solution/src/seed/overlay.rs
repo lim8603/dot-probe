@@ -300,6 +300,7 @@ pub fn judge(
             weight_kg: number(&p.weight),
             height_m: number(&p.height),
             cog_height_m: None,
+            on_mismatch: None,
         })
         .collect();
     let envelopes: Vec<RobotEnvelope> = site

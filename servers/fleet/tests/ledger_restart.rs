@@ -1387,6 +1387,7 @@ async fn hold_on_a_laden_robot(pool: &PgPool, order_id: Uuid) -> (Uuid, Uuid) {
         withdrawn: false,
         place_given: false,
         mismatched: false,
+        put_away: None,
         refused: None,
         blocked_by: None,
         word_to_come: false,
@@ -1922,6 +1923,7 @@ async fn a_withdrawal_carried_out_into_a_hold_since_sent_on_is_not_asked_again()
         place: "A".to_owned(),
         original: Some("B".to_owned()),
         by: None,
+        put_away: false,
     };
     sqlx::query(
         "UPDATE ledger.orders SET bindings = jsonb_set(jsonb_set(bindings, '{holds}', '{}'), \

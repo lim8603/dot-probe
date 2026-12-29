@@ -211,6 +211,7 @@ impl FleetCore {
             never_picked_up: HashSet::new(),
             payload_marks: Vec::new(),
             priority_raises: Vec::new(),
+            put_aways: Vec::new(),
             awaited_answers: HashMap::new(),
             held_for_ledger: HashMap::new(),
             confirmed_empty: HashSet::new(),

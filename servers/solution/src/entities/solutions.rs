@@ -47,7 +47,7 @@ use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
     stale_or_missing,
 };
-use probe_fleet_interface::policy::PolicyError;
+use probe_fleet_interface::policy::{OnMismatch, PolicyError};
 
 const SPEC: ListSpec = ListSpec {
     // The list reads the view so each row can say what it is built on; every
@@ -2304,7 +2304,7 @@ async fn field_checks(
     state: &AppState,
     current: &Solution,
     overlay: Option<&Value>,
-    job_template_pins: &Value,
+    pins: &PromotionPins,
 ) -> ApiResult<Vec<CheckResult>> {
     let (charger_count, swap_stations, sizes) = match overlay {
         Some(data) => (
@@ -2314,7 +2314,7 @@ async fn field_checks(
         ),
         None => (0, Vec::new(), HashMap::new()),
     };
-    let skeletons = declared_skeletons(state, job_template_pins).await?;
+    let skeletons = declared_skeletons(state, &pins.job_template).await?;
     let charger_ratio = super::settings::charger_ratio(&state.pool).await?;
     let (payloads, payloads_missing) = declared_payloads(state, &current.payload_ids).await?;
     let (robots, models) = assigned_envelopes(state, &current.robot_assignments).await?;
@@ -2332,6 +2332,12 @@ async fn field_checks(
     });
     checks.extend(super::gate_checks::policy_checks(
         current.policy_json.as_ref(),
+    ));
+    checks.push(super::gate_checks::put_away_check(
+        current.policy_json.as_ref(),
+        &payloads,
+        overlay,
+        &pins.protocol_bodies,
     ));
     // The assigned models' envelopes, loaded with what the solution declares it
     // carries, against the drawing, with the pinned background's walls for lane
@@ -2377,8 +2383,8 @@ type EnvelopeRow = (
     Option<i32>,
 );
 
-/// `(id, name, handling, length_mm, width_mm, weight_kg, height_mm, cog_height_mm)`
-/// of one payload type.
+/// `(id, name, handling, length_mm, width_mm, weight_kg, height_mm, cog_height_mm,
+/// on_mismatch)` of one payload type.
 type PayloadRow = (
     Uuid,
     String,
@@ -2388,6 +2394,7 @@ type PayloadRow = (
     Option<f64>,
     Option<i32>,
     Option<i32>,
+    Option<String>,
 );
 
 /// The declared payload types that exist, in metres, and how many declared ids
@@ -2413,7 +2420,8 @@ async fn declared_payloads(
         return Ok((Vec::new(), 0));
     }
     let rows: Vec<PayloadRow> = sqlx::query_as(
-        "SELECT id, name, handling, length_mm, width_mm, weight_kg, height_mm, cog_height_mm
+        "SELECT id, name, handling, length_mm, width_mm, weight_kg, height_mm, cog_height_mm,
+                on_mismatch
            FROM payloads WHERE id = ANY($1) ORDER BY name",
     )
     .bind(&ids)
@@ -2424,7 +2432,7 @@ async fn declared_payloads(
     Ok((
         rows.into_iter()
             .map(
-                |(id, name, handling, length, width, weight_kg, height, cog)| {
+                |(id, name, handling, length, width, weight_kg, height, cog, on_mismatch)| {
                     super::gate_checks::DeclaredPayload {
                         id,
                         name,
@@ -2434,6 +2442,7 @@ async fn declared_payloads(
                         weight_kg,
                         height_m: metres(height),
                         cog_height_m: metres(cog),
+                        on_mismatch: on_mismatch.as_deref().and_then(OnMismatch::from_word),
                     }
                 },
             )
@@ -2830,7 +2839,7 @@ async fn evaluate_gate(
         restored,
         overlay,
     } = layout;
-    let mut checks = field_checks(state, current, overlay.as_ref(), &pins.job_template).await?;
+    let mut checks = field_checks(state, current, overlay.as_ref(), &pins).await?;
     // One item asks "does every pin resolve?" across all five domains: SW
     // package, protocol, work instruction, job template and SW release.
     let pins_check = if sw_pins_ok && pins_ok {

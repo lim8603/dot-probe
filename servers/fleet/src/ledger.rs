@@ -873,6 +873,10 @@ pub const EVENT_PAYLOAD_SETTLED: &str = "PayloadSettled";
 /// carries who and where.
 pub const EVENT_PAYLOAD_REDIRECTED: &str = "PayloadRedirected";
 
+/// The fleet sent a payload that is not its order's on to the site's put-away port, as the
+/// site has it: the event carries where, and names no person.
+pub const EVENT_PAYLOAD_PUT_AWAY: &str = "PayloadPutAway";
+
 /// A waiting order's priority changed: the event carries the levels from and to
 /// and who set it (`by`), beside the person when one did.
 pub const EVENT_PRIORITY_CHANGED: &str = "PriorityChanged";

@@ -414,6 +414,15 @@
       "robot_payload_mismatch_unexpected": "The robot's load sensor reads a payload the fleet does not know of — it is given no new work. Take the payload off, or send a drop order naming the robot",
       "robot_payload_mismatch_missing": "The fleet expects a payload aboard the robot, but its load sensor reads none — it is given no new work, not even a drop order naming it. Find where the payload went; it clears once the sensor reads it aboard",
       "order_payload_id_mismatch": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — send it where it is to go, or settle it",
+      "order_payload_id_mismatch_put_away": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — it is being put away at {{put_away_at}}",
+      "order_payload_id_mismatch_no_port": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — no put-away port is set, so the robot waits: send the payload where it is to go, or settle it",
+      "order_payload_id_mismatch_unknown_port": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — the put-away port {{put_away_at}} is not in the layout, so the robot waits: send the payload where it is to go, or settle it",
+      "order_payload_id_mismatch_port_unusable": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — the put-away port {{put_away_at}} is switched off, or no robot may stand there, so the robot waits: send the payload where it is to go, or settle it",
+      "order_payload_id_mismatch_cannot_put_down": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — this robot cannot put it down at the put-away port {{put_away_at}}, so the robot waits: send the payload where it is to go, or settle it",
+      "order_payload_id_mismatch_no_way": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — no way leads to the put-away port {{put_away_at}}, so the robot waits: send the payload where it is to go, or settle it",
+      "order_payload_id_mismatch_not_one_drop": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — the order has more work left, so it cannot be put away, so the robot waits: send the payload where it is to go, or settle it",
+      "order_payload_id_mismatch_not_aboard": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — it is not certain that the payload is aboard, so it cannot be put away, so the robot waits: send the payload where it is to go, or settle it",
+      "order_payload_id_unread_carried_on": "The payload identifier of order {{order}} could not be read, and the payload is carried on to its destination — the completion says that it was not read",
       "order_payload_id_unread": "The payload identifier of order {{order}} could not be read — enter it, send the payload elsewhere or settle it",
       "fleet_ledger_stalled": "The fleet database is not taking writes — new orders are refused and robot commands for unwritten orders wait; it clears once the database answers",
       "fleet_counters_untaken": "Counters rows of {{robots}} robots are piling up in the fleet database (the most on one robot: {{most}}) — the Solution server is not taking them. Past the per-robot cap the oldest rows are deleted ({{at_cap}} robots at the cap now; each robot still holds its whole record). Check the connection to the Solution server. It clears once the Solution server has taken enough rows that every robot is below the alarm's threshold",
@@ -861,7 +870,7 @@
     "then": {
       "wait": "The robot then waits to be told where to put it, and the order fails.",
       "carry_on": "By this fleet's policy it is then carried on to the order's destination.",
-      "unknown": "By the fleet's policy it then waits to be told where to go, or is carried on to the order's destination."
+      "unknown": "As the site or the payload type has it, it then waits to be told where to go, is put away at the put-away port, or is carried on to the order's destination."
     },
     "looked": "I looked again, and the ID I entered is the one on the label",
     "lookFirst": "Look at the label again, then tick the box",

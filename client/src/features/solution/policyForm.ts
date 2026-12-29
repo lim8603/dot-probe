@@ -32,17 +32,20 @@ export type PolicyKey =
   | 'payload_hold.exception_report'
   | 'payload_hold.on_stop'
   | 'payload_hold.on_cancel'
-  | 'payload_hold.on_mismatch';
+  | 'payload_hold.on_mismatch'
+  | 'payload_hold.put_away_at';
 
 /**
  * How an option is entered: one of a closed set of words, a state of charge (stored 0 – 1, shown
- * as a percentage), whole seconds, from 0 unless a range is given, or a whole number of route nodes.
+ * as a percentage), whole seconds, from 0 unless a range is given, a whole number of route nodes, or the
+ * id of a port, empty for none.
  */
 export type PolicyInput =
   | { kind: 'choice'; options: readonly string[] }
   | { kind: 'soc' }
   | { kind: 'seconds'; range?: { min: number; max: number } }
-  | { kind: 'nodes'; range: { min: number; max: number } };
+  | { kind: 'nodes'; range: { min: number; max: number } }
+  | { kind: 'port' };
 
 export interface PolicyOption {
   key: PolicyKey;
@@ -112,7 +115,9 @@ export const POLICY_GROUPS: readonly { group: PolicyGroup; options: readonly Pol
         input: choice('refuse_continue', 'refuse_wait', 'accept_hold'),
         def: 'refuse_continue',
       },
-      { key: 'payload_hold.on_mismatch', input: choice('wait', 'carry_on'), def: 'wait' },
+      { key: 'payload_hold.on_mismatch', input: choice('wait', 'put_away', 'carry_on'), def: 'wait' },
+      // Always shown: a payload type may have a payload put away though the site does not.
+      { key: 'payload_hold.put_away_at', input: { kind: 'port' }, def: '' },
     ],
   },
 ];
@@ -149,6 +154,8 @@ function fits(option: PolicyOption, value: unknown): value is string | number {
     case 'seconds':
     case 'nodes':
       return typeof value === 'number' && Number.isFinite(value);
+    case 'port':
+      return typeof value === 'string';
   }
 }
 
@@ -215,6 +222,12 @@ export function policyToSave(stored: unknown, values: PolicyValues): Doc {
   for (const option of POLICY_OPTIONS) {
     const value = values[option.key];
     const had = at(stored, option.key) !== undefined && fits(option, at(stored, option.key));
+    if (option.input.kind === 'port') {
+      // The document says no port by leaving it out.
+      const port = String(value).trim();
+      if (port) put(option.key, port);
+      continue;
+    }
     if (had || value !== before[option.key]) put(option.key, value);
   }
   return out;

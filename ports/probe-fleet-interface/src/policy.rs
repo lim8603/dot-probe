@@ -249,13 +249,37 @@ pub enum OnMismatch {
     /// where it goes; the order fails once it is put down.
     #[default]
     Wait,
+    /// The robot takes it to the site's [`PayloadHold::put_away_at`] and puts it down
+    /// there, and the order fails. Where it cannot, it waits as under [`Self::Wait`].
+    PutAway,
     /// The robot takes it where the order says, and the order ends as any other.
     CarryOn,
 }
 
+impl OnMismatch {
+    /// Every choice, in the order a person is offered them.
+    pub const ALL: [Self; 3] = [Self::Wait, Self::PutAway, Self::CarryOn];
+
+    /// The word it is written as.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Wait => "wait",
+            Self::PutAway => "put_away",
+            Self::CarryOn => "carry_on",
+        }
+    }
+
+    /// The choice `word` writes, or `None` for a word that names none.
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.as_str() == word)
+    }
+}
+
 /// `payload_hold`: how the fleet treats an order whose payload may still be
 /// aboard a robot that stopped, or is not the one the order names. See ADR-035.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PayloadHold {
@@ -269,6 +293,9 @@ pub struct PayloadHold {
     pub on_cancel: LadenCancel,
     /// See [`OnMismatch`].
     pub on_mismatch: OnMismatch,
+    /// The id of the port a payload is put away at where `on_mismatch`, or the payload
+    /// type's own word above it, is `put_away`. Not set = the robot waits with it.
+    pub put_away_at: Option<String>,
 }
 
 /// `charge`: when robots charge and what they do once charged.
@@ -435,7 +462,7 @@ pub struct Restart {
 }
 
 /// A solution's policy document. Every key may be left out for its default.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PolicyDocument {
@@ -470,6 +497,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
             "on_stop",
             "on_cancel",
             "on_mismatch",
+            "put_away_at",
         ],
     ),
     ("order_targets", &[]),
@@ -596,6 +624,13 @@ impl PolicyDocument {
                 ),
             });
         }
+        let put_away_at = self.payload_hold.put_away_at.as_deref();
+        if put_away_at.is_some_and(|port| port.trim().is_empty()) {
+            return Err(PolicyError::OutOfRange {
+                key: "payload_hold.put_away_at".to_owned(),
+                why: "must name a port, or be left out".to_owned(),
+            });
+        }
         if self.charge.low_soc >= self.charge.target_soc {
             return Err(PolicyError::OutOfRange {
                 key: "charge.low_soc".to_owned(),
@@ -664,7 +699,7 @@ mod tests {
 
     const EVERY_KEY: &str = r#"{
         "payload_hold": {"min_grade": "L3", "exception_report": "notify", "on_stop": "wait",
-                         "on_cancel": "refuse_wait", "on_mismatch": "carry_on"},
+                         "on_cancel": "refuse_wait", "on_mismatch": "put_away", "put_away_at": "P-9"},
         "order_targets": "id",
         "charge": {"when_done": "stay", "low_soc": 0.2, "target_soc": 0.95, "release_for_work_soc": 0.7,
                    "release_for_urgent": "high", "release_for_urgent_soc": 0.4},
@@ -678,13 +713,18 @@ mod tests {
     /// A payload type carries the choice as a bare word, outside the document: it is the
     /// document's own.
     #[test]
-    fn a_laden_cancel_is_the_same_word_outside_the_document() {
+    fn a_payload_types_choice_is_the_same_word_outside_the_document() {
         for choice in LadenCancel::ALL {
             assert_eq!(serde_json::json!(choice), choice.as_str());
             assert_eq!(LadenCancel::from_word(choice.as_str()), Some(choice));
         }
         assert_eq!(LadenCancel::from_word("refuse"), None);
         assert_eq!(LadenCancel::from_word(""), None);
+        for choice in OnMismatch::ALL {
+            assert_eq!(serde_json::json!(choice), choice.as_str());
+            assert_eq!(OnMismatch::from_word(choice.as_str()), Some(choice));
+        }
+        assert_eq!(OnMismatch::from_word("tidy_up"), None);
     }
 
     #[test]
@@ -696,6 +736,8 @@ mod tests {
         assert!(close(defaults.charge.release_for_work_soc, 0.8));
         assert_eq!(defaults.stop.unstarted, UnstartedOnStop::Cancel);
         assert_eq!(defaults.payload_hold.on_cancel, LadenCancel::RefuseContinue);
+        assert_eq!(defaults.payload_hold.on_mismatch, OnMismatch::Wait);
+        assert_eq!(defaults.payload_hold.put_away_at, None);
         assert_eq!(defaults.restart.quarantine, Quarantine::On);
         assert_eq!(defaults.traffic.speed_cap, SpeedCapMode::Off);
         assert_eq!(defaults.traffic.release_nodes, 3);
@@ -723,7 +765,8 @@ mod tests {
                     exception_report: ExceptionReport::Notify,
                     on_stop: HeldOnStop::Wait,
                     on_cancel: LadenCancel::RefuseWait,
-                    on_mismatch: OnMismatch::CarryOn,
+                    on_mismatch: OnMismatch::PutAway,
+                    put_away_at: Some("P-9".to_owned()),
                 },
                 order_targets: TargetNaming::Id,
                 charge: Charge {
@@ -790,6 +833,9 @@ mod tests {
             r#"{"payload_hold": {"min_grade": "L4"}}"#,
             r#"{"payload_hold": {"on_stop": "linger"}}"#,
             r#"{"payload_hold": {"on_cancel": "refuse"}}"#,
+            r#"{"payload_hold": {"on_mismatch": "tidy_up"}}"#,
+            r#"{"payload_hold": {"put_away_at": " "}}"#,
+            r#"{"payload_hold": {"put_away_at": 9}}"#,
             r#"{"order_targets": "label"}"#,
             r#"{"charge": {"when_done": "home"}}"#,
             r#"{"charge": {"low_soc": 1.5}}"#,

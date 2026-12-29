@@ -53,7 +53,8 @@ describe('policy options', () => {
     expect(new Set(POLICY_OPTIONS.map((o) => o.key))).toEqual(new Set(published.keys()));
     for (const option of POLICY_OPTIONS) {
       const p = published.get(option.key)!;
-      expect(option.def, option.key).toEqual(p.def);
+      // The document has no port as nothing, and the form as empty text.
+      expect(option.input.kind === 'port' ? null : option.def, option.key).toEqual(p.def ?? null);
       if (option.input.kind === 'choice') {
         expect(new Set(option.input.options), option.key).toEqual(new Set(p.vocabulary));
       } else {
@@ -130,6 +131,17 @@ describe('policyToSave', () => {
   it('writes a value set back to its default once the document had set it', () => {
     const stored = { order_targets: 'id' };
     expect(policyToSave(stored, { ...policyValuesOf(stored), order_targets: 'auto' })).toEqual({ order_targets: 'auto' });
+  });
+});
+
+describe('the put-away port', () => {
+  it('is written as its id, and left out where none is set', () => {
+    const base = policyValuesOf({});
+    const port = 'payload_hold.put_away_at';
+    expect(policyToSave({}, { ...base, [port]: ' P-9 ' })).toEqual({ payload_hold: { put_away_at: 'P-9' } });
+    const stored = { payload_hold: { put_away_at: 'P-9' } };
+    expect(policyToSave(stored, policyValuesOf(stored))).toEqual(stored);
+    expect(policyToSave(stored, { ...policyValuesOf(stored), [port]: '' })).toEqual({});
   });
 });
 

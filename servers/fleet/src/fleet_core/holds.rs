@@ -8,14 +8,14 @@ use super::{
     HostOrderState, Interrupt, InterruptIntent, Judged, Located, Mission, MissionId, NAVIGATE,
     OrderId, OrderIntent, OrderStatusReport, ParkMove, PayloadEvidence, PayloadJudgement,
     PayloadPlace, ProbeEvent, REFUSAL_ALARM_AFTER_MS, REFUSAL_HOLD_AFTER_MS, Redirect, Refusal,
-    ReportedAlarm, RobotFaultState, RobotInput, RobotTaskEvent, Settlement, StepKind, Task, TaskId,
-    TaskState, TransferDirection, Uuid,
+    ReportedAlarm, RobotFaultState, RobotInput, RobotTaskEvent, SentToPutAway, Settlement,
+    StepKind, Task, TaskId, TaskState, TransferDirection, Uuid,
 };
 
 use super::DestinationRefusal;
 use super::destination::Delivery;
 use crate::order_manager::{action_at, drive_to};
-use crate::payload_hold::{HoldRefusal, PayloadFound, RefusedWork};
+use crate::payload_hold::{HoldRefusal, NotPutAway, PayloadFound, PutAway, RefusedWork};
 use probe_fleet_interface::equipment::dock_refusal::{
     ALREADY_CARRYING, LIFT_BETWEEN, NOTHING_TO_HAND_OVER, PAYLOAD_BETWEEN,
 };
@@ -91,6 +91,8 @@ impl FleetCore {
         let given = wound_up
             .as_ref()
             .is_some_and(|hold| hold.place_given || !hold.is_wrong());
+        // Another wrong one was picked since the upstream said where that before goes.
+        let picked_since = wound_up.is_some() && !given;
         let before = redirect.map(|r| r.hold).or(wound_up);
         // Nor is it wanted any more for having been sent on, by the upstream or a person. One
         // whose withdrawal was refused is wanted still, whatever stops it.
@@ -134,13 +136,18 @@ impl FleetCore {
             place_given,
             unread,
             mismatched,
+            put_away: None,
             refused,
             blocked_by: None,
             word_to_come: false,
         };
         // What was read since the hold before, if there was one, is taken up now.
         if let Some(stop) = self.identity_stop(mission_id) {
-            stop.stamp(&mut hold);
+            let put_away = self.is_to_be_put_away(mission_id);
+            stop.stamp(&mut hold, put_away);
+            if put_away && picked_since {
+                hold.put_away = Some(PutAway::Due);
+            }
         }
         self.held.insert(mission_id, hold);
         if sent_on && judgement == PayloadJudgement::Present {
@@ -658,6 +665,7 @@ impl FleetCore {
                 self.clear_route(robot);
             }
             let stop = self.identity_stop(mission_id);
+            let put_away = self.is_to_be_put_away(mission_id);
             let mut kept = Hold {
                 robot: robot.unwrap_or_else(Uuid::nil),
                 cause: EndReason::RestartSuspect,
@@ -671,12 +679,13 @@ impl FleetCore {
                 place_given: false,
                 unread: false,
                 mismatched: false,
+                put_away: None,
                 refused: None,
                 blocked_by: None,
                 word_to_come: false,
             };
             if let Some(stop) = stop.filter(|_| judgement != PayloadJudgement::Absent) {
-                stop.stamp(&mut kept);
+                stop.stamp(&mut kept, put_away);
             }
             self.held.insert(mission_id, kept);
             held += 1;
@@ -752,6 +761,10 @@ impl FleetCore {
                             && self.what_puts_it_down(*mission).is_some()
                     } else {
                         self.redirect_leg(*mission).is_some()
+                    },
+                    not_put_away: match hold.put_away {
+                        Some(PutAway::Not(why)) => Some(why.as_str().to_owned()),
+                        Some(PutAway::Due) | None => None,
                     },
                     stopped_in: self
                         .stopped_step(*mission, hold.robot)
@@ -1157,7 +1170,8 @@ impl FleetCore {
             return Err(HoldError::NotHeld);
         };
         if self.held[&first].of_identity() {
-            return self.redirect_to_put_down(first, place, by, inputs);
+            let sent = self.redirect_to_put_down(first, place, by, inputs);
+            return sent.map_err(HoldError::from);
         }
         let node = self
             .world
@@ -1192,7 +1206,7 @@ impl FleetCore {
         place: &str,
         by: Option<&str>,
         inputs: &[RobotInput],
-    ) -> Result<Uuid, HoldError> {
+    ) -> Result<Uuid, NotSentOn> {
         let world = self.world.as_ref().ok_or(HoldError::UnknownPlace)?;
         let to = world
             .canonical_place(place, self.site.order_targets)
@@ -1200,7 +1214,7 @@ impl FleetCore {
         let node = world.place_node(&to).ok_or(HoldError::UnknownPlace)?;
         let node = node.to_owned();
         if self.held[&mission].judgement != PayloadJudgement::Present {
-            return Err(HoldError::NotConfirmedAboard);
+            return Err(HoldError::NotConfirmedAboard.into());
         }
         let left = self.what_puts_it_down(mission);
         let left = left.ok_or(HoldError::NotRedirectable)?;
@@ -1208,19 +1222,14 @@ impl FleetCore {
             let delivery = self.delivery_of(mission);
             let delivery = delivery.ok_or(HoldError::NotRedirectable)?;
             if self.is_put_down(mission, delivery, inputs) {
-                return Err(HoldError::NotConfirmedAboard);
+                return Err(HoldError::NotConfirmedAboard.into());
             }
             delivery
         } else {
             left
         };
         self.judge_destination(mission, delivery, &to, inputs)
-            .map_err(|refusal| match refusal {
-                DestinationRefusal::Unavailable
-                | DestinationRefusal::NoRoute
-                | DestinationRefusal::NotTakenIn => HoldError::CannotPutDownThere,
-                _ => HoldError::NotRedirectable,
-            })?;
+            .map_err(NotSentOn::There)?;
 
         let mut original = None;
         if left.drop.is_some() {
@@ -1239,6 +1248,81 @@ impl FleetCore {
         }
         self.send_on(mission, place, original, by);
         Ok(self.run_sent_on(&[mission], place))
+    }
+
+    /// Sends each payload that is not its order's and is to be put away
+    /// ([`PutAway::Due`]) on to the site's put-away port, as a person sends one on, and keeps
+    /// why for each that cannot go: its robot waits with it from then on.
+    ///
+    /// Only a robot that stopped for a word of where the payload goes sets off: one stopped by
+    /// a fault or an emergency stop moves for the person who has it go on and nobody else. None
+    /// does while a hand-over is awaited, nor while the solution stops, unless the stop waits
+    /// for what is held.
+    pub(super) fn put_wrong_payloads_away(&mut self, inputs: &[RobotInput]) {
+        if self.awaiting_handover || self.stopping && !self.stop_waits_on_held {
+            return;
+        }
+        let due = self.held.iter().filter(|(_, hold)| {
+            hold.put_away == Some(PutAway::Due)
+                && hold.waits_at_a_wait_node()
+                && hold.judgement == PayloadJudgement::Present
+                && !hold.unread
+                && !hold.place_given
+        });
+        for mission in due.map(|(mission, _)| *mission).collect::<Vec<_>>() {
+            // The solution that serves now has it wait, or be carried on.
+            let answer = if self.is_to_be_put_away(mission) {
+                match self.put_away(mission, inputs) {
+                    Ok(()) => continue,
+                    Err(None) => Some(PutAway::Due),
+                    Err(Some(why)) => {
+                        tracing::warn!(%mission, why = why.as_str(), "a payload that is not its order's cannot be put away: its robot waits with it");
+                        Some(PutAway::Not(why))
+                    }
+                }
+            } else {
+                None
+            };
+            if let Some(hold) = self.held.get_mut(&mission) {
+                hold.put_away = answer;
+            }
+        }
+    }
+
+    /// Sends held `mission` on to put its payload away. Refused with why it does not go, or
+    /// with nothing where that is not to be told yet.
+    fn put_away(
+        &mut self,
+        mission: MissionId,
+        inputs: &[RobotInput],
+    ) -> Result<(), Option<NotPutAway>> {
+        let world = self.world.as_ref().ok_or(None)?;
+        let place = self.site.put_away_at.clone().ok_or(NotPutAway::NoPort)?;
+        if !world.is_port(&place) {
+            return Err(Some(NotPutAway::UnknownPort));
+        }
+        let cause = self.held[&mission].cause;
+        let robot = self
+            .redirect_to_put_down(mission, &place, None, inputs)
+            .map_err(NotSentOn::of_putting_away)?;
+        if let Some(redirect) = self.redirects.get_mut(&mission) {
+            redirect.put_away = true;
+        }
+        if let Some(order) = self.order_of_mission(mission.as_uuid()) {
+            self.put_aways.push(SentToPutAway {
+                order,
+                mission: mission.as_uuid(),
+                robot,
+                place,
+                cause,
+            });
+        }
+        Ok(())
+    }
+
+    /// The payloads set off to the site's put-away port since the last call, oldest first.
+    pub fn take_put_aways(&mut self) -> Vec<SentToPutAway> {
+        std::mem::take(&mut self.put_aways)
     }
 
     /// Has a mission that is done drive to `node` and put its payload down at `to`.
@@ -1277,6 +1361,7 @@ impl FleetCore {
             place: place.to_owned(),
             original,
             by: by.map(str::to_owned),
+            put_away: false,
         };
         self.redirects.insert(mission, redirect);
     }
@@ -2083,6 +2168,49 @@ impl FleetCore {
             && robot
                 .reported_load
                 .unwrap_or(self.site.min_grade >= EvidenceGrade::L3)
+    }
+}
+
+/// Why a payload is not sent on to be put down at a place.
+enum NotSentOn {
+    /// For what is left of the work, or for the place itself.
+    Work(HoldError),
+    /// For what the place asks of the robot, or for the way there.
+    There(DestinationRefusal),
+}
+
+impl From<HoldError> for NotSentOn {
+    fn from(error: HoldError) -> Self {
+        Self::Work(error)
+    }
+}
+
+impl From<NotSentOn> for HoldError {
+    fn from(refusal: NotSentOn) -> Self {
+        match refusal {
+            NotSentOn::Work(error) => error,
+            NotSentOn::There(
+                DestinationRefusal::Unavailable
+                | DestinationRefusal::NoRoute
+                | DestinationRefusal::NotTakenIn,
+            ) => Self::CannotPutDownThere,
+            NotSentOn::There(_) => Self::NotRedirectable,
+        }
+    }
+}
+
+impl NotSentOn {
+    /// The same of a payload that was to be put away. `None` while its robot is not heard to
+    /// be judged by.
+    const fn of_putting_away(self) -> Option<NotPutAway> {
+        Some(match self {
+            Self::There(DestinationRefusal::NotTakenIn) => return None,
+            Self::There(DestinationRefusal::Unavailable) => NotPutAway::CannotPutDown,
+            Self::There(DestinationRefusal::NoRoute) => NotPutAway::NoWay,
+            Self::Work(HoldError::UnknownPlace) => NotPutAway::PortUnusable,
+            Self::Work(HoldError::NotConfirmedAboard) => NotPutAway::NotAboard,
+            Self::There(_) | Self::Work(_) => NotPutAway::NotOneDrop,
+        })
     }
 }
 

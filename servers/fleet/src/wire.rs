@@ -181,8 +181,8 @@ pub struct RobotLive {
     /// during an order. `None` on rewind frames recorded before this field
     /// existed.
     pub carrying: Option<CarryingLive>,
-    /// Where the robot is taking a held payload a person sent on with it
-    /// (`POST /missions/{id}/redirect`), and who sent it; `None` for a robot
+    /// Where the robot is taking a held payload it was sent on with, by a person
+    /// (`POST /missions/{id}/redirect`) or by the site's policy, and who sent it; `None` for a robot
     /// carrying out no redirect, and on rewind frames recorded before this
     /// field existed.
     pub redirect: Option<RedirectLive>,
@@ -1755,6 +1755,13 @@ pub struct HeldMission {
     /// Whether it can be sent on to another place: a single drive is left
     /// (not a pick or a drop).
     pub can_redirect: bool,
+    /// Why a payload that is not the order's was not taken to the site's put-away port, where
+    /// the site or the payload type has it put away: `no_port` (the site names none) ·
+    /// `unknown_port` · `port_unusable` (switched off, or no robot may stand there) ·
+    /// `cannot_put_down` (the port takes no payloads, or not from this robot) · `no_way` ·
+    /// `not_one_drop` (more is left of the work) · `not_aboard`. The robot waits with it until
+    /// it is said where it goes. Absent otherwise.
+    pub not_put_away: Option<String>,
     /// The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.
     /// Absent where it stopped on a drive, or before that step went out, unless the robot kept
     /// refusing it. Also a step that is done, while its robot does not come out of the dock on
@@ -2018,8 +2025,11 @@ pub struct RedirectLive {
     /// Where it goes, as the person named it: a port or a node.
     pub place: String,
     /// Who sent it on: the access token's subject (a user id); `None` where
-    /// it is not known.
+    /// it is not known, and where `put_away` is set.
     pub by: Option<String>,
+    /// No person sent it: the payload is not the order's, and the site has such a one put
+    /// away at this port (`payload_hold.put_away_at`).
+    pub put_away: bool,
 }
 
 /// `POST /missions/{id}/redirect` body: where the payload goes instead.

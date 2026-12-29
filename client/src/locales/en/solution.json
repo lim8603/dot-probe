@@ -2159,11 +2159,16 @@
           },
           "on_mismatch": {
             "label": "When the robot takes on another payload",
-            "hint": "What happens when the identifier read is not the one the order names. An identifier that cannot be read waits for a person whatever this says",
+            "hint": "What happens when the identifier read is not the one the order names. An identifier that cannot be read is no other payload. The order of a payload put away fails, and where the robot cannot get it there it waits at a wait node. What a payload type says itself comes first",
             "values": {
               "wait": "Wait at a wait node to be told where it goes",
+              "put_away": "Put it away at the put-away port",
               "carry_on": "Carry it to the order destination"
             }
+          },
+          "put_away_at": {
+            "label": "Put-away port",
+            "hint": "The id of the port a payload that is not the order’s is put away at. Read where such a payload is put away. Left empty, the robot waits at a wait node to be told where it goes"
           }
         }
       },
@@ -2338,6 +2343,7 @@
       "rf_port_has_protocol": "RF port protocol",
       "signal_less_port_evidence": "Signal-less transfer evidence",
       "ports_told_apart": "Ports of one node told apart",
+      "put_away_port_usable": "Put-away port usable",
       "instruction_targets_resolve": "Job template targets resolve",
       "job_templates_have_steps": "Job templates have steps",
       "background_assembles": "Fixed background version · World IR assembly",
@@ -2462,6 +2468,9 @@
       },
       "ports_told_apart": {
         "pass": "Equipment ports that share a contact node differ in level"
+      },
+      "put_away_port_usable": {
+        "pass": "The port payloads that are not their order’s are put away at takes them"
       },
       "instruction_targets_resolve": {
         "pass": "Every job template target is in the layout"
@@ -4352,6 +4361,10 @@
       "ports_unwitnessed": "{{count}} signal-less transfer port(s) with nothing to confirm the payload: {{names}} — mark payload detection on the port or assign a robot with a payload sensor. A site that runs on the upstream report alone waives this check",
       "ports_alike": "{{count}} contact node(s) with ports no level tells apart: {{nodes}} — a robot that takes no port name in its orders may work the wrong one. Give each port a contact node of its own, or make them levels of one equipment type",
       "node_ports_alike": "{{node}} ({{ports}})",
+      "nothing_put_away": "Not checked: nothing is set to put a payload away",
+      "put_away_port_unnamed": "Payloads that are not their order’s are to be put away, and no put-away port is set — choose one on the policies tab. Until then the robot waits with the payload",
+      "put_away_port_absent": "The put-away port {{port}} is not in the layout, or is switched off — correct it on the policies tab or in the layout. Until then the robot waits with the payload",
+      "put_away_port_takes_none": "No robot can put a payload down at the put-away port {{port}} — choose a port that takes payloads. Until then the robot waits with the payload",
       "targets_unresolved": "{{count}} job template step(s) target nothing in the layout: {{steps}} — a target is a node id, a port id or a port alias",
       "targets_unresolved_ids": "{{count}} job template step(s) target nothing in the layout: {{steps}} — a target is a node id or a port id (site option order_targets = id)",
       "job_template_step": "{{name}} step {{step}} → {{target}}",

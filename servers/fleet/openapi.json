@@ -4964,6 +4964,13 @@
             "type": "string",
             "description": "The held mission — the id `/missions/{id}/resume` and `/settle` take."
           },
+          "not_put_away": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a payload that is not the order's was not taken to the site's put-away port, where\nthe site or the payload type has it put away: `no_port` (the site names none) ·\n`unknown_port` · `port_unusable` (switched off, or no robot may stand there) ·\n`cannot_put_down` (the port takes no payloads, or not from this robot) · `no_way` ·\n`not_one_drop` (more is left of the work) · `not_aboard`. The robot waits with it until\nit is said where it goes. Absent otherwise."
+          },
           "order_id": {
             "type": "string",
             "description": "Its Probe order."
@@ -5805,6 +5812,7 @@
         "description": "What becomes of a payload read to be another than the one its order names.\nSee ADR-115.",
         "enum": [
           "wait",
+          "put_away",
           "carry_on"
         ]
       },
@@ -6139,6 +6147,14 @@
               }
             ],
             "default": "inherit"
+          },
+          "put_away_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the port a payload is put away at where `on_mismatch`, or the payload\ntype's own word above it, is `put_away`. Not set = the robot waits with it.",
+            "default": null
           }
         },
         "additionalProperties": false
@@ -6237,7 +6253,8 @@
               "min_grade": "L2",
               "on_cancel": "refuse_continue",
               "on_mismatch": "wait",
-              "on_stop": "inherit"
+              "on_stop": "inherit",
+              "put_away_at": null
             }
           },
           "restart": {
@@ -6522,7 +6539,8 @@
         "type": "object",
         "description": "A redirect a robot is carrying out, as its frame shows it.",
         "required": [
-          "place"
+          "place",
+          "put_away"
         ],
         "properties": {
           "by": {
@@ -6530,11 +6548,15 @@
               "string",
               "null"
             ],
-            "description": "Who sent it on: the access token's subject (a user id); `None` where\nit is not known."
+            "description": "Who sent it on: the access token's subject (a user id); `None` where\nit is not known, and where `put_away` is set."
           },
           "place": {
             "type": "string",
             "description": "Where it goes, as the person named it: a port or a node."
+          },
+          "put_away": {
+            "type": "boolean",
+            "description": "No person sent it: the payload is not the order's, and the site has such a one put\naway at this port (`payload_hold.put_away_at`)."
           }
         }
       },
@@ -7154,7 +7176,7 @@
               },
               {
                 "$ref": "#/components/schemas/RedirectLive",
-                "description": "Where the robot is taking a held payload a person sent on with it\n(`POST /missions/{id}/redirect`), and who sent it; `None` for a robot\ncarrying out no redirect, and on rewind frames recorded before this\nfield existed."
+                "description": "Where the robot is taking a held payload it was sent on with, by a person\n(`POST /missions/{id}/redirect`) or by the site's policy, and who sent it; `None` for a robot\ncarrying out no redirect, and on rewind frames recorded before this\nfield existed."
               }
             ]
           },

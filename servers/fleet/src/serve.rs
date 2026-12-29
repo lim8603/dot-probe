@@ -869,6 +869,7 @@ pub fn spawn_fleet_loop(
                 // No ledger: what these would record lives in the core alone.
                 drop(runtime.take_payload_marks());
                 drop(runtime.take_priority_raises());
+                drop(runtime.take_put_aways());
             }
             lap.end(Phase::LedgerOffer);
             publish_status(&runtime);
@@ -1200,6 +1201,7 @@ pub(crate) fn build_update(
                     crate::wire::RedirectLive {
                         place: r.place.clone(),
                         by: r.by.clone(),
+                        put_away: r.put_away,
                     }
                 }))
                 .with_pose_request(runtime.pose_request_of(snapshot.robot_id))
@@ -3902,6 +3904,8 @@ fn catalog_from_wire(
                 on_cancel: (!payload.on_cancel.is_empty()).then_some(payload.on_cancel),
                 instance_tracking: payload.instance_tracking,
                 label_rule: (!payload.label_rule.is_empty()).then_some(payload.label_rule),
+                on_mismatch: (!payload.on_mismatch.is_empty()).then_some(payload.on_mismatch),
+                carry_unread: payload.carry_unread,
                 pinned: declared_from_wire(payload.pinned.as_ref()),
                 tags: payload
                     .tags
@@ -4620,7 +4624,7 @@ impl FleetService for FleetGrpc {
         let override_count = overrides.len();
         let policy = crate::site_policy::AppliedPolicy::read(&req.policy_json)
             .map_err(Status::invalid_argument)?;
-        let site = policy.site;
+        let site = policy.site.clone();
         let ignored = policy.ignored.clone();
 
         // Every step below is judged against the session in the tick that applies
@@ -5213,8 +5217,8 @@ async fn status_handler(State(state): State<WsState>, headers: HeaderMap) -> Axu
 }
 
 /// Hand the ledger what the commands and ticks since the last offer changed:
-/// the robots' payload memory, the orders waiting raised, then the order rows,
-/// which mark the tick's end.
+/// the robots' payload memory, the orders waiting raised, the payloads put away,
+/// then the order rows, which mark the tick's end.
 fn offer_tick(
     outbox: &mut crate::ledger_outbox::OutboxHandle,
     runtime: &mut crate::runtime::FleetRuntime,
@@ -9346,6 +9350,28 @@ mod tests {
         ] {
             let catalog = catalog_from_wire(says(word)).expect("read");
             assert_eq!(catalog["tote"].on_cancel.as_deref(), read);
+        }
+    }
+
+    /// So is what it says of a wrong payload, and of one nobody could read.
+    #[test]
+    fn a_declared_type_carries_what_becomes_of_a_wrong_or_an_unread_payload() {
+        for (word, read, carry_unread) in [
+            ("", None, false),
+            ("put_away", Some("put_away"), true),
+            ("tidy_up", Some("tidy_up"), false),
+        ] {
+            let catalog = catalog_from_wire(probe_proto::fleet::PayloadCatalog {
+                payloads: vec![probe_proto::fleet::PayloadConfig {
+                    name: "tote".to_owned(),
+                    on_mismatch: word.to_owned(),
+                    carry_unread,
+                    ..probe_proto::fleet::PayloadConfig::default()
+                }],
+            })
+            .expect("read");
+            assert_eq!(catalog["tote"].on_mismatch.as_deref(), read);
+            assert_eq!(catalog["tote"].carry_unread, carry_unread);
         }
     }
 

@@ -2047,6 +2047,58 @@ async fn whole_tick(rt: &mut FleetRuntime, outbox: &mut ledger_outbox::OutboxHan
     sent
 }
 
+/// A payload the fleet puts away by the site's word is on record on its order, with where it
+/// goes and no person.
+#[tokio::test]
+async fn a_payload_put_away_is_on_record_with_nobody_named() {
+    use probe_fleet_server::fleet_core::{LedgerOffer, SentToPutAway};
+    use probe_fleet_server::payload_hold::EndReason;
+
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port, mut outbox) = ledger_outbox::spawn(&Ledger::from_pool(pool.clone()), host.clone());
+    let mut rt = runtime(true);
+    rt.set_host(Box::new(port));
+    let ext = external_id(PREFIX);
+    host.submit(probe_host_interface::HostOrder::new(&ext, "A", "B", "tote"));
+    whole_tick(&mut rt, &mut outbox).await;
+    let order = rt.orders()[0].order().id().as_uuid();
+    let (mission, robot) = (Uuid::new_v4(), Uuid::new_v4());
+    let sent = SentToPutAway {
+        order,
+        mission,
+        robot,
+        place: "P-9".to_owned(),
+        cause: EndReason::PayloadMismatch,
+    };
+    outbox.offer_stamped(LedgerOffer {
+        put_aways: vec![sent],
+        ..rt.ledger_offer(|stamps| outbox.wants(stamps))
+    });
+    let mut told: Vec<(serde_json::Value, Option<String>)> = Vec::new();
+    for _ in 0..100 {
+        told = sqlx::query_as(
+            "SELECT body, actor_sub FROM ledger.order_events \
+              WHERE order_id = $1 AND kind = 'PayloadPutAway'",
+        )
+        .bind(order)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        if !told.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let body = serde_json::json!({
+        "mission_id": mission, "robot_id": robot, "place": "P-9", "cause": "payload_mismatch"
+    });
+    assert_eq!(told, [(body, None)]);
+    rt.shutdown().await;
+}
+
 /// An order the ledger has held since before it went away says nothing of the
 /// robot that takes it later: its work waits all the same, one tick waiting for
 /// the ledger and no more. Once the ledger answers the work goes out, and the

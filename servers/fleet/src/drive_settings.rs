@@ -104,6 +104,11 @@ pub struct CatalogPayload {
     /// How that identifier is read, in the word the solution sent; `None` = not
     /// recorded.
     pub label_rule: Option<String>,
+    /// What becomes of one read to be another than its order names, in the word the
+    /// solution sent; `None` = by the site's policy.
+    pub on_mismatch: Option<String>,
+    /// Whether one nobody could read is carried on all the same.
+    pub carry_unread: bool,
     pub pinned: Declared,
     pub tags: Vec<Tag>,
 }

@@ -42,7 +42,7 @@ fn policy(on_mismatch: OnMismatch, on_cancel: LadenCancel) -> SitePolicy {
 
 /// The floor, with X joined to nothing. `P-RF` at A asks for a radio the robot has not, and
 /// `P-FAR` stands at X.
-fn core() -> FleetCore {
+pub(super) fn core() -> FleetCore {
     let base = floor(true);
     let mut nodes: Vec<_> = base.nodes().cloned().collect();
     nodes.push(node("X", 40.0, 40.0));
@@ -94,7 +94,7 @@ fn place_of(report: &OrderStatusReport) -> Option<String> {
     }
 }
 
-fn ends_wrong_at(run: &mut Run, at: &str) {
+pub(super) fn ends_wrong_at(run: &mut Run, at: &str) {
     let end = run.runs_to_its_end();
     assert_eq!(end.state, HostOrderState::Failed);
     assert_eq!(end.end_reason, Some(HostEndReason::PayloadMismatch));
@@ -102,12 +102,12 @@ fn ends_wrong_at(run: &mut Run, at: &str) {
     assert!(run.core.held().is_empty());
 }
 
-fn on_the_pick(run: &mut Run) -> Uuid {
+pub(super) fn on_the_pick(run: &mut Run) -> Uuid {
     run.until("pick", 1);
     run.on.as_ref().expect("on the pick").0
 }
 
-fn read_on_try(pick: Uuid, attempt: u32, id: Option<&str>) -> ScanReport {
+pub(super) fn read_on_try(pick: Uuid, attempt: u32, id: Option<&str>) -> ScanReport {
     ScanReport {
         attempt,
         ..reading(pick, id)
@@ -115,7 +115,7 @@ fn read_on_try(pick: Uuid, attempt: u32, id: Option<&str>) -> ScanReport {
 }
 
 /// The pick or drop the robot is on fails with the payload where `payload` says.
-fn fails_at(run: &mut Run, phase: TransferPhase, payload: PayloadHolder) {
+pub(super) fn fails_at(run: &mut Run, phase: TransferPhase, payload: PayloadHolder) {
     let (step, _) = run.on.take().expect("on a pick or drop");
     run.fails(step, HANDSHAKE, Some(handshake_report(phase, payload)));
     run.tick();
@@ -848,7 +848,7 @@ fn a_place_the_robot_cannot_serve_is_refused_and_nothing_changes() {
 // ── After a restart, before the handover ────────────────────────────────
 
 /// What another fleet takes back from the ledger of this one.
-fn restarted(run: &mut Run, site: SitePolicy) {
+pub(super) fn restarted(run: &mut Run, site: SitePolicy) {
     let says = run.says.clone();
     let input = run.input();
     run.says = says;
