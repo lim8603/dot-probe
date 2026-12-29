@@ -776,6 +776,48 @@ fn a_payload_in_another_slot_does_not_have_a_robot_set_off() {
     }
 }
 
+/// Found wrong by a reading that comes while the robot stands for the identifier, or by a word
+/// from before the handover, the payload is put away only where it is still aboard: people may
+/// have come for it by then.
+#[test]
+fn a_waiting_robot_that_learns_the_payload_is_wrong_puts_it_away_if_it_is_aboard() {
+    for by_person in [true, false] {
+        for (load, goes) in [(Some(true), true), (None, false)] {
+            let mut run = running(puts_away());
+            run.reads_labels = true;
+            let pick = on_the_pick(&mut run);
+            run.does_it();
+            run.tick();
+            run.stands_held_at_the_wait_node();
+            assert!(hold(&run).unread);
+            if by_person {
+                restarted(&mut run, puts_away());
+                run.core.await_handover();
+                run.tick();
+                let mission = run.mission();
+                let entered = run.core.confirm_payload_id(mission, "C-2", Some("kim"));
+                entered.expect("taken");
+                run.core.end_handover();
+            } else {
+                run.reads = Some(reading(pick, WRONG));
+            }
+            run.load = load;
+            run.tick();
+            assert_eq!(
+                is_put_away(&run),
+                goes,
+                "by a person: {by_person}, {load:?}"
+            );
+            if goes {
+                run.load = None;
+                ends_wrong_at(&mut run, "P-NEW");
+            } else {
+                stands_and_says(&mut run, "not_aboard");
+            }
+        }
+    }
+}
+
 /// A stop that waits for held work has it put away meanwhile.
 #[test]
 fn a_stop_that_waits_for_held_work_has_it_put_away() {

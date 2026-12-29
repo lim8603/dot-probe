@@ -2237,7 +2237,7 @@ impl FleetCore {
     /// somebody took the payload, or the sensor is wrong. Without one, what is known is from
     /// before the stop, a pick the equipment confirmed too, and people do take a payload off
     /// a robot that stands. So that is no more than inference (L3). See ADR-035.
-    fn still_aboard(&self, mission: MissionId, hold: &Hold) -> bool {
+    pub(super) fn still_aboard(&self, mission: MissionId, hold: &Hold) -> bool {
         hold.judgement == PayloadJudgement::Present
             && self
                 .reads_payload_aboard(mission, hold.robot)
@@ -2262,7 +2262,7 @@ impl FleetCore {
 /// people do with the payload.
 ///
 /// Whether it is free is not asked: one that was just stopped on its way is busy still.
-fn may_set_off(robot: &RobotInput) -> bool {
+pub(super) fn may_set_off(robot: &RobotInput) -> bool {
     robot.heard
         && !robot.silent
         && (robot.automatic || robot.mode_unsaid)

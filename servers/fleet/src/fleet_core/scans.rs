@@ -12,6 +12,7 @@ use probe_fleet_interface::handover::features::PAYLOAD_SCAN;
 use probe_fleet_interface::{ScanReport, ScanRequest, TaskSpec};
 use probe_host_interface::{HostIdentityState, HostPayloadIdentity};
 
+use super::holds::may_set_off;
 use super::{
     Alarm, AlarmGrade, AlarmRecovery, ExceptionReport, FleetCore, Hold, HoldError, HostOrderState,
     MissionId, OrderId, PayloadJudgement, RobotInput, Uuid, alarm_params,
@@ -310,11 +311,54 @@ impl FleetCore {
         }
     }
 
+    /// Judges anew each hold that waits for which payload is aboard once that is known all the
+    /// same: the robot's reading came after the hold, or a person said it before the handover,
+    /// when nobody knew what the site makes of a wrong one.
+    ///
+    /// The robot has stood with the payload since, and people may have taken it off. So the
+    /// work goes on by itself only where the robot may set off and the payload is still aboard
+    /// ([`Self::still_aboard`]); otherwise a person has it go on, and is asked for no
+    /// identifier any more. A wrong payload is put away on the same terms.
+    fn judge_identified(&mut self, inputs: &[RobotInput]) {
+        if self.awaiting_handover {
+            return;
+        }
+        let awaits = self
+            .held
+            .iter()
+            .filter(|(_, hold)| hold.unread && hold.judgement != PayloadJudgement::Absent);
+        let known = awaits.filter_map(|(mission, hold)| {
+            let read = reading_of(self.missions.of_id(*mission)?)?;
+            read.id?;
+            let mut robots = inputs.iter().filter(|i| i.robot_id == hold.robot);
+            let sets_off = robots.any(may_set_off) && self.still_aboard(*mission, hold);
+            Some((*mission, hold.cause, read.said, sets_off))
+        });
+        for (mission, cause, said, sets_off) in known.collect::<Vec<_>>() {
+            let goes = self.is_identified(mission);
+            if goes && sets_off {
+                // It is there to go on: nothing refuses what may.
+                let _ = self.go_on(mission.as_uuid(), said);
+                continue;
+            }
+            let Some(hold) = self.held.get_mut(&mission) else {
+                continue;
+            };
+            if hold.put_away == Some(PutAway::Due) {
+                hold.put_away = Some(PutAway::PutOff);
+            }
+            if hold.cause != cause && self.site.exception_report == ExceptionReport::Notify {
+                self.tell_reading(mission);
+            }
+        }
+    }
+
     /// Writes on each hold what was read of its payload, where that is still with the
     /// robot and is to stop the work: a reading may come after the hold, and the site's
-    /// word on it after both. So it is on what a person sent on. Nothing here lets a hold
-    /// go: what stopped the work may have done so already.
-    pub(super) fn take_up_readings(&mut self) {
+    /// word on it after both. So it is on what a person sent on. Only a hold that waited for
+    /// which payload it is, and for nothing else, goes on by it ([`Self::judge_identified`]).
+    pub(super) fn take_up_readings(&mut self, inputs: &[RobotInput]) {
+        self.judge_identified(inputs);
         let sent_on = self.redirects.iter().map(|(m, r)| (m, &r.hold));
         let holds = self.held.iter().chain(sent_on);
         let new: Vec<(MissionId, IdentityStop)> = holds
@@ -510,7 +554,8 @@ impl FleetCore {
 
     /// A person says which payload the robot of held `mission` has, where reading it
     /// failed. The one the order names, or any where it names none, has the work go
-    /// on. Another is a mismatch, and is treated as one read.
+    /// on. Another is a mismatch, and is treated as one read. Before the handover the word is
+    /// kept, and judged once that has come ([`Self::judge_identified`]).
     ///
     /// # Errors
     /// [`HoldError::NotHeld`] for a mission not held, and [`HoldError::NoIdAwaited`]
@@ -554,7 +599,7 @@ impl FleetCore {
         tracing::info!(%mission, %robot, payload_id, "a person says which payload is aboard");
         // From here on the word is kept, and what stands against going on is the hold's to
         // say.
-        let goes = self.is_identified(id);
+        let goes = !self.awaiting_handover && self.is_identified(id);
         let went_on = goes
             && self
                 .go_on(mission, true)
@@ -575,8 +620,8 @@ impl FleetCore {
         })
     }
 
-    /// Lets the hold of `mission` wait no more for which payload is aboard, now that a
-    /// person has said, and says whether the work goes on by that: where nothing but that
+    /// Lets the hold of `mission` wait no more for which payload is aboard, now that it is
+    /// known, and says whether the work goes on by that: where nothing but that
     /// held it, or where it waited for the upstream's word of where the payload goes too
     /// and has that. Otherwise the hold says what it stands for.
     fn is_identified(&mut self, mission: MissionId) -> bool {
