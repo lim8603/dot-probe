@@ -195,7 +195,11 @@ pub async fn pull_fleet(
             }
         };
         pulled.kept.clear();
-        for line in listed.moves {
+        // A fleet lists its lines as it wrote them. Where its clock is ahead each is taken to
+        // be of now, so the one taken in last says where the unit is.
+        let mut lines = listed.moves;
+        lines.sort_by_key(|line| line.at_ms);
+        for line in lines {
             match take(pool, solution, &line).await {
                 Ok(done) => {
                     if let Taken::Recorded { used_up: true, .. } = done {
@@ -231,6 +235,7 @@ pub async fn solutions_to_read(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Error> 
           WHERE state LIKE 'Running%' OR state = 'Stopping'
              OR (state = 'Stopped' AND updated_at > now() - $1 * interval '1 second')",
     )
+    .bind(READ_AFTER_STOP.as_secs_f64())
     .fetch_all(pool)
     .await
 }
@@ -239,7 +244,6 @@ pub async fn solutions_to_read(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Error> 
 async fn pull(pool: &PgPool, named: &mut Named) {
     let solutions = match solutions_to_read(pool).await {
         Ok(ids) => ids,
-    .bind(READ_AFTER_STOP.as_secs_f64())
         Err(e) => {
             tracing::warn!(error = %e, "could not list running solutions to read payload moves for");
             return;

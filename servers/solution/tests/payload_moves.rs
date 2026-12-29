@@ -598,6 +598,23 @@ async fn a_time_still_to_come_does_not_hold_the_place() {
     assert_eq!(place(&after), ("port", Some("P-2")));
 }
 
+/// Two lines of one page, the later first, from a fleet whose clock is ahead: both are of
+/// now, and the place is still the later one's.
+#[tokio::test]
+async fn a_page_is_taken_in_by_when_its_lines_happened() {
+    let Some(mut site) = Site::new().await else {
+        return;
+    };
+    let unit = site.unit(json!({})).await;
+    let ahead = chrono::Utc::now().timestamp_millis() + 3_600_000;
+    let to = |port, at| line(serial(&unit), "put_down", ("port", port), at);
+    site.pull(&[to("P-2", ahead + 5_000), to("P-1", ahead)])
+        .await;
+    let after = site.read(&unit).await;
+    assert_eq!(place(&after), ("port", Some("P-2")));
+    assert_eq!(after["usage_count"], 2);
+}
+
 /// The last work of a solution that has just stopped is still read: its fleet holds the
 /// lines, and nothing else asks for them until it runs again.
 #[tokio::test]
