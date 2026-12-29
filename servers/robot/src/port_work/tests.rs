@@ -82,6 +82,7 @@ fn step(spec: &PortSpec, direction: TransferDirection, retries: u8) -> Equipment
     EquipmentStep {
         slot: None,
         midway: false,
+        already_docked: false,
         equipment_id: "stocker-1".into(),
         port: spec.id.clone(),
         contact_node: "N1".into(),

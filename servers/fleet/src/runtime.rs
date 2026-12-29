@@ -1558,6 +1558,8 @@ struct OwnedRoster {
     drives: HashMap<Uuid, crate::drive_settings::ModelDrive>,
     /// Robot id → the rest of what the model sets, for every robot declared.
     settings: HashMap<Uuid, crate::robot_settings::DeclaredSettings>,
+    /// Robot id → the slots of the model's payload deck, for the robots whose model has any.
+    slots: HashMap<Uuid, Vec<crate::deck::DeclaredSlot>>,
     /// Robot id → the robot's model id, for the robots the roster names one for.
     models: HashMap<Uuid, String>,
     /// Robot id → the model's body and field margin, for the robots whose model
@@ -1586,6 +1588,8 @@ pub struct RobotDeclaration {
     pub drive: crate::drive_settings::ModelDrive,
     /// The rest of what the model sets, handed to the robot in its settings.
     pub settings: crate::robot_settings::DeclaredSettings,
+    /// The slots of the model's payload deck; none for a model that names no slots.
+    pub slots: Vec<crate::deck::DeclaredSlot>,
     /// The robot's model (Solution `robot_models.id`), which says where it may
     /// wait. `None` from a Solution that does not send it. See ADR-104.
     pub model_id: Option<String>,
@@ -1896,6 +1900,7 @@ impl FleetRuntime {
             HashMap::with_capacity(roster.len());
         let mut next_settings: HashMap<Uuid, crate::robot_settings::DeclaredSettings> =
             HashMap::new();
+        let mut next_slots: HashMap<Uuid, Vec<crate::deck::DeclaredSlot>> = HashMap::new();
         let mut next_models: HashMap<Uuid, String> = HashMap::with_capacity(roster.len());
         let mut next_footprints: HashMap<Uuid, crate::node_pairs::Footprint> = HashMap::new();
         let mut unsized_serials: Vec<String> = Vec::new();
@@ -1925,6 +1930,9 @@ impl FleetRuntime {
             }
             next_drives.insert(id, declaration.drive);
             next_settings.insert(id, declaration.settings);
+            if !declaration.slots.is_empty() {
+                next_slots.insert(id, declaration.slots);
+            }
             if let Some(footprint) = declaration.footprint {
                 next_footprints.insert(id, footprint);
             }
@@ -1948,16 +1956,11 @@ impl FleetRuntime {
         previous.deviations = next_deviations;
         previous.drives = next_drives;
         previous.settings = next_settings;
+        previous.slots = next_slots;
         previous.models = next_models;
         previous.footprints = next_footprints;
         previous.hash = hash.map(str::to_owned);
-        if !unsized_serials.is_empty() {
-            unsized_serials.sort_unstable();
-            tracing::info!(
-                robots = ?unsized_serials,
-                "robot model has no size: the default off-graph tolerance applies"
-            );
-        }
+        Self::log_unsized(unsized_serials);
 
         self.roster_heard = true;
         self.rebuild_declared();
@@ -1979,6 +1982,17 @@ impl FleetRuntime {
 
         outcome.deferred = self.active_mission_count();
         outcome
+    }
+
+    /// Logs the `serials` of a roster's robots whose model has no size.
+    fn log_unsized(mut serials: Vec<String>) {
+        if !serials.is_empty() {
+            serials.sort_unstable();
+            tracing::info!(
+                robots = ?serials,
+                "robot model has no size: the default off-graph tolerance applies"
+            );
+        }
     }
 
     /// Tells the core which robots the rosters name now, and of those of `robots` none
@@ -2101,6 +2115,11 @@ impl FleetRuntime {
                             deviation,
                             drive,
                             model,
+                            deck: r
+                                .slots
+                                .get(id)
+                                .map(|slots| crate::deck::handed(slots))
+                                .unwrap_or_default(),
                         },
                     )
                 })
@@ -5938,6 +5957,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }],
@@ -6099,6 +6119,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -6338,6 +6359,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -6396,6 +6418,7 @@ mod tests {
             deviation: None,
             drive: crate::drive_settings::ModelDrive::default(),
             settings: crate::robot_settings::DeclaredSettings::default(),
+            slots: Vec::new(),
             model_id: None,
             footprint: None,
         }]
@@ -6519,6 +6542,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -6552,6 +6576,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }],
@@ -6593,6 +6618,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }],
@@ -6773,6 +6799,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -6808,6 +6835,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -6846,6 +6874,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -6891,6 +6920,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -6938,6 +6968,7 @@ mod tests {
                 ..crate::drive_settings::ModelDrive::default()
             },
             settings: crate::robot_settings::DeclaredSettings::default(),
+            slots: Vec::new(),
             model_id: Some("model-1".to_owned()),
             footprint: Some(crate::node_pairs::Footprint {
                 length_m: 1.2,
@@ -9714,6 +9745,7 @@ mod tests {
                     software_features: Vec::new(),
                     counters_chain_id: String::new(),
                     host_id: String::new(),
+                    slots: Vec::new(),
                 })
                 .unwrap();
             Self {
@@ -9805,6 +9837,15 @@ mod tests {
         }
 
         fn declare(&mut self, settings: crate::robot_settings::DeclaredSettings) {
+            self.declare_with(settings, Vec::new());
+        }
+
+        /// As [`declare`](Self::declare), of a model with `slots`.
+        fn declare_with(
+            &mut self,
+            settings: crate::robot_settings::DeclaredSettings,
+            slots: Vec<crate::deck::DeclaredSlot>,
+        ) {
             let roster = vec![RobotDeclaration {
                 serial_number: "SIM-07".to_owned(),
                 robot_id: self.id,
@@ -9816,6 +9857,7 @@ mod tests {
                 }),
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings,
+                slots,
                 model_id: None,
                 footprint: None,
             }];
@@ -9839,6 +9881,7 @@ mod tests {
                     software_features: features.iter().map(|f| (*f).to_owned()).collect(),
                     counters_chain_id: String::new(),
                     host_id: String::new(),
+                    slots: Vec::new(),
                 })
                 .unwrap();
         }
@@ -10005,6 +10048,54 @@ mod tests {
         ticks(&mut robot.runtime).await;
         assert_eq!(robot.alarm(SETTINGS_UNSUPPORTED_CODE), None);
         assert_eq!(robot.alarm(SETTINGS_UNDELIVERED_CODE), None);
+
+        robot.runtime.shutdown().await;
+    }
+
+    /// The faces of a model's slots go to a robot that works by slots. One that does not is
+    /// handed what it was before, under the hash of that, and is sent nothing for them.
+    #[tokio::test]
+    async fn a_deck_goes_only_to_a_robot_that_works_by_slots() {
+        use probe_fleet_interface::handover::features::{PAYLOAD_SLOTS, SETTINGS_MODEL};
+
+        let fork = || declared_settings(serde_json::json!({ "fork": { "wait_ms": 30_000 } }));
+        let slots = |faces: &[&[i32]]| -> Vec<crate::deck::DeclaredSlot> {
+            faces
+                .iter()
+                .zip(1..)
+                .map(|(faces, n)| crate::deck::DeclaredSlot {
+                    id: format!("A{n}"),
+                    enabled: true,
+                    body_offset: None,
+                    transfer_mrad: faces.to_vec(),
+                })
+                .collect()
+        };
+        let mut robot = SetRobot::declared(fork(), &[SETTINGS_MODEL]);
+        ticks(&mut robot.runtime).await;
+        let before = robot.sent_hash();
+        robot.holds("boot-1", Some(before.clone()));
+        for faces in [&[&[][..], &[]], &[&[1_571][..], &[]]] {
+            robot.declare_with(fork(), slots(faces));
+            for _ in 0..3 {
+                ticks(&mut robot.runtime).await;
+            }
+            assert_eq!(robot.sent_hash(), before, "{faces:?}");
+            assert!(robot.syncs.lock().unwrap().is_empty(), "nothing new to it");
+        }
+        assert_eq!(robot.alarm(SETTINGS_UNDELIVERED_CODE), None);
+        assert_eq!(robot.alarm(SETTINGS_REFUSED_CODE), None);
+
+        robot.announce("boot-2", &[SETTINGS_MODEL, PAYLOAD_SLOTS]);
+        ticks(&mut robot.runtime).await;
+        let init = robot.inits.lock().unwrap().last().cloned().unwrap();
+        let settings = init.robot_settings.expect("said");
+        let faces: Vec<_> = (settings.deck.iter())
+            .map(|slot| (slot.slot.as_str(), slot.transfer_mrad.as_slice()))
+            .collect();
+        assert_eq!(faces, [("A1", &[1_571][..]), ("A2", &[])]);
+        assert_eq!(init.robot_settings_hash, settings.hash());
+        assert_ne!(settings.hash(), before);
 
         robot.runtime.shutdown().await;
     }
@@ -10346,6 +10437,7 @@ mod tests {
                 ],
                 counters_chain_id: String::new(),
                 host_id: String::new(),
+                slots: Vec::new(),
             })
             .unwrap();
         for _ in 0..20 {
@@ -10943,6 +11035,7 @@ mod tests {
                 deviation: settings.deviation,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -11034,6 +11127,7 @@ mod tests {
                     ..ModelDrive::default()
                 },
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }],
@@ -11109,6 +11203,7 @@ mod tests {
                 deviation: None,
                 drive: model.clone(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }],
@@ -11242,6 +11337,7 @@ mod tests {
                 deviation: held.deviation,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }],
@@ -11416,6 +11512,7 @@ mod tests {
                 deviation: settings.deviation,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: None,
             }]
@@ -11517,6 +11614,7 @@ mod tests {
                 deviation: None,
                 drive: crate::drive_settings::ModelDrive::default(),
                 settings: crate::robot_settings::DeclaredSettings::default(),
+                slots: Vec::new(),
                 model_id: None,
                 footprint: Some(crate::node_pairs::Footprint {
                     length_m: 1.0,

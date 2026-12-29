@@ -4837,6 +4837,10 @@
             "type": "boolean",
             "description": "Whether the equipment takes up a transfer that stopped with the payload between it\nand the robot: the handshake runs again from its first stage with the robot docked\nand the payload part way, and the transfer goes on from there. Left out, it does\nnot, and people clear such a payload up. See ADR-085."
           },
+          "follow_on": {
+            "type": "boolean",
+            "description": "Whether the equipment takes up another transfer with a robot that stayed docked\nafter the one before: the handshake runs again from its first stage with the robot\nwhere it stands. Left out, it does not, and the robot drives out and in again\nbetween the two."
+          },
           "pause_limit_s": {
             "type": [
               "integer",

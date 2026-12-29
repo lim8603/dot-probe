@@ -354,7 +354,9 @@ async fn a_fleet_is_handed_the_declared_payloads_and_each_models_drive_facts() {
             "payload_slots": {
                 "rows": 1, "cols": 2, "levels": 1,
                 "cells": [
-                    { "id": "A1", "row": 0, "col": 0, "level": 0, "payload_ids": [declared["id"]] },
+                    { "id": "A1", "row": 0, "col": 0, "level": 0, "payload_ids": [declared["id"]],
+                      "body_offset": { "x_mm": 350, "y_mm": -20, "z_mm": 620 },
+                      "transfer_mrad": [1_571, -1_571] },
                     { "id": "A2", "row": 0, "col": 1, "level": 0, "enabled": false }
                 ]
             }
@@ -472,6 +474,11 @@ async fn a_fleet_is_handed_the_declared_payloads_and_each_models_drive_facts() {
         std::slice::from_ref(&declared_name)
     );
     assert!(robot.slots[0].enabled);
+    let at = robot.slots[0].body_offset.expect("measured");
+    assert_eq!((at.x_mm, at.y_mm, at.z_mm), (350, -20, 620));
+    assert_eq!(robot.slots[0].transfer_mrad, [1_571, -1_571]);
+    assert_eq!(robot.slots[1].body_offset, None);
+    assert!(robot.slots[1].transfer_mrad.is_empty());
     assert!(!robot.slots[1].enabled);
     assert_eq!(robot.pair_limits.len(), 1);
     assert_eq!(robot.pair_limits[0].payload, declared_name);

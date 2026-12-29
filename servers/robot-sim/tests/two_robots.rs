@@ -40,6 +40,7 @@ fn pick_at(contact: &str) -> EquipmentStep {
     EquipmentStep {
         slot: None,
         midway: false,
+        already_docked: false,
         equipment_id: "stocker-1".into(),
         port: "A1".into(),
         contact_node: contact.into(),

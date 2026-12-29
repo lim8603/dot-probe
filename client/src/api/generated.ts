@@ -2313,6 +2313,13 @@ export interface components {
              */
             finish_midway?: boolean;
             /**
+             * @description Whether the equipment takes up another transfer with a robot that stayed docked
+             *     after the one before: the handshake runs again from its first stage with the robot
+             *     where it stands. Left out, it does not, and the robot drives out and in again
+             *     between the two.
+             */
+            follow_on?: boolean;
+            /**
              * Format: int32
              * @description How long one pause of the equipment may hold a step up, s; past it the
              *     step times out. `None` = the robot's own limit. Set in the copy a port

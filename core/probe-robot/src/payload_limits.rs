@@ -32,9 +32,10 @@ use crate::types::Load;
 /// names is carried whatever the sensor reads, since a sensor stuck at empty would
 /// otherwise let a laden robot drive as an empty one; one it cannot name, or names
 /// by a payload the robot was not told of, is the strictest of any the robot may
-/// carry. The fleet's empty stands where the sensor does not read a load. With
-/// the fleet saying nothing, a load the sensor reads or cannot tell is the
-/// strictest, and only an empty reading is empty.
+/// carry. So it is while the fleet does not know of some slot, whatever it names in
+/// the others and the sensor reads. The fleet's empty stands where the sensor does
+/// not read a load. With the fleet saying nothing, a load the sensor reads or cannot
+/// tell is the strictest, and only an empty reading is empty.
 #[must_use]
 pub fn carried(load: Load, aboard: &LoadAboard, candidates: &[LoadLimits]) -> Carried {
     let strictest = || Carried::Unidentified(candidates.to_vec());
@@ -45,7 +46,8 @@ pub fn carried(load: Load, aboard: &LoadAboard, candidates: &[LoadLimits]) -> Ca
         (LoadAboard::Empty, Load::Absent | Load::Unknown) | (LoadAboard::Unknown, Load::Absent) => {
             Carried::Empty
         }
-        (LoadAboard::Empty | LoadAboard::Unknown, Load::Present | Load::Unknown) => strictest(),
+        (LoadAboard::PartlyKnown(_), _)
+        | (LoadAboard::Empty | LoadAboard::Unknown, Load::Present | Load::Unknown) => strictest(),
     }
 }
 
@@ -575,7 +577,8 @@ mod tests {
     /// Not knowing whether it carries anything, or told so by one source and not the
     /// other, the robot takes it that it does: what the fleet names, or else the
     /// strictest it may carry. The fleet's empty stands unless the sensor reads a
-    /// load; a name the robot was not told of is no name.
+    /// load; a name the robot was not told of is no name. With any slot unknown it is the
+    /// strictest, whatever is known of the others.
     #[test]
     fn a_load_the_robot_cannot_tell_is_carried() {
         let tote = payload("tote", 1.0);
@@ -583,6 +586,10 @@ mod tests {
         let strictest = Carried::Unidentified(candidates.to_vec());
         let laden = |names: &[&str]| {
             LoadAboard::Laden(names.iter().map(|&n| AboardPayload::named(n)).collect())
+        };
+        let partly = |names: &[&str]| {
+            let known = names.iter().map(|&n| AboardPayload::named(n)).collect();
+            LoadAboard::of_slots(known, vec!["A2".to_owned()])
         };
         let two_totes = Carried::Loads(vec![tote.clone(), tote.clone()]);
         let one_tote = Carried::Loads(vec![tote]);
@@ -598,7 +605,11 @@ mod tests {
             (Load::Present, LoadAboard::Empty, strictest.clone()),
             (Load::Absent, LoadAboard::Unknown, Carried::Empty),
             (Load::Present, LoadAboard::Unknown, strictest.clone()),
-            (Load::Unknown, LoadAboard::Unknown, strictest),
+            (Load::Unknown, LoadAboard::Unknown, strictest.clone()),
+            (Load::Absent, partly(&["tote"]), strictest.clone()),
+            (Load::Present, partly(&["tote"]), strictest.clone()),
+            (Load::Absent, partly(&[]), strictest.clone()),
+            (Load::Unknown, partly(&[]), strictest),
         ];
         for (load, aboard, expected) in cases {
             assert_eq!(

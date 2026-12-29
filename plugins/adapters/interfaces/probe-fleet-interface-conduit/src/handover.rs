@@ -7,7 +7,7 @@ use probe_fleet_interface::handover::{
     InitRobot, Kinematics, LayoutRef, LayoutSlot, ReclaimAction, ReclaimVerdict, RobotAnnounce,
     RobotSettings, SyncRobot, SyncScope,
 };
-use probe_fleet_interface::robot_settings::{SettingRefused, refusal};
+use probe_fleet_interface::robot_settings::{self, DeckSlot, SettingRefused, refusal};
 use probe_fleet_interface::state::{RobotModeState, RobotRunState};
 use probe_motion::drive_limits as motion;
 use uuid::Uuid;
@@ -74,6 +74,14 @@ pub fn settings_to_pb(settings: &RobotSettings) -> pb::RobotSettings {
             heading_mrad: d.heading_mrad,
         }),
         drive: settings.drive.as_deref().map(drive_settings_to_pb),
+        deck: settings
+            .deck
+            .iter()
+            .map(|slot| pb::DeckSlot {
+                slot: slot.slot.clone(),
+                transfer_mrad: slot.transfer_mrad.clone(),
+            })
+            .collect(),
         ..model_settings_to_pb(&settings.model)
     }
 }
@@ -81,7 +89,7 @@ pub fn settings_to_pb(settings: &RobotSettings) -> pb::RobotSettings {
 /// The settings a robot is handed, and what of them it refuses: a group it cannot
 /// take is left out, as if it had not been sent, and the others stand. The drive
 /// settings are one group, refused whole when the motion kernel refuses any number
-/// in them. Limits with a zero read as not set: a robot does not watch against a
+/// in them, and so is the deck. Limits with a zero read as not set: a robot does not watch against a
 /// zero.
 #[must_use]
 pub fn settings_from_pb(settings: &pb::RobotSettings) -> (RobotSettings, Vec<SettingRefused>) {
@@ -104,11 +112,20 @@ pub fn settings_from_pb(settings: &pb::RobotSettings) -> (RobotSettings, Vec<Set
             }
             taken
         });
+    let slots = settings.deck.iter().map(|slot| DeckSlot {
+        slot: slot.slot.clone(),
+        transfer_mrad: slot.transfer_mrad.clone(),
+    });
+    let deck = robot_settings::deck(slots.collect()).unwrap_or_else(|why| {
+        refused.push(why);
+        Vec::new()
+    });
     (
         RobotSettings {
             deviation,
             drive,
             model: Box::new(model),
+            deck,
         },
         refused,
     )
@@ -348,6 +365,7 @@ pub fn announce_to_pb(announce: &RobotAnnounce) -> pb::RobotAnnounce {
         software_features: announce.software_features.clone(),
         counters_chain_id: announce.counters_chain_id.clone(),
         host_id: announce.host_id.clone(),
+        slots: announce.slots.clone(),
     }
 }
 
@@ -401,6 +419,7 @@ pub fn announce_from_pb(msg: &pb::RobotAnnounce) -> Option<RobotAnnounce> {
         software_features: msg.software_features.clone(),
         counters_chain_id: msg.counters_chain_id.clone(),
         host_id: msg.host_id.clone(),
+        slots: msg.slots.clone(),
     })
 }
 
@@ -624,6 +643,7 @@ mod tests {
             ],
             counters_chain_id: String::new(),
             host_id: String::new(),
+            slots: vec!["A1".into(), "A2".into()],
         };
         let wire = announce_to_pb(&announce).encode_to_vec();
         assert_eq!(
@@ -672,6 +692,7 @@ mod tests {
             software_features: Vec::new(),
             counters_chain_id: String::new(),
             host_id: String::new(),
+            slots: Vec::new(),
         };
         let wire = announce_to_pb(&bounded).encode_to_vec();
         assert_eq!(
@@ -699,6 +720,7 @@ mod tests {
             software_features: Vec::new(),
             counters_chain_id: String::new(),
             host_id: String::new(),
+            slots: Vec::new(),
         });
         msg.drive = Some(pb::AnnouncedDrive {
             kinematics: pb::Kinematics::Unspecified as i32,
@@ -795,6 +817,14 @@ mod tests {
                 "fork": { "leave": "at_once" },
             }))
             .unwrap(),
+            deck: vec![slot("A1", &[1_571, -1_571]), slot("A2", &[])],
+        }
+    }
+
+    fn slot(id: &str, transfer_mrad: &[i32]) -> DeckSlot {
+        DeckSlot {
+            slot: id.to_owned(),
+            transfer_mrad: transfer_mrad.to_vec(),
         }
     }
 
@@ -867,6 +897,7 @@ mod tests {
                 "panel": { "long_press_ms": 10_000 },
             }))
             .unwrap(),
+            deck: vec![slot("A1", &[4_000])],
         };
         let taken = RobotSettings {
             drive: None,
@@ -874,6 +905,7 @@ mod tests {
                 "panel": { "long_press_ms": 10_000 },
             }))
             .unwrap(),
+            deck: Vec::new(),
             ..settings.clone()
         };
         assert_eq!(
@@ -883,6 +915,7 @@ mod tests {
                 vec![
                     SettingRefused::new("start_warning.warning_ms", refusal::OUT_OF_RANGE),
                     SettingRefused::new("drive", refusal::OUT_OF_RANGE),
+                    SettingRefused::new("deck", refusal::OUT_OF_RANGE),
                 ]
             )
         );

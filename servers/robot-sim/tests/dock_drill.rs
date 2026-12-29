@@ -153,6 +153,7 @@ fn transfer(
         .with_equipment(EquipmentStep {
             slot: None,
             midway,
+            already_docked: false,
             equipment_id: "stocker-1".into(),
             port: "A1".into(),
             contact_node: contact(robot),

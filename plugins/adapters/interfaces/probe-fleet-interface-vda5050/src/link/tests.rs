@@ -383,6 +383,7 @@ fn contact(node: &str) -> EquipmentStep {
         retries: 0,
         slot: None,
         midway: false,
+        already_docked: false,
     }
 }
 

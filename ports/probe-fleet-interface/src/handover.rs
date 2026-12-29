@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::robot_settings::ModelSettings;
+use crate::robot_settings::{DeckSlot, ModelSettings};
 
 /// The conduit contract version this build speaks, and the only one a fleet of
 /// it gives work to: a robot announcing another is not given work. One version
@@ -259,6 +259,10 @@ pub struct RobotAnnounce {
     /// empty when it read none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub host_id: String,
+    /// The slots of its payload deck it works, as its own model file names them. Empty from
+    /// a robot that does not name [`features::PAYLOAD_SLOTS`]. See ADR-115.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slots: Vec<String>,
 }
 
 /// The names a robot announces in [`RobotAnnounce::software_features`].
@@ -286,6 +290,21 @@ pub mod features {
     /// [`scan`](crate::TaskSpec::scan) asks, and reports it in its state. One that
     /// does not name it is asked to read nothing.
     pub const PAYLOAD_SCAN: &str = "payload.scan";
+    /// It works each slot of its payload deck by name: it moves a payload through the slot
+    /// a dispatch names ([`EquipmentStep::slot`](crate::equipment::EquipmentStep::slot)),
+    /// reports what every slot senses, reads what the fleet says is aboard slot by slot,
+    /// and takes the deck ([`RobotSettings::deck`](super::RobotSettings::deck)). One name
+    /// for all of it, as a robot that did only a part could move a payload through another
+    /// slot and answer for the one named. One that does not name it is told no slot, and
+    /// is a robot of one. See ADR-115.
+    pub const PAYLOAD_SLOTS: &str = "payload.slots";
+    /// It stays docked after a pick or a drop where the dispatch says so
+    /// ([`stay_docked`](crate::TaskSpec::stay_docked)), and starts the next one from there
+    /// ([`EquipmentStep::already_docked`](crate::equipment::EquipmentStep::already_docked)).
+    /// Apart from [`PAYLOAD_SLOTS`]: a robot of one slot drops and picks at one port too.
+    /// A robot with a fork does not name it: docked after a drop, its fork is under the
+    /// payload it just put down, and moving it for the next work could shift that payload.
+    pub const TRANSFER_STAY_DOCKED: &str = "transfer.stay_docked";
 }
 
 impl RobotAnnounce {
@@ -477,6 +496,11 @@ pub struct RobotSettings {
     /// The rest of what the model sets, by group. Boxed as `drive` is.
     #[serde(default, skip_serializing_if = "ModelSettings::is_empty")]
     pub model: Box<ModelSettings>,
+    /// The slots of the payload deck, in one form ([`deck`](crate::robot_settings::deck)).
+    /// Not among the model's own settings, which are stored as one: a slot's faces are the
+    /// robot model's payload slots' to say. See ADR-115.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deck: Vec<DeckSlot>,
 }
 
 impl RobotSettings {
@@ -487,6 +511,16 @@ impl RobotSettings {
     pub fn without_model(self) -> Self {
         Self {
             model: Box::default(),
+            ..self
+        }
+    }
+
+    /// These settings as a robot that does not name [`features::PAYLOAD_SLOTS`] takes
+    /// them: without the deck.
+    #[must_use]
+    pub fn without_deck(self) -> Self {
+        Self {
+            deck: Vec::new(),
             ..self
         }
     }
@@ -523,6 +557,12 @@ impl RobotSettings {
             // value not set writes nothing.
             let json = serde_json::to_string(&self.model).unwrap_or_default();
             text.push_str("model=");
+            text.push_str(&json);
+            text.push('\n');
+        }
+        if !self.deck.is_empty() {
+            let json = serde_json::to_string(&self.deck).unwrap_or_default();
+            text.push_str("deck=");
             text.push_str(&json);
             text.push('\n');
         }
@@ -1056,8 +1096,8 @@ mod tests {
                 path_mm: 500,
                 heading_mrad: 785,
             }),
-            drive: None,
             model: serde_json::from_value(json).unwrap(),
+            ..RobotSettings::default()
         };
         let without = set(serde_json::json!({}));
         let warned = set(serde_json::json!({ "start_warning": { "warning_ms": 3_000 } }));
@@ -1065,6 +1105,28 @@ mod tests {
         assert_ne!(warned.hash(), without.hash());
         assert_ne!(warned.hash(), longer.hash());
         assert_eq!(warned.without_model().hash(), without.hash());
+    }
+
+    /// The deck joins the hash only when it is set, and a robot that does not work by slots
+    /// is told the settings without it, under the hash those had.
+    #[test]
+    fn a_deck_joins_the_hash_and_can_be_left_out() {
+        let with = |deck| RobotSettings {
+            deviation: Some(DeviationLimits {
+                path_mm: 500,
+                heading_mrad: 785,
+            }),
+            deck,
+            ..RobotSettings::default()
+        };
+        let slot = |face| DeckSlot {
+            slot: "A1".to_owned(),
+            transfer_mrad: vec![face],
+        };
+        let without = with(Vec::new());
+        assert_ne!(with(vec![slot(0)]).hash(), without.hash());
+        assert_ne!(with(vec![slot(0)]).hash(), with(vec![slot(1_571)]).hash());
+        assert_eq!(with(vec![slot(0)]).without_deck().hash(), without.hash());
     }
 
     /// The kernel's own check decides: a number it would refuse to drive by is

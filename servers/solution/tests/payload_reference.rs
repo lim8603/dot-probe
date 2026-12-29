@@ -285,3 +285,58 @@ async fn a_payload_a_live_solution_declares_keeps_its_name() {
     assert_eq!(status, StatusCode::OK, "its other values change: {body}");
     assert_eq!(body["weight_kg"], 12.5);
 }
+
+/// Where a slot sits on the body and the faces its payload passes through are a robot
+/// slot's to say: an equipment type's port with either is refused. The faces are judged as
+/// the model's own transfer faces are, and what is saved is read back as it was.
+#[tokio::test]
+async fn a_robot_slot_says_where_it_sits_and_a_port_does_not() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let slot = |value: &Value| {
+        let mut array = one_slot(&[]);
+        let cell = array["cells"][0].as_object_mut().unwrap();
+        cell.extend(value.as_object().unwrap().clone());
+        array
+    };
+    let offset = json!({ "body_offset": { "x_mm": 0, "y_mm": 0, "z_mm": 620 } });
+    let faces = json!({ "transfer_mrad": [1_571] });
+    for value in [&offset, &faces] {
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/api/v1/equipment-types",
+            Some(json!({
+                "name": common::name("port-type"), "kind": "Charger", "ports": slot(value)
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{value}: {body}");
+        assert!(body.to_string().contains("A1"), "{body}");
+    }
+
+    let model = async |value: &Value| {
+        send(
+            &app,
+            "POST",
+            "/api/v1/robot-models",
+            Some(json!({ "name": common::name("slot-amr"), "payload_slots": slot(value) })),
+        )
+        .await
+    };
+    for value in [&offset, &faces] {
+        let (status, body) = model(value).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let saved = &body["payload_slots"]["cells"][0];
+        for (key, value) in value.as_object().unwrap() {
+            assert_eq!(&saved[key], value, "{saved}");
+        }
+    }
+    for angles in [vec![3_143], vec![0; 9]] {
+        let (status, body) = model(&json!({ "transfer_mrad": angles })).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(body.to_string().contains("A1"), "{body}");
+    }
+}

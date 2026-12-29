@@ -127,6 +127,18 @@ fn validate(body: &UpsertEquipmentType) -> ApiResult<()> {
             cell.id
         )));
     }
+    // Nor does a port sit on a body or have faces of one. See ADR-115.
+    if let Some(cell) = ports
+        .cells
+        .iter()
+        .find(|c| c.body_offset.is_some() || !c.transfer_mrad.is_empty())
+    {
+        return Err(ApiError::Validation(format!(
+            "ports: cell '{}' says where it sits on a robot or which faces it is loaded \
+             through — only a robot slot does",
+            cell.id
+        )));
+    }
     for (name, value) in [
         ("width_mm", body.width_mm),
         ("depth_mm", body.depth_mm),

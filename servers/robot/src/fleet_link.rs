@@ -98,7 +98,8 @@ use crate::kept_settings::KeptSettings;
 use crate::layout_store::{Dock, LayoutStore, PathRefusal};
 use crate::payload_scan::PayloadRead;
 use crate::port_work::{
-    DockingModel, Fork, IN_THE_DOCK, MIDWAY_NOT_DOCKED, NOT_A_DOCK, StaysInDock, inside,
+    DockingModel, Fork, IN_THE_DOCK, MIDWAY_NOT_DOCKED, NO_DOCKED_START, NOT_A_DOCK, StaysInDock,
+    inside,
 };
 
 /// Why the robot refuses to cancel a task in a handshake with equipment.
@@ -1005,6 +1006,7 @@ impl Link {
             software_features: Vec::new(),
             counters_chain_id: String::new(),
             host_id: String::new(),
+            slots: Vec::new(),
         })
     }
 
@@ -1523,6 +1525,9 @@ impl Link {
                         "equipment.slot: this robot does not choose between slots, and the task \
                          names `{slot}`"
                     ));
+                }
+                if step.already_docked {
+                    return Err(NO_DOCKED_START.to_owned());
                 }
                 // A pick onto a payload the robot carries would push two together. One
                 // part way may read either way.

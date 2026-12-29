@@ -60,5 +60,5 @@ pub use stop::{ReleaseAnswer, ReleaseReceipt, StopKeeps};
 pub use system_reset::{SystemResetRefusal, SystemResetRefusalReason};
 pub use types::{
     AboardPayload, AdapterAck, Capabilities, CapabilityId, HOST_EXTRA_KEY, Interrupt, LoadAboard,
-    TaskBinding, TaskSpec, capability,
+    SlotsAboard, TaskBinding, TaskSpec, capability,
 };

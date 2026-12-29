@@ -1269,6 +1269,7 @@ impl WorldContext {
             retries: port.direct_comm.as_ref().map_or(0, |dc| dc.retries),
             slot: None,
             midway: false,
+            already_docked: false,
         }))
     }
 

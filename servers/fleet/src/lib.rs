@@ -30,6 +30,7 @@ pub mod clock_tolerance_config;
 pub mod comms_config;
 #[cfg(feature = "serve")]
 pub mod conduit_broker;
+pub mod deck;
 pub mod dock_fit;
 pub mod drive_settings;
 pub mod drive_shadow;

@@ -327,6 +327,11 @@ pub(crate) fn validate_body(body: &ProtocolBody) -> ApiResult<()> {
             "finish_midway: a protocol that moves no payload has no transfer to finish",
         ));
     }
+    if body.follow_on && !moves_payload {
+        return Err(validation(
+            "follow_on: a protocol that moves no payload has no transfer to follow on from",
+        ));
+    }
     Ok(())
 }
 
@@ -1277,6 +1282,7 @@ mod tests {
             pause_limit_s: None,
             taken_over: TakenOver::Error,
             finish_midway: false,
+            follow_on: false,
         }
     }
 
@@ -1876,6 +1882,26 @@ mod tests {
         assert!(old.get("finish_midway").is_none());
         let read: ProtocolBody = serde_json::from_value(old).unwrap();
         assert!(!read.finish_midway);
+    }
+
+    /// Following on from a transfer with the robot still docked is for a protocol that has
+    /// one. A body saved before there was the choice reads as not, and is written back as
+    /// it was.
+    #[test]
+    fn only_a_protocol_that_transfers_follows_on() {
+        let follows = |name| ProtocolBody {
+            follow_on: true,
+            ..probe_world::seeded::standard_body(name)
+        };
+        let refused = validate_body(&follows("Probe standard door RF")).unwrap_err();
+        assert!(refused.to_string().contains("follow_on"), "{refused}");
+        let transfer = follows("Probe standard transfer IR");
+        assert!(validate_body(&transfer).is_ok());
+        assert_eq!(serde_json::to_value(&transfer).unwrap()["follow_on"], true);
+        let old = serde_json::to_value(seeded("Probe standard transfer IR")).unwrap();
+        assert!(old.get("follow_on").is_none());
+        let read: ProtocolBody = serde_json::from_value(old).unwrap();
+        assert!(!read.follow_on);
     }
 
     /// The standard door as the migration after the baseline writes it passes

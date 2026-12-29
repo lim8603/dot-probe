@@ -2263,6 +2263,7 @@ impl LeftInDock {
             LoadAboard::Empty => Some(false),
             LoadAboard::Unknown => None,
             LoadAboard::Laden(_) => Some(true),
+            LoadAboard::PartlyKnown(slots) => (!slots.payloads().is_empty()).then_some(true),
         };
         let own_told_otherwise = own.zip(aboard).is_some_and(|(own, aboard)| own != aboard);
         let disagree =
@@ -2399,6 +2400,10 @@ pub const MIDWAY_NOT_TAKEN_UP: &str =
 /// Why a robot refuses to finish a transfer from midway anywhere but docked at the port: the
 /// payload hangs between the two, and any drive would drag it.
 pub const MIDWAY_NOT_DOCKED: &str = "equipment.midway: only a robot that stands docked at the port, with no route to drive, finishes a transfer that stopped part way";
+/// Why a robot refuses to start a transfer docked since the one before: it knows one start
+/// from inside a dock, which is to come out and drive in again, and the fleet asked for
+/// another.
+pub const NO_DOCKED_START: &str = "equipment.already_docked: this robot starts no pick or drop where the one before left it docked";
 /// Why a robot refuses to charge at a charger whose entry link, driven as drawn,
 /// turns none of its charge contacts into the dock. The fleet does not judge it:
 /// where the contacts sit is the robot model's own.

@@ -450,3 +450,44 @@ fn the_defaults_could_be_set() {
     assert_eq!(taken.take_refused(None), []);
     assert_eq!(taken, defaults());
 }
+
+/// A slot's faces are judged as the model's own are, and a deck in which no slot sets any
+/// is no deck. One that cannot be set is refused whole.
+#[test]
+fn a_deck_is_judged_by_the_models_faces_and_says_nothing_without_any() {
+    for angles in [vec![0], vec![-1_571, 1_571], vec![3_143], vec![0; 9]] {
+        let mut model = ModelSettings {
+            faces: Some(Faces {
+                transfer_mrad: Some(angles.clone()),
+                charge_mrad: None,
+            }),
+            ..ModelSettings::default()
+        };
+        assert_eq!(
+            slot_faces_refused(&angles),
+            model.take_refused(None).pop(),
+            "{angles:?}"
+        );
+    }
+    assert_eq!(slot_faces_refused(&[]), None, "the model's own");
+
+    let slots = |faces: &[(&str, &[i32])]| -> Vec<DeckSlot> {
+        faces
+            .iter()
+            .map(|(slot, angles)| DeckSlot {
+                slot: (*slot).to_owned(),
+                transfer_mrad: angles.to_vec(),
+            })
+            .collect()
+    };
+    assert_eq!(deck(slots(&[("A1", &[]), ("A2", &[])])), Ok(Vec::new()));
+    let sided = slots(&[("A1", &[1_571]), ("A2", &[])]);
+    assert_eq!(deck(sided.clone()), Ok(sided));
+    for (bad, reason) in [
+        (slots(&[("A1", &[0]), ("A2", &[3_143])]), "out_of_range"),
+        (slots(&[("", &[0])]), "out_of_range"),
+        (slots(&[("A1", &[0]), ("A1", &[1_571])]), "conflicts"),
+    ] {
+        assert_eq!(deck(bad), Err(SettingRefused::new("deck", reason)));
+    }
+}
