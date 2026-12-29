@@ -7,7 +7,7 @@
  * is loaded anew. A plain fetch is not remembered, so it may be asked again, and the import after it reads
  * what the browser holds.
  */
-import { askAgain } from '../lib/askAgain';
+import { fetchFile } from '../lib/fetchFile';
 
 /** The files each part needs, as the build wrote them into the page (`scripts/laterFiles.ts`). */
 type LaterFiles = Record<string, readonly string[]>;
@@ -21,28 +21,22 @@ function readList(): LaterFiles {
   }
 }
 
-/** Fetches the whole of a file. One the server does not have is no drop: an update took it away, and asking again is of no use. */
-async function fetchFile(file: string): Promise<void> {
-  const status = await askAgain(async () => {
-    const answer = await fetch(import.meta.env.BASE_URL + file);
-    if (answer.status >= 500) throw new Error(`${file} was answered with ${answer.status}`);
-    await answer.arrayBuffer();
-    return answer.status;
-  });
-  if (status >= 400) throw new Error(`${file} was answered with ${status}`);
-}
+/** The files the browser holds. */
+const here = new Set<string>();
+/** Those on their way, so that parts that share one fetch it once. */
+const coming = new Map<string, Promise<void>>();
 
-/** The files here or on their way, so that parts that share one fetch it once. */
-const held = new Map<string, Promise<void>>();
-
-function hold(file: string): Promise<void> {
-  const known = held.get(file);
+function hold(file: string, anew: boolean): Promise<void> {
+  if (here.has(file)) return Promise.resolve();
+  const known = anew ? undefined : coming.get(file);
   if (known) return known;
-  const coming = fetchFile(file);
-  held.set(file, coming);
-  // One that failed is asked for anew when its part is next opened.
-  coming.catch(() => held.delete(file));
-  return coming;
+  const asked = fetchFile(import.meta.env.BASE_URL + file).then(() => void here.add(file));
+  coming.set(file, asked);
+  const over = () => {
+    if (coming.get(file) === asked) coming.delete(file);
+  };
+  asked.then(over, over);
+  return asked;
 }
 
 /**
@@ -50,9 +44,16 @@ function hold(file: string): Promise<void> {
  * not come it fails without importing, so that the browser has no failure to remember and the part may
  * still open on this page.
  *
+ * `anew` asks for the files now, whatever is on its way: a person who presses once the link is back is not
+ * to be answered by an asking from before, which is about to fail.
+ *
  * Without a list, as on the development server, it only imports.
  */
-export async function importLater<T>(part: string, load: () => Promise<T>, list: LaterFiles = readList()): Promise<T> {
-  await Promise.all((list[part] ?? []).map(hold));
+export async function importLater<T>(
+  part: string,
+  load: () => Promise<T>,
+  { anew = false, list = readList() }: { anew?: boolean; list?: LaterFiles } = {},
+): Promise<T> {
+  await Promise.all((list[part] ?? []).map((file) => hold(file, anew)));
   return load();
 }

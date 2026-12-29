@@ -109,7 +109,7 @@ import type {
 } from './overlayTypes';
 import { type EditorSelection, type SelectionKind, selectionHas } from './editorSelection';
 import { portEnabled } from './overlayTypes';
-import { curveFactsOf, curvePoints } from './linkCurves';
+import { curveFactsOf, curvePoints, useCurveKernel } from './linkCurves';
 import type { OverlayTrajectory } from './overlayTypes';
 import { ARROW_RADIUS_PX, arrowRadius, linkDrawing } from './linkGeometry';
 import { layoutIndex } from './layoutIndex';
@@ -2859,7 +2859,8 @@ export default function LayoutCanvas({
   // Link lines derive from node positions, so they are redrawn on every document change. This effect
   // is what makes a dragged node's lines follow while `renderKey` stays the same. A curved link is
   // drawn along its curve as the kernel evaluates it (ADR-096); one the kernel cannot read is drawn
-  // straight, and its card says why.
+  // straight, and its card says why. A kernel that came late has them all drawn anew.
+  const curveKernel = useCurveKernel();
   useEffect(() => {
     const sources = sourcesRef.current;
     if (!sources) return;
@@ -2878,7 +2879,7 @@ export default function LayoutCanvas({
         return [feature];
       }),
     );
-  }, [doc.nodes, doc.links, extent]);
+  }, [doc.nodes, doc.links, extent, curveKernel]);
 
   // Vertex handles of the selected zone (per the mockup; always shown, apart from Modify's hover
   // handle).

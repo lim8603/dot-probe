@@ -244,3 +244,23 @@ export async function clickMapUntil(page: Page, screen: [number, number], shown:
     )
     .toBe(true);
 }
+
+/**
+ * The files the console fetches before it imports `part`, the part's own first. A built console has the list
+ * in its page (`scripts/laterFiles.ts`); the development server has none, so `files` are written into the
+ * page at `path` as the build would.
+ */
+export async function laterFilesOf(page: Page, path: string, part: string, files: string[]): Promise<string[]> {
+  const list = (html: string) => /id="later-files">(.*?)<\/script>/s.exec(html)?.[1];
+  const built = list(await (await page.request.get(`${E2E_BASE_URL}${path}`)).text());
+  if (built) return (JSON.parse(built) as Record<string, string[]>)[part];
+  await page.route(`${E2E_BASE_URL}${path}`, async (route) => {
+    const answer = await route.fetch();
+    const written = `<script type="application/json" id="later-files">${JSON.stringify({ [part]: files })}</script>`;
+    await route.fulfill({ response: answer, body: (await answer.text()).replace('<head>', `<head>${written}`) });
+  });
+  return files;
+}
+
+/** The curve kernel's file itself, not the module by which the development server tells its address. */
+export const isKernelFile = (url: URL) => /probe_world_bg.*\.wasm$/.test(url.pathname) && !url.searchParams.has('url');

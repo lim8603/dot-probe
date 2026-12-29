@@ -18,6 +18,7 @@ import LoginPage from './features/auth/LoginPage';
 import SignUpPage from './features/auth/SignUpPage';
 import ProtectedRoute from './features/auth/ProtectedRoute';
 import FleetView from './features/fleet/FleetView';
+import { loadCurveKernel } from './features/layout/linkCurves';
 // The first screen is the monitor, so it and the sign-in page come with the app. The others are fetched
 // later, and with them the table library the monitor does not use.
 const AnalysisView = later('features/analysis/AnalysisView', () => import('./features/analysis/AnalysisView'));
@@ -36,7 +37,8 @@ const SolutionsView = later('features/solution/SolutionsView', () => import('./f
 const OrderSimulationView = later('features/simulation/OrderSimulationView', () => import('./features/simulation/OrderSimulationView'));
 const FleetPairsView = later('features/settings/FleetPairsView', () => import('./features/settings/FleetPairsView'));
 const SettingsView = later('features/settings/SettingsView', () => import('./features/settings/SettingsView'));
-const LayoutEditorView = later('features/layout/LayoutEditorView', () => import('./features/layout/LayoutEditorView'));
+// Without the curve kernel a node moved in the editor would leave the curves of its links behind.
+const LayoutEditorView = later('features/layout/LayoutEditorView', () => import('./features/layout/LayoutEditorView'), loadCurveKernel);
 const BackgroundEditorView = later('features/background/BackgroundEditorView', () => import('./features/background/BackgroundEditorView'));
 
 /**

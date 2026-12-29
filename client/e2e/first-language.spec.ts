@@ -1,5 +1,5 @@
 import type { APIRequestContext, Browser, Page } from '@playwright/test';
-import { apiToken } from './helpers';
+import { apiToken, E2E_BASE_URL, laterFilesOf } from './helpers';
 import { expect, test } from './fixtures';
 
 /**
@@ -85,7 +85,8 @@ for (const [locale, lang] of [
 
 test('a language whose texts do not load leaves the page in Korean and says so', async ({ browser }) => {
   await inBrowserOf(browser, 'en-US', async (page) => {
-    await page.route('**/locales/en/**', (route) => route.abort());
+    const [texts] = await laterFilesOf(page, '/login', 'locales/en', ['src/locales/en/index.ts']);
+    await page.route((url) => url.pathname === `/${texts}`, (route) => route.abort());
     await page.goto('/login');
     await expectSignInIn(page, 'ko');
     await expect(switcher(page)).toHaveText('KO');
@@ -94,15 +95,11 @@ test('a language whose texts do not load leaves the page in Korean and says so',
 
 test('a language whose texts fail once turns on all the same', async ({ browser }) => {
   await inBrowserOf(browser, 'en-US', async (page) => {
-    // The list of files the build writes into the page (`scripts/laterFiles.ts`).
-    await page.route('**/login', async (route) => {
-      const answer = await route.fetch();
-      const written = '<script type="application/json" id="later-files">{"locales/en":["src/locales/en/index.ts"]}</script>';
-      await route.fulfill({ response: answer, body: (await answer.text()).replace('<head>', `<head>${written}`) });
-    });
+    const [texts] = await laterFilesOf(page, '/login', 'locales/en', ['src/locales/en/index.ts']);
     let asked = 0;
-    await page.route(/\/locales\/en\/index/, (route) =>
-      (asked += 1) === 1 ? route.abort('connectionrefused') : route.continue(),
+    await page.route(
+      (url) => url.pathname === `/${texts}`,
+      (route) => ((asked += 1) === 1 ? route.abort('connectionrefused') : route.continue()),
     );
     await page.goto('/login');
     await expectSignInIn(page, 'en');
@@ -110,11 +107,19 @@ test('a language whose texts fail once turns on all the same', async ({ browser 
   });
 });
 
+/** Which requests are for the texts of `lang`: files of their own on the development server, one in a build. */
+async function textsOf(page: Page, lang: string) {
+  const html = await (await page.request.get(`${E2E_BASE_URL}/login`)).text();
+  const list = /id="later-files">(.*?)<\/script>/s.exec(html)?.[1];
+  const built = list ? (JSON.parse(list) as Record<string, string[]>)[`locales/${lang}`] : null;
+  return (url: URL) => (built ? built.includes(url.pathname.slice(1)) : url.pathname.includes(`/locales/${lang}/`));
+}
+
 /** Holds every answer for the texts of `lang` until the returned function is called. */
 async function heldTexts(page: Page, lang: string) {
   let release = () => {};
   const released = new Promise<void>((resolve) => (release = resolve));
-  await page.route(`**/locales/${lang}/**`, async (route) => {
+  await page.route(await textsOf(page, lang), async (route) => {
     await released;
     await route.continue();
   });
@@ -145,7 +150,8 @@ test('a language picked while another does not answer stays when the other comes
     await expect(switcher(page)).toBeVisible(ONE_WAIT);
     await pick(page, '中文');
     await expectSignInIn(page, 'zh');
-    const came = page.waitForResponse((r) => /\/locales\/en\/.*fleet/.test(r.url()));
+    const english = await textsOf(page, 'en');
+    const came = page.waitForResponse((r) => english(new URL(r.url())));
     release();
     await came;
     await page.waitForTimeout(500);
@@ -218,7 +224,7 @@ test('signing out of a restored session shows no word of the sign-in page in the
     await pick(page, '한국어');
     await saved;
     // Opened again the page has fetched the account's language alone, and the browser's comes late.
-    await page.route('**/locales/zh/**', async (route) => {
+    await page.route(await textsOf(page, 'zh'), async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 1_500));
       await route.continue();
     });

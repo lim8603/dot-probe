@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { type APIRequestContext, type Page } from '@playwright/test';
+import { type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import {
+  isKernelFile,
   apiToken,
   DOWN_FLEET_WS_URL,
   FLEET_WS_URL,
@@ -1788,6 +1789,66 @@ test('monitor - a robot putting a wrong payload away says the setting sent it, n
   await page.locator('[data-popup-follow]').click();
   await expect(page.locator('[data-navigation-task="redirect"]')).toContainText(ko.nav.task.putAwayTo);
 });
+
+test('monitor - a curved link drawn before the curve kernel came is drawn anew along its curve', async ({ page, request, cleanup }) => {
+  // Two askings end in silence before the picture is taken, and the next comes half a minute later.
+  test.setTimeout(100_000);
+  const live = await seedLiveSolution(request, cleanup);
+  const node = (id: string, x: number, y: number) => ({ id, position: { x, y, theta: 0 }, constraints: [] });
+  await page.route('**/api/v1/solutions/*/overlay', (route) =>
+    route.fulfill({
+      json: {
+        solution_id: live.solutionId,
+        version: 1,
+        data: {
+          nodes: [node('A', 5, 1), node('B', 9, 5)],
+          links: [
+            {
+              id: 'L',
+              from: 'A',
+              to: 'B',
+              trajectory: {
+                degree: 2,
+                knot_vector: [0, 0, 0, 1, 1, 1],
+                control_points: [{ x: 5, y: 1 }, { x: 9, y: 1, weight: Math.SQRT1_2 }, { x: 9, y: 5 }],
+              },
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await mockFleetSocket(page, frame({ robots: [] }));
+  const map = page.locator('.ol-viewport').first();
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  const curved = await settledShot(page, map);
+
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(isKernelFile, async (route) => {
+    await released;
+    await route.continue().catch(() => undefined);
+  });
+  await page.reload();
+  await expect(map).toBeVisible();
+  expect((await settledShot(page, map)).equals(curved)).toBe(false);
+  release();
+  await expect.poll(async () => (await settledShot(page, map)).equals(curved), { timeout: 45_000 }).toBe(true);
+});
+
+/** A picture of `target` once two in a row are the same. */
+async function settledShot(page: Page, target: Locator): Promise<Buffer> {
+  await expect(target).toBeVisible();
+  let last = await target.screenshot({ animations: 'disabled' });
+  for (let i = 0; i < 20; i += 1) {
+    await page.waitForTimeout(400);
+    const next = await target.screenshot({ animations: 'disabled' });
+    if (next.equals(last)) return next;
+    last = next;
+  }
+  throw new Error('the picture does not settle');
+}
 
 /** A boot check waiting on two devices' first answer, with two steps still ahead. */
 const BOOT_CHECK_RUNNING = {

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { E2E_BASE_URL } from './helpers';
+import { E2E_BASE_URL, laterFilesOf } from './helpers';
 
 const ko = JSON.parse(
   readFileSync(fileURLToPath(new URL('../src/locales/ko/common.json', import.meta.url)), 'utf8'),
@@ -62,24 +62,20 @@ test('a screen that could not be fetched leaves the menu and the monitor, and op
   await expect(failed(page)).toHaveCount(0);
 });
 
-/** The development server writes no list of files into the page, as the build does (`scripts/laterFiles.ts`). */
-async function listFiles(page: Page, list: Record<string, string[]>) {
-  await page.route(`${E2E_BASE_URL}/fleet`, async (route) => {
-    const answer = await route.fetch();
-    const written = `<script type="application/json" id="later-files">${JSON.stringify(list)}</script>`;
-    await route.fulfill({ response: answer, body: (await answer.text()).replace('<head>', `<head>${written}`) });
-  });
-}
-const SETTINGS_FILES = {
-  'features/settings/SettingsView': ['src/features/settings/SettingsView.tsx', 'src/features/settings/LoginSettings.tsx'],
-};
+const settingsFiles = (page: Page) =>
+  laterFilesOf(page, '/fleet', 'features/settings/SettingsView', [
+    'src/features/settings/SettingsView.tsx',
+    'src/features/settings/LoginSettings.tsx',
+  ]);
+/** A request for `file`, whatever the development server adds to its address. */
+const askedFor = (file: string) => (url: URL) => url.pathname === `/${file}`;
 
-for (const [what, file] of [
-  ['its own file', SETTINGS_FILE],
-  ['a file it brings along', /\/LoginSettings/],
+for (const [what, which] of [
+  ['its own file', 0],
+  ['a file it brings along', 1],
 ] as const) {
   test(`a screen opens by itself when the connection drops once (${what})`, async ({ page }) => {
-    await listFiles(page, SETTINGS_FILES);
+    const file = askedFor((await settingsFiles(page))[which]);
     await page.goto('/fleet');
     await expect(monitor(page)).toBeVisible();
     const seen = countLoads(page);
@@ -101,21 +97,22 @@ for (const [what, file] of [
 }
 
 test('a screen that does not come is asked for three times, and opens on the same page once the link is back', async ({ page }) => {
-  await listFiles(page, SETTINGS_FILES);
+  const own = askedFor((await settingsFiles(page))[0]);
   await page.goto('/fleet');
   await expect(monitor(page)).toBeVisible();
   const seen = countLoads(page);
   let asked = 0;
   let down = true;
-  await page.route(SETTINGS_FILE, (route) => {
+  await page.route(own, (route) => {
     asked += 1;
     return down ? route.abort('connectionrefused') : route.continue();
   });
   await menu(page, ko.nav.settings).click();
   await expect(failed(page)).toBeVisible();
   expect(asked).toBe(3);
+  // A built console fetches every later screen ahead once, five seconds after it opened, and that may fall here.
   await page.waitForTimeout(4_000);
-  expect(asked).toBe(3);
+  expect(asked).toBeLessThanOrEqual(6);
 
   // The browser was given no failed import to remember, so the page need not be loaded anew.
   down = false;
@@ -124,12 +121,28 @@ test('a screen that does not come is asked for three times, and opens on the sam
   expect(seen.loads).toBe(0);
 });
 
+test('a screen a silent server does not answer for says so within seconds', async ({ page }) => {
+  const own = askedFor((await settingsFiles(page))[0]);
+  await page.goto('/fleet');
+  await expect(monitor(page)).toBeVisible();
+  let answers = false;
+  // Taken and never answered, as where every packet is lost.
+  await page.route(own, (route) => (answers ? route.continue() : undefined));
+  await menu(page, ko.nav.settings).click();
+  await expect(failed(page)).toBeVisible({ timeout: 9_000 });
+  await retry(page).click();
+  await expect(failed(page)).toContainText(ko.error.serverSilent, { timeout: 9_000 });
+  answers = true;
+  await retry(page).click();
+  await expect(settingsShown(page)).toBeVisible();
+});
+
 test('a file an update took away is asked for once', async ({ page }) => {
-  await listFiles(page, SETTINGS_FILES);
+  const own = askedFor((await settingsFiles(page))[0]);
   await page.goto('/fleet');
   await expect(monitor(page)).toBeVisible();
   let asked = 0;
-  await page.route(SETTINGS_FILE, (route) => {
+  await page.route(own, (route) => {
     asked += 1;
     return route.fulfill({ status: 404, body: '' });
   });
