@@ -978,7 +978,6 @@ impl FleetCore {
     /// Has a held mission go on for a person, its steps as they stand.
     fn resume_as_it_is(&mut self, mission: Uuid) -> Result<Uuid, HoldError> {
         let robot = self.go_on(mission, true)?;
-        self.let_go_untaken_wait_move(robot);
         // To its own destination, whatever was to stop it before.
         self.to_wait.remove(&MissionId::from_uuid(mission));
         Ok(robot)
@@ -1058,7 +1057,9 @@ impl FleetCore {
     /// work done, is so whenever the robot says it, and is not to be done twice.
     fn run_again(&mut self, missions: &[MissionId]) {
         for &mission in missions {
-            self.held.remove(&mission);
+            if let Some(hold) = self.held.remove(&mission) {
+                self.let_go_untaken_wait_move(hold.robot);
+            }
             let tasks = self.missions.of_id(mission).map(|m| m.dag().tasks());
             let tasks = tasks.into_iter().flatten();
             let stopped: Vec<(TaskId, Option<Task>)> = tasks

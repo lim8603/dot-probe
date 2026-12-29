@@ -1135,6 +1135,26 @@ fn a_wrong_payload_stops_work_held_for_a_refusal() {
     ends_wrong_at(&mut run, "P-NEW");
 }
 
+/// Known by a person's word, the payload has its work go on, and the robot is offered that and
+/// not the move to a wait node it had refused. Refusing the work as well it is held, and a
+/// person may say otherwise where the payload is.
+#[test]
+fn a_robot_that_stays_in_the_dock_is_offered_its_work_once_the_payload_is_known() {
+    let mut run = said_aboard_and_unread();
+    let mission = run.mission();
+    let named = NAMED.expect("the order names one");
+    let entered = run.core.confirm_payload_id(mission, named, None);
+    assert!(entered.expect("it waits for one").went_on);
+    for _ in 0..=15 {
+        run.core.clock.advance(900).expect("it runs");
+        refuses(&mut run);
+    }
+    assert_eq!(hold(&run).cause, EndReason::TaskFailed);
+    let row = run.core.held_missions().remove(0);
+    assert_eq!(row.stopped_in.as_deref(), Some("pick"));
+    assert!(row.can_resume);
+}
+
 /// Found at the equipment after all, there is no payload aboard to name: the pick goes out
 /// again and asks for a reading of its own. Aboard, it waits for its id as before.
 #[test]
