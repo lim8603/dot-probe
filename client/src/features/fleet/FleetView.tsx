@@ -83,6 +83,7 @@ import {
 } from './heldApi';
 import { FleetRequestError } from './fleetRest';
 import { hasRobot, oldestHeldMinutes } from './heldText';
+import { enteredResult } from './payloadIdentity';
 import WorldSwapBand from './WorldSwapBand';
 import { fetchWorldStatus, withdrawWorld, type WorldSwapStatus } from './worldApi';
 import {
@@ -1306,14 +1307,16 @@ export default function FleetView() {
     },
     [commandToken, refreshOpsSoon],
   );
-  // The answer does not say which it was taken for, which the order's own identifier tells already.
+  // The list read here tells what came of it; the poll's own read may have begun before the entry.
   const enterHeldPayloadId = useCallback(
     async (row: HeldMission, payloadId: string, ordered: boolean) => {
-      await enterPayloadId(row.mission_id, payloadId, commandToken());
+      const token = commandToken();
+      await enterPayloadId(row.mission_id, payloadId, token);
       refreshOpsSoon();
+      const held = ordered ? null : await fetchHeldMissions(token).catch(() => null);
       dispatch(
         notificationEnqueued(
-          t(`payloadId.result.${ordered ? 'match' : 'mismatch'}`, { order: row.external_id }),
+          t(`payloadId.result.${enteredResult(ordered, row.mission_id, held)}`, { order: row.external_id }),
           ordered ? 'success' : 'warning',
         ),
       );

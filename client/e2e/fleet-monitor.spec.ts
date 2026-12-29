@@ -5013,7 +5013,8 @@ test('payload id - a person enters what the label says, and is not shown what th
   // A slip is not sent: it would fail the order for good. The dialog asks for a second look.
   await field.fill('PLT-0024');
   await field.press('Enter');
-  await expect(dialog.locator('[data-payload-id-differs]')).toHaveText(ko.payloadId.differs);
+  // Its fleet does not answer what its policy is, so the dialog says what holds either way.
+  await expect(dialog.locator('[data-payload-id-differs]')).toHaveText(`${ko.payloadId.differs} ${ko.payloadId.then.unknown}`);
   await expect(dialog).not.toContainText('PLT-0042');
   await expect(submit).toBeDisabled();
   expect(acts).toEqual([]);
@@ -5028,23 +5029,43 @@ test('payload id - a person enters what the label says, and is not shown what th
   expect(acts).toEqual([{ path: `/missions/${UNREAD_ROW.mission_id}/payload-id`, body: { payload_id: 'PLT-0042' } }]);
 });
 
-test('payload id - another payload is marked wrong only once the person has looked again', async ({ page }) => {
-  const acts = await mockHeld(page, [UNREAD_ROW]);
-  await mockFleetSocket(page, heldOrderFrame(UNREAD_ROW, 2));
-  await page.goto('/fleet');
-  await page.locator('[data-kpi="held"]').click();
-  await page.locator('[data-held-payload-id]').click();
-  const dialog = page.getByRole('dialog');
-  await dialog.locator('[data-payload-id]').fill('PLT-0099');
-  await dialog.getByRole('button', { name: ko.payloadId.submit, exact: true }).click();
-  const mark = dialog.getByRole('button', { name: ko.payloadId.submitWrong });
-  await expect(mark).toBeDisabled();
-  await dialog.locator('[data-payload-id-looked]').getByRole('checkbox').check();
-  await mark.click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByText(ko.payloadId.result.mismatch.replace('{{order}}', UNREAD_ROW.external_id))).toBeVisible();
-  expect(acts).toEqual([{ path: `/missions/${UNREAD_ROW.mission_id}/payload-id`, body: { payload_id: 'PLT-0099' } }]);
-});
+// What follows is the site's policy: the payload waits for a place and fails its order, or goes on.
+for (const [onMismatch, result] of [
+  ['wait', 'waits'],
+  ['carry_on', 'carried'],
+] as const) {
+  test(`payload id - another payload is marked wrong only once the person has looked again, and then ${result}`, async ({ page }) => {
+    const rows = [UNREAD_ROW];
+    const acts = await mockHeld(page, rows);
+    await page.route(fleetRoute('policy/applied$'), (route) =>
+      route.request().method() === 'OPTIONS'
+        ? route.fulfill({ status: 204, headers: CORS })
+        : route.fulfill({
+            status: 200,
+            headers: CORS,
+            contentType: 'application/json',
+            body: JSON.stringify({ solution: 's', policy: { payload_hold: { on_mismatch: onMismatch } } }),
+          }),
+    );
+    await mockFleetSocket(page, heldOrderFrame(UNREAD_ROW, 2));
+    await page.goto('/fleet');
+    await page.locator('[data-kpi="held"]').click();
+    await page.locator('[data-held-payload-id]').click();
+    const dialog = page.getByRole('dialog');
+    await dialog.locator('[data-payload-id]').fill('PLT-0099');
+    await dialog.getByRole('button', { name: ko.payloadId.submit, exact: true }).click();
+    await expect(dialog.locator('[data-payload-id-differs]')).toHaveText(`${ko.payloadId.differs} ${ko.payloadId.then[onMismatch]}`);
+    const mark = dialog.getByRole('button', { name: ko.payloadId.submitWrong });
+    await expect(mark).toBeDisabled();
+    await dialog.locator('[data-payload-id-looked]').getByRole('checkbox').check();
+    // The act takes the first row away; where the payload waits, the fleet lists it as a wrong one.
+    if (onMismatch === 'wait') rows.push(WRONG_ROW as unknown as typeof UNREAD_ROW);
+    await mark.click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText(ko.payloadId.result[result].replace('{{order}}', UNREAD_ROW.external_id))).toBeVisible();
+    expect(acts).toEqual([{ path: `/missions/${UNREAD_ROW.mission_id}/payload-id`, body: { payload_id: 'PLT-0099' } }]);
+  });
+}
 
 test('payload id - what the fleet refuses is said in the dialog, which stays', async ({ page }) => {
   await mockHeld(page, [{ ...UNREAD_ROW, payload_identity: { state: 'unreadable' } } as typeof UNREAD_ROW]);

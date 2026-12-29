@@ -821,13 +821,20 @@
     "enterFirst": "Enter the ID on the label",
     "tooLong": "No more than {{max}} characters",
     "badCharacter": "It holds a character that cannot be used",
-    "differs": "This is not the order's ID. Look at the label again. Entered as it is, the payload is taken for a wrong one for good, and the order fails.",
+    "differs": "This is not the order's ID. Look at the label again. Entered as it is, the payload is taken for a wrong one for good.",
+    "then": {
+      "wait": "The robot then waits to be told where to put it, and the order fails.",
+      "carry_on": "By this fleet's policy it is then carried on to the order's destination.",
+      "unknown": "By the fleet's policy it then waits to be told where to go, or is carried on to the order's destination."
+    },
     "looked": "I looked again, and the ID I entered is the one on the label",
     "lookFirst": "Look at the label again, then tick the box",
     "resumesOnceEntered": "It goes on once the payload ID is entered",
     "result": {
       "match": "{{order}} · payload ID confirmed",
-      "mismatch": "{{order}} · marked as a wrong payload — send it elsewhere or settle it"
+      "mismatch": "{{order}} · marked as a wrong payload",
+      "waits": "{{order}} · marked as a wrong payload — send it elsewhere or settle it",
+      "carried": "{{order}} · marked as a wrong payload — by policy it is carried on to the order's destination"
     }
   },
   "payload": {
