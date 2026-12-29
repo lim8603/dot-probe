@@ -74,8 +74,8 @@ test('analysis - people stepping in and unfinished orders count by cause, beside
   // task_failed: 10 this week, 17 − 10 = 7 the week before.
   const failed = row(page, 'acts', 'task_failed');
   await expect(failed).toContainText(ko.held.causes.task_failed);
-  await expect(failed.locator('td').nth(4)).toHaveText('10');
-  await expect(failed.locator('td').nth(5)).toHaveText('7');
+  await expect(failed.locator('td').nth(5)).toHaveText('10');
+  await expect(failed.locator('td').nth(6)).toHaveText('7');
   await expect(failed.locator('[data-analysis-change]')).toHaveText('+3');
   // A cause seen only the week before keeps a row, so its going away shows.
   await expect(row(page, 'acts', 'circuit_breaker').locator('[data-analysis-change]')).toHaveText('−3');
@@ -113,7 +113,7 @@ test('analysis - with the main fleet down, the backup that took over is counted'
   await page.goto('/analysis');
 
   const failed = row(page, 'acts', 'task_failed');
-  await expect(failed.locator('td').nth(4)).toHaveText('10');
+  await expect(failed.locator('td').nth(5)).toHaveText('10');
   await expect(failed.locator('[data-analysis-change]')).toHaveText('+3');
   await expect(row(page, 'unfinished', 'task_failed').locator('[data-analysis-change]')).toHaveText('+7');
   expect(asked).toEqual(expect.arrayContaining([7, 14]));
@@ -126,8 +126,8 @@ test('analysis - a record that begins inside the week before is not compared aga
   await page.goto('/analysis');
 
   const failed = row(page, 'acts', 'task_failed');
-  await expect(failed.locator('td').nth(4)).toHaveText('10');
-  await expect(failed.locator('td').nth(5)).toHaveText('—');
+  await expect(failed.locator('td').nth(5)).toHaveText('10');
+  await expect(failed.locator('td').nth(6)).toHaveText('—');
   await expect(failed.locator('[data-analysis-change]')).toHaveText('—');
   await expect(row(page, 'unfinished', 'task_failed').locator('[data-analysis-change]')).toHaveText('—');
   // A cause seen only in the uncovered week gets no row of its own.

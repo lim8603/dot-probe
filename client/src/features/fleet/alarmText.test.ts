@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import i18n from '../../i18n';
 import { formatDateTime } from '../../lib/dateFormat';
+import ko from '../../locales/ko/fleet.json';
 import { alarmSentence, alarmSubject, eventDetail, eventHeadline, rejectionSentence, standingAlarmSentence } from './alarmText';
 
 type FleetT = Parameters<typeof alarmSentence>[0];
@@ -697,6 +698,52 @@ describe('alarmSentence', () => {
 
   it('leaves a non-alarm event’s detail alone', () => {
     expect(eventDetail(tOf('ko'), { detail: 'zone A' })).toBe('zone A');
+  });
+});
+
+describe('why an order or a mission ended', () => {
+  const REASONS = [
+    ...['upstream_cancel', 'deadline_exceeded', 'operator_cancel', 'task_failed', 'emergency_stop', 'circuit_breaker'],
+    ...['restored_unclaimed', 'solution_stop', 'world_swap', 'settled_by_person', 'restart_suspect'],
+    ...['payload_mismatch', 'payload_unread', 'unreadable_record'],
+  ];
+  const failed = { kind: 'OrderFailed', detail: 'all missions failed' };
+
+  it('has words in every language for each code the fleet gives', () => {
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const said = REASONS.map((end_reason) => eventDetail(tOf(lng), { ...failed, end_reason }));
+      expect(said.filter((why) => !why || why === failed.detail || why.includes('_')), lng).toEqual([]);
+      expect(new Set(said).size, lng).toBe(REASONS.length);
+    }
+  });
+
+  it('reads the server’s line for a row recorded without a code, and for a code it has no words for', () => {
+    expect(eventDetail(tOf('ko'), failed)).toBe('all missions failed');
+    expect(eventDetail(tOf('ko'), { ...failed, end_reason: null })).toBe('all missions failed');
+    expect(eventDetail(tOf('ko'), { ...failed, end_reason: 'next_year' })).toBe('all missions failed');
+  });
+
+  it('says whether a robot had the work already as an order was cancelled', () => {
+    const cancelled = { kind: 'OrderCancelled', end_reason: 'upstream_cancel' };
+    expect(eventDetail(tOf('ko'), { ...cancelled, detail: 'InFlight' })).toBe('상위 취소 · 작업 중');
+    expect(eventDetail(tOf('ko'), { ...cancelled, detail: 'BeforeStart' })).toBe('상위 취소 · 시작 전');
+    expect(eventDetail(tOf('ko'), { ...cancelled, detail: 'NextYear' })).toBe('상위 취소');
+  });
+
+  it('tells work a person had held, which failed, from an order an operator cancelled', () => {
+    const by = { end_reason: 'operator_cancel', detail: 'x' };
+    expect(eventDetail(tOf('ko'), { ...by, kind: 'OrderFailed' })).toBe(ko.held.byPerson);
+    expect(eventDetail(tOf('ko'), { ...by, kind: 'OrderCancelled' })).toBe(ko.held.causes.operator_cancel);
+  });
+
+  it('puts it after a mission’s name in place of the server’s words', () => {
+    const mission = { kind: 'MissionFailed', code: 'move_robot', detail: 'Move R-1 → P-4 — settled by a person' };
+    const params = { robot: 'R-1', destination: 'P-4', error: 'settled by a person' };
+    expect(eventDetail(tOf('ko'), { ...mission, params, end_reason: 'emergency_stop' })).toBe('이동 R-1 → P-4 — 비상정지');
+    expect(eventDetail(tOf('ko'), { ...mission, params, end_reason: 'next_year' })).toBe('이동 R-1 → P-4 — settled by a person');
+    const done = { ...mission, kind: 'MissionCompleted', params: { robot: 'R-1', destination: 'P-4' } };
+    expect(eventDetail(tOf('ko'), { ...done, end_reason: 'settled_by_person' })).toBe('이동 R-1 → P-4 — 사람이 정리');
+    expect(eventDetail(tOf('ko'), done)).toBe('이동 R-1 → P-4');
   });
 });
 

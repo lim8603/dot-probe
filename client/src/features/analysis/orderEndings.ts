@@ -8,8 +8,8 @@ export type OrderEndingTally = components['schemas']['OrderEndingTally'];
 /** The longest window the fleet tallies, in days. */
 export const MAX_ENDING_DAYS = 90;
 
-/** A person's acts on a held order, in the order a person meets them. */
-export const ACTS = ['resumed', 'settled', 'redirected'] as const;
+/** A person's acts on an order held or to be held, in the order a person meets them. */
+export const ACTS = ['held', 'resumed', 'settled', 'redirected'] as const;
 export type Act = (typeof ACTS)[number];
 
 /** Final states of an order that did not finish its work. */

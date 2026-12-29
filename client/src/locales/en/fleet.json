@@ -604,6 +604,7 @@
       "cause": "Cause",
       "noCause": "No cause recorded",
       "empty": "No person stepped into an order in this period",
+      "held": "Moved to held",
       "resumed": "Resumed",
       "settled": "Settled",
       "redirected": "Sent elsewhere"
@@ -626,11 +627,11 @@
       "place": "Left at",
       "named": "Named place",
       "none": "No place recorded"
-    },
-    "reasons": {
-      "world_swap": "World swap",
-      "settled_by_person": "Settled by a person"
     }
+  },
+  "cancelReached": {
+    "BeforeStart": "before it started",
+    "InFlight": "under way"
   },
   "orderList": {
     "priority": "Priority",
@@ -714,6 +715,7 @@
       "restart_suspect": "Control restart loop",
       "payload_mismatch": "Wrong payload",
       "payload_unread": "Payload ID not read",
+      "settled_by_person": "Settled by a person",
       "unreadable_record": "Record the fleet could not read",
       "world_swap": "World swap"
     },

@@ -1305,6 +1305,8 @@ const TimelineRow = memo(function TimelineRow({
     ? [detail, name ?? (event.params?.actor ? stopActor(t, event.params.actor) : null)].filter(Boolean).join(' · ')
     : (name ?? detail);
   const extra = said && !UUID_RE.test(said) ? said : null;
+  // The server's own line may say more than the reason it is worded from.
+  const full = extra && event.end_reason && event.detail && event.detail !== extra ? `${extra}\n${event.detail}` : extra;
   return (
     <Stack direction="row" spacing={1.25}>
       {/* Rail: icon badge plus connecting line */}
@@ -1341,7 +1343,7 @@ const TimelineRow = memo(function TimelineRow({
           // one block. Size and tone create the hierarchy.
           <Typography
             noWrap
-            title={extra}
+            title={full ?? undefined}
             sx={{ fontSize: fs.help, fontWeight: 400, color: 'text.secondary', mt: 0.5 }}
           >
             {extra}

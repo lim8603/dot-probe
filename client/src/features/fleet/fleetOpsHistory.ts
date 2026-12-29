@@ -86,6 +86,7 @@ export function opsRowToEvent(row: TimelineRow): FleetEvent {
     detail: row.detail,
     code: row.code ?? null,
     params: row.params ?? null,
+    end_reason: row.end_reason ?? null,
   } as FleetEvent;
 }
 

@@ -604,6 +604,7 @@
       "cause": "원인",
       "noCause": "원인 기록 없음",
       "empty": "이 기간에 사람이 끼어든 주문이 없습니다",
+      "held": "예외 대기로",
       "resumed": "재개",
       "settled": "정리",
       "redirected": "다시 운반"
@@ -626,11 +627,11 @@
       "place": "남은 곳",
       "named": "지정 위치",
       "none": "위치 기록 없음"
-    },
-    "reasons": {
-      "world_swap": "월드 교체",
-      "settled_by_person": "사람이 정리"
     }
+  },
+  "cancelReached": {
+    "BeforeStart": "시작 전",
+    "InFlight": "작업 중"
   },
   "orderList": {
     "priority": "우선순위",
@@ -714,6 +715,7 @@
       "restart_suspect": "관제 연속 재시작",
       "payload_mismatch": "다른 운반물",
       "payload_unread": "운반물 ID 읽기 실패",
+      "settled_by_person": "사람이 정리",
       "unreadable_record": "관제가 읽지 못한 기록",
       "world_swap": "월드 교체"
     },

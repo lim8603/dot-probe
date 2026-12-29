@@ -604,6 +604,7 @@
       "cause": "原因",
       "noCause": "未记录原因",
       "empty": "此期间没有人工介入的订单",
+      "held": "移至异常等待",
       "resumed": "恢复",
       "settled": "处理",
       "redirected": "改送他处"
@@ -626,11 +627,11 @@
       "place": "留在",
       "named": "指定位置",
       "none": "未记录位置"
-    },
-    "reasons": {
-      "world_swap": "世界替换",
-      "settled_by_person": "人工处理"
     }
+  },
+  "cancelReached": {
+    "BeforeStart": "开始前",
+    "InFlight": "执行中"
   },
   "orderList": {
     "priority": "优先级",
@@ -714,6 +715,7 @@
       "restart_suspect": "管控连续重启",
       "payload_mismatch": "载荷不符",
       "payload_unread": "载荷 ID 读取失败",
+      "settled_by_person": "人工处理",
       "unreadable_record": "管控无法读取的记录",
       "world_swap": "世界替换"
     },

@@ -297,6 +297,56 @@ test('monitor view - alarms from before connecting, or from while the connection
   expect(windows).toEqual([]);
 });
 
+test('monitor view - the history says in words why an order or a mission ended, and keeps the line of one without a code', async ({
+  page,
+}) => {
+  const now = Date.now();
+  const row = (id: number, kind: string, detail: string, more: Record<string, unknown> = {}) => ({
+    id,
+    wall_ms: now - id * 60_000,
+    sim_ms: 1_000_000 - id * 1000,
+    kind,
+    category: kind.startsWith('Order') ? 'Order' : 'Mission',
+    grade: null,
+    robot_id: null,
+    detail,
+    ...more,
+  });
+  const rows = [
+    row(1, 'OrderFailed', 'all missions failed', { end_reason: 'payload_mismatch' }),
+    row(2, 'OrderCancelled', 'InFlight', { end_reason: 'upstream_cancel' }),
+    row(3, 'MissionFailed', 'Move R-1 → P-4 — settled by a person', {
+      code: 'move_robot',
+      params: { robot: 'R-1', destination: 'P-4', error: 'settled by a person' },
+      end_reason: 'emergency_stop',
+    }),
+    row(4, 'OrderFailed', 'recorded before the codes'),
+    row(5, 'OrderFailed', 'a reason of next year', { end_reason: 'next_year' }),
+  ];
+  await page.route('**/timeline/list**', (route) =>
+    route.request().method() === 'OPTIONS'
+      ? route.fulfill({ status: 204, headers: CORS })
+      : route.fulfill({
+          status: 200,
+          headers: CORS,
+          contentType: 'application/json',
+          body: JSON.stringify({ window_from_ms: 0, window_to_ms: 1, rows, next_cursor: null }),
+        }),
+  );
+  await mockFleetSocket(page, frame({ wall_time_ms: now, events: [], alarms: [] }));
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  const causes = ko.held.causes;
+  const said = ops.getByText(causes.payload_mismatch, { exact: true });
+  await expect(said).toBeVisible();
+  // The server's own line stays within reach.
+  await expect(said).toHaveAttribute('title', `${causes.payload_mismatch}\nall missions failed`);
+  await expect(ops.getByText(`${causes.upstream_cancel} · ${ko.cancelReached.InFlight}`)).toBeVisible();
+  await expect(ops.getByText(`이동 R-1 → P-4 — ${causes.emergency_stop}`)).toBeVisible();
+  await expect(ops.getByText('recorded before the codes')).toBeVisible();
+  await expect(ops.getByText('a reason of next year')).toBeVisible();
+});
+
 test('monitor view - "load more" pulls earlier records from the server', async ({ page }) => {
   const row = (detail: string, sim: number) => ({
     id: sim,

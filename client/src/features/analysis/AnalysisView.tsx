@@ -235,9 +235,8 @@ export default function AnalysisView() {
   const endings = useOrderEndings(live, days);
 
   const causes = t('held.causes', { returnObjects: true }) as Record<string, string>;
-  const reasons = t('analysis.reasons', { returnObjects: true }) as Record<string, string>;
   // The server's own word where this console has none yet: a new cause still reads as something.
-  const wordOf = (key: string) => causes[key] ?? reasons[key] ?? key;
+  const wordOf = (key: string) => causes[key] ?? key;
   // Where a payload was left, in the held list's own words.
   const places = t('held.places', { returnObjects: true }) as Record<string, string>;
 
