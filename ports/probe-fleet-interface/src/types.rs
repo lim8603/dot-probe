@@ -663,6 +663,35 @@ impl LoadAboard {
         }
     }
 
+    /// What this says of the slot `slot` alone, by the robot model's name.
+    ///
+    /// A payload in a slot not known may be in any that holds no other, so none of those is
+    /// then known to be empty.
+    #[must_use]
+    pub fn in_slot(&self, slot: &str) -> Self {
+        let (payloads, unknown_slots) = match self {
+            Self::Unknown => return Self::Unknown,
+            Self::Empty => return Self::Empty,
+            Self::Laden(payloads) if payloads.is_empty() => return Self::Unknown,
+            Self::Laden(payloads) => (payloads.as_slice(), [].as_slice()),
+            Self::PartlyKnown(slots) => (slots.payloads(), slots.unknown_slots()),
+        };
+        let held: Vec<AboardPayload> = payloads
+            .iter()
+            .filter(|payload| payload.slot.as_deref() == Some(slot))
+            .cloned()
+            .collect();
+        if !held.is_empty() {
+            Self::Laden(held)
+        } else if payloads.iter().any(|payload| payload.slot.is_none())
+            || unknown_slots.iter().any(|unknown| unknown == slot)
+        {
+            Self::Unknown
+        } else {
+            Self::Empty
+        }
+    }
+
     /// Whether this says nothing.
     #[must_use]
     pub fn is_unknown(&self) -> bool {
@@ -1002,6 +1031,34 @@ mod tests {
     }
 
     // ── TaskSpec ────────────────────────────────────────────────────
+
+    /// What is said of one slot is what is known of that one: a payload in a slot not known
+    /// may be in any that holds no other.
+    #[test]
+    fn a_load_says_of_each_slot_what_is_known_of_it() {
+        use LoadAboard::{Empty, Laden, Unknown};
+        let tote =
+            |slot: Option<&str>| AboardPayload::new(Some("tote".into()), slot.map(str::to_owned));
+        let a1 = || tote(Some("A1"));
+        let of_slots = LoadAboard::of_slots;
+        for (load, in_a1, in_a2) in [
+            (Unknown, Unknown, Unknown),
+            (Empty, Empty, Empty),
+            (Laden(vec![]), Unknown, Unknown),
+            (Laden(vec![a1()]), Laden(vec![a1()]), Empty),
+            (Laden(vec![tote(None)]), Unknown, Unknown),
+            (Laden(vec![a1(), tote(None)]), Laden(vec![a1()]), Unknown),
+            (
+                of_slots(vec![a1()], vec!["A2".into()]),
+                Laden(vec![a1()]),
+                Unknown,
+            ),
+            (of_slots(vec![], vec!["A2".into()]), Empty, Unknown),
+        ] {
+            assert_eq!(load.in_slot("A1"), in_a1, "{load:?}");
+            assert_eq!(load.in_slot("A2"), in_a2, "{load:?}");
+        }
+    }
 
     /// Each load has one form, however its slots were listed, and the forms a robot of one
     /// slot is told in are written as before.

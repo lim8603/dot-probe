@@ -404,7 +404,7 @@ fn the_robots_own_check_on_the_charger_holds_its_departure() {
     for stays in [false, true] {
         let (mut executor, mut bench) = start();
         if stays {
-            executor.stay_on_the_charger();
+            executor.stay_docked();
         }
         executor.hold_departure(true);
         bench.run_until(&mut executor, |b| b.charger == Charger::Released);
@@ -526,7 +526,7 @@ fn a_charge_kept_on_the_charger_runs_the_steps_after_its_undocking() {
     for stays in [false, true] {
         let mut executor = Executor::new(with_tail(), 0).unwrap();
         if stays {
-            executor.stay_on_the_charger();
+            executor.stay_docked();
         }
         let mut bench = Bench::new();
         bench.run(&mut executor);
@@ -718,7 +718,7 @@ fn a_charge_stopped_for_people_ends_on_the_release_without_driving_out() {
 fn a_charge_that_stays_on_the_charger_disconnects_and_does_not_drive_out() {
     for stopped in [false, true] {
         let (mut executor, mut bench) = start();
-        executor.stay_on_the_charger();
+        executor.stay_docked();
         if stopped {
             bench.run_until(&mut executor, Bench::charging);
             executor.stop_charge();

@@ -325,7 +325,7 @@ fn only_a_robot_that_checks_its_charge_contactor_waits_for_it() {
         after_ms: CONTACTOR_CHECK_MS / 2,
     };
     let run = charge(&mut robot, &step, &link, |_, work, _| {
-        work.stay_on_the_charger();
+        work.stay_docked();
         work.check_contactor_after_charge();
     });
     assert_eq!(run.result, Ok(()));
@@ -339,7 +339,7 @@ fn only_a_robot_that_checks_its_charge_contactor_waits_for_it() {
 fn a_charge_kept_on_the_charger_ends_with_the_robot_on_the_contact() {
     let (mut robot, step, link) = at_charger();
     let run = charge(&mut robot, &step, &link, |_, work, _| {
-        work.stay_on_the_charger();
+        work.stay_docked();
     });
     assert_eq!(run.result, Ok(()));
     assert!(run.powered >= FILLS_IN);
@@ -573,7 +573,7 @@ fn a_power_alarm_ends_a_charge_kept_on_the_charger_with_the_robot_on_the_contact
 
     let (mut robot, step, link) = at_charger();
     let run = charge(&mut robot, &step, &link, |r, work, powered| {
-        work.stay_on_the_charger();
+        work.stay_docked();
         if powered == 10 {
             r.stops_charge = Some(codes::CHARGE_NO_CURRENT);
         }

@@ -1,0 +1,78 @@
+# A development robot of two slots: two roller conveyors side by side on top, each
+# moving and sensing the payload in its own slot. The robot's model at the fleet
+# names its slots `left` and `right` as well.
+
+[robot]
+name = "dev-two-conveyors"
+control_interval_ms = 20
+
+[self_test]
+brake = "none"
+brake_release_test = false
+main_contactor = "none"
+localization_motion = "none"
+
+# The pose is simulated and always found; the roster sets where each robot starts.
+[simulation]
+level = "localization"
+
+[algorithms.localization]
+type = "reflector"
+
+[algorithms.navigation]
+type = "stub"
+
+[algorithms.perception]
+type = "stub"
+
+# Assumed: drive wheels 0.75 m apart under a 0.99 m body.
+[drive]
+kinematics = "Differential"
+wheelbase_m = 0.75
+
+# Drives the links the seed layouts draw as curves (ADR-096), as a site's robot
+# does: a bend of radius 1 m at no more than 0.71 m/s, 2 m at 1.0 m/s. It also
+# drives a rejoin's arc onto a node (ADR-107).
+[curve_drive]
+lateral_accel_mps2 = 0.5
+
+[[devices]]
+id = "battery_main"
+type = "virtual_battery"
+initial_soc = 0.85
+drain_per_cycle = 0.00001
+idle_drain_per_cycle = 0.000001
+# A working robot drains about 40 %/h here and charges six times as fast: the
+# run-to-charge ratio of a real AMR (about 8 h on, 1 - 2 h charging), on a clock
+# some five times faster so a long run sees several charge cycles.
+charge_per_cycle = 0.000033
+full_draw_mps = 1.5
+
+# The seed fits every model a charge contactor: it charges at an IR charger over
+# the PIO below.
+[[devices]]
+id = "contactor"
+type = "virtual_contactor"
+
+# The equipment at a port answers the handshake as `scenario` says (run-local-stack
+# -RobotEquipment sets it).
+[[devices]]
+id = "pio"
+type = "virtual_pio"
+scenario = "normal"
+# The equipment shows each step 200 ms after it reads the robot's lines: an
+# answer comes no sooner than the slowest control cycle on the way.
+response_ms = 200
+
+# Each slot has a conveyor of its own, with its own load sensor.
+[[deck]]
+slot = "left"
+id = "conveyor-left"
+type = "virtual_conveyor"
+transfer_ms = 2000
+
+[[deck]]
+slot = "right"
+id = "conveyor-right"
+type = "virtual_conveyor"
+transfer_ms = 2000

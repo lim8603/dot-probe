@@ -303,8 +303,8 @@ async fn port_demo_run(
     assembly::attach_attachment(
         &mut process,
         config,
-        Some(port_demo.transfer_peer()),
-        work_until,
+        |_| Some(port_demo.transfer_peer()),
+        &work_until,
     )?;
     let senses_load = config
         .attachment

@@ -68,12 +68,12 @@ impl Assembled {
             port: Box::new(|| None),
             carried: std::sync::Arc::default(),
         };
-        let peer = std::mem::replace(&mut sim.transfer_peer, none);
+        let mut peer = Some(std::mem::replace(&mut sim.transfer_peer, none));
         crate::assembly::attach_attachment(
             &mut process,
             &config,
-            Some(peer),
-            fitted.work_until.clone(),
+            |_| peer.take(),
+            &fitted.work_until,
         )
         .unwrap();
         let board = CauseBoard::new(std::mem::take(&mut fitted.causes));
@@ -245,4 +245,25 @@ async fn a_payload_people_put_on_the_robot_lets_it_leave_the_dock() {
         assert!(tokio::time::Instant::now() < until, "stays: {seen:?}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+
+    // What the module heard last tells nothing once it has fallen silent.
+    let silent = crate::causes::Cause::DeviceSilent("pio".into());
+    robot.board.put(silent, 0).unwrap();
+    let mut alarms = robot.process.async_handle.alarms_rx.clone();
+    let lost = alarms.wait_for(|raised| raised.contains(codes::PIO_DEVICE_COMM_LOSS));
+    let lost = tokio::time::timeout(Duration::from_secs(10), lost).await;
+    assert!(lost.is_ok_and(|seen| seen.is_ok()));
+    let ends = robot.process.attachment_handles()[0].ends();
+    let seen = AboutToLeave {
+        device: Some(ends.mode()),
+        lift_mm: None,
+        own_load: ends.snapshot().loaded,
+        pio: robot.fitted.pio.as_mut().unwrap().handle.heard(),
+        told: probe_fleet_interface::types::LoadAboard::Unknown,
+    };
+    assert_eq!(
+        left.stays(&seen),
+        Some(StaysInDock::PayloadBetween),
+        "{seen:?}"
+    );
 }

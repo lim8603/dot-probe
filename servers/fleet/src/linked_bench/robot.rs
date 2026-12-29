@@ -542,6 +542,7 @@ impl Body {
     /// Starts the robot's program, which is ready after `takes`.
     fn start(&mut self, takes: Duration) {
         let identity = Identity {
+            slots: Vec::new(),
             robot_id: self.id,
             model: "bench-amr".to_owned(),
             capabilities: vec![capability::NAVIGATION.to_owned()],
@@ -721,6 +722,7 @@ impl Body {
             (pose.x, pose.y) = (x, y);
         }
         let seen = Observed {
+            slot_loads: &[],
             pose,
             velocity: RobotVelocity {
                 vx: self.speed,
@@ -805,7 +807,7 @@ impl Body {
         let alarms = self.standing_alarms(&ActiveAlarms::NONE);
         let pose = self.pose;
         let on = self.on();
-        on.link.sense_load(None);
+        on.link.sense_load(None, None);
         on.link.sense_pose(pose);
         let duty = on.duty;
         let answer = on.link.take_dispatch(msg, &duty, &alarms);

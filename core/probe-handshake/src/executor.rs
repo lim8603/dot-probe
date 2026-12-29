@@ -37,6 +37,15 @@
 //! where the robot stands ([`Event::PayloadAstray`]), and so does one whose device does not
 //! get back.
 //!
+//! # Followed on in the dock
+//!
+//! A pick or drop that another follows at the same port may leave the robot docked
+//! ([`Executor::stay_docked`]): the drive out is left out, and the run goes on through the
+//! steps after it. The one that follows begins where the robot stands
+//! ([`Executor::start_docked`]), from the first step and with no drive in. One that fails
+//! before its payload moves comes out of the dock as any other does, unless a payload may
+//! hang there ([`Executor::hold_in_dock`]).
+//!
 //! # Begun midway
 //!
 //! A pick or drop may also be finished from where its payload stopped, part way between
@@ -445,8 +454,12 @@ pub enum Event {
     /// The payload was moving when the handshake failed: an emergency.
     TransferFault(Cause),
     /// Asked to come out of the dock first, the robot found the payload elsewhere than
-    /// where the transfer starts from, and stays.
+    /// where the transfer starts from, and stays. So it does where people had it after its
+    /// transfer and left the payload elsewhere than the transfer took it.
     PayloadAstray,
+    /// People had the robot after its transfer and left its transfer device elsewhere than
+    /// the transfer did: the robot stays in the dock.
+    DeviceAstray,
     /// A step outlasted its time, numbered as a failure numbers its step: waiting
     /// for the link, in the step, opening a charge contactor, backing out of the
     /// dock, or waiting for the equipment's lines to drop at the end. Each is that
@@ -595,7 +608,7 @@ enum Carry {
     Arrived,
 }
 
-/// Where a charging robot goes once the charger lets it go.
+/// Where a docked robot goes once the equipment lets it go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Release {
     /// Back out to the entry node, as the charge protocol ends.
@@ -603,8 +616,7 @@ enum Release {
     /// Nowhere: people took the robot over, whoever stopped the charge and however
     /// it ends, and they move it.
     People,
-    /// Nowhere: the fleet keeps it on the charger, and its next move leaves by the
-    /// link out.
+    /// Nowhere: the fleet keeps it docked, and its next move leaves by the link out.
     Stay,
     /// As [`Self::Stay`], once the undocking step has let the robot go: the drive is
     /// left out, and the steps after it go on where the robot stands.
@@ -643,7 +655,7 @@ pub struct Executor {
     contact: Contact,
     found: Found,
     wind: Wind,
-    /// Where the robot goes once the charger lets it go.
+    /// Where the robot goes once the equipment lets it go.
     release: Release,
     /// See [`hold_departure`](Self::hold_departure).
     departure_held: bool,
@@ -652,6 +664,9 @@ pub struct Executor {
     /// The robot was taken over as it was told out of the dock, its transfer done, and has
     /// yet to look at its payload again.
     looks_again: bool,
+    /// People have had the robot since its payload arrived, and it has not looked at the
+    /// payload since.
+    people_had_it: bool,
     /// What the robot's own wait has done to the step in progress.
     held: HeldStep,
     /// Only [`hold_departure`](Self::hold_departure) kept the run from driving out or
@@ -723,6 +738,7 @@ impl Executor {
             departure_held: false,
             held_in_dock: false,
             looks_again: false,
+            people_had_it: false,
             held: HeldStep::default(),
             departing: false,
             by_hand: ByHand::No,
@@ -751,6 +767,15 @@ impl Executor {
     pub fn finish_midway(&mut self) {
         if self.plan.direction.is_some() && matches!(self.state, State::Connect { .. }) {
             self.carry = Carry::Moving;
+            self.away = true;
+        }
+    }
+
+    /// Has a run that has yet to begin start where the robot stands docked, left there by the
+    /// one before: whoever carries out its drive in finds it done. Changes nothing in a run
+    /// that moves no payload.
+    pub fn start_docked(&mut self) {
+        if self.plan.direction.is_some() && matches!(self.state, State::Connect { .. }) {
             self.away = true;
         }
     }
@@ -802,15 +827,15 @@ impl Executor {
         }
     }
 
-    /// Has a charge end on the charger, as the fleet asks of a site that keeps
-    /// charged robots there: the run disconnects as every charge does, the contactor
-    /// opened and both sides' lines down, and goes on through the protocol's steps
-    /// with the undocking drive left out: a step after it that fails halts the robot
-    /// where it stands, as any failure once the charger's contacts have touched does.
-    /// The robot's next move leaves by the link out. Changes nothing in a run that
-    /// does not charge. See ADR-095.
-    pub fn stay_on_the_charger(&mut self) {
-        if self.plan.charges() && self.release == Release::DriveOut {
+    /// Has a run end with the robot docked, as the fleet asks for a charge of a site that
+    /// keeps charged robots on the charger, and for a transfer another follows at the same
+    /// port: the run ends as every one does, a charge with the contactor opened, and goes on
+    /// through the protocol's steps with the undocking drive left out: a step after it that
+    /// fails halts the robot where it stands. The robot's next move leaves by the link out.
+    /// Changes nothing in a run that passes a door. See ADR-095.
+    pub fn stay_docked(&mut self) {
+        let docks = self.plan.charges() || self.plan.direction.is_some();
+        if docks && self.release == Release::DriveOut {
             self.release = Release::Stay;
         }
     }
@@ -823,9 +848,10 @@ impl Executor {
         self.departure_held = held && self.plan.charges();
     }
 
-    /// Whether the payload may hang between the robot and the equipment, for all that is
+    /// Whether a payload may hang between the robot and the equipment, for all that is
     /// known: a run that is to come out of the dock first stays there while it may, as it
-    /// does with a payload seen astray. Changes nothing once the robot drives out.
+    /// does with a payload seen astray, and so does one that began docked and fails before
+    /// its own payload moves. Changes nothing once the robot drives out.
     pub fn hold_in_dock(&mut self, held: bool) {
         self.held_in_dock = held;
     }
@@ -982,8 +1008,8 @@ impl Executor {
                     State::Connect { .. } if self.carry == Carry::Moving => {
                         self.fail(inputs, seen, 0, Cause::RobotAction, events);
                     }
-                    // Yet to come out of the dock: it stays where it stands.
-                    State::Connect { .. } | State::ComeOut { .. } if self.out_first => {
+                    // Begun in the dock and yet to do anything: it stays where it stands.
+                    State::Connect { .. } | State::ComeOut { .. } if self.away => {
                         let failure = self.failure(inputs, seen, 0, Cause::RobotAction);
                         self.halt(failure, events);
                     }
@@ -1252,6 +1278,18 @@ impl Executor {
         })
     }
 
+    /// What keeps the robot in the dock after a transfer since which people had it: its
+    /// payload seen elsewhere than the transfer took it, or its device elsewhere than the
+    /// transfer left it, as a fork's lift that would touch the payload or the port on the
+    /// way out.
+    fn left_astray(&self, inputs: &Inputs, seen: Seen) -> Option<Cause> {
+        if self.went_back(inputs, seen) {
+            Some(Cause::LoadMismatch)
+        } else {
+            (!inputs.device_at_goal).then_some(Cause::LiftHeight)
+        }
+    }
+
     /// Whether the payload and the robot's device are where the transfer was to leave
     /// them, by the robot's own sensors. One it cannot read tells nothing.
     fn moved_all_the_way(&self, inputs: &Inputs) -> bool {
@@ -1360,6 +1398,13 @@ impl Executor {
                 return self.fail(inputs, seen, 0, Cause::NoSignal, events);
             }
             let failure = self.failure(inputs, seen, 0, Cause::NoSignal);
+            // One that starts docked stands in the equipment with nothing begun.
+            if self.away && !self.out_first {
+                if self.held_in_dock {
+                    return self.stay_astray(inputs, seen, 0, Cause::LoadMismatch, events);
+                }
+                return self.back_out(inputs, failure, Then::Fail);
+            }
             self.finish(Err(failure), events);
         }
     }
@@ -1415,7 +1460,7 @@ impl Executor {
             ComingOut::Look | ComingOut::Home
                 if self.held_in_dock || !self.none_astray(inputs, seen) =>
             {
-                return self.stay_astray(inputs, seen, events);
+                return self.stay_astray(inputs, seen, 0, Cause::LoadMismatch, events);
             }
             ComingOut::Look => {
                 self.order_transfer(TransferCommand::Home);
@@ -1428,7 +1473,7 @@ impl Executor {
                     ComingOut::Drive
                 }
                 Some(Progress::Failed(ActionFailure::PayloadAbsent)) => {
-                    return self.stay_astray(inputs, seen, events);
+                    return self.stay_astray(inputs, seen, 0, Cause::LoadMismatch, events);
                 }
                 Some(Progress::Failed(why)) => {
                     failed = Some(why.cause());
@@ -1469,15 +1514,27 @@ impl Executor {
         self.state = State::ComeOut { stage: next, since };
     }
 
-    /// Ends a run that was to come out of the dock first where the robot stands: nobody
-    /// knows where the payload is.
-    fn stay_astray(&mut self, inputs: &Inputs, seen: Seen, events: &mut Vec<Event>) {
+    /// Ends a run that was to drive out of the dock, in step `index`, where the robot
+    /// stands: nobody knows where the payload is, or for [`Cause::LiftHeight`], the device
+    /// under it is not where a transfer leaves it.
+    fn stay_astray(
+        &mut self,
+        inputs: &Inputs,
+        seen: Seen,
+        index: usize,
+        cause: Cause,
+        events: &mut Vec<Event>,
+    ) {
         let failure = Failure {
             phase: Phase::During,
             payload: Payload::Unknown,
-            ..self.failure(inputs, seen, 0, Cause::LoadMismatch)
+            ..self.failure(inputs, seen, index, cause)
         };
-        events.push(Event::PayloadAstray);
+        events.push(if cause == Cause::LiftHeight {
+            Event::DeviceAstray
+        } else {
+            Event::PayloadAstray
+        });
         self.halt(failure, events);
     }
 
@@ -1512,6 +1569,10 @@ impl Executor {
             }
             self.leave_to_people();
         }
+        // The payload has arrived, and is theirs to move all the same.
+        self.people_had_it |= inputs.mode == Mode::People
+            && self.carry == Carry::Arrived
+            && self.plan.direction.is_some();
         if self.by_hand == ByHand::Moving && inputs.mode == Mode::Automatic {
             if !self.moved_all_the_way(inputs) {
                 return self.stop_for_people(inputs, seen, index, events);
@@ -1624,9 +1685,9 @@ impl Executor {
         // The equipment let the robot go already, and may have taken the payload on since:
         // its answer is not asked for anew.
         if self.looks_again && self.may_drive(inputs) {
-            self.looks_again = false;
-            if self.went_back(inputs, seen) {
-                return self.stay_astray(inputs, seen, events);
+            (self.looks_again, self.people_had_it) = (false, false);
+            if let Some(cause) = self.left_astray(inputs, seen) {
+                return self.stay_astray(inputs, seen, index, cause, events);
             }
             self.order_drive(DriveTo::EntryNode);
             acted = true;
@@ -1677,6 +1738,18 @@ impl Executor {
                         ready = false;
                         self.wait_to_depart();
                     }
+                    // Nor does it leave a payload unlooked at that people may have moved
+                    // since it arrived.
+                    if ready
+                        && action == StepAction::Undock
+                        && self.people_had_it
+                        && inputs.mode == Mode::Automatic
+                    {
+                        self.people_had_it = false;
+                        if let Some(cause) = self.left_astray(inputs, seen) {
+                            return self.stay_astray(inputs, seen, index, cause, events);
+                        }
+                    }
                     if ready && action == StepAction::Undock {
                         if self.release == Release::People
                             || self.wind == (Wind::Stopped { drive: false })
@@ -1684,8 +1757,8 @@ impl Executor {
                             // Released: the people who took the robot over move it.
                             return self.finish(Ok(()), events);
                         }
-                        // Released, to stay on the charger for its next move: the
-                        // drive is left out, and the steps after it go on.
+                        // Released, to stay docked for its next move: the drive is
+                        // left out, and the steps after it go on.
                         if self.release == Release::Stay {
                             self.release = Release::Stayed;
                         }
@@ -2104,6 +2177,10 @@ impl Executor {
                 events.push(Event::Finished(Err(failure)));
             }
             Phase::After => self.finish(Err(failure), events),
+            // Begun where it stood docked, it has yet to come out past what may hang there.
+            Phase::Before if self.away && self.held_in_dock => {
+                self.stay_astray(inputs, seen, index, Cause::LoadMismatch, events);
+            }
             Phase::Before => {
                 // Docked: past the docking step, or on it with its drive in done, as
                 // when the equipment drops a signal once the robot is in.

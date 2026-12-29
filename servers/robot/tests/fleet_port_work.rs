@@ -21,7 +21,7 @@ use probe_fleet_interface::equipment::{
     DoorPass, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder, TransferDirection,
     TransferPhase,
 };
-use probe_fleet_interface::handover::{BundleNotice, LayoutRef, LayoutSlot};
+use probe_fleet_interface::handover::{BundleNotice, LayoutRef, LayoutSlot, features};
 use probe_fleet_interface::self_check::{CheckItem, CheckOccasion, CheckStepState};
 use probe_fleet_interface::types::{
     AboardPayload, AdapterAck, Capabilities, Interrupt, LoadAboard, TaskSpec, capability,
@@ -329,9 +329,8 @@ struct Linked {
     first_told_ms: i64,
     /// The handover it took.
     init: InitRobot,
-    capabilities: Vec<String>,
-    /// The robot said it follows curves.
-    follows_curves: bool,
+    /// Its first word of this boot.
+    announced: RobotAnnounce,
     /// The agent's lower axis.
     peer: u16,
     /// The layout handed over, which every task names.
@@ -356,6 +355,14 @@ impl Linked {
     /// The robot's dock marker stands in its data directory.
     fn stands_docked(&self) -> bool {
         self.robot.data.join("docked").exists()
+    }
+
+    /// Whether the robot named the software feature `feature`.
+    fn names(&self, feature: &str) -> bool {
+        self.announced
+            .software_features
+            .iter()
+            .any(|named| named == feature)
     }
 
     /// Starts `robot-serve` on `model`, named `name`, and hands it over.
@@ -437,7 +444,7 @@ impl Linked {
         let announced = introductions
             .recv_timeout(Duration::from_secs(30))
             .expect("robot-serve's announcement");
-        let boot = announced.boot_id;
+        let boot = announced.boot_id.clone();
         let (notice, bytes) = handed;
         let files = serve_layout(bytes);
         let layout = LayoutRef {
@@ -472,8 +479,7 @@ impl Linked {
             introductions,
             first_told_ms: announced.announced_at_ms,
             init,
-            capabilities: announced.capabilities,
-            follows_curves: announced.drive.is_some_and(|d| d.follows_curves),
+            announced,
             peer,
             layout,
         };
@@ -719,11 +725,13 @@ fn a_robot_with_a_pio_module_picks_a_payload_up_and_drops_it_off() {
         capability::PAYLOAD_PRESENCE_DETECTION,
     ] {
         assert!(
-            linked.capabilities.iter().any(|c| c == fitted),
+            linked.announced.capabilities.iter().any(|c| c == fitted),
             "announces {fitted}: {:?}",
-            linked.capabilities
+            linked.announced.capabilities
         );
     }
+    assert!(linked.names(features::TRANSFER_STAY_DOCKED));
+    assert!(!linked.names(features::PAYLOAD_SLOTS) && linked.announced.slots.is_empty());
     let empty = linked.await_state("with the load sensor read", |s| s.load.is_some());
     assert_eq!(empty.load, Some(false));
 
@@ -739,6 +747,70 @@ fn a_robot_with_a_pio_module_picks_a_payload_up_and_drops_it_off() {
     let drop = linked.work("drop", step(load, TransferDirection::Deliver));
     let dropped = linked.done(drop);
     assert_eq!(dropped.load, Some(false), "the payload is handed over");
+}
+
+/// A robot of two slots moves each payload in and out of the slot its task names, and says
+/// of each what its own sensor reads. It takes both on without leaving the dock between.
+#[test]
+fn a_robot_of_two_slots_works_the_one_each_task_names() {
+    let [transfer, load, _] = seeded_bodies();
+    let one = model(400, "normal");
+    let conveyor = |side: &str| {
+        format!(
+            "[[deck]]
+slot = \"{side}\"
+id = \"conveyor-{side}\"
+type = \"virtual_conveyor\"
+transfer_ms = 400
+
+"
+        )
+    };
+    let (head, rest) = one.split_once("[attachment]").expect("an attachment");
+    let (_, tail) = rest.split_once("[[transfer_sides]]").expect("its faces");
+    let deck = conveyor("left") + &conveyor("right");
+    let model = format!("{head}{deck}[[transfer_sides]]{tail}");
+    let mut linked = Linked::start("two-slots", &model);
+    assert!(linked.names(features::TRANSFER_STAY_DOCKED));
+    assert!(linked.names(features::PAYLOAD_SLOTS));
+    assert_eq!(linked.announced.slots, ["left", "right"]);
+    let loads = |state: &RobotStateUpdated| -> Vec<(String, Option<bool>)> {
+        let slots = state.slot_loads.iter();
+        slots.map(|s| (s.slot.clone(), s.load)).collect()
+    };
+    let both = |left, right| {
+        let slots = [("left", left), ("right", right)];
+        slots
+            .map(|(slot, load): (&str, bool)| (slot.to_owned(), Some(load)))
+            .to_vec()
+    };
+    linked.await_state("with both read", |s| loads(s) == both(false, false));
+    let of = |body: &ProtocolBody, direction, slot: &str| EquipmentStep {
+        slot: Some(slot.into()),
+        ..step(body.clone(), direction)
+    };
+    let (receive, deliver) = (TransferDirection::Receive, TransferDirection::Deliver);
+    // The second follows on in the dock the first is told to stay in.
+    for (kind, body, direction, slot, stays, left, right) in [
+        ("pick", &transfer, receive, "right", true, false, true),
+        ("pick", &transfer, receive, "left", false, true, true),
+        ("drop", &load, deliver, "right", false, true, false),
+    ] {
+        let mut step = of(body, direction, slot);
+        step.protocol.as_mut().expect("a protocol").body.follow_on = true;
+        step.already_docked = slot == "left";
+        let route = step.already_docked.then(|| "N1".to_owned());
+        let mut task = TaskSpec::new(Uuid::new_v4(), kind)
+            .with_equipment(step)
+            .with_route(route.into_iter().collect(), linked.layout.clone());
+        task.stay_docked = stays;
+        linked.work_on(&task);
+        let ended = linked.done(task.task_id);
+        assert_eq!(loads(&ended), both(left, right), "{kind} {slot}");
+        assert_eq!(ended.load, Some(left || right), "{kind} {slot}");
+        let docked = (ended.x - 0.6).abs() < 0.05;
+        assert_eq!(docked, stays, "{kind} {slot} ended at {}", ended.x);
+    }
 }
 
 /// How a precise leg is driven, as the fleet set it, is what the robot drives a dock by:
@@ -1303,12 +1375,13 @@ fn a_robot_with_a_charge_contactor_charges_at_a_charger_until_its_battery_is_ful
     // The fleet sends a charge over the robot's PIO only to a robot announcing it.
     assert!(
         linked
+            .announced
             .capabilities
             .iter()
             .any(|c| c == capability::CHARGE_CONTACTOR),
         "announces {}: {:?}",
         capability::CHARGE_CONTACTOR,
-        linked.capabilities
+        linked.announced.capabilities
     );
     // The charge starts from the level the model gives it, which the robot says once
     // its battery management is read.
@@ -1405,7 +1478,9 @@ fn curved_layout() -> (BundleNotice, Vec<u8>) {
 #[test]
 fn a_robot_drives_a_path_along_a_curved_link() {
     let mut linked = Linked::start_on("curve", &model(400, "normal"), false, curved_layout());
-    assert!(linked.follows_curves, "a model with [curve_drive] says so");
+    let drive = linked.announced.drive.as_ref();
+    let follows = drive.is_some_and(|drive| drive.follows_curves);
+    assert!(follows, "a model with [curve_drive] says so");
     let route = ["N0", "N2", "N3", "N4"].map(String::from).to_vec();
     let task = TaskSpec::new(Uuid::new_v4(), "navigate").with_route(route, linked.layout.clone());
     let started = Instant::now();
@@ -1701,11 +1776,12 @@ fn a_robot_without_a_charge_contactor_refuses_a_charge() {
     let mut linked = Linked::start("no-contactor", &model(400, "normal"));
     assert!(
         !linked
+            .announced
             .capabilities
             .iter()
             .any(|c| c == capability::CHARGE_CONTACTOR),
         "{:?}",
-        linked.capabilities
+        linked.announced.capabilities
     );
     let task = TaskSpec::new(Uuid::new_v4(), "charge")
         .with_equipment(charge_step())

@@ -110,9 +110,9 @@ fn a_value_set_runs_from_now_on_and_one_taken_back_is_the_files_again() {
             RobotOrder::SetBlockedDanger(180_000),
         ]
     );
-    let tolerance = link.docking().tolerance.expect("judged");
+    let tolerance = link.docking_of(None).tolerance.expect("judged");
     assert!((tolerance.position_m - 0.008).abs() < 1e-9);
-    let fork = link.docking().fork.expect("a fork");
+    let fork = link.docking_of(None).fork.expect("a fork");
     assert_eq!((fork.leave_within_mm, fork.wait_ms), (None, 7_000));
     let checks = link.behavior_check().expect("checks after a charge");
     assert!(checks.checks_contactor() && checks.due_after(Some(4)));
@@ -138,8 +138,11 @@ fn a_value_set_runs_from_now_on_and_one_taken_back_is_the_files_again() {
             RobotOrder::SetBlockedDanger(180_000),
         ]
     );
-    assert!((link.docking().tolerance.unwrap().position_m - 0.02).abs() < 1e-9);
-    assert_eq!(link.docking().fork.unwrap().leave_within_mm, Some(40));
+    assert!((link.docking_of(None).tolerance.unwrap().position_m - 0.02).abs() < 1e-9);
+    assert_eq!(
+        link.docking_of(None).fork.unwrap().leave_within_mm,
+        Some(40)
+    );
     assert!(link.behavior_check().is_none());
     assert_eq!(report(&link).in_force, Some(own));
 }
@@ -178,7 +181,7 @@ fn a_group_refused_goes_back_to_the_file_and_the_rest_is_taken() {
     let bad = sent(1, 7_000);
     let orders = update(&mut link, &bad, 2);
     assert!(orders.robot.contains(&RobotOrder::SetLongPress(7_000)));
-    assert!((link.docking().tolerance.unwrap().position_m - 0.02).abs() < 1e-9);
+    assert!((link.docking_of(None).tolerance.unwrap().position_m - 0.02).abs() < 1e-9);
     let answered = report(&link);
     assert_eq!(answered.hash, bad.hash(), "it arrived");
     assert_eq!(
@@ -238,7 +241,7 @@ fn what_a_task_was_judged_by_changes_once_the_robot_stands() {
             "precise_drive.creep_mmps",
         ]
     );
-    let fork = link.docking().fork.unwrap();
+    let fork = link.docking_of(None).fork.unwrap();
     assert_eq!((fork.under_mm, fork.wait_ms), (20, 5_000));
     assert_eq!(answered.in_force.unwrap().fork.unwrap().under_mm, Some(20));
     assert_eq!(link.announced_drive(), before, "nothing to tell the fleet");
@@ -247,7 +250,7 @@ fn what_a_task_was_judged_by_changes_once_the_robot_stands() {
     let answered = report(&link);
     assert_eq!(waits(&answered), Vec::<String>::new());
     assert_eq!(answered.in_force.unwrap().faces, sent.model.faces);
-    assert_eq!(link.docking().fork.unwrap().under_mm, 10);
+    assert_eq!(link.docking_of(None).fork.unwrap().under_mm, 10);
     let drive = link.announced_drive().expect("how it drives");
     assert_eq!(
         (drive.transfer_sides_mrad, drive.depart_mrad),
@@ -257,7 +260,7 @@ fn what_a_task_was_judged_by_changes_once_the_robot_stands() {
         &mut link,
         &navigate(&task(2), MISSION, &["B", "A"], &notice),
     );
-    assert_eq!(next.tuning, link.docking().tuning);
+    assert_eq!(next.tuning, link.docking_of(None).tuning);
     assert!((next.tuning.creep_mps - 0.06).abs() < 1e-9);
     assert!((first.tuning.creep_mps - 0.05).abs() < 1e-9, "the default");
 }
@@ -268,10 +271,10 @@ fn what_a_task_was_judged_by_changes_once_the_robot_stands() {
 #[test]
 fn what_a_payload_was_taken_in_by_changes_once_it_is_set_down() {
     let under = |mm: u32| model_set(serde_json::json!({ "fork": { "under_mm": mm } }));
-    let runs = |link: &Link| link.docking().fork.unwrap().under_mm;
+    let runs = |link: &Link| link.docking_of(None).fork.unwrap().under_mm;
 
     let mut link = on_a_model();
-    link.sense_load(Some(true));
+    link.sense_load(None, Some(true));
     update(&mut link, &under(10), 1);
     assert_eq!(runs(&link), 20, "one aboard");
     assert_eq!(
@@ -281,18 +284,18 @@ fn what_a_payload_was_taken_in_by_changes_once_it_is_set_down() {
             until: SettingWait::Standing,
         }]
     );
-    link.sense_load(Some(false));
+    link.sense_load(None, Some(false));
     assert_eq!((runs(&link), report(&link).waiting), (10, vec![]));
 
-    link.transfer_begins();
+    link.transfer_begins(None);
     update(&mut link, &under(11), 2);
-    link.transferred(TransferDirection::Receive);
-    link.sense_load(None);
+    link.transferred(None, TransferDirection::Receive);
+    link.sense_load(None, None);
     assert_eq!(runs(&link), 10, "picked up, and no sensor to tell");
-    link.transfer_begins();
-    link.sense_load(None);
+    link.transfer_begins(None);
+    link.sense_load(None, None);
     assert_eq!(runs(&link), 10, "it may still be aboard");
-    link.transferred(TransferDirection::Deliver);
+    link.transferred(None, TransferDirection::Deliver);
     link.settle();
     assert_eq!(runs(&link), 11);
 }
@@ -330,7 +333,7 @@ fn the_fleets_word_on_the_load_keeps_a_robot_without_a_sensor_waiting() {
         ..sync("e1", 1)
     })
     .expect("applied");
-    let runs = |link: &Link| link.docking().fork.unwrap().under_mm;
+    let runs = |link: &Link| link.docking_of(None).fork.unwrap().under_mm;
     assert_eq!(runs(&link), 20);
     drives(&mut link, 2, Some(pb::LoadState::Laden));
     drives(&mut link, 3, None);
@@ -369,7 +372,7 @@ fn narrower_deviation_limits_come_with_the_departure_angle_they_need() {
     let orders = update(&mut link, &sent(200, 80_000), 2);
     assert_eq!(watched(&orders), [Some(limits(200))]);
 
-    link.sense_load(Some(true));
+    link.sense_load(None, Some(true));
     let orders = update(&mut link, &sent(50, 30_000), 3);
     assert_eq!(watched(&orders), [], "it still departs by 80 mrad");
     let orders = update(&mut link, &sent(100, 30_000), 4);
@@ -377,7 +380,7 @@ fn narrower_deviation_limits_come_with_the_departure_angle_they_need() {
     let orders = update(&mut link, &sent(50, 30_000), 5);
     assert_eq!((watched(&orders), report(&link).refused), (vec![], vec![]));
 
-    link.sense_load(Some(false));
+    link.sense_load(None, Some(false));
     let next = job(
         &mut link,
         &navigate(&task(1), MISSION, &["A", "B"], &notice),
@@ -391,13 +394,13 @@ fn narrower_deviation_limits_come_with_the_departure_angle_they_need() {
 #[test]
 fn a_load_sensor_gone_quiet_leaves_the_payload_aboard() {
     let mut link = on_a_model();
-    link.sense_load(Some(true));
+    link.sense_load(None, Some(true));
     let sent = model_set(serde_json::json!({ "fork": { "under_mm": 10 } }));
     update(&mut link, &sent, 1);
-    link.sense_load(None);
-    assert_eq!(link.docking().fork.unwrap().under_mm, 20);
-    link.sense_load(Some(false));
-    assert_eq!(link.docking().fork.unwrap().under_mm, 10);
+    link.sense_load(None, None);
+    assert_eq!(link.docking_of(None).fork.unwrap().under_mm, 20);
+    link.sense_load(None, Some(false));
+    assert_eq!(link.docking_of(None).fork.unwrap().under_mm, 10);
 }
 
 /// The robot grades its alarms anew while it stands with no work, and none worse while it
@@ -439,7 +442,7 @@ fn an_alarm_is_graded_worse_only_once_it_is_down() {
     assert_eq!(alarms.codes, sent.model.alarms.unwrap().codes);
 
     // A payload aboard holds back how the robot docks, not how it is judged.
-    link.sense_load(Some(true));
+    link.sense_load(None, Some(true));
     link.sense_alarms(&ActiveAlarms::of(&[IMU_COMM_LOSS]));
     let docks = model_set(serde_json::json!({ "fork": { "under_mm": 10 } }));
     update(&mut link, &docks, 2);
@@ -448,7 +451,7 @@ fn an_alarm_is_graded_worse_only_once_it_is_down() {
         .judged_by()
         .unwrap();
     assert_eq!(link.judged_by(), Some(own));
-    assert_eq!(link.docking().fork.unwrap().under_mm, 20);
+    assert_eq!(link.docking_of(None).fork.unwrap().under_mm, 20);
 }
 
 /// An alarm that is up keeps all it is judged by while its worse grade waits, how long it
@@ -548,7 +551,7 @@ fn a_robot_started_again_runs_by_the_settings_it_kept_before_it_hears_its_fleet(
         Some(sent.hash()),
         "the fleet need not send them again"
     );
-    assert!((again.docking().tolerance.unwrap().position_m - 0.008).abs() < 1e-9);
+    assert!((again.docking_of(None).tolerance.unwrap().position_m - 0.008).abs() < 1e-9);
     assert_eq!(again.kept_settings(), Some(kept));
 
     // Taken back while it was up, they do not come back with the next start.
@@ -623,7 +626,7 @@ fn a_robot_started_again_with_a_payload_aboard_docks_as_it_took_it_in() {
         }))
     };
     let runs = |link: &Link| {
-        let docking = link.docking();
+        let docking = link.docking_of(None);
         let depart_mrad = (docking.tuning.depart_rad * 1e3).round();
         let under_mm = docking.fork.unwrap().under_mm;
         (under_mm, depart_mrad, link.deviation)
@@ -638,8 +641,8 @@ fn a_robot_started_again_with_a_payload_aboard_docks_as_it_took_it_in() {
 
     let mut link = on_a_model();
     update(&mut link, &sent(200, 80_000, 15), 1);
-    link.transfer_begins();
-    link.transferred(TransferDirection::Receive);
+    link.transfer_begins(None);
+    link.transferred(None, TransferDirection::Receive);
 
     // Set while it was off: nothing waited as it stopped.
     let mut set_meanwhile = restarted(&link);
@@ -656,7 +659,7 @@ fn a_robot_started_again_with_a_payload_aboard_docks_as_it_took_it_in() {
     assert_eq!(again.kept_settings(), link.kept_settings());
     assert_eq!(runs(&restarted(&again)), old, "and once more");
 
-    again.sense_load(Some(false));
+    again.sense_load(None, Some(false));
     assert_eq!((runs(&again), report(&again).waiting), (new, vec![]));
     let empty = restarted(&again);
     assert_eq!((runs(&empty), report(&empty).waiting), (new, vec![]));
@@ -683,10 +686,10 @@ fn what_waited_for_a_task_runs_from_the_next_start() {
         ..sync("e1", 1)
     })
     .expect("applied");
-    assert_eq!(link.docking().fork.unwrap().under_mm, 20);
+    assert_eq!(link.docking_of(None).fork.unwrap().under_mm, 20);
 
     let mut again = on_a_model();
     again.restore_settings(&link.kept_settings().expect("kept"));
-    assert_eq!(again.docking().fork.unwrap().under_mm, 10);
+    assert_eq!(again.docking_of(None).fork.unwrap().under_mm, 10);
     assert_eq!(report(&again).waiting, []);
 }

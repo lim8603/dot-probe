@@ -94,16 +94,39 @@ use probe_world::{BUNDLE_KIND_LAYOUT, BundleRef, LayoutBundle};
 use uuid::Uuid;
 
 use crate::boot::Boot;
+use crate::deck::NamedSlot;
 use crate::kept_settings::KeptSettings;
 use crate::layout_store::{Dock, LayoutStore, PathRefusal};
 use crate::payload_scan::PayloadRead;
 use crate::port_work::{
-    DockingModel, Fork, IN_THE_DOCK, MIDWAY_NOT_DOCKED, NO_DOCKED_START, NOT_A_DOCK, StaysInDock,
-    inside,
+    DockingModel, Fork, IN_THE_DOCK, MIDWAY_NOT_DOCKED, NO_DOCKED_START, NOT_A_DOCK, NOT_DOCKED,
+    NOT_LEFT_DOCKED, StaysInDock, inside,
 };
 
 /// Why the robot refuses to cancel a task in a handshake with equipment.
 pub const IN_HANDSHAKE: &str = "in a handshake with equipment, which ends on its own";
+
+/// What the robot knows of the load in one slot.
+#[derive(Debug, Clone, Default)]
+struct Aboard {
+    /// The slot's name; `None` for that of a robot that carries one payload.
+    slot: Option<String>,
+    /// What its load sensor read last; `None` without one, while it cannot tell, and from
+    /// when a transfer of the slot begins until it is read again. See
+    /// [`Link::sense_load`].
+    load: Option<bool>,
+    /// Whether a payload is in it or may be, for as long as `load` does not say: by
+    /// whichever came last of the sensor's reading, the robot's own transfer and the
+    /// fleet's word with a task. A start knows of the one kept with the settings.
+    laden: bool,
+}
+
+impl Aboard {
+    /// Whether the slot holds a payload, or may.
+    fn carries(&self) -> bool {
+        self.load.unwrap_or(self.laden)
+    }
+}
 
 /// Who the robot is to its fleet.
 #[derive(Debug, Clone)]
@@ -118,9 +141,11 @@ pub struct Identity {
     /// The robot has a charge contactor, to charge at a charger it works over its
     /// own PIO module.
     pub charges: bool,
-    /// The robot has a load sensor of its own on its transfer device, which a
-    /// transfer over signals ends on.
+    /// The robot has a load sensor of its own on its transfer device, or on each of
+    /// them, which a transfer over signals ends on.
     pub senses_load: bool,
+    /// The slots of its payload deck; none on a robot that carries one payload.
+    pub slots: Vec<NamedSlot>,
     /// Which ports it can drive into, and how.
     pub docking: DockingModel,
     /// The tightest radius it turns at when it cannot turn on the spot; its
@@ -142,6 +167,9 @@ pub struct Observed<'a> {
     pub alarms: &'a ActiveAlarms,
     /// The robot's own load sensor, or `None` when it has none.
     pub load: Option<bool>,
+    /// What the sensor of each named slot reads; none on a robot whose one slot has
+    /// no name.
+    pub slot_loads: &'a [(String, probe_robot::Load)],
     /// The local offset from UTC now, in s, as the operating system's time zone
     /// gives it: it moves with daylight saving and with the time zone set.
     pub utc_offset_s: i32,
@@ -329,7 +357,7 @@ pub struct Job {
     pub scan: Option<ScanRequest>,
     /// The node the path leaves by a link out of it, when it has one.
     pub leaves: Option<String>,
-    /// The fleet keeps the robot on the charger once its charge ends.
+    /// The fleet keeps the robot docked once its work ends.
     pub stays: bool,
     /// The path starts on a dock's contact node: its first leg is the link out,
     /// driven as an undocking is. See ADR-095.
@@ -676,14 +704,9 @@ pub struct Link {
     /// Set to stop the charge that handshake runs: the fleet's cancel of a charge
     /// winds it down instead of being refused.
     charge_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    /// What the robot's load sensor read last; `None` on a robot without one, while it
-    /// cannot tell, and from when a transfer begins until it is read again. See
-    /// [`sense_load`](Self::sense_load).
-    load: Option<bool>,
-    /// Whether a payload is aboard or may be, for as long as `load` does not say: by
-    /// whichever came last of the sensor's reading, the robot's own transfer and the
-    /// fleet's word with a task. A start knows of the one kept with the settings.
-    laden: bool,
+    /// What it knows of the load in each of its slots: at least the one of a robot that
+    /// carries one payload.
+    aboard: Vec<Aboard>,
     /// How far the robot may stray from its legs: as the fleet set it, or as before for
     /// as long as the departure angle set beside it waits and the one in force is wider.
     deviation: Option<DeviationLimits>,
@@ -702,6 +725,8 @@ pub struct Link {
     /// The transfer device moved as work was last offered. See
     /// [`sense_device`](Self::sense_device).
     device_moves: bool,
+    /// See [`sense_left_docked`](Self::sense_left_docked).
+    left_docked: bool,
     /// How far along the route of the last take the robot has got.
     progress: Option<RouteProgress>,
     /// The route of the last dispatch taken; the robot holds it only while it is
@@ -745,7 +770,16 @@ impl Link {
     /// The link of `identity` for this `boot`, grading alarms by `table`.
     #[must_use]
     pub fn new(identity: Identity, boot: Boot, table: AlarmTable) -> Self {
+        let named = identity.slots.iter().map(|slot| Aboard {
+            slot: Some(slot.name.clone()),
+            ..Aboard::default()
+        });
+        let mut aboard: Vec<Aboard> = named.collect();
+        if aboard.is_empty() {
+            aboard.push(Aboard::default());
+        }
         Self {
+            aboard,
             identity,
             boot,
             table: Box::new(table),
@@ -765,14 +799,13 @@ impl Link {
             takes: 0,
             handshake: None,
             charge_stop: None,
-            load: None,
-            laden: false,
             deviation: None,
             raised: ActiveAlarms::NONE,
             judged: None,
             pose: None,
             stays: None,
             device_moves: false,
+            left_docked: false,
             progress: None,
             route: None,
             door: None,
@@ -822,7 +855,9 @@ impl Link {
     /// A payload aboard then is aboard still, for all the robot knows until its sensor or
     /// its fleet tells: it goes on docking as it took that in.
     pub fn restore_settings(&mut self, kept: &KeptSettings) {
-        self.laden = kept.laden;
+        for aboard in &mut self.aboard {
+            aboard.laden = kept.laden;
+        }
         self.deviation = self.settings.take_back(kept);
         self.dock_by_model();
         self.watch_deviation();
@@ -831,11 +866,6 @@ impl Link {
     /// How far the robot may stray from its legs, as it goes by now.
     pub(crate) const fn deviation(&self) -> Option<DeviationLimits> {
         self.deviation
-    }
-
-    /// How the robot docks, as its model says now.
-    pub(crate) const fn docking(&self) -> &DockingModel {
-        &self.identity.docking
     }
 
     /// What the robot checks of itself after a charge, as its model says now; `None`
@@ -919,6 +949,8 @@ impl Link {
                 .into_iter()
                 .flatten(),
             );
+            self.dock_by_model();
+        } else if settings.deck != before.deck {
             self.dock_by_model();
         }
         self.watch_deviation();
@@ -1006,7 +1038,9 @@ impl Link {
             software_features: Vec::new(),
             counters_chain_id: String::new(),
             host_id: String::new(),
-            slots: Vec::new(),
+            slots: (self.identity.slots.iter())
+                .map(|slot| slot.name.clone())
+                .collect(),
         })
     }
 
@@ -1038,8 +1072,7 @@ impl Link {
                 .collect(),
             paused: seen.duty.held,
             load: load_to_pb(seen.load).into(),
-            // One slot: `load` says all it senses.
-            slot_loads: Vec::new(),
+            slot_loads: slot_loads_to_pb(seen.slot_loads),
             boot_id: self.boot.id.to_string(),
             handover_boot_id: self.handover_boot.clone().unwrap_or_default(),
             wall_clock_ms: Some(wall_ms),
@@ -1288,7 +1321,7 @@ impl Link {
 
     /// Whether the robot carries a payload, or may.
     fn carries(&self) -> bool {
-        self.load.unwrap_or(self.laden)
+        self.aboard.iter().any(Aboard::carries)
     }
 
     /// The work the robot is at, for the host's last check before it takes the
@@ -1338,10 +1371,16 @@ impl Link {
             let moving = || self.device_moves && self.starts_at_a_dock(msg);
             // A charge where the robot stands ends with the drive out of the dock, and looks
             // at no payload before it.
-            let charges = (job.equipment.as_ref()).is_some_and(|step| step.direction.is_none());
-            let stays = self.stays.filter(|_| job.drives() || charges);
-            match stays.or_else(|| (job.drives() && moving()).then_some(StaysInDock::DeviceMoves)) {
+            // So does work that follows on there and fails before its payload moves.
+            let there = (job.equipment.as_ref())
+                .is_some_and(|step| step.direction.is_none() || step.already_docked);
+            let stays = self.stays.filter(|_| job.drives() || there);
+            let moves = || (job.drives() || there) && moving();
+            let follows =
+                (job.equipment.as_ref()).is_some_and(|step| step.already_docked && !step.midway);
+            match stays.or_else(|| moves().then_some(StaysInDock::DeviceMoves)) {
                 Some(stays) => Err(stays.to_string()),
+                None if follows && !self.left_docked => Err(NOT_LEFT_DOCKED.to_owned()),
                 None => Ok(job),
             }
         };
@@ -1355,7 +1394,14 @@ impl Link {
                     .take(msg.task_id.clone(), msg.mission_id.clone());
                 // A fleet that says nothing of the load leaves what the robot knows.
                 if msg.load.is_some() {
-                    self.laden = load_aboard_from_pb(msg.load.as_ref()) != LoadAboard::Empty;
+                    let told = load_aboard_from_pb(msg.load.as_ref());
+                    for aboard in &mut self.aboard {
+                        let empty = match &aboard.slot {
+                            Some(slot) => told.in_slot(slot) == LoadAboard::Empty,
+                            None => told == LoadAboard::Empty,
+                        };
+                        aboard.laden = !empty;
+                    }
                 }
                 self.attempt = msg.attempt;
                 self.route = Some(TakenRoute::of(msg));
@@ -1466,8 +1512,21 @@ impl Link {
         if let (Some(step), Some(dock)) = (equipment.as_ref().filter(|s| s.midway), &dock) {
             let stands = self.pose.filter(|_| path.is_empty() && legs.is_empty());
             let at = stands.ok_or(MIDWAY_NOT_DOCKED)?;
-            self.identity.docking.judge_midway(step, dock, at)?;
+            let docking = self.docking_of(step.slot.as_deref());
+            docking.judge_midway(step, dock, at)?;
         }
+        let on = |step: &&EquipmentStep| step.already_docked && !step.midway;
+        if let (Some(step), Some(dock)) = (equipment.as_ref().filter(on), &dock) {
+            let stands = self.pose.filter(|_| path.is_empty() && legs.is_empty());
+            let docking = self.docking_of(step.slot.as_deref());
+            docking.judge_docked(step, dock, stands.ok_or(NOT_DOCKED)?)?;
+        }
+        // Kept in a dock whose equipment takes nothing up there, or with its fork under the
+        // payload, it would be in the way of both: it comes out as it does unasked.
+        let follows_on = |step: &EquipmentStep| {
+            step.direction.is_none() || self.identity.docking.follows_on_at(step).is_ok()
+        };
+        let stays = msg.stay_docked && equipment.as_ref().is_some_and(follows_on);
         Ok(Job {
             task_id,
             run: Run::untaken(task_id),
@@ -1484,7 +1543,7 @@ impl Link {
                 .filter(|_| msg.task_type == "pick")
                 .map(scan_from_pb),
             leaves: route.first().filter(|_| route.len() > 1).cloned(),
-            stays: msg.stay_docked && msg.task_type == "charge",
+            stays,
             undocks,
             joins,
             route_of,
@@ -1518,20 +1577,35 @@ impl Link {
                         step.direction
                     ));
                 }
-                // The robot works one slot and knows it by no name: moving the
-                // payload through it would answer for a slot it did not check.
-                if let Some(slot) = &step.slot {
-                    return Err(format!(
-                        "equipment.slot: this robot does not choose between slots, and the task \
-                         names `{slot}`"
-                    ));
-                }
-                if step.already_docked {
+                self.check_slot(&step)?;
+                if step.already_docked
+                    && (step.direction.is_none() || !self.identity.docking.follows_on())
+                {
                     return Err(NO_DOCKED_START.to_owned());
+                }
+                if let Some(slot) = &step.slot
+                    && self.settings.refuses_faces_of(slot)
+                {
+                    return Err(format!(
+                        "equipment.slot: the faces set for the slot `{slot}` are none this \
+                         robot works through"
+                    ));
                 }
                 // A pick onto a payload the robot carries would push two together. One
                 // part way may read either way.
-                match (kind, self.load.filter(|_| !step.midway)) {
+                let aboard = self.aboard.iter().find(|aboard| aboard.slot == step.slot);
+                let load = aboard.and_then(|aboard| aboard.load);
+                // Of a named slot whose sensor cannot tell, or that has none, the fleet's
+                // word does.
+                let load = load.or_else(|| {
+                    let told = load_aboard_from_pb(msg.load.as_ref());
+                    match told.in_slot(step.slot.as_deref()?) {
+                        LoadAboard::Laden(_) => Some(true),
+                        LoadAboard::Empty => Some(false),
+                        LoadAboard::Unknown | LoadAboard::PartlyKnown(_) => None,
+                    }
+                });
+                match (kind, load.filter(|_| !step.midway)) {
                     ("pick", Some(true)) => {
                         return Err(ALREADY_CARRYING.to_owned());
                     }
@@ -1897,10 +1971,68 @@ impl Link {
             .layouts
             .dock(layout, &step.contact_node)?
             .ok_or(NOT_A_DOCK)?;
-        self.identity
-            .docking
+        self.docking_of(step.slot.as_deref())
             .judge(&dock, step.direction.is_none())?;
         Ok(dock)
+    }
+
+    /// Refuses a transfer that does not say which of the robot's slots it is for, or names
+    /// one it does not have: whichever it moved, it would answer for another.
+    fn check_slot(&self, step: &EquipmentStep) -> Result<(), String> {
+        let slots = &self.identity.slots;
+        let names = || {
+            let names: Vec<&str> = slots.iter().map(|slot| slot.name.as_str()).collect();
+            names.join(", ")
+        };
+        match &step.slot {
+            // The robot works one slot and knows it by no name.
+            Some(slot) if slots.is_empty() => Err(format!(
+                "equipment.slot: this robot does not choose between slots, and the task \
+                 names `{slot}`"
+            )),
+            Some(slot) if step.direction.is_none() => Err(format!(
+                "equipment.slot: a charge moves no payload, and the task names `{slot}`"
+            )),
+            Some(slot) if !slots.iter().any(|has| has.name == *slot) => Err(format!(
+                "equipment.slot: this robot carries payloads in the slots {}, and the task \
+                 names `{slot}`",
+                names()
+            )),
+            None if step.direction.is_some() && !slots.is_empty() => Err(format!(
+                "equipment.slot: this robot carries payloads in the slots {}, and the task \
+                 names none",
+                names()
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether the slot `slot` has a load sensor of its own.
+    fn senses_load(&self, slot: Option<&str>) -> bool {
+        let named = slot.and_then(|name| self.identity.slots.iter().find(|s| s.name == name));
+        named.map_or(self.identity.senses_load, |slot| slot.senses_load)
+    }
+
+    /// How the robot docks for a transfer of its slot `slot`, or for work that moves no
+    /// payload: turned by the faces the fleet set for the slot, where it did.
+    pub(crate) fn docking_of(&self, slot: Option<&str>) -> DockingModel {
+        let mut docking = DockingModel {
+            senses_load: self.senses_load(slot),
+            ..self.identity.docking.clone()
+        };
+        let faces = slot.map_or(&[][..], |slot| self.settings.faces_of(slot));
+        if !faces.is_empty() {
+            let side = |&mrad: &i32| probe_robot::TransferSide {
+                angle_rad: f64::from(mrad) / 1_000.0,
+            };
+            docking.sides = faces.iter().map(side).collect();
+        }
+        docking
+    }
+
+    /// Whether the robot carries payloads in slots its tasks name.
+    pub(crate) fn names_slots(&self) -> bool {
+        !self.identity.slots.is_empty()
     }
 
     /// Refuses equipment work whose protocol cannot run, moves payloads only the
@@ -1958,7 +2090,7 @@ impl Link {
                 "equipment.protocol: needs {needs}, which this robot lacks"
             ));
         }
-        if step.direction.is_some() && !self.identity.senses_load {
+        if step.direction.is_some() && !self.senses_load(step.slot.as_deref()) {
             return Err(
                 "equipment.protocol: trades signals, and a transfer over them ends on a \
                  load sensor of the robot's own, which this robot lacks"
@@ -2311,18 +2443,20 @@ impl Link {
         on_it
     }
 
-    /// What the robot's load sensor reads now, for the work offered next: a pick while
-    /// the robot carries a payload, or a drop while it carries none, is refused
-    /// before the robot moves. A robot without a load sensor cannot tell, and its
+    /// What the load sensor of the slot `slot` reads now, for the work offered next: a
+    /// pick into a slot that holds a payload, or a drop from one that holds none, is
+    /// refused before the robot moves. A slot without a load sensor cannot tell, and its
     /// work is not judged on it.
     ///
-    /// Once it reads empty on a robot with no work, the robot docks by the model's values
-    /// that waited for that.
-    pub fn sense_load(&mut self, load: Option<bool>) {
+    /// Once the last reads empty on a robot with no work, the robot docks by the model's
+    /// values that waited for that.
+    pub fn sense_load(&mut self, slot: Option<&str>, load: Option<bool>) {
         let carried = self.carries();
-        self.load = load;
-        // What it read last holds while it cannot tell.
-        self.laden = load.unwrap_or(self.laden);
+        if let Some(aboard) = self.aboard_in(slot) {
+            aboard.load = load;
+            // What it read last holds while it cannot tell.
+            aboard.laden = load.unwrap_or(aboard.laden);
+        }
         if carried && !self.carries() && !self.works() {
             self.dock_by_model();
         }
@@ -2346,29 +2480,43 @@ impl Link {
         self.judged.as_deref().copied()
     }
 
-    /// The transfer of a handshake begins: whichever way it goes and however it ends, a
-    /// payload may be aboard until the robot knows better, and what its sensor read
-    /// before no longer tells.
-    pub fn transfer_begins(&mut self) {
-        self.load = None;
-        self.laden = true;
+    /// What the robot knows of the load in the slot `slot`.
+    fn aboard_in(&mut self, slot: Option<&str>) -> Option<&mut Aboard> {
+        let mut aboard = self.aboard.iter_mut();
+        aboard.find(|aboard| aboard.slot.as_deref() == slot)
     }
 
-    /// A transfer in `direction` ended well.
-    pub fn transferred(&mut self, direction: TransferDirection) {
-        self.load = None;
-        self.laden = direction == TransferDirection::Receive;
+    /// The transfer of a handshake for the slot `slot` begins: whichever way it goes and
+    /// however it ends, a payload may be in it until the robot knows better, and what its
+    /// sensor read before no longer tells. What the robot knows of its other slots stands.
+    pub fn transfer_begins(&mut self, slot: Option<&str>) {
+        self.moved(slot, true);
     }
 
-    /// What became of reading the payload take `run` took on, for the state frames to
-    /// carry. Returns `false`, keeping nothing, when the robot is no longer on that take.
-    pub fn scanned(&mut self, run: Run, read: PayloadRead) -> bool {
+    /// A transfer of the slot `slot` in `direction` ended well.
+    pub fn transferred(&mut self, slot: Option<&str>, direction: TransferDirection) {
+        self.moved(slot, direction == TransferDirection::Receive);
+    }
+
+    /// The payload of the slot `slot` moved since its sensor was read, and left it `laden`
+    /// or empty.
+    fn moved(&mut self, slot: Option<&str>, laden: bool) {
+        if let Some(aboard) = self.aboard_in(slot) {
+            aboard.load = None;
+            aboard.laden = laden;
+        }
+    }
+
+    /// What became of reading the payload take `run` took on in the slot `slot`, for the
+    /// state frames to carry. Returns `false`, keeping nothing, when the robot is no longer
+    /// on that take.
+    pub fn scanned(&mut self, run: Run, slot: Option<String>, read: PayloadRead) -> bool {
         let on_it = self.on(run);
         if on_it {
             self.last_scan = Some(scan_report_to_pb(&ScanReport {
                 task_id: run.task,
                 attempt: self.attempt,
-                slot: None,
+                slot,
                 id: read.id,
                 source: read.source,
                 tries: read.tries,
@@ -2394,6 +2542,13 @@ impl Link {
     /// dock, as one started there, drives out of it only with the device at rest.
     pub fn sense_device(&mut self, moves: bool) {
         self.device_moves = moves;
+    }
+
+    /// Whether the robot stands docked where its last work ended well, with neither people
+    /// nor an emergency stop at it since: only then does another transfer start there. One
+    /// started since does not know of that work.
+    pub fn sense_left_docked(&mut self, left: bool) {
+        self.left_docked = left;
     }
 
     /// What the fleet's cancel sets to stop the charge the handshake under way runs.
@@ -2677,6 +2832,15 @@ fn mode_to_pb(mode: RobotModeState) -> pb::OperatingMode {
         // robot out of work.
         _ => pb::OperatingMode::Unspecified,
     }
+}
+
+/// What the sensor of each slot reads, as reported.
+fn slot_loads_to_pb(slots: &[(String, probe_robot::Load)]) -> Vec<pb::SlotLoad> {
+    let slots = slots.iter().map(|(slot, load)| pb::SlotLoad {
+        slot: slot.clone(),
+        load: load_to_pb(load.reported()).into(),
+    });
+    slots.collect()
 }
 
 /// A layout slot as reported: present, and empty when the robot holds nothing
