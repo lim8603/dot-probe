@@ -429,10 +429,11 @@ impl FleetCore {
         let Some(mission) = self.mission_of_task(hold_id) else {
             return;
         };
+        let stage = self.stage_of(&[mission]);
         if self.stop_mission(mission).is_err() {
             return;
         }
-        self.release_cancelled_mission(mission);
+        self.release_cancelled_mission(mission, stage);
         tracing::info!(%mission, "software update cancelled: the robot returns to the pool");
     }
 

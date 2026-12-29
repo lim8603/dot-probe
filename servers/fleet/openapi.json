@@ -1107,7 +1107,7 @@
     "/missions/{id}/hold": {
       "post": {
         "tags": [],
-        "summary": "`POST /missions/{id}/hold` — a person has work held whose payload is, or may be, aboard a\nrobot that is not at it, or is not heard. It does not go on by itself then: it is resumed,\nsent elsewhere or settled. Where a robot not heard meanwhile comes back with the drop done,\nthe order ends all the same as failed (`operator_cancel`), its payload at the destination.\nAny access token.",
+        "summary": "`POST /missions/{id}/hold` — a person has work held whose payload is, or may be, aboard a\nrobot that is not at it, or is not heard. It does not go on by itself then: it is resumed,\nsent elsewhere or settled. Where a robot not heard meanwhile comes back with the drop done,\nthe order ends all the same as failed (`held_by_person`), its payload at the destination.\nAny access token.",
         "operationId": "hold_mission_doc",
         "parameters": [
           {
@@ -4519,7 +4519,7 @@
               "string",
               "null"
             ],
-            "description": "Why the order or mission of an event that says one ended did so, by the codes of\n[`OrderEndingCount::end_reason`] and `payload_unread`, which the upstream is not told\nof. Absent for any other event, a plain completion, and an end the fleet has no code\nfor: `detail` alone says that."
+            "description": "Why the order or mission of an event that says one ended did so, by the codes of\n[`OrderEndingCount::end_reason`]. Absent for any other event, a plain completion, and an end the fleet has no code\nfor: `detail` alone says that."
           },
           "kind": {
             "type": "string",
@@ -4934,7 +4934,7 @@
           },
           "cause": {
             "type": "string",
-            "description": "What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·\n`upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·\n`solution_stop` · `operator_cancel` · `restart_suspect` · `payload_mismatch` ·\n`payload_unread`."
+            "description": "What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·\n`upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·\n`solution_stop` · `operator_cancel` · `held_by_person` (a person had it held, not\ncancelled) · `restart_suspect` · `payload_mismatch` · `payload_unread`."
           },
           "evidence": {
             "type": [
@@ -5843,7 +5843,7 @@
               "string",
               "null"
             ],
-            "description": "Why it ended (`task_failed`, `emergency_stop`, `settled_by_person`, …);\nabsent for a plain completion."
+            "description": "Why it ended (`task_failed`, `emergency_stop`, `settled_by_person`, …);\nabsent for a plain completion. The fleet's own reason: `held_by_person`, which the\nupstream hears as cancelled by an operator, and `payload_unread`, which it is not told,\nare among them. An order that ended before the fleet kept those has the one the\nupstream heard, or none."
           },
           "orders": {
             "type": "integer",

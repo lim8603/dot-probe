@@ -511,6 +511,13 @@ impl WorldContext {
     /// [`Self::starts`] for a move `bound` where it says, each with the start
     /// node of the link the robot leaves by it; `None` for the node it has
     /// reached. None for a robot that is not localized: it sets off from nowhere.
+    ///
+    /// A way to a dock begins at the dock's entry node, where a robot starts its handshake. One
+    /// that stands past it, on the link in, as a robot stopped on its way out does, has only
+    /// the way back out to that node. That holds up to the arrival radius of either node, with
+    /// none of the slack [`Self::node_at`] gives: from there on the robot reads itself in the
+    /// dock. A robot that does not join links is let drive on: it docks its own way. See
+    /// ADR-094.
     pub(super) fn exits(
         &self,
         input: &RobotInput,
@@ -519,24 +526,63 @@ impl WorldContext {
         let Some((x, y)) = input.place_now() else {
             return Vec::new();
         };
-        if let Some(node) = self.node_at(x, y) {
-            return vec![(node.to_owned(), 0.0, None)];
+        let at_node = || self.node_at(x, y).map(|node| (node.to_owned(), 0.0, None));
+        let into_dock = match bound {
+            Bound::To(goal) if joins_links(input) => self.dock_at(goal).map(|(at, _)| at),
+            _ => None,
+        };
+        if into_dock.is_none()
+            && let Some(node) = at_node()
+        {
+            return vec![node];
         }
-        match self.graph.departure(
+        let departure = self.graph.departure(
             x,
             y,
             input.theta,
             self.graph.node_arrival_radius(),
             ON_LINK_HEADING_TOLERANCE_RAD,
             joins_links(input),
-        ) {
+        );
+        let in_dock = into_dock
+            .zip(departure.as_ref())
+            .is_some_and(|(dock, departure)| self.leaves_dock(dock, departure));
+        if !in_dock && let Some(node) = at_node() {
+            return vec![node];
+        }
+        match departure {
             Some(Departure::AtNode(node)) => vec![(node, 0.0, None)],
             Some(Departure::OnLink(exits)) => exits
                 .into_iter()
+                .filter(|exit| Some(exit.to.as_str()) != into_dock)
                 .filter(|exit| self.may_drive_on(input, (x, y), &exit.from, &exit.to, bound))
                 .map(|exit| (exit.to, exit.left, Some(exit.from)))
                 .collect(),
             None => Vec::new(),
+        }
+    }
+
+    /// Whether a robot that can set off by `departure` stands in the dock of the contact node
+    /// `dock`: on the link out of it, past the arrival radius of the entry node it leads to.
+    fn leaves_dock(&self, dock: &str, departure: &Departure) -> bool {
+        let Departure::OnLink(exits) = departure else {
+            return false;
+        };
+        exits.iter().filter(|exit| exit.from == dock).any(|exit| {
+            let entry = self.graph.get_node(&exit.to);
+            let radius = entry.and_then(|node| node.arrival_radius);
+            exit.left > radius.unwrap_or_else(|| self.graph.node_arrival_radius())
+        })
+    }
+
+    /// Whether `input`'s robot, bound for the dock `goal` lies in, stands at no node it could
+    /// begin its work from as it is: on a link, or where it can set off by none. Never one
+    /// that does not join links: it docks its own way.
+    pub(super) fn off_the_nodes_of_its_dock(&self, input: &RobotInput, goal: &str) -> bool {
+        let goal = self.ports.node_of(goal);
+        joins_links(input) && self.dock_at(goal).is_some() && {
+            let exits = self.exits(input, Bound::To(goal));
+            exits.iter().all(|(_, _, from)| from.is_some())
         }
     }
 
@@ -1869,5 +1915,9 @@ impl Reach {
     }
 }
 
+#[cfg(test)]
+mod dock_shared_tests;
+#[cfg(test)]
+mod dock_start_tests;
 #[cfg(test)]
 mod tests;

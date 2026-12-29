@@ -471,7 +471,7 @@ message OrderStatus {
   repeated string linked_mission_ids = 4;
   string error_message = 5;
   RejectionReason rejection_reason = 6;  // state == ORDER_REJECTED 일 때만
-  CancelKind cancel_kind = 7;            // state == ORDER_CANCELLED 일 때만
+  CancelKind cancel_kind = 7;            // state == ORDER_CANCELLED 일 때만 · BEFORE_START = 로봇에 나간 일이 없음(주문이 로봇을 지정했어도) · 답을 못 받은 지시는 나간 것으로 봄
   uint64 seq = 9;                // 관제 원장 순번(ADR-077) · 재시작을 넘어 증가 · 0 = 원장 밖
   EndReason end_reason = 10;     // 끝난 까닭(TASK-169 §3-b) · 보통 완료 · 거절에는 없음
   PayloadLocation payload_location = 11; // 끝났을 때, 그리고 취소를 거절한 답에 짐의 위치 · 접수 거절에는 없음 · 출발지와 목적지의 target 은 받기와 놓기의 포트(그 앞뒤로 로봇이 간 곳이 아님)
@@ -1249,7 +1249,7 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | `OrderCancelled` | 취소한 까닭(`upstream_cancel` · `operator_cancel` · `solution_stop` · `world_swap` …). `detail` 은 `BeforeStart` · `InFlight` |
 | `OrderCompleted` · `MissionCompleted` | 사람이 목적지로 옮겨 정리했으면 `settled_by_person` · 보통의 완료에는 없음 |
 
-코드는 `GET /orders/endings` 의 `end_reason` 과 같다. 하나만 더 있다: `payload_unread`(운반물 ID 를 읽지 못해 보류된 채 끝남)는 상위에 알리지 않아 주문 원장에는 비어 있다. 사람이 목적지가 아닌 곳으로 정리한 끝의 코드는 보류한 까닭이고, 사람이 정리했다는 말은 `detail` 에만 있다. 없는 경우 = 접수 처리 중의 실패(`detail` 만) · 거절(`OrderRejected` 의 `detail` 이 까닭의 이름) · 이 칸이 생기기 전에 적힌 줄.
+코드는 `GET /orders/endings` 의 `end_reason`(주문 원장)과 같다. 관제의 까닭이라 상위가 듣는 `END_REASON_*` 보다 둘이 더 있다: `held_by_person`(사람이 예외 대기로 옮긴 뒤 끝남 · 상위에는 `END_REASON_OPERATOR_CANCEL`)과 `payload_unread`(운반물 ID 를 읽지 못해 보류된 채 끝남 · 상위에는 까닭 없음). 이 둘을 두기 전에 끝난 주문의 원장에는 상위가 들은 것이 그대로 있다(앞은 `operator_cancel` · 뒤는 비어 있음). `held_by_person` 은 `GET /missions/held` 의 `cause` 로도 나온다. 사람이 목적지가 아닌 곳으로 정리한 끝의 코드는 보류한 까닭이고, 사람이 정리했다는 말은 `detail` 에만 있다. 없는 경우 = 접수 처리 중의 실패(`detail` 만) · 거절(`OrderRejected` 의 `detail` 이 까닭의 이름) · 이 칸이 생기기 전에 적힌 줄.
 
 ---
 

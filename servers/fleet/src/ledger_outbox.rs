@@ -733,8 +733,9 @@ impl Batch {
                 // carries its cause and the payload's place too, but the order
                 // may still resume and complete: those stay in the event only.
                 if patch.terminal {
-                    if let Some(reason) = report.end_reason {
-                        patch.end_reason = Some(snake_name(&reason));
+                    let told = || report.end_reason.map(|reason| snake_name(&reason));
+                    if let Some(reason) = report.fleet_reason.clone().or_else(told) {
+                        patch.end_reason = Some(reason);
                     }
                     if let Some(location) = &report.payload_location {
                         let grounds = report.payload_grounds.as_ref();
@@ -1313,6 +1314,23 @@ mod tests {
         assert!(patch.terminal);
         assert_eq!(patch.end_reason.as_deref(), Some("task_failed"));
         assert!(patch.payload_location.is_some());
+    }
+
+    /// The row keeps the fleet's own reason, where the upstream hears a coarser one or none.
+    #[test]
+    fn a_row_keeps_the_reason_the_fleet_has() {
+        for (told, own) in [
+            (Some(HostEndReason::OperatorCancel), "held_by_person"),
+            (None, "payload_unread"),
+        ] {
+            let ended = OrderStatusReport::new("MES-1", Uuid::nil(), HostOrderState::Failed, 0)
+                .with_ending(told, None)
+                .with_fleet_reason(Some(own.to_owned()));
+            let mut batch = Batch::default();
+            batch.push(Message::Report(Box::new(ended)));
+            let patch = &batch.rows[&Uuid::nil()];
+            assert_eq!(patch.end_reason.as_deref(), Some(own));
+        }
     }
 
     /// The ledger keeps what says where the payload ended up beside the place, and writes a

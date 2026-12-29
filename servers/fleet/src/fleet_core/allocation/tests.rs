@@ -1116,3 +1116,31 @@ fn why_an_order_began_to_fail_is_kept_across_a_restart() {
     );
     assert_eq!(report.end_reason, Some(HostEndReason::TaskFailed));
 }
+
+/// A robot on the link into a dock backs out to the entry node before it comes in, so the time
+/// it is chosen by for work there counts that way: it grows with how far in the robot stands.
+/// A robot at the entry node only comes in, and the time to any other place is as it was.
+#[test]
+fn the_time_to_a_dock_from_within_counts_the_way_back_out() {
+    use super::super::tests::{core_at_dock, with_drive_said};
+
+    let mut core = core_at_dock();
+    let robot = Uuid::new_v4();
+    let mut ms = |place: &str, x: f64| {
+        let at = with_drive_said(loader(robot, x), true, false);
+        let robots = core.gather_robot_views(std::slice::from_ref(&at));
+        let tasks = [super::super::TaskView {
+            task_id: Uuid::new_v4(),
+            required_capabilities: Vec::new(),
+            place: Some(place.to_owned()),
+        }];
+        let estimates = core.estimate(&tasks, &robots, &[at]);
+        estimates.first().map(|e| e.robots[0].1).expect("a way")
+    };
+    let entry = ms("P-DOCK", 20.0);
+    let (near, far) = (ms("P-DOCK", 20.5), ms("P-DOCK", 21.0));
+    assert!(entry < near && near < far, "{entry} < {near} < {far}");
+    let just_past = ms("P-DOCK", 20.22);
+    assert!(entry < just_past && just_past < near, "{just_past}");
+    assert!(ms("A", 20.5) < ms("A", 21.0));
+}
