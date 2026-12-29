@@ -1251,6 +1251,23 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 
 코드는 `GET /orders/endings` 의 `end_reason`(주문 원장)과 같다. 관제의 까닭이라 상위가 듣는 `END_REASON_*` 보다 둘이 더 있다: `held_by_person`(사람이 예외 대기로 옮긴 뒤 끝남 · 상위에는 `END_REASON_OPERATOR_CANCEL`)과 `payload_unread`(운반물 ID 를 읽지 못해 보류된 채 끝남 · 상위에는 까닭 없음). 이 둘을 두기 전에 끝난 주문의 원장에는 상위가 들은 것이 그대로 있다(앞은 `operator_cancel` · 뒤는 비어 있음). `held_by_person` 은 `GET /missions/held` 의 `cause` 로도 나온다. 사람이 목적지가 아닌 곳으로 정리한 끝의 코드는 보류한 까닭이고, 사람이 정리했다는 말은 `detail` 에만 있다. 없는 경우 = 접수 처리 중의 실패(`detail` 만) · 거절(`OrderRejected` 의 `detail` 이 까닭의 이름) · 이 칸이 생기기 전에 적힌 줄.
 
+#### 5.3.9 신호 지도 (ADR-110 D5)
+
+로봇이 보고한 무선 신호와 보고가 끊긴 자리를 2 m 칸으로 모은 지도. 읽기 = 로그인한 누구나 · 관제의 판정(교통 · 할당 · 속도)은 이 값을 읽지 않는다. 정본 = `servers/fleet/openapi.json`.
+
+| 경로 | 답 |
+|---|---|
+| `GET /signal/cells` | 칸마다의 값과 등급 — 나쁜 칸부터 · 최대 20,000 칸(`total_cells` 가 더 크면 좋은 칸이 빠진 것) |
+| `GET /signal/zones` | 맞닿은 `dead` 칸을 묶은 음영 구역 — 끊김이 많은 것부터 · 최대 200(`total_zones`) |
+| `GET /signal/drops` | 끊김 하나하나 — 새것부터 · `limit` 1 – 2000(기본 500) · 더 있으면 `more` |
+
+- **거르기** = `days`(오늘까지의 날수 · UTC 날 · 기본 7 · 1 – 보존 날수) · `medium`(`wifi` · `cellular` · `unknown` · 빼면 전부 — 매체마다 줄이 따로 온다). 읽지 못하는 값은 `400`. 원장에 아직 못 닿으면 `503` `fleet.ledger_not_reached`. 켠 배치가 없으면 `200` 에 빈 목록과 `map_id: null`.
+- **켠 배치의 지도(`window.map_id`)에서 모은 것만 답한다.** 칸은 지도의 좌표라, 같은 지도 위에서 배치를 고쳐도 값은 이어진다. 다른 지도의 배치로 바꾸면 그 지도의 것만 나오고, 되돌리면 앞의 것이 다시 나온다.
+- **등급** = 하위 10 % 신호(`low_dbm`)를 `/config/comms` 의 약전계 문턱(`weak_wifi_dbm` · `weak_cellular_dbm`)에 댄 것: 문턱 이상 `good` · 아래 `weak` · 5 dB 넘게 아래 `bad` · 15 dB 넘게 아래 `dead`. 신호와 상관없이, 끊김이 세 번 이상이고 그 칸에서 보낸 시간의 10 % 이상을 끊겨 있었으면 `dead`. 신호를 말한 로봇이 없으면 `unknown` 이고, 로봇이 간 적이 없는 칸은 목록에 없다 — 둘 다 「약함」이 아니다.
+- **늦음** — 모은 것은 10 분마다 더해지고(`window.every_secs`), 같은 물음은 1 분 동안 같은 답을 준다. 관제가 갑자기 죽거나 넘어가면 아직 더하지 못한 것(최대 10 분)은 잃는다.
+- 새 음영 구역이 생기면 운영 이력에 사건 한 줄이 선다(`signal_dead_zone_found` · 인자 `medium` · `x` · `y` · `area_m2` · 알람이 아니다).
+- 표 = `ledger.signal_cells`(지도 · 칸 크기 · UTC 날 · 매체 · 칸마다 한 줄) · `ledger.link_drops`. 둘 다 90 일 뒤에 지운다. 주기 · 칸 크기 · 보존은 호스트의 환경 변수다(`FLEET_SIGNAL_MAP_MINUTES` · `FLEET_SIGNAL_CELL_M` · `FLEET_SIGNAL_RETENTION_DAYS` · `deploy/README.md`).
+
 ---
 
 ## 6. WebSocket 계약 (클라이언트 ↔ 서버)

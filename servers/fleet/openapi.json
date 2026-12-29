@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, `/missions/{id}/hold` has one held whose robot is not at it, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them, `/missions/{id}/payload-id` says which payload one of them has and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099), `/robots/{id}/settings` what it makes of the settings its model sets (ADR-088) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/robots/{id}/estop` stops one robot, `/estop/release` releases an emergency stop and `/estop/resume` lets the robots go on (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, `/missions/{id}/hold` has one held whose robot is not at it, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them, `/missions/{id}/payload-id` says which payload one of them has and `/orders/endings` counts how orders ended (TASK-169); `/signal/*` maps the robots' wireless signal and where it breaks off (ADR-110); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099), `/robots/{id}/settings` what it makes of the settings its model sets (ADR-088) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/robots/{id}/estop` stops one robot, `/estop/release` releases an emergency stop and `/estop/resume` lets the robots go on (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
     "license": {
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
@@ -2605,6 +2605,261 @@
           },
           "503": {
             "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/signal/cells": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /signal/cells` — how good the robots' wireless is over the floor the fleet runs on, cell\nby cell and medium: a map to look at, by which nothing is decided (ADR-110). Any access token.",
+        "description": "Added to every few minutes, and read anew at most once a minute.",
+        "operationId": "signal_cells_doc",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "description": "UTC days up to today, today counted; 7 when absent, at most as many as are kept (90 unless the host set another)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "medium",
+            "in": "query",
+            "description": "Only what was gathered over this medium; every one when absent",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SignalMedium"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The cells, the worst first, at most 20000.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalCells"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A parameter that does not parse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The query failed or took too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The order ledger is off or not reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/signal/drops": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /signal/drops` — where and when robots' reports broke off, the newest first (ADR-110).\nAny access token.",
+        "operationId": "signal_drops_doc",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "description": "UTC days up to today, today counted; 7 when absent, at most as many as are kept (90 unless the host set another)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "medium",
+            "in": "query",
+            "description": "Only what was gathered over this medium; every one when absent",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SignalMedium"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Max drops (default 500, clamped to 1..=2000)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link drops, the newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalDrops"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A parameter that does not parse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The query failed or took too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The order ledger is off or not reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/signal/zones": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /signal/zones` — the dead zones: cells that touch where the robots' reports break off or\nthe signal is too weak for a link to hold (ADR-110). Any access token.",
+        "operationId": "signal_zones_doc",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "description": "UTC days up to today, today counted; 7 when absent, at most as many as are kept (90 unless the host set another)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "medium",
+            "in": "query",
+            "description": "Only what was gathered over this medium; every one when absent",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SignalMedium"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The zones, the one with the most drops first, at most 200.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignalZones"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A parameter that does not parse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The query failed or took too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The order ledger is off or not reached",
             "content": {
               "application/json": {
                 "schema": {
@@ -7591,6 +7846,396 @@
           "aboard": {
             "type": "boolean",
             "description": "`true`: a payload is aboard, and the robot takes only work pinned to\nit. `false`: the robot is empty and takes any work."
+          }
+        }
+      },
+      "SignalCell": {
+        "type": "object",
+        "description": "One cell of the signal map, over one medium.",
+        "required": [
+          "x",
+          "y",
+          "medium",
+          "grade",
+          "samples",
+          "drops",
+          "drop_ms",
+          "last_ms"
+        ],
+        "properties": {
+          "drop_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long they lasted together, in ms.",
+            "minimum": 0
+          },
+          "drops": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Link drops that began in the cell.",
+            "minimum": 0
+          },
+          "grade": {
+            "$ref": "#/components/schemas/SignalGrade"
+          },
+          "last_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The last sample or drop, in ms since the Unix epoch.",
+            "minimum": 0
+          },
+          "low_dbm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "A tenth of them lies under it, dBm: what the grade goes by. `null` as above."
+          },
+          "median_dbm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Half the signal samples lie under it, dBm, to about 5 dB (Wi-Fi: the RSSI, cellular:\nthe RSRP). `null` where no robot said how strong it was."
+          },
+          "median_quality_db": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Half the quality samples lie under it, dB (Wi-Fi: the SNR, cellular: the SINR). `null`\nwhere no robot said."
+          },
+          "medium": {
+            "$ref": "#/components/schemas/SignalMedium"
+          },
+          "samples": {
+            "type": "integer",
+            "format": "int64",
+            "description": "About one for each second a robot was heard from the cell.",
+            "minimum": 0
+          },
+          "x": {
+            "type": "number",
+            "format": "double",
+            "description": "The middle of the cell, map metres."
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "SignalCells": {
+        "type": "object",
+        "description": "`GET /signal/cells` response: how good the wireless is, cell by cell.",
+        "required": [
+          "window",
+          "total_cells",
+          "cells"
+        ],
+        "properties": {
+          "cells": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignalCell"
+            },
+            "description": "The worst grade first. A cell no robot was in is not listed: nothing is known of it."
+          },
+          "total_cells": {
+            "type": "integer",
+            "description": "How many cells there are; more than `cells` holds where the best were left out.",
+            "minimum": 0
+          },
+          "window": {
+            "$ref": "#/components/schemas/SignalWindow"
+          }
+        }
+      },
+      "SignalDrop": {
+        "type": "object",
+        "description": "A gap in one robot's reports.",
+        "required": [
+          "robot_id",
+          "started_ms",
+          "duration_ms",
+          "from_x",
+          "from_y",
+          "to_x",
+          "to_y",
+          "medium"
+        ],
+        "properties": {
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "from_x": {
+            "type": "number",
+            "format": "double",
+            "description": "Where the robot was last heard, map metres."
+          },
+          "from_y": {
+            "type": "number",
+            "format": "double"
+          },
+          "medium": {
+            "$ref": "#/components/schemas/SignalMedium",
+            "description": "What it was connected over before the gap."
+          },
+          "robot_id": {
+            "type": "string"
+          },
+          "signal_dbm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The signal it reported last before the gap, dBm; `null` where it said none."
+          },
+          "started_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the robot was last heard before it, in ms since the Unix epoch.",
+            "minimum": 0
+          },
+          "to_x": {
+            "type": "number",
+            "format": "double",
+            "description": "Where it was heard again, map metres."
+          },
+          "to_y": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "SignalDrops": {
+        "type": "object",
+        "description": "`GET /signal/drops` response: where robots' reports broke off, on the map the fleet runs\non. The gap of a robot that was started anew is not among them: it was off.",
+        "required": [
+          "days",
+          "from_ms",
+          "more",
+          "drops"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "UTC days up to today, today counted.",
+            "minimum": 0
+          },
+          "drops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignalDrop"
+            },
+            "description": "The newest first."
+          },
+          "from_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Where they start, in ms since the Unix epoch.",
+            "minimum": 0
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Whether there are older ones than those listed."
+          }
+        }
+      },
+      "SignalGrade": {
+        "type": "string",
+        "description": "How good the wireless is in a cell, worst first.",
+        "enum": [
+          "dead",
+          "bad",
+          "weak",
+          "unknown",
+          "good"
+        ]
+      },
+      "SignalMedium": {
+        "type": "string",
+        "description": "What a robot is connected over.",
+        "enum": [
+          "wifi",
+          "cellular",
+          "unknown"
+        ]
+      },
+      "SignalWindow": {
+        "type": "object",
+        "description": "What of the signal map an answer was read from (ADR-110).",
+        "required": [
+          "days",
+          "from_ms",
+          "cell_m",
+          "every_secs"
+        ],
+        "properties": {
+          "cell_m": {
+            "type": "number",
+            "format": "double",
+            "description": "The side of a cell, in metres."
+          },
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "UTC days up to today, today counted.",
+            "minimum": 0
+          },
+          "every_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How often what was gathered is added to the map, in seconds.",
+            "minimum": 0
+          },
+          "from_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Where they start, in ms since the Unix epoch.",
+            "minimum": 0
+          },
+          "last_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The last one written to the map; `null` where there is none.",
+            "minimum": 0
+          },
+          "map_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The map of the layout the fleet runs on; `null` while it has none. Only what was\ngathered on this map is told, whichever of its layouts the fleet ran on then."
+          },
+          "observed_since_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The first sample or link drop within them; `null` where there is none. Later than\n`from_ms` on a map newer than the days asked for.",
+            "minimum": 0
+          }
+        }
+      },
+      "SignalZone": {
+        "type": "object",
+        "description": "One dead zone, of one medium.",
+        "required": [
+          "medium",
+          "x",
+          "y",
+          "min_x",
+          "min_y",
+          "max_x",
+          "max_y",
+          "area_m2",
+          "drops",
+          "drop_ms",
+          "drops_per_hour",
+          "robots"
+        ],
+        "properties": {
+          "area_m2": {
+            "type": "number",
+            "format": "double"
+          },
+          "drop_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long they lasted together, in ms.",
+            "minimum": 0
+          },
+          "drops": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Link drops that began in it. 0 for one that is dead by its signal alone.",
+            "minimum": 0
+          },
+          "drops_per_hour": {
+            "type": "number",
+            "format": "double",
+            "description": "`drops` over the hours since the window's `observed_since_ms`, one hour at least."
+          },
+          "low_dbm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The weakest `low_dbm` of its cells; `null` where no robot said how strong it was."
+          },
+          "max_x": {
+            "type": "number",
+            "format": "double"
+          },
+          "max_y": {
+            "type": "number",
+            "format": "double"
+          },
+          "medium": {
+            "$ref": "#/components/schemas/SignalMedium"
+          },
+          "min_x": {
+            "type": "number",
+            "format": "double",
+            "description": "The box around it, map metres."
+          },
+          "min_y": {
+            "type": "number",
+            "format": "double"
+          },
+          "robots": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Robots those drops were of.",
+            "minimum": 0
+          },
+          "x": {
+            "type": "number",
+            "format": "double",
+            "description": "The middle of its cells, map metres."
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "SignalZones": {
+        "type": "object",
+        "description": "`GET /signal/zones` response: the dead cells that touch, joined.",
+        "required": [
+          "window",
+          "total_zones",
+          "zones"
+        ],
+        "properties": {
+          "total_zones": {
+            "type": "integer",
+            "description": "How many zones there are; more than `zones` holds where the least were left out.",
+            "minimum": 0
+          },
+          "window": {
+            "$ref": "#/components/schemas/SignalWindow"
+          },
+          "zones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignalZone"
+            },
+            "description": "The most link drops first, then the largest."
           }
         }
       },
