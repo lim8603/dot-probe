@@ -799,10 +799,12 @@ impl FleetCore {
                 "" => {}
                 CARRIED_ON => message.push_str(": it is carried on all the same"),
                 PUT_AWAY => {
+                    // Writing to a string never fails.
                     let _ = write!(message, ": it is put away at {}", said("put_away_at"));
                 }
                 why => {
                     let port = said("put_away_at");
+                    // Writing to a string never fails.
                     let _ = write!(message, ": it cannot be put away at `{port}` ({why})");
                 }
             }

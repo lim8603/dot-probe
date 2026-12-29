@@ -3577,6 +3577,7 @@ fn tell_payload(robot: &mut Robot<'_>, commands: &Commands, work: &PortWork) {
     if work.landed()
         && let Some(landed) = robot.payload_landed.take()
     {
+        // Nobody listens where the work asks for no reading of the payload.
         let _ = landed.send(());
     }
 }
