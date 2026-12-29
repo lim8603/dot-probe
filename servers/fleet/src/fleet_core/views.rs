@@ -2,10 +2,11 @@
 //! carries.
 
 use super::{
-    AboardPayload, CapabilityId, Dock, FleetCore, HashMap, HashSet, HostOrder, LoadAboard, Mission,
-    MissionId, MissionState, OrderIntent, PayloadBusy, PayloadJudgement, PayloadMark, RobotInput,
-    RobotView, SOFTWARE_UPDATE, SlotLeft, SlotMark, StepKind, Task, TaskId, TaskSpec, TaskState,
-    TaskView, TransferDirection, Uuid, WorldContext, dock_fit, may_be_sent, payload_fit,
+    AboardPayload, CapabilityId, Dock, FleetCore, HashMap, HashSet, HostOrder, LearnedSince,
+    LoadAboard, Mission, MissionId, MissionState, OrderIntent, PayloadBusy, PayloadJudgement,
+    PayloadMark, RobotInput, RobotView, SOFTWARE_UPDATE, SlotLeft, SlotMark, StepKind, Task,
+    TaskId, TaskSpec, TaskState, TaskView, TransferDirection, Uuid, WorldContext, dock_fit,
+    may_be_sent, payload_fit,
 };
 
 impl FleetCore {
@@ -70,6 +71,30 @@ impl FleetCore {
             .chain(self.robots_laden_by_slot())
         {
             judged.insert(robot, PayloadJudgement::Present);
+        }
+        judged
+    }
+
+    /// [`payload_judgements`](Self::payload_judgements) for the screen: of a robot that works
+    /// by slots, what its slots say, present with a payload in any, absent only with every
+    /// slot known to be empty. The other leaves a robot with a slot not known to be empty
+    /// free to take work: one whose slots have no sensors would get none otherwise.
+    #[must_use]
+    pub fn payloads_shown(&self) -> HashMap<Uuid, PayloadJudgement> {
+        use PayloadJudgement::{Absent, Present, Unknown};
+        let mut judged = self.payload_judgements();
+        for &robot in self.decks.keys() {
+            let deck = self.deck_of(robot);
+            let shown = if deck.iter().all(|slot| slot.judgement == Absent) {
+                Absent
+            } else if judged.get(&robot) == Some(&Present)
+                || deck.iter().any(|slot| slot.judgement == Present)
+            {
+                Present
+            } else {
+                Unknown
+            };
+            judged.insert(robot, shown);
         }
         judged
     }
@@ -245,23 +270,22 @@ impl FleetCore {
             let aboard = step.task_type() == "pick";
             let confirmed = !aboard && step.is_signalled();
             let order = self.order_of_mission(mission_id.as_uuid());
-            if let Some(slot) = step.slot().map(str::to_owned) {
-                let known = |id| (self.payload_type_of(id), self.payload_in_hand(id, robot));
-                let (payload_type, payload_id) = Some(mission_id)
-                    .filter(|_| aboard)
-                    .map_or((None, None), known);
+            let slot = step.slot().map(str::to_owned);
+            if !aboard {
+                let hand = self.in_hand(mission_id, robot).through(slot);
+                self.remember_off(robot, hand, order, confirmed);
+            } else if let Some(slot) = slot {
                 let left = SlotLeft {
                     aboard,
                     confirmed,
-                    payload_type,
-                    payload_id,
+                    payload_type: self.payload_type_of(mission_id),
+                    payload_id: self.payload_in_hand(mission_id, robot),
                 };
                 self.remember_in_slot(robot, &slot, left, order);
-                return;
-            }
-            self.remember_payload(robot, aboard, order, confirmed);
-            if aboard {
+            } else {
+                // First, as the change goes to the ledger with it.
                 self.remember_which(mission_id, robot);
+                self.remember_payload(robot, true, order, false);
             }
         }
     }
@@ -272,7 +296,9 @@ impl FleetCore {
     ///
     /// Evidence lost is a change too, though the robot was empty before and
     /// after: the ledger's last row would otherwise still be the person's word,
-    /// read back on a restart as evidence the work since has overtaken.
+    /// read back on a restart as evidence the work since has overtaken. With it goes that of
+    /// every slot: nobody can say which was worked. Of a robot kept by slot a row is written
+    /// each time, as a ledger yet to be reached may hold what the fleet does not know of.
     pub(super) fn remember_payload(
         &mut self,
         robot: Uuid,
@@ -280,6 +306,9 @@ impl FleetCore {
         order: Option<Uuid>,
         confirmed: bool,
     ) {
+        self.learn(robot, LearnedSince::Handover);
+        let kept_by_slot = self.is_kept_by_slot(robot);
+        let slots = self.lose_slot_evidence(robot);
         let lost_evidence = if !aboard && confirmed {
             self.confirmed_empty.insert(robot);
             false
@@ -292,14 +321,14 @@ impl FleetCore {
             self.aboard_ids.remove(&robot);
             self.laden.remove(&robot)
         };
-        if (changed || lost_evidence)
+        if (changed || lost_evidence || kept_by_slot)
             && let Some(order) = order
         {
             self.payload_marks.push(PayloadMark {
                 robot,
                 aboard: self.remembers_payload(robot),
                 order: Some(order),
-                slots: self.unnamed_mark(robot).into_iter().collect(),
+                slots: self.unnamed_mark(robot).into_iter().chain(slots).collect(),
             });
         }
     }

@@ -4,11 +4,11 @@
 use super::withdrawals::cancels_of;
 use super::{
     BundleRef, CancelKind, EndReason, Ending, FleetCore, FleetPersistSnapshot, HashMap, HashSet,
-    HeldOnStop, HeldOutcome, Hold, HostOrder, Interrupt, InterruptIntent, LayoutBundle, Mission,
-    MissionId, OrderId, OrderSource, Port, ProbeEvent, ProcessOutcome, ReclaimOutcome,
-    RecoveryPolicy, ReservedWorld, RobotInput, RobotTaskEvent, RouteGraph, SOFTWARE_UPDATE,
-    SwapBlockers, Task, TaskState, TaskView, UnclaimedWork, UnstartedOnStop, Uuid, WorldContext,
-    WorldParts, Zone, recovery_policy_for, robot_outline,
+    HeldOnStop, HeldOutcome, Hold, HostOrder, Interrupt, InterruptIntent, LayoutBundle,
+    LearnedSince, Mission, MissionId, OrderId, OrderSource, PayloadMark, Port, ProbeEvent,
+    ProcessOutcome, ReclaimOutcome, RecoveryPolicy, ReservedWorld, RobotInput, RobotTaskEvent,
+    RouteGraph, SOFTWARE_UPDATE, SwapBlockers, Task, TaskState, TaskView, UnclaimedWork,
+    UnstartedOnStop, Uuid, WorldContext, WorldParts, Zone, recovery_policy_for, robot_outline,
 };
 use crate::payload_hold::PutAway;
 use crate::persist::SlotPayloadRow;
@@ -54,13 +54,12 @@ impl FleetCore {
             laden,
             confirmed_empty,
             slots,
-            slots_overtaken,
             fleet_state,
             // The runtime's to apply: it holds the live settings.
             settings: _,
         } = snapshot;
         self.note_ended_tasks(ended_tasks);
-        self.restore_payload_memory(laden, confirmed_empty, slots, &slots_overtaken);
+        self.restore_payload_memory(laden, confirmed_empty, slots);
         self.waiting_withdrawals.extend(withdrawals);
         // A deadline is a sim instant of the process that wrote it; this one's
         // clock started over, so it is moved to the same wall instant.
@@ -165,25 +164,38 @@ impl FleetCore {
     ///
     /// Of a robot whose slots it tells of, what it says of the whole is of the same payloads:
     /// that one is aboard counts only where no slot has it, and that a person said it is empty
-    /// is said by each slot. Nor does that word stand for the slots it says are `overtaken`.
+    /// is said by each slot, and stands for the whole while the robot does not work by them.
     fn restore_payload_memory(
         &mut self,
         mut laden: Vec<Uuid>,
         mut empty: Vec<Uuid>,
         slots: Vec<SlotPayloadRow>,
-        overtaken: &[Uuid],
     ) {
-        let by_slot = self.restore_slots(slots);
+        let worked: HashSet<Uuid> = self.slots_left.keys().copied().collect();
+        let (by_slot, overtaken) = self.restore_slots(slots);
+        let learned = |robot: &Uuid| {
+            let kept = self.is_kept_by_slot(*robot) || by_slot.contains_key(robot);
+            let learned = self.learned_since.get(robot).copied();
+            learned.filter(|_| kept)
+        };
         laden.retain(|robot| {
-            by_slot.get(robot) != Some(&true) && !self.confirmed_empty.contains(robot)
+            by_slot.get(robot) != Some(&true)
+                && !self.confirmed_empty.contains(robot)
+                && learned(robot) < Some(LearnedSince::UnnamedOff)
         });
         empty.retain(|robot| {
-            !by_slot.contains_key(robot)
-                && !overtaken.contains(robot)
-                && !self.laden.contains(robot)
+            !worked.contains(robot) && learned(robot).is_none() && !self.remembers_payload(*robot)
         });
         self.laden.extend(laden);
         self.confirmed_empty.extend(empty);
+        for (robot, slots) in overtaken {
+            self.payload_marks.push(PayloadMark {
+                robot,
+                aboard: self.remembers_payload(robot),
+                order: None,
+                slots,
+            });
+        }
     }
 
     /// Holds `missions`, read back from the ledger, and notes which of their tasks were out.

@@ -177,7 +177,9 @@ pub struct RobotLive {
     /// Whether the robot carries a payload now, as the fleet judges it for its
     /// own decisions (charging, work): `present` on its way to a drop, held or
     /// left laden; `unknown` at a pickup or in a pick or drop step, where it may
-    /// be either side; `absent` otherwise. This, not
+    /// be either side; `absent` otherwise. A robot that works its slots by name goes by
+    /// [`deck`](Self::deck): `absent` only with every slot known to be empty, where those
+    /// decisions go by what the fleet knows to be aboard. This, not
     /// [`payload_aboard`](Self::payload_aboard), is what the robot carries
     /// during an order. `None` on rewind frames recorded before this field
     /// existed.

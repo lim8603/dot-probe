@@ -85,27 +85,29 @@ pub fn fit(announce: Option<&RobotAnnounce>, declared: Option<&[DeclaredSlot]>) 
     }
 }
 
-/// Whether a robot that `announce`s its slots has something aboard, by what `slots` read:
-/// with a payload in any slot, and nothing only with every slot read empty. A robot that
-/// does not work slots by name, or reports none, is taken at its one reading, `load`.
+/// Whether a robot that `announce`s its slots has something aboard, by what `slots` read
+/// and its reading of the whole, `load`: with either reading a payload it has, and it has
+/// none only with every slot it names, one at least, and every slot it reports read empty.
+/// A robot that does not work slots by name, or names and reports none, is taken at `load`.
 #[must_use]
 pub fn load_of_all(
     announce: Option<&RobotAnnounce>,
     load: Option<bool>,
     slots: &[SlotLoad],
 ) -> Option<bool> {
-    let announce = announce.filter(|a| a.carries(PAYLOAD_SLOTS) && !slots.is_empty());
-    let Some(announce) = announce else {
+    let announce = announce.filter(|a| a.carries(PAYLOAD_SLOTS));
+    let named = announce.map_or(&[][..], |announce| &announce.slots);
+    if announce.is_none() || named.is_empty() && slots.is_empty() {
         return load;
-    };
-    if slots.iter().any(|slot| slot.load == Some(true)) {
+    }
+    if load == Some(true) || slots.iter().any(|slot| slot.load == Some(true)) {
         return Some(true);
     }
-    let empty = |name: &String| {
-        let mut read = slots.iter().filter(|slot| slot.slot == *name);
-        read.any(|slot| slot.load == Some(false))
-    };
-    announce.slots.iter().all(empty).then_some(false)
+    let reported = |name: &String| slots.iter().any(|slot| slot.slot == *name);
+    let empty = !named.is_empty()
+        && named.iter().all(reported)
+        && slots.iter().all(|slot| slot.load == Some(false));
+    empty.then_some(false)
 }
 
 /// The slots a roster's entry carries, and why their faces are refused if they are: every
@@ -255,13 +257,28 @@ mod tests {
             let of_one = announce(&[], &[]);
             assert_eq!(load_of_all(Some(&of_one), None, &slots), None);
         }
-        let partly = [SlotLoad::new("A1", Some(false))];
-        assert_eq!(load_of_all(Some(&by_slot), Some(false), &partly), None);
-        assert_eq!(
-            load_of_all(Some(&by_slot), Some(false), &[]),
-            Some(false),
-            "no slot reported"
-        );
+        let of_none = announce(&[PAYLOAD_SLOTS], &[]);
+        assert_eq!(load_of_all(Some(&of_none), Some(false), &[]), Some(false));
+    }
+
+    /// A robot that names its slots and leaves one out, or reports one it does not name, is
+    /// empty only with every slot of either known to be, and loaded where it says it is.
+    #[test]
+    fn a_robot_that_leaves_a_slot_out_is_not_read_empty() {
+        for (names, slots) in [
+            (&[][..], &[("A1", None)][..]),
+            (&[], &[("A1", Some(false))]),
+            (&["A1"], &[("A1", Some(false)), ("A2", None)]),
+            (&["A1", "A2"], &[("A1", Some(false))]),
+            (&["A1", "A2"], &[]),
+        ] {
+            let robot = announce(&[PAYLOAD_SLOTS], names);
+            let slots: Vec<_> = slots.iter().map(|(s, l)| SlotLoad::new(*s, *l)).collect();
+            for (load, all) in [(Some(true), Some(true)), (Some(false), None), (None, None)] {
+                let read = load_of_all(Some(&robot), load, &slots);
+                assert_eq!(read, all, "{names:?} {slots:?} {load:?}");
+            }
+        }
     }
 
     /// Faces no robot would take are left out and named, and the slots stay.

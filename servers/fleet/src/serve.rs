@@ -1168,7 +1168,7 @@ pub(crate) fn build_update(
     // The charge cycle lives in the core, not in a robot's reported state, so
     // the roster status has to be joined here.
     let charging: std::collections::HashSet<Uuid> = runtime.charging_robots().into_iter().collect();
-    let carrying = runtime.payload_judgements();
+    let carrying = runtime.payloads_shown();
     let snapshots = runtime.robot_snapshots_with_serial();
     let positions: Vec<(Uuid, f64, f64)> = snapshots
         .iter()

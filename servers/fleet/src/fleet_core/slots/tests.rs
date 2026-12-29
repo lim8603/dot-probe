@@ -61,6 +61,10 @@ struct Site {
     names: Vec<&'static str>,
     reads: Vec<(&'static str, Option<bool>)>,
     silent: bool,
+    /// Its software is an older one, which does not say that it works by slots.
+    rolled_back: bool,
+    /// The equipment confirms each pick and drop.
+    signalled: bool,
     pending: Vec<RobotTaskEvent>,
 }
 
@@ -76,6 +80,8 @@ impl Site {
             names: vec!["A1", "A2"],
             reads: Vec::new(),
             silent: false,
+            rolled_back: false,
+            signalled: false,
             pending: Vec::new(),
         };
         site.declare(deck(&["A1", "A2"], &[]));
@@ -100,6 +106,10 @@ impl Site {
         let announce = input.handover.announce.as_mut().expect("announced");
         announce.software_features = vec![PAYLOAD_SLOTS.to_owned()];
         announce.slots = self.names.iter().map(|name| (*name).to_owned()).collect();
+        if self.rolled_back {
+            announce.software_features.clear();
+            announce.slots.clear();
+        }
         let reads = self.reads.iter();
         input.reported_slot_loads = reads.map(|(s, load)| SlotLoad::new(*s, *load)).collect();
         let announce = input.handover.announce.as_ref();
@@ -116,8 +126,7 @@ impl Site {
         sent
     }
 
-    /// Takes an order of `steps` for the robot and has it do them through `slot`, up to the
-    /// step of `until`, which it is sent and does not answer. Returns all it was sent.
+    /// Takes an order of `steps` for the robot and has it do them as [`does`](Self::does).
     fn runs(
         &mut self,
         name: &str,
@@ -126,20 +135,31 @@ impl Site {
         until: Option<&str>,
     ) -> (Vec<DispatchIntent>, QueuedHost) {
         let host = pinned_steps_order(&mut self.core, name, "R-1", steps);
+        (self.does(slot, until), host)
+    }
+
+    /// Has the robot do its order through `slot`, or told none where that is empty, up to the
+    /// step of `until`, which it is sent and does not answer. Returns all it was sent.
+    fn does(&mut self, slot: &str, until: Option<&str>) -> Vec<DispatchIntent> {
         let mut all = Vec::new();
         for _ in 0..20 {
             let sent = self.tick();
             let reported = sent.is_empty();
             for intent in sent {
-                self.core
-                    .note_sent_out(self.robot, &told(&intent.spec, slot));
+                if !slot.is_empty() {
+                    let spec = told(&intent.spec, slot);
+                    self.core.note_sent_out(self.robot, &spec);
+                }
                 let is_last = Some(intent.spec.task_type.as_str()) == until;
                 let (robot_id, task_id) = (self.robot, intent.task_uuid);
                 all.push(intent);
                 if is_last {
-                    return (all, host);
+                    return all;
                 }
                 self.core.confirm_dispatch(task_id, robot_id);
+                if let Some(task) = self.core.find_task_mut(task_id) {
+                    task.note_signalled(self.signalled);
+                }
                 self.pending = vec![
                     RobotTaskEvent::TaskStarted { robot_id, task_id },
                     RobotTaskEvent::TaskCompleted { robot_id, task_id },
@@ -150,7 +170,7 @@ impl Site {
             }
         }
         assert!(until.is_none(), "{until:?} was not sent: {all:?}");
-        (all, host)
+        all
     }
 
     fn judged(&self) -> [PayloadJudgement; 2] {
@@ -463,7 +483,7 @@ fn a_payload_in_a_slot_the_model_has_no_more_is_aboard_still() {
     assert_eq!(site.judged(), [Absent, Absent]);
 }
 
-/// Rows a fleet that knows of no slots has overtaken say nothing: every slot is unknown, a
+/// Rows a fleet that knows of no slots has overtaken are not read back: every slot is unknown, a
 /// person's word on the whole robot is no evidence of one, and the robot is laden where that
 /// fleet left it so.
 #[test]
@@ -474,7 +494,6 @@ fn slots_overtaken_in_the_ledger_are_not_known() {
         let snapshot = FleetPersistSnapshot {
             laden: robots(laden),
             confirmed_empty: robots(!laden),
-            slots_overtaken: robots(true),
             ..FleetPersistSnapshot::default()
         };
         site.core.restore(snapshot);
@@ -558,3 +577,4 @@ fn an_id_goes_with_the_payload_people_took_out_of_its_slot() {
 
 #[cfg(feature = "serve")]
 mod ledger;
+mod whole_robot;

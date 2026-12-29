@@ -154,13 +154,12 @@ impl FleetCore {
     /// are to say: who did it, and for a drop that starts the mission which payload the
     /// robot came with.
     pub(super) fn note_handover_done(&mut self, task: Uuid, robot: Uuid) {
-        let comes_first = self.mission_of_task(task).is_some_and(|mission| {
-            let mut handovers = self.missions.of_id(mission).into_iter().flat_map(steps);
+        let mission = self.mission_of_task(task).filter(|mission| {
+            let mut handovers = self.missions.of_id(*mission).into_iter().flat_map(steps);
             let first = handovers.find(|t| HANDOVER_STEPS.contains(&t.task_type()));
             first.is_some_and(|t| t.id().as_uuid() == task && t.task_type() == "drop")
         });
-        let slot = self.find_task(task).and_then(Task::slot);
-        let brought = self.id_aboard(robot, slot).filter(|_| comes_first).cloned();
+        let brought = mission.and_then(|mission| self.id_brought(mission, robot));
         if let Some(task) = self.find_task_mut(task) {
             task.note_done_by(robot);
             if brought.is_some() {
@@ -181,7 +180,7 @@ impl FleetCore {
             return known(&reading, type_read).map(str::to_owned);
         }
         if starts_laden(found) {
-            return self.id_aboard(robot, self.slot_in_hand(mission)).cloned();
+            return self.id_brought(mission, robot);
         }
         let last = found.scans().last().filter(|_| type_read)?;
         last.report.id.clone()

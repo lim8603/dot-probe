@@ -3060,6 +3060,9 @@ pub struct FleetCore {
     /// What work now over, or a person, left in each slot of the robots that work by slots,
     /// or did when it was left there. One of a slot not in it is not known.
     slots_left: HashMap<Uuid, BTreeMap<String, slots::SlotLeft>>,
+    /// What this run has learned of the robots' payloads with no word of a slot, which a
+    /// ledger reached after boot may hold older news of.
+    learned_since: HashMap<Uuid, slots::LearnedSince>,
     /// Robots whose load sensor read something aboard in their last report, those out
     /// of contact since included.
     last_read_loaded: HashSet<Uuid>,
@@ -3304,7 +3307,7 @@ pub use restart_state::SENT_RECORDS;
 #[cfg(test)]
 pub(crate) use scans::core_with_a_use;
 pub use scans::{IdEntered, PAYLOAD_ID_MISMATCH_CODE, PAYLOAD_ID_UNREAD_CODE};
-use slots::SlotLeft;
+use slots::{LearnedSince, SlotLeft};
 pub use slots::{SlotAboard, SlotMark};
 mod route_word;
 mod speed_cap;

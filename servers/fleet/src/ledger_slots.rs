@@ -42,14 +42,14 @@ pub(crate) async fn insert(
 }
 
 impl Ledger {
-    /// What the last row of each slot of each robot says, and the robots with a slot left
-    /// out: a summary was written since that slot's row with no word of any slot, by a fleet
-    /// that knows of none, and where the payload it speaks of went nobody has said.
+    /// What the last row of each slot of each robot says. Left out is a slot whose robot's
+    /// summary was written since that row with no word of any slot, by a fleet that knows of
+    /// none: where the payload it speaks of went nobody has said.
     ///
     /// # Errors
     ///
     /// Any database error.
-    pub async fn slot_payloads(&self) -> Result<(Vec<SlotPayloadRow>, Vec<Uuid>), sqlx::Error> {
+    pub async fn slot_payloads(&self) -> Result<Vec<SlotPayloadRow>, sqlx::Error> {
         type Row = (
             Uuid,
             Option<String>,
@@ -57,38 +57,28 @@ impl Ledger {
             bool,
             Option<String>,
             Option<String>,
-            bool,
         );
         let last: Vec<Row> = sqlx::query_as(
             "SELECT l.robot_id, l.slot, l.aboard, l.actor_sub IS NOT NULL, \
-                    l.payload_type, l.payload_id, \
-                    EXISTS (SELECT 1 FROM ledger.robot_payload p \
-                             WHERE p.robot_id = l.robot_id AND p.id > l.summary_id \
-                               AND NOT EXISTS (SELECT 1 FROM ledger.slot_payload w \
-                                                WHERE w.summary_id = p.id)) \
+                    l.payload_type, l.payload_id \
                FROM (SELECT DISTINCT ON (robot_id, slot) * FROM ledger.slot_payload \
                       ORDER BY robot_id, slot, id DESC) l \
+              WHERE NOT EXISTS (SELECT 1 FROM ledger.robot_payload p \
+                                 WHERE p.robot_id = l.robot_id AND p.id > l.summary_id \
+                                   AND NOT EXISTS (SELECT 1 FROM ledger.slot_payload w \
+                                                    WHERE w.summary_id = p.id)) \
               ORDER BY l.robot_id, l.slot",
         )
         .fetch_all(self.pool())
         .await?;
-        let mut rows = Vec::with_capacity(last.len());
-        let mut overtaken = Vec::new();
-        for (robot_id, slot, aboard, said, payload_type, payload_id, is_overtaken) in last {
-            if is_overtaken {
-                overtaken.push(robot_id);
-                continue;
-            }
-            rows.push(SlotPayloadRow {
-                robot_id,
-                slot,
-                aboard,
-                said,
-                payload_type,
-                payload_id,
-            });
-        }
-        overtaken.dedup();
-        Ok((rows, overtaken))
+        let row = |(robot_id, slot, aboard, said, payload_type, payload_id)| SlotPayloadRow {
+            robot_id,
+            slot,
+            aboard,
+            said,
+            payload_type,
+            payload_id,
+        };
+        Ok(last.into_iter().map(row).collect())
     }
 }

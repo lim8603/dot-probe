@@ -977,9 +977,10 @@ impl FleetCore {
     }
 
     /// Takes back which payload `robot` was left with, unless a person has said since that it
-    /// has none aboard.
+    /// has none aboard, or a robot kept by slot has had one taken on or off since.
     fn restore_aboard_id(&mut self, robot: Uuid, kept: AboardPayloadId) {
-        if !self.confirmed_empty.contains(&robot) {
+        let overtaken = self.is_kept_by_slot(robot) && self.learned_since.contains_key(&robot);
+        if !overtaken && !self.confirmed_empty.contains(&robot) {
             self.aboard_ids.entry(robot).or_insert(kept.payload_id);
         }
     }

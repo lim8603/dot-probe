@@ -4341,12 +4341,12 @@ impl FleetRuntime {
     }
 
     /// Whether each robot carries a payload now, for the console. See
-    /// [`FleetCore::payload_judgements`].
+    /// [`FleetCore::payloads_shown`].
     #[must_use]
-    pub fn payload_judgements(
+    pub fn payloads_shown(
         &self,
     ) -> std::collections::HashMap<Uuid, crate::payload_hold::PayloadJudgement> {
-        self.core.payload_judgements()
+        self.core.payloads_shown()
     }
 
     /// The planned node chain for a robot's in-flight routed task, for the fanout.

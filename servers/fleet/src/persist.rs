@@ -110,12 +110,9 @@ pub struct FleetPersistSnapshot {
     pub confirmed_empty: Vec<Uuid>,
     /// What the last row of each slot of the robots that work by slots says. Not among them
     /// a slot of a robot whose payload changed since with no word of its slots, as under a
-    /// fleet that knows of none: that slot is not known. Filled in like
-    /// [`withdrawals`](Self::withdrawals). See ADR-115.
+    /// fleet that knows of none: that slot is not known, whatever the last word on the whole
+    /// robot. Filled in like [`withdrawals`](Self::withdrawals). See ADR-115.
     pub slots: Vec<SlotPayloadRow>,
-    /// The robots with a slot left out of [`slots`](Self::slots) for that: the last word on
-    /// the whole robot is no evidence of any slot.
-    pub slots_overtaken: Vec<Uuid>,
     /// What the fleet had decided about its robots that no robot report brings
     /// back. Filled in like [`withdrawals`](Self::withdrawals).
     pub fleet_state: Vec<FleetStateRow>,

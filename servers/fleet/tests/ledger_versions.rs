@@ -137,7 +137,7 @@ async fn a_migration_numbered_below_the_last_one_applied_is_applied_late() {
     }
     scratch.drop_now().await;
     assert!(newest > 28, "{newest}");
-    assert_eq!(read, Ok((Vec::new(), Vec::new())));
+    assert_eq!(read, Ok(Vec::new()));
 }
 
 /// A fleet from before a stop could be one robot's reads the last one alone, and one from

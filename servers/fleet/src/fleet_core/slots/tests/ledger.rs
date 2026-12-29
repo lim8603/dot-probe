@@ -53,7 +53,6 @@ async fn read_back(ledger: &Ledger, robot: Uuid) -> FleetPersistSnapshot {
         laden: its(read.laden),
         confirmed_empty: its(read.confirmed_empty),
         slots: slots.collect(),
-        slots_overtaken: its(read.slots_overtaken),
         ..FleetPersistSnapshot::default()
     }
 }
