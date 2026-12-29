@@ -386,7 +386,8 @@ impl FleetCore {
             for &task in &tasks {
                 self.forget_task_notes(task);
             }
-            if !held {
+            // Its payload still at the pickup, it goes on with another robot.
+            if !held && !self.give_again(mission_id, cause) {
                 // Read by the ending's place and its equipment failure.
                 self.note_ending(mission_id, cause);
                 if self.missions[i].fail().is_ok() {

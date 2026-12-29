@@ -4849,6 +4849,32 @@
           "free_node"
         ]
       },
+      "GivenAgain": {
+        "type": "object",
+        "description": "Work of an order that the fleet gave out again.",
+        "required": [
+          "times",
+          "reason",
+          "robot_id"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "What it broke off for last: `emergency_stop` · `task_failed` · `circuit_breaker` ·\n`restored_unclaimed` (its robot came back without it, not in time after a restart, or\nwas taken off the roster) · `dispatch_refused` (its robot kept refusing the rest)."
+          },
+          "robot_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The robot it broke off at last."
+          },
+          "times": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many times it was given out again by now: `1` while the second try is under way or\nwaits for a robot.",
+            "minimum": 0
+          }
+        }
+      },
       "HaDb": {
         "type": "string",
         "description": "Where a pair keeps its ledger.",
@@ -5961,6 +5987,17 @@
           "external_id": {
             "type": "string",
             "description": "The upstream system's own identifier."
+          },
+          "given_again": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/GivenAgain",
+                "description": "The order's work broke off before its payload was taken on, and the fleet gave it out\nagain by itself. Absent for work that never was, and for an order that ended a while ago."
+              }
+            ]
           },
           "mission_ids": {
             "type": "array",

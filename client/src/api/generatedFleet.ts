@@ -2002,6 +2002,26 @@ export interface components {
          * @enum {string}
          */
         GiveWayTo: "wait_node" | "free_node";
+        /** @description Work of an order that the fleet gave out again. */
+        GivenAgain: {
+            /**
+             * @description What it broke off for last: `emergency_stop` · `task_failed` · `circuit_breaker` ·
+             *     `restored_unclaimed` (its robot came back without it, not in time after a restart, or
+             *     was taken off the roster) · `dispatch_refused` (its robot kept refusing the rest).
+             */
+            reason: string;
+            /**
+             * Format: uuid
+             * @description The robot it broke off at last.
+             */
+            robot_id: string;
+            /**
+             * Format: int32
+             * @description How many times it was given out again by now: `1` while the second try is under way or
+             *     waits for a robot.
+             */
+            times: number;
+        };
         /**
          * @description Where a pair keeps its ledger.
          * @enum {string}
@@ -2656,6 +2676,7 @@ export interface components {
             destination_changed_from?: string | null;
             /** @description The upstream system's own identifier. */
             external_id: string;
+            given_again?: null | components["schemas"]["GivenAgain"];
             /**
              * @description Missions this order was converted into (the console joins them against
              *     `missions` to show progress without the server pre-aggregating it).

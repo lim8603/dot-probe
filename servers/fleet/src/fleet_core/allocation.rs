@@ -181,6 +181,7 @@ impl FleetCore {
         // listed first, and the payload would be left behind.
         let part = Lap::start(self.tick_times.as_ref());
         self.raise_waiting_orders();
+        self.judge_left_out(inputs);
         let views = if self.awaiting_handover {
             Vec::new()
         } else {
@@ -194,6 +195,7 @@ impl FleetCore {
             // on it would take a robot from other work.
             .filter(|view| !self.awaited_answers.contains_key(&view.task_id))
             .filter(|view| !self.held_for_giving_way(view.task_id))
+            .filter(|view| !self.waits_out_failure(view.task_id))
             .filter(|view| !self.still_behind_idle(view.task_id, &idle, now_ms))
             .partition(|view| self.pinned_robot(view.task_id).is_some());
         // Work is offered in this order, so the most urgent has the first pick of
@@ -732,8 +734,8 @@ impl FleetCore {
     }
 
     /// What `input`'s robot can do as work asks for it: what it may use now,
-    /// with the docks it can drive among `docks` and the payloads it carries
-    /// among `payloads`.
+    /// with the docks it can drive among `docks`, the payloads it carries
+    /// among `payloads` and the work it is not kept off.
     pub(super) fn work_capabilities(
         &self,
         input: &RobotInput,
@@ -764,6 +766,7 @@ impl FleetCore {
                 capabilities.add(cap.clone());
             }
         }
+        self.add_work_not_kept_off(&mut capabilities, input.robot_id);
         capabilities
     }
 

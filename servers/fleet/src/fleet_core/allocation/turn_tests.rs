@@ -117,6 +117,10 @@ struct Work {
     left: u32,
 }
 
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is a fact of its own about the run"
+)]
 struct Play {
     case: Case,
     core: FleetCore,
@@ -137,6 +141,10 @@ struct Play {
     events: Vec<RobotTaskEvent>,
     /// Whether the trouble has come.
     failed: bool,
+    /// Whether the time the robot waits before it has the work again it failed has passed.
+    waited: bool,
+    /// The order whose work failed this tick.
+    broke_off: Option<usize>,
     /// The orders held as of the last tick.
     held: BTreeSet<usize>,
     ticks: u32,
@@ -235,6 +243,8 @@ impl Play {
             work: None,
             events: Vec::new(),
             failed: false,
+            waited: false,
+            broke_off: None,
             held: BTreeSet::new(),
             ticks: 0,
             charge: if case.low { 0.2 } else { 0.85 },
@@ -271,6 +281,11 @@ impl Play {
             }
             let over = self.ended.len() == 3 && self.work.is_none();
             quiet = if self.work.is_some() { 0 } else { quiet + 1 };
+            if self.failed && !self.waited && quiet == QUIET_TICKS - 1 {
+                self.waited = true;
+                self.core.clock.advance(30_000).expect("the clock runs");
+                quiet = 0;
+            }
             if tick > self.case.withdrawn_at && (over || quiet >= QUIET_TICKS && self.said()) {
                 break;
             }
@@ -373,6 +388,7 @@ impl Play {
         }
         if let Some(work) = self.work.take_if(hits) {
             self.failed = true;
+            self.broke_off = work.order;
             if trouble.taken {
                 self.aboard.clear();
             }
@@ -482,6 +498,13 @@ impl Play {
             });
         }
         self.core.finish_tick();
+        if let Some(order) = self.broke_off.take()
+            && !self.is_over(order)
+            && !self.held_orders().any(|(held, _)| held == order)
+        {
+            // Given out again, it is yet to begin.
+            self.begun.remove(&order);
+        }
         self.check_the_ended();
         self.check_the_resumed();
         // Whatever ended or was withdrawn, and in which tick.

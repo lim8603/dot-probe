@@ -59,6 +59,9 @@ pub struct RobotSession {
     /// it, and it ends a task with whatever code its runtime gives the dropped
     /// route.
     consecutive_failures: u32,
+    /// The mission tasks and moves among those failures, the oldest first, so that one found
+    /// to be the place's fault can be taken off the count ([`Self::forgive_failure`]).
+    counted_failures: Vec<Uuid>,
     /// The task the fleet itself ended with an interrupt the robot took. Its
     /// `TaskFailed` with one of [`FLEET_ENDINGS`] is a withdrawal, a charge release
     /// or an emergency stop, not the robot failing, so it does not count toward the
@@ -148,6 +151,7 @@ impl RobotSession {
             settings_report: None,
             snapshot,
             consecutive_failures: 0,
+            counted_failures: Vec::new(),
             ended_by_fleet: None,
             ended: std::collections::VecDeque::new(),
             attempts: std::collections::VecDeque::new(),
@@ -229,6 +233,16 @@ impl RobotSession {
     /// its held work resumed, or a person released it.
     pub fn reset_failures(&mut self) {
         self.consecutive_failures = 0;
+        self.counted_failures.clear();
+    }
+
+    /// Takes the failure of `task` off the circuit breaker's count, where it is still in it:
+    /// the work failed for its place, not for the robot.
+    pub fn forgive_failure(&mut self, task: Uuid) {
+        if let Some(at) = self.counted_failures.iter().position(|t| *t == task) {
+            self.counted_failures.remove(at);
+            self.consecutive_failures = self.consecutive_failures.saturating_sub(1);
+        }
     }
 
     /// Has the robot's first place checked too, against where the fleet knows it to have
@@ -462,6 +476,7 @@ impl RobotSession {
                     .contains(&error.as_str());
                     if !(fleet_ended || under_estop || own_charge || wanted_back) {
                         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+                        self.counted_failures.push(*task_id);
                     }
                 }
                 // Progress and any future event kind (`RobotTaskEvent` is
@@ -1778,6 +1793,24 @@ mod tests {
 
         session.reset_failures();
         assert_eq!(session.consecutive_failures(), 0);
+    }
+
+    /// A failure laid to its place is off the count, once, and leaves the others on it.
+    #[test]
+    fn a_failure_forgiven_no_longer_counts() {
+        let (mut session, events, _states) = session();
+        for _ in 0..3 {
+            run_and_end(&mut session, &events, None, "path_failed");
+        }
+        let second = session.counted_failures[1];
+        session.forgive_failure(second);
+        session.forgive_failure(second);
+        session.forgive_failure(Uuid::new_v4());
+        assert_eq!(session.consecutive_failures(), 2);
+        session.reset_failures();
+        run_and_end(&mut session, &events, None, "path_failed");
+        session.forgive_failure(second);
+        assert_eq!(session.consecutive_failures(), 1, "one of before is gone");
     }
 
     /// A task listed as completed that was never sent to this robot says

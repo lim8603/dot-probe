@@ -212,7 +212,7 @@ impl FleetCore {
     /// upstream-resubmit aggregate problem). For a robot that reports completion
     /// on the state stream (conduit) this is also the normal completion path; for
     /// one that sends task events the list is empty and this is inert.
-    /// Restored work no robot reclaims fails once the claim window closes.
+    /// Restored work no robot reclaims is taken from its robot once the claim window closes.
     pub(super) fn reconcile_reports(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut stops = Vec::new();
         // Before anything a report ends: a reading that comes with its pick's end
@@ -288,8 +288,7 @@ impl FleetCore {
     /// robot with a task out with it, while the robot is on none of the
     /// mission's tasks and lists none of those out as finished, for a whole
     /// claim window. It ends the way restored work no robot
-    /// reclaims does (ADR-051 Amendment 1) — held for a person when the payload
-    /// may be aboard, failed and reported upstream otherwise — and the robot's
+    /// reclaims does ([`Self::end_unclaimed_mission`]), and the robot's
     /// session forgets the lost tasks.
     ///
     /// Only a robot whose state is full fidelity counts: for any other, saying
@@ -842,12 +841,14 @@ impl FleetCore {
         }
 
         // The mission binding, for a robot reporting a mission but no task (between
-        // legs). Gap-fill only — never moves a binding already pinned.
+        // legs). Gap-fill only — never moves a binding already pinned. A robot that broke the
+        // mission off names it on, and does not have it for that.
         if let Some(mission_uuid) = mission {
             let mission_id = MissionId::from_uuid(mission_uuid);
             let mut missions = self.missions.iter();
             if missions.any(|m| m.id() == mission_id && !m.state().is_terminal())
                 && !self.mission_robot.contains_key(&mission_id)
+                && !self.is_left_out(mission_id, robot_id)
             {
                 self.mission_robot.insert(mission_id, robot_id);
                 changed = true;

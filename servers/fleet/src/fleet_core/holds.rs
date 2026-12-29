@@ -172,6 +172,7 @@ impl FleetCore {
     /// roster and is not heard any more ([`Self::is_gone`]). It would wait for that robot for
     /// good, and keep the others off its way; held, a person settles where the payload is, or
     /// has the work go on once the robot is back. Held as work a robot came back without is.
+    /// One whose payload stands at its pickup is given out again.
     /// Returns the cancels to deliver.
     pub(super) fn hold_work_of_robots_gone(
         &mut self,
@@ -195,6 +196,7 @@ impl FleetCore {
         for mission in work {
             let (cause, outcome) = (EndReason::RestoredUnclaimed, HeldOutcome::MissionFailed);
             let Some(pairs) = self.try_hold(mission, cause, outcome) else {
+                self.give_work_of_a_robot_gone(mission);
                 continue;
             };
             tracing::warn!(%mission, "a robot taken off the roster is not heard any more: the payload it may carry is for a person to see to");
