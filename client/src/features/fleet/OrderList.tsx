@@ -12,7 +12,7 @@ import type { OrderLive } from './fleetTypes';
 import HoldMissionDialog from './HoldMissionDialog';
 import { PRIORITY_LEVELS, priorityLevel, type PriorityLevel } from './orderPriority';
 import PayloadIdentityMark from './PayloadIdentityMark';
-import { cancelRefusedWhy, cancelWaitsWhy, drawsAlike } from './orderRow';
+import { cancelRefusedWhy, cancelWaitsWhy, drawsAlike, givenAgainLine } from './orderRow';
 
 export interface OrderListProps {
   /** Open orders to list, in the order to show them. */
@@ -59,6 +59,7 @@ export default function OrderList({
               key={order.order_id}
               order={order}
               cancelling={order.cancel_waits_for ? cancelWaitsWhy(t, order.cancel_waits_for, robotName) : null}
+              givenAgain={order.given_again ? givenAgainLine(t, order.given_again, robotName) : null}
               onChange={waiting && onChangePriority ? pick : undefined}
               holdable={(onHold && holdableOf?.(order)) ?? null}
               onHold={pickHold}
@@ -86,6 +87,7 @@ const OrderRow = memo(
   function OrderRow({
     order,
     cancelling,
+    givenAgain,
     onChange,
     holdable,
     onHold,
@@ -94,6 +96,8 @@ const OrderRow = memo(
     order: OrderLive;
     /** What the cancel under way waits for, in words; null when the order was not cancelled. */
     cancelling: string | null;
+    /** That its work was given out again, in words; null when it never was. */
+    givenAgain: string | null;
     onChange?: (order: OrderLive) => void;
     /** Its mission a person may have held, or null. */
     holdable: string | null;
@@ -128,6 +132,12 @@ const OrderRow = memo(
             <Typography sx={{ flex: 'none', fontSize: fs.help, color: 'probe.textFaint' }}>{t('payloadId.label')}</Typography>
             <PayloadIdentityMark identity={order.payload_identity} />
           </Stack>
+        )}
+        {/* Quiet: the fleet goes on with the order by itself, and nothing is asked of anybody. */}
+        {givenAgain && (
+          <Typography data-given-again={order.given_again?.times} sx={{ fontSize: fs.help, color: 'text.secondary', overflowWrap: 'anywhere' }}>
+            {givenAgain}
+          </Typography>
         )}
         {cancelling && (
           <Typography data-cancel-waits={order.cancel_waits_for?.cause} sx={{ fontSize: fs.help, overflowWrap: 'anywhere' }}>
@@ -218,6 +228,7 @@ const OrderRow = memo(
   (a, b) =>
     drawsAlike(a.order, b.order) &&
     a.cancelling === b.cancelling &&
+    a.givenAgain === b.givenAgain &&
     a.onChange === b.onChange &&
     a.holdable === b.holdable &&
     a.onHold === b.onHold &&

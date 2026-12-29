@@ -180,12 +180,39 @@ function settingNames(t: FleetT, params: Params): Params {
   return { ...params, path: words.join(', ') };
 }
 
+/** Why work broke off, in words (`reason`); a code this build has no words for reads as sent. */
+function breakReason(t: FleetT, params: Params): Params {
+  if (!params?.reason) return params;
+  return { ...params, reason: t(`held.causes.${params.reason}`, { defaultValue: params.reason }) };
+}
+
+/**
+ * Who failed the work of an order that was given out too often, in words (`failed_by`): one robot
+ * again and again, or several one after another, which is laid to the place they failed at.
+ */
+function failedBy(t: FleetT, params: Params): Params {
+  if (!params?.robots) return params;
+  const { robots, times } = params;
+  const reason = breakReason(t, params)?.reason;
+  const detail = [
+    robots,
+    ...(times ? [t('alarm.failedBy.times', { times })] : []),
+    ...(reason ? [t('alarm.failedBy.last', { reason })] : []),
+  ].join(' · ');
+  const robot_count = robots.split(', ').length;
+  const failed_by = robot_count > 1 ? t('alarm.failedBy.many', { robot_count, detail }) : t('alarm.failedBy.one', { detail });
+  return { ...params, failed_by };
+}
+
 /** Codes with values the console puts into words before the sentence takes them. */
 const WORDED_VALUES: Readonly<Record<string, (t: FleetT, params: Params) => Params>> = {
   fleet_order_behind_idle: waitingOrders,
   fleet_port_protocol_missing: waitingOrders,
   fleet_robot_pio_missing: waitingOrders,
   fleet_route_unavailable: waitingOrders,
+  order_failed: failedBy,
+  order_given_again: breakReason,
+  order_partially_completed: failedBy,
   robot_charge_failed: chargeFailReason,
   robot_charge_trip_late: tripDrain,
   robot_charge_waiting: chargerHolders,
@@ -275,6 +302,8 @@ const FLAG_VARIANTS: Readonly<Record<string, string>> = {
  * tells one alarm from another under the same code, whatever `variant` says beside it.
  */
 const PRESENT_VARIANTS: Readonly<Record<string, string>> = {
+  order_failed: 'robots',
+  order_partially_completed: 'robots',
   robot_drive_stalled: 'stuck',
   robot_task_mismatch: 'moved_m',
 };

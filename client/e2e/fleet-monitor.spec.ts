@@ -3695,6 +3695,47 @@ test('monitor order tab - an order says its withdrawal was refused, why and when
   }
 });
 
+test('monitor order tab - an order whose work was given out again says how often and what came before, quietly', async ({ page }) => {
+  const { orders, missions } = ordersByPriority();
+  const again = (times: number, reason: string, robot: { robot_id: string }) => ({
+    given_again: { times, reason, robot_id: robot.robot_id },
+  });
+  const sent = (over: object, serial = READY_ROBOT.serial_number) =>
+    frame({
+      robots: [{ ...READY_ROBOT, serial_number: serial }, FAULT_ROBOT],
+      missions,
+      orders: [...orders, { ...order('105', 'Processing'), ...over }],
+    });
+  let say: ((text: string) => void) | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    say = (text) => ws.send(text);
+    ws.send(sent({}));
+  });
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await ops.locator('[data-chip="order"]').click();
+  await ops.locator('[data-stat="assigned"]').click();
+  const line = ops.locator('[data-order="105"] [data-given-again]');
+  await expect(ops.locator('[data-order="105"]')).toBeVisible();
+  await expect(ops.locator('[data-given-again]')).toHaveCount(0);
+
+  // The row on screen follows the frames: a second time, another reason, and the robot's new name.
+  const words = (times: number, robot: string, reason: string) => `${times}번째 다시 맡김 · 앞 로봇 ${robot}: ${reason}`;
+  const cause = ko.held.causes;
+  say!(sent(again(1, 'task_failed', READY_ROBOT)));
+  await expect(line).toHaveText(words(1, READY_ROBOT.serial_number, cause.task_failed));
+  say!(sent(again(2, 'dispatch_refused', FAULT_ROBOT)));
+  await expect(line).toHaveText(words(2, FAULT_ROBOT.serial_number, cause.dispatch_refused));
+  say!(sent(again(2, 'dispatch_refused', READY_ROBOT), 'AMR-RENAMED'));
+  await expect(line).toHaveText(words(2, 'AMR-RENAMED', cause.dispatch_refused));
+
+  // Nothing is asked of anybody, so it is drawn as the route above it is, and cut off nowhere.
+  const colour = (at: Locator) => at.evaluate((el) => getComputedStyle(el).color);
+  expect(await colour(line)).toBe(await colour(ops.locator('[data-order="105"] p', { hasText: 'N-WH-N' })));
+  expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/given-again.png` });
+});
+
 test('monitor order tab - a cancelled order that is still listed says what for and which robot it waits for', async ({ page }) => {
   const { orders, missions } = ordersByPriority();
   const waits = (cause: string, ...robots: Array<{ robot_id: string }>) => ({

@@ -320,7 +320,10 @@
       "FLEET_LINK_LOST": "与管控服务器的连接已中断数秒以上（中断期间降速，在已放行区段末端停车等待重新连接）",
       "order_deadline_exceeded": "订单 {{order}} 已超过载荷暴露期限",
       "order_partially_completed": "订单 {{order}} 仅部分完成",
+      "order_partially_completed_robots": "订单 {{order}} 仅部分完成 — {{failed_by}}",
       "order_failed": "订单 {{order}} 失败",
+      "order_failed_robots": "订单 {{order}} 失败 — {{failed_by}}",
+      "order_given_again": "订单 {{order}} 的任务重新分派（第 {{times}} 次）— 在装上载荷前于 {{robot}} 中断：{{reason}}",
       "order_payload_held": "订单 {{order}} 的机器人在可能载有载荷的状态下停止 — 请在「异常等待」中确认并处理",
       "order_payload_held_restart_suspect": "订单 {{order}} 在前几次管控运行反复崩溃时正在执行 — 请确认后恢复或处理",
       "fleet_handover_overdue": "管控已等待方案交接超过 {{secs}} 秒 — 交接前不接收订单，也不分配任务",
@@ -364,7 +367,7 @@
       "robot_system_reset_refused_no_agent": "没有可重新启动该机器人的代理设置，未接受系统重置 — 请负责人检查机器人的代理设置",
       "robot_system_reset": "机器人因面板上请求的系统重置而重新启动",
       "robot_comms_lost_system_reset": "机器人因面板上请求的系统重置正在重新启动 — 若未恢复，请检查代理和电源；其任务将保留到机器人恢复",
-      "robot_comms_lost_holding": "机器人持有作业时报告已中断超过 {{after_min}} 分钟 — 即使取消订单也要等待机器人的答复，因此其作业和行驶区段不会转交给其他机器人。请检查其电源和网络。若无法恢复，请确认安全并将其移出现场，然后在解决方案的机器人分配中移除该机器人。载有载荷的订单请在「异常等待」中处理，其他订单请取消，占用的区段才会释放",
+      "robot_comms_lost_holding": "机器人持有作业时报告已中断超过 {{after_min}} 分钟 — 即使取消订单也要等待机器人的答复，因此其作业和行驶区段不会转交给其他机器人。请检查其电源和网络。若无法恢复，请确认安全并将其移出现场，然后在解决方案的机器人分配中移除该机器人。之后，尚未装上载荷的作业由其他机器人接手，其余由人员在「异常等待」中处理",
       "robot_contract_unsupported": "机器人使用的 conduit 合约版本 {{contract}} 不在本管控接受的范围内（接受 {{accepted}}）— 不再分配新任务。请使机器人与管控的软件一致",
       "robot_clock_off": "机器人时钟与管控相差 {{offset_ms}} ms — 请检查机器人主机的时间同步",
       "robot_clock_off_warn": "机器人时钟与管控相差 {{offset_ms}} ms — 仍继续接收任务。请检查机器人主机的时间同步",
@@ -502,6 +505,12 @@
     "onChargersStuck": "其中有管控无法移动的机器人：{{stuck}}。请排除原因或人工移开；若已移出现场，请在解决方案的机器人分配中移除它。",
     "stuckByAlarm": "机器人报警 {{code}}",
     "lastGaveWay": "最后一次让路给 {{holders}}。",
+    "failedBy": {
+      "one": "同一台机器人反复失败（{{detail}}）",
+      "many": "{{robot_count}} 台机器人相继失败（{{detail}}）。请检查出发端口及前往该端口的路径",
+      "times": "重新分派 {{times}} 次",
+      "last": "最后原因：{{reason}}"
+    },
     "stuckAt": {
       "nodes": "在节点 {{nodes}} 前",
       "zones": "等待区域 {{zones}} 时"
@@ -649,6 +658,7 @@
     "InFlight": "执行中"
   },
   "orderList": {
+    "givenAgain": "第 {{times}} 次重新分派 · 上一台 {{robot}}：{{reason}}",
     "priority": "优先级",
     "level": {
       "0": "低",
@@ -736,6 +746,7 @@
       "settle": "即使消除原因，机器人也不会自行离开 — 请确认载荷所在位置后点击「处理」"
     },
     "causes": {
+      "dispatch_refused": "机器人持续拒绝",
       "task_failed": "任务失败",
       "emergency_stop": "急停",
       "circuit_breaker": "连续失败熔断",

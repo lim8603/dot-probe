@@ -320,7 +320,10 @@
       "FLEET_LINK_LOST": "The link to the fleet server has been down for more than a few seconds (the robot slows while it lasts and stops at the end of its cleared path to wait for it)",
       "order_deadline_exceeded": "Order {{order}} passed its payload exposure deadline",
       "order_partially_completed": "Order {{order}} was only partly completed",
+      "order_partially_completed_robots": "Order {{order}} was only partly completed — {{failed_by}}",
       "order_failed": "Order {{order}} failed",
+      "order_failed_robots": "Order {{order}} failed — {{failed_by}}",
+      "order_given_again": "The work of order {{order}} is given out again ({{times}} so far) — it broke off at {{robot}} before the payload was taken on: {{reason}}",
       "order_payload_held": "The robot of order {{order}} stopped while it may carry the payload — check it and see to it under Held",
       "order_payload_held_restart_suspect": "Order {{order}} was under way when the fleet runs before kept dying — check it, then resume or settle it",
       "fleet_handover_overdue": "The fleet has waited over {{secs}} s for the solution handover — no orders are taken and no work is assigned until then",
@@ -364,7 +367,7 @@
       "robot_system_reset_refused_no_agent": "The robot did not take the system reset, as no agent is set up to start it again — have someone check the robot's agent settings",
       "robot_system_reset": "The robot restarts for the system reset asked for at its panel",
       "robot_comms_lost_system_reset": "Restarting for the system reset asked for at its panel — if it does not come back, check its agent and power; its work waits for it",
-      "robot_comms_lost_holding": "No report for over {{after_min}} min while the robot holds work — even a cancelled order waits for the robot's answer, so its task and the path cleared for it go to no other robot. Check its power and network. If it cannot come back, make sure it is safe and clear it off the floor, then take it off the solution's Robot assignment tab. The path opens once its order is ended: settle one with a payload aboard under “Held”, and cancel any other",
+      "robot_comms_lost_holding": "No report for over {{after_min}} min while the robot holds work — even a cancelled order waits for the robot's answer, so its task and the path cleared for it go to no other robot. Check its power and network. If it cannot come back, make sure it is safe and clear it off the floor, then take it off the solution's Robot assignment tab. Work with nothing aboard then goes to another robot, and a person settles the rest under “Held”",
       "robot_contract_unsupported": "The robot speaks conduit contract {{contract}}, which this fleet gives no work to (it takes {{accepted}}) — it is given no new work. Bring the robot's and the fleet's software into line",
       "robot_clock_off": "The robot's clock is {{offset_ms}} ms off the fleet's — check time sync on the robot's host",
       "robot_clock_off_warn": "The robot's clock is {{offset_ms}} ms off the fleet's — it keeps taking work. Check time sync on the robot's host",
@@ -502,6 +505,12 @@
     "onChargersStuck": " Some of them the fleet cannot move: {{stuck}}. Fix the cause or move them by hand; if one was already cleared off the floor, take it off the solution's Robot assignment tab.",
     "stuckByAlarm": "robot alarm {{code}}",
     "lastGaveWay": "it last gave way to {{holders}}; ",
+    "failedBy": {
+      "one": "one robot failed at it again and again ({{detail}})",
+      "many": "{{robot_count}} robots failed at it one after another ({{detail}}). Check the origin port and the way to it",
+      "times": "given out again: {{times}}",
+      "last": "last reason: {{reason}}"
+    },
     "stuckAt": {
       "nodes": " short of node {{nodes}}",
       "zones": " waiting for zone {{zones}}"
@@ -649,6 +658,7 @@
     "InFlight": "under way"
   },
   "orderList": {
+    "givenAgain": "Given out again ({{times}} so far) · last at {{robot}}: {{reason}}",
     "priority": "Priority",
     "level": {
       "0": "Low",
@@ -736,6 +746,7 @@
       "settle": "Clearing the reason does not send the robot off — see where the payload is, then press “Settle”"
     },
     "causes": {
+      "dispatch_refused": "Robot keeps refusing",
       "task_failed": "Task failed",
       "emergency_stop": "Emergency stop",
       "circuit_breaker": "Circuit breaker",
