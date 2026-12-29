@@ -189,7 +189,7 @@
     "seedInvalid": "请输入 0 以上的整数",
     "noJob": "添加一条预约后即可编辑",
     "cancelDestination": "取消被拒绝时的去处",
-    "cancelDestinationHint": "运载物已在机器人上而管控拒绝取消时，请求管控把该运载物送到这里。留空为该订单的出发地。",
+    "cancelDestinationHint": "载荷已在机器人上而管控拒绝取消时，请求管控把该载荷送到这里。留空为该订单的出发地。",
     "toOrigin": "订单的出发地",
     "firstFiring": "首次发布",
     "firstFiringHint": "启动或重置后，每个预约何时发布第一个订单。已在运行的预约的下一次发布不变。",
@@ -251,8 +251,8 @@
     }
   },
   "cancelRefusal": {
-    "payload_aboard": "运载物在机器人上",
-    "payload_may_be_aboard": "运载物可能在机器人上"
+    "payload_aboard": "载荷在机器人上",
+    "payload_may_be_aboard": "载荷可能在机器人上"
   },
   "destinationRefusal": {
     "unknown_order": "管控中没有该订单",
@@ -261,7 +261,7 @@
     "unavailable": "位置不可用",
     "no_route": "无路径",
     "handover_started": "正在卸下",
-    "not_confirmed_aboard": "运载物未确认",
+    "not_confirmed_aboard": "载荷未确认",
     "not_one_drop": "卸货处不是一个"
   }
 }

@@ -21,16 +21,18 @@ import EmptyState from '../../components/EmptyState';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { fontFamily, fs } from '../../theme/tokens';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
+import EnterPayloadIdDialog from './EnterPayloadIdDialog';
 import { endsAtDestination, plannedNode, standPlaces } from './fleetPlaces';
 import { localShort } from './fleetRewind';
 import type { HeldMission, PayloadFound, SettleOutcome, UnreadableOrder } from './heldApi';
 import {
   hasRobot,
   heldBecause,
+  heldCannotResume,
   heldCause,
   heldEndsAs,
+  heldEndsAtHome,
   heldGrounds,
-  heldNoResume,
   heldMinutes,
   heldOutcome,
   heldPlace,
@@ -42,6 +44,8 @@ import {
   waitsForPlace,
   type FleetT,
 } from './heldText';
+import PayloadIdentityMark from './PayloadIdentityMark';
+import { awaitsPayloadId, hasWrongPayload } from './payloadIdentity';
 import { useSolutionOverrides } from './useSolutionOverrides';
 
 /**
@@ -71,6 +75,8 @@ export interface HeldListProps {
   onSettle: (missionId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
   /** Sends the payload still aboard to another place on the same robot. */
   onRedirect: (missionId: string, place: string) => Promise<void>;
+  /** Says which payload is aboard; `ordered` tells whether it is the order's own. */
+  onEnterPayloadId: (row: HeldMission, payloadId: string, ordered: boolean) => Promise<void>;
   /** The order's own destination, when the live frame still carries the order. */
   destinationOf: (orderId: string) => string | null;
   /** The same where the upstream changed it since the order was given; null otherwise. */
@@ -85,7 +91,7 @@ export interface HeldListProps {
 }
 
 type HeldDialog =
-  | { kind: 'resume' | 'settle' | 'redirect'; row: HeldMission }
+  | { kind: 'resume' | 'settle' | 'redirect' | 'payloadId'; row: HeldMission }
   | { kind: 'settleUnreadable'; row: UnreadableOrder };
 
 export function HeldList({
@@ -98,6 +104,7 @@ export function HeldList({
   onResume,
   onSettle,
   onRedirect,
+  onEnterPayloadId,
   destinationOf,
   changedDestinationOf,
   stepsLeftOf,
@@ -132,6 +139,8 @@ export function HeldList({
           const minutes = heldMinutes(nowMs, row.since_ms);
           const changedTo = changedDestinationOf(row.order_id);
           const resolvedColor = row.resumable ? theme.palette.success.main : theme.palette.warning.dark;
+          const awaitsId = awaitsPayloadId(row);
+          const wrong = hasWrongPayload(row);
           return (
             <Stack
               key={row.mission_id}
@@ -169,8 +178,8 @@ export function HeldList({
                   <Typography noWrap sx={{ fontSize: fs.help, fontWeight: 600 }}>
                     {heldBecause(t, row)}
                   </Typography>
-                  {/* One that waits for a destination has no cause to clear. */}
-                  {!(waitsForPlace(row) && row.resumable) && (
+                  {/* One that waits for a word, of where the payload goes or which it is, has no cause to clear. */}
+                  {!((waitsForPlace(row) || row.waits_for) && row.resumable) && (
                     <Stack
                       direction="row"
                       spacing={0.4}
@@ -193,6 +202,26 @@ export function HeldList({
                   </>
                 )}
               </Box>
+              {wrong && (
+                <Typography data-held-wrong sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.warningText' }}>
+                  {t('held.wrong.ends', { outcome: heldEndsAs(t, row) })}
+                </Typography>
+              )}
+              {/* What the work stands for comes first; the other acts stay for a payload that is not aboard. */}
+              {awaitsId && (
+                <Button
+                  fullWidth
+                  size="small"
+                  variant="contained"
+                  data-held-payload-id
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDialog({ kind: 'payloadId', row });
+                  }}
+                >
+                  {t('payloadId.enter')}
+                </Button>
+              )}
               <Stack direction="row" spacing={1}>
                 <Button
                   fullWidth
@@ -212,7 +241,7 @@ export function HeldList({
                  * so it is a button of its own rather than a fifth settle choice. A disabled button
                  * receives no pointer events, so the span carries the tooltip.
                  */}
-                <Tooltip placement="top" title={row.can_redirect ? '' : t('held.redirect.cannot')}>
+                <Tooltip placement="top" title={row.can_redirect ? '' : t(awaitsId || wrong ? 'held.redirect.cannotPutDown' : 'held.redirect.cannot')}>
                   <Box component="span" sx={{ flex: 1, display: 'flex' }}>
                     <Button
                       fullWidth
@@ -230,15 +259,12 @@ export function HeldList({
                     </Button>
                   </Box>
                 </Tooltip>
-                <Tooltip
-                  placement="top"
-                  title={row.can_resume ? '' : t('held.cannotResume', { cause: heldNoResume(t, row) })}
-                >
+                <Tooltip placement="top" title={row.can_resume ? '' : heldCannotResume(t, row)}>
                   <Box component="span" sx={{ flex: 1, display: 'flex' }}>
                     <Button
                       fullWidth
                       size="small"
-                      variant="contained"
+                      variant={awaitsId ? 'outlined' : 'contained'}
                       disabled={!row.can_resume}
                       data-held-resume
                       onClick={(e) => {
@@ -267,12 +293,22 @@ export function HeldList({
           onResume={onResume}
         />
       )}
+      {dialog?.kind === 'payloadId' && (
+        <EnterPayloadIdDialog
+          row={dialog.row}
+          subtitle={heldSubtitle(t, dialog.row, robotOf(dialog.row))}
+          facts={<PayloadGrounds row={dialog.row} wallNowMs={wallNowMs} />}
+          onClose={() => setDialog(null)}
+          onEnter={onEnterPayloadId}
+        />
+      )}
       {dialog?.kind === 'settle' && (
         <SettleDialog
           subtitle={heldSubtitle(t, dialog.row, robotOf(dialog.row))}
           // Delivered completes the order; anything else ends it as it would have when it stopped.
-          reportedAs={(outcome) => (outcome === 'delivered' ? heldOutcome(t, 'completed') : heldEndsAs(t, dialog.row))}
+          reportedAs={(outcome) => (outcome === 'delivered' ? heldEndsAtHome(t, dialog.row) : heldEndsAs(t, dialog.row))}
           solutionId={solutionId}
+          notice={hasWrongPayload(dialog.row) ? t('held.wrong.ends', { outcome: heldEndsAs(t, dialog.row) }) : undefined}
           onClose={() => setDialog(null)}
           onSettle={(outcome, place) => onSettle(dialog.row.mission_id, outcome, place)}
         />
@@ -418,14 +454,20 @@ function PayloadFacts({ row, wallNowMs }: { row: HeldMission; wallNowMs: number 
           </Box>
         </>
       )}
+      {row.payload_identity && (
+        <>
+          <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint', alignSelf: 'start' }}>{t('payloadId.label')}</Typography>
+          <PayloadIdentityMark identity={row.payload_identity} awaited={awaitsPayloadId(row)} />
+        </>
+      )}
     </>
   );
 }
 
-/** The same in a dialog that acts on the place being right; nothing where the fleet gives no grounds. */
+/** The same in a dialog that acts on the place being right; nothing where the fleet says nothing of it. */
 function PayloadGrounds({ row, wallNowMs }: { row: HeldMission; wallNowMs: number | null }) {
   const { t } = useTranslation('fleet');
-  if (!heldGrounds(t, row, wallNowMs)) return null;
+  if (!heldGrounds(t, row, wallNowMs) && !row.payload_identity) return null;
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 1.5, rowGap: 0.5, alignItems: 'center' }}>
       <PayloadFacts row={row} wallNowMs={wallNowMs} />
@@ -569,7 +611,8 @@ const SUGGESTED_PLACES = 6;
  * finishing the leg that stopped. The place is a port or node id of the running layout where the
  * fleet lets a move end; any other is refused here, before the fleet refuses it. The person sees
  * what the order will be reported as on arrival: completed where its own destination's drive ends,
- * otherwise what it was to end as when it stopped.
+ * otherwise what it was to end as when it stopped. A wrong payload ends it so wherever it goes, and
+ * the dialog says that before a place is picked.
  */
 function RedirectHeldDialog({
   row,
@@ -605,7 +648,8 @@ function RedirectHeldDialog({
   const drawn = overlay.doc.ports.some((p) => p.id === typed) || overlay.doc.nodes.some((n) => n.id === typed);
   const refused = judged ? (drawn ? t('held.redirect.cannotStand') : t('held.redirect.unknownPlace')) : null;
   const ownNode = destination === null ? null : plannedNode(overlay.doc, destination);
-  const home = endsAtDestination(overlay.doc, places, typed, destination);
+  const wrong = hasWrongPayload(row);
+  const home = !wrong && endsAtDestination(overlay.doc, places, typed, destination);
   const suggestions = useMemo(() => {
     const query = typed.toLowerCase();
     const hits = places.filter(
@@ -645,6 +689,11 @@ function RedirectHeldDialog({
       banner={error ? <Alert severity="error" sx={{ mb: 2 }}>{t('held.failed', { reason: error })}</Alert> : undefined}
     >
       <PayloadGrounds row={row} wallNowMs={wallNowMs} />
+      {wrong && (
+        <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-redirect-wrong>
+          {t('held.wrong.ends', { outcome: heldEndsAs(t, row) })}
+        </Alert>
+      )}
       <Stack spacing={1}>
         <TextField
           autoFocus

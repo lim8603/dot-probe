@@ -186,6 +186,7 @@ export interface OperationsPanelProps {
   onResumeHeld?: (missionId: string, found: PayloadFound | null) => Promise<void>;
   onSettleHeld?: (missionId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
   onRedirectHeld?: (missionId: string, place: string) => Promise<void>;
+  onEnterPayloadId?: (row: HeldMission, payloadId: string, ordered: boolean) => Promise<void>;
   /**
    * Orders this fleet version cannot read, which wait on a person like held missions and are
    * counted and listed with them. `null` = not received, or hidden as `held` is.
@@ -250,6 +251,7 @@ export default function OperationsPanel({
   onResumeHeld,
   onSettleHeld,
   onRedirectHeld,
+  onEnterPayloadId,
   unreadable = null,
   onSettleUnreadable,
   solutionId = null,
@@ -742,6 +744,7 @@ export default function OperationsPanel({
             onResume={onResumeHeld ?? (() => Promise.resolve())}
             onSettle={onSettleHeld ?? (() => Promise.resolve())}
             onRedirect={onRedirectHeld ?? (() => Promise.resolve())}
+            onEnterPayloadId={onEnterPayloadId ?? (() => Promise.resolve())}
             destinationOf={destinationOf}
             changedDestinationOf={changedDestinationOf}
             stepsLeftOf={stepsLeftOf}

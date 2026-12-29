@@ -55,6 +55,24 @@ async function typeNumber(page: Page, key: string, value: string) {
   await field.press('Enter');
 }
 
+test('policy form - what to do with a wrong payload is picked and saved, its help beside it', async ({ page, request, cleanup }) => {
+  const name = 'e2e-policy-mismatch';
+  cleanup.track('solutions', name);
+  await cleanup.reclaim();
+  const { id, stored } = await seedDraft(request, name, {});
+  await openPolicies(page, id);
+  const { on_mismatch: said } = words.options.payload_hold;
+  await expect(row(page, 'payload_hold.on_mismatch')).toContainText(said.label);
+  await expect(row(page, 'payload_hold.on_mismatch')).toContainText(said.values.wait);
+  await row(page, 'payload_hold.on_mismatch').getByText(said.label).hover();
+  await expect(page.getByRole('tooltip').filter({ hasText: said.hint })).toBeVisible();
+  await page.getByTestId('detail-edit').click();
+  await choose(page, 'payload_hold.on_mismatch', said.values.carry_on);
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
+  expect(await stored()).toEqual({ payload_hold: { on_mismatch: 'carry_on' } });
+});
+
 test('policy form - a draft saves only what changed, and keeps a value it can see is wrong from leaving', async ({
   page,
   request,

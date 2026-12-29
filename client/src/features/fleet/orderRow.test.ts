@@ -62,6 +62,16 @@ describe('order row', () => {
     expect(drawsAlike(order(), order({ destination_changed_from: 'P-3' }))).toBe(false);
   });
 
+  it('is drawn again when its payload is read, or a person says which it is', () => {
+    const ordered = { expected: 'PLT-1', state: 'not_scanned' };
+    expect(drawsAlike(order({ payload_identity: ordered }), order({ payload_identity: { ...ordered } }))).toBe(true);
+    const read = { expected: 'PLT-1', scanned: 'PLT-1', state: 'match' };
+    for (const now of [read, { ...read, state: 'person_confirmed' }, { ...read, scanned: 'PLT-2', state: 'mismatch' }, null]) {
+      expect(drawsAlike(order({ payload_identity: ordered }), order({ payload_identity: now }))).toBe(false);
+    }
+    expect(drawsAlike(order({ payload_identity: { scanned: 'A' } }), order({ payload_identity: { scanned: 'B' } }))).toBe(false);
+  });
+
   it('is not drawn again for what it does not show', () => {
     expect(drawsAlike(order(), order({ state: 'Received', mission_ids: [] }))).toBe(true);
   });
