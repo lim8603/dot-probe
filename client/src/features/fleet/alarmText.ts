@@ -456,8 +456,13 @@ export function eventDetail(
   if (event.kind === 'RobotPoseAnswered') return poseAnswer(t, event.params, event.detail) ?? event.detail ?? null;
   if (event.kind === 'EstopEngaged' && event.params?.cause) return stopCause(t, event.params.cause);
   if (event.kind === 'EstopReleased' && event.params?.scope === 'fleet') return t('estopStatus.wholeFleet');
+  if (event.kind?.startsWith('Mission')) {
+    // The server writes the name, and after a dash how it failed; the reason in words takes that place.
+    const name = event.kind === 'MissionFailed' ? event.detail?.split(' — ', 1)[0] : event.detail;
+    const line = ended ? [name, ended].filter(Boolean).join(' — ') : (event.detail ?? null);
+    return event.code ? missionName(t, event.code, event.params, line, ended) : line;
+  }
   if (!event.code) return event.detail ?? null;
-  if (event.kind?.startsWith('Mission')) return missionName(t, event.code, event.params, event.detail, ended);
   const sentence = alarmSentence(t, event.code, event.params, event.detail, robotName, event.severity);
   // The sentence is worded for an alarm that stands; one that cleared says that it was so.
   return event.kind === 'AlarmCleared' && sentence ? t('alarm.cleared', { sentence }) : sentence;

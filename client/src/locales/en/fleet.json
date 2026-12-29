@@ -598,33 +598,34 @@
     "change": "Change",
     "previousTip": "The period of the same length just before",
     "heldFrom": "The order record starts at {{since}}, so there is no earlier period to compare",
+    "byOperator": "Operator cancel or moved to held",
     "acts": {
-      "title": "Why people stepped in",
-      "tip": "People's acts on held orders, counted by what held the order",
+      "title": "Operator actions",
+      "tip": "Operator actions on held orders, counted by why the order was held",
       "cause": "Cause",
       "noCause": "No cause recorded",
-      "empty": "No person stepped into an order in this period",
+      "empty": "No operator actions in this period",
       "held": "Moved to held",
       "resumed": "Resumed",
       "settled": "Settled",
       "redirected": "Sent elsewhere"
     },
     "unfinished": {
-      "title": "Orders that did not finish",
+      "title": "Unfinished orders",
       "tip": "Orders that ended without completing, counted by why they ended",
-      "totals": "Completed {{completed}} · not finished {{unfinished}}",
+      "totals": "Completed {{completed}} · unfinished {{unfinished}}",
       "reason": "Reason",
       "noReason": "No reason recorded",
-      "empty": "No order ended unfinished in this period",
+      "empty": "No unfinished orders in this period",
       "failed": "Failed",
       "partially_completed": "Partly done",
       "cancelled": "Cancelled",
       "deadline_exceeded": "Deadline exceeded"
     },
     "payload": {
-      "title": "Where payloads were left",
+      "title": "Remaining payload locations",
       "tip": "Orders that ended without completing, counted by where their payload was left — on a robot or unknown means someone has to go and find it",
-      "place": "Left at",
+      "place": "Location",
       "named": "Named place",
       "none": "No place recorded"
     }

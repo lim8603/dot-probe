@@ -745,6 +745,17 @@ describe('why an order or a mission ended', () => {
     expect(eventDetail(tOf('ko'), { ...done, end_reason: 'settled_by_person' })).toBe('이동 R-1 → P-4 — 사람이 정리');
     expect(eventDetail(tOf('ko'), done)).toBe('이동 R-1 → P-4');
   });
+
+  it('puts it after the name of an order’s mission, which the server writes without a code', () => {
+    const line = (kind: string, detail: string, end_reason?: string) => eventDetail(tOf('ko'), { kind, detail, end_reason });
+    const name = 'drill-tote pl-3-A1 → pl-4-A1';
+    expect(line('MissionFailed', `${name} — settled by a person`, 'payload_mismatch')).toBe(`${name} — 다른 운반물`);
+    expect(line('MissionFailed', `${name} — the robot refused — twice`, 'task_failed')).toBe(`${name} — 태스크 실패`);
+    expect(line('MissionCompleted', name, 'settled_by_person')).toBe(`${name} — 사람이 정리`);
+    expect(line('MissionCompleted', name)).toBe(name);
+    expect(line('MissionFailed', `${name} — settled by a person`)).toBe(`${name} — settled by a person`);
+    expect(line('MissionFailed', `${name} — x`, 'next_year')).toBe(`${name} — x`);
+  });
 });
 
 describe('mission names', () => {
