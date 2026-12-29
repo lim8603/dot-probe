@@ -8,7 +8,7 @@ reads a payload as the port it came from, unless a cause has it read another or 
 Seed once, then start the stack (again) and run the scenes:
 
   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol \
-      -RobotModels scan-fork.toml,scan-conveyor.toml -RobotEquipment normal,midway
+      -RobotModels scan-fork.toml,scan-conveyor.toml
   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw \
       -ChargeDrill -SecondWaitNode -ScanDrill -WorkDone stay
   python deploy/drills/payload_identity_drill.py match other redirect unread unread-other restart
@@ -21,16 +21,23 @@ Seed once, then start the stack (again) and run the scenes:
   unread-other  a person enters another id: it is another payload from then on
   restart       another payload, with the fleet alone started again while it is held
 
-Transfers that fail, on the conveyor robot:
+Transfers that fail, on the fork at the conveyors of its cell (--robot CONDUIT-02 for the
+conveyor robot). The ports are told how to behave as the scene goes, and a person's hands on
+the payload are robot-sim's (`/world/ports/{port}/scenario`, `/robots/{id}/move_payload`):
 
-  midway            (-RobotEquipment normal,midway) stuck halfway: told it is between, the
-                    robot finishes the pick from there, and the drop the same way
+  midway            stuck halfway: told it is between, the robot finishes the pick from
+                    there, and the drop the same way
   midway-unsaid     the same, resumed with no word of where the payload is: the robot stays
                     in the dock. A person drives it out by hand from there: start the stack
                     again after it
-  failed-robot      (-RobotEquipment normal,error:6) the equipment fails on the transfer; a
-                    person found the payload on the robot, then at the drop port
-  failed-equipment  the same, with the payload found at the pick port
+  said-again        told a payload stuck in the pick is on the robot, it does not come out of
+                    the dock; told it is at the port after all, the pick goes out once more
+  said-wrong        told it is at the port while the robot still reads it aboard: the robot
+                    refuses the pick, and the mission is held again
+  drop-robot        the drop is stuck, and people put the payload back on the robot
+  drop-equipment    the same, and they put it on the port
+  failed-robot      the equipment fails once it handed the payload over: it is on the robot
+  failed-equipment  the same, and people put the payload back on the port
 
 Every scene prints what the held row, the alarms, the upstream's stream and the ledger said.
 The drill neither starts nor stops the stack, but `restart` starts the fleet again. Exit 0 = every expectation held.
@@ -54,9 +61,16 @@ ROBOT_SIM = "http://127.0.0.1:21111"
 FORK, CONVEYOR = "CONDUIT-01", "CONDUIT-02"
 RACK, UPPER = "pl-5-A1", "pl-5-A1-L2"
 IN, OUT = "pl-3-A1", "pl-4-A1"
+WORKS = {FORK: ("pl-1-A1", "pl-2-A1"), CONVEYOR: (IN, OUT)}  # the conveyors of each robot's cell
+DOCKS = {FORK: (18.0, 30.0), CONVEYOR: (18.0, 10.0)}  # the dock each picks in
 OTHER = "OTHER-7"
+TRANSFERS = FORK  # the robot whose transfers fail (--robot)
 INSTALL = ""  # the fleet install the stack was started with (--sw-instance)
 WAIT_NODES = {"W1": (3.0, 20.0), "W2": (3.0, 23.0)}
+
+
+class Stopped(Exception):
+    """A scene cannot go on: what it rests on did not happen."""
 
 
 class World:
@@ -91,6 +105,12 @@ class World:
                 key = f"{alarm.get('robot_id') or 'fleet'} {alarm.get('code')}"
                 self.raised.setdefault(key, time.monotonic())
 
+    def need(self, what: str, ok: bool, saw="") -> None:
+        """As `check`, for what the rest of the scene rests on."""
+        self.check(what, ok, saw)
+        if not ok:
+            raise Stopped(what)
+
     def wait(self, what: str, done, within: float):
         deadline = time.monotonic() + within
         while time.monotonic() < deadline:
@@ -109,6 +129,18 @@ class World:
         robot = self.robots[serial]["robot_id"]
         http("DELETE" if body is None else "PUT", f"{ROBOT_SIM}/robots/{robot}/causes/{name}", token(), body)
         self.say(f"{serial}: {name} {'taken away' if body is None else body}")
+
+    def port(self, port: str, scenario: str | None) -> None:
+        """Has the equipment of `port` behave as `scenario` says, or as it should again."""
+        body = None if scenario is None else {"scenario": scenario}
+        http("DELETE" if body is None else "PUT", f"{ROBOT_SIM}/world/ports/{port}/scenario", token(), body)
+        self.say(f"{port}: {scenario or 'mended'}")
+
+    def moves_payload(self, to: str) -> None:
+        """A person moves the payload by hand to the `robot`, the `port` or `away`."""
+        robot = self.robots[TRANSFERS]["robot_id"]
+        http("POST", f"{ROBOT_SIM}/robots/{robot}/move_payload", token(), {"to": to})
+        self.say(f"people move the payload: {to}")
 
     def reset(self, serial: str) -> None:
         http("POST", f"{ROBOT_SIM}/robots/{self.robots[serial]['robot_id']}/reset", token())
@@ -180,6 +212,11 @@ class World:
         kinds = [line for line in psql("probe-timescale", "probe_fleet", query).splitlines() if line]
         self.say("ledger: " + " · ".join(kinds))
         return kinds
+
+    def in_dock(self, serial: str) -> bool:
+        """Whether the robot stands in the dock it picks in."""
+        (x, y), robot = DOCKS[serial], self.robots[serial]
+        return abs(robot["x"] - x) < 0.2 and abs(robot["y"] - y) < 0.2
 
     def closes(self, order: str) -> None:
         """What the upstream and the ledger have of `order`."""
@@ -305,12 +342,16 @@ def restart(w: World) -> None:
     fails_as_mismatch(w, order)
 
 
-def stuck(w: World, serial: str = CONVEYOR) -> tuple[str, dict]:
-    order = w.order(serial, IN, OUT, None)
-    row = w.is_held(order, 420)
+def stuck(w: World, step: str = "pick", how: str = "midway") -> tuple[str, dict]:
+    """An order whose `step` fails as the scenario `how` says, once the robot is reset."""
+    serial, ports = TRANSFERS, WORKS[TRANSFERS]
+    for port in ports:
+        w.port(port, how if port == ports[step == "drop"] else None)
+    order = w.order(serial, *ports, "pl-1/pl-1-A1" if serial == FORK else None)
+    row = w.is_held(order, 180)
     w.pump()
     w.say(f"{serial} at ({w.robots[serial]['x']:.2f}, {w.robots[serial]['y']:.2f}) alarms {sorted(w.codes(serial))}")
-    w.check("held in the pick", row.get("stopped_in") == "pick", row.get("stopped_in"))
+    w.need(f"held in the {step}", row.get("stopped_in") == step, (row.get("cause"), row.get("stopped_in")))
     w.reset(serial)
     w.wait("the robot is ready again", lambda: w.robots[serial]["fault"] == "None", 20)
     return order, w.held(order) or row
@@ -319,11 +360,12 @@ def stuck(w: World, serial: str = CONVEYOR) -> tuple[str, dict]:
 def again(w: World, order: str, row: dict, found: str | None) -> dict | None:
     """A person resets the robot and resumes the mission, saying the payload is `found`; the
     row it is held by once more, or `None` once the order ended."""
-    if w.robots[CONVEYOR]["fault"] != "None":
-        w.reset(CONVEYOR)
-        w.wait("the robot is ready again", lambda: w.robots[CONVEYOR]["fault"] == "None", 20)
+    serial = TRANSFERS
+    if w.robots[serial]["fault"] != "None":
+        w.reset(serial)
+        w.wait("the robot is ready again", lambda: w.robots[serial]["fault"] == "None", 20)
     code, _ = w.act(row, "resume", {"payload": found} if found else None)
-    w.check(f"resumed as {found or 'nothing said'}", code == 200, code)
+    w.need(f"resumed as {found or 'nothing said'}", code == 200, code)
 
     def over():
         # The row it had stands until the fleet has the robot go on.
@@ -334,7 +376,7 @@ def again(w: World, order: str, row: dict, found: str | None) -> dict | None:
     if now:
         now = w.is_held(order, 5)
         w.pump()
-        w.say(f"{CONVEYOR} at ({w.robots[CONVEYOR]['x']:.2f}, {w.robots[CONVEYOR]['y']:.2f}) alarms {sorted(w.codes())}")
+        w.say(f"{serial} at ({w.robots[serial]['x']:.2f}, {w.robots[serial]['y']:.2f}) alarms {sorted(w.codes(serial))}")
     return now
 
 
@@ -351,13 +393,14 @@ def midway_unsaid(w: World) -> None:
     w.wait("alarm TRANSFER_LOAD_MISMATCH", lambda: "TRANSFER_LOAD_MISMATCH" in w.codes(), 30)
     time.sleep(10)
     w.pump()
-    w.check("it stays in the dock", w.robots[CONVEYOR]["x"] > 17.5, w.robots[CONVEYOR]["x"])
+    w.check("it stays in the dock", w.in_dock(TRANSFERS), (w.robots[TRANSFERS]["x"], w.robots[TRANSFERS]["y"]))
     w.say(f"held once more: {w.held(order) is not None} · alarms {sorted(w.codes())}")
     w.closes(order)
 
 
 def midway(w: World) -> None:
     order, row = stuck(w)
+    w.port(WORKS[TRANSFERS][1], "midway")
     row = again(w, order, row, "between") or {}
     w.check("the pick is finished from midway, and the drop is stuck", row.get("stopped_in") == "drop", row.get("stopped_in"))
     if again(w, order, row, "between"):
@@ -365,20 +408,50 @@ def midway(w: World) -> None:
     completes(w, order)
 
 
-def failed(w: World, found: str) -> None:
-    order, row = stuck(w)
-    row = again(w, order, row, found)
-    while row and row.get("stopped_in") == "drop":
-        row = again(w, order, row, "at_equipment")
+def goes_on(w: World, order: str, row: dict, moved: str | None, found: str) -> None:
+    """The port is mended, people move the payload (or leave it), say where it is, and the
+    order goes on to its end."""
+    w.port(WORKS[TRANSFERS][row["stopped_in"] == "drop"], None)
+    if moved:
+        w.moves_payload(moved)
+    w.check("held no more", again(w, order, row, found) is None)
     completes(w, order)
+
+
+def not_aboard_after_all(w: World) -> tuple[str, dict]:
+    """A pick stuck midway, told to be aboard: the robot does not come out of the dock."""
+    order, row = stuck(w)
+    row = again(w, order, row, "on_robot") or {}
+    w.need("it did not come out of the dock, and is held in the pick again",
+           row.get("stopped_in") == "pick" and w.in_dock(TRANSFERS), row.get("stopped_in"))
+    return order, row
+
+
+def said_again(w: World) -> None:
+    order, row = not_aboard_after_all(w)
+    goes_on(w, order, row, "port", "at_equipment")
+
+
+def said_wrong(w: World) -> None:
+    order, row = not_aboard_after_all(w)
+    row = again(w, order, row, "at_equipment") or {}
+    w.need("the robot refuses the pick, and the mission is held again", bool(row), row.get("cause"))
+    goes_on(w, order, row, "port", "at_equipment")
+
+
+def failed(w: World, step: str, how: str, moved: str | None, found: str) -> None:
+    order, row = stuck(w, step, how)
+    goes_on(w, order, row, moved, found)
 
 
 SCENES = {
     "match": match, "other": other, "redirect": redirect, "unread": unread,
     "unread-other": unread_other, "restart": restart,
-    "midway": midway, "midway-unsaid": midway_unsaid,
-    "failed-robot": lambda w: failed(w, "on_robot"),
-    "failed-equipment": lambda w: failed(w, "at_equipment"),
+    "midway": midway, "midway-unsaid": midway_unsaid, "said-again": said_again, "said-wrong": said_wrong,
+    "drop-robot": lambda w: failed(w, "drop", "midway", "robot", "on_robot"),
+    "drop-equipment": lambda w: failed(w, "drop", "midway", "port", "at_equipment"),
+    "failed-robot": lambda w: failed(w, "pick", "error:6", None, "on_robot"),
+    "failed-equipment": lambda w: failed(w, "pick", "error:6", "port", "at_equipment"),
 }
 NAMED = "pl-5/pl-5-A1"
 
@@ -387,9 +460,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("scenes", nargs="+", choices=list(SCENES))
     parser.add_argument("--sw-instance", default="", help="the fleet install the stack was started with (-SwInstanceId)")
+    parser.add_argument("--robot", default=FORK, choices=list(WORKS), help="the robot whose transfers fail")
     args = parser.parse_args()
-    global INSTALL
-    INSTALL = args.sw_instance
+    global INSTALL, TRANSFERS
+    INSTALL, TRANSFERS = args.sw_instance, args.robot
     w = World()
     if not w.wait("both robots are there", lambda: {FORK, CONVEYOR} <= w.robots.keys(), 30):
         return 1
@@ -397,7 +471,11 @@ def main() -> int:
         for name in args.scenes:
             print(f"== {name}", flush=True)
             SCENES[name](w)
+    except Stopped as e:
+        w.say(f"the run stops here: {e}")
     finally:
+        for port in WORKS[TRANSFERS]:
+            w.port(port, None)
         w.upstream.stop()
     print("PASS" if not w.failed else f"FAILED {len(w.failed)}: " + "; ".join(w.failed))
     return 1 if w.failed else 0

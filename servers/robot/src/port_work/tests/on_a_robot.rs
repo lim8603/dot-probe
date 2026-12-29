@@ -11,6 +11,7 @@ use super::*;
 use crate::causes::CauseBoard;
 use crate::factory::Fitted;
 use crate::port_work::{self, AboutToLeave, Ended, LeftInDock, Robot, StaysInDock};
+use crate::sim_equipment::MovedTo;
 
 /// A simulated robot with a conveyor and a panel, whose equipment behaves as `scenario`
 /// says.
@@ -63,7 +64,11 @@ impl Assembled {
             crate::assembly::spawn_robot(&config, Uuid::new_v4(), false).unwrap();
         let mut fitted = crate::assembly::attach_devices(&mut process, &config).unwrap();
         let sim = fitted.sim.as_mut().expect("simulated ports");
-        let peer = std::mem::replace(&mut sim.transfer_peer, Box::new(|| None));
+        let none = crate::factory::TransferPeer {
+            port: Box::new(|| None),
+            carried: std::sync::Arc::default(),
+        };
+        let peer = std::mem::replace(&mut sim.transfer_peer, none);
         crate::assembly::attach_attachment(
             &mut process,
             &config,
@@ -202,4 +207,42 @@ async fn the_equipment_sees_the_error_the_robots_work_ended_with() {
     }
     assert_ne!(lines() & error, 0, "no error on {:#010b}", lines());
     assert_ne!(lines() & !error, 0, "its other lines stay up");
+}
+
+/// A payload that people put wholly on the robot after its transfer failed hangs no more:
+/// the robot may drive out with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_payload_people_put_on_the_robot_lets_it_leave_the_dock() {
+    let mut robot = Assembled::start("error:6").await;
+    let [transfer, _, _] = seeded_bodies();
+    let pick = step(&port(transfer, true), TransferDirection::Receive, 0);
+    let ended = robot.work(&pick).await;
+    assert_eq!(ended.result.unwrap_err().phase, TransferPhase::During);
+    assert!(
+        robot
+            .until(|d| d.fault == RobotFaultState::EmergencyStop)
+            .await
+    );
+    robot.board.reset().await.unwrap();
+    assert!(robot.until(|d| d.fault == RobotFaultState::None).await);
+
+    robot.board.move_payload(MovedTo::Robot).unwrap();
+
+    let left = robot.in_dock.lock().unwrap().clone().expect("in the dock");
+    let until = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let ends = robot.process.attachment_handles()[0].ends();
+        let seen = AboutToLeave {
+            device: Some(ends.mode()),
+            lift_mm: None,
+            own_load: ends.snapshot().loaded,
+            pio: robot.fitted.pio.as_mut().unwrap().handle.heard(),
+            told: probe_fleet_interface::types::LoadAboard::Unknown,
+        };
+        if left.stays(&seen).is_none() {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < until, "stays: {seen:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }

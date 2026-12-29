@@ -127,7 +127,7 @@ impl PortDemo {
         let loaded =
             probe_robot::Load::sensed(senses_load, snapshot.and_then(|s| s.loaded)).reported();
         let lift_mm = snapshot.and_then(|s| s.lift_height_mm);
-        let port_loaded = (self.equipment.transfer_peer())()
+        let port_loaded = (self.equipment.transfer_peer().port)()
             .map(|side| side.material.load(std::sync::atomic::Ordering::Acquire));
         let pose = process.async_handle.motion_rx.borrow().pose;
         let at = format!(

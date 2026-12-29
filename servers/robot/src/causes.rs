@@ -1,5 +1,5 @@
-//! The causes a simulation puts inside a virtual robot's body, and the person's reset
-//! at its panel. See ADR-101.
+//! The causes a simulation puts inside a virtual robot's body, and what a person does at
+//! it: the reset at its panel, and a payload moved by hand. See ADR-101.
 //!
 //! A cause goes in only as the input of a virtual device: the scanner reports its
 //! E-Stop pressed, the BMS a fault, a device stops answering. The runtime and the
@@ -30,6 +30,7 @@ use crate::fleet_link::{CapFault, CapFaultHandle};
 
 use crate::factory::DeviceRole;
 use crate::sim_equipment::reader::{Misses, ReaderCause};
+use crate::sim_equipment::{MovedTo, SimulatedEquipment};
 use crate::sim_localization::PlaceLost;
 
 /// How long a reset holds the panel's button down: several of the panel's cycles,
@@ -385,6 +386,8 @@ pub struct Causes {
     pub(crate) panel: Option<PanelButton>,
     pub(crate) tilt: Option<Tilt>,
     pub(crate) reader: Option<ReaderCause>,
+    /// The equipment it works at, where its transfer device senses a payload.
+    pub(crate) equipment: Option<SimulatedEquipment>,
     /// The way to have the robot lose its place, where its localization is simulated.
     place_lost: Option<PlaceLost>,
     /// The robot's link to the fleet's broker, where whatever runs the robot relays
@@ -765,6 +768,19 @@ impl CauseBoard {
     #[must_use]
     pub fn standing(&self) -> Vec<Standing> {
         self.lock().clone()
+    }
+
+    /// A person moves the payload by hand to `to`, from the robot, the port it faces or
+    /// between the two.
+    ///
+    /// # Errors
+    /// [`CauseError::NoDevice`] when the robot's model has no transfer device that senses
+    /// a payload; [`CauseError::Busy`] when it faces no port to put one on.
+    pub fn move_payload(&self, to: MovedTo) -> Result<(), CauseError> {
+        let equipment = self.causes.equipment.as_ref().ok_or_else(|| {
+            CauseError::NoDevice("the robot's model has no device that senses a payload".into())
+        })?;
+        equipment.move_payload(to).map_err(CauseError::Busy)
     }
 
     /// A person's reset: holds the panel's reset button down for [`RESET_PRESS`]

@@ -583,7 +583,8 @@ impl Entrance {
             .await
             .map_err(|e| format!("ROBOT_SIM_HTTP_ADDR `{addr}`: {e}"))?;
         let doors = probe_robot_server::sim_doors::DoorWorld::process();
-        let router = http::router(Arc::new(robots), doors, collisions, verifier);
+        let ports = probe_robot_server::sim_equipment::PortScenarios::process();
+        let router = http::router(Arc::new(robots), doors, ports, collisions, verifier);
         let transport = probe_tls::server_transport().map_err(|e| format!("{e:#}"))?;
         tracing::info!(
             "entrance for causes on {}://{addr}/robots",

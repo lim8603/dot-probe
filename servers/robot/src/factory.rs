@@ -107,9 +107,22 @@ fn float_param(
         .unwrap_or(default)
 }
 
-/// Where a virtual transfer device moves its payload: the port the robot faces,
-/// if any.
-pub type TransferPeer = Box<dyn Fn() -> Option<PortSide> + Send + Sync>;
+/// The two ends a virtual transfer device moves its payload between.
+pub struct TransferPeer {
+    /// The port the robot faces, if any.
+    pub port: Box<dyn Fn() -> Option<PortSide> + Send + Sync>,
+    /// Whether the robot carries a payload, as the device's load sensor reads.
+    pub carried: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl std::fmt::Debug for TransferPeer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut shown = f.debug_struct("TransferPeer");
+        shown
+            .field("carried", &self.carried)
+            .finish_non_exhaustive()
+    }
+}
 
 /// The port a simulated robot faces, as its virtual transfer device sees it.
 #[derive(Debug, Clone)]
@@ -470,7 +483,7 @@ pub fn attach_devices(
     let mut causes = Causes::default();
     let circuit = Circuit::default();
     let work_until = WorkUntil::new(std::sync::Mutex::new(std::time::Instant::now()));
-    let equipment = simulated_equipment(config, &circuit)?;
+    let equipment = simulated_equipment(config, &circuit, &mut causes)?;
     let mut on_main_contactor = Vec::new();
     for device in &config.devices {
         let boot = device_boot(device)?;
@@ -701,6 +714,7 @@ const FORK_SEAT: &str = "virtual_fork_seat";
 fn simulated_equipment(
     config: &ModelConfig,
     circuit: &Circuit,
+    causes: &mut Causes,
 ) -> Result<Option<Equipment>, FactoryError> {
     let pio = config.devices.iter().find(|d| d.kind == "virtual_pio");
     let simulated = pio.is_some()
@@ -732,11 +746,13 @@ fn simulated_equipment(
         Some(device) => int_param(device, "response_ms", late, 0..=60_000)?,
         None => late,
     };
-    Ok(Some(
-        Equipment::new(scenario)
-            .with_response_ms(response_ms.unsigned_abs())
-            .charging(circuit.clone()),
-    ))
+    let equipment = Equipment::new(scenario)
+        .with_response_ms(response_ms.unsigned_abs())
+        .charging(circuit.clone());
+    if config.attachment.as_ref().is_some_and(senses_load) {
+        causes.equipment = Some(equipment.clone());
+    }
+    Ok(Some(equipment))
 }
 
 /// Nothing is simulated without virtual devices.
@@ -748,6 +764,7 @@ fn simulated_equipment(
 fn simulated_equipment(
     _config: &ModelConfig,
     _circuit: &Circuit,
+    _causes: &mut Causes,
 ) -> Result<Option<Equipment>, FactoryError> {
     Ok(None)
 }
@@ -1464,6 +1481,13 @@ pub fn build_attachment(
             .as_bool()
             .ok_or_else(|| invalid("loaded", "true or false"))?,
     };
+    #[cfg(feature = "virtual")]
+    let (port, carried) = match transfer_peer {
+        Some(peer) => (Some(peer.port), peer.carried),
+        None => (None, std::sync::Arc::default()),
+    };
+    #[cfg(feature = "virtual")]
+    carried.store(loaded, std::sync::atomic::Ordering::Release);
     // How late a virtual device acts on a command: its own default when absent,
     // `0` at once. See ADR-108.
     #[cfg(feature = "virtual")]
@@ -1486,12 +1510,11 @@ pub fn build_attachment(
                     .with_response(response(probe_attachment_lift_virtual::RESPONSE_MS)?)
                     .with_work_until(work_until);
             if senses_load(section) {
-                let carried = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(loaded));
                 lift = lift.with_payload(
                     carried,
-                    match transfer_peer {
-                        Some(peer) => Box::new(move || {
-                            peer().map(|side| {
+                    match port {
+                        Some(port) => Box::new(move || {
+                            port().map(|side| {
                                 let surface = side
                                     .surface_mm
                                     .zip(fork_lowered_mm)
@@ -1522,9 +1545,9 @@ pub fn build_attachment(
                 probe_attachment_conveyor_virtual::VirtualConveyor::new(
                     section.id.clone(),
                     transfer_ms,
-                    std::sync::Arc::new(std::sync::atomic::AtomicBool::new(loaded)),
-                    match transfer_peer {
-                        Some(peer) => Box::new(move || peer().map(|side| side.material)),
+                    carried,
+                    match port {
+                        Some(port) => Box::new(move || port().map(|side| side.material)),
                         None => Box::new(|| None),
                     },
                 )
