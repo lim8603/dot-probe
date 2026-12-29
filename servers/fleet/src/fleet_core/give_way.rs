@@ -5,10 +5,11 @@ use super::stalls::SW_PROTECTIVE_FIELD_CODE;
 use super::traffic::said_speed;
 use super::{
     BTreeMap, BTreeSet, Closers, Closes, FIELD_STOP_PUSH_AFTER_MS, FieldAhead, FleetCore, GiveWay,
-    HashMap, HashSet, HeldBy, HeldInTheWay, Interrupt, InterruptIntent, LadenYield, LinkKey,
-    NODE_AT_SLACK_M, ParkMove, Reach, ReportedAlarm, RobotInput, RobotTaskEvent, RouteNode,
-    RouteProgress, STOPPED_AFTER_MS, TaskState, Uuid, WaitKind, WaysTried, WorldContext, YieldRank,
-    alarm_params, body_reach, stands_in, stands_still,
+    HashMap, HashSet, HeldBy, HeldFrom, HeldInTheWay, Interrupt, InterruptIntent, KeptBy,
+    LadenYield, LinkKey, NODE_AT_SLACK_M, ParkMove, Reach, ReportedAlarm, RobotInput,
+    RobotTaskEvent, RouteNode, RouteProgress, STOPPED_AFTER_MS, TaskState, Uuid, WaitKind,
+    WaysTried, WorldContext, YieldRank, alarm_params, body_reach, robot_outline, stands_in,
+    stands_still,
 };
 
 /// How far ahead (m) of a robot stopped on its protective field a robot is
@@ -446,26 +447,23 @@ impl FleetCore {
             .is_some_and(|since| now.saturating_sub(*since) >= STOPPED_AFTER_MS)
     }
 
-    /// The nodes to keep off so as to go round `input`'s robot, where it has
-    /// stopped or stands with no way round behind one that has: all it holds, up
-    /// to the end of what it was let drive, which is never taken back, and the
-    /// nodes beside. `None` for any other robot.
-    fn kept_by_stopped(
-        &self,
-        input: &RobotInput,
-        inputs: &[RobotInput],
-    ) -> Option<BTreeSet<String>> {
+    /// What is to be gone round with `input`'s robot, where it has stopped or
+    /// stands with no way round behind one that has: all it holds, up to the end
+    /// of what it was let drive, which is never taken back, and for the second all
+    /// that those it stands behind hold. `None` for any other robot.
+    fn kept_by_stopped(&self, input: &RobotInput, inputs: &[RobotInput]) -> Option<KeptBy> {
         let robot = input.robot_id;
         if !self.has_stopped(robot) {
             return self.stuck_behind_stopped.get(&robot).cloned();
         }
-        let mut kept = self.nodes_held_ahead(input, inputs);
-        self.add_nodes_beside(&mut kept);
-        Some(kept)
+        Some(KeptBy::from([(
+            robot,
+            self.nodes_held_ahead(input, inputs),
+        )]))
     }
 
     /// What every robot that has stopped keeps (see [`Self::kept_by_stopped`]).
-    pub(super) fn kept_by_all_stopped(&self, inputs: &[RobotInput]) -> BTreeSet<String> {
+    pub(super) fn kept_by_all_stopped(&self, inputs: &[RobotInput]) -> KeptBy {
         inputs
             .iter()
             .filter(|input| self.has_stopped(input.robot_id))
@@ -474,19 +472,31 @@ impl FleetCore {
             .collect()
     }
 
-    /// Adds the nodes that interfere with those of `nodes`.
-    fn add_nodes_beside(&self, nodes: &mut BTreeSet<String>) {
+    /// The nodes `robot` keeps off so as to go round the robots of `kept`: those they hold,
+    /// and those beside them where a robot of its size and the one that holds the node would
+    /// interfere, as node holds judge it (see [`super::NodeHolds::holders_of`]).
+    pub(super) fn off_with_beside(
+        &self,
+        kept: &KeptBy,
+        robot: Uuid,
+        inputs: &[RobotInput],
+    ) -> BTreeSet<String> {
+        let mut off: BTreeSet<String> = kept.values().flatten().cloned().collect();
         let Some(world) = self.world.as_ref() else {
-            return;
+            return off;
         };
-        let partners = world.node_pairs.partners();
-        let beside: Vec<String> = nodes
-            .iter()
-            .filter_map(|node| partners.get(node))
-            .flatten()
-            .cloned()
-            .collect();
-        nodes.extend(beside);
+        let outline = |robot: Uuid| {
+            let input = inputs.iter().find(|i| i.robot_id == robot)?;
+            world.node_pairs.index_of(&robot_outline(input)?)
+        };
+        let (own, table) = (outline(robot), world.node_pairs.table());
+        for (holder, nodes) in kept {
+            let holder = outline(*holder);
+            let beside = nodes.iter().filter_map(|node| table.get(node)).flatten();
+            let interfere = beside.filter(|partner| partner.between(holder, own));
+            off.extend(interfere.map(|partner| partner.node.clone()));
+        }
+        off
     }
 
     /// The nodes to keep off for `robot`, held for zones alone, to go round
@@ -496,17 +506,18 @@ impl FleetCore {
         let world = self.world.as_ref()?;
         let mut off = BTreeSet::new();
         for wait in self.traffic_waits.get(&robot)? {
-            let kept: Vec<BTreeSet<String>> = wait
+            let kept: KeptBy = wait
                 .standing
                 .iter()
                 .filter_map(|other| inputs.iter().find(|i| i.robot_id == *other))
                 .filter_map(|other| self.kept_by_stopped(other, inputs))
+                .flatten()
                 .collect();
             if kept.is_empty() {
                 continue;
             }
             let zone = [wait.zone.clone()];
-            off.extend(kept.into_iter().flatten());
+            off.extend(self.off_with_beside(&kept, robot, inputs));
             off.extend(
                 world
                     .graph
@@ -524,11 +535,11 @@ impl FleetCore {
     /// The robots behind such a one go round it as they would the stopped one: it
     /// drives on no sooner.
     pub(super) fn find_stuck_behind_stopped(&mut self, inputs: &[RobotInput]) {
-        let mut stuck: HashMap<Uuid, BTreeSet<String>> = HashMap::new();
+        let mut stuck: HashMap<Uuid, KeptBy> = HashMap::new();
         loop {
             let mut more = Vec::new();
             for robot in self.no_way_round.iter().filter(|r| !stuck.contains_key(r)) {
-                let kept: Vec<BTreeSet<String>> = self
+                let mut kept: KeptBy = self
                     .holders_of_wait(*robot)
                     .into_iter()
                     .filter_map(|holder| {
@@ -539,18 +550,14 @@ impl FleetCore {
                             stuck.get(&holder).cloned()
                         }
                     })
+                    .flatten()
                     .collect();
                 if kept.is_empty() {
                     continue;
                 }
-                let own = inputs
-                    .iter()
-                    .find(|i| i.robot_id == *robot)
-                    .map(|input| self.nodes_held_ahead(input, inputs))
-                    .unwrap_or_default();
-                let mut off: BTreeSet<String> = kept.into_iter().flatten().chain(own).collect();
-                self.add_nodes_beside(&mut off);
-                more.push((*robot, off));
+                let input = inputs.iter().find(|i| i.robot_id == *robot);
+                kept.extend(input.map(|i| (*robot, self.nodes_held_ahead(i, inputs))));
+                more.push((*robot, kept));
             }
             if more.is_empty() {
                 break;
@@ -600,7 +607,7 @@ impl FleetCore {
         let Some(wait) = self.node_waits.get(&robot) else {
             return self.stopped_in_its_zones(robot, inputs);
         };
-        let mut off = BTreeSet::new();
+        let (mut off, mut around) = (BTreeSet::new(), KeptBy::new());
         // Held short of the end of a link whose way reaches them, the way round
         // keeps off that end: the robots stand beside the link, not on it.
         if !wait.kind.lane() {
@@ -609,7 +616,7 @@ impl FleetCore {
         for holder in &wait.holders {
             let input = inputs.iter().find(|input| input.robot_id == *holder)?;
             if let Some(kept) = self.kept_by_stopped(input, inputs) {
-                off.extend(kept);
+                around.extend(kept);
                 continue;
             }
             if self.at_port_work(input) {
@@ -624,9 +631,7 @@ impl FleetCore {
             let setting_off = at.is_none() && self.waits_to_set_off(*holder);
             let elsewhere = setting_off || input.placing.unsure.is_some();
             if elsewhere {
-                let mut held = self.nodes_held_ahead(input, inputs);
-                self.add_nodes_beside(&mut held);
-                off.extend(held);
+                around.insert(*holder, self.nodes_held_ahead(input, inputs));
             }
             if at.is_none() && !beside && !elsewhere {
                 return None;
@@ -645,42 +650,39 @@ impl FleetCore {
             // One working in a dock comes back out at the dock's entry node when
             // its work ends: a way round through that node would wait there for
             // the work to end.
-            for node in at.into_iter().chain(at.and_then(|at| world.dock_entry(at))) {
-                off.insert(node.to_owned());
-                // It holds the nodes beside it as well (see `NodeHolds::take`): a
-                // way round only it would still run into them.
-                off.extend(
-                    world
-                        .node_pairs
-                        .partners()
-                        .get(node)
-                        .into_iter()
-                        .flatten()
-                        .cloned(),
-                );
-            }
+            let stood_at = at.into_iter().chain(at.and_then(|at| world.dock_entry(at)));
+            let nodes = around.entry(*holder).or_default();
+            nodes.extend(stood_at.map(str::to_owned));
         }
+        off.extend(self.off_with_beside(&around, robot, inputs));
         (!off.is_empty()).then_some(off)
     }
 
     /// What the robots of this tick hold and where they stand, for [`Self::closed_yet`]: read
-    /// once a tick, for the first robot held again that was sent round before.
-    pub(super) fn closers(&mut self, inputs: &[RobotInput]) -> Closers {
+    /// once a tick, for the first robot held again that was sent round before. `idle` are the
+    /// nodes of the idle robots with nowhere to go (see [`Self::idle_with_nowhere`]).
+    pub(super) fn closers(
+        &mut self,
+        inputs: &[RobotInput],
+        idle: &BTreeMap<String, Uuid>,
+    ) -> Closers {
         let (holds, occupancy) = self.holds_and_zones(inputs);
         Closers {
             holds,
             occupancy,
             busy: self.busy_in_the_way(inputs),
-            nowhere: self.idle_with_nowhere(inputs).into_values().collect(),
+            nowhere: idle.values().copied().collect(),
         }
     }
 
     /// The nodes of `sent`, which `input`'s robot was sent round, that a robot which does not
-    /// drive on (see [`Self::closes`]) still closes to it, and whether for good. It holds the
+    /// drive on (see [`Self::closes`]) still closes to it, whether for good, and the robots
+    /// that do. It holds the
     /// node against a robot of that size, or stands beside the link that leads there: the one
     /// from where `input`'s robot stands or, where none does, one it was held on before
     /// (`tried`). So does one that has stopped in a zone it keeps `input`'s robot out of. A
-    /// node the robot went back to in vain counts as closed for good while any holds it.
+    /// node the robot waited at in vain counts as closed for good while the one it waited for
+    /// there holds it still (see [`WaysTried::in_vain`]).
     pub(super) fn closed_yet(
         &mut self,
         input: &RobotInput,
@@ -688,7 +690,7 @@ impl FleetCore {
         tried: &WaysTried,
         inputs: &[RobotInput],
         closers: &Closers,
-    ) -> BTreeMap<String, Closes> {
+    ) -> BTreeMap<String, (Closes, HeldFrom)> {
         let zones = self.zones_closed_yet(input, sent, closers);
         let Some(world) = self.world.as_ref() else {
             return BTreeMap::new();
@@ -716,7 +718,9 @@ impl FleetCore {
         };
         let how = |holder: Uuid| {
             let holder = inputs.iter().find(|i| i.robot_id == holder)?;
-            self.closes(holder, robot, closers)
+            let how = self.closes(holder, robot, closers)?;
+            let aside = self.could_move_aside_to(holder, inputs, &closers.busy);
+            Some((how, (holder.robot_id, aside)))
         };
         let in_a_zone = |node: &str| {
             let node = world.graph.get_node(node);
@@ -725,15 +729,21 @@ impl FleetCore {
         let mut closed = BTreeMap::new();
         for node in sent.iter().filter(|node| at != Some(node.as_str())) {
             if in_a_zone(node) {
-                closed.insert(node.clone(), Closes::ForGood);
+                closed.insert(node.clone(), (Closes::ForGood, HeldFrom::new()));
                 continue;
             }
             let mut holders = closers.holds.holders_of(node, robot);
             holders.extend(beside_links_to(node));
-            if let Some(how) = holders.into_iter().filter_map(how).max() {
-                let in_vain = tried.in_vain.contains(node);
-                closed.insert(node.clone(), if in_vain { Closes::ForGood } else { how });
-            }
+            let (how, held_by): (Vec<Closes>, HeldFrom) =
+                holders.into_iter().filter_map(how).unzip();
+            let Some(how) = how.into_iter().max() else {
+                continue;
+            };
+            let before = tried.in_vain.get(node);
+            let still = |(robot, aside)| before.is_some_and(|b| b.get(robot) == Some(aside));
+            let in_vain = held_by.iter().any(still);
+            let how = if in_vain { Closes::ForGood } else { how };
+            closed.insert(node.clone(), (how, held_by));
         }
         closed
     }

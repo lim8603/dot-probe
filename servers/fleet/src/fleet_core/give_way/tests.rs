@@ -5,8 +5,8 @@ use super::super::tests::{
 };
 use super::super::{
     BTreeMap, BTreeSet, CourseChange, FIELD_STOP_PUSH_AFTER_MS, FleetCore, GiveWay, GiveWayTo,
-    HashSet, Interrupt, NodeWait, Overrides, RobotFaultState, RobotInput, RouteGraph, RouteSent,
-    STOPPED_AFTER_MS, UnheardWay, Uuid, WaitKind, ZoneWait, node_constraint,
+    HashSet, HeldFrom, Interrupt, NodeWait, Overrides, RobotFaultState, RobotInput, RouteGraph,
+    RouteSent, STOPPED_AFTER_MS, UnheardWay, Uuid, WaitKind, WaysTried, ZoneWait, node_constraint,
 };
 use crate::place_check::PlaceMotion;
 use probe_fleet_interface::{AlarmGrade, AlarmRecovery, ReportedAlarm, RobotTaskEvent};
@@ -860,9 +860,12 @@ fn a_stopped_robot_is_not_gone_round_through_an_idle_one_with_nowhere_to_go() {
 /// not. The robot at `P`, sent round the one, is not sent back over it once it meets the
 /// other: it counts as one with no way round. Once the one it was sent round first lets go,
 /// or has work and drives on, it is sent that way. So it is where an idle robot stands there
-/// that can be moved: that one is moved only for a robot it is in the way of.
+/// that can be moved: that one is moved only for a robot it is in the way of. Waited for in
+/// vain already, it is not gone back to, unless another held the node then, or that one could
+/// be moved elsewhere than now, or the robot waited there on other work.
 #[test]
 fn a_robot_is_not_sent_to_and_fro_between_two_ways_that_are_both_held() {
+    const IN_VAIN: &str = "was waited for in vain";
     let [behind, first, second] = std::array::from_fn(|_| Uuid::new_v4());
     let elsewhere = |robot: Uuid| {
         let mut robot = input(robot, 60.0, 60.0, false);
@@ -883,6 +886,10 @@ fn a_robot_is_not_sent_to_and_fro_between_two_ways_that_are_both_held() {
         ("let go", true),
         ("drives on", true),
         ("can be moved", true),
+        (IN_VAIN, false),
+        ("could be moved elsewhere when it was waited for", true),
+        ("was not the one waited for there", true),
+        ("was waited for in vain on other work", true),
     ] {
         // Driven one way, so that whoever holds `E` is in no lane the robot waits for.
         let round = vec![link("PO", "P", "O"), link("OG", "O", "G")];
@@ -906,11 +913,30 @@ fn a_robot_is_not_sent_to_and_fro_between_two_ways_that_are_both_held() {
             }
             _ => {}
         }
-        let first = match first_does {
-            "can be moved" => input(first, 10.0, 0.0, true),
-            _ => elsewhere(first),
+        let holds = matches!(first_does, "holds" | "let go" | "drives on");
+        let robots = if holds {
+            [waits, elsewhere(first), elsewhere(second)]
+        } else {
+            [waits, input(first, 10.0, 0.0, true), elsewhere(second)]
         };
-        let robots = [waits, first, elsewhere(second)];
+        if !holds && first_does != "can be moved" {
+            let now = core.could_move_aside_to(&robots[1], &robots, &HashSet::new());
+            let (task, held_from) = match first_does {
+                IN_VAIN => (work, (first, now)),
+                "could be moved elsewhere when it was waited for" => {
+                    (work, (first, Some("S".to_owned())))
+                }
+                "was not the one waited for there" => (work, (Uuid::new_v4(), now)),
+                _ => (Uuid::new_v4(), (first, now)),
+            };
+            let in_vain = BTreeMap::from([("E".to_owned(), HeldFrom::from([held_from]))]);
+            let tried = WaysTried {
+                task,
+                in_vain,
+                ..WaysTried::default()
+            };
+            core.ways_tried.insert(behind, tried);
+        }
         let round = sent_round_within(&mut core, &robots, work, 5_000);
         let wait = core.node_waits.get(&behind).map(|wait| &wait.node);
         assert_eq!(round, sent_back, "{first_does}: short of {wait:?}");

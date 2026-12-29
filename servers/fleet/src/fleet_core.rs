@@ -2385,14 +2385,24 @@ enum Closes {
     ForGood,
 }
 
+/// The nodes robots hold, by robot.
+type KeptBy = BTreeMap<Uuid, BTreeSet<String>>;
+
+/// The robots that hold a node, each with where it could be moved aside to.
+type HeldFrom = BTreeMap<Uuid, Option<String>>;
+
 /// What a robot sent round others was held by on the ways it has tried.
 #[derive(Debug, Clone, Default)]
 struct WaysTried {
+    /// The task it tried them for.
+    task: Uuid,
     /// The links it was held short of.
     held_on: BTreeSet<LinkKey>,
     /// The nodes it was sent back to though a robot held them, and those an idle robot
-    /// holds that could not be moved: it goes back to none of them while one is held.
-    in_vain: BTreeSet<String>,
+    /// holds that could not be moved, each with the robots that held it then. It goes back
+    /// to none of them while one of those holds it still and could be moved aside to nowhere
+    /// else than then: held by another, or by one there is a place for now, it is worth a try.
+    in_vain: BTreeMap<String, HeldFrom>,
 }
 
 /// What closes nodes to robots in a tick (see [`FleetCore::closed_yet`]).
@@ -2409,8 +2419,10 @@ struct Closers {
 struct Shut {
     /// The nodes robots stand on.
     stood_on: HashSet<String>,
-    /// The nodes the robots that have stopped keep.
-    stopped: BTreeSet<String>,
+    /// The nodes the robots that have stopped hold.
+    stopped: KeptBy,
+    /// The nodes the idle robots with nowhere to go stand on, read once it is asked for.
+    idle: Option<BTreeMap<String, Uuid>>,
     /// Read for the first robot held again that was sent round before.
     closers: Option<Closers>,
 }
@@ -2863,8 +2875,7 @@ pub struct FleetCore {
     /// held them from elsewhere or kept its robot out of the zone they are in. Its robot
     /// let the task go for it, and its next route keeps off them. See ADR-103.
     reroutes: HashMap<Uuid, BTreeSet<String>>,
-    /// What each robot sent round met on the ways it tried, until it is held on a task
-    /// that was sent round nothing.
+    /// What each robot sent round met on the ways it tried for its task, read for no other.
     ways_tried: HashMap<Uuid, WaysTried>,
     /// The cancels out to send a task round, by task id, each with the nodes
     /// the task is to keep off once its robot answers. One that did not reach
@@ -2887,9 +2898,9 @@ pub struct FleetCore {
     /// itself. See [`FleetCore::cannot_drive_on`].
     stopped_since: HashMap<Uuid, u64>,
     /// The robots [`FleetCore::reroute_blocked`] found last held, with no way
-    /// round, by a robot that has stopped or by one of these, each with the nodes
-    /// to keep off so as to go round it and all it stands behind.
-    stuck_behind_stopped: HashMap<Uuid, BTreeSet<String>>,
+    /// round, by a robot that has stopped or by one of these, each with what it and
+    /// all it stands behind hold: to go round it is to keep off those nodes.
+    stuck_behind_stopped: HashMap<Uuid, KeptBy>,
     /// The rings [`FleetCore::give_way`] found this tick with no robot that
     /// can give way: none moves first, so each robot's stall alarm stands at
     /// once, not once the drive-stall limit has passed.

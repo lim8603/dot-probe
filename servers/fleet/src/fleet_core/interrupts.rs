@@ -4,10 +4,10 @@
 use super::withdrawals::cancels_of;
 use super::{
     BTreeMap, BTreeSet, CapabilityId, ChargeCommand, ClosedHop, Closes, CourseChange, EndReason,
-    FleetCore, GiveWay, HashMap, HashSet, HeldOutcome, Interrupt, InterruptIntent, MissionId,
-    ON_LINK_HEADING_TOLERANCE_RAD, ParkMove, RELEASE_DECEL_MPS2, ROUTE_CHANGED_CODE, RobotInput,
-    RobotTaskEvent, RouteProgress, SAME_NODE_CHANGE_AFTER_MS, SWITCHED_OFF_PASSED_CODE, Shut, Task,
-    TaskId, TaskState, Uuid, WaitedFor, WaysTried, alarm_params, drives_by_release,
+    FleetCore, GiveWay, HashMap, HashSet, HeldFrom, HeldOutcome, Interrupt, InterruptIntent,
+    MissionId, ON_LINK_HEADING_TOLERANCE_RAD, ParkMove, RELEASE_DECEL_MPS2, ROUTE_CHANGED_CODE,
+    RobotInput, RobotTaskEvent, RouteProgress, SAME_NODE_CHANGE_AFTER_MS, SWITCHED_OFF_PASSED_CODE,
+    Shut, Task, TaskId, TaskState, Uuid, WaitedFor, WaysTried, alarm_params, drives_by_release,
     stopping_way_by,
 };
 
@@ -996,13 +996,14 @@ impl FleetCore {
         let mut shut = Shut {
             stood_on: self.nodes_stood_on(inputs),
             stopped: self.kept_by_all_stopped(inputs),
+            idle: None,
             closers: None,
         };
         self.ways_tried
             .retain(|robot, _| inputs.iter().any(|input| input.robot_id == *robot));
         let mut cancels = Vec::new();
         for robot in held {
-            let Some(off) = self.standing_in_the_way(robot, inputs) else {
+            let Some(mut off) = self.standing_in_the_way(robot, inputs) else {
                 continue;
             };
             // A robot it waits for, or one of its ring, already being sent
@@ -1035,6 +1036,10 @@ impl FleetCore {
             }
             if waited < self.site.reroute_after_ms || self.cancel_out(task) {
                 continue;
+            }
+            // It is no way round to keep off the node it sets off from.
+            if let Some(here) = self.node_stood_at(input) {
+                off.remove(&here);
             }
             // Sent round these nodes already and held by them again: going
             // round frees nothing, so the ring is one for giving way.
@@ -1103,68 +1108,96 @@ impl FleetCore {
     ) -> Option<(BTreeSet<String>, WaysTried)> {
         let robot = input.robot_id;
         let sent = self.reroutes.get(&drive.0).cloned().unwrap_or_default();
-        let mut tried = WaysTried::default();
+        let of_this_task = |tried: &&WaysTried| tried.task == drive.0 && !sent.is_empty();
+        let tried = self.ways_tried.get(&robot).filter(of_this_task);
+        let mut tried = tried.cloned().unwrap_or(WaysTried {
+            task: drive.0,
+            ..WaysTried::default()
+        });
+        let idle = shut.idle.take();
+        let idle = idle.unwrap_or_else(|| self.idle_with_nowhere(inputs));
         let mut closed = BTreeMap::new();
         if !sent.is_empty() {
-            tried = self.ways_tried.get(&robot).cloned().unwrap_or_default();
             let closers = match &mut shut.closers {
                 Some(closers) => closers,
-                none => none.insert(self.closers(inputs)),
+                none => none.insert(self.closers(inputs, &idle)),
             };
             closed = self.closed_yet(input, &sent, &tried, inputs, closers);
         }
-        let here = self.world.as_ref().zip(input.place());
-        let here = here.and_then(|(world, (x, y))| world.node_at(x, y));
-        for node in sent.iter().filter(|node| here != Some(node.as_str())) {
+        let here = self.node_stood_at(input);
+        for node in sent.iter().filter(|node| here.as_ref() != Some(*node)) {
             if shut.stood_on.contains(node) {
-                closed.entry(node.clone()).or_insert(Closes::ForGood);
+                let by_one_that_drives = (Closes::ForGood, HeldFrom::new());
+                closed.entry(node.clone()).or_insert(by_one_that_drives);
             }
         }
         // A way round a robot that leads up to one that has stopped is none.
-        let mut keep_off = off | &shut.stopped;
-        let for_good = closed.iter().filter(|(_, how)| **how == Closes::ForGood);
+        let mut keep_off = off | &self.off_with_beside(&shut.stopped, robot, inputs);
+        let for_good = closed
+            .iter()
+            .filter(|(_, (how, _))| *how == Closes::ForGood);
         keep_off.extend(for_good.map(|(node, _)| node.clone()));
+        keep_off.retain(|node| here.as_ref() != Some(node));
         let for_now = closed.keys().filter(|node| !keep_off.contains(*node));
         let mut for_now: BTreeSet<String> = for_now.cloned().collect();
         let every = &keep_off | &for_now;
-        if self.goes_round(input, drive, &every, inputs) {
+        let goes_round = |off: &BTreeSet<String>| self.goes_round(input, drive, off, &idle);
+        let mut found = goes_round(&every);
+        if found {
             keep_off = every;
             for_now.clear();
-        } else {
-            let closers = shut.closers.as_ref().filter(|_| !for_now.is_empty())?;
-            if !self.held_for_good(robot, inputs, closers)
-                || !self.goes_round(input, drive, &keep_off, inputs)
-            {
-                return None;
-            }
+        } else if let Some(closers) = shut.closers.as_ref().filter(|_| !for_now.is_empty()) {
+            found = self.held_for_good(robot, inputs, closers) && goes_round(&keep_off);
+        }
+        shut.idle = Some(idle);
+        if !found {
+            return None;
         }
         tried.held_on.retain(|(_, to)| keep_off.contains(to));
         tried.held_on.extend(self.link_held_on(robot));
         tried
             .in_vain
-            .retain(|node| off.contains(node) || closed.contains_key(node));
-        tried.in_vain.extend(for_now);
+            .retain(|node, _| off.contains(node) || closed.contains_key(node));
+        let gone_back_to = closed
+            .into_iter()
+            .filter(|(node, _)| for_now.contains(node));
+        tried
+            .in_vain
+            .extend(gone_back_to.map(|(node, (_, held_by))| (node, held_by)));
+        let busy = self.busy_in_the_way(inputs);
         let holders = self.holders_of_wait(robot);
-        if holders.iter().any(|holder| self.unpushed.contains(holder)) {
-            tried.in_vain.extend(off.iter().cloned());
+        let unpushed: HeldFrom = (inputs.iter())
+            .filter(|i| holders.contains(&i.robot_id) && self.unpushed.contains(&i.robot_id))
+            .map(|i| (i.robot_id, self.could_move_aside_to(i, inputs, &busy)))
+            .collect();
+        if !unpushed.is_empty() {
+            let waited_at = off.iter().map(|node| (node.clone(), unpushed.clone()));
+            tried.in_vain.extend(waited_at);
         }
         Some((keep_off, tried))
     }
 
+    /// The node `input`'s robot stands at.
+    fn node_stood_at(&self, input: &RobotInput) -> Option<String> {
+        let (x, y) = input.place()?;
+        self.world.as_ref()?.node_at(x, y).map(str::to_owned)
+    }
+
     /// Whether `drive` of `input`'s robot, sent out again kept off the nodes `off`, would
-    /// reach its place another way (see [`Self::would_go_out_as_before`]).
+    /// reach its place another way, `idle` being the nodes of the idle robots with nowhere to
+    /// go (see [`Self::would_go_out_as_before`]).
     fn goes_round(
         &self,
         input: &RobotInput,
         (task, target): (Uuid, &str),
         off: &BTreeSet<String>,
-        inputs: &[RobotInput],
+        idle: &BTreeMap<String, Uuid>,
     ) -> bool {
         let doors = self.door_detours.get(&task).cloned().unwrap_or_default();
         self.world
             .as_ref()
             .is_some_and(|world| world.reaches_round(input, target, &doors, off))
-            && !self.would_go_out_as_before(input, task, target, off, inputs)
+            && !self.would_go_out_as_before(input, task, target, off, idle)
     }
 
     /// Whether the drive `task` of `input`'s robot to `target`, sent round the nodes
@@ -1179,7 +1212,7 @@ impl FleetCore {
         task: Uuid,
         target: &str,
         keep_off: &BTreeSet<String>,
-        inputs: &[RobotInput],
+        idle: &BTreeMap<String, Uuid>,
     ) -> bool {
         let Some(world) = self.world.as_ref() else {
             return false;
@@ -1188,11 +1221,10 @@ impl FleetCore {
             return false;
         }
         let at = input.place_now().and_then(|(x, y)| world.node_at(x, y));
-        let idle: BTreeSet<String> = self
-            .idle_with_nowhere(inputs)
-            .into_iter()
-            .filter(|(node, robot)| *robot != input.robot_id && Some(node.as_str()) != at)
-            .map(|(node, _)| node)
+        let idle: BTreeSet<String> = idle
+            .iter()
+            .filter(|(node, robot)| **robot != input.robot_id && Some(node.as_str()) != at)
+            .map(|(node, _)| node.clone())
             .collect();
         let doors = self.door_detours.get(&task).cloned().unwrap_or_default();
         let reaches = |off: &BTreeSet<String>| world.reaches_round(input, target, &doors, off);
