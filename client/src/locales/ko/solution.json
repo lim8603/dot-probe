@@ -1070,7 +1070,7 @@
     "place": "몸체에서의 위치",
     "placeHint": "몸체 중심에서 운반물이 놓이는 면까지의 거리입니다. 앞과 왼쪽이 양수이고 높이는 바닥부터 잽니다. 비우면 몸체 중심으로 봅니다",
     "placeAxis": { "x_mm": "앞", "y_mm": "왼쪽", "z_mm": "높이" },
-    "placeCenter": "몸체 중심",
+    "placeCenter": "비우면 몸체 중심",
     "placeValue": "앞 {{x_mm}} · 왼쪽 {{y_mm}} · 높이 {{z_mm}} mm",
     "placeFold": "위치와 드나드는 쪽",
     "faces": "운반물이 드나드는 쪽",
