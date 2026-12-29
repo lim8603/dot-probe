@@ -855,8 +855,7 @@ pub struct FleetEvent {
     /// has none.
     pub params: Option<BTreeMap<String, String>>,
     /// Why the order or mission of an event that says one ended did so, by the codes of
-    /// [`OrderEndingCount::end_reason`] and `payload_unread`, which the upstream is not told
-    /// of. Absent for any other event, a plain completion, and an end the fleet has no code
+    /// [`OrderEndingCount::end_reason`]. Absent for any other event, a plain completion, and an end the fleet has no code
     /// for: `detail` alone says that.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end_reason: Option<String>,
@@ -1726,8 +1725,8 @@ pub struct HeldMission {
     pub robot_id: String,
     /// What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·
     /// `upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·
-    /// `solution_stop` · `operator_cancel` · `restart_suspect` · `payload_mismatch` ·
-    /// `payload_unread`.
+    /// `solution_stop` · `operator_cancel` · `held_by_person` (a person had it held, not
+    /// cancelled) · `restart_suspect` · `payload_mismatch` · `payload_unread`.
     pub cause: String,
     /// `present` (aboard) or `unknown` (at the pickup, or mid pick or drop).
     pub judgement: String,
@@ -1989,7 +1988,10 @@ pub struct OrderEndingCount {
     /// `cancelled` · `deadline_exceeded`.
     pub state: String,
     /// Why it ended (`task_failed`, `emergency_stop`, `settled_by_person`, …);
-    /// absent for a plain completion.
+    /// absent for a plain completion. The fleet's own reason: `held_by_person`, which the
+    /// upstream hears as cancelled by an operator, and `payload_unread`, which it is not told,
+    /// are among them. An order that ended before the fleet kept those has the one the
+    /// upstream heard, or none.
     pub end_reason: Option<String>,
     /// `before_start` · `in_flight`, for a cancelled order.
     pub cancel_kind: Option<String>,

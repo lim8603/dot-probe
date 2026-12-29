@@ -1235,7 +1235,7 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | `OrderCancelled` | 취소한 까닭(`upstream_cancel` · `operator_cancel` · `solution_stop` · `world_swap` …). `detail` 은 `BeforeStart` · `InFlight` |
 | `OrderCompleted` · `MissionCompleted` | 사람이 목적지로 옮겨 정리했으면 `settled_by_person` · 보통의 완료에는 없음 |
 
-코드는 `GET /orders/endings` 의 `end_reason` 과 같다. 하나만 더 있다: `payload_unread`(운반물 ID 를 읽지 못해 보류된 채 끝남)는 상위에 알리지 않아 주문 원장에는 비어 있다. 사람이 목적지가 아닌 곳으로 정리한 끝의 코드는 보류한 까닭이고, 사람이 정리했다는 말은 `detail` 에만 있다. 없는 경우 = 접수 처리 중의 실패(`detail` 만) · 거절(`OrderRejected` 의 `detail` 이 까닭의 이름) · 이 칸이 생기기 전에 적힌 줄.
+코드는 `GET /orders/endings` 의 `end_reason`(주문 원장)과 같다. 관제의 까닭이라 상위가 듣는 `END_REASON_*` 보다 둘이 더 있다: `held_by_person`(사람이 예외 대기로 옮긴 뒤 끝남 · 상위에는 `END_REASON_OPERATOR_CANCEL`)과 `payload_unread`(운반물 ID 를 읽지 못해 보류된 채 끝남 · 상위에는 까닭 없음). 이 둘을 두기 전에 끝난 주문의 원장에는 상위가 들은 것이 그대로 있다(앞은 `operator_cancel` · 뒤는 비어 있음). `held_by_person` 은 `GET /missions/held` 의 `cause` 로도 나온다. 사람이 목적지가 아닌 곳으로 정리한 끝의 코드는 보류한 까닭이고, 사람이 정리했다는 말은 `detail` 에만 있다. 없는 경우 = 접수 처리 중의 실패(`detail` 만) · 거절(`OrderRejected` 의 `detail` 이 까닭의 이름) · 이 칸이 생기기 전에 적힌 줄.
 
 ---
 

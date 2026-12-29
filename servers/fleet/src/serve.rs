@@ -5508,7 +5508,7 @@ async fn recorded_status(recorded: Option<oneshot::Receiver<()>>, id: Uuid) -> S
 /// `POST /missions/{id}/hold` — a person has work held whose payload is, or may be, aboard
 /// a robot that is not at it: nobody else may end its order, and held it is resumed, sent
 /// elsewhere or settled. Where a robot not heard meanwhile comes back with the drop done, the
-/// order ends all the same as failed (`operator_cancel`), its payload at the destination. Any
+/// order ends all the same as failed (`held_by_person`), its payload at the destination. Any
 /// access token.
 async fn hold_mission_handler(
     State(state): State<WsState>,

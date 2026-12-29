@@ -193,7 +193,7 @@ async fn stand_in_tick(
                 let _ = reply.send(held.map(|()| HeldAct {
                     result: robot,
                     order,
-                    cause: EndReason::OperatorCancel,
+                    cause: EndReason::HeldByPerson,
                 }));
             }
             other => answer_robot_act(other, failed, robot),

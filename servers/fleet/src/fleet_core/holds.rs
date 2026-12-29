@@ -250,7 +250,7 @@ impl FleetCore {
         let id = MissionId::from_uuid(mission);
         let robot = self.may_be_held(id, inputs)?;
         let blocked_by = self.what_blocks(id);
-        let (cause, outcome) = (EndReason::OperatorCancel, HeldOutcome::MissionFailed);
+        let (cause, outcome) = (EndReason::HeldByPerson, HeldOutcome::MissionFailed);
         let stops = self.try_hold(id, cause, outcome);
         let stops = stops.ok_or(HoldRefusal::NothingAboard)?;
         if let Some(hold) = self.held.get_mut(&id) {
@@ -1943,6 +1943,7 @@ impl FleetCore {
                     )
                     .with_missions(mission_uuids)
                     .with_ending(ending.reason.and_then(EndReason::told), Some(location))
+                    .with_fleet_reason(ending.code())
                     .with_payload_grounds(grounds),
                 );
             }

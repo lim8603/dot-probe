@@ -533,6 +533,7 @@ impl FleetCore {
     fn with_ending_of(&self, report: OrderStatusReport, ending: Ending) -> OrderStatusReport {
         let (location, grounds) = self.host_payload(&ending.at);
         report
+            .with_fleet_reason(ending.code())
             .with_ending(ending.reason.and_then(EndReason::told), Some(location))
             .with_payload_grounds(grounds)
             .with_equipment_failure(ending.equipment)

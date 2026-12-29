@@ -32,6 +32,9 @@ pub enum EndReason {
     DeadlineExceeded,
     /// An operator cancelled the work.
     OperatorCancel,
+    /// A person had the work held whose payload is, or may be, aboard a robot. Before it had
+    /// a reason of its own such a hold said [`OperatorCancel`](Self::OperatorCancel).
+    HeldByPerson,
     /// The robot failed a task.
     TaskFailed,
     /// The robot failed a task while emergency-stopped.
@@ -65,14 +68,15 @@ impl EndReason {
     }
 
     /// The reason as the upstream hears it. It hears none for an identifier not
-    /// read: the report's payload identity says that.
+    /// read: the report's payload identity says that. Work a person had held it
+    /// hears as cancelled by an operator.
     #[must_use]
     pub const fn told(self) -> Option<probe_host_interface::HostEndReason> {
         use probe_host_interface::HostEndReason as Told;
         Some(match self {
             Self::UpstreamCancel => Told::UpstreamCancel,
             Self::DeadlineExceeded => Told::DeadlineExceeded,
-            Self::OperatorCancel => Told::OperatorCancel,
+            Self::OperatorCancel | Self::HeldByPerson => Told::OperatorCancel,
             Self::TaskFailed => Told::TaskFailed,
             Self::EmergencyStop => Told::EmergencyStop,
             Self::CircuitBreaker => Told::CircuitBreaker,

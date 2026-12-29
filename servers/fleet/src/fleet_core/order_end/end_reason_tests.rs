@@ -2,10 +2,11 @@
 //! order's end under, whatever the event's own sentence is.
 
 use super::super::refused_cancels::tests::{ORDER, Run, core_of};
-use super::super::tests::declare_pallet;
+use super::super::tests::{declare_pallet, through_the_ledger};
 use super::super::{EndReason, HeldOutcome, HostOrderState, LadenCancel, Settlement};
 use crate::ids::MissionId;
 use crate::wire::FleetEvent;
+use probe_host_interface::HostEndReason;
 use probe_host_interface::HostStepKind::{Drop, Pick};
 
 fn run() -> Run {
@@ -14,7 +15,7 @@ fn run() -> Run {
 }
 
 /// The kinds and codes of the events that say an order or mission ended, in order. That of the
-/// order is the one its upstream was told.
+/// order is the one its ledger row gets.
 fn ends(run: &Run) -> Vec<(String, Option<String>)> {
     let events = run.core.event_log().events().iter();
     let ends: Vec<(String, Option<String>)> = events
@@ -34,8 +35,7 @@ fn ends(run: &Run) -> Vec<(String, Option<String>)> {
         .filter(|(k, _)| k.starts_with("Order"))
         .collect();
     assert_eq!(of_order.len(), 1, "{ends:?}");
-    let told = told.end_reason.map(|r| crate::ledger::snake_name(&r));
-    assert_eq!(of_order[0].1, told, "{ends:?}");
+    assert_eq!(of_order[0].1, told.fleet_reason, "{ends:?}");
     ends
 }
 
@@ -182,5 +182,51 @@ fn a_reason_has_the_code_of_the_ledger() {
         let told = reason.told().expect("the upstream is told of it");
         assert_eq!(reason.code(), crate::ledger::snake_name(&told));
     }
+    // Those the upstream hears otherwise, or not at all.
     assert_eq!(Why::PayloadUnread.code(), "payload_unread");
+    assert_eq!(Why::HeldByPerson.code(), "held_by_person");
+}
+
+/// Work a person had held ended for that, told apart from a person's cancel. The upstream hears
+/// one reason for both.
+#[test]
+fn work_a_person_had_held_is_told_apart_from_a_cancel() {
+    let mut run = run();
+    run.until("navigate", 2);
+    let (task, _) = run.on.clone().expect("on its way");
+    let robot = run.robot;
+    let mut unheard = run.input();
+    unheard.silent = true;
+    unheard.available = false;
+    unheard.reported_task = Some(task);
+    let mission = run.mission();
+    let put = run.core.hold_by_person(mission, &[unheard]);
+    assert_eq!(put.expect("nobody hears it").0, robot);
+    let mut again = core_of(LadenCancel::AcceptHold, true);
+    again.restore(through_the_ledger(&run.core, &[]));
+    let held = again.held().values().map(|hold| hold.cause);
+    assert!(held.eq([EndReason::HeldByPerson]), "after a restart");
+    let settled = run.core.settle_held(mission, &Settlement::Unknown);
+    settled.expect("held");
+    let failed = said(&["MissionFailed", "OrderFailed"], Some("held_by_person"));
+    assert_eq!(ends(&run), failed);
+    let told = run.host.status_of(ORDER).expect("told").end_reason;
+    assert_eq!(told, Some(HostEndReason::OperatorCancel));
+}
+
+/// An order whose payload could not be read ended for that, which the ledger keeps and the
+/// upstream is not told.
+#[test]
+fn an_order_with_its_payload_unread_keeps_why() {
+    let mut run = run();
+    run.until("drop", 1);
+    let mission = MissionId::from_uuid(run.mission());
+    let (cause, outcome) = (EndReason::PayloadUnread, HeldOutcome::MissionFailed);
+    let held = run.core.try_hold(mission, cause, outcome);
+    held.expect("it may carry");
+    let settled = run.core.settle_held(run.mission(), &Settlement::Unknown);
+    settled.expect("held");
+    let failed = said(&["MissionFailed", "OrderFailed"], Some("payload_unread"));
+    assert_eq!(ends(&run), failed);
+    assert_eq!(run.host.status_of(ORDER).expect("told").end_reason, None);
 }

@@ -922,6 +922,7 @@ impl FleetCore {
             )
             .with_missions(mission_uuids)
             .with_ending(cause.told(), Some(location))
+            .with_fleet_reason(Some(cause.code()))
             .with_payload_grounds(grounds),
         );
         interrupts
