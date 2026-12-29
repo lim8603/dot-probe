@@ -77,6 +77,15 @@ fn grade(run: &Run, code: &str) -> Option<AlarmGrade> {
     alarm.map(|a| a.grade)
 }
 
+/// The alarm says that the payload is on its way to `place`, and calls nobody.
+fn says_it_is_sent_on(run: &Run, place: &str) {
+    let params = standing(run, PAYLOAD_ID_MISMATCH_CODE).expect("it stands");
+    assert_eq!(params.get("variant").map(String::as_str), Some("sent_on"));
+    assert_eq!(params["goes_to"], place);
+    let calls_nobody = grade(run, PAYLOAD_ID_MISMATCH_CODE);
+    assert_eq!(calls_nobody, Some(AlarmGrade::Caution));
+}
+
 /// Whether the robot takes the payload to `P-NEW` by the site's word and not a person's.
 fn is_put_away(run: &Run) -> bool {
     let sent = run.core.redirect_of(run.robot);
@@ -276,8 +285,7 @@ fn a_payload_that_cannot_be_put_away_waits_and_the_alarm_says_why() {
         assert_eq!(resumed, Err(HoldError::PayloadMismatched));
         redirects(&mut run, "P-DST").expect("sent on");
         run.tick();
-        let told = variant(&run, PAYLOAD_ID_MISMATCH_CODE);
-        assert_eq!(told, None, "a person sent it");
+        says_it_is_sent_on(&run, "P-DST");
         ends_wrong_at(&mut run, "P-DST");
     }
 }
@@ -385,8 +393,61 @@ fn a_wrong_payload_calls_nobody_while_the_robot_ends_its_pick() {
     run.tick();
     sends_to(&mut run, "P-DST");
     run.tick();
-    let told = variant(&run, PAYLOAD_ID_MISMATCH_CODE);
-    assert_eq!(told, None, "the upstream has said where it goes");
+    says_it_is_sent_on(&run, "P-DST");
+}
+
+/// With where the payload goes decided, the alarm says so and calls nobody, for as long as it
+/// is on its way: carried on as the site has it, or sent on by the upstream or a person.
+/// Stopped on that way it asks again.
+#[test]
+fn a_wrong_payload_whose_way_is_decided_calls_nobody() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum By {
+        Site,
+        Upstream,
+        Person,
+    }
+    for by in [By::Site, By::Upstream, By::Person] {
+        let mut run = running(SitePolicy {
+            on_mismatch: if by == By::Site {
+                OnMismatch::CarryOn
+            } else {
+                OnMismatch::Wait
+            },
+            ..SitePolicy::default()
+        });
+        picks_and_reads(&mut run, WRONG);
+        if by != By::Site {
+            run.stands_held_at_the_wait_node();
+            assert_eq!(variant(&run, PAYLOAD_ID_MISMATCH_CODE), None, "{by:?}");
+            let asks = grade(&run, PAYLOAD_ID_MISMATCH_CODE);
+            assert_eq!(asks, Some(AlarmGrade::Warning), "{by:?}");
+            if by == By::Upstream {
+                sends_to(&mut run, "P-NEW");
+            } else {
+                redirects(&mut run, "P-NEW").expect("sent on");
+            }
+        }
+        for on in ["navigate", "drop"] {
+            run.until(on, 1);
+            if by == By::Site {
+                let params = standing(&run, PAYLOAD_ID_MISMATCH_CODE).expect("it stands");
+                assert_eq!(params["variant"], "carried_on", "{on}");
+                let calls_nobody = grade(&run, PAYLOAD_ID_MISMATCH_CODE);
+                assert_eq!(calls_nobody, Some(AlarmGrade::Caution));
+            } else {
+                says_it_is_sent_on(&run, "P-NEW");
+            }
+            if on == "navigate" {
+                run.does_it();
+            }
+        }
+        fails_at(&mut run, TransferPhase::Before, PayloadHolder::Robot);
+        run.tick();
+        assert_eq!(variant(&run, PAYLOAD_ID_MISMATCH_CODE), None, "{by:?}");
+        let asks = grade(&run, PAYLOAD_ID_MISMATCH_CODE);
+        assert_eq!(asks, Some(AlarmGrade::Warning), "{by:?}");
+    }
 }
 
 /// Told where the wrong payload goes before the robot is through with the pick, it goes there.

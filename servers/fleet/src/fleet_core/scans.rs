@@ -39,8 +39,12 @@ pub const PAYLOAD_ID_UNREAD_CODE: &str = "order_payload_id_unread";
 /// site's put-away port. Where it does not go there, that is the word of why
 /// ([`NotPutAway::as_str`](crate::payload_hold::NotPutAway::as_str)).
 const PUT_AWAY: &str = "put_away";
-/// The `variant` of [`PAYLOAD_ID_UNREAD_CODE`] where the payload goes on all the same.
+/// The `variant` of [`PAYLOAD_ID_UNREAD_CODE`] and of [`PAYLOAD_ID_MISMATCH_CODE`] where the
+/// payload goes on all the same.
 const CARRIED_ON: &str = "carried_on";
+/// The `variant` of [`PAYLOAD_ID_MISMATCH_CODE`] while the payload is on its way to where the
+/// upstream or a person said, which `goes_to` names.
+const SENT_ON: &str = "sent_on";
 
 /// Why the work is not to take a payload where the order says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -661,6 +665,43 @@ impl FleetCore {
         Some((why.as_str(), port.unwrap_or_default().to_owned()))
     }
 
+    /// Where the payload of `mission`, which is wrong, is on its way by the word of a person or
+    /// of the upstream, given since that was known; not while it is held.
+    fn sent_on_to(&self, mission: MissionId) -> Option<&str> {
+        if let Some(sent_on) = self.redirects.get(&mission) {
+            return Some(&sent_on.place)
+                .filter(|_| !sent_on.put_away)
+                .map(String::as_str);
+        }
+        if self.held.contains_key(&mission) || !self.answered(mission) {
+            return None;
+        }
+        let record = self.orders.record_of_mission(mission)?;
+        record.order().spec().destination()
+    }
+
+    /// What the alarm of the payload of `mission`, which is wrong, says of what becomes of it,
+    /// and its grade: with that decided nobody is called. Nothing is said of one that waits to
+    /// be told where it goes with the site having it wait.
+    fn wrong_said(&self, mission: MissionId) -> Said {
+        let said = |variant: &str| ("variant", variant.to_owned());
+        if let Some((variant, port)) = self.put_away_said(mission) {
+            let params = alarm_params([said(variant), ("put_away_at", port)]);
+            return (AlarmGrade::Warning, params);
+        }
+        if let Some(place) = self.sent_on_to(mission) {
+            let params = alarm_params([said(SENT_ON), ("goes_to", place.to_owned())]);
+            return (AlarmGrade::Caution, params);
+        }
+        let carried_on = !self.held.contains_key(&mission)
+            && !self.awaiting_handover
+            && self.on_mismatch_of(mission) == OnMismatch::CarryOn;
+        if carried_on {
+            return (AlarmGrade::Caution, alarm_params([said(CARRIED_ON)]));
+        }
+        (AlarmGrade::Warning, BTreeMap::new())
+    }
+
     /// Whether the payload of `mission`, which nobody could read, goes on all the same: its
     /// type has it so, and nothing waits, or waited, for a person to say which it is.
     fn goes_on_unread(&self, mission: MissionId) -> bool {
@@ -672,8 +713,8 @@ impl FleetCore {
     /// Stands one alarm per order whose robot has a payload read to be another than
     /// the order's, or one nobody could read, and clears it once that payload is off
     /// the robot or the order has ended. What it asks of a person is its `variant`: where the
-    /// payload is put away or carried on they have nothing to say, and one carried on unread
-    /// stands at the grade that calls nobody.
+    /// payload is put away, sent on or carried on they have nothing to say, and one sent on or
+    /// carried on stands at the grade that calls nobody.
     pub(super) fn signal_payload_identities(&mut self) {
         let mut wrong: BTreeMap<(&'static str, String), Said> = BTreeMap::new();
         for record in self.orders.records() {
@@ -710,10 +751,9 @@ impl FleetCore {
                 let mut grade = AlarmGrade::Warning;
                 let code = match identity.state {
                     Some(HostIdentityState::Mismatch) => {
-                        if let Some((said, port)) = self.put_away_said(*mission) {
-                            let more = [("variant", said.to_owned()), ("put_away_at", port)];
-                            params.append(&mut alarm_params(more));
-                        }
+                        let (said_at, mut said) = self.wrong_said(*mission);
+                        grade = said_at;
+                        params.append(&mut said);
                         PAYLOAD_ID_MISMATCH_CODE
                     }
                     Some(HostIdentityState::Unreadable) => {
