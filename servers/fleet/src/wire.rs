@@ -1164,6 +1164,9 @@ pub struct MissionLive {
     /// the moment it arrives, so this, not the order's state, is what an
     /// unassigned count reads.
     pub waiting_for_robot: bool,
+    /// Whether to offer `POST /missions/{id}/hold`: its robot has the payload, or may have, is
+    /// not at the work, and that has lasted a few seconds. What changes since is refused there.
+    pub can_hold: bool,
 }
 
 /// One order the fleet is carrying, as the console's order lane lists it.

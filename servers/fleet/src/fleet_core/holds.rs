@@ -3,13 +3,13 @@
 
 use super::{
     BTreeMap, BTreeSet, ENDED_TASK_GRACE_MS, EndReason, Ending, EvidenceGrade, ExceptionReport,
-    FleetCore, Grounds, HANDSHAKE_STOP_FALLBACK_MS, HANDSHAKE_STOP_MARGIN_MS, HandshakeFailure,
-    HashSet, HeldOutcome, Hold, HoldError, HostEndReason, HostOrderState, Interrupt,
-    InterruptIntent, Judged, Located, Mission, MissionId, NAVIGATE, OrderId, OrderIntent,
-    OrderStatusReport, ParkMove, PayloadEvidence, PayloadJudgement, PayloadPlace, ProbeEvent,
-    REFUSAL_ALARM_AFTER_MS, REFUSAL_HOLD_AFTER_MS, Redirect, Refusal, ReportedAlarm,
-    RobotFaultState, RobotInput, RobotTaskEvent, Settlement, StepKind, Task, TaskId, TaskState,
-    TransferDirection, Uuid,
+    FleetCore, Grounds, HANDSHAKE_STOP_FALLBACK_MS, HANDSHAKE_STOP_MARGIN_MS,
+    HOLD_OFFERED_AFTER_MS, HandshakeFailure, HashSet, HeldOutcome, Hold, HoldError, HostEndReason,
+    HostOrderState, Interrupt, InterruptIntent, Judged, Located, Mission, MissionId, NAVIGATE,
+    OrderId, OrderIntent, OrderStatusReport, ParkMove, PayloadEvidence, PayloadJudgement,
+    PayloadPlace, ProbeEvent, REFUSAL_ALARM_AFTER_MS, REFUSAL_HOLD_AFTER_MS, Redirect, Refusal,
+    ReportedAlarm, RobotFaultState, RobotInput, RobotTaskEvent, Settlement, StepKind, Task, TaskId,
+    TaskState, TransferDirection, Uuid,
 };
 
 use super::DestinationRefusal;
@@ -281,6 +281,25 @@ impl FleetCore {
             return Err(HoldRefusal::AtWork);
         }
         Ok(robot)
+    }
+
+    /// Notes which work a person may have held as this tick leaves it, and since when.
+    pub(super) fn note_what_may_be_held(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        let begun = self.missions.iter().filter(|m| Self::between_tries(m));
+        let may = begun.map(Mission::id);
+        let may = may.filter(|m| self.may_be_held(*m, inputs).is_ok());
+        let since = may.map(|m| (m, *self.may_be_held_since.get(&m).unwrap_or(&now)));
+        self.may_be_held_since = since.collect();
+    }
+
+    /// Whether to offer a person to have `mission` held ([`Self::hold_by_person`]): it would be
+    /// taken, and would have been for [`HOLD_OFFERED_AFTER_MS`].
+    #[must_use]
+    pub fn can_hold(&self, mission: MissionId) -> bool {
+        let since = self.may_be_held_since.get(&mission);
+        let lasted = since.map(|since| self.clock.sim_time_ms().saturating_sub(*since));
+        lasted.is_some_and(|lasted_ms| lasted_ms >= HOLD_OFFERED_AFTER_MS)
     }
 
     /// Fails where the upstream may not withdraw an order and a person has no way to end it

@@ -128,6 +128,7 @@ impl FleetCore {
             dispatch.spec.scan = self.scan_asked(inputs, dispatch.robot_id, &dispatch.spec);
             self.note_sent_out(&dispatch.spec);
         }
+        self.note_what_may_be_held(inputs);
         part.end(Phase::AfterRest);
         #[cfg(test)]
         self.witness_ways_to_end(inputs);

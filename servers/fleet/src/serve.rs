@@ -1210,7 +1210,10 @@ pub(crate) fn build_update(
         .missions()
         .iter()
         .filter(|m| !m.state().is_terminal())
-        .map(|m| mission_live(m, runtime.held().contains_key(&m.id())))
+        .map(|m| {
+            let held = runtime.held().contains_key(&m.id());
+            mission_live(m, held, runtime.can_hold(m.id()))
+        })
         .collect();
 
     // Terminal orders ride along (the core caps how many): the order lane must
@@ -1315,8 +1318,9 @@ fn order_live(
 }
 
 /// Flatten an active mission for the fanout's mission lane. A `held` mission
-/// waits for a person's decision on its payload, not for a robot.
-fn mission_live(mission: &Mission, held: bool) -> MissionLive {
+/// waits for a person's decision on its payload, not for a robot. `can_hold` as the core
+/// says.
+fn mission_live(mission: &Mission, held: bool, can_hold: bool) -> MissionLive {
     let summary = mission_summary(mission);
     MissionLive {
         mission_id: summary.id,
@@ -1324,6 +1328,7 @@ fn mission_live(mission: &Mission, held: bool) -> MissionLive {
         total_tasks: u32::try_from(summary.total_tasks).unwrap_or(u32::MAX),
         completed_tasks: u32::try_from(summary.completed_tasks).unwrap_or(u32::MAX),
         waiting_for_robot: !held && waits_for_robot(mission),
+        can_hold,
     }
 }
 
@@ -9659,14 +9664,14 @@ mod tests {
         );
         mission.start().unwrap();
         assert!(
-            mission_live(&mission, false).waiting_for_robot,
+            mission_live(&mission, false, false).waiting_for_robot,
             "the pick has no robot yet"
         );
 
         let pick = mission.dag_mut().task_mut(pick_id).unwrap();
         pick.assign().unwrap();
         assert!(
-            !mission_live(&mission, false).waiting_for_robot,
+            !mission_live(&mission, false, false).waiting_for_robot,
             "the drop waits on the pick, not on a robot"
         );
 
@@ -9675,22 +9680,22 @@ mod tests {
         pick.start().unwrap();
         pick.complete().unwrap();
         assert!(
-            mission_live(&mission, false).waiting_for_robot,
+            mission_live(&mission, false, false).waiting_for_robot,
             "the drop is ready, robotless"
         );
 
         assert!(
-            !mission_live(&mission, true).waiting_for_robot,
+            !mission_live(&mission, true, false).waiting_for_robot,
             "a held mission waits for a person, not a robot"
         );
 
         let drop = mission.dag_mut().task_mut(drop_id).unwrap();
         drop.assign().unwrap();
-        assert!(!mission_live(&mission, false).waiting_for_robot);
+        assert!(!mission_live(&mission, false, false).waiting_for_robot);
 
         mission.cancel().unwrap();
         assert!(
-            !mission_live(&mission, false).waiting_for_robot,
+            !mission_live(&mission, false, false).waiting_for_robot,
             "an ended mission waits for none"
         );
     }

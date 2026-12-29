@@ -2515,6 +2515,12 @@ impl FleetRuntime {
             .settle_unreadable(order_id, external_id, settlement)
     }
 
+    /// See [`FleetCore::can_hold`].
+    #[must_use]
+    pub fn can_hold(&self, mission: crate::ids::MissionId) -> bool {
+        self.core.can_hold(mission)
+    }
+
     /// Hold a mission for a person who asks for it, and have a robot that may still have
     /// some of it stop once it is heard. Returns the robot. See
     /// [`FleetCore::hold_by_person`].
