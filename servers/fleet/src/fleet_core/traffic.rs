@@ -1382,10 +1382,20 @@ impl FleetCore {
         if zones.is_empty() {
             return Vec::new();
         }
+        let (_, occupancy) = self.holds_and_zones(inputs);
+        self.kept_out_of(input.robot_id, zones, &occupancy)
+    }
+
+    /// What the robots hold now, and the zones they stand in or were let into, as
+    /// [`Self::zones_kept_from`] reads them.
+    pub(super) fn holds_and_zones(
+        &mut self,
+        inputs: &[RobotInput],
+    ) -> (NodeHolds, Vec<ZoneOccupancy>) {
         let (progress, holds) = self.progress_and_holds(inputs);
         let Some((mut occupancy, turns, _)) = self.traffic_requests(inputs, &progress, &holds)
         else {
-            return Vec::new();
+            return (holds, Vec::new());
         };
         // A robot that does not drive by releases holds a zone it was let into
         // by no release: its last grant says so while the zone is still ahead.
@@ -1407,8 +1417,18 @@ impl FleetCore {
                 robot_id: *robot,
             }));
         }
-        let robot = input.robot_id;
-        occupancy.retain(|o| o.robot_id != robot);
+        (holds, occupancy)
+    }
+
+    /// [`Self::zones_kept_from`] for `robot`, the zones taken as `occupancy` says.
+    pub(super) fn kept_out_of(
+        &mut self,
+        robot: Uuid,
+        zones: &[String],
+        occupancy: &[ZoneOccupancy],
+    ) -> Vec<ZoneWait> {
+        let others = occupancy.iter().filter(|o| o.robot_id != robot);
+        let occupancy: Vec<ZoneOccupancy> = others.cloned().collect();
         if self
             .arbitrate_bundle(&occupancy, &mut Vec::new(), robot, zones)
             .is_some()

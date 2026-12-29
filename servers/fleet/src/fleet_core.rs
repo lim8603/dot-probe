@@ -2375,6 +2375,46 @@ enum WaitKind {
     Shadow(crate::drive_shadow::LinkKey),
 }
 
+/// How a robot that does not drive on closes a node to another (see
+/// [`FleetCore::closed_yet`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Closes {
+    /// Until the other goes, or it is moved aside.
+    ForNow,
+    /// Until a person sees to it.
+    ForGood,
+}
+
+/// What a robot sent round others was held by on the ways it has tried.
+#[derive(Debug, Clone, Default)]
+struct WaysTried {
+    /// The links it was held short of.
+    held_on: BTreeSet<LinkKey>,
+    /// The nodes it was sent back to though a robot held them, and those an idle robot
+    /// holds that could not be moved: it goes back to none of them while one is held.
+    in_vain: BTreeSet<String>,
+}
+
+/// What closes nodes to robots in a tick (see [`FleetCore::closed_yet`]).
+struct Closers {
+    holds: NodeHolds,
+    occupancy: Vec<ZoneOccupancy>,
+    /// The robots that are not to be moved aside.
+    busy: HashSet<Uuid>,
+    /// The idle robots with nowhere to be moved to.
+    nowhere: HashSet<Uuid>,
+}
+
+/// What shuts ways round this tick (see [`FleetCore::reroute_blocked`]).
+struct Shut {
+    /// The nodes robots stand on.
+    stood_on: HashSet<String>,
+    /// The nodes the robots that have stopped keep.
+    stopped: BTreeSet<String>,
+    /// Read for the first robot held again that was sent round before.
+    closers: Option<Closers>,
+}
+
 /// Where and when the fleet last changed a robot's course of its own accord.
 /// See ADR-106.
 #[derive(Debug, Clone)]
@@ -2819,10 +2859,13 @@ pub struct FleetCore {
     /// The doors a task's robot failed to open in front of, by task id: the
     /// task's next route keeps round them. See ADR-102.
     door_detours: HashMap<Uuid, BTreeSet<String>>,
-    /// The nodes a task was sent round, by task id: robots stood on them with
-    /// no way on while the task's robot waited for them. Its robot let the
-    /// task go for it, and its next route keeps off them. See ADR-103.
+    /// The nodes a task was sent round, by task id: robots with no way on stood on them,
+    /// held them from elsewhere or kept its robot out of the zone they are in. Its robot
+    /// let the task go for it, and its next route keeps off them. See ADR-103.
     reroutes: HashMap<Uuid, BTreeSet<String>>,
+    /// What each robot sent round met on the ways it tried, until it is held on a task
+    /// that was sent round nothing.
+    ways_tried: HashMap<Uuid, WaysTried>,
     /// The cancels out to send a task round, by task id, each with the nodes
     /// the task is to keep off once its robot answers. One that did not reach
     /// the robot is dropped, so the next tick's judgement sends it again: kept,

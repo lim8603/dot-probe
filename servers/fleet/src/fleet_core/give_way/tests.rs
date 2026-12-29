@@ -859,7 +859,8 @@ fn a_stopped_robot_is_not_gone_round_through_an_idle_one_with_nowhere_to_go() {
 /// elsewhere with nothing to do: it was let drive onto the node and never said that it did
 /// not. The robot at `P`, sent round the one, is not sent back over it once it meets the
 /// other: it counts as one with no way round. Once the one it was sent round first lets go,
-/// or has work and drives on, it is sent that way.
+/// or has work and drives on, it is sent that way. So it is where an idle robot stands there
+/// that can be moved: that one is moved only for a robot it is in the way of.
 #[test]
 fn a_robot_is_not_sent_to_and_fro_between_two_ways_that_are_both_held() {
     let [behind, first, second] = std::array::from_fn(|_| Uuid::new_v4());
@@ -877,7 +878,12 @@ fn a_robot_is_not_sent_to_and_fro_between_two_ways_that_are_both_held() {
         attempt: 0,
         sent: RouteSent::default(),
     };
-    for (first_does, sent_back) in [("holds", false), ("let go", true), ("drives on", true)] {
+    for (first_does, sent_back) in [
+        ("holds", false),
+        ("let go", true),
+        ("drives on", true),
+        ("can be moved", true),
+    ] {
         // Driven one way, so that whoever holds `E` is in no lane the robot waits for.
         let round = vec![link("PO", "P", "O"), link("OG", "O", "G")];
         let (mut core, waits, work) = before_a_dock_round_by(behind, round);
@@ -900,7 +906,11 @@ fn a_robot_is_not_sent_to_and_fro_between_two_ways_that_are_both_held() {
             }
             _ => {}
         }
-        let robots = [waits, elsewhere(first), elsewhere(second)];
+        let first = match first_does {
+            "can be moved" => input(first, 10.0, 0.0, true),
+            _ => elsewhere(first),
+        };
+        let robots = [waits, first, elsewhere(second)];
         let round = sent_round_within(&mut core, &robots, work, 5_000);
         let wait = core.node_waits.get(&behind).map(|wait| &wait.node);
         assert_eq!(round, sent_back, "{first_does}: short of {wait:?}");

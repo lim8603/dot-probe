@@ -4,11 +4,11 @@
 use super::stalls::SW_PROTECTIVE_FIELD_CODE;
 use super::traffic::said_speed;
 use super::{
-    BTreeMap, BTreeSet, FIELD_STOP_PUSH_AFTER_MS, FieldAhead, FleetCore, GiveWay, HashMap, HashSet,
-    HeldBy, HeldInTheWay, Interrupt, InterruptIntent, LadenYield, NODE_AT_SLACK_M, ParkMove, Reach,
-    ReportedAlarm, RobotInput, RobotTaskEvent, RouteNode, RouteProgress, STOPPED_AFTER_MS,
-    TaskState, Uuid, WaitKind, WorldContext, YieldRank, alarm_params, body_reach, stands_in,
-    stands_still,
+    BTreeMap, BTreeSet, Closers, Closes, FIELD_STOP_PUSH_AFTER_MS, FieldAhead, FleetCore, GiveWay,
+    HashMap, HashSet, HeldBy, HeldInTheWay, Interrupt, InterruptIntent, LadenYield, LinkKey,
+    NODE_AT_SLACK_M, ParkMove, Reach, ReportedAlarm, RobotInput, RobotTaskEvent, RouteNode,
+    RouteProgress, STOPPED_AFTER_MS, TaskState, Uuid, WaitKind, WaysTried, WorldContext, YieldRank,
+    alarm_params, body_reach, stands_in, stands_still,
 };
 
 /// How far ahead (m) of a robot stopped on its protective field a robot is
@@ -663,103 +663,188 @@ impl FleetCore {
         (!off.is_empty()).then_some(off)
     }
 
-    /// The nodes of `sent`, which `input`'s robot was sent round, that a robot standing in
-    /// the way still closes, though it does not stand on them: it holds one, or a node beside
-    /// it, or stands beside the link that leads there from where `input`'s robot stands (see
-    /// [`super::Shadows::first_held`]). So does one that has stopped in a zone it keeps
-    /// `input`'s robot out of (see [`Self::stopped_in_its_zones`]). Of a robot that drives on
-    /// none is closed for long.
+    /// What the robots of this tick hold and where they stand, for [`Self::closed_yet`]: read
+    /// once a tick, for the first robot held again that was sent round before.
+    pub(super) fn closers(&mut self, inputs: &[RobotInput]) -> Closers {
+        let (holds, occupancy) = self.holds_and_zones(inputs);
+        Closers {
+            holds,
+            occupancy,
+            busy: self.busy_in_the_way(inputs),
+            nowhere: self.idle_with_nowhere(inputs).into_values().collect(),
+        }
+    }
+
+    /// The nodes of `sent`, which `input`'s robot was sent round, that a robot which does not
+    /// drive on (see [`Self::closes`]) still closes to it, and whether for good. It holds the
+    /// node against a robot of that size, or stands beside the link that leads there: the one
+    /// from where `input`'s robot stands or, where none does, one it was held on before
+    /// (`tried`). So does one that has stopped in a zone it keeps `input`'s robot out of. A
+    /// node the robot went back to in vain counts as closed for good while any holds it.
     pub(super) fn closed_yet(
         &mut self,
         input: &RobotInput,
         sent: &BTreeSet<String>,
+        tried: &WaysTried,
         inputs: &[RobotInput],
-    ) -> BTreeSet<String> {
-        if sent.is_empty() {
-            return BTreeSet::new();
-        }
-        let zones = self.zones_closed_yet(input, sent, inputs);
+        closers: &Closers,
+    ) -> BTreeMap<String, Closes> {
+        let zones = self.zones_closed_yet(input, sent, closers);
         let Some(world) = self.world.as_ref() else {
-            return BTreeSet::new();
+            return BTreeMap::new();
         };
         let robot = input.robot_id;
-        let standing: Vec<&RobotInput> = inputs
-            .iter()
-            .filter(|other| other.robot_id != robot && self.stands_in_place(other, inputs))
-            .collect();
-        let mut held: BTreeSet<String> = standing
-            .iter()
-            .flat_map(|other| {
-                let kept = self.kept_by_stopped(other, inputs);
-                kept.unwrap_or_else(|| self.nodes_held_ahead(other, inputs))
-            })
-            .collect();
-        self.add_nodes_beside(&mut held);
         let at = input.place().and_then(|(x, y)| world.node_at(x, y));
-        let beside_the_link = |node: &str| {
-            let Some(at) = at else {
-                return false;
+        let shadows = self.shadows();
+        let whole = (f64::NEG_INFINITY, f64::INFINITY);
+        let beside_links_to = |node: &str| {
+            let from_here = at.filter(|at| world.drives(at, node));
+            let links: Vec<[String; 2]> = match from_here {
+                Some(at) => vec![[at.to_owned(), node.to_owned()]],
+                None => (tried.held_on.iter())
+                    .filter(|(_, to)| to == node)
+                    .map(|(from, to)| [from.clone(), to.clone()])
+                    .collect(),
             };
-            let link = [at.to_owned(), node.to_owned()];
-            let beside = self.shadows().first_held(world, robot, &link, (0, 1));
-            beside.is_some_and(|held| {
-                let mut standing = standing.iter();
-                standing.any(|other| held.holders.contains(&other.robot_id))
-            })
+            let mut beside = Vec::new();
+            for link in links {
+                beside.extend(closers.holds.across_link(&link[0], &link[1], robot, whole));
+                let held = shadows.first_held(world, robot, &link, (0, 1));
+                beside.extend(held.into_iter().flat_map(|held| held.holders));
+            }
+            beside
+        };
+        let how = |holder: Uuid| {
+            let holder = inputs.iter().find(|i| i.robot_id == holder)?;
+            self.closes(holder, robot, closers)
         };
         let in_a_zone = |node: &str| {
             let node = world.graph.get_node(node);
             node.is_some_and(|n| world.any_contains(&zones, [n.position.x, n.position.y]))
         };
-        let closed =
-            |node: &&String| held.contains(*node) || in_a_zone(node) || beside_the_link(node);
-        sent.iter().filter(closed).cloned().collect()
+        let mut closed = BTreeMap::new();
+        for node in sent.iter().filter(|node| at != Some(node.as_str())) {
+            if in_a_zone(node) {
+                closed.insert(node.clone(), Closes::ForGood);
+                continue;
+            }
+            let mut holders = closers.holds.holders_of(node, robot);
+            holders.extend(beside_links_to(node));
+            if let Some(how) = holders.into_iter().filter_map(how).max() {
+                let in_vain = tried.in_vain.contains(node);
+                closed.insert(node.clone(), if in_vain { Closes::ForGood } else { how });
+            }
+        }
+        closed
     }
 
-    /// The zones with a node of `sent` in them that `input`'s robot may not be let into now
-    /// for a robot that has stopped there, or stands behind such a one with no way round.
+    /// The zones with a node of `sent` in them that `input`'s robot, which is in none of them,
+    /// may not be let into now for a robot that stands there for good (see
+    /// [`Self::stuck_but_for`]).
     fn zones_closed_yet(
         &mut self,
         input: &RobotInput,
         sent: &BTreeSet<String>,
-        inputs: &[RobotInput],
+        closers: &Closers,
     ) -> Vec<String> {
-        let stopped: Vec<&RobotInput> = inputs
-            .iter()
-            .filter(|other| other.robot_id != input.robot_id)
-            .filter(|other| self.kept_by_stopped(other, inputs).is_some())
-            .collect();
-        let Some(world) = self.world.as_ref().filter(|_| !stopped.is_empty()) else {
+        let Some(world) = self.world.as_ref() else {
             return Vec::new();
         };
-        let nodes = sent.iter().filter_map(|node| world.graph.get_node(node));
-        let zones: BTreeSet<String> = nodes
+        let robot = input.robot_id;
+        let inside = (input.place()).map_or_else(Vec::new, |(x, y)| world.zones_of(x, y));
+        let zones: BTreeSet<String> = (sent.iter())
+            .filter_map(|node| world.graph.get_node(node))
             .flat_map(|n| world.zones_of(n.position.x, n.position.y))
+            .filter(|zone| !inside.contains(zone))
             .map(str::to_owned)
             .collect();
-        let closed = |zone: &String| {
-            let waits = self.zones_kept_from(input, std::slice::from_ref(zone), inputs);
-            let mut stopped = stopped.iter();
-            stopped.any(|other| waits.iter().any(|w| w.standing.contains(&other.robot_id)))
-        };
-        zones.into_iter().filter(closed).collect()
+        let mut closed = Vec::new();
+        for zone in zones {
+            let mut there = closers.occupancy.iter().filter(|o| o.zone_id == zone);
+            let for_good =
+                there.any(|o| o.robot_id != robot && self.stuck_but_for(o.robot_id, robot));
+            let asked = std::slice::from_ref(&zone);
+            if for_good && !(self.kept_out_of(robot, asked, &closers.occupancy)).is_empty() {
+                closed.push(zone);
+            }
+        }
+        closed
     }
 
-    /// Whether `input`'s robot does not drive on from where it stands, as far as the fleet
-    /// can tell: it has stopped or stands behind one that has with no way round, has no way
-    /// on, or waits itself. One at work at a port comes out on its own. Of such robots alone
-    /// does [`Self::standing_in_the_way`] send another round.
-    fn stands_in_place(&self, input: &RobotInput, inputs: &[RobotInput]) -> bool {
-        let robot = input.robot_id;
-        if self.kept_by_stopped(input, inputs).is_some() {
-            return true;
+    /// How `input`'s robot closes what it holds to `robot`: `None` while it drives on or works
+    /// at a port, which it comes out of on its own. For good, where it has stopped, stands
+    /// behind one that has with no way round, or is idle and cannot be moved; for now, where
+    /// it waits itself, for `robot` or any other, or can be moved aside.
+    fn closes(&self, input: &RobotInput, robot: Uuid, closers: &Closers) -> Option<Closes> {
+        let other = input.robot_id;
+        if self.stuck_but_for(other, robot) {
+            return Some(Closes::ForGood);
+        }
+        if self.at_port_work(input) {
+            return None;
+        }
+        if self.node_waits.contains_key(&other) || self.traffic_waits.contains_key(&other) {
+            return Some(Closes::ForNow);
         }
         let at = (self.world.as_ref().zip(input.place()))
             .and_then(|(world, (x, y))| world.stood_at(x, y));
-        let no_way_on = (self.routes.get(&robot))
+        let no_way_on = (self.routes.get(&other))
             .is_none_or(|route| at.is_some() && route.last().map(String::as_str) == at);
-        let waits = self.node_waits.contains_key(&robot) || self.traffic_waits.contains_key(&robot);
-        (no_way_on || waits) && !self.at_port_work(input)
+        if !no_way_on {
+            return None;
+        }
+        let may_go = self.wait_moves.contains_key(&other)
+            || self.park_moves.contains_key(&other)
+            || Self::park_candidate(input, &closers.busy) && !closers.nowhere.contains(&other);
+        Some(if may_go {
+            Closes::ForNow
+        } else {
+            Closes::ForGood
+        })
+    }
+
+    /// Whether `other` drives on no sooner for `robot` having gone: it has stopped, or stands
+    /// with no way round behind one that has and is not `robot`.
+    fn stuck_but_for(&self, other: Uuid, robot: Uuid) -> bool {
+        let mut seen = HashSet::from([robot]);
+        let mut next = vec![other];
+        while let Some(one) = next.pop() {
+            if !seen.insert(one) {
+                continue;
+            }
+            if self.has_stopped(one) {
+                return true;
+            }
+            if self.stuck_behind_stopped.contains_key(&one) {
+                next.extend(self.holders_of_wait(one));
+            }
+        }
+        false
+    }
+
+    /// Whether a robot that `robot` waits for closes its way for good (see [`Self::closes`]).
+    pub(super) fn held_for_good(
+        &self,
+        robot: Uuid,
+        inputs: &[RobotInput],
+        closers: &Closers,
+    ) -> bool {
+        let holders = self.holders_of_wait(robot);
+        let mut holders = inputs.iter().filter(|i| holders.contains(&i.robot_id));
+        holders.any(|i| self.closes(i, robot, closers) == Some(Closes::ForGood))
+    }
+
+    /// The link on that `robot` is held short of, by what stands at its end or beside it.
+    pub(super) fn link_held_on(&self, robot: Uuid) -> Option<LinkKey> {
+        let wait = self.node_waits.get(&robot)?;
+        if let WaitKind::Shadow(link) = &wait.kind {
+            return Some(link.clone());
+        }
+        let let_on = self.releases.get(&robot).map_or(0, |release| release.until);
+        let mut links = self.routes.get(&robot)?.windows(2).skip(let_on);
+        links
+            .find(|link| link[1] == wait.node)
+            .map(|link| (link[0].clone(), link[1].clone()))
     }
 
     /// Makes one robot of each ring of robots facing each other give way, when

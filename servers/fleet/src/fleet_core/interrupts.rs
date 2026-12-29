@@ -3,11 +3,12 @@
 
 use super::withdrawals::cancels_of;
 use super::{
-    BTreeMap, BTreeSet, CapabilityId, ChargeCommand, ClosedHop, CourseChange, EndReason, FleetCore,
-    GiveWay, HashMap, HashSet, HeldOutcome, Interrupt, InterruptIntent, MissionId,
+    BTreeMap, BTreeSet, CapabilityId, ChargeCommand, ClosedHop, Closes, CourseChange, EndReason,
+    FleetCore, GiveWay, HashMap, HashSet, HeldOutcome, Interrupt, InterruptIntent, MissionId,
     ON_LINK_HEADING_TOLERANCE_RAD, ParkMove, RELEASE_DECEL_MPS2, ROUTE_CHANGED_CODE, RobotInput,
-    RobotTaskEvent, RouteProgress, SAME_NODE_CHANGE_AFTER_MS, SWITCHED_OFF_PASSED_CODE, Task,
-    TaskId, TaskState, Uuid, WaitedFor, alarm_params, drives_by_release, stopping_way_by,
+    RobotTaskEvent, RouteProgress, SAME_NODE_CHANGE_AFTER_MS, SWITCHED_OFF_PASSED_CODE, Shut, Task,
+    TaskId, TaskState, Uuid, WaitedFor, WaysTried, alarm_params, drives_by_release,
+    stopping_way_by,
 };
 
 /// Where a robot lets go of its drive for the fleet to change its course.
@@ -964,8 +965,7 @@ impl FleetCore {
     /// A robot that waits for zones alone is sent round them only where one in
     /// them has stopped where it cannot drive on (see
     /// [`Self::stopped_in_its_zones`]). A robot that has stopped itself is sent
-    /// nowhere.
-    /// A robot is not sent round again at the node where the fleet last
+    /// nowhere. A robot is not sent round again at the node where the fleet last
     /// changed its course until it has stood there
     /// [`SAME_NODE_CHANGE_AFTER_MS`] (see [`Self::may_change_course`]), and one
     /// still driving to the end of its release is sent round once it stands
@@ -993,9 +993,13 @@ impl FleetCore {
             .collect();
         held.sort_unstable();
         held.dedup();
-        let stood_on = self.nodes_stood_on(inputs);
-        // A way round a robot that leads up to one that has stopped is none.
-        let stopped = self.kept_by_all_stopped(inputs);
+        let mut shut = Shut {
+            stood_on: self.nodes_stood_on(inputs),
+            stopped: self.kept_by_all_stopped(inputs),
+            closers: None,
+        };
+        self.ways_tried
+            .retain(|robot, _| inputs.iter().any(|input| input.robot_id == *robot));
         let mut cancels = Vec::new();
         for robot in held {
             let Some(off) = self.standing_in_the_way(robot, inputs) else {
@@ -1042,12 +1046,6 @@ impl FleetCore {
             let Some(target) = self.drive_target(robot, task) else {
                 continue;
             };
-            // Of the nodes earlier tries kept off, only those a robot still stands on, or
-            // still closes from where it stands: a way one closed opens again once that
-            // robot has gone. Forgotten while it is closed, the way would be taken again
-            // from the next one closed, and that one from it, without end.
-            let mut keep_off = self.closed_yet(input, &sent, inputs);
-            keep_off.extend(sent.into_iter().filter(|n| stood_on.contains(n.as_str())));
             // Kept off nodes its route ahead never meets, the robot would be
             // planned the same way again: no way round.
             let ahead = self.route_ahead(input);
@@ -1055,20 +1053,16 @@ impl FleetCore {
                 self.no_way_round.insert(robot);
                 continue;
             }
-            keep_off.extend(off);
-            keep_off.extend(stopped.iter().cloned());
-            let doors = self.door_detours.get(&task).cloned().unwrap_or_default();
-            let way_round = self
-                .world
-                .as_ref()
-                .is_some_and(|world| world.reaches_round(input, &target, &doors, &keep_off));
-            if !way_round || self.would_go_out_as_before(input, task, &target, &keep_off, inputs) {
+            let drive = (task, target.as_str());
+            let Some((keep_off, tried)) = self.way_round(input, drive, &off, &mut shut, inputs)
+            else {
                 self.no_way_round.insert(robot);
                 continue;
-            }
+            };
             tracing::warn!(%robot, %task, off = ?keep_off, "robots stand in a robot's way with no way on: its task is sent round them");
-            self.reroute_cancels.insert(task, keep_off);
             let holders = self.holders_of_wait(robot);
+            self.ways_tried.insert(robot, tried);
+            self.reroute_cancels.insert(task, keep_off);
             let stopped = holders.iter().any(|holder| self.has_stopped(*holder));
             let variant = if stopped { "stopped" } else { "robots" };
             let mut why = alarm_params([
@@ -1085,6 +1079,92 @@ impl FleetCore {
         self.note_zone_waits_in_rings(inputs, &cancels);
         self.find_stuck_behind_stopped(inputs);
         cancels
+    }
+
+    /// The nodes to keep `drive` of `input`'s robot off (its task, and where that leads), so
+    /// as to go round the robots that stand at `off`, and what the robot has met on its way
+    /// since; `None` where there is no way round.
+    ///
+    /// Of the nodes earlier tries kept off, only those a robot still stands on, or still
+    /// closes from where it stands (see [`Self::closed_yet`]), count: a way one closed opens
+    /// again once that robot has gone. Forgotten while it is closed, the way would be taken
+    /// again from the next one closed, and that one from it, without end.
+    ///
+    /// Where every way is closed and the one the robot is on is so for good, it goes back to
+    /// one closed for now, once: the robot there may wait for this one, and gives way only to
+    /// it, or be moved aside only for it.
+    fn way_round(
+        &mut self,
+        input: &RobotInput,
+        drive: (Uuid, &str),
+        off: &BTreeSet<String>,
+        shut: &mut Shut,
+        inputs: &[RobotInput],
+    ) -> Option<(BTreeSet<String>, WaysTried)> {
+        let robot = input.robot_id;
+        let sent = self.reroutes.get(&drive.0).cloned().unwrap_or_default();
+        let mut tried = WaysTried::default();
+        let mut closed = BTreeMap::new();
+        if !sent.is_empty() {
+            tried = self.ways_tried.get(&robot).cloned().unwrap_or_default();
+            let closers = match &mut shut.closers {
+                Some(closers) => closers,
+                none => none.insert(self.closers(inputs)),
+            };
+            closed = self.closed_yet(input, &sent, &tried, inputs, closers);
+        }
+        let here = self.world.as_ref().zip(input.place());
+        let here = here.and_then(|(world, (x, y))| world.node_at(x, y));
+        for node in sent.iter().filter(|node| here != Some(node.as_str())) {
+            if shut.stood_on.contains(node) {
+                closed.entry(node.clone()).or_insert(Closes::ForGood);
+            }
+        }
+        // A way round a robot that leads up to one that has stopped is none.
+        let mut keep_off = off | &shut.stopped;
+        let for_good = closed.iter().filter(|(_, how)| **how == Closes::ForGood);
+        keep_off.extend(for_good.map(|(node, _)| node.clone()));
+        let for_now = closed.keys().filter(|node| !keep_off.contains(*node));
+        let mut for_now: BTreeSet<String> = for_now.cloned().collect();
+        let every = &keep_off | &for_now;
+        if self.goes_round(input, drive, &every, inputs) {
+            keep_off = every;
+            for_now.clear();
+        } else {
+            let closers = shut.closers.as_ref().filter(|_| !for_now.is_empty())?;
+            if !self.held_for_good(robot, inputs, closers)
+                || !self.goes_round(input, drive, &keep_off, inputs)
+            {
+                return None;
+            }
+        }
+        tried.held_on.retain(|(_, to)| keep_off.contains(to));
+        tried.held_on.extend(self.link_held_on(robot));
+        tried
+            .in_vain
+            .retain(|node| off.contains(node) || closed.contains_key(node));
+        tried.in_vain.extend(for_now);
+        let holders = self.holders_of_wait(robot);
+        if holders.iter().any(|holder| self.unpushed.contains(holder)) {
+            tried.in_vain.extend(off.iter().cloned());
+        }
+        Some((keep_off, tried))
+    }
+
+    /// Whether `drive` of `input`'s robot, sent out again kept off the nodes `off`, would
+    /// reach its place another way (see [`Self::would_go_out_as_before`]).
+    fn goes_round(
+        &self,
+        input: &RobotInput,
+        (task, target): (Uuid, &str),
+        off: &BTreeSet<String>,
+        inputs: &[RobotInput],
+    ) -> bool {
+        let doors = self.door_detours.get(&task).cloned().unwrap_or_default();
+        self.world
+            .as_ref()
+            .is_some_and(|world| world.reaches_round(input, target, &doors, off))
+            && !self.would_go_out_as_before(input, task, target, off, inputs)
     }
 
     /// Whether the drive `task` of `input`'s robot to `target`, sent round the nodes

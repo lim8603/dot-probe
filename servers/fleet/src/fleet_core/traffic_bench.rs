@@ -40,6 +40,7 @@ use speed::Rolling;
 mod let_on_beside;
 mod seed;
 mod speed;
+mod two_ways;
 
 /// Ticks with nobody moving after which a run counts as stuck.
 const PATIENCE: u32 = 40;
