@@ -3,12 +3,15 @@ nothing of it, through the real Solution, fleet and robot-sim (ADR-116).
 
 Seed and start the stack as payload_identity_drill.py says, both robots idle, then:
 
-  python deploy/drills/given_again_drill.py stopped in-the-way
+  python deploy/drills/given_again_drill.py stopped end-taken in-the-way
 
   stopped     CONDUIT-01 takes an order that names no robot, and its emergency stop is pressed on
               the way to the pick, clear of everybody's way: CONDUIT-02 picks the payload up and
               puts it down, the order says that it was given again once, and why, and the upstream
               is told of no failure
+  end-taken   the same, and CONDUIT-02, done with it, stands at the node at the end of the link
+              CONDUIT-01 was stopped on: let go and given work past that node, it stays where it is
+              until the other has left the node, then sets off and does the work
   in-the-way  the same, stopped where the only way to the pick leads through it: no other robot can
               come by, so the order waits, open, with an alarm on the robot that stands. Let go, the
               order goes to its end
@@ -42,6 +45,8 @@ BARRED_S = 45
 STOPPED = {"EMERGENCY_STOP_INPUT", "INTERLOCK_ESTOP_INPUT", "STOP_LATCHED"}
 # How near the gate another robot may come while one stands in it, m.
 KEPT_OFF_M = 1.5
+# How far a robot has gone once it has set off, m.
+SET_OFF_M = 0.2
 
 
 class Orders(World):
@@ -89,6 +94,20 @@ def judge_told(statuses: list[dict]) -> list[str]:
     failed = [f"the upstream was told {s}" for s in states if s in ENDED and s != "ORDER_COMPLETED"]
     if states.count("ORDER_COMPLETED") != 1:
         failed.append(f"the upstream was told {states.count('ORDER_COMPLETED')} times that it completed")
+    return failed
+
+
+def judge_set_off(seen: list[tuple[float, float]]) -> list[str]:
+    """What failed of a robot that is to wait for the one at the end of its link, of `seen` as
+    (how far it has gone, how far the other is off that node) at each look, in m."""
+    waited = [off for gone, off in seen if gone <= SET_OFF_M]
+    if len(waited) == len(seen):
+        return ["it never set off"]
+    failed = []
+    if not waited or min(waited) > KEPT_OFF_M:
+        failed.append("it was not seen to wait while the other stood at the node")
+    if (off := seen[len(waited)][1]) <= KEPT_OFF_M:
+        failed.append(f"it set off with the other {off:.1f} m off the node")
     return failed
 
 
@@ -162,6 +181,30 @@ def stopped(w: Orders) -> None:
         let_go(w)
 
 
+def end_taken(w: Orders) -> None:
+    order = stopped_on_its_way(w, W2, CLEAR_M)
+    try:
+        ends_well(w, order)
+        there = w.wait(f"{CONVEYOR} stands at the end of the link",
+                       lambda: w.off(CONVEYOR, GATE) < 0.3 and not w.robots[CONVEYOR]["velocity"], 60)
+        if not there:
+            w.missed.append(f"{CONVEYOR} did not stay at {GATE} once it was done")
+            raise Stopped(w.missed[-1])
+        stood = (w.robots[FORK]["x"], w.robots[FORK]["y"])
+    finally:
+        let_go(w)
+    past = w.order(FORK, base.RACK, base.UPPER, None)
+    seen: list[tuple[float, float]] = []
+
+    def sets_off() -> bool:
+        seen.append((w.off(FORK, stood), w.off(CONVEYOR, GATE)))
+        return seen[-1][0] > SET_OFF_M
+    w.wait(f"{FORK} sets off", sets_off, 150)
+    failed = judge_set_off(seen)
+    w.check("it waits for the node and sets off once the other has left it", not failed, "; ".join(failed))
+    base.completes(w, past)
+
+
 def in_the_way(w: Orders) -> None:
     order = stopped_on_its_way(w, GATE, IN_THE_WAY_M)
     try:
@@ -180,7 +223,7 @@ def in_the_way(w: Orders) -> None:
     w.say(f"given again: {(w.orders.get(order) or {}).get('given_again')}, carried by {w.carried.get(order)}")
 
 
-SCENES = {"stopped": stopped, "in-the-way": in_the_way}
+SCENES = {"stopped": stopped, "end-taken": end_taken, "in-the-way": in_the_way}
 
 
 def main() -> int:
