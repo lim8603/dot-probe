@@ -529,6 +529,16 @@ enum OrderState {
 - 이 설정은 상위의 취소에만 듣는다. 사람이 콘솔에서 하는 취소, 솔루션의 정지, 도면 교체, 노출 기한은 상관없다.
 - 운반물의 종류에 `on_cancel` 이 있으면 그것이 현장의 설정을 이긴다(TASK-270 S4 · 솔루션 `payloads.on_cancel` → `PayloadConfig.on_cancel` · 빈 값 = 현장의 설정). 취소를 판정하는 틱의 값을 쓰므로, 나중에 바꿔도 이미 거절한 취소의 처리는 그대로다. 관제가 모르는 낱말이면 현장의 설정을 따르고 `fleet_policy_keys_ignored` 가 `<운반물>.on_cancel=<낱말>` 로 말한다. 작업양식 주문은 운반물을 말하지 않으므로 늘 현장의 설정이다.
 
+**주문의 짐이 아닌 짐 · 읽지 못한 짐 (ADR-115 D5 · D6 · TASK-218).**
+
+- 운반물의 종류에 `on_mismatch` 가 있으면 그것이 현장의 `payload_hold.on_mismatch` 를 이긴다(솔루션 `payloads.on_mismatch` → `PayloadConfig.on_mismatch` · 빈 값과 모르는 낱말은 `on_cancel` 과 같음). `payloads.carry_unread` → `PayloadConfig.carry_unread` 를 켠 종류는 ID 를 읽지 못해도 멈추지 않는다.
+- `put_away` 는 사람의 「다시 운반」과 같은 판정 · 같은 끝이다. 정리 포트로 가는 중에 온 `ChangeOrderDestination` 은 `NOT_ONE_DROP` 으로 거절한다. 다름을 안 뒤 로봇이 멈추기 전에 온 목적지 변경은 정리 포트를 이긴다.
+- 정리 포트로 갈지는 다름을 안 때에 한 번 정한다. 갈 수 없어 기다리는 로봇은 뒤에 포트나 정책을 고쳐도 스스로 떠나지 않고, 상위의 목적지 변경이나 사람을 기다린다. 정리 포트에서 놓기가 실패한 로봇도 스스로 다시 가지 않는다. 고장 · 비상정지로 선 로봇은 다른 짐임을 알아도 움직이지 않는다.
+- 알람 `order_payload_id_mismatch`(`Warning`)의 `variant` = `put_away`(옮기는 중) · `no_port` · `unknown_port` · `port_unusable` · `cannot_put_down` · `no_way` · `not_one_drop` · `not_aboard`(옮기지 않고 기다리는 까닭). `put_away_at` = 그 포트. `variant` 가 없으면 `wait` 이거나 사람이 보낸 것이다.
+- 알람 `order_payload_id_unread` 는 사람을 기다리면 `Warning`, 확인 없이 나르는 동안은 `Caution` 이고 `variant` = `carried_on` 이다.
+- `GET /missions/held` 의 줄에 `not_put_away`(위의 까닭 낱말), 로봇 프레임의 `redirect` 에 `put_away`(참이면 사람이 아니라 설정이 보낸 것 · `by` 는 빔)가 있다. 원장에는 사람 없는 이벤트 `PayloadPutAway`(`mission_id` · `robot_id` · `place` · `cause`)가 남는다.
+- 옛 관제에 새 값을 넘기면 위 「현장 옵션」의 규칙 그대로다: `on_mismatch` 를 알지만 `put_away` 를 모르는 관제는 인계를 `INVALID_ARGUMENT` 로 거절하고, `put_away_at` 은 모르는 키라 무시하고 `fleet_policy_keys_ignored` 로 말한다. `PayloadConfig` 의 새 칸은 모르는 관제가 말없이 건너뛴다(프로토콜 버퍼의 규칙).
+
 **목적지 변경 `ChangeOrderDestination` (ADR-035 Amendment 5 · TASK-270 S2).** 상위가 주문의 짐을 다른 곳에 내리게 한다. 취소를 거절당한 적이 없어도 되고, 짐을 싣기 앞 · 나르는 중 · 보류 중 언제든 받는다. 답이 곧 판정이다: `accepted` 면 변경이 원장에 적혔고 이미 듣는다. 거절하면 주문의 어느 것도 바뀌지 않는다.
 
 ```protobuf
@@ -572,6 +582,8 @@ message ChangeOrderDestinationResponse {
 | `payload_hold.exception_report` | `silent` · `notify` | `silent` | `notify` = 예외 대기에 들 때 `ORDER_EXCEPTION`(사유 · 운반물 위치 동봉), 다시 돌 때 `ORDER_PROCESSING` |
 | `payload_hold.on_stop` | `inherit` · `wait` | `inherit` | 정상 정지가 예외 대기를 기다리는가. 즉시 정지는 늘 승계 |
 | `payload_hold.on_cancel` | `refuse_continue` · `refuse_wait` · `accept_hold` | `refuse_continue` | 짐이 실려 있거나 실렸을 수 있는 주문을 상위가 취소할 때(ADR-035 Am.5). `refuse_continue` = 거절하고 하던 일을 그대로 함 · `refuse_wait` = 거절하고 갈 수 있는 가까운 대기 노드에서 보류로 섬(없으면 멈춘 자리에 서고, 대기 노드가 비면 감 · 받기와 놓기는 끊지 않음) · `accept_hold` = 취소를 받고 멈춘 자리에서 보류 |
+| `payload_hold.on_mismatch` | `wait` · `put_away` · `carry_on` | `wait` | 로봇이 읽은 짐이 주문의 `payload_id` 와 다를 때(ADR-115 D5). `wait` = 대기 노드에서 둘 곳을 기다림 · `put_away` = 정리 포트로 옮겨 내려놓음(갈 수 없으면 `wait` 와 같음) · `carry_on` = 원래 목적지로 나르고 완료. 앞의 둘은 짐을 둔 뒤 `ORDER_FAILED` · `PAYLOAD_MISMATCH` |
+| `payload_hold.put_away_at` | 포트 id | 없음 | 정리 포트. 라벨이 아니라 id 만 듣는다. 빈 문자열은 거절하고, 없앨 때는 키를 뺀다 |
 | `order_targets` | `id` · `auto` | `auto` | 주문이 자리를 부르는 이름 — `id` = 노드 · 포트 id 만 · `auto` = id 먼저, 없으면 그 라벨을 가진 포트 하나(ADR-037) |
 | `charge.when_done` | `wait_node` · `stay` | `wait_node` | 충전을 마치고 일이 없는 로봇이 충전기를 비우고 대기 노드로 가는가(ADR-095) |
 | `charge.low_soc` | 0 – 1 | 0.3 | 쉬는 로봇을 충전하러 보내는 충전량(이하) |
