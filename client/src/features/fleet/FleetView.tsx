@@ -899,21 +899,15 @@ export default function FleetView() {
     if (!token) throw new Error(t('fleetSettings.noSession'));
     return token;
   }, [inRewind, t]);
-  const selectedRobotSerial = selectedRobot?.serialNumber ?? selectedRobotUuid?.slice(0, 8) ?? '';
-  // The settled memory comes back on the next frame. Whether another payload is still aboard once a slot
-  // is said to be empty is in the fleet's answer alone, so that is told here.
+  // The answer comes back on the next frame, which carries the settled memory.
   const settlePayload = useCallback(
     async (word: PayloadWord) => {
       if (!selectedRobotUuid) throw new Error('no session');
-      const result = await settleRobotPayload(selectedRobotUuid, word, commandToken());
-      if (word.slot !== undefined && !word.aboard && (result === 'laden' || result === 'clear')) {
-        const said = t(`payload.deck.emptied.${result}`, { robot: selectedRobotSerial, slot: word.slot });
-        dispatch(notificationEnqueued(said, result === 'clear' ? 'success' : 'info'));
-      }
-      return result;
+      return settleRobotPayload(selectedRobotUuid, word, commandToken());
     },
-    [selectedRobotUuid, selectedRobotSerial, commandToken, dispatch, t],
+    [selectedRobotUuid, commandToken],
   );
+  const selectedRobotSerial = selectedRobot?.serialNumber ?? selectedRobotUuid?.slice(0, 8) ?? '';
   // The alarm clears on a later frame; the toast says what the fleet answered.
   const releaseSelectedBreaker = useCallback(async () => {
     if (!selectedRobotUuid) throw new Error('no session');

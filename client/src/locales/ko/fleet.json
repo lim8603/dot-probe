@@ -968,7 +968,7 @@
     "deck": {
       "unknown": "모름",
       "empty": "빈 칸: {{slots}}",
-      "unplaced": "짐이 있으나 어느 칸인지 모릅니다",
+      "unplaced": "어느 칸인지 모르는 짐이 실려 있습니다",
       "sensorSays": "센서는 {{value}}",
       "summary": "짐 {{laden}}칸 · 빈 칸 {{empty}} · 모름 {{unknown}}",
       "aboardNowhere": "어느 칸인지는 정해지지 않습니다 — 칸마다 「모름」으로 남습니다",
@@ -983,11 +983,7 @@
       "pickSlot": "확인한 칸을 고르세요",
       "pickAboard": "짐이 있는지 고르세요",
       "emptiesAll": "칸 {{n}}개를 모두 비었다고 기억합니다 — 한 칸만 확인했다면 그 칸을 고르십시오",
-      "sensorDiffers": "이 칸의 적재 센서({{sensor}})와 다릅니다 — 칸을 다시 확인하십시오",
-      "emptied": {
-        "laden": "{{robot}} {{slot}} 칸 없음 — 다른 짐이 아직 실려 있습니다",
-        "clear": "{{robot}} {{slot}} 칸 없음 — 이제 아무 주문이나 받습니다"
-      }
+      "sensorDiffers": "이 칸의 적재 센서({{sensor}})와 다릅니다 — 칸을 다시 확인하십시오"
     },
     "title": "짐",
     "memory": "관제 기억",

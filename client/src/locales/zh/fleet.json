@@ -968,7 +968,7 @@
     "deck": {
       "unknown": "不明",
       "empty": "空装载位：{{slots}}",
-      "unplaced": "车上有载荷，但不知在哪个装载位",
+      "unplaced": "车上有不知在哪个装载位的载荷",
       "sensorSays": "传感器：{{value}}",
       "summary": "有货 {{laden}} · 空 {{empty}} · 不明 {{unknown}}",
       "aboardNowhere": "未指明装载位 — 各装载位仍为「不明」",
@@ -983,11 +983,7 @@
       "pickSlot": "请选择已确认的装载位",
       "pickAboard": "请选择是否有载荷",
       "emptiesAll": "将全部 {{n}} 个装载位记为空 — 若只确认了其中一个，请选择那个装载位",
-      "sensorDiffers": "与该装载位的载货传感器（{{sensor}}）不同 — 请再次确认该装载位",
-      "emptied": {
-        "laden": "{{robot}} 装载位 {{slot}} 为空 — 车上仍有其他载荷",
-        "clear": "{{robot}} 装载位 {{slot}} 为空 — 现在接受任何订单"
-      }
+      "sensorDiffers": "与该装载位的载货传感器（{{sensor}}）不同 — 请再次确认该装载位"
     },
     "title": "载荷",
     "memory": "管控记忆",

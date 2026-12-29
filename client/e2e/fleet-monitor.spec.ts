@@ -1228,9 +1228,9 @@ const PAYLOAD_MISSING_ALARM = {
 
 /**
  * Answers `POST /robots/{id}/payload` with `status` and returns the bodies the popup sent. A 409 names
- * the robot's work as `reason`, as the fleet does; a word taken leaves the robot `carrying()` or not.
+ * the robot's work as `reason`, as the fleet does.
  */
-async function stubPayloadSettle(page: Page, status: number, reason = 'under_way', carrying = () => false): Promise<unknown[]> {
+async function stubPayloadSettle(page: Page, status: number, reason = 'under_way'): Promise<unknown[]> {
   const posts: unknown[] = [];
   await page.route(`**/robots/${READY_ROBOT.robot_id}/payload`, async (route) => {
     const cors = {
@@ -1246,7 +1246,7 @@ async function stubPayloadSettle(page: Page, status: number, reason = 'under_way
     await route.fulfill({
       status,
       headers: { ...cors, 'content-type': 'application/json' },
-      body: JSON.stringify(status === 200 ? { aboard: carrying() } : { error: 'busy', reason_code: reason }),
+      body: JSON.stringify(status === 200 ? { aboard: false } : { error: 'busy', reason_code: reason }),
     });
   });
   return posts;
@@ -1655,8 +1655,7 @@ test('monitor - a robot of several slots says which holds what, and a word is on
   cleanup,
 }) => {
   const live = await seedLiveSolution(request, cleanup);
-  let carries = true;
-  const posts = await stubPayloadSettle(page, 200, undefined, () => carries);
+  const posts = await stubPayloadSettle(page, 200);
   const slot = (name: string, carrying: string, more: object = {}) => ({
     slot: name,
     carrying,
@@ -1754,23 +1753,23 @@ test('monitor - a robot of several slots says which holds what, and a word is on
   await expect(dialog).toHaveCount(0);
   expect(posts.slice(1)).toEqual([{ aboard: true, slot: 'B1' }]);
 
-  // The last slot known to be laden: whether another payload is aboard is said once the fleet answers.
-  socket!.send(frame({ robots: [{ ...robot, deck: [slot('A1', 'present'), slot('A2', 'absent')] }] }));
-  for (const left of ['laden', 'clear'] as const) {
-    carries = left === 'laden';
-    await section.locator('[data-payload-confirm]').click();
-    await of('slot:A1').click();
-    await answer('empty').click();
-    await expect(dialog.locator('[data-payload-change]')).toBeVisible();
-    await expect(dialog.locator('[data-payload-after]')).toHaveCount(0);
-    await confirm.click();
-    const told = deckWords.emptied[left].replace('{{robot}}', READY_ROBOT.serial_number).replace('{{slot}}', 'A1');
-    await expect(page.getByText(told)).toBeVisible();
-    await expect(dialog).toHaveCount(0);
-  }
+  // The last slot known to be laden, emptied: the robot takes any order only if no payload is aboard in
+  // a slot nobody knows, which the frame says as it changes.
+  const lastOne = { ...robot, deck: [slot('A1', 'present'), slot('A2', 'unknown')] };
+  socket!.send(frame({ robots: [{ ...lastOne, payload_in_no_slot: true }] }));
+  await expect(section.locator('[data-deck-unplaced]')).toHaveText(deckWords.unplaced);
+  await section.locator('[data-payload-confirm]').click();
+  await of('slot:A1').click();
+  await answer('empty').click();
+  await expect(dialog.locator('[data-payload-after]')).toHaveText(ko.payload.afterAboard);
+  socket!.send(frame({ robots: [lastOne] }));
+  await expect(dialog.locator('[data-payload-after]')).toHaveText(ko.payload.afterEmpty);
+  await expect(section.locator('[data-deck-unplaced]')).toHaveCount(0);
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
 
   // A payload the fleet remembers in no slot is said to be aboard, and nowhere.
-  socket!.send(frame({ robots: [{ ...robot, deck: [slot('A1', 'unknown'), slot('A2', 'unknown')] }] }));
+  socket!.send(frame({ robots: [{ ...robot, payload_in_no_slot: true, deck: [slot('A1', 'unknown'), slot('A2', 'unknown')] }] }));
   await expect(section.locator('[data-deck-unplaced]')).toHaveText(ko.payload.deck.unplaced);
   await expect(cell).toHaveText(ko.popup.loadAboard);
   await expect(chip).toHaveText(ko.payload.ladenChip);

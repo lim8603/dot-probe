@@ -67,7 +67,8 @@ describe('a robot of several slots', () => {
     carrying,
     payload_aboard,
   });
-  const of = (payloadAboard: boolean, deck: SlotLive[]) => robotPayload({ robotId: 'r1', payloadAboard, load: null, deck }, []);
+  const of = (payloadAboard: boolean, deck: SlotLive[], payloadInNoSlot?: boolean) =>
+    robotPayload({ robotId: 'r1', payloadAboard, payloadInNoSlot, load: null, deck }, []);
 
   it('counts the slots that hold a payload, picked up by work under way as well', () => {
     const working = of(false, [slot('A1', 'present', false), slot('A2', 'absent')]);
@@ -92,10 +93,12 @@ describe('a robot of several slots', () => {
   });
 
   it('says a payload remembered in no slot is aboard without a place', () => {
-    const nowhere = of(true, [slot('A1', 'unknown'), slot('A2', 'unknown')]);
+    const nowhere = of(true, [slot('A1', 'unknown'), slot('A2', 'unknown')], true);
     expect(nowhere!.deck!.unplaced).toBe(true);
     expect(payloadMark(nowhere)).toBe('laden');
     expect(ladenSlots(nowhere)).toBeNull();
+    // Beside one whose slot is known too.
+    expect(of(true, [slot('A1', 'present'), slot('A2', 'unknown')], true)!.deck!.unplaced).toBe(true);
     expect(of(true, [slot('A1', 'present'), slot('A2', 'absent')])!.deck!.unplaced).toBe(false);
   });
 });
@@ -114,12 +117,12 @@ describe('carriesAfter', () => {
     expect(carriesAfter(both, { aboard: false, slot: 'A1' })).toBe(true);
     const one = robot(true, slot('A1', true), slot('A2', false));
     expect(carriesAfter(one, { aboard: false, slot: 'A2' })).toBe(true);
-    // Nothing else shows in the frame, which does not say that nothing is.
-    expect(carriesAfter(one, { aboard: false, slot: 'A1' })).toBeNull();
+    expect(carriesAfter(one, { aboard: false, slot: 'A1' })).toBe(false);
   });
 
   it('leaves a payload nobody knows the slot of aboard', () => {
-    const unplaced = robot(true, slot('A1', false), slot('A2', false));
+    const deck = [slot('A1', true), slot('A2', false)];
+    const unplaced = robotPayload({ robotId: 'r1', payloadAboard: true, payloadInNoSlot: true, load: null, deck }, [])!;
     expect(carriesAfter(unplaced, { aboard: false, slot: 'A1' })).toBe(true);
   });
 
@@ -137,7 +140,7 @@ describe('settleRobotPayload', () => {
   it('posts what the person says is aboard', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ aboard: false }) });
     vi.stubGlobal('fetch', fetchMock);
-    await expect(settleRobotPayload('r 1', { aboard: false }, 'tok')).resolves.toBe('clear');
+    await expect(settleRobotPayload('r 1', { aboard: false }, 'tok')).resolves.toBe('settled');
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toMatch(/\/robots\/r%201\/payload$/);
     expect(init.method).toBe('POST');
@@ -147,8 +150,7 @@ describe('settleRobotPayload', () => {
   it('names the slot the word is on, and only where it is on one', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ aboard: true, slot: 'A1' }) });
     vi.stubGlobal('fetch', fetchMock);
-    // Another payload is aboard still, which the fleet's answer tells.
-    await expect(settleRobotPayload('r1', { aboard: false, slot: 'A1' }, 'tok')).resolves.toBe('laden');
+    await expect(settleRobotPayload('r1', { aboard: false, slot: 'A1' }, 'tok')).resolves.toBe('settled');
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(JSON.parse(String(init.body))).toEqual({ aboard: false, slot: 'A1' });
   });

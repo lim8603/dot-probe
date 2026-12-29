@@ -968,7 +968,7 @@
     "deck": {
       "unknown": "Unknown",
       "empty": "Empty slots: {{slots}}",
-      "unplaced": "A payload is aboard, but nobody knows in which slot",
+      "unplaced": "A payload is aboard in a slot nobody knows",
       "sensorSays": "sensor: {{value}}",
       "summary": "Laden slots {{laden}} · empty {{empty}} · unknown {{unknown}}",
       "aboardNowhere": "No slot is named — each stays unknown",
@@ -983,11 +983,7 @@
       "pickSlot": "Choose the slot you checked",
       "pickAboard": "Say whether there is a payload",
       "emptiesAll": "All {{n}} slots are remembered as empty — if you checked only one, choose that slot",
-      "sensorDiffers": "Disagrees with the slot's load sensor ({{sensor}}) — check the slot again",
-      "emptied": {
-        "laden": "{{robot}} slot {{slot}} is empty — another payload is still aboard",
-        "clear": "{{robot}} slot {{slot}} is empty — it takes any order now"
-      }
+      "sensorDiffers": "Disagrees with the slot's load sensor ({{sensor}}) — check the slot again"
     },
     "title": "Payload",
     "memory": "Fleet memory",

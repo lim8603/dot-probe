@@ -91,7 +91,7 @@ export default function PayloadSettleFrame({
         setError(null);
         onSettle(word)
           .then((result) => {
-            if (result === 'laden' || result === 'clear') onClose();
+            if (result === 'settled') onClose();
             else if (result === 'refused') setRefused(held ? 'held' : 'work');
             else setRefused(result === 'held' ? 'held' : 'work');
           })
@@ -125,11 +125,8 @@ export function SettleEffect({
   remembered: boolean;
   /** What the person says is there. */
   aboard: boolean;
-  /**
-   * Whether a payload is remembered aboard the robot from then on, which other slots have a part in;
-   * `null` says nothing of it, where only the fleet's answer tells.
-   */
-  carries: boolean | null;
+  /** Whether a payload is remembered aboard the robot from then on, which other slots have a part in. */
+  carries: boolean;
 }) {
   const { t } = useTranslation('fleet');
   const word = (v: boolean) => t(v ? 'payload.aboard' : 'payload.empty');
@@ -143,14 +140,10 @@ export function SettleEffect({
           ? t('payload.unchanged', { value: word(aboard) })
           : `${word(remembered)} → ${word(aboard)}`}
       </Typography>
-      {carries !== null && (
-        <>
-          <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>{t('payload.after')}</Typography>
-          <Typography sx={{ fontSize: fs.body, fontWeight: 600 }} data-payload-after={carries ? 'aboard' : 'empty'}>
-            {t(carries ? 'payload.afterAboard' : 'payload.afterEmpty')}
-          </Typography>
-        </>
-      )}
+      <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>{t('payload.after')}</Typography>
+      <Typography sx={{ fontSize: fs.body, fontWeight: 600 }} data-payload-after={carries ? 'aboard' : 'empty'}>
+        {t(carries ? 'payload.afterAboard' : 'payload.afterEmpty')}
+      </Typography>
     </Box>
   );
 }
