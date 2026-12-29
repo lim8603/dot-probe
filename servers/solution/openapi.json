@@ -2616,6 +2616,14 @@
             "format": "uuid",
             "description": "Organization label (ADR-030) — a filter aid, not an access boundary."
           },
+          "payload_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Payload type an order from the template carries (`payloads.id`): the fleet judges\nthe order by it as it does a transport. `null` = none said, and it judges none."
+          },
           "placeholders": {
             "type": "array",
             "items": {
@@ -2720,6 +2728,14 @@
           "mission_skeleton": {},
           "name": {
             "type": "string"
+          },
+          "payload_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Payload type this version named; it may have been deleted since."
           },
           "referenced_by": {
             "type": "integer",
@@ -8404,6 +8420,14 @@
             ],
             "format": "uuid",
             "description": "Organization label; `null` clears it."
+          },
+          "payload_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Payload type an order from the template carries; it must exist. `null` or omitted\n= none said, also where the template said one before."
           }
         }
       },

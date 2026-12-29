@@ -340,3 +340,84 @@ async fn a_robot_slot_says_where_it_sits_and_a_port_does_not() {
         assert!(body.to_string().contains("A1"), "{body}");
     }
 }
+
+/// A job template of one drive whose orders carry `payload_id`; `null` leaves it unsaid.
+fn template_body(name: &str, payload_id: &Value) -> Value {
+    json!({
+        "name": name,
+        "payload_id": payload_id,
+        "mission_skeleton": [{ "kind": "Primitive", "action": "move", "target": "N1" }]
+    })
+}
+
+/// A job template says which payload type its orders carry: one that exists, or none. Every
+/// version keeps what was said, and an old one restored says it again.
+#[tokio::test]
+async fn a_job_template_names_a_payload_that_exists() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let cart = payload(&app, "cart").await;
+    let stem = common::name("jt-cart");
+    let list = "/api/v1/job-templates";
+
+    let (status, body) = send(&app, "POST", list, Some(template_body(&stem, &cart["id"]))).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["payload_id"], cart["id"]);
+    let path = format!("{list}/{}", body["id"].as_str().unwrap());
+
+    let unknown = json!(Uuid::new_v4());
+    for (method, at) in [("POST", list), ("PUT", path.as_str())] {
+        let (status, body) = send(&app, method, at, Some(template_body(&stem, &unknown))).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+
+    let (status, body) = send(&app, "PUT", &path, Some(template_body(&stem, &Value::Null))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["payload_id"], Value::Null);
+    let (_, versions) = send(&app, "GET", &format!("{path}/versions"), None).await;
+    let said: Vec<&Value> = versions
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| &v["payload_id"])
+        .collect();
+    assert_eq!(said, [&cart["id"], &Value::Null]);
+
+    let (status, body) = send(&app, "POST", &format!("{path}/versions/1/restore"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["payload_id"], cart["id"]);
+}
+
+/// A payload type a job template names is not deleted. One only an earlier version names is,
+/// and that version is restored no more.
+#[tokio::test]
+async fn a_payload_a_job_template_names_is_not_deleted() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let cart = payload(&app, "cart").await;
+    let cart_path = format!("/api/v1/payloads/{}", cart["id"].as_str().unwrap());
+    let stem = common::name("jt-cart");
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/v1/job-templates",
+        Some(template_body(&stem, &cart["id"])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let path = format!("/api/v1/job-templates/{}", body["id"].as_str().unwrap());
+
+    let (status, body) = send(&app, "DELETE", &cart_path, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    let (status, body) = send(&app, "PUT", &path, Some(template_body(&stem, &Value::Null))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = send(&app, "DELETE", &cart_path, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = send(&app, "POST", &format!("{path}/versions/1/restore"), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+}

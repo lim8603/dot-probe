@@ -82,13 +82,12 @@ impl FleetCore {
     /// The absolute sim-time by which `order` must finish, or `None` when its
     /// payload type is not declared or declares no exposure limit.
     ///
-    /// Only transport orders carry a payload; the other kinds have nothing to
-    /// over-expose, so they are never given a deadline. Measured from **now** —
-    /// the fleet's clock at intake, the authority for every derived duration.
+    /// An order that names no payload type, itself or by its job template, has
+    /// nothing to over-expose, so it is never given a deadline. Measured from
+    /// **now** — the fleet's clock at intake, the authority for every derived
+    /// duration.
     fn order_deadline(&self, order: &Order) -> Option<u64> {
-        let OrderIntent::Transport { payload_type, .. } = &order.spec().intent else {
-            return None;
-        };
+        let payload_type = order.spec().payload_type()?;
         let secs = self.payload_facts.max_exposure_secs(payload_type)?;
         Some(
             self.clock
@@ -140,7 +139,8 @@ impl FleetCore {
         let spec = OrderSpec::from_intent(host_order.intent.clone())
             .with_priority(host_order.priority)
             .with_extra_json(host_order.extra_json.clone())
-            .with_payload_id(host_order.payload_id.clone());
+            .with_payload_id(host_order.payload_id.clone())
+            .with_template_payload_type(host_order.template_payload_type.clone());
         Self::new_order(source, spec, host_order.order_id)
     }
 
@@ -286,16 +286,21 @@ impl FleetCore {
         // A job template keeps its steps outside the order, so expand them **before**
         // admission and planning. Once filled in, admission's capability check reads
         // the steps, and from there on the order takes the same path as one whose
-        // upstream supplied the steps. An unknown template or an unbound slot closes
+        // upstream supplied the steps. The payload type its orders carry comes with them,
+        // and is judged as a transport's. An unknown template or an unbound slot closes
         // as a rejection rather than flowing on as a silently empty plan.
         let expansion = match &host_order.intent {
             OrderIntent::JobTemplate {
                 template_id,
                 bindings,
-            } => Some(self.templates.expand(template_id, bindings)),
+            } => Some((
+                self.templates.expand(template_id, bindings),
+                self.templates.payload_type(template_id).map(str::to_owned),
+            )),
             _ => None,
         };
-        if let Some(result) = expansion {
+        if let Some((result, payload_type)) = expansion {
+            host_order.template_payload_type = payload_type;
             match result {
                 Ok(steps) => host_order.steps = steps,
                 Err(err) => {
@@ -339,6 +344,7 @@ impl FleetCore {
             steps,
             order_id: minted,
             payload_id,
+            template_payload_type,
             ..
         } = host_order;
         // The intent crosses over whole, so a new order kind needs no change here.
@@ -346,6 +352,7 @@ impl FleetCore {
             .with_priority(priority)
             .with_extra_json(extra_json)
             .with_payload_id(payload_id)
+            .with_template_payload_type(template_payload_type)
             .with_steps(steps.into_iter().map(Self::host_step).collect());
         let order = Self::new_order(source, spec, minted);
         let order_id = order.id();
@@ -613,7 +620,7 @@ impl FleetCore {
         Asks {
             capabilities,
             docks: Self::order_docks(world, order),
-            payload: Self::transport_payload(order),
+            payload: order.payload_type(),
         }
     }
 

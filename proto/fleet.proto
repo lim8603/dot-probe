@@ -824,6 +824,10 @@ enum AlarmStop {
 message JobTemplateConfig {
   string template_id = 1;
   repeated probe.order.OrderStep steps = 2;
+  // The payload type an order from the template carries, by the name the solution
+  // declares it by; it is judged as a transport's is. Empty = the template says none,
+  // and payload types are not judged of its orders.
+  string payload_type = 3;
 }
 
 message InitFleetResponse {

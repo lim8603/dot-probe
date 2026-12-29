@@ -1382,6 +1382,12 @@ export interface components {
              */
             organization_id?: string | null;
             /**
+             * Format: uuid
+             * @description Payload type an order from the template carries (`payloads.id`): the fleet judges
+             *     the order by it as it does a transport. `null` = none said, and it judges none.
+             */
+            payload_id?: string | null;
+            /**
              * @description The distinct `{name}` slots an order fills, derived from the skeleton's
              *     step targets in first-appearance order — the exact bindings the console's
              *     job-order form must prompt for. Not a column: computed on read
@@ -1436,6 +1442,11 @@ export interface components {
             description?: string | null;
             mission_skeleton: unknown;
             name: string;
+            /**
+             * Format: uuid
+             * @description Payload type this version named; it may have been deleted since.
+             */
+            payload_id?: string | null;
             /**
              * Format: int64
              * @description Non-draft solutions pinning exactly this version.
@@ -4181,6 +4192,12 @@ export interface components {
              * @description Organization label; `null` clears it.
              */
             organization_id?: string | null;
+            /**
+             * Format: uuid
+             * @description Payload type an order from the template carries; it must exist. `null` or omitted
+             *     = none said, also where the template said one before.
+             */
+            payload_id?: string | null;
         };
         /**
          * @description Create and update body for a background.

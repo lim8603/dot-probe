@@ -1288,8 +1288,9 @@ fn order_live(
         external_id: record.external_id().to_string(),
         source: order.source().as_wire().to_owned(),
         state: order.state().name().to_string(),
-        // `origin` and `payload_type` are transport vocabulary (`destination` also
-        // serves a move). Other kinds have nothing to fill them with; empty is correct.
+        // `origin` is transport vocabulary (`destination` also serves a move, and
+        // `payload_type` a job template that says one). Other kinds have nothing to fill
+        // them with; empty is correct.
         origin: spec
             .intent
             .transport_parts()
@@ -1301,11 +1302,7 @@ fn order_live(
             }
             _ => String::new(),
         },
-        payload_type: spec
-            .intent
-            .transport_parts()
-            .map(|(_, _, p)| p.to_owned())
-            .unwrap_or_default(),
+        payload_type: spec.payload_type().unwrap_or_default().to_owned(),
         payload_id: spec.payload_id.clone(),
         payload_identity: identity.map(Into::into),
         priority: spec.priority.into(),
@@ -4027,7 +4024,9 @@ fn templates_from_configs(
                 continue;
             }
         };
-        pairs.push((config.template_id, crate::template::JobTemplate::new(steps)));
+        let template =
+            crate::template::JobTemplate::new(steps).with_payload_type(Some(config.payload_type));
+        pairs.push((config.template_id, template));
     }
     Ok(crate::template::TemplateRegistry::from_templates(pairs))
 }
@@ -9120,6 +9119,21 @@ mod order_stream_tests {
         );
     }
 
+    /// A job template says itself what its orders carry: a payload type sent with one from
+    /// the console is not read, as nothing but its own kind's fields is.
+    #[test]
+    fn a_job_template_order_says_no_payload_of_its_own() {
+        let order = |kind: &str| {
+            let body = serde_json::json!({
+                "kind": kind, "template_id": "JT", "origin": "A", "destination": "B",
+                "payload_type": "tote",
+            });
+            build_console_order(serde_json::from_value(body).expect("a body")).expect("an order")
+        };
+        assert_eq!(order("transport").payload_type(), Some("tote"));
+        assert_eq!(order("job_template").payload_type(), None);
+    }
+
     /// A `JobTemplate` order that does not say **which** course is refused at the
     /// wire (`INVALID_ARGUMENT`) — it never becomes an order.
     #[tokio::test]
@@ -10872,6 +10886,7 @@ mod tests {
                     kind: probe_proto::order::StepKind::StepMove as i32,
                     target: target.to_string(),
                 }],
+                payload_type: String::new(),
             }],
         })
     }
@@ -10974,6 +10989,7 @@ mod tests {
                     templates: vec![JobTemplateConfig {
                         template_id: "EMPTY".to_string(),
                         steps: Vec::new(),
+                        payload_type: String::new(),
                     }],
                 },
             )),
@@ -11026,6 +11042,7 @@ mod tests {
             JobTemplateConfig {
                 template_id: "EMPTY".to_string(),
                 steps: Vec::new(),
+                payload_type: String::new(),
             },
             JobTemplateConfig {
                 template_id: "T1".to_string(),
@@ -11033,10 +11050,29 @@ mod tests {
                     kind: probe_proto::order::StepKind::StepMove as i32,
                     target: "A".to_string(),
                 }],
+                payload_type: String::new(),
             },
         ])
         .expect("the set is answered");
         assert_eq!(registry.len(), 1, "only the usable template is held");
+    }
+
+    /// The payload type a template says comes over with it, and one sent without, as a
+    /// Solution from before the field sends every one, says none.
+    #[test]
+    fn a_template_is_held_with_the_payload_its_orders_carry() {
+        let template = |id: &str, payload_type: &str| JobTemplateConfig {
+            template_id: id.to_string(),
+            steps: vec![probe_proto::order::OrderStep {
+                kind: probe_proto::order::StepKind::StepMove as i32,
+                target: "A".to_string(),
+            }],
+            payload_type: payload_type.to_string(),
+        };
+        let registry = templates_from_configs(vec![template("T1", "roll"), template("T2", "")])
+            .expect("the set is answered");
+        assert_eq!(registry.payload_type("T1"), Some("roll"));
+        assert_eq!(registry.payload_type("T2"), None);
     }
 
     /// A half-authored template (a step with no target or no kind) is unusable
@@ -11061,10 +11097,12 @@ mod tests {
         init.job_templates.push(JobTemplateConfig {
             template_id: "NO-TARGET".to_string(),
             steps: vec![step(probe_proto::order::StepKind::StepMove, "")],
+            payload_type: String::new(),
         });
         init.job_templates.push(JobTemplateConfig {
             template_id: "NO-KIND".to_string(),
             steps: vec![step(probe_proto::order::StepKind::Unspecified, "A")],
+            payload_type: String::new(),
         });
         grpc.init_fleet(Request::new(init))
             .await

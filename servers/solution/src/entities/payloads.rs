@@ -437,10 +437,15 @@ async fn update(
         crate::fleet_client::Scope::Payloads,
     )
     .await;
-    // Robot models' slots and pair overrides name the payload; a rename moves
-    // them.
+    // Robot models' slots, pair overrides and job templates name the payload; a
+    // rename moves them.
     crate::fleet_client::resync_running_solutions(&state.pool, crate::fleet_client::Scope::Robots)
         .await;
+    crate::fleet_client::resync_running_solutions(
+        &state.pool,
+        crate::fleet_client::Scope::JobTemplates,
+    )
+    .await;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok(json_with_etag(row.updated_at, row))
 }
