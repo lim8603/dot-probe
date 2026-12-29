@@ -93,6 +93,13 @@
 #     1    | K1 (12.5, 31.5)     | N1, north-west: the other three ways are taken
 #     2    | K2 (14, 8)          | N3, south
 #
+#   - with -ScanDrill, what a payload's identity and a transfer stopped midway are
+#     drilled with (ADR-115): the payload type drill-tote, tracked and read by its
+#     barcode, which the solution declares beside what it had; and at the conveyors
+#     and the rack copies of the standard protocols that let a robot finish a
+#     transfer from midway (finish_midway), which the standard ones do not. A live
+#     solution takes both only with -Redraw. The ports keep the copies after.
+#
 #   - with -DoorDrill, a door for the door drill (deploy/drills/door_drill.py,
 #     ADR-102): a placement pl-8 of two ports running the standard door protocol,
 #     W on DW1 (19, 25) and E on DW2 (19, 23), one radio address for both, the
@@ -128,6 +135,7 @@
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -DriveLimits
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -WhenDone stay
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -DoorDrill
+#   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -SecondWaitNode -ScanDrill
 #
 # Starting the solution hands the fleet its world (the ports and their protocol
 # bodies) and its roster (the robots with their PIO modules). A robot server takes
@@ -152,6 +160,7 @@ param(
     [switch]$ChargeDrill,                     # a charger per cell and the wait node W1 (below)
     [switch]$SecondWaitNode,                  # (with -ChargeDrill) the wait node W2 as well (below)
     [switch]$DoorDrill,                       # a door on a lane off cell 1, and a way round it (below)
+    [switch]$ScanDrill,                       # a payload type the robots read, ports that finish a transfer from midway (below)
     [switch]$MovedWaitNode,                   # (with -CurveDrill) W2 1 m west of where it stands (below)
     [switch]$ShadowDrill,                     # two lanes off cell 2 that cross with no node (below)
     [ValidateSet("wait_node", "stay")] [string]$WhenDone = "wait_node", # (with -ChargeDrill) where a charged robot goes
@@ -395,6 +404,14 @@ if ($DriveLimits) {
     }
     Ok "payloads $(@($drivePayloads | ForEach-Object { $_.name }) -join ', ')"
 }
+$scanPayloads = @()
+if ($ScanDrill) {
+    $scanPayloads += Ensure "/payloads" "name" "drill-tote" @{
+        name = "drill-tote"; weight_kg = 5; length_mm = 600; width_mm = 400; height_mm = 300
+        instance_tracking = $true; label_rule = "barcode"
+    }
+    Ok "payload drill-tote is tracked by its barcode"
+}
 $fleetRobots = foreach ($serial in $robotSerials) {
     $robot = Ensure "/robot-instances" "serial_number" $serial @{ model_id = $model.id; serial_number = $serial }
     if ($robot.model_id -ne $model.id) {
@@ -410,6 +427,32 @@ function StandardProtocol([string]$template) {
         Select-Object -First 1
     if (-not $found) { Die "no standard $template protocol for $Medium - the seed migrations did not run" }
     return $found
+}
+# The copy of $standard that lets a robot finish a transfer from midway (-ScanDrill).
+function MidwayProtocol($standard) {
+    $copy = "$($standard.name) (finish midway)"
+    # A protocol of one's own belongs to an organization.
+    $org = Ensure "/organizations" "name" $name @{ name = $name }
+    $body = (Api GET "/protocols/$($standard.id)").body
+    $body | Add-Member -NotePropertyName finish_midway -NotePropertyValue $true -Force
+    # A payload that stops halfway is told by the time of the stage that waits for it.
+    foreach ($s in $body.stages) { if ($s.timeout_s -ge 300 -and $s.action -notin @("dock", "undock")) { $s.timeout_s = 30 } }
+    return Ensure "/protocols" "name" $copy @{
+        name = $copy; organization_id = $org.id; medium = $standard.medium; template = $standard.template
+        direction = $standard.direction; active_low = $standard.active_low; body = $body
+    }
+}
+# Has every port of $unit run $protocol, a unit of its organization from then on. The
+# update replaces the whole unit.
+function RunProtocol($unit, $protocol) {
+    $other = @($unit.ports | Where-Object { $_.direct_comm.protocol_id -ne $protocol.id })
+    if (-not $other.Count) { return $unit }
+    Info "$($unit.name) runs $($protocol.name)"
+    foreach ($p in $other) { $p.direct_comm.protocol_id = $protocol.id }
+    return Api PUT "/equipments/$($unit.id)" @{
+        name = $unit.name; type_id = $unit.type_id; properties = $unit.properties
+        capabilities = @($unit.capabilities); organization_id = $protocol.organization_id; ports = @($unit.ports)
+    }
 }
 # Gives each port $offsets names the contact offset it lacks: the promotion gate
 # refuses a dock port nobody measured. The update replaces the whole unit, so
@@ -447,6 +490,7 @@ foreach ($end in @($cells | ForEach-Object { $_.Pick; $_.Drop })) {
     if ($Medium -eq "RF") { $port.comm_id = "DEV-A$commId" }
     $unit = Ensure "/equipments" "name" $end.unit @{ name = $end.unit; type_id = $conveyorType.id; ports = @($port) }
     $unit = MeasurePorts $unit @{ A1 = $offset }
+    if ($ScanDrill) { $protocol = MidwayProtocol $protocol; $unit = RunProtocol $unit $protocol }
     $units[$end.placement] = $unit
     Ok "conveyor $($end.unit) ($($unit.id)), port A1 runs $($protocol.name)"
 }
@@ -466,7 +510,9 @@ $rackPorts = foreach ($id in $rack.offsets.Keys) {
     @{ id = $id; direct_comm = @{ protocol_id = $signalLess.id }; contact_offset = $rack.offsets[$id] }
 }
 $unit = Ensure "/equipments" "name" $rack.unit @{ name = $rack.unit; type_id = $rackType.id; ports = @($rackPorts) }
-$units[$rack.placement] = MeasurePorts $unit $rack.offsets
+$unit = MeasurePorts $unit $rack.offsets
+if ($ScanDrill) { $signalLess = MidwayProtocol $signalLess; $unit = RunProtocol $unit $signalLess }
+$units[$rack.placement] = $unit
 Ok "rack $($rack.unit) ($($unit.id)), ports A1 and A1-L2 run $($signalLess.name)"
 
 # --- 3c) the chargers, a port each (-ChargeDrill) --------------------------------------
@@ -731,10 +777,11 @@ if ($sol.lifecycle -ne "live") {
     Api PUT "/solutions/$($sol.id)/robot-assignments" @{
         robot_assignments = @(@{ model_id = $model.id; instances = @($fleetRobots | ForEach-Object { $_.id }) })
     } | Out-Null
-    if ($DriveLimits -or $ChargeDrill -or $WorkDone -or $SpeedCap) {
+    if ($DriveLimits -or $ScanDrill -or $ChargeDrill -or $WorkDone -or $SpeedCap) {
         # The definition is replaced whole: the rest goes back as read.
         $s = Api GET "/solutions/$($sol.id)"
         $payloadIds = if ($DriveLimits) { @($drivePayloads | ForEach-Object { $_.id }) } else { @($s.payload_ids) }
+        $payloadIds = @(@($payloadIds) + @($scanPayloads | ForEach-Object { $_.id }) | Select-Object -Unique)
         $policy = $s.policy_json
         if ($ChargeDrill -or $WorkDone -or $SpeedCap) {
             # Where a charged robot goes (ADR-095) and where one done with its work
@@ -763,7 +810,7 @@ if ($sol.lifecycle -ne "live") {
             sim_order_sw_instance_id = $s.sim_order_sw_instance_id
             sim_robot_sw_instance_id = $s.sim_robot_sw_instance_id
         } | Out-Null
-        if ($DriveLimits) { Info "$solName declares $(@($drivePayloads).Count) payloads" }
+        if ($DriveLimits -or $ScanDrill) { Info "$solName declares $($payloadIds.Count) payloads" }
         if ($ChargeDrill) { Info "$solName sends a charged robot to: $WhenDone" }
         if ($WorkDone) { Info "$solName sends a robot done with its work to: $WorkDone" }
         if ($SpeedCap) { Info "$solName has the fleet's speed cap $SpeedCap" }

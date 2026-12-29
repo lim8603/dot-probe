@@ -86,6 +86,7 @@ mod scenes_overlap;
 mod scenes_places;
 mod scenes_refused;
 mod scenes_rejoin;
+mod scenes_scans;
 mod scenes_set_pose;
 mod scenes_strays;
 mod scenes_unanswered;

@@ -723,7 +723,7 @@ if ($Conduit) {
     [IO.File]::WriteAllLines($rosterFile, [string[]]$rosterLines, $utf8)
     # The robots' own lines (tasks taken, done and failed) are at info. The entrance for
     # causes inside the robots (ADR-101) listens on 21111 and takes the fleet's token.
-    $simEnv = @{ RUST_LOG = "info"; JWT_SECRET = $jwt } + $tlsServer
+    $simEnv = @{ RUST_LOG = $(if ($env:ROBOT_SIM_LOG) { $env:ROBOT_SIM_LOG } else { "info" }); JWT_SECRET = $jwt } + $tlsServer
     $simArgs = @("--roster", $rosterFile)
     if ($Signal) { $simArgs += @("--signal", (Resolve-Path $Signal).Path) }
     Launch "robot-sim" $robotSimBin $simEnv `

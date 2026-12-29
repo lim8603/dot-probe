@@ -354,7 +354,12 @@ pub struct StationPio {
 
 impl PioResponder for StationPio {
     fn respond(&mut self, peer: &PioPeer, outputs: u8) -> PioResponse {
-        self.robot_lines.store(outputs, Ordering::Release);
+        let before = self.robot_lines.swap(outputs, Ordering::AcqRel);
+        if before != outputs {
+            tracing::debug!(
+                "the equipment sees the robot's lines go {before:08b} -> {outputs:08b}"
+            );
+        }
         if let Ok(mut station) = self.station.try_lock()
             && station.fresh
         {
