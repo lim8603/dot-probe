@@ -1333,25 +1333,21 @@ impl WorldContext {
     }
 
     /// Whether a pick (`to_robot`) or a drop at `place` fits the way the port's
-    /// protocol moves payloads, where the robot runs one. Anything else fits: a
+    /// protocol moves payloads, where the robot runs one. None fits a door's port,
+    /// whoever runs its protocol: nothing is handed over there. Anything else fits: a
     /// place that is no such port, a protocol this world carries no body for (that
     /// task is held at dispatch), or a body that does not say its way.
     #[must_use]
     pub fn port_takes(&self, place: &str, to_robot: bool) -> bool {
-        let Some(dc) = self
-            .design
-            .ports
-            .iter()
-            .find(|p| p.id == place)
-            .and_then(|p| p.direct_comm.as_ref())
-            .filter(|dc| dc.executor == ProtocolExecutor::Robot)
-        else {
+        let port = self.design.ports.iter().find(|p| p.id == place);
+        let Some(dc) = port.and_then(|p| p.direct_comm.as_ref()) else {
             return true;
         };
-        self.design
-            .protocols
-            .get(&dc.protocol_id)
-            .is_none_or(|p| p.body.payload_ways().allows(to_robot))
+        let Some(runs) = self.design.protocols.get(&dc.protocol_id) else {
+            return true;
+        };
+        let by_robot = dc.executor == ProtocolExecutor::Robot;
+        !runs.body.passes_door() && (!by_robot || runs.body.payload_ways().allows(to_robot))
     }
 
     /// The route node a robot stands on for `place`, if it can stand there now: a
