@@ -7,7 +7,9 @@ use probe_host_interface::HostStepKind::{self, Drop, Move, Pick};
 use probe_host_interface::{HostOrder, HostOrderState, HostOrderStep};
 
 use super::super::refused_cancels::tests::{Run, floor, port};
-use super::super::tests::{equipment_port, handshake_report, pinned, pinned_steps_order};
+use super::super::tests::{
+    equipment_port, handshake_report, pinned, pinned_steps_order, through_a_ledger_that_kept,
+};
 use super::super::{ProtocolExecutor, Settlement, Uuid, WorldContext};
 use super::stop_tests::{
     NAMED, WRONG, core_with, declare, picks_and_reads, reading, redirects, restarted, run, run_of,
@@ -235,6 +237,37 @@ fn a_restart_tells_the_same_lines_and_a_late_end_counts_once() {
     assert_eq!(uses(&run), 1);
 }
 
+/// What a build that took identifiers with the blanks around them has left of `run`.
+fn from_an_older_build(run: &Run) -> crate::persist::FleetPersistSnapshot {
+    through_a_ledger_that_kept(&run.core, &[], |json| {
+        json.replace("\"C-1\"", "\" C-1\\r\\n\"")
+    })
+}
+
+/// An order under way as the fleet is updated names its payload with the blanks an earlier
+/// build kept, and so does what was read by then. The payload is the order's all the same, and
+/// is told of by the name it has now.
+#[test]
+fn an_identifier_kept_with_its_blanks_is_read_back_without_them() {
+    for read_before in [false, true] {
+        let mut run = run();
+        run.until("pick", 1);
+        if read_before {
+            picks_and_reads(&mut run, NAMED);
+        }
+        let mut core = core_with(OnMismatch::Wait, true);
+        core.set_host(Box::new(run.host.clone()));
+        core.restore(from_an_older_build(&run));
+        run.core = core;
+        if !read_before {
+            picks_and_reads(&mut run, NAMED);
+        }
+        assert!(run.core.held().is_empty(), "read before: {read_before}");
+        assert_eq!(told(&run), ["loaded C-1 robot"]);
+        assert_eq!(run.runs_to_its_end().state, HostOrderState::Completed);
+    }
+}
+
 /// A drop that comes to its end before the handover is one all the same: the fleet knew as
 /// the pick went out that the payload is read.
 #[test]
@@ -307,10 +340,10 @@ fn a_drop_done_over_is_still_one_use() {
 }
 
 /// Where one order picks and another puts down, the second knows which payload that is by
-/// the first, a restart between them or not.
+/// the first, a restart between them or not, or an update from a build that kept its blanks.
 #[test]
 fn a_payload_put_down_by_another_order_is_used() {
-    for restarts in [false, true] {
+    for (restarts, updated) in [(false, false), (true, false), (true, true)] {
         let mut run = running(&[(Pick, "P-SRC")]);
         picks_and_reads(&mut run, NAMED);
         assert_eq!(told(&run), ["loaded C-1 robot"]);
@@ -319,7 +352,11 @@ fn a_payload_put_down_by_another_order_is_used() {
         drop.robot = Some("R-1".to_owned());
         if restarts {
             let robot = run.robot;
-            let mut snapshot = super::super::tests::through_the_ledger(&run.core, &[]);
+            let mut snapshot = if updated {
+                from_an_older_build(&run)
+            } else {
+                super::super::tests::through_the_ledger(&run.core, &[])
+            };
             snapshot.laden = vec![robot];
             let mut core = core_with(OnMismatch::Wait, true);
             core.set_host(Box::new(run.host.clone()));

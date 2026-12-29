@@ -3898,8 +3898,8 @@ export interface components {
             map_id?: string | null;
             /**
              * Format: int64
-             * @description The first sample or link drop within them; `null` where there is none. Later than
-             *     `from_ms` on a map newer than the days asked for.
+             * @description The first sample or link drop within them, over the medium asked for or any; `null`
+             *     where there is none. Later than `from_ms` on a map newer than the days asked for.
              */
             observed_since_ms?: number | null;
         };
@@ -3919,7 +3919,8 @@ export interface components {
             drops: number;
             /**
              * Format: double
-             * @description `drops` over the hours since the window's `observed_since_ms`, one hour at least.
+             * @description `drops` over the hours since the first sample or link drop over its medium in the
+             *     window, one hour at least.
              */
             drops_per_hour: number;
             /**

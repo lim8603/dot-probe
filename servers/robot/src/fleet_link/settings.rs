@@ -20,6 +20,9 @@ use crate::kept_settings::KeptSettings;
 /// The name the drive settings are refused by.
 const DRIVE: &str = "drive";
 
+/// The name the payload deck is refused by.
+const DECK: &str = "deck";
+
 /// Two faces no farther apart are one: a setting names it in whole milliradians.
 const SAME_FACE_RAD: f64 = 0.002;
 
@@ -186,11 +189,15 @@ fn faced_away(model: &ModelConfig, deck: &[DeckSlot]) -> Vec<String> {
     slots.map(|slot| slot.slot.clone()).collect()
 }
 
+/// The slots `model` names; none for one of a single payload.
+fn slots_of(model: &ModelConfig) -> impl Iterator<Item = &str> {
+    model.transfer_devices().filter_map(|(slot, _)| slot)
+}
+
 /// The slots of `model` that `deck` does not name, where it names one the model does not
 /// have: a name written wrong would leave the slot it was meant for with every face.
 fn misnamed(model: &ModelConfig, deck: &[DeckSlot]) -> Vec<String> {
-    let devices = model.transfer_devices();
-    let has: Vec<&str> = devices.filter_map(|(slot, _)| slot).collect();
+    let has: Vec<&str> = slots_of(model).collect();
     if has.is_empty() || deck.iter().all(|set| has.contains(&set.slot.as_str())) {
         return Vec::new();
     }
@@ -288,7 +295,8 @@ impl HeldSettings {
     /// on: its own file knows neither the site's speeds nor what each payload allows,
     /// and may let it drive faster. New work is refused meanwhile. Any other group it
     /// cannot take leaves the robot to its file for that group, but for the faces of a
-    /// slot: the file knows none, and the slot takes no work until it is set right.
+    /// slot: the file knows none, and the slot takes no work until it is set right. A deck
+    /// refused as it was read says nothing of any slot, and all of them wait.
     pub(super) fn take(&mut self, sent: &pb::RobotSettings, hash: &str) -> Option<RobotSettings> {
         let (mut settings, mut refused) = settings_from_pb(sent);
         self.hash = if hash.is_empty() {
@@ -306,12 +314,16 @@ impl HeldSettings {
                 .collect(),
         };
         self.unfaced.clear();
-        if let Some(model) = &self.model {
+        if let Some(model) = &self.model
+            && refused.iter().any(|why| why.path == DECK)
+        {
+            self.unfaced = slots_of(&model.laid).map(str::to_owned).collect();
+        } else if let Some(model) = &self.model {
             let mut away = faced_away(&model.laid, &settings.deck);
             away.extend(misnamed(&model.laid, &settings.deck));
             if !away.is_empty() {
                 settings.deck.retain(|slot| !away.contains(&slot.slot));
-                refused.push(SettingRefused::new("deck", refusal::CONFLICTS));
+                refused.push(SettingRefused::new(DECK, refusal::CONFLICTS));
             }
             self.unfaced = away;
         }
@@ -424,7 +436,7 @@ impl HeldSettings {
     /// What the robot makes of them and the values it runs by, as `boot_id` reports it.
     pub(super) fn report(&self, boot_id: String) -> RobotSettingsReport {
         let deck = (self.deck != self.deck_set()).then(|| SettingWaiting {
-            path: "deck".to_owned(),
+            path: DECK.to_owned(),
             until: SettingWait::Standing,
         });
         let waiting = self.model.as_ref().map(ModelInForce::waiting);

@@ -5,8 +5,8 @@
 use uuid::Uuid;
 
 use crate::fleet_core::SlotMark;
-use crate::ledger::{Actor, Ledger};
-use crate::persist::SlotPayloadRow;
+use crate::ledger::{Actor, Ledger, text_without_nul};
+use crate::persist::{SlotPayloadRow, payload_id_kept};
 
 /// Writes what `marks` say of the slots of `robot`, beside its summary `summary_id` of the
 /// same change; `None` = a later change wrote the last one already.
@@ -27,10 +27,10 @@ pub(crate) async fn insert(
                                     WHERE robot_id = $1), 0))",
         )
         .bind(robot)
-        .bind(mark.slot.as_deref())
+        .bind(mark.slot.as_deref().map(text_without_nul))
         .bind(mark.aboard)
-        .bind(mark.payload_type.as_deref())
-        .bind(mark.payload_id.as_deref())
+        .bind(mark.payload_type.as_deref().map(text_without_nul))
+        .bind(mark.payload_id.as_deref().map(text_without_nul))
         .bind(order_id)
         .bind(actor.map(|a| a.sub.as_str()))
         .bind(actor.map(|a| a.role.as_str()))
@@ -71,13 +71,13 @@ impl Ledger {
         )
         .fetch_all(self.pool())
         .await?;
-        let row = |(robot_id, slot, aboard, said, payload_type, payload_id)| SlotPayloadRow {
+        let row = |(robot_id, slot, aboard, said, payload_type, payload_id): Row| SlotPayloadRow {
             robot_id,
             slot,
             aboard,
             said,
             payload_type,
-            payload_id,
+            payload_id: payload_id.and_then(payload_id_kept),
         };
         Ok(last.into_iter().map(row).collect())
     }

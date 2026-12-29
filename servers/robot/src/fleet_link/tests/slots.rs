@@ -340,6 +340,66 @@ fn a_slot_whose_faces_are_refused_takes_no_transfer() {
     }
 }
 
+/// A deck the robot cannot read is refused whole, and says of no slot which faces its payload
+/// passes through: none of them takes a transfer until one it can read arrives, over a restart
+/// too.
+#[test]
+fn a_deck_refused_whole_leaves_every_slot_without_work() {
+    let on = docked("f1");
+    for wrong in [
+        deck(&[("front", 0), ("side", 4_000)]),
+        deck(&[("front", 0), ("front", 1_571)]),
+        deck(&[("front", 0), ("", 1_571)]),
+    ] {
+        let mut link = of_two_faces(&on);
+        set(&mut link, &wrong, 1);
+        let mut again = of_two_faces(&on);
+        again.restore_settings(&link.kept_settings().expect("kept"));
+        for link in [&mut link, &mut again] {
+            let said = report(link).refused;
+            let said: Vec<&str> = said.iter().map(|why| why.path.as_str()).collect();
+            assert_eq!(said, ["deck"], "{wrong:?}");
+            for (direction, slot) in [(PICK, "front"), (DROP, "front"), (PICK, "side")] {
+                let why = refused(link, &transfer(direction, slot, true, &on));
+                assert!(
+                    why.as_ref()
+                        .is_some_and(|why| why.contains("faces") && why.contains(slot)),
+                    "{direction:?} {slot} by {wrong:?}: {why:?}"
+                );
+            }
+        }
+        set(&mut link, &deck(&[("front", 1_571), ("side", 0)]), 2);
+        assert_eq!(report(&link).refused, []);
+        assert_eq!(refused(&mut link, &transfer(PICK, "side", true, &on)), None);
+    }
+}
+
+/// A robot that knows its one slot by no name has nothing set for it by a deck, and works on
+/// whatever a refused one says; so does a robot of several no fleet has set anything on.
+#[test]
+fn a_refused_deck_is_nothing_to_a_robot_without_named_slots() {
+    let on = docked("f1");
+    let one = TWO_FACES.split("[[deck]]").next().unwrap().to_owned()
+        + "[attachment]\nid = \"conveyor\"\ntype = \"virtual_conveyor\"\n";
+    let start = std::time::Duration::from_mins(3);
+    let first_pose = FirstPose {
+        now: start,
+        algorithm: start,
+    };
+    let fitted = Fitted { charge_aux: true };
+    let file = ModelConfig::from_toml_str(&one).unwrap();
+    let mut link = made_ready(link(), &on).with_model(ModelInForce::new(file, fitted, first_pose));
+    set(&mut link, &deck(&[("front", 4_000)]), 1);
+    assert_eq!(report(&link).refused.len(), 1);
+    assert_eq!(refused(&mut link, &transfer(PICK, "", true, &on)), None);
+
+    let mut unset = of_two_faces(&on);
+    assert_eq!(
+        refused(&mut unset, &transfer(PICK, "front", true, &on)),
+        None
+    );
+}
+
 /// Where the sensor of its slot cannot tell, or it has none, a transfer is judged by the
 /// fleet's word of that slot: a pick into one it says is laden would push two together. What
 /// neither knows is taken, as ever.

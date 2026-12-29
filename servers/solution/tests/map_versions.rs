@@ -390,6 +390,31 @@ async fn tiles_are_served_and_missing_tiles_are_transparent_not_404() {
     assert_eq!(empty.status, StatusCode::OK);
     assert_eq!(empty.headers["content-type"], "image/png");
 
+    // One that is there and cannot be read is a failure: as empty space a browser would
+    // keep the hole in the floor for good.
+    let stored: String = sqlx::query_scalar("SELECT storage_path FROM map_versions WHERE id = $1")
+        .bind(uuid::Uuid::parse_str(version_id).unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let of_z0 = std::path::Path::new(&stored).join("tiles/0/0/0.png");
+    std::fs::remove_file(&of_z0).unwrap();
+    std::fs::create_dir(&of_z0).unwrap();
+    let unread = common::raw(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/api/v1/maps/{map_id}/versions/{version_id}/tiles/0/0/0"
+            ))
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(unread.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!unread.headers.contains_key("cache-control"));
+
     cleanup(&pool, map_id).await;
 }
 

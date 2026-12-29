@@ -44,7 +44,9 @@ use crate::fleet_core::{
     SENT_RECORDS, SentToPutAway, SlotMark,
 };
 use crate::host_queue::QueuedHost;
-use crate::ledger::{Actor, EVENT_ORDER_STATUS, Ledger, not_the_holder, snake_name};
+use crate::ledger::{
+    Actor, EVENT_ORDER_STATUS, Ledger, not_the_holder, snake_name, text_without_nul, without_nul,
+};
 use crate::order::{OrderSource, PrioritySetBy};
 use crate::payload_moves::PayloadMove;
 use crate::runtime::Unwritten;
@@ -764,7 +766,9 @@ impl Batch {
                     }
                     if let Some(location) = &report.payload_location {
                         let grounds = report.payload_grounds.as_ref();
-                        patch.payload_location = Some(location_json(location, grounds));
+                        let mut place = location_json(location, grounds);
+                        without_nul(&mut place);
+                        patch.payload_location = Some(place);
                     }
                 }
                 self.events.push(*report);
@@ -1010,20 +1014,6 @@ impl Written {
     }
 }
 
-/// Takes every NUL out of the text in `json`: `PostgreSQL` keeps none, and refuses the row.
-///
-/// Robots put words of their own into the rows (why they refuse work, the map they are on),
-/// and a refused row does more than wait: the writer pauses after each failure, and every
-/// robot's next command waits for the ledger.
-fn without_nul(json: &mut serde_json::Value) {
-    match json {
-        serde_json::Value::String(text) if text.contains('\0') => text.retain(|c| c != '\0'),
-        serde_json::Value::Array(items) => items.iter_mut().for_each(without_nul),
-        serde_json::Value::Object(fields) => fields.values_mut().for_each(without_nul),
-        _ => {}
-    }
-}
-
 /// A payload location as the ledger column holds it: `kind` in snake case
 /// beside the one field that kind carries, and what is said of how it is known.
 fn location_json(
@@ -1100,7 +1090,7 @@ async fn commit(
         )
         .bind(order_id)
         .bind(&host_system)
-        .bind(&patch.external_id)
+        .bind(text_without_nul(&patch.external_id))
         .bind(&source)
         .bind(&patch.state)
         .bind(patch.cancel_kind.as_deref())

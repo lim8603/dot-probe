@@ -203,7 +203,11 @@ pub struct Task {
     at_port: bool,
     /// The identifier of the payload this drop put down, where the robot came to the mission
     /// with it aboard and it is known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::persist::read_payload_id_if_any"
+    )]
     brought: Option<String>,
     /// Whether a try of this pick or drop before this one was taken for done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

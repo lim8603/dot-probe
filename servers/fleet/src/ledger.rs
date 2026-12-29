@@ -4,6 +4,7 @@
 //! of every order the fleet took. The Solution database is never used for it,
 //! so a stopped Solution does not stop order intake. See ADR-077.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::str::FromStr as _;
 use std::sync::Arc;
@@ -995,6 +996,64 @@ fn submitted_json(order: &HostOrder) -> serde_json::Value {
     serde_json::to_value(submitted).unwrap_or_default()
 }
 
+/// Whether `held`, an order as the ledger has it, was submitted as `body` is. Its payload is
+/// named as every door takes it now, whichever build wrote it down.
+fn is_submitted_as(held: &serde_json::Value, body: &serde_json::Value) -> bool {
+    let mut held = held.clone();
+    if let Some(fields) = held.as_object_mut()
+        && let Some(serde_json::Value::String(kept)) = fields.remove("payload_id")
+        && let Some(id) = crate::persist::payload_id_kept(kept)
+    {
+        fields.insert("payload_id".to_owned(), id.into());
+    }
+    held == *body
+}
+
+/// `text` without a NUL, which `PostgreSQL` keeps in no text and refuses the row for.
+///
+/// People and robots put words of their own into the rows (where a payload is, why a robot
+/// refuses work, what it calls its slots), and a refused row does more than wait: the order
+/// writer pauses after each failure, and every robot's next command waits for the ledger.
+/// So whatever is not the ledger's own word goes through here, or [`without_nul`], as it is
+/// written.
+pub(crate) fn text_without_nul(text: &str) -> Cow<'_, str> {
+    if text.contains('\0') {
+        Cow::Owned(text.replace('\0', ""))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// Takes every NUL out of the text in `json`, the names of its fields among it; see
+/// [`text_without_nul`].
+pub(crate) fn without_nul(json: &mut serde_json::Value) {
+    match json {
+        serde_json::Value::String(text) if text.contains('\0') => text.retain(|c| c != '\0'),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(without_nul),
+        serde_json::Value::Object(fields) => {
+            if fields.keys().any(|name| name.contains('\0')) {
+                let named = std::mem::take(fields).into_iter();
+                fields.extend(named.map(|(name, of)| (name.replace('\0', ""), of)));
+            }
+            fields.values_mut().for_each(without_nul);
+        }
+        _ => {}
+    }
+}
+
+/// Whether a NUL stands in the text in `json`, the names of its fields among it: the ledger
+/// could not hold it as it was given.
+pub(crate) fn holds_nul(json: &serde_json::Value) -> bool {
+    match json {
+        serde_json::Value::String(text) => text.contains('\0'),
+        serde_json::Value::Array(items) => items.iter().any(holds_nul),
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .any(|(name, of)| name.contains('\0') || holds_nul(of)),
+        _ => false,
+    }
+}
+
 /// Writes an act on an order, a person's when `actor` is given; see
 /// [`Ledger::record_act`].
 pub(crate) async fn insert_act(
@@ -1253,8 +1312,8 @@ impl Ledger {
         .bind(medium)
         .bind(link.and_then(|l| l.signal_dbm))
         .bind(link.and_then(|l| l.quality_db))
-        .bind(link.and_then(|l| l.attach_id.clone()))
-        .bind(drop.map.as_deref())
+        .bind(link.and_then(|l| l.attach_id.as_deref().map(text_without_nul)))
+        .bind(drop.map.as_deref().map(text_without_nul))
         .bind(drop.rebooted)
         .execute(&self.pool)
         .await?;
@@ -1299,7 +1358,7 @@ impl Ledger {
         sqlx::query(
             "INSERT INTO ledger.door_closures (door_id, actor_sub, actor_role) VALUES ($1, $2, $3)",
         )
-        .bind(door)
+        .bind(text_without_nul(door))
         .bind(&actor.sub)
         .bind(&actor.role)
         .execute(&self.pool)
@@ -1384,7 +1443,7 @@ impl Ledger {
             .fetch_optional(&self.pool)
             .await?;
             match held {
-                Some((held_id, Some(held_body), open)) if held_body == body => {
+                Some((held_id, Some(held_body), open)) if is_submitted_as(&held_body, &body) => {
                     return Ok(Admission::Resubmitted {
                         order_id: held_id,
                         open,

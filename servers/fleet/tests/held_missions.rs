@@ -599,7 +599,12 @@ async fn settling_names_where_the_payload_went() {
     assert_eq!(json["place"]["kind"], expected.kind);
     assert_eq!(json["place"]["place"], "P-7");
 
-    for bad in [r#"{"outcome":"elsewhere"}"#, r#"{"outcome":"lost"}"#, "{}"] {
+    for bad in [
+        r#"{"outcome":"elsewhere"}"#,
+        r#"{"outcome":"elsewhere","place":"RACK\u0000-1"}"#,
+        r#"{"outcome":"lost"}"#,
+        "{}",
+    ] {
         let (status, _) = call(port, "POST", &path, bad, Some(&token)).await;
         assert_eq!(status, 400, "{bad}");
     }

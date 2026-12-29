@@ -623,6 +623,67 @@ async fn the_map_is_read_by_medium_and_days() {
     assert_eq!(get(port, "/signal/cells?medium=radio").await.0, 400);
 }
 
+/// What is told of one medium is of that one: the window of a request for it is its own, and
+/// how often its zones drop the link is counted from when it was first heard, whatever else
+/// was heard on the map before.
+#[tokio::test]
+async fn a_medium_is_told_of_by_its_own_time() {
+    const HOUR_MS: i64 = 3_600_000;
+    let Some(ledger) = ledger().await else { return };
+    let map = floor();
+    let now = now_ms();
+    let since = now - 2 * HOUR_MS;
+    let over_cellular = |note: SignalNote| SignalNote {
+        medium: SignalMedium::Cellular,
+        ..note
+    };
+    let mut notes = vec![
+        heard(&map, now - 72 * HOUR_MS, 1.0, Some(-61)),
+        heard(&map, now, 1.0, Some(-61)),
+        over_cellular(heard(&map, since, 11.0, Some(-80))),
+    ];
+    for n in 0..4 {
+        let drop = drop_at(&map, now - 60_000 - n);
+        let began = SignalNote::of_drop(&drop).map(over_cellular);
+        notes.extend(began.map(|note| SignalNote {
+            at: (11.0, 1.0),
+            ..note
+        }));
+    }
+    ledger.add_signal(&batch(&notes), CELL_MM).await.unwrap();
+    let port = serve(
+        Intake::Ledger(ledger),
+        Some(Arc::clone(&map)),
+        LinkNotes::default(),
+    )
+    .await;
+
+    let (_, body) = get(port, "/signal/cells?medium=cellular").await;
+    assert_eq!(body["window"]["observed_since_ms"], since);
+    assert_eq!(body["window"]["last_ms"], now - 60_000);
+    let (_, body) = get(port, "/signal/cells?medium=unknown").await;
+    assert_eq!(body["total_cells"], 0);
+    let window = &body["window"];
+    assert!(
+        window["observed_since_ms"].is_null() && window["last_ms"].is_null(),
+        "nothing was heard over it: {window}"
+    );
+    let (_, body) = get(port, "/signal/cells").await;
+    assert_eq!(body["window"]["observed_since_ms"], now - 72 * HOUR_MS);
+
+    for query in ["?medium=cellular", ""] {
+        let (_, body) = get(port, &format!("/signal/zones{query}")).await;
+        assert_eq!(body["total_zones"], 1, "{query}");
+        let zone = &body["zones"][0];
+        assert_eq!(
+            (&zone["medium"], &zone["drops"]),
+            (&"cellular".into(), &4.into())
+        );
+        let rate = zone["drops_per_hour"].as_f64().unwrap();
+        assert!((1.9..=2.0).contains(&rate), "{query}: {rate} an hour");
+    }
+}
+
 /// A site larger than one answer holds: the worst cells are in it, and how many there are.
 #[tokio::test]
 async fn an_answer_holds_no_more_cells_than_its_limit() {
