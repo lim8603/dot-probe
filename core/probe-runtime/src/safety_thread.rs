@@ -2623,17 +2623,17 @@ fn readiness(
     let tilt = inputs.imu_tilt().filter(|_| imu_current);
     let intruded =
         fields.estop || fields.hw_protective || fields.sw_protective || fields.warnings != 0;
-    let sensors = plan.load.iter();
-    let loads: Vec<_> = sensors
-        .map(|load| probe_robot::Load::sensed(true, load.get().loaded))
-        .collect();
+    let any_reads = |reading| {
+        let mut sensors = plan.load.iter();
+        sensors.any(|load| probe_robot::Load::sensed(true, load.get().loaded) == reading)
+    };
     if plan.docked {
         Readiness::No("the robot may stand docked")
-    } else if loads.is_empty() {
+    } else if plan.load.is_empty() {
         Readiness::No("no load sensor tells the robot carries nothing")
-    } else if loads.contains(&probe_robot::Load::Present) {
+    } else if any_reads(probe_robot::Load::Present) {
         Readiness::NotYet("the robot carries a payload")
-    } else if loads.contains(&probe_robot::Load::Unknown) {
+    } else if any_reads(probe_robot::Load::Unknown) {
         Readiness::NotYet("the load sensor cannot tell whether the robot carries a payload")
     } else if !inputs.run_permitted() {
         Readiness::NotYet("a stop is demanded")
@@ -4384,10 +4384,10 @@ mod tests {
         let mut test = ReleaseTest::default();
         let mut judge = |verdict, now| {
             let mut raw = ActiveAlarms::NONE;
-            (
-                test.judge(verdict, &inputs, fields, now, &mut raw),
-                raised(&raw),
-            )
+            // As the safety loop runs it, before the test, through it and after it.
+            let verdict =
+                assert_no_alloc(|| test.judge(verdict, &inputs, fields, now, &mut raw));
+            (verdict, raised(&raw))
         };
         assert_eq!(judge(BootVerdict::Pending, 0).0, BootVerdict::Pending);
         assert!(
