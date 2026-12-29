@@ -742,7 +742,7 @@ fn a_robot_with_a_pio_module_picks_a_payload_up_and_drops_it_off() {
 }
 
 /// A robot of two slots moves each payload in and out of the slot its task names, and says
-/// of each what its own sensor reads.
+/// of each what its own sensor reads. It takes both on without leaving the dock between.
 #[test]
 fn a_robot_of_two_slots_works_the_one_each_task_names() {
     let [transfer, load, _] = seeded_bodies();
@@ -779,15 +779,26 @@ transfer_ms = 400
         ..step(body.clone(), direction)
     };
     let (receive, deliver) = (TransferDirection::Receive, TransferDirection::Deliver);
-    for (kind, body, direction, slot, left, right) in [
-        ("pick", &transfer, receive, "right", false, true),
-        ("pick", &transfer, receive, "left", true, true),
-        ("drop", &load, deliver, "right", true, false),
+    // The second follows on in the dock the first is told to stay in.
+    for (kind, body, direction, slot, stays, left, right) in [
+        ("pick", &transfer, receive, "right", true, false, true),
+        ("pick", &transfer, receive, "left", false, true, true),
+        ("drop", &load, deliver, "right", false, true, false),
     ] {
-        let task = linked.work(kind, of(body, direction, slot));
-        let ended = linked.done(task);
+        let mut step = of(body, direction, slot);
+        step.protocol.as_mut().expect("a protocol").body.follow_on = true;
+        step.already_docked = slot == "left";
+        let route = step.already_docked.then(|| "N1".to_owned());
+        let mut task = TaskSpec::new(Uuid::new_v4(), kind)
+            .with_equipment(step)
+            .with_route(route.into_iter().collect(), linked.layout.clone());
+        task.stay_docked = stays;
+        linked.work_on(&task);
+        let ended = linked.done(task.task_id);
         assert_eq!(loads(&ended), both(left, right), "{kind} {slot}");
         assert_eq!(ended.load, Some(left || right), "{kind} {slot}");
+        let docked = (ended.x - 0.6).abs() < 0.05;
+        assert_eq!(docked, stays, "{kind} {slot} ended at {}", ended.x);
     }
 }
 

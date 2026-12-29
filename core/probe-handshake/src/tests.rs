@@ -2271,6 +2271,7 @@ fn simulated_equipment_catches_up_with_a_robot_that_passed_a_step_unseen() {
 mod begun_in_the_dock;
 mod charge;
 mod door;
+mod followed_on;
 mod midway;
 mod signal_less;
 mod taken_over;

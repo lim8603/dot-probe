@@ -99,8 +99,8 @@ use crate::kept_settings::KeptSettings;
 use crate::layout_store::{Dock, LayoutStore, PathRefusal};
 use crate::payload_scan::PayloadRead;
 use crate::port_work::{
-    DockingModel, Fork, IN_THE_DOCK, MIDWAY_NOT_DOCKED, NO_DOCKED_START, NOT_A_DOCK, StaysInDock,
-    inside,
+    DockingModel, Fork, IN_THE_DOCK, MIDWAY_NOT_DOCKED, NO_DOCKED_START, NOT_A_DOCK, NOT_DOCKED,
+    StaysInDock, inside, takes_next_docked,
 };
 
 /// Why the robot refuses to cancel a task in a handshake with equipment.
@@ -357,7 +357,7 @@ pub struct Job {
     pub scan: Option<ScanRequest>,
     /// The node the path leaves by a link out of it, when it has one.
     pub leaves: Option<String>,
-    /// The fleet keeps the robot on the charger once its charge ends.
+    /// The fleet keeps the robot docked once its work ends.
     pub stays: bool,
     /// The path starts on a dock's contact node: its first leg is the link out,
     /// driven as an undocking is. See ADR-095.
@@ -1364,9 +1364,13 @@ impl Link {
             let moving = || self.device_moves && self.starts_at_a_dock(msg);
             // A charge where the robot stands ends with the drive out of the dock, and looks
             // at no payload before it.
-            let charges = (job.equipment.as_ref()).is_some_and(|step| step.direction.is_none());
-            let stays = self.stays.filter(|_| job.drives() || charges);
-            match stays.or_else(|| (job.drives() && moving()).then_some(StaysInDock::DeviceMoves)) {
+            // So does work that follows on there and fails before its payload moves.
+            let there = (job.equipment.as_ref())
+                .is_some_and(|step| step.direction.is_none() || step.already_docked);
+            let stays = self.stays.filter(|_| job.drives() || there);
+            let follows_on = (job.equipment.as_ref()).is_some_and(|step| step.already_docked);
+            let moves = || (job.drives() || follows_on) && moving();
+            match stays.or_else(|| moves().then_some(StaysInDock::DeviceMoves)) {
                 Some(stays) => Err(stays.to_string()),
                 None => Ok(job),
             }
@@ -1502,6 +1506,19 @@ impl Link {
             let docking = self.docking_of(step.slot.as_deref());
             docking.judge_midway(step, dock, at)?;
         }
+        let on = |step: &&EquipmentStep| step.already_docked && !step.midway;
+        if let (Some(step), Some(dock)) = (equipment.as_ref().filter(on), &dock) {
+            let stands = self.pose.filter(|_| path.is_empty() && legs.is_empty());
+            let docking = self.docking_of(step.slot.as_deref());
+            docking.judge_docked(step, dock, stands.ok_or(NOT_DOCKED)?)?;
+        }
+        // Kept in a dock whose equipment takes nothing up there, or with its fork under the
+        // payload, it would be in the way of both: it comes out as it does unasked.
+        let follows_on = |step: &EquipmentStep| {
+            step.direction.is_none()
+                || (self.identity.docking.follows_on() && takes_next_docked(step))
+        };
+        let stays = msg.stay_docked && equipment.as_ref().is_some_and(follows_on);
         Ok(Job {
             task_id,
             run: Run::untaken(task_id),
@@ -1518,7 +1535,7 @@ impl Link {
                 .filter(|_| msg.task_type == "pick")
                 .map(scan_from_pb),
             leaves: route.first().filter(|_| route.len() > 1).cloned(),
-            stays: msg.stay_docked && msg.task_type == "charge",
+            stays,
             undocks,
             joins,
             route_of,
@@ -1553,7 +1570,9 @@ impl Link {
                     ));
                 }
                 self.check_slot(&step)?;
-                if step.already_docked {
+                if step.already_docked
+                    && (step.direction.is_none() || !self.identity.docking.follows_on())
+                {
                     return Err(NO_DOCKED_START.to_owned());
                 }
                 // A pick onto a payload the robot carries would push two together. One

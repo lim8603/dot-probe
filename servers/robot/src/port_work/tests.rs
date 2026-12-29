@@ -1409,6 +1409,7 @@ fn a_port_another_robot_is_working_answers_nothing_and_the_second_robot_moves_no
 mod again;
 mod charge;
 mod error_signal;
+mod follow_on;
 mod fork;
 mod midway;
 #[cfg(feature = "virtual")]

@@ -714,6 +714,11 @@ impl PortWork {
             (way.comes_out, way.in_place) = (false, true);
             executor.finish_midway();
         }
+        if step.already_docked && !step.midway {
+            model.judge_docked(step, dock, at)?;
+            (way.comes_out, way.in_place) = (false, true);
+            executor.start_docked();
+        }
         if way.comes_out {
             executor.come_out_first();
         }
@@ -794,10 +799,10 @@ impl PortWork {
         }
     }
 
-    /// Has a charge end on the charger, without the drive out. See
-    /// [`Executor::stay_on_the_charger`].
-    pub fn stay_on_the_charger(&mut self) {
-        self.executor.stay_on_the_charger();
+    /// Has the work end with the robot docked, without the drive out. See
+    /// [`Executor::stay_docked`].
+    pub fn stay_docked(&mut self) {
+        self.executor.stay_docked();
     }
 
     /// Has the robot check its charge contactor once the charge has opened it, on
@@ -895,7 +900,7 @@ impl PortWork {
         };
         watch.found = Some(found);
         if let SteerOutcome::Failed { .. } = found {
-            self.executor.stay_on_the_charger();
+            self.executor.stay_docked();
         }
         (false, Some(found))
     }
@@ -917,7 +922,7 @@ impl PortWork {
         };
         check.found = Some(found);
         if found == ContactorCheck::Failed {
-            self.executor.stay_on_the_charger();
+            self.executor.stay_docked();
         }
         Some(found)
     }
@@ -1438,7 +1443,17 @@ impl PortWork {
         commands: &mut Commands,
     ) {
         let now = sensed.now_ms;
-        let verdict = if to == DriveTo::Dock {
+        let verdict = if to == DriveTo::Dock && self.way.in_place && !self.midway {
+            // The sensor that looks into the dock from the entry node tells nothing from
+            // inside it: what it is fitted to find is then not known.
+            let blind = self.unsignalled.is_some() && sensed.before_entry != Layer::Unfitted;
+            if blind {
+                tracing::warn!("payload sensor: cannot look into the dock from inside it");
+                Verdict::Fail(ActionFailure::Blocked)
+            } else {
+                Verdict::Go
+            }
+        } else if to == DriveTo::Dock {
             self.judge(order, sensed.before_entry, now)
         } else {
             Verdict::Go
@@ -2423,6 +2438,11 @@ pub const MIDWAY_NOT_DOCKED: &str = "equipment.midway: only a robot that stands 
 /// from inside a dock, which is to come out and drive in again, and the fleet asked for
 /// another.
 pub const NO_DOCKED_START: &str = "equipment.already_docked: this robot starts no pick or drop where the one before left it docked";
+/// Why the robot refuses a transfer that follows on in the dock at a port whose protocol
+/// takes none up so.
+pub const NOT_FOLLOWED_ON: &str = "equipment.already_docked: the port's protocol takes up no transfer that follows on in the dock";
+/// Why the robot refuses to follow on where it does not stand docked for it.
+pub const NOT_DOCKED: &str = "equipment.already_docked: only a robot that stands docked at the port, with no route to drive, follows on there";
 /// Why a robot refuses to charge at a charger whose entry link, driven as drawn,
 /// turns none of its charge contacts into the dock. The fleet does not judge it:
 /// where the contacts sit is the robot model's own.
@@ -2500,11 +2520,53 @@ impl DockingModel {
         if !taken_up {
             return Err(MIDWAY_NOT_TAKEN_UP);
         }
-        let tolerance = step.dock_tolerance.or(self.tolerance);
-        Way::through(dock, at, self, false)
-            .is_ok_and(|way| way.comes_out && within(at, way.dock, tolerance))
+        self.stands_docked(step, dock, at)
             .then_some(())
             .ok_or(MIDWAY_NOT_DOCKED)
+    }
+
+    /// Whether this robot, standing at `at`, can take up `step`'s transfer where the one
+    /// before left it in `dock`: it follows on in a dock at all, the port's protocol takes
+    /// one up so, and the robot stands docked for it within the port's docking tolerance, or
+    /// the model's. One turned for another of its slots does not.
+    ///
+    /// # Errors
+    /// The refusal to name: [`NO_DOCKED_START`], [`NOT_FOLLOWED_ON`] or [`NOT_DOCKED`].
+    pub fn judge_docked(
+        &self,
+        step: &EquipmentStep,
+        dock: &Dock,
+        at: Pose,
+    ) -> Result<(), &'static str> {
+        if !self.follows_on() || step.direction.is_none() {
+            return Err(NO_DOCKED_START);
+        }
+        if !takes_next_docked(step) {
+            return Err(NOT_FOLLOWED_ON);
+        }
+        self.stands_docked(step, dock, at)
+            .then_some(())
+            .ok_or(NOT_DOCKED)
+    }
+
+    /// Whether the robot may stay in a dock after a transfer and take the next up there. A
+    /// fork stands under the payload it has just set down, and moving to the height it comes
+    /// in at for the next would touch it.
+    #[must_use]
+    pub const fn follows_on(&self) -> bool {
+        self.fork.is_none()
+    }
+
+    /// Whether a robot at `at` stands docked in `dock` for `step`'s transfer: as near its
+    /// contact node as a precise stop ends where no tolerance is set, the node's arrival
+    /// distance being for a robot that drives on to it.
+    fn stands_docked(&self, step: &EquipmentStep, dock: &Dock, at: Pose) -> bool {
+        let tolerance = step.dock_tolerance.or(self.tolerance);
+        let near = |way: &Way| {
+            tolerance.is_some() || (at.x - way.dock.x).hypot(at.y - way.dock.y) <= NODE_PRECISE_M
+        };
+        Way::through(dock, at, self, false)
+            .is_ok_and(|way| way.comes_out && near(&way) && within(at, way.dock, tolerance))
     }
 
     /// How it drives into a dock, as it tells the fleet when it announces itself:
@@ -2538,6 +2600,13 @@ impl DockingModel {
     fn sides(&self) -> &[TransferSide] {
         or_front(&self.sides)
     }
+}
+
+/// Whether the port of `step` takes up another transfer with the robot still docked.
+#[must_use]
+pub fn takes_next_docked(step: &EquipmentStep) -> bool {
+    let protocol = step.protocol.as_ref();
+    protocol.is_some_and(|protocol| protocol.body.follow_on)
 }
 
 /// `faces`, or the front for none.
@@ -2581,7 +2650,8 @@ struct Way {
     depart_rad: f64,
     /// The robot stands docked at the charger it charges at, as after a restart
     /// there or a charge people stopped, or at the port whose transfer it finishes from
-    /// midway: the drive in is done where it stands, until the robot first drives out.
+    /// midway or follows on with: the drive in is done where it stands, until the robot
+    /// first drives out.
     in_place: bool,
     /// The robot stands docked at the port it picks from or drops at, and comes out first.
     comes_out: bool,
@@ -2785,8 +2855,8 @@ pub struct Robot<'a> {
     /// The robot's raised alarms and how this model grades them, for the alarms on
     /// which it ends a charge itself.
     pub alarms: Option<(&'a watch::Receiver<ActiveAlarms>, &'a AlarmTable)>,
-    /// The fleet keeps the robot on the charger once the charge ends: it does not
-    /// drive out. See [`Executor::stay_on_the_charger`].
+    /// The fleet keeps the robot docked once the work ends: it does not drive out. See
+    /// [`Executor::stay_docked`].
     pub stays: bool,
     /// The robot checks its charge contactor after the charge. See
     /// [`PortWork::check_contactor_after_charge`].
@@ -2875,7 +2945,7 @@ impl<'a> Robot<'a> {
     /// it that the robot's model asks for.
     fn set_up(&self, work: &mut PortWork) {
         if self.stays {
-            work.stay_on_the_charger();
+            work.stay_docked();
         }
         if self.checks_contactor {
             work.check_contactor_after_charge();

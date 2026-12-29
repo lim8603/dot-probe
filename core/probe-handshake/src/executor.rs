@@ -37,6 +37,14 @@
 //! where the robot stands ([`Event::PayloadAstray`]), and so does one whose device does not
 //! get back.
 //!
+//! # Followed on in the dock
+//!
+//! A pick or drop that another follows at the same port may leave the robot docked
+//! ([`Executor::stay_docked`]): the drive out is left out, and the run goes on through the
+//! steps after it. The one that follows begins where the robot stands
+//! ([`Executor::start_docked`]), from the first step and with no drive in. One that fails
+//! before its payload moves comes out of the dock as any other does.
+//!
 //! # Begun midway
 //!
 //! A pick or drop may also be finished from where its payload stopped, part way between
@@ -595,7 +603,7 @@ enum Carry {
     Arrived,
 }
 
-/// Where a charging robot goes once the charger lets it go.
+/// Where a docked robot goes once the equipment lets it go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Release {
     /// Back out to the entry node, as the charge protocol ends.
@@ -603,8 +611,7 @@ enum Release {
     /// Nowhere: people took the robot over, whoever stopped the charge and however
     /// it ends, and they move it.
     People,
-    /// Nowhere: the fleet keeps it on the charger, and its next move leaves by the
-    /// link out.
+    /// Nowhere: the fleet keeps it docked, and its next move leaves by the link out.
     Stay,
     /// As [`Self::Stay`], once the undocking step has let the robot go: the drive is
     /// left out, and the steps after it go on where the robot stands.
@@ -643,7 +650,7 @@ pub struct Executor {
     contact: Contact,
     found: Found,
     wind: Wind,
-    /// Where the robot goes once the charger lets it go.
+    /// Where the robot goes once the equipment lets it go.
     release: Release,
     /// See [`hold_departure`](Self::hold_departure).
     departure_held: bool,
@@ -755,6 +762,15 @@ impl Executor {
         }
     }
 
+    /// Has a run that has yet to begin start where the robot stands docked, left there by the
+    /// one before: whoever carries out its drive in finds it done. Changes nothing in a run
+    /// that moves no payload.
+    pub fn start_docked(&mut self) {
+        if self.plan.direction.is_some() && matches!(self.state, State::Connect { .. }) {
+            self.away = true;
+        }
+    }
+
     /// Fails the step of a pick or drop under way, on the next cycle, as the robot's own
     /// action, for a robot that has left the work: no step is entered after, or its lines
     /// would have the equipment go on with the payload. One yet to come out of the dock it
@@ -802,15 +818,15 @@ impl Executor {
         }
     }
 
-    /// Has a charge end on the charger, as the fleet asks of a site that keeps
-    /// charged robots there: the run disconnects as every charge does, the contactor
-    /// opened and both sides' lines down, and goes on through the protocol's steps
-    /// with the undocking drive left out: a step after it that fails halts the robot
-    /// where it stands, as any failure once the charger's contacts have touched does.
-    /// The robot's next move leaves by the link out. Changes nothing in a run that
-    /// does not charge. See ADR-095.
-    pub fn stay_on_the_charger(&mut self) {
-        if self.plan.charges() && self.release == Release::DriveOut {
+    /// Has a run end with the robot docked, as the fleet asks for a charge of a site that
+    /// keeps charged robots on the charger, and for a transfer another follows at the same
+    /// port: the run ends as every one does, a charge with the contactor opened, and goes on
+    /// through the protocol's steps with the undocking drive left out: a step after it that
+    /// fails halts the robot where it stands. The robot's next move leaves by the link out.
+    /// Changes nothing in a run that passes a door. See ADR-095.
+    pub fn stay_docked(&mut self) {
+        let docks = self.plan.charges() || self.plan.direction.is_some();
+        if docks && self.release == Release::DriveOut {
             self.release = Release::Stay;
         }
     }
@@ -1360,6 +1376,10 @@ impl Executor {
                 return self.fail(inputs, seen, 0, Cause::NoSignal, events);
             }
             let failure = self.failure(inputs, seen, 0, Cause::NoSignal);
+            // One that starts docked stands in the equipment with nothing begun.
+            if self.away && !self.out_first {
+                return self.back_out(inputs, failure, Then::Fail);
+            }
             self.finish(Err(failure), events);
         }
     }
@@ -1684,8 +1704,8 @@ impl Executor {
                             // Released: the people who took the robot over move it.
                             return self.finish(Ok(()), events);
                         }
-                        // Released, to stay on the charger for its next move: the
-                        // drive is left out, and the steps after it go on.
+                        // Released, to stay docked for its next move: the drive is
+                        // left out, and the steps after it go on.
                         if self.release == Release::Stay {
                             self.release = Release::Stayed;
                         }
