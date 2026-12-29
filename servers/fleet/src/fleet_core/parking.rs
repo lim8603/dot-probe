@@ -456,6 +456,23 @@ impl FleetCore {
         kept
     }
 
+    /// Where `input`'s robot could be moved aside to now, were it in the way of another; `None`
+    /// where it has nowhere to go or is not to be moved, as one of `busy`.
+    pub(super) fn could_move_aside_to(
+        &self,
+        input: &RobotInput,
+        inputs: &[RobotInput],
+        busy: &HashSet<Uuid>,
+    ) -> Option<String> {
+        let (x, y) = input
+            .place()
+            .filter(|_| Self::park_candidate(input, busy))?;
+        let at = self.world.as_ref()?.node_at(x, y);
+        let elsewhere = |_: &WorldContext, node: &RouteNode| at != Some(node.id.as_str());
+        let place = self.aside_place(input, inputs, &BTreeSet::new(), elsewhere);
+        place.map(|(node, _)| node)
+    }
+
     /// Where `input`'s robot, in other robots' way, steps aside, with the nodes
     /// its move keeps off: a free wait node `allowed` lets through, then, on a
     /// site that lets robots step aside to plain nodes
