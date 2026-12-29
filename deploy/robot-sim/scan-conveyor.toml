@@ -1,6 +1,7 @@
 # The payload identity drill's conveyor robot (deploy/drills/payload_identity_drill.py):
 # dev-amr.toml with a system panel, so a person's reset after a transfer that failed can be
-# pressed through robot-sim's entrance (POST /robots/{id}/reset).
+# pressed through robot-sim's entrance (POST /robots/{id}/reset). Its key turned to manual lets a
+# person have it and drive it (drive_by_hand), and its scanner has the emergency stop button.
 
 [robot]
 name = "scan-conveyor"
@@ -48,6 +49,18 @@ scenario = "normal"
 [[devices]]
 id = "panel"
 type = "virtual_system_panel"
+
+# The key a person turns to manual to have the robot, its lift or conveyor and its payload.
+[[devices]]
+id = "operating_switch"
+type = "virtual_operating_switch"
+position = "automatic"
+
+# Stops the robot by its emergency stop button and its fields.
+[[devices]]
+id = "scanner"
+type = "virtual_safety_scanner"
+self_test_s = 1
 
 [attachment]
 id = "conveyor-1"

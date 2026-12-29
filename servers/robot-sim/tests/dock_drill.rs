@@ -726,3 +726,31 @@ fn a_robot_a_person_drove_out_of_the_dock_drives_on_from_where_they_leave_it() {
 
     drill.drives_out_laden(0);
 }
+
+/// A person moves a fork's lift by hand with its key turned to manual, and is told where it
+/// stood; on automatic it is not theirs.
+#[test]
+fn a_person_moves_a_lift_with_the_key_on_manual_only() {
+    let model = FORK.replace(
+        "[attachment]",
+        "[[devices]]\nid = \"key\"\ntype = \"virtual_operating_switch\"\n\n[attachment]",
+    );
+    let mut drill = Drill::start_as(&model, &["normal"]);
+    let robot = format!("/robots/{}", drill.seats[0].id);
+    let call = |drill: &Drill, method: &str, what: &str, body: &str| {
+        let path = format!("{robot}/{what}");
+        drill.entrance.call(method, &path, body).expect("an answer")
+    };
+    let lift = r#"{"height_mm":300}"#;
+    assert_eq!(call(&drill, "POST", "move_lift", lift).0, 409, "automatic");
+    let key = r#"{"position":"manual"}"#;
+    let turned = call(&drill, "PUT", "causes/switch_position", key);
+    assert_eq!(turned.0, 204, "{turned:?}");
+    drill.await_state(0, "on manual", |s| s.mode == RobotModeState::Manual);
+    let first = call(&drill, "POST", "move_lift", lift);
+    assert_eq!(first, (200, r#"{"stood_mm":0}"#.to_owned()));
+    let (status, back) = call(&drill, "POST", "move_lift", r#"{"height_mm":0}"#);
+    let stood: serde_json::Value = serde_json::from_str(&back).unwrap();
+    let stood = stood["stood_mm"].as_i64().unwrap();
+    assert!(status == 200 && (stood - 300).abs() <= 5, "{back}");
+}

@@ -13,16 +13,11 @@ END = {"externalId": "a", "state": "ORDER_FAILED", "endReason": "END_REASON_EMER
 
 
 class Told(unittest.TestCase):
-    def test_the_end_by_the_stop_is_told_with_the_payload_where_it_was(self):
+    def test_only_the_ends_of_the_order_asked_for_count(self):
         under_way = {"externalId": "a", "state": "ORDER_PROCESSING"}
-        self.assertEqual(drill.judge_told_of_stop([under_way, END], "a"), [])
-        for never in ([], [under_way], [{**END, "externalId": "b"}]):
-            self.assertEqual(len(drill.judge_told_of_stop(never, "a")), 1, never)
-
-    def test_an_end_told_without_why_or_where_is_not_enough(self):
-        for wrong in ({"endReason": None}, {"endReason": "END_REASON_TASK_FAILED"}, {"payloadLocation": None},
-                      {"payloadLocation": {"kind": "PAYLOAD_PLACE_UNKNOWN"}}):
-            self.assertEqual(len(drill.judge_told_of_stop([{**END, **wrong}], "a")), 1, wrong)
+        self.assertEqual(drill.ends_told([under_way, END], "a"), ["ORDER_FAILED"])
+        for never in ([], [under_way], [{**END, "externalId": "b"}], [{"externalId": "a"}]):
+            self.assertEqual(drill.ends_told(never, "a"), [], never)
 
 
 class Stream(unittest.TestCase):

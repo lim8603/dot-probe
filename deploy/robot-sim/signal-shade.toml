@@ -1,0 +1,41 @@
+# signal-dev.toml with two shadows, for the signal map drill (deploy/drills/signal_map_drill.py):
+# on the lane between the cells' start nodes N1 (14, 30) and N3 (14, 10) a robot's link fades out
+# for its seven metres, and on the way from N3 to the wait node W1 (3, 20) it reads weak. No
+# port, dock or wait node of the dev map lies in either. See ADR-110.
+#
+# The numbers are the drill's, not a site's.
+
+path_loss_exponent = 3.0
+noise_floor_dbm = -95.0
+drop_below_dbm = -85.0
+jitter_db = 2.0
+
+[[ap]]
+x = 10.0
+y = 20.0
+tx_dbm = -30.0
+medium = "wifi"
+attach_id = "02:00:00:00:00:11"
+band = "ch36"
+
+[[ap]]
+x = 30.0
+y = 20.0
+tx_dbm = -30.0
+medium = "wifi"
+attach_id = "02:00:00:00:00:12"
+band = "ch149"
+
+[[shadow]]
+min_x = 12.0
+min_y = 16.0
+max_x = 16.0
+max_y = 23.0
+loss_db = 50.0
+
+[[shadow]]
+min_x = 6.0
+min_y = 13.0
+max_x = 11.0
+max_y = 17.0
+loss_db = 26.0

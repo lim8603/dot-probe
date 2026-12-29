@@ -497,6 +497,10 @@ async fn start_robots(
                 motion: robot.process.async_handle.motion_rx.clone(),
                 duty: robot.process.async_handle.duty_rx.clone(),
             }),
+            lift: (robot.process.attachment_handles().first()).map(|device| hand::LiftByHand {
+                device: device.ends(),
+                duty: robot.process.async_handle.duty_rx.clone(),
+            }),
         });
         Box::pin(robot.start()).await?;
         started.robots.push(robot);

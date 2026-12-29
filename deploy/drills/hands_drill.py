@@ -19,12 +19,12 @@ before they may, and a robot that stands says why (See ADR-018, ADR-088).
   6 stopped     the fleet's emergency stop with CONDUIT-01 laden on its way and
                 CONDUIT-02 sent to its pick, which the restart that reads it back
                 also puts the fleet's death into. The order whose payload is not
-                aboard yet ends, and the upstream is told that it was the stop and
-                that the payload is where it was; the laden one is held.
+                aboard yet stays open, and the upstream is told of no end; the
+                laden one is held.
                 Released, nobody moves. Before the resume CONDUIT-01's key is
                 turned to manual and CONDUIT-02 has something in its protective
                 field: resumed, both stand and the fleet says why. Each cause
-                gone, CONDUIT-01 ends its order and CONDUIT-02 a new one
+                gone, both end their orders
   7 one stopped CONDUIT-01, idle, is stopped by itself under the fleet's stop,
                 which holds CONDUIT-02 laden. The fleet's is released and
                 resumed: CONDUIT-02 goes on alone and ends its order, and
@@ -111,7 +111,7 @@ from boot_check_drill import close
 from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
 from fleet_restart_drill import Drill, RestartWorld, carry_named, completed, order_missions, sim_cause
 from link_loss_drill import C1, C2, CELLS, HOME_ORDER, NODES, ROBOT_SIM, declared_payload
-from order_upstream import Upstream, judge_told_of_stop
+from order_upstream import Upstream, ends_told
 from robot_sim_orders import ENDED, grpc
 
 # Where CONDUIT-01 is put by hand: its wait node, and a place no way leads from.
@@ -375,11 +375,13 @@ def judge_side(before: dict, laden: dict, down: dict) -> list[str]:
     return failed
 
 
-def judge_ended_by_stop(status: dict) -> list[str]:
-    """What failed of the end of an order whose payload was not aboard when the stop came."""
-    said = (status.get("state"), status.get("endReason"))
-    return [] if said == ("ORDER_FAILED", "END_REASON_EMERGENCY_STOP") else [
-        f"the order whose payload was not aboard is {said[0]} by {said[1]}, not ended by the stop"]
+def judge_outlives_stop(state: str | None, told: list[str]) -> list[str]:
+    """What failed of an order whose payload was not aboard when the fleet's stop came: it stays
+    open, and the upstream is `told` of no end."""
+    failed = [f"the order whose payload was not aboard is {state}"] if state in ENDED or not state else []
+    if told:
+        failed.append(f"the upstream was told that it is {', '.join(told)}")
+    return failed
 
 
 def picks_done(log: str, missions: set[str]) -> int:
@@ -637,10 +639,9 @@ def stopped(d: Hands) -> tuple[list[str], list[str]]:
         return [], [f"{C1} was never on its way laden with {C2} sent to its pick"]
     latch, gap = fleet_stop(d)
     try:
-        failed = judge_ended_by_stop(grpc("GetOrderStatus", {"order_id": orders[C2]}))
-        d.until(lambda: not judge_told_of_stop(d.upstream.statuses, orders[C2]), 15)
-        failed += judge_told_of_stop(d.upstream.statuses, orders[C2])
-        failed += judge_released(d.watch(3))
+        failed = judge_released(d.watch(3))
+        failed += judge_outlives_stop(grpc("GetOrderStatus", {"order_id": orders[C2]}).get("state"),
+                                      ends_told(d.upstream.statuses, orders[C2]))
         if refused := d.stops("release"):
             return [f"the release was refused: {refused}"], gap
         failed += judge_released(d.watch(WATCH_S))
@@ -654,8 +655,7 @@ def stopped(d: Hands) -> tuple[list[str], list[str]]:
         failed += judge_held_back(C2, moved[C2], d.w.standing_for(C2), {"field_occupied", "hw_protective"})
         sim_cause(d.w.robot_id(C2), "field_breach", None)
         d.key(C1, False)
-        failed += go_on(d, {C1: orders[C1]})
-        failed += completed(d.settle({C2: d.order(C2)}))
+        failed += go_on(d, orders)
     finally:
         d.stops("release")
         d.stops("resume")

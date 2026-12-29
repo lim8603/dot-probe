@@ -14,6 +14,10 @@ counted as unnamed. A place is a link, a node or a zone waited for. The column
 `field` counts the records of a ring a robot stopped on its protective field
 closes.
 
+Told apart from both are the robots whose work came no nearer however often they were sent
+aside or round (the alarm's variant `no_nearer`), with whom they met, and the robot sent round
+most often: one sent many times with no such alarm stands for a wait nobody was told of.
+
 usage: traffic_cases.py <dump>
 """
 import collections
@@ -62,11 +66,16 @@ class Counter:
         # (robot, raised at) -> what its stall said, and when it was seen.
         self.stalls = {}
         self.changes = []
+        # (robot, raised at) -> the robots that kept it from its way.
+        self.no_nearer = {}
+        self.sent_round = collections.Counter()
 
     def frame(self, frame):
         now = frame.get("wall_time_ms", 0)
         for alarm in frame.get("alarms", []):
             params = alarm.get("params") or {}
+            if alarm.get("code") == STALL_CODE and params.get("variant") == "no_nearer":
+                self.no_nearer[(alarm.get("source"), alarm.get("raised_at_ms"))] = params.get("holders", "")
             if alarm.get("code") != STALL_CODE or not is_traffic_stall(params):
                 continue
             key = (alarm.get("source"), alarm.get("raised_at_ms"))
@@ -85,6 +94,7 @@ class Counter:
         params = event.get("params") or {}
         if params.get("variant") in TRAFFIC_CHANGES:
             self.changes.append(params)
+            self.sent_round[event.get("source")] += 1
 
     def records(self):
         """Each record as (kind, params), the robots of one ring merged."""
@@ -141,6 +151,10 @@ class Counter:
             for name, row in rows:
                 lines.append(f"  {name:{width}s} {row['total']:6d} {row['stall']:6d} "
                              f"{row['resolved']:8d} {row['field']:6d}")
+        lines.append(f"robots whose work came no nearer: {len(self.no_nearer)}")
+        lines += [f"  {robot} kept by {holders or 'nobody named'}" for (robot, _), holders in self.no_nearer.items()]
+        for robot, times in self.sent_round.most_common(1):
+            lines.append(f"sent round most often: {robot}, {times} times")
         return "\n".join(lines)
 
 

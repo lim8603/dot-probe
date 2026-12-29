@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 
-from robot_sim_orders import FLEET, REPO
+from robot_sim_orders import ENDED, FLEET, REPO
 
 AGAIN_S = 0.5
 
@@ -32,19 +32,9 @@ def objects(text: str) -> tuple[list[dict], str]:
     return found, text
 
 
-def judge_told_of_stop(statuses: list[dict], order: str) -> list[str]:
-    """What failed of the upstream being told how `order` ended, stopped before its payload was
-    aboard: that it ended, that a stop did it, and that the payload is where it was."""
-    ends = [s for s in statuses if s.get("externalId") == order and s.get("state") == "ORDER_FAILED"]
-    if not ends:
-        return ["the upstream was never told that the order whose payload was not aboard ended"]
-    end, failed = ends[-1], []
-    if end.get("endReason") != "END_REASON_EMERGENCY_STOP":
-        failed.append(f"the upstream was told that it ended by {end.get('endReason')}, not by the stop")
-    place = end.get("payloadLocation") or {}
-    if place.get("kind") != "PAYLOAD_PLACE_ORIGIN":
-        failed.append(f"the upstream was told that its payload is {place or 'nowhere'}, not where it was")
-    return failed
+def ends_told(statuses: list[dict], order: str) -> list[str]:
+    """The states the upstream was told `order` ended in."""
+    return [s["state"] for s in statuses if s.get("externalId") == order and s.get("state") in ENDED]
 
 
 class Upstream:
