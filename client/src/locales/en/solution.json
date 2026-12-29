@@ -1680,6 +1680,33 @@
     "instances": {
       "title": "Units",
       "notTracked": "This type does not track individual units",
+      "maxReached": "At its maximum",
+      "place": {
+        "kind": {
+          "port": "Port",
+          "node": "Node",
+          "robot": "On a robot",
+          "unknown": "Unknown · in words"
+        },
+        "at": {
+          "port": "Port {{id}}",
+          "node": "Node {{id}}",
+          "robot": "On robot {{id}}"
+        },
+        "solution": "Solution",
+        "words": "Where it is",
+        "wordsHint": "Empty = location unknown"
+      },
+      "correct": {
+        "title": "Correct location and uses",
+        "tip": "when somebody moved it, or the count is not so",
+        "submit": "Correct",
+        "usageHelp": "How often it was used so far. Each time a robot puts it down from here on is added",
+        "givePlace": "Pick where it is",
+        "reread": "A robot moved the unit or somebody changed it meanwhile. These are the new values: check them and correct again",
+        "unchanged": "Nothing was changed",
+        "done": "{{serial}} · corrected"
+      },
       "columns": {
         "serial": "Serial",
         "organization": "Organization",
@@ -1687,7 +1714,8 @@
         "registeredAt": "Registered",
         "location": "Location",
         "locationUnknown": "Location unknown",
-        "locationSeenAt": "Last {{time}}"
+        "locationSeenAt": "Last {{time}}",
+        "usage": "Uses"
       },
       "states": {
         "Active": "Active",
@@ -1700,7 +1728,7 @@
         "serial": "Serial number",
         "state": "State",
         "maxUsage": "Max usage count",
-        "maxUsageHelp": "Empty = unlimited — recorded only for now; reaching it raises no alert"
+        "maxUsageHelp": "Empty = unlimited. Once reached, the list says so; it does not stop the unit from being moved"
       },
       "validation": {
         "serialRequired": "This field is required",
@@ -3733,7 +3761,7 @@
         "sections": {
           "s1": {
             "title": "Types and units",
-            "body": "Only types with unit tracking enabled register units. On the same site RFID carriers are tracked while pallets run on type alone. Usage count, last location and last robot are not filled in automatically yet. The location in the list does not change when a payload is moved."
+            "body": "Only types with unit tracking enabled register units. On the same site RFID carriers are tracked while pallets run on type alone. Once a robot read the label or a person entered the ID, so that it is known which unit it is, its location and last robot change within a minute of each pick and drop, and each drop counts as one use. A payload that was not identified changes neither. One moved by hand is not counted as used. Where the list is not so, correct it with 'Correct location and uses' in the unit list."
           },
           "s2": {
             "title": "Adding units",

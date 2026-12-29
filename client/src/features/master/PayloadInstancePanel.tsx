@@ -7,7 +7,7 @@ import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
-import { SwapHoriz } from '../../components/icons';
+import { EditLocation, SwapHoriz, WarningAmber as WarningIcon } from '../../components/icons';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import BatchCreateDialog from '../../components/master/BatchCreateDialog';
@@ -30,6 +30,9 @@ import { formatDate, formatDateTime } from '../../lib/dateFormat';
 import { systemName } from '../../lib/systemNames';
 import { actionColumnWidth, fitColumns, useElementWidth } from './useElementWidth';
 import CountChip from '../../components/CountChip';
+import CorrectTrackingDialog from './CorrectTrackingDialog';
+import { placeWord } from './payloadPlace';
+import { usePlaceNames } from './usePlaceNames';
 
 type Payload = components['schemas']['Payload'];
 type PayloadInstance = components['schemas']['PayloadInstance'];
@@ -42,8 +45,8 @@ const STATES = ['Active', 'Quarantined', 'Retired'] as const;
 const COUNT_RE = /^\d+$/;
 const INT32_MAX = 2_147_483_647;
 
-/** Columns dropped first when the card is narrow, in this order: state, registered date, organization. */
-const NARROW_DROP = ['state', 'created_at', 'organization_id'];
+/** Columns dropped first when the card is narrow, in this order. The state goes last: a quarantined unit has to show. */
+const NARROW_DROP = ['created_at', 'organization_id', 'state'];
 
 interface InstanceFormValues {
   serial_number: string;
@@ -63,9 +66,9 @@ const EMPTY_FORM: InstanceFormValues = {
 /**
  * Payload instances of the selected type (`payload_id` filter), the instance tier of pattern B.
  *
- * Only registration data is edited: serial number, state, maximum usage and organization. Usage
- * count, last zone, last robot and last tracked time are runtime values; the form never edits them,
- * saves send them back unchanged, and the location column only shows the last seen zone and time.
+ * The form edits registration data only: serial number, state, maximum usage and organization. Where a
+ * unit is and how often it was used follow from what the fleets tell of the payloads they identify; a
+ * person corrects them apart from the form, and that is audited. See ADR-115.
  */
 export default function PayloadInstancePanel({
   payload,
@@ -163,11 +166,21 @@ export default function PayloadInstancePanel({
     [swapFor, swapOptions, crud, dispatch, t, tc],
   );
 
-  // Runtime fields the form does not edit keep their original values on save.
-  const [originalRuntime, setOriginalRuntime] = useState<Pick<
-    PayloadInstance,
-    'usage_count' | 'last_known_zone_id' | 'last_robot_id' | 'last_tracked_at'
-  > | null>(null);
+  const [correcting, setCorrecting] = useState<{ row: PayloadInstance; etag: string | null } | null>(null);
+  const openCorrect = useCallback(
+    async (id: string) => {
+      try {
+        // Read again: the fleets may have moved or used the unit since the list was loaded.
+        const { data, etag } = await apiClient.getWithMeta<PayloadInstance>(`/payload-instances/${id}`);
+        setCorrecting({ row: data, etag });
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
+      }
+    },
+    [dispatch, tc],
+  );
+  const names = usePlaceNames(correcting !== null || crud.items.some((row) => row.place_kind !== 'unknown'));
 
   const formSchema = useMemo(
     () =>
@@ -204,14 +217,6 @@ export default function PayloadInstancePanel({
 
   const resetForm = useCallback(
     (data: PayloadInstance | null) => {
-      setOriginalRuntime(data
-        ? {
-            usage_count: data.usage_count,
-            last_known_zone_id: data.last_known_zone_id,
-            last_robot_id: data.last_robot_id,
-            last_tracked_at: data.last_tracked_at,
-          }
-        : null);
       form.reset({
         serial_number: data?.serial_number ?? '',
         state: data?.state ?? 'Active',
@@ -260,22 +265,54 @@ export default function PayloadInstancePanel({
         valueFormatter: (value: string) => formatDate(value),
       },
       {
-        // The last recorded zone and time. Only an API write changes them: following a moved instance needs its
-        // identity, and neither orders nor the fleet's load tracking carry one.
+        field: 'usage_count',
+        headerName: t('payloads.instances.columns.usage'),
+        width: 104,
+        align: 'right',
+        headerAlign: 'right',
+        renderCell: (params) => {
+          const row = params.row as PayloadInstance;
+          return (
+            <Box sx={{ lineHeight: 1.25, py: 0.5 }}>
+              <Typography variant="body2" noWrap sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                {row.max_usage == null ? row.usage_count : `${row.usage_count} / ${row.max_usage}`}
+              </Typography>
+              {row.max_usage_reached && (
+                <Stack
+                  direction="row"
+                  spacing={0.4}
+                  alignItems="center"
+                  justifyContent="flex-end"
+                  data-max-usage-reached
+                  sx={{ color: 'probe.warningText' }}
+                >
+                  <WarningIcon sx={{ fontSize: 12 }} />
+                  <Typography variant="caption" noWrap sx={{ fontWeight: 700 }}>
+                    {t('payloads.instances.maxReached')}
+                  </Typography>
+                </Stack>
+              )}
+            </Box>
+          );
+        },
+      },
+      {
         field: '_location',
         headerName: t('payloads.instances.columns.location'),
-        flex: 1,
-        minWidth: 150,
+        // Wide enough for the time to show to its minute.
+        flex: 1.5,
+        minWidth: 160,
         sortable: false,
         filterable: false,
         renderCell: (params) => {
           const row = params.row as PayloadInstance;
-          const zone = row.last_known_zone_id;
+          const place = placeWord(t, row, names.robotName);
+          const site = row.place_solution_id ? names.solutionName(row.place_solution_id) : null;
           const at = row.last_tracked_at;
           return (
             <Box sx={{ lineHeight: 1.25, py: 0.5 }}>
-              <Typography variant="body2" noWrap color={zone ? 'text.primary' : 'probe.textFaint'}>
-                {zone ?? t('payloads.instances.columns.locationUnknown')}
+              <Typography variant="body2" noWrap color={place ? 'text.primary' : 'probe.textFaint'} title={[place, site].filter(Boolean).join(' · ') || undefined}>
+                {place ?? t('payloads.instances.columns.locationUnknown')}
               </Typography>
               {at && (
                 <Typography variant="caption" color="text.secondary" noWrap display="block">
@@ -287,25 +324,24 @@ export default function PayloadInstancePanel({
         },
       },
     ],
-    [t, orgLabel],
+    [t, orgLabel, names],
   );
-  // Row actions: swap, edit, delete (write permission).
+  // Row actions: correct, swap, edit, delete (write permission).
   const visibleColumns = useMemo(
-    () => fitColumns(columns, boxWidth - 2, NARROW_DROP, actionColumnWidth(canWrite ? 3 : 0)),
+    () => fitColumns(columns, boxWidth - 2, NARROW_DROP, actionColumnWidth(canWrite ? 4 : 0)),
     [columns, boxWidth, canWrite],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
-    const runtime = originalRuntime;
-    const body: EveryField<UpsertPayloadInstance> = {
+    // The fields the server takes for older clients and never stores are left out.
+    const body: EveryField<
+      UpsertPayloadInstance,
+      'usage_count' | 'last_known_zone_id' | 'last_robot_id' | 'last_tracked_at'
+    > = {
       payload_id: payload.id,
       serial_number: values.serial_number,
       state: values.state,
       max_usage: values.max_usage.trim() ? Number(values.max_usage) : null,
-      usage_count: runtime?.usage_count ?? 0,
-      last_known_zone_id: runtime?.last_known_zone_id ?? null,
-      last_robot_id: runtime?.last_robot_id ?? null,
-      last_tracked_at: runtime?.last_tracked_at ?? null,
       organization_id: values.organization_id || null,
     };
     await edit.submit(body);
@@ -333,20 +369,33 @@ export default function PayloadInstancePanel({
         addSlot={namedByTab?.addSlot}
         onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+        rowActionCount={2}
         rowActions={
           canWrite
             ? (row) => (
-                // Swap type is the `swap` row action icon, gray because it is a secondary action.
-                <RowIconButton
-                  title={t('payloads.instances.swap.action')}
-                  tooltip={`${t('payloads.instances.swap.action')} — ${t('payloads.instances.swap.tip')}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void openSwap(row);
-                  }}
-                >
-                  <SwapHoriz />
-                </RowIconButton>
+                // Gray, as secondary actions.
+                <>
+                  <RowIconButton
+                    title={t('payloads.instances.correct.title')}
+                    tooltip={`${t('payloads.instances.correct.title')} — ${t('payloads.instances.correct.tip')}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void openCorrect(row.id);
+                    }}
+                  >
+                    <EditLocation />
+                  </RowIconButton>
+                  <RowIconButton
+                    title={t('payloads.instances.swap.action')}
+                    tooltip={`${t('payloads.instances.swap.action')} — ${t('payloads.instances.swap.tip')}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void openSwap(row);
+                    }}
+                  >
+                    <SwapHoriz />
+                  </RowIconButton>
+                </>
               )
             : undefined
         }
@@ -424,6 +473,20 @@ export default function PayloadInstancePanel({
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} targetName={(row) => row.serial_number} />
+
+      {correcting && (
+        <CorrectTrackingDialog
+          row={correcting.row}
+          etag={correcting.etag}
+          names={names}
+          onClose={() => setCorrecting(null)}
+          onDone={(row) => {
+            setCorrecting(null);
+            dispatch(notificationEnqueued(t('payloads.instances.correct.done', { serial: row.serial_number }), 'success'));
+            crud.refresh();
+          }}
+        />
+      )}
 
       <TypeSwapDialog
         open={swapFor !== null}

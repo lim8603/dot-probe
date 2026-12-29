@@ -67,6 +67,7 @@ export {
   DnsOutlined as Dns, // "Manage in software" icon button (icon-map `server`).
   DoDisturbOnOutlined as DoDisturbOn,
   DoneAllOutlined as DoneAll,
+  EditLocationAltOutlined as EditLocation, // icon-map `edit-location`.
   EditOutlined as Edit,
   ErrorOutlineOutlined as ErrorOutline,
   // Background editor snap toggle (icon-map `snap`): a ruled grid, a different shape from the card
