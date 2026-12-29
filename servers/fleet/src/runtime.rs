@@ -4258,6 +4258,15 @@ impl FleetRuntime {
         self.core.recent_orders()
     }
 
+    /// See [`FleetCore::live_payload_identity`].
+    #[must_use]
+    pub fn payload_identity(
+        &self,
+        record: &crate::order_manager::OrderRecord,
+    ) -> Option<probe_host_interface::HostPayloadIdentity> {
+        self.core.live_payload_identity(record)
+    }
+
     /// See [`FleetCore::cancel_waits_for`].
     #[must_use]
     pub fn cancel_waits_for(

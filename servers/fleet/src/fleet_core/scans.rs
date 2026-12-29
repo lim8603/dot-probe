@@ -17,6 +17,7 @@ use super::{
 use crate::ids::TaskId;
 use crate::mission::{Mission, PayloadConfirmation, TaskScan};
 use crate::order::StepKind;
+use crate::order_manager::OrderRecord;
 use crate::payload_hold::{EndReason, HeldOutcome};
 use crate::site_policy::OnMismatch;
 use crate::task::TaskState;
@@ -586,7 +587,19 @@ impl FleetCore {
     /// or by the person who said where that failed; `None` for an order that names
     /// none and of which none was read.
     pub(super) fn payload_identity(&self, order_id: Uuid) -> Option<HostPayloadIdentity> {
-        let record = self.orders.record(OrderId::from_uuid(order_id))?;
+        self.identity_of(self.orders.record(OrderId::from_uuid(order_id))?)
+    }
+
+    /// [`Self::payload_identity`] for a live frame: `None` too where the fleet holds the
+    /// order's missions no more, as it then cannot tell whether a payload was read.
+    #[must_use]
+    pub fn live_payload_identity(&self, record: &OrderRecord) -> Option<HostPayloadIdentity> {
+        let mut missions = record.missions().iter();
+        let known = missions.all(|id| self.missions.of_id(*id).is_some());
+        known.then(|| self.identity_of(record)).flatten()
+    }
+
+    fn identity_of(&self, record: &OrderRecord) -> Option<HostPayloadIdentity> {
         let expected = record.order().spec().payload_id.clone();
         let read = record
             .missions()

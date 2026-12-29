@@ -2594,6 +2594,7 @@ export interface components {
             origin: string;
             /** @description The identifier of the payload the order moves, when it names one. */
             payload_id?: string | null;
+            payload_identity?: null | components["schemas"]["HeldPayloadIdentity"];
             /** @description Payload type identifier. */
             payload_type: string;
             /**
