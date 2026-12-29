@@ -913,6 +913,18 @@ impl WorldContext {
         self.ports.node_of(place)
     }
 
+    /// Whether the site as designed has a port with this id, switched on or not.
+    #[must_use]
+    pub fn is_port(&self, place: &str) -> bool {
+        self.design.ports.iter().any(|p| p.id == place)
+    }
+
+    /// Whether the site as designed has a node with this id, switched on or not.
+    #[must_use]
+    pub fn is_node(&self, place: &str) -> bool {
+        self.design.graph.get_node(place).is_some()
+    }
+
     /// The dock a robot works `place` from, a port or its contact node, as the
     /// site is designed, with that contact node. `None` where the node stands in
     /// no dock. See ADR-094.

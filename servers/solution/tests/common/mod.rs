@@ -120,13 +120,14 @@ const ORGANIZATION_LABEL_TABLES: [&str; 9] = [
 /// and artifact) carry no name and cannot be listed here; [`reclaim`] deletes
 /// them separately beforehand. Likewise an instance holds its model, and an
 /// equipment its type, so each instance precedes its model or type.
-const PLAIN_OWNED_TABLES: [(&str, &str); 9] = [
+const PLAIN_OWNED_TABLES: [(&str, &str); 10] = [
     // Installs first: they hold both a release artifact and a robot instance.
     ("sw_instances", "host_name"),
     // Instances before their model.
     ("robot_instances", "serial_number"),
     ("robot_models", "name"),
     ("payload_instances", "serial_number"),
+    ("payload_moves", "serial_number"),
     ("payloads", "name"),
     ("equipments", "name"),
     // Equipments before their type (ADR-062, RESTRICT).

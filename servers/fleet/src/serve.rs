@@ -2004,6 +2004,8 @@ use probe_proto::fleet::{
     InitFleetRequest,
     InitFleetResponse,
     JobTemplateConfig,
+    ListPayloadMovesRequest,
+    ListPayloadMovesResponse,
     ListRobotCountersRequest,
     ListRobotCountersResponse,
     ListRunBundlesRequest,
@@ -3220,7 +3222,7 @@ pub struct FleetGrpc {
     /// Held from reading the unconnected channels to registering what opened,
     /// so overlapping rosters never open one robot's channel twice.
     connecting: tokio::sync::Mutex<()>,
-    /// Where `ListRobotCounters` reads the robots' counters: the order ledger.
+    /// Where `ListRobotCounters` and `ListPayloadMoves` read: the order ledger.
     /// [`Intake::Unavailable`](crate::ledger::Intake::Unavailable) until
     /// [`FleetGrpc::with_counters`] attaches one.
     counters: crate::ledger::Intake,
@@ -3245,8 +3247,8 @@ impl FleetGrpc {
             .max_decoding_message_size(probe_proto::fleet::MAX_MESSAGE_BYTES)
     }
 
-    /// The service without a ledger: `ListRobotCounters` answers `UNAVAILABLE`
-    /// until [`FleetGrpc::with_counters`] attaches one.
+    /// The service without a ledger: `ListRobotCounters` and `ListPayloadMoves` answer
+    /// `UNAVAILABLE` until [`FleetGrpc::with_counters`] attaches one.
     #[must_use]
     pub fn new(commands: mpsc::Sender<ServerCommand>, connector: Option<RobotConnector>) -> Self {
         Self {
@@ -4327,6 +4329,44 @@ impl FleetService for FleetGrpc {
     /// robot asked for that it has not taken, and the controller each is
     /// connected with now. Not session-checked: it deletes only rows the asker
     /// names. See ADR-091.
+    async fn list_payload_moves(
+        &self,
+        request: Request<ListPayloadMovesRequest>,
+    ) -> Result<Response<ListPayloadMovesResponse>, Status> {
+        use crate::ledger_payload_moves::MOVES_PAGE;
+        let taken = request
+            .into_inner()
+            .taken
+            .iter()
+            .map(|id| Uuid::parse_str(id.trim()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| Status::invalid_argument("taken holds an id that is not a UUID"))?;
+        let ledger = match self.counters.current() {
+            crate::ledger::Intake::Ledger(ledger) => ledger,
+            // A development run keeps no lines: none to answer, which is not a fault.
+            crate::ledger::Intake::Volatile => {
+                return Ok(Response::new(ListPayloadMovesResponse::default()));
+            }
+            crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
+                return Err(Status::unavailable(
+                    "the fleet has no ledger to read payload moves from",
+                ));
+            }
+        };
+        let (kept, more) = ledger
+            .take_and_list_payload_moves(&taken, MOVES_PAGE)
+            .await
+            .map_err(|e| {
+                tracing::warn!(error = %e, "could not read the payload moves from the ledger");
+                Status::unavailable("the ledger did not answer")
+            })?;
+        Ok(Response::new(ListPayloadMovesResponse {
+            envelope: None,
+            moves: kept.into_iter().map(Into::into).collect(),
+            more,
+        }))
+    }
+
     async fn list_robot_counters(
         &self,
         request: Request<ListRobotCountersRequest>,

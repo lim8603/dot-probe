@@ -1747,6 +1747,7 @@ async fn a_report_waits_for_its_ticks_snapshot() {
         record: serde_json::json!({"order": {"state": "Processing"}}),
         missions: serde_json::json!([]),
         bindings: serde_json::json!({}),
+        moves: Vec::new(),
     }]);
     wait_until("the tick to be published", || {
         host.status_of(&ext).is_some()

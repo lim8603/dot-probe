@@ -1248,7 +1248,15 @@ impl FleetCore {
         mission: Uuid,
         settlement: &Settlement,
     ) -> Result<PayloadPlace, HoldError> {
-        self.settle_by(mission, settlement, Grounds::now(PayloadEvidence::Person))
+        let id = MissionId::from_uuid(mission);
+        let robot = self.held.get(&id).map(|hold| hold.robot);
+        // Asked first: settled, the robot is not known to have it any more.
+        let payload = robot.and_then(|robot| Some((self.payload_in_hand(id, robot)?, robot)));
+        let place = self.settle_by(mission, settlement, Grounds::now(PayloadEvidence::Person))?;
+        if let Some((payload, robot)) = payload {
+            self.note_settlement(id, payload, robot, settlement);
+        }
+        Ok(place)
     }
 
     /// [`Self::settle_held`] with the payload's place known by `grounds`.

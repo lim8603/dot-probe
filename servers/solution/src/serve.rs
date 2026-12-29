@@ -83,6 +83,7 @@ pub async fn run() -> anyhow::Result<()> {
     let clock_pool = pool.clone();
     let delivery_pool = pool.clone();
     let counters_pool = pool.clone();
+    let moves_pool = pool.clone();
     // The agent connection carries this server's id on every call; read it before any.
     crate::entities::settings::server_identity(&pool)
         .await
@@ -125,6 +126,10 @@ pub async fn run() -> anyhow::Result<()> {
     // Each robot's lifetime counters, read from the running fleets and checked
     // against the robot's chain, at once and then every minute.
     tokio::spawn(crate::robot_counters::run(counters_pool));
+
+    // Where payload instances came to be and what use they had, read from the
+    // running fleets at once and then every minute.
+    tokio::spawn(crate::payload_moves::run(moves_pool));
 
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await

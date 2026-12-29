@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::error::FleetDomainError;
 use crate::ids::MissionId;
+use crate::payload_moves::MovePlace;
 use crate::task::{TaskDag, TaskState};
 
 /// Lifecycle state of a [`Mission`].
@@ -116,6 +117,23 @@ pub struct Mission {
     /// Which payload a person said is aboard, where reading it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     confirmed: Option<PayloadConfirmation>,
+    /// Where a person who settled the work said that its payload is, where it is known
+    /// which payload that was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settled: Option<PayloadSettlement>,
+}
+
+/// Where a person said that the payload of work they settled is. See ADR-115.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PayloadSettlement {
+    /// The payload's identifier.
+    pub payload_id: String,
+    /// The robot the work was held on.
+    pub robot_id: Uuid,
+    /// Where the payload is.
+    pub place: MovePlace,
+    /// Wall clock, Unix ms, the fleet took it.
+    pub at_ms: u64,
 }
 
 /// Which payload a person said is aboard, where reading it failed. See ADR-115.
@@ -157,6 +175,7 @@ impl Mission {
             state: MissionState::Created,
             scans: Vec::new(),
             confirmed: None,
+            settled: None,
         }
     }
 
@@ -183,6 +202,17 @@ impl Mission {
     /// Keeps a person's word of which payload is aboard.
     pub(crate) fn keep_confirmation(&mut self, confirmation: PayloadConfirmation) {
         self.confirmed = Some(confirmation);
+    }
+
+    /// Where a person who settled the work said that its payload is.
+    #[must_use]
+    pub const fn settled(&self) -> Option<&PayloadSettlement> {
+        self.settled.as_ref()
+    }
+
+    /// Keeps where a person who settled the work said that its payload is.
+    pub(crate) fn keep_settlement(&mut self, settlement: PayloadSettlement) {
+        self.settled = Some(settlement);
     }
 
     /// Keeps `scan` in place of what was read on an earlier try of its task.

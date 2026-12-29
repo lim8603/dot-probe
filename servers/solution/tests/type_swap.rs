@@ -641,7 +641,7 @@ async fn payload_unit_create_and_update_follow_the_type_rules() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
-    assert_eq!(body["usage_count"], 3);
+    assert_eq!(body["usage_count"], 0, "an edit does not correct the count");
 
     let (status, _) = send(
         app,

@@ -140,6 +140,10 @@ impl FleetCore {
             missions: serde_json::to_value(&missions).unwrap_or_default(),
             bindings: serde_json::to_value(self.ledger_bindings(record, self_recovering))
                 .unwrap_or_default(),
+            moves: missions
+                .iter()
+                .flat_map(|mission| super::payload_moves::moves_of(order, mission))
+                .collect(),
         }
     }
 

@@ -3498,6 +3498,7 @@ impl FleetRuntime {
         self.ready_for_service()?;
         self.stop = None;
         self.serving = Some(owner.to_owned());
+        self.core.note_served(owner);
         self.judge_by_declared_payloads();
         self.let_go_unlisted();
         self.core.resume_service();
@@ -4471,11 +4472,14 @@ impl FleetRuntime {
         let inputs = self.robot_states();
         let stamps = self.core.order_ledger_stamps(&inputs);
         let wanted = wanted(&stamps);
-        let rows = if wanted.is_empty() {
+        let mut rows = if wanted.is_empty() {
             Vec::new()
         } else {
             self.core.order_ledger_rows_of(&inputs, &wanted)
         };
+        for line in rows.iter_mut().flat_map(|row| &mut row.moves) {
+            line.solution_id = self.core.served().map(str::to_owned);
+        }
         self.core.note_turns_handed_over();
         crate::fleet_core::LedgerOffer {
             stamps,
@@ -5999,6 +6003,26 @@ mod tests {
                 .any(|m| m.id() == pending && !m.state().is_terminal()),
             "sol-2's work is not cancelled"
         );
+    }
+
+    /// The lines of an order's work name the solution it was for, those written once that
+    /// has stopped too: the last work of a stop ends as it is let go.
+    #[tokio::test]
+    async fn the_lines_of_work_name_the_solution_that_was_served() {
+        fn solutions(rt: &mut FleetRuntime) -> Vec<Option<String>> {
+            let offer = rt.ledger_offer(|stamps| stamps.iter().map(|(order, _)| *order).collect());
+            let lines = offer.rows.into_iter().flat_map(|row| row.moves);
+            lines.map(|line| line.solution_id).collect()
+        }
+        let mut rt = runtime();
+        *rt.core = crate::fleet_core::core_with_a_use();
+        assert_eq!(solutions(&mut rt), [None, None]);
+        rt.begin_service("sol-1").expect("it starts");
+        let named = vec![Some("sol-1".to_owned()); 2];
+        assert_eq!(solutions(&mut rt), named);
+        assert!(rt.stop_for_solution("sol-1", false, None).await.released);
+        assert_eq!(rt.run_state().serving_solution, None);
+        assert_eq!(solutions(&mut rt), named);
     }
 
     /// Two solutions on one fleet: the one a later start superseded stops without

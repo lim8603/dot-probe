@@ -160,6 +160,8 @@ use crate::entities::{
         payload_instances::UpsertPayloadInstance,
         payload_instances::BatchPayloadInstances,
         payload_instances::SwapPayloadType,
+        payload_instances::CorrectPayloadTracking,
+        payload_instances::PayloadPlace,
         maps::Map,
         maps::UpsertMap,
         cad::LayerSemantic,
