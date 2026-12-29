@@ -1,10 +1,12 @@
 //! What one piece of a robot's work does to another, where the robot has slots for both.
 
 use super::super::super::Task;
-use super::super::super::tests::nav_mission_to;
+use super::super::super::tests::{handshake_report, nav_mission_to};
+use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+
 use super::*;
 use crate::ids::MissionId;
-use crate::payload_hold::{EndReason, HeldOutcome};
+use crate::payload_hold::{EndReason, Grounds, HeldOutcome, PayloadEvidence};
 
 /// The robot of `site` with the first of `steps` done for an order and nothing more of it out,
 /// and sent on a drive of another order's. Returns the first order's mission and the drive.
@@ -122,5 +124,62 @@ fn work_held_ends_its_own_way_whatever_its_drive_is_called() {
             site.core.route_of(site.robot).is_none(),
             "renamed: {renamed}"
         );
+    }
+}
+
+/// `site`, with a payload an earlier order left in A1, on the step `until` of an order that
+/// works A2. Returns the step, which the robot took.
+fn works_beside_a_payload(until: &str) -> (Site, Uuid) {
+    let mut site = Site::new();
+    site.runs("LEFT", vec![(Pick, "M")], "A1", None);
+    let (sent, _) = site.runs("TWO", pick_and_drop(), "A2", Some(until));
+    let step = sent.last().expect("sent").task_uuid;
+    site.core.confirm_dispatch(step, site.robot);
+    (site, step)
+}
+
+/// A pick or drop is borne out by the sensor of its own slot, not by what another holds.
+#[test]
+fn a_step_is_borne_out_by_the_sensor_of_its_own_slot() {
+    let (aboard, off, unread) = (Some(true), Some(false), None);
+    let cases = [
+        ("drop", off, true),
+        ("drop", aboard, false),
+        ("pick", aboard, true),
+        ("pick", unread, false),
+    ];
+    for (kind, read, agreed) in cases {
+        let (mut site, task_id) = works_beside_a_payload(kind);
+        let robot_id = site.robot;
+        site.reads = vec![("A1", aboard), ("A2", read)];
+        site.tick();
+        site.pending = vec![RobotTaskEvent::TaskCompleted { robot_id, task_id }];
+        site.tick();
+        let step = site.core.find_task(task_id).expect("the step");
+        assert_eq!(step.load_agreed(), agreed, "{kind} with A2 read {read:?}");
+    }
+}
+
+/// So is where the payload of a failed handshake is, held or not: what another slot holds
+/// proves nothing of it.
+#[test]
+fn a_failed_handshake_is_told_by_the_sensor_of_its_own_slot() {
+    for (read, evidence) in [
+        (None, PayloadEvidence::Progress),
+        (Some(true), PayloadEvidence::RobotSensor),
+    ] {
+        let (mut site, pick) = works_beside_a_payload("pick");
+        site.reads = vec![("A1", Some(true)), ("A2", read)];
+        site.tick();
+        let report = handshake_report(TransferPhase::After, PayloadHolder::Robot);
+        site.core.handshake_failures.insert(pick, report);
+        let mission = site.core.mission_of_task(pick).expect("its mission");
+        let evidence_of = |grounds: Option<Grounds>| grounds.map(|g| g.evidence);
+
+        let (_, judged) = site.core.may_carry(mission).expect("it may be aboard");
+        assert_eq!(judged.judgement, Present);
+        assert_eq!(evidence_of(judged.at.grounds), Some(evidence), "{read:?}");
+        let ending = site.core.order_place(&[mission]);
+        assert_eq!(evidence_of(ending.grounds), Some(evidence), "{read:?}");
     }
 }

@@ -183,6 +183,26 @@ impl FleetCore {
         }
     }
 
+    /// What the load sensor over the payload `step` of `robot` moves reads: that of its slot, or
+    /// of the whole robot for one of one slot. Of a robot that works by slots and was told none
+    /// for it, the whole tells of that payload only that nothing is aboard.
+    pub(super) fn reads_at(&self, robot: Uuid, step: &Task) -> Option<bool> {
+        if self.slots_of(robot).is_none() {
+            return self.reads(robot, None);
+        }
+        match step.slot() {
+            Some(slot) => self.reads(robot, Some(slot)),
+            None => self.reads(robot, None).filter(|aboard| !aboard),
+        }
+    }
+
+    /// The same of the pick or drop `mission` stopped in, whose failed handshake its robot
+    /// reported.
+    pub(super) fn reads_at_failed_handshake(&self, robot: Uuid, mission: &Mission) -> Option<bool> {
+        let failed = crate::payload_hold::reported_handshake(mission, &self.handshake_failures);
+        failed.and_then(|(step, _)| self.reads_at(robot, step))
+    }
+
     /// Whether `robot` works by slots or has payloads remembered by slot, as one that has
     /// yet to announce itself after a restart.
     pub(super) fn is_kept_by_slot(&self, robot: Uuid) -> bool {

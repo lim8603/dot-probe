@@ -384,7 +384,7 @@ impl FleetCore {
             robot,
             &self.failed_unstarted,
             &self.handshake_failures,
-            self.loads_read.get(&robot).copied(),
+            self.reads_at_failed_handshake(robot, mission),
         );
         judged.at = judged.at.since(self.wall_ms());
         (judged.judgement != PayloadJudgement::Absent).then_some((robot, judged))
@@ -1902,7 +1902,7 @@ impl FleetCore {
         };
         let Judged { judgement, at } = match failure {
             Some(report) => {
-                let own_load = self.loads_read.get(&robot).copied();
+                let own_load = self.reads_at(robot, step);
                 crate::payload_hold::judge_handshake(step, report, robot, own_load)
             }
             None if pick => Judged::aboard(robot, Grounds::of_handover(step)),
