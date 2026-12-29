@@ -121,6 +121,9 @@ pub struct Identity {
     /// The robot has a load sensor of its own on its transfer device, which a
     /// transfer over signals ends on.
     pub senses_load: bool,
+    /// The slots of its payload deck, by the ids its model names them; none on a
+    /// robot that carries one payload.
+    pub slots: Vec<String>,
     /// Which ports it can drive into, and how.
     pub docking: DockingModel,
     /// The tightest radius it turns at when it cannot turn on the spot; its
@@ -142,6 +145,9 @@ pub struct Observed<'a> {
     pub alarms: &'a ActiveAlarms,
     /// The robot's own load sensor, or `None` when it has none.
     pub load: Option<bool>,
+    /// What the sensor of each named slot reads; none on a robot whose one slot has
+    /// no name.
+    pub slot_loads: &'a [(String, probe_robot::Load)],
     /// The local offset from UTC now, in s, as the operating system's time zone
     /// gives it: it moves with daylight saving and with the time zone set.
     pub utc_offset_s: i32,
@@ -1038,8 +1044,7 @@ impl Link {
                 .collect(),
             paused: seen.duty.held,
             load: load_to_pb(seen.load).into(),
-            // One slot: `load` says all it senses.
-            slot_loads: Vec::new(),
+            slot_loads: slot_loads_to_pb(seen.slot_loads),
             boot_id: self.boot.id.to_string(),
             handover_boot_id: self.handover_boot.clone().unwrap_or_default(),
             wall_clock_ms: Some(wall_ms),
@@ -1524,6 +1529,13 @@ impl Link {
                     return Err(format!(
                         "equipment.slot: this robot does not choose between slots, and the task \
                          names `{slot}`"
+                    ));
+                }
+                if kind != "charge" && !self.identity.slots.is_empty() {
+                    return Err(format!(
+                        "equipment.slot: this robot carries payloads in the slots {}, and the task \
+                         names none",
+                        self.identity.slots.join(", ")
                     ));
                 }
                 if step.already_docked {
@@ -2677,6 +2689,15 @@ fn mode_to_pb(mode: RobotModeState) -> pb::OperatingMode {
         // robot out of work.
         _ => pb::OperatingMode::Unspecified,
     }
+}
+
+/// What the sensor of each slot reads, as reported.
+fn slot_loads_to_pb(slots: &[(String, probe_robot::Load)]) -> Vec<pb::SlotLoad> {
+    let slots = slots.iter().map(|(slot, load)| pb::SlotLoad {
+        slot: slot.clone(),
+        load: load_to_pb(load.reported()).into(),
+    });
+    slots.collect()
 }
 
 /// A layout slot as reported: present, and empty when the robot holds nothing

@@ -435,6 +435,8 @@ pub struct SimPorts {
     pub set_up_door: DoorSetUp,
     /// Where its transfer device moves a payload: the port set up last.
     pub transfer_peer: TransferPeer,
+    /// The same for the device of the slot it is asked for, on a robot of several.
+    pub slot_peer: Box<dyn Fn() -> TransferPeer + Send>,
     /// The robot's lines as the equipment last saw them.
     pub robot_lines: std::sync::Arc<std::sync::atomic::AtomicU8>,
 }
@@ -725,9 +727,8 @@ fn simulated_equipment(
             )
         })
         || config
-            .attachment
-            .as_ref()
-            .is_some_and(|a| a.kind.starts_with("virtual_"));
+            .transfer_devices()
+            .any(|(_, device)| device.kind.starts_with("virtual_"));
     if !simulated {
         return Ok(None);
     }
@@ -749,7 +750,7 @@ fn simulated_equipment(
     let equipment = Equipment::new(scenario)
         .with_response_ms(response_ms.unsigned_abs())
         .charging(circuit.clone());
-    if config.attachment.as_ref().is_some_and(senses_load) {
+    if senses_every_load(config) {
         causes.equipment = Some(equipment.clone());
     }
     Ok(Some(equipment))
@@ -918,11 +919,13 @@ fn sim_ports(equipment: crate::sim_equipment::SimulatedEquipment) -> SimPorts {
     let transfer_peer = equipment.transfer_peer();
     let robot_lines = equipment.robot_lines();
     let doors = equipment.clone();
+    let deck = equipment.clone();
     SimPorts {
         robot_lines,
         set_up: Box::new(move |step| equipment.set_up(step)),
         set_up_door: Box::new(move |pass| doors.set_up_door(pass)),
         transfer_peer,
+        slot_peer: Box::new(move || deck.slot_peer()),
     }
 }
 
@@ -1004,6 +1007,14 @@ fn pio_media(section: &DeviceSection) -> Result<PioCapability, FactoryError> {
         return Err(invalid());
     }
     Ok(media)
+}
+
+/// Whether every slot the robot carries a payload in has a load sensor of its own:
+/// with one that has none, the robot cannot tell that it carries nothing.
+#[must_use]
+pub fn senses_every_load(config: &ModelConfig) -> bool {
+    let mut devices = config.transfer_devices().peekable();
+    devices.peek().is_some() && devices.all(|(_, device)| senses_load(device))
 }
 
 /// Whether the transfer device `section` names has a load sensor of its own,

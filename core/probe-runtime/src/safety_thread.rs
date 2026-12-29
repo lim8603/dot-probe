@@ -2378,9 +2378,9 @@ impl BrakeHoldCheck {
 pub(crate) struct ReleaseTestPlan {
     /// How far from level the robot may stand, in rad.
     pub level_limit_rad: f64,
-    /// The load sensor that tells the robot carries nothing; `None` when it has none,
-    /// and the test cannot tell.
-    pub load: Option<crate::attachment_runtime::SharedSnapshot>,
+    /// The load sensors that tell the robot carries nothing, one for each slot it
+    /// carries a payload in; none where a slot has no sensor, and the test cannot tell.
+    pub load: Vec<crate::attachment_runtime::SharedSnapshot>,
     /// The robot may stand docked as this start finds it.
     pub docked: bool,
 }
@@ -2623,17 +2623,17 @@ fn readiness(
     let tilt = inputs.imu_tilt().filter(|_| imu_current);
     let intruded =
         fields.estop || fields.hw_protective || fields.sw_protective || fields.warnings != 0;
-    let load = plan
-        .load
-        .as_ref()
-        .map(|load| probe_robot::Load::sensed(true, load.get().loaded));
+    let sensors = plan.load.iter();
+    let loads: Vec<_> = sensors
+        .map(|load| probe_robot::Load::sensed(true, load.get().loaded))
+        .collect();
     if plan.docked {
         Readiness::No("the robot may stand docked")
-    } else if load.is_none() {
+    } else if loads.is_empty() {
         Readiness::No("no load sensor tells the robot carries nothing")
-    } else if load == Some(probe_robot::Load::Present) {
+    } else if loads.contains(&probe_robot::Load::Present) {
         Readiness::NotYet("the robot carries a payload")
-    } else if load == Some(probe_robot::Load::Unknown) {
+    } else if loads.contains(&probe_robot::Load::Unknown) {
         Readiness::NotYet("the load sensor cannot tell whether the robot carries a payload")
     } else if !inputs.run_permitted() {
         Readiness::NotYet("a stop is demanded")
@@ -4286,7 +4286,7 @@ mod tests {
         inputs.decide_full_stop(false, inputs.estop_clears());
         let mut plan = ReleaseTestPlan {
             level_limit_rad: 2.0_f64.to_radians(),
-            load: Some(empty_carrier()),
+            load: vec![empty_carrier(), empty_carrier()],
             docked: false,
         };
         let mut fields = ProtectiveFieldStatus {
@@ -4430,7 +4430,7 @@ mod tests {
             }),
             ("tilt unread", true, |i, _, _| i.store_imu_tilt(None)),
             ("loaded", true, |_, p, _| {
-                if let Some(load) = &p.load {
+                if let Some(load) = p.load.last() {
                     load.set(crate::teleop_interlock::AttachmentSnapshot {
                         loaded: Some(true),
                         ..crate::teleop_interlock::AttachmentSnapshot::default()
@@ -4438,11 +4438,11 @@ mod tests {
                 }
             }),
             ("load unknown", true, |_, p, _| {
-                if let Some(load) = &p.load {
+                if let Some(load) = p.load.last() {
                     load.set(crate::teleop_interlock::AttachmentSnapshot::default());
                 }
             }),
-            ("no load sensor", false, |_, p, _| p.load = None),
+            ("no load sensor", false, |_, p, _| p.load.clear()),
             ("docked", false, |_, p, _| p.docked = true),
             ("something in a warning field", true, |_, _, f| {
                 f.warnings = 1;

@@ -229,6 +229,17 @@ impl SimulatedEquipment {
     /// faces.
     #[must_use]
     pub fn transfer_peer(&self) -> TransferPeer {
+        self.peer_carrying(Arc::clone(&self.carried))
+    }
+
+    /// Where the virtual transfer device of one slot moves its payload, on a robot
+    /// of several: the port it faces, and a place aboard that is that slot's alone.
+    #[must_use]
+    pub fn slot_peer(&self) -> TransferPeer {
+        self.peer_carrying(Arc::default())
+    }
+
+    fn peer_carrying(&self, carried: Arc<AtomicBool>) -> TransferPeer {
         let station = Arc::clone(&self.station);
         TransferPeer {
             port: Box::new(move || {
@@ -240,7 +251,7 @@ impl SimulatedEquipment {
                     surface_mm: station.surface_mm,
                 })
             }),
-            carried: Arc::clone(&self.carried),
+            carried,
         }
     }
 

@@ -63,6 +63,7 @@ fn link_with(capabilities: &[&str]) -> Link {
             capabilities: capabilities.iter().map(|c| (*c).to_owned()).collect(),
             charges: true,
             senses_load: true,
+            slots: Vec::new(),
             docking: crate::port_work::DockingModel::default(),
             corner_radius: None,
             hardware: HARDWARE,
@@ -118,24 +119,31 @@ fn frame_with(
     alarms: &ActiveAlarms,
     alarm_params: Option<&crate::alarm_params::AlarmParams>,
 ) -> pb::RobotState {
-    link.state(
-        &Observed {
-            pose: Pose::new(1.0, 2.0, 0.5),
-            velocity: RobotVelocity::ZERO,
-            duty,
-            alarms,
-            load: Some(true),
-            utc_offset_s: 9 * 3600,
-            self_check: None,
-            drive: None,
-            field_stand_reach_m: None,
-            counters_revision: None,
-            alarm_params,
-            link: None,
-            ending_for_system_reset: false,
-        },
-        WALL_MS,
-    )
+    link.state(&observed(duty, alarms, alarm_params), WALL_MS)
+}
+
+/// What a robot with nothing else to say senses.
+fn observed<'a>(
+    duty: DutySample,
+    alarms: &'a ActiveAlarms,
+    alarm_params: Option<&'a crate::alarm_params::AlarmParams>,
+) -> Observed<'a> {
+    Observed {
+        pose: Pose::new(1.0, 2.0, 0.5),
+        velocity: RobotVelocity::ZERO,
+        duty,
+        alarms,
+        load: Some(true),
+        slot_loads: &[],
+        utc_offset_s: 9 * 3600,
+        self_check: None,
+        drive: None,
+        field_stand_reach_m: None,
+        counters_revision: None,
+        alarm_params,
+        link: None,
+        ending_for_system_reset: false,
+    }
 }
 
 fn state(link: &Link) -> pb::RobotState {
@@ -497,6 +505,7 @@ fn the_state_frame_reports_the_local_offset_in_use_when_it_is_sent() {
                 duty: duty(),
                 alarms: &ActiveAlarms::default(),
                 load: None,
+                slot_loads: &[],
                 utc_offset_s,
                 self_check: None,
                 drive: None,
@@ -2334,6 +2343,7 @@ fn the_state_frame_names_the_route_node_driven_to_next_and_the_speed_measured() 
             duty: duty(),
             alarms: &ActiveAlarms::NONE,
             load: None,
+            slot_loads: &[],
             utc_offset_s: 0,
             self_check: None,
             drive: None,
@@ -2480,6 +2490,37 @@ fn a_robot_that_does_not_choose_a_slot_refuses_a_named_one() {
     assert!(matches!(
         link.offer(&named),
         Dispatch::Refuse(reason) if reason.contains("equipment.slot") && reason.contains("A2")
+    ));
+}
+
+/// A robot of several slots says what each of them senses, and takes no transfer that
+/// does not say which of them it is for: whichever it moved, the fleet would not know.
+#[test]
+fn a_robot_of_several_slots_says_each_and_is_told_which() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    link.identity.slots = vec!["left".into(), "right".into()];
+    let sensed = [
+        ("left".to_owned(), probe_robot::Load::Present),
+        ("right".to_owned(), probe_robot::Load::Unknown),
+    ];
+    let alarms = ActiveAlarms::default();
+    let seen = Observed {
+        slot_loads: &sensed,
+        ..observed(duty(), &alarms, None)
+    };
+    let said = link.state(&seen, WALL_MS).slot_loads;
+    let said: Vec<_> = said.iter().map(|s| (s.slot.as_str(), s.load())).collect();
+    assert_eq!(
+        said,
+        [
+            ("left", pb::LoadSense::Present),
+            ("right", pb::LoadSense::Unknown)
+        ]
+    );
+    assert!(matches!(
+        link.offer(&pick(&task(1), Some(rf_protocol()), &on.0)),
+        Dispatch::Refuse(reason) if reason.contains("equipment.slot") && reason.contains("left, right")
     ));
 }
 
@@ -3524,6 +3565,7 @@ fn every_frame_after_a_system_reset_is_taken_says_the_robot_is_ending_for_it() {
                 duty: duty(),
                 alarms: &ActiveAlarms::default(),
                 load: Some(true),
+                slot_loads: &[],
                 utc_offset_s: 0,
                 self_check: None,
                 drive: None,
@@ -3999,6 +4041,7 @@ fn the_frame_carries_the_field_reach_rounded_up() {
                 duty: duty(),
                 alarms: &ActiveAlarms::NONE,
                 load: None,
+                slot_loads: &[],
                 utc_offset_s: 0,
                 self_check: None,
                 drive: None,

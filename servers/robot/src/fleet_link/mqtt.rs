@@ -51,7 +51,6 @@ use probe_robot::ActiveAlarms;
 use probe_robot::runtime::RuntimeEvent;
 use probe_robot::self_check::SelfCheck;
 use probe_runtime::attachment_runtime::AttachmentEnds;
-use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
 use probe_runtime::pio_binding::{PioCommand, PioHandle};
 use probe_runtime::safety_thread::WorkFault;
@@ -68,6 +67,7 @@ use super::{
     interrupt_ack,
 };
 use crate::bundle_fetch;
+use crate::deck::Deck;
 use crate::dock_marker::DockMarker;
 use crate::door_work::{self, DoorRobot, Passed, Stands, in_the_way};
 use crate::factory::{DoorSetUp, PortSetUp};
@@ -180,11 +180,8 @@ pub struct RobotFeed {
     /// Changes what the robot's loops judge it by, as the model's settings have it;
     /// `None` leaves that to the start's.
     pub judge: Option<Mutex<probe_runtime::Judge>>,
-    /// The transfer device; `None` on a robot without one.
-    pub transfer: Option<AttachmentEnds>,
-    /// The transfer device has a load sensor, which the frame reports; without
-    /// one the robot's load goes unreported.
-    pub senses_load: bool,
+    /// The slots it carries payloads in, each with its transfer device.
+    pub deck: Deck,
     /// How the robot works at equipment; `None` on a robot with neither a PIO module
     /// nor a transfer device.
     pub port: Option<Arc<PortTools>>,
@@ -242,10 +239,7 @@ impl RobotFeed {
     /// What the robot makes of its load from the transfer device's load sensor:
     /// unknown without one, or while it cannot tell.
     fn load(&self) -> probe_robot::Load {
-        probe_robot::Load::sensed(
-            self.senses_load,
-            self.transfer.as_ref().and_then(|t| t.snapshot().loaded),
-        )
+        self.deck.load()
     }
 
     /// What the robot checks of itself now: the check after the latest charge once
@@ -282,12 +276,14 @@ impl RobotFeed {
             .as_ref()
             .and_then(|sets| sets.stand_reach_m(lock(&self.drive).empty_decel()?));
         let link_now = self.link.as_ref().and_then(|link| link.borrow().clone());
+        let slot_loads = self.deck.slot_loads();
         let seen = Observed {
             pose: motion.pose,
             velocity: motion.velocity,
             duty: *self.duty.borrow(),
             alarms,
             load: self.load().reported(),
+            slot_loads: &slot_loads,
             utc_offset_s: crate::boot::local_offset().local_minus_utc(),
             self_check: Some(&check),
             drive: drive.as_ref(),
@@ -748,7 +744,7 @@ impl Seat {
             .feed
             .port
             .as_ref()
-            .filter(|_| self.feed.transfer.is_some())
+            .filter(|_| self.feed.deck.is_fitted())
         {
             answers.push(features::TRANSFER_MIDWAY);
             if port.reader.is_some() {
@@ -1197,13 +1193,12 @@ impl Seat {
         let duty = *self.feed.duty.borrow();
         let answer = {
             let stays = self.stays_in_dock(&msg);
-            let device = self.feed.transfer.as_ref().map(AttachmentEnds::mode);
             let mut link = self.link();
             let alarms = self.answered_alarms();
             link.sense_load(self.feed.load().reported());
             link.sense_pose(self.feed.motion.borrow().pose);
             link.sense_dock(stays);
-            link.sense_device(device == Some(RuntimeMode::Active));
+            link.sense_device(self.feed.deck.moves());
             let answer = link.take_dispatch(&msg, &duty, &alarms);
             // The robot stands there with work it was given: it says why.
             if let Dispatch::Refuse(reason) = &answer
@@ -1285,7 +1280,7 @@ impl Seat {
     /// work ended does not know of it.
     fn stays_in_dock(&self, msg: &pb::DispatchRequest) -> Option<StaysInDock> {
         let port = self.feed.port.as_ref()?;
-        let ends = self.feed.transfer.as_ref();
+        let ends = self.feed.deck.unnamed().map(|slot| &slot.ends);
         self.left_in_this_dock(port)?.stays(&AboutToLeave {
             device: ends.map(AttachmentEnds::mode),
             lift_mm: ends.and_then(|ends| ends.snapshot().lift_height_mm),
@@ -2037,14 +2032,15 @@ impl Seat {
         let docking = self.link().docking().clone();
         // One table for the whole handshake: it changes only while the robot has no work.
         let table = self.feed.control.judged().now().alarm_table;
+        let slot = self.feed.deck.unnamed();
         let robot = Robot {
             control: self.feed.control.clone(),
             motion: &self.feed.motion,
             duty: &self.feed.duty,
             events: self.feed.events.resubscribe(),
             pio,
-            transfer: self.feed.transfer.as_ref(),
-            senses_load: self.feed.senses_load,
+            transfer: slot.map(|slot| &slot.ends),
+            senses_load: slot.is_some_and(|slot| slot.senses_load),
             sensing: port.sensing.clone(),
             charge: port.charge.clone(),
             stop: charge_stop,

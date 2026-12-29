@@ -342,6 +342,7 @@ impl Robot {
                 duty,
                 alarms: self.runtime.active_alarms(),
                 load: Some(self.laden),
+                slot_loads: &[],
                 utc_offset_s: 0,
                 self_check: None,
                 drive: None,

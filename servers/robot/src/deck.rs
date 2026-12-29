@@ -1,0 +1,154 @@
+//! The payload deck: the slots a robot carries payloads in, each with a transfer
+//! device and, where it has one, a load sensor of its own.
+
+use probe_robot::Load;
+use probe_runtime::attachment_runtime::AttachmentEnds;
+use probe_runtime::control_runtime::RuntimeMode;
+
+/// One slot of a payload deck.
+#[derive(Debug, Clone)]
+pub struct DeckSlot {
+    /// The slot's id in the robot model's payload deck; `None` on a robot that
+    /// carries one payload and knows its slot by no name.
+    pub name: Option<String>,
+    /// The device that moves the payload in and out of the slot.
+    pub ends: AttachmentEnds,
+    /// The device has a load sensor.
+    pub senses_load: bool,
+}
+
+impl DeckSlot {
+    /// What the slot's own sensor makes of its load: unknown without one, or
+    /// while it cannot tell.
+    #[must_use]
+    pub fn load(&self) -> Load {
+        Load::sensed(self.senses_load, self.ends.snapshot().loaded)
+    }
+}
+
+/// The slots of a robot, in the order its model names them; none on a robot with
+/// no transfer device.
+#[derive(Debug, Clone, Default)]
+pub struct Deck {
+    slots: Vec<DeckSlot>,
+}
+
+impl Deck {
+    #[must_use]
+    pub fn new(slots: Vec<DeckSlot>) -> Self {
+        Self { slots }
+    }
+
+    /// Whether the robot has a transfer device at all.
+    #[must_use]
+    pub fn is_fitted(&self) -> bool {
+        !self.slots.is_empty()
+    }
+
+    /// The slot of a robot that knows it by no name, which a transfer that names
+    /// none is for. `None` on a robot of named slots: which of them is meant has
+    /// to be said.
+    #[must_use]
+    pub fn unnamed(&self) -> Option<&DeckSlot> {
+        self.slots.iter().find(|slot| slot.name.is_none())
+    }
+
+    /// Whether a transfer device moves now.
+    #[must_use]
+    pub fn moves(&self) -> bool {
+        let mut slots = self.slots.iter();
+        slots.any(|slot| slot.ends.mode() == RuntimeMode::Active)
+    }
+
+    /// What the robot makes of its load as a whole: a payload in any slot is one
+    /// aboard, and it carries none only where every slot is known to be empty.
+    /// See ADR-114.
+    #[must_use]
+    pub fn load(&self) -> Load {
+        let loads: Vec<Load> = self.slots.iter().map(DeckSlot::load).collect();
+        if loads.contains(&Load::Present) {
+            Load::Present
+        } else if loads.is_empty() || loads.contains(&Load::Unknown) {
+            Load::Unknown
+        } else {
+            Load::Absent
+        }
+    }
+
+    /// Each named slot with what its own sensor reads; empty on a robot whose one
+    /// slot has no name, where [`load`](Self::load) says all it senses.
+    #[must_use]
+    pub fn slot_loads(&self) -> Vec<(String, Load)> {
+        let slots = self.slots.iter();
+        slots
+            .filter_map(|slot| Some((slot.name.clone()?, slot.load())))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use probe_runtime::attachment_runtime::{SharedRuntimeMode, SharedSnapshot};
+    use probe_runtime::teleop_interlock::AttachmentSnapshot;
+
+    use super::*;
+
+    /// A slot whose device reads `loaded`.
+    fn slot(name: Option<&str>, senses_load: bool, loaded: Option<bool>) -> DeckSlot {
+        let snapshot = SharedSnapshot::default();
+        snapshot.set(AttachmentSnapshot {
+            loaded,
+            ..AttachmentSnapshot::default()
+        });
+        DeckSlot {
+            name: name.map(str::to_owned),
+            ends: AttachmentEnds::detached(SharedRuntimeMode::default(), snapshot),
+            senses_load,
+        }
+    }
+
+    #[test]
+    fn a_deck_carries_nothing_only_where_every_slot_is_known_to_be_empty() {
+        use Load::{Absent, Present, Unknown};
+        for (left, right, whole) in [
+            (Some(false), Some(false), Absent),
+            (Some(true), Some(false), Present),
+            (Some(false), Some(true), Present),
+            (Some(true), None, Present),
+            (Some(false), None, Unknown),
+            (None, None, Unknown),
+        ] {
+            let deck = Deck::new(vec![
+                slot(Some("left"), true, left),
+                slot(Some("right"), true, right),
+            ]);
+            assert_eq!(deck.load(), whole, "{left:?} {right:?}");
+        }
+        // A slot with no sensor is not known to be empty, whatever its device says.
+        let deck = Deck::new(vec![
+            slot(Some("left"), true, Some(false)),
+            slot(Some("right"), false, Some(false)),
+        ]);
+        assert_eq!(deck.load(), Unknown);
+        assert_eq!(Deck::default().load(), Unknown, "no transfer device");
+    }
+
+    #[test]
+    fn each_named_slot_says_what_its_own_sensor_reads() {
+        let deck = Deck::new(vec![
+            slot(Some("left"), true, Some(true)),
+            slot(Some("right"), false, Some(true)),
+        ]);
+        let said = [("left", Load::Present), ("right", Load::Unknown)];
+        assert_eq!(
+            deck.slot_loads(),
+            said.map(|(name, load)| (name.to_owned(), load))
+        );
+        assert!(deck.unnamed().is_none(), "which slot has to be said");
+
+        let one = Deck::new(vec![slot(None, true, Some(true))]);
+        assert!(one.slot_loads().is_empty(), "the whole load says it");
+        assert_eq!(one.load(), Load::Present);
+        assert!(one.unnamed().is_some());
+    }
+}

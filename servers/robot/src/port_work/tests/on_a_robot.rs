@@ -68,12 +68,12 @@ impl Assembled {
             port: Box::new(|| None),
             carried: std::sync::Arc::default(),
         };
-        let peer = std::mem::replace(&mut sim.transfer_peer, none);
+        let mut peer = Some(std::mem::replace(&mut sim.transfer_peer, none));
         crate::assembly::attach_attachment(
             &mut process,
             &config,
-            Some(peer),
-            fitted.work_until.clone(),
+            |_| peer.take(),
+            &fitted.work_until,
         )
         .unwrap();
         let board = CauseBoard::new(std::mem::take(&mut fitted.causes));
