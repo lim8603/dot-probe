@@ -1367,7 +1367,7 @@
             }
           },
           "409": {
-            "description": "Withdrawn or overdue, with no word of where its payload goes, or found off the robot by work that carries it: settle it instead",
+            "description": "Withdrawn or overdue, with no word of where its payload goes, or found off the robot by work that carries it: settle it instead. Or the payload of a drop that was taken for done is aboard and cannot be put down there again, or is said to be put down while the robot, away from the port, reads it aboard",
             "content": {
               "application/json": {
                 "schema": {
@@ -4926,7 +4926,7 @@
               "string",
               "null"
             ],
-            "description": "The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.\nAbsent where it stopped on a drive, or before that step went out, unless the robot kept\nrefusing it. Also a step that is done, while its robot does not come out of the dock on the drive after it: a person said\nso, the fleet took it to be, or the robot said so and then that its payload may be\nbetween it and the port. `/resume` may be told otherwise."
+            "description": "The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.\nAbsent where it stopped on a drive, or before that step went out, unless the robot kept\nrefusing it. Also a step that is done, while its robot does not come out of the dock on\nthe drive after it: a person said so, the fleet took it to be, or the robot said so and\nthen that its payload may be between it and the port. A `drop` stays named once the\nrobot is out of the dock: its payload may be aboard all the same. `/resume` may be told\notherwise."
           },
           "stopped_step_done": {
             "type": "boolean",
@@ -5330,6 +5330,7 @@
           "fleet.payload_id_unread",
           "fleet.no_payload_id_awaited",
           "fleet.payload_not_aboard",
+          "fleet.payload_read_aboard",
           "fleet.transfer_not_midway",
           "fleet.mission_not_redirectable",
           "fleet.unknown_place",
@@ -6459,7 +6460,7 @@
       },
       "ResumeHeldMission": {
         "type": "object",
-        "description": "`POST /missions/{id}/resume` body, which may be left out: where the person found the\npayload of a pick or drop that failed. With it aboard, a failed pick is done and the robot\ngoes on to the destination, and a failed drop is run again; with it at the equipment, the\npick is run again and the drop is done; with it stuck between the two, the robot finishes\nthe transfer from there, where `can_finish_midway` says so. Left out, the fleet goes by\nwhat it knows, and runs the step again where it does not know. A step that is done is done\nover where the payload is found elsewhere than it was taken to be, for as long as\n`stopped_in` names it.",
+        "description": "`POST /missions/{id}/resume` body, which may be left out: where the person found the\npayload of a pick or drop that failed. With it aboard, a failed pick is done and the robot\ngoes on to the destination, and a failed drop is run again; with it at the equipment, the\npick is run again and the drop is done; with it stuck between the two, the robot finishes\nthe transfer from there, where `can_finish_midway` says so. Left out, the fleet goes by\nwhat it knows, and runs the step again where it does not know. A step that is done is done\nover where the payload is found elsewhere than it was taken to be, for as long as\n`stopped_in` names it. A robot that has left such a drop goes back to the port first, and\nis not resumed where it cannot.",
         "properties": {
           "payload": {
             "oneOf": [

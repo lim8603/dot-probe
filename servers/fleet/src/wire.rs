@@ -1718,9 +1718,11 @@ pub struct HeldMission {
     pub can_redirect: bool,
     /// The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.
     /// Absent where it stopped on a drive, or before that step went out, unless the robot kept
-    /// refusing it. Also a step that is done, while its robot does not come out of the dock on the drive after it: a person said
-    /// so, the fleet took it to be, or the robot said so and then that its payload may be
-    /// between it and the port. `/resume` may be told otherwise.
+    /// refusing it. Also a step that is done, while its robot does not come out of the dock on
+    /// the drive after it: a person said so, the fleet took it to be, or the robot said so and
+    /// then that its payload may be between it and the port. A `drop` stays named once the
+    /// robot is out of the dock: its payload may be aboard all the same. `/resume` may be told
+    /// otherwise.
     pub stopped_in: Option<String>,
     /// Whether the step `stopped_in` names was taken for done: the mission counts it among its
     /// done tasks. `false` for one that failed, and where there is none.
@@ -1777,7 +1779,8 @@ pub struct EnterPayloadId {
 /// the transfer from there, where `can_finish_midway` says so. Left out, the fleet goes by
 /// what it knows, and runs the step again where it does not know. A step that is done is done
 /// over where the payload is found elsewhere than it was taken to be, for as long as
-/// `stopped_in` names it.
+/// `stopped_in` names it. A robot that has left such a drop goes back to the port first, and
+/// is not resumed where it cannot.
 #[derive(Clone, Copy, Debug, Default, serde::Deserialize, ToSchema)]
 pub struct ResumeHeldMission {
     /// `on_robot`, `at_equipment` or `between`.

@@ -1312,9 +1312,9 @@ pub const ROBOT_PIO_MISSING_CODE: &str = "fleet_robot_pio_missing";
 /// Raised for a robot that has kept refusing work sent to it for
 /// [`REFUSAL_ALARM_AFTER_MS`]: the work waits, and its order stays open, until the
 /// robot takes it or the upstream withdraws the order. Work whose payload the robot
-/// has, or may have, the upstream may not withdraw: that is held for a person in
-/// [`REFUSAL_HOLD_AFTER_MS`] at the latest, and the hold's alarm takes this one's
-/// place. Clears once nothing it refused is still offered to it.
+/// has, or may have, the upstream may not withdraw: that is held for a person once the
+/// robot has refused it for [`REFUSAL_HOLD_AFTER_MS`], and the hold's alarm takes this
+/// one's place. Clears once nothing it refused is still offered to it.
 pub const DISPATCH_REFUSED_CODE: &str = "fleet_dispatch_refused";
 
 /// A restore left unfinished orders in the ledger that this fleet version could
@@ -2030,19 +2030,60 @@ struct Refusal {
     robot: Uuid,
     /// The robot's reason, as it last gave it.
     reason: String,
-    /// Sim time of the first refusal in this run of them. It moves on with the clock while
-    /// the work is not offered, so what passed since is time the robot refused.
+    /// Sim time of the first refusal in this run of them. It and the two below move on with
+    /// the clock while the robot is not asked, so what lies between them is time it refused.
     since_ms: u64,
     /// The same of the first refusal in the run from which on it gave [`reason`](Self::reason)
     /// each time.
     reason_since_ms: u64,
+    /// The same of the last refusal heard.
+    last_ms: u64,
     /// The wait after the last refusal.
     wait_ms: u64,
     /// Sim time the work may go out again.
     next_ms: u64,
-    /// The refusal stopped the robot by an alarm of its own, and nothing was offered to it
-    /// since: whether it still refuses is not known.
+    /// Sim time as of which it is judged whether the robot was asked.
+    seen_ms: u64,
+    /// The robot could take no work since: whether it still refuses this is not known.
     unasked: bool,
+}
+
+impl Refusal {
+    /// For how long (ms) the robot is heard to have refused the work. What it would say now
+    /// is not known, so the time since its last refusal is none of that.
+    fn lasted_ms(&self) -> u64 {
+        self.last_ms.saturating_sub(self.since_ms)
+    }
+
+    /// [`Self::lasted_ms`] for the reason it gives now.
+    fn reason_lasted_ms(&self) -> u64 {
+        self.last_ms.saturating_sub(self.reason_since_ms)
+    }
+
+    /// Whether the work may go out again at `now_ms`: once the wait is over, and where the
+    /// refusal `may_hold` it, once out of its turn as each limit is reached that it is judged
+    /// by. A robot that would take the work by then does, and one that still refuses is a
+    /// person's matter with no wait more.
+    fn is_due(&self, now_ms: u64, may_hold: bool) -> bool {
+        let limits = [
+            (self.since_ms, REFUSAL_ALARM_AFTER_MS),
+            (self.reason_since_ms, REFUSAL_ALARM_AFTER_MS),
+            (self.since_ms, REFUSAL_HOLD_AFTER_MS),
+        ];
+        let mut limits = limits.iter().map(|(since, limit)| since + limit);
+        self.unasked
+            || self.next_ms <= now_ms
+            || may_hold && limits.any(|at| self.last_ms < at && at <= now_ms)
+    }
+
+    /// Leaves the time up to `now_ms`, in which the robot was not asked, out of how long it
+    /// has refused.
+    fn pass_over(&mut self, now_ms: u64) {
+        let ms = now_ms.saturating_sub(self.seen_ms);
+        self.since_ms += ms;
+        self.reason_since_ms += ms;
+        self.last_ms += ms;
+    }
 }
 
 /// One robot's fleet-managed charging cycle.

@@ -117,7 +117,10 @@ pub(super) fn stopped_in(run: &Run) -> Option<String> {
 
 pub(super) fn says(run: &mut Run, found: PayloadFound) -> Result<Uuid, HoldError> {
     let mission = run.mission();
-    run.core.resume_from(mission, Some(found))
+    let says = run.says.clone();
+    let input = run.input();
+    run.says = says;
+    run.core.resume_from(mission, Some(found), &[input])
 }
 
 pub(super) fn step<'a>(run: &'a Run, kind: &str) -> &'a Task {
@@ -171,7 +174,7 @@ fn the_same_word_again_or_none_sends_the_drive_again() {
             stays(&mut run, how);
             run.core.take_events();
             let mission = run.mission();
-            assert_eq!(run.core.resume_from(mission, found), Ok(run.robot));
+            assert_eq!(run.core.resume_from(mission, found, &[]), Ok(run.robot));
             let events = run.core.take_events();
             let done = |e: &ProbeEvent| e.type_name() == "TaskCompleted";
             assert!(!events.iter().any(done), "the pick was done once");
@@ -463,7 +466,7 @@ fn a_payload_said_to_be_put_down_may_be_found_aboard_after_all() {
             assert!(row(&run).stopped_step_done, "{how:?}: done by their word");
             assert_eq!(row(&run).judgement, "unknown");
             let mission = run.mission();
-            assert_eq!(run.core.resume_from(mission, found), Ok(run.robot));
+            assert_eq!(run.core.resume_from(mission, found, &[]), Ok(run.robot));
             let sent = next(&mut run).spec;
             if found == Some(OnRobot) {
                 assert_eq!((sent.task_type.as_str(), sent.attempt), ("drop", 2));

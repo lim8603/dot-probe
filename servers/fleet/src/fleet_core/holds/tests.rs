@@ -890,7 +890,7 @@ fn a_failed_pick_or_drop_goes_on_from_where_the_payload_is() {
         let (mission, robot) = (mission.as_uuid(), hold.robot);
         assert_eq!(core.held_missions()[0].stopped_in.as_deref(), Some(kind));
         assert!(!core.held_missions()[0].stopped_step_done, "it failed");
-        assert_eq!(core.resume_from(mission, found), Ok(robot));
+        assert_eq!(core.resume_from(mission, found, &[]), Ok(robot));
         assert!(core.held().is_empty());
         let sent = run_dispatches(&mut core, &[loader(robot, 0.0)]);
         let handovers = sent.iter().map(|d| d.spec.task_type.clone());
@@ -935,7 +935,7 @@ fn a_transfer_is_finished_from_midway_where_both_sides_can() {
         }
         core.begin_tick(&[back]);
         let offered = core.held_missions()[0].can_finish_midway;
-        let answer = core.resume_from(mission, Some(found));
+        let answer = core.resume_from(mission, Some(found), &[]);
         assert_eq!(offered, protocol && robot_can);
         answer.map(|_| {
             let mut tasks = core.missions().iter().flat_map(|m| m.dag().tasks());
@@ -962,7 +962,7 @@ fn an_order_that_ends_laden_leaves_the_payload_aboard_as_a_person_says_its_pick_
     let (mission, hold) = core.held().iter().next().expect("held");
     let (mission, robot) = (mission.as_uuid(), hold.robot);
     let found = Some(crate::payload_hold::PayloadFound::OnRobot);
-    assert_eq!(core.resume_from(mission, found), Ok(robot));
+    assert_eq!(core.resume_from(mission, found, &[]), Ok(robot));
     let sent = run_dispatches(&mut core, &[loader(robot, 0.0)]);
     assert!(sent.is_empty(), "{sent:?}");
     assert_eq!(order_state(&core, "MES-H"), OrderState::Completed);
@@ -986,7 +986,7 @@ fn a_drop_a_person_says_is_done_is_off_the_robot_before_its_mission_has_ended() 
     let (mission, hold) = core.held().iter().next().expect("held");
     let (mission, robot) = (mission.as_uuid(), hold.robot);
     let found = Some(crate::payload_hold::PayloadFound::AtEquipment);
-    assert_eq!(core.resume_from(mission, found), Ok(robot));
+    assert_eq!(core.resume_from(mission, found, &[]), Ok(robot));
     host.cancel("MES-H");
     for _ in 0..2 {
         core.begin_tick(&[loader(robot, 0.0)]);
@@ -1014,7 +1014,7 @@ fn an_overdue_order_that_ends_laden_says_that_its_payload_is_aboard() {
     hold.place_given = true;
     let (mission, robot) = (mission.as_uuid(), hold.robot);
     let found = Some(crate::payload_hold::PayloadFound::OnRobot);
-    assert_eq!(core.resume_from(mission, found), Ok(robot));
+    assert_eq!(core.resume_from(mission, found, &[]), Ok(robot));
     run_dispatches(&mut core, &[loader(robot, 0.0)]);
     assert!(core.remembers_payload(robot));
     let (_, reason, there) = ending_of(&host);
@@ -1076,7 +1076,7 @@ fn a_drive_does_not_go_on_with_its_payload_off_the_robot() {
     use crate::payload_hold::PayloadFound;
     let (mut core, _host, _carrier, mission) = held_transport();
     assert_eq!(core.held_missions()[0].stopped_in, None);
-    let found = core.resume_from(mission, Some(PayloadFound::AtEquipment));
+    let found = core.resume_from(mission, Some(PayloadFound::AtEquipment), &[]);
     assert_eq!(found, Err(HoldError::PayloadNotAboard));
     assert_eq!(core.held().len(), 1);
 }
@@ -1226,7 +1226,7 @@ fn a_failure_of_an_earlier_try_does_not_end_the_resumed_one() {
     let (mission, robot, task) = held_pick(&core);
 
     let found = Some(crate::payload_hold::PayloadFound::AtEquipment);
-    core.resume_from(mission.as_uuid(), found)
+    core.resume_from(mission.as_uuid(), found, &[])
         .expect("resumable");
     let next = core.begin_tick(&[loader(robot, 0.0)]);
     let again = next
@@ -1325,7 +1325,7 @@ fn a_replayed_failure_while_held_is_not_evidence_after_resume() {
         "a copy for a failed task is not kept"
     );
     let found = Some(crate::payload_hold::PayloadFound::AtEquipment);
-    core.resume_from(mission.as_uuid(), found)
+    core.resume_from(mission.as_uuid(), found, &[])
         .expect("resumable");
     let next = core.begin_tick(&[loader(robot, 0.0)]);
     assert!(next.dispatches.iter().any(|d| d.task_uuid == task));

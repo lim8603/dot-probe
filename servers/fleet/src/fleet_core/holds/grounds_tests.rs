@@ -497,7 +497,7 @@ fn a_step_a_person_says_is_done_rests_on_their_word() {
     let (mut core, host) = fail_handover("drop", Some(&failed));
     core.set_wall_clock(at_2000);
     let mission = row(&core).mission_id.parse().unwrap();
-    core.resume_from(mission, Some(PayloadFound::AtEquipment))
+    core.resume_from(mission, Some(PayloadFound::AtEquipment), &[])
         .unwrap();
     core.finish_tick();
     assert_eq!(
@@ -512,7 +512,7 @@ fn a_step_a_person_says_is_done_rests_on_their_word() {
     });
     core.set_wall_clock(at_2000);
     let mission = row(&core).mission_id.parse().unwrap();
-    core.resume_from(mission, Some(PayloadFound::OnRobot))
+    core.resume_from(mission, Some(PayloadFound::OnRobot), &[])
         .unwrap();
     run_until_held(&mut core, robot, at_2000, |_| Some(None));
     assert_eq!(evidence(&core), by("person", 2_000));
@@ -792,7 +792,7 @@ fn a_step_taken_for_done_at_a_resume_does_not_rest_on_the_ports_sensor() {
     });
     core.set_wall_clock(at_2000);
     let mission = row(&core).mission_id.parse().unwrap();
-    core.resume_from(mission, Some(PayloadFound::OnRobot))
+    core.resume_from(mission, Some(PayloadFound::OnRobot), &[])
         .unwrap();
     run_until_held(&mut core, robot, at_2000, |_| Some(None));
     assert_eq!(evidence(&core), by("person", 2_000));

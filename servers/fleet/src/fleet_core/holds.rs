@@ -276,7 +276,7 @@ impl FleetCore {
     /// also tells of a robot people have driven out by hand. One not heard, not localized or
     /// off the node counts as out of the dock, and so does one that took the fleet's own move
     /// out, or may have.
-    fn step_left_in_dock(&self, mission: MissionId, robot: Uuid) -> Option<&Task> {
+    pub(super) fn step_left_in_dock(&self, mission: MissionId, robot: Uuid) -> Option<&Task> {
         let took = |m: &ParkMove| m.accepted || self.sent_unanswered(m.task).is_some();
         if self.wait_moves.get(&robot).is_some_and(took) {
             return None;
@@ -290,13 +290,53 @@ impl FleetCore {
 
     /// The pick or drop held `mission` stopped in: the one it would do next, where that went
     /// out already or is what the robot refused, or the one done last where that is in doubt
-    /// ([`Self::step_in_doubt`]).
+    /// ([`Self::step_in_doubt`], [`Self::drop_in_doubt`]).
     fn stopped_step(&self, mission: MissionId, robot: Uuid) -> Option<&Task> {
         let hold = self.held.get(&mission);
         let refused = hold.is_some_and(|hold| hold.refused.is_some());
         let next = self.missions.of_id(mission);
         next.and_then(|next| crate::payload_hold::stopped_handover(next, refused))
             .or_else(|| self.step_in_doubt(mission, robot))
+            .or_else(|| self.drop_in_doubt(mission))
+    }
+
+    /// The drop held `mission` did last, where its payload is, or may be, aboard all the same.
+    ///
+    /// It stays in doubt wherever the robot stands, unlike a pick ([`Self::step_in_doubt`]): a
+    /// robot that has left the dock has taken with it what was picked, and what was to be put
+    /// down as well. With the drop kept for done, the work would go on to its end, and the
+    /// order be completed, with the payload on the robot.
+    fn drop_in_doubt(&self, mission: MissionId) -> Option<&Task> {
+        let hold = self.held.get(&mission)?;
+        let live = self.missions.of_id(mission)?;
+        crate::payload_hold::put_down_last(live)
+            .filter(|_| hold.judgement != PayloadJudgement::Absent)
+    }
+
+    /// Whether the payload can be put down once more by `drop`, a drop of `mission` done
+    /// before whose `robot` is not at it any more: the robot is heard, and from where `inputs`
+    /// have it a way leads to a place the world still has. Returns the node to drive to.
+    fn way_back_to(
+        &self,
+        mission: MissionId,
+        robot: Uuid,
+        drop: TaskId,
+        inputs: &[RobotInput],
+    ) -> Option<String> {
+        let world = self.world.as_ref()?;
+        let place = self.find_task(drop.as_uuid())?.target()?;
+        let node = world.place_node(place)?;
+        world
+            .equipment_step(place, TransferDirection::Deliver)
+            .ok()?;
+        let mut heard = inputs.iter().filter(|i| i.heard && !i.silent);
+        let input = heard.find(|i| i.robot_id == robot)?;
+        let delivery = Delivery {
+            drive: None,
+            drop: Some(drop),
+        };
+        self.leads_there(world, mission, delivery, Some(input), node)
+            .then(|| node.to_owned())
     }
 
     /// Holds each mission whose robot has its payload aboard, or may, and keeps refusing the
@@ -342,9 +382,13 @@ impl FleetCore {
     ///   fault or an alarm that keeps work from it, or has refused for
     ///   [`REFUSAL_ALARM_AFTER_MS`], for what puts that step in doubt.
     /// - Its load sensor is against the work, with none aboard to put down or one aboard as it
-    ///   is to pick: once it has said so for as long, and reads no other now. A sensor may
-    ///   read wrong for a moment.
+    ///   is to pick: once it has said so for as long, and does not read otherwise now. A
+    ///   sensor may read wrong for a moment.
     /// - Anything else: once it has refused for [`REFUSAL_HOLD_AFTER_MS`].
+    ///
+    /// Each limit is reached by a refusal and not by the clock ([`Refusal::lasted_ms`]): a
+    /// robot not asked since may take the work by now, and is asked as the limit is reached
+    /// ([`Refusal::is_due`]).
     ///
     /// The last two go by the judgement a withdrawal is refused by ([`Self::may_carry`]), so
     /// that no work is left that the upstream may not end and a person cannot. Whether its
@@ -355,22 +399,20 @@ impl FleetCore {
         refusal: &Refusal,
         input: &RobotInput,
     ) -> Option<bool> {
-        let now = self.clock.sim_time_ms();
-        let lasts = |since_ms: u64, limit_ms: u64| now.saturating_sub(since_ms) >= limit_ms;
         let reason = refusal.reason.as_str();
         let hangs = [PAYLOAD_BETWEEN, LIFT_BETWEEN].contains(&reason);
         let step = self.step_left_in_dock(mission, refusal.robot);
         let unreported = step.is_some_and(Task::is_done_unreported);
         if step.is_some() && (hangs || unreported) {
-            let since_ms = if unreported {
-                refusal.since_ms
+            let lasted_ms = if unreported {
+                refusal.lasted_ms()
             } else {
-                refusal.reason_since_ms
+                refusal.reason_lasted_ms()
             };
             let mut alarms = input.reported_alarms.iter();
             let stopped = input.reported_fault != RobotFaultState::None
                 || alarms.any(ReportedAlarm::refuses_work);
-            let long = !refusal.unasked && lasts(since_ms, REFUSAL_ALARM_AFTER_MS);
+            let long = lasted_ms >= REFUSAL_ALARM_AFTER_MS;
             return (stopped || long).then_some(true);
         }
         let reads_against = match reason {
@@ -378,8 +420,8 @@ impl FleetCore {
             ALREADY_CARRYING => input.reported_load != Some(false),
             _ => false,
         };
-        let by_sensor = reads_against && lasts(refusal.reason_since_ms, REFUSAL_ALARM_AFTER_MS);
-        let long = !refusal.unasked && lasts(refusal.since_ms, REFUSAL_HOLD_AFTER_MS);
+        let by_sensor = reads_against && refusal.reason_lasted_ms() >= REFUSAL_ALARM_AFTER_MS;
+        let long = refusal.lasted_ms() >= REFUSAL_HOLD_AFTER_MS;
         ((by_sensor || long) && self.may_carry(mission).is_some()).then_some(false)
     }
 
@@ -634,7 +676,7 @@ impl FleetCore {
     /// [`HoldError::NotResumable`] for one whose order was withdrawn or is overdue, with no
     /// word since of where its payload goes.
     pub fn resume_held(&mut self, mission: Uuid) -> Result<Uuid, HoldError> {
-        self.resume_from(mission, None)
+        self.resume_from(mission, None, &[])
     }
 
     /// [`Self::resume_held`] from where the payload is: `found` by the person, or else as the
@@ -646,19 +688,25 @@ impl FleetCore {
     /// transfer from there. Where nobody says and it is not known, the step runs again. See
     /// ADR-085.
     ///
-    /// A step that is done and in doubt ([`Self::step_in_doubt`]) is one it stopped in too:
-    /// found elsewhere than it was taken to be, its payload has the step done over, and found
-    /// there, or with nobody saying, the drive goes out again. A payload nobody could identify
-    /// is not waited for once it is to be picked again.
+    /// A step that is done and in doubt ([`Self::step_in_doubt`], [`Self::drop_in_doubt`]) is
+    /// one it stopped in too: found elsewhere than it was taken to be, its payload has the
+    /// step done over, and found there the drive goes out again. With nobody saying, the drive
+    /// goes out again as well, but for a drop whose payload the hold knows to be aboard: that
+    /// is done over. A robot not at its drop any more drives back to it first, as `inputs` have
+    /// it. A payload nobody could identify is not waited for once it is to be picked again.
     ///
     /// # Errors
     /// As [`Self::resume_held`], [`HoldError::PayloadNotAboard`] for a payload found at
-    /// equipment by work that stopped on its way, and [`HoldError::NotMidway`] for one found
-    /// between where [`Self::finishes_midway`] says no.
+    /// equipment by work that stopped on its way, [`HoldError::NotMidway`] for one found
+    /// between where [`Self::finishes_midway`] says no, [`HoldError::PayloadReadAboard`] for
+    /// one found put down that the robot, away from the port, reads aboard, and
+    /// [`HoldError::CannotPutDownThere`] for one to be put down again with no way back there.
+    /// Nothing is changed then.
     pub fn resume_from(
         &mut self,
         mission: Uuid,
         found: Option<PayloadFound>,
+        inputs: &[RobotInput],
     ) -> Result<Uuid, HoldError> {
         let id = MissionId::from_uuid(mission);
         let hold = self.held.get(&id).ok_or(HoldError::NotHeld)?;
@@ -666,7 +714,9 @@ impl FleetCore {
         let said = found.is_some();
         let found = found.or(known.then_some(PayloadFound::OnRobot));
         let midway = found == Some(PayloadFound::Between);
-        let stopped = self.stopped_step(id, robot).map(|step| {
+        let put_down = self.missions.of_id(id);
+        let put_down = put_down.and_then(crate::payload_hold::put_down_last);
+        let stopped = self.stopped_step(id, robot).or(put_down).map(|step| {
             let pick = step.task_type() == "pick";
             let is_done = found.map(|found| found == PayloadFound::where_done(pick));
             (
@@ -687,6 +737,21 @@ impl FleetCore {
         if midway && !self.finishes_midway(id, robot) {
             return Err(HoldError::NotMidway);
         }
+        let off_its_drop = matches!(stopped, Some((_, false, true, _)))
+            && self.step_left_in_dock(id, robot).is_none();
+        if off_its_drop
+            && found == Some(PayloadFound::AtEquipment)
+            && self.loads_read.get(&robot) == Some(&true)
+        {
+            return Err(HoldError::PayloadReadAboard);
+        }
+        let back_to = match over {
+            Some((step, _)) if off_its_drop => {
+                let node = self.way_back_to(id, robot, step, inputs);
+                Some(node.ok_or(HoldError::CannotPutDownThere)?)
+            }
+            _ => None,
+        };
         let done = match (stopped, found) {
             (Some((step, _, false, Some(true))), _) => Some(step.as_uuid()),
             (None, Some(PayloadFound::AtEquipment)) => return Err(HoldError::PayloadNotAboard),
@@ -724,7 +789,7 @@ impl FleetCore {
         }
         // What goes on is the new try of a step done over, and nothing of one that is done.
         let step = match stopped {
-            Some((step, _, true, _)) => over.and_then(|_| self.do_over(id, step)),
+            Some((step, _, true, _)) => over.and_then(|_| self.do_over(id, step, back_to)),
             Some((step, ..)) => Some(step.as_uuid()),
             None => None,
         };
@@ -746,14 +811,28 @@ impl FleetCore {
         Ok(robot)
     }
 
-    /// Has `step` of `mission`, which was taken for done, be done over by a new try. Returns
-    /// that. What was read of the payload, or said of which it is, was of the try before; what
-    /// a person said of it stays with their act in the ledger.
-    fn do_over(&mut self, mission: MissionId, step: TaskId) -> Option<Uuid> {
+    /// Has `step` of `mission`, which was taken for done, be done over by a new try, with a
+    /// drive to `back_to` before it where the robot is not at it any more. Returns that try.
+    /// What was read of the payload, or said of which it is, was of the try before; what a
+    /// person said of it stays with their act in the ledger.
+    fn do_over(
+        &mut self,
+        mission: MissionId,
+        step: TaskId,
+        back_to: Option<String>,
+    ) -> Option<Uuid> {
         let again = self.find_task(step.as_uuid())?.not_done_after_all();
-        let id = again.id().as_uuid();
+        let next = again.id();
+        let id = next.as_uuid();
         self.replace_task(mission, step, again);
         self.task_robot.remove(&step.as_uuid());
+        if let Some(node) = back_to {
+            let record = self.orders.record_of_mission(mission);
+            let extra = record.and_then(|r| r.order().spec().extra_json.as_ref());
+            let drive = drive_to(&node, extra);
+            self.missions
+                .change_tasks(mission, |dag| dag.insert_before(next, drive));
+        }
         tracing::info!(%mission, %step, again = %id, "a step that was taken for done is done over: its payload was found elsewhere");
         Some(id)
     }
@@ -766,8 +845,12 @@ impl FleetCore {
 
     /// Whether `robot` can finish the pick or drop `mission` stopped in with the payload
     /// between it and the equipment: it says it can, and the port's protocol takes that up.
+    /// Not once it has left the port.
     fn finishes_midway(&self, mission: MissionId, robot: Uuid) -> bool {
-        let step = self.stopped_step(mission, robot);
+        let there = |step: &&Task| {
+            step.state() != TaskState::Completed || self.step_in_doubt(mission, robot).is_some()
+        };
+        let step = self.stopped_step(mission, robot).filter(there);
         let work = step.and_then(|step| self.work_at_port(step));
         self.finish_midway.contains(&robot)
             && work.is_some_and(|work| work.protocol.is_some_and(|p| p.body.finish_midway))
@@ -1065,11 +1148,15 @@ impl FleetCore {
 
     /// The drive a held mission would be sent on with, and where it drove to: the
     /// one task left, when it is a drive. A pick or a drop still to come has no
-    /// single leg to send elsewhere.
+    /// single leg to send elsewhere, nor has work whose last drop is in doubt: with that kept
+    /// for done, the fleet would have the payload at the port whatever became of the drive.
     fn redirect_leg(&self, mission: MissionId) -> Option<(TaskId, Option<String>)> {
         let [leg] = self.open_tasks(mission)[..] else {
             return None;
         };
+        if self.drop_in_doubt(mission).is_some() {
+            return None;
+        }
         (leg.task_type() == NAVIGATE).then(|| (leg.id(), leg.target().map(str::to_owned)))
     }
 
@@ -1513,8 +1600,9 @@ impl FleetCore {
     /// wrong. It does not close the hold, which would end the order with its
     /// payload unaccounted for; a person settles that.
     ///
-    /// The reading a robot refused its pick by says nothing: whether what it reads is the
-    /// payload of the order is what a person is to say.
+    /// A reading says nothing to a pick the robot refused for it, or refused without ever
+    /// having started one: whether what it reads is the payload of the order is what a person
+    /// is to say, and taken for that it would have the pick be done.
     pub(super) fn learn_load_of_holds(&mut self, inputs: &[RobotInput]) {
         let read: Vec<(MissionId, Uuid, bool)> = self
             .held
@@ -1530,8 +1618,12 @@ impl FleetCore {
                 let load = robot
                     .reported_load
                     .filter(|_| robot.reported_task.is_none())?;
-                let refused = hold.refused.as_ref().map(|r| r.reason.as_str());
-                if load && refused == Some(ALREADY_CARRYING) {
+                let no_word = |refused: &RefusedWork| {
+                    let live = self.missions.of_id(*mission);
+                    refused.reason == ALREADY_CARRYING
+                        || live.is_some_and(crate::payload_hold::has_yet_to_pick)
+                };
+                if load && hold.refused.as_ref().is_some_and(no_word) {
                     return None;
                 }
                 (load != known).then_some((*mission, hold.robot, load))
@@ -1742,7 +1834,8 @@ impl FleetCore {
     /// goes on by itself where the payload is still aboard by evidence the site takes
     /// ([`Self::still_aboard`]) and its next step is safe to start unseen
     /// ([`goes_on_alone`](crate::payload_hold::goes_on_alone)), the step before not in doubt
-    /// ([`Self::step_in_doubt`]); any other waits for a person. So does work its robot kept
+    /// ([`Self::step_in_doubt`], [`Self::drop_in_doubt`]: that the payload is aboard is
+    /// against a drop, and not for it); any other waits for a person. So does work its robot kept
     /// refusing: sent again by itself it would be refused and held again, and nobody would
     /// have the time to see to it.
     ///
@@ -1777,6 +1870,7 @@ impl FleetCore {
                 found.is_some_and(crate::payload_hold::goes_on_alone)
                     && !refused
                     && self.step_in_doubt(mission, hold.robot).is_none()
+                    && self.drop_in_doubt(mission).is_none()
             };
             if aboard && next_is_safe() {
                 alone.insert(mission);

@@ -91,7 +91,7 @@ fn settle_ports(core: &mut FleetCore) {
     core.world = Some(world.with_protocols(vec![pinned("radio"), gives]));
 }
 
-fn wider_core(on_cancel: LadenCancel) -> FleetCore {
+pub(in crate::fleet_core) fn wider_core(on_cancel: LadenCancel) -> FleetCore {
     let mut core = core_of(on_cancel, true);
     settle_ports(&mut core);
     core
@@ -105,7 +105,7 @@ fn run() -> Run {
     run_of(LadenCancel::RefuseContinue, &PICK_AND_DROP)
 }
 
-fn key() -> OrderKey {
+pub(in crate::fleet_core) fn key() -> OrderKey {
     OrderKey::External {
         source: OrderSource::Mes,
         external_id: ORDER.to_owned(),
@@ -171,7 +171,7 @@ fn ends_at(run: &mut Run, place: &str) -> OrderStatusReport {
     panic!("the order does not end: {:?}", run.core.held());
 }
 
-fn completes_at(run: &mut Run, place: &str) {
+pub(in crate::fleet_core) fn completes_at(run: &mut Run, place: &str) {
     let end = ends_at(run, place);
     assert_eq!(end.state, HostOrderState::Completed);
     assert_eq!(end.end_reason, None);
@@ -569,7 +569,7 @@ fn a_withdrawn_order_a_person_says_is_dropped_ends_withdrawn() {
     run.tick();
     let mission = run.mission();
     let found = Some(crate::payload_hold::PayloadFound::AtEquipment);
-    assert_eq!(run.core.resume_from(mission, found), Ok(run.robot));
+    assert_eq!(run.core.resume_from(mission, found, &[]), Ok(run.robot));
     run.tick();
     let end = run.host.status_of(ORDER).expect("a report");
     assert_eq!(end.state, HostOrderState::Cancelled);

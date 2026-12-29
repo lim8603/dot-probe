@@ -521,7 +521,7 @@ fn held_missions_doc() {}
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 404, description = "The mission is not held", body = ErrorBody),
         (status = 400, description = "Not a place a payload can be found at", body = ErrorBody),
-        (status = 409, description = "Withdrawn or overdue, with no word of where its payload goes, or found off the robot by work that carries it: settle it instead", body = ErrorBody),
+        (status = 409, description = "Withdrawn or overdue, with no word of where its payload goes, or found off the robot by work that carries it: settle it instead. Or the payload of a drop that was taken for done is aboard and cannot be put down there again, or is said to be put down while the robot, away from the port, reads it aboard", body = ErrorBody),
         (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]

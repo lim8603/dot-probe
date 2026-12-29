@@ -403,7 +403,7 @@ impl FleetCore {
     /// Whether a way leads to `node` for the robot of `input` with `mission`'s payload: from
     /// the node its course may be changed at while it drives, from where it stands once the
     /// payload is aboard, and before that from where it works last.
-    fn leads_there(
+    pub(super) fn leads_there(
         &self,
         world: &WorldContext,
         mission: MissionId,
@@ -721,4 +721,4 @@ const fn host_kind(kind: StepKind) -> probe_host_interface::HostStepKind {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

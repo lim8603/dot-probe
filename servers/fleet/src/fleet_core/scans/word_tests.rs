@@ -1010,7 +1010,9 @@ fn a_reading_of_the_try_a_person_found_done_counts() {
         run.reads = Some(reading(pick, read));
         fails_at(&mut run, TransferPhase::After, PayloadHolder::Robot);
         let mission = run.mission();
-        let resumed = run.core.resume_from(mission, Some(PayloadFound::OnRobot));
+        let resumed = run
+            .core
+            .resume_from(mission, Some(PayloadFound::OnRobot), &[]);
         assert_eq!(resumed.is_err(), held, "{resumed:?}");
         run.tick();
         assert_eq!(run.core.held().len(), usize::from(held));
@@ -1037,7 +1039,9 @@ fn a_pick_done_without_the_reading_it_asked_for_waits_for_the_id() {
         }
         run.hears();
         let mission = run.mission();
-        let resumed = run.core.resume_from(mission, Some(PayloadFound::OnRobot));
+        let resumed = run
+            .core
+            .resume_from(mission, Some(PayloadFound::OnRobot), &[]);
         resumed.expect("a person says so");
         let decision = run.tick();
         assert!(!sets_out_for_the_destination(&run, &decision));
@@ -1081,7 +1085,9 @@ fn said_aboard_and_unread() -> Run {
     on_the_pick(&mut run);
     fails_at(&mut run, TransferPhase::During, PayloadHolder::Unknown);
     let mission = run.mission();
-    let resumed = run.core.resume_from(mission, Some(PayloadFound::OnRobot));
+    let resumed = run
+        .core
+        .resume_from(mission, Some(PayloadFound::OnRobot), &[]);
     resumed.expect("a person says so");
     for _ in 0..2 {
         refuses(&mut run);
@@ -1096,6 +1102,37 @@ fn refuses(run: &mut Run) {
         let reason = "equipment: the payload may hang";
         run.core.refuse_dispatch(sent.task_uuid, run.robot, reason);
     }
+}
+
+/// Work held because its robot keeps refusing it takes up what was read of its payload as any
+/// hold does: the site has a wrong one stop from then on, and a person sends it elsewhere.
+#[test]
+fn a_wrong_payload_stops_work_held_for_a_refusal() {
+    let mut run = running(&PICK_AND_DROP);
+    run.core
+        .set_site_policy(policy(OnMismatch::CarryOn, LadenCancel::default()));
+    let pick = on_the_pick(&mut run);
+    run.reads = Some(reading(pick, WRONG));
+    run.does_it();
+    for _ in 0..=70 {
+        run.core.clock.advance(900).expect("it runs");
+        refuses(&mut run);
+    }
+    assert_eq!(hold(&run).cause, EndReason::TaskFailed);
+    assert!(hold(&run).refused.is_some());
+    assert!(!hold(&run).is_wrong(), "the site carries it on");
+
+    run.core
+        .set_site_policy(policy(OnMismatch::Wait, LadenCancel::default()));
+    refuses(&mut run);
+    let mission = run.mission();
+    let resumed = run.core.resume_held(mission);
+    assert_eq!(resumed, Err(HoldError::PayloadMismatched));
+    for _ in 0..3 {
+        refuses(&mut run);
+    }
+    redirects(&mut run, "P-NEW").expect("sent on");
+    ends_wrong_at(&mut run, "P-NEW");
 }
 
 /// Found at the equipment after all, there is no payload aboard to name: the pick goes out
@@ -1113,14 +1150,14 @@ fn an_unread_payload_found_at_the_equipment_after_all_is_picked_and_read_again()
         assert_eq!(row.stopped_in.as_deref(), Some("pick"));
         assert!(row.can_resume);
         for found in [None, Some(PayloadFound::OnRobot)] {
-            let refused = run.core.resume_from(mission, found);
+            let refused = run.core.resume_from(mission, found, &[]);
             assert_eq!(refused, Err(HoldError::PayloadUnread));
         }
         assert!(hold(&run).unread);
 
         run.hears();
         let found = Some(PayloadFound::AtEquipment);
-        assert_eq!(run.core.resume_from(mission, found), Ok(run.robot));
+        assert_eq!(run.core.resume_from(mission, found, &[]), Ok(run.robot));
         let told = run.hears().pop().expect("the upstream is told");
         let not_scanned = identity(NAMED, None, HostIdentityState::NotScanned);
         assert_eq!(told.payload_identity, not_scanned);
@@ -1147,7 +1184,7 @@ fn an_unread_payload_on_its_way_to_wait_is_not_picked_again() {
     assert_eq!((row.stopped_in, row.can_resume), (None, false));
     let mission = run.mission();
     let found = Some(PayloadFound::AtEquipment);
-    let refused = run.core.resume_from(mission, found);
+    let refused = run.core.resume_from(mission, found, &[]);
     assert_eq!(refused, Err(HoldError::PayloadUnread));
     run.stands_held_at_the_wait_node();
 }
@@ -1166,7 +1203,7 @@ fn a_wrong_payload_found_at_the_equipment_after_all_is_settled() {
     assert!(!entered.went_on);
     let before = run.core.missions()[0].clone();
     for found in [PayloadFound::AtEquipment, PayloadFound::OnRobot] {
-        let refused = run.core.resume_from(mission, Some(found));
+        let refused = run.core.resume_from(mission, Some(found), &[]);
         assert_eq!(refused, Err(HoldError::PayloadMismatched));
     }
     assert_eq!(run.core.missions()[0], before);

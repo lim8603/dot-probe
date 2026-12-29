@@ -40,6 +40,8 @@ pub const PAYLOAD_ID_UNREAD: &str = "fleet.payload_id_unread";
 pub const NO_PAYLOAD_ID_AWAITED: &str = "fleet.no_payload_id_awaited";
 /// The held work carries on a payload a person found off the robot.
 pub const PAYLOAD_NOT_ABOARD: &str = "fleet.payload_not_aboard";
+/// The payload a person found put down is read aboard the robot, away from the port.
+pub const PAYLOAD_READ_ABOARD: &str = "fleet.payload_read_aboard";
 /// The robot, or the protocol of the port, does not finish a transfer from midway.
 pub const TRANSFER_NOT_MIDWAY: &str = "fleet.transfer_not_midway";
 /// More than one drive is left, so there is no single leg to send elsewhere.
@@ -111,6 +113,7 @@ pub const ALL: &[&str] = &[
     PAYLOAD_ID_UNREAD,
     NO_PAYLOAD_ID_AWAITED,
     PAYLOAD_NOT_ABOARD,
+    PAYLOAD_READ_ABOARD,
     TRANSFER_NOT_MIDWAY,
     MISSION_NOT_REDIRECTABLE,
     UNKNOWN_PLACE,

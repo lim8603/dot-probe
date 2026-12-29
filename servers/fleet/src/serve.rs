@@ -5380,6 +5380,7 @@ fn hold_refusal(error: crate::payload_hold::HoldError) -> AxumResponse {
         HoldError::PayloadUnread => (StatusCode::CONFLICT, codes::PAYLOAD_ID_UNREAD),
         HoldError::NoIdAwaited => (StatusCode::CONFLICT, codes::NO_PAYLOAD_ID_AWAITED),
         HoldError::PayloadNotAboard => (StatusCode::CONFLICT, codes::PAYLOAD_NOT_ABOARD),
+        HoldError::PayloadReadAboard => (StatusCode::CONFLICT, codes::PAYLOAD_READ_ABOARD),
         HoldError::NotMidway => (StatusCode::CONFLICT, codes::TRANSFER_NOT_MIDWAY),
         HoldError::NotRedirectable => (StatusCode::CONFLICT, codes::MISSION_NOT_REDIRECTABLE),
         HoldError::UnknownPlace => (StatusCode::BAD_REQUEST, codes::UNKNOWN_PLACE),

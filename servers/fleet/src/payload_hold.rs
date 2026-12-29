@@ -586,6 +586,11 @@ pub enum HoldError {
     /// The work left carries on a payload a person found off the robot.
     #[error("the payload is not aboard for the work that is left; settle it instead")]
     PayloadNotAboard,
+    /// A person found the payload put down, and the robot, away from the port, reads it aboard.
+    #[error(
+        "the robot's load sensor reads a payload aboard; have the drop done again, or settle it"
+    )]
+    PayloadReadAboard,
     /// A person found the payload stuck between the robot and the equipment, and the robot
     /// or the port's protocol does not finish a transfer from there.
     #[error(
@@ -769,6 +774,32 @@ pub(crate) fn stopped_handover(mission: &Mission, refused: bool) -> Option<&Task
         .find(|t| t.state() != TaskState::Completed)?;
     let went_out = next.state() != TaskState::Pending || next.went_out_before();
     ((went_out || refused) && HANDOVER_STEPS.contains(&next.task_type())).then_some(next)
+}
+
+/// Whether a pick that never went out is what `mission` is to do next: what its robot reads
+/// aboard is then not known to be of its order.
+pub(crate) fn has_yet_to_pick(mission: &Mission) -> bool {
+    let ordered = in_order(mission);
+    let next = ordered.iter().find(|t| t.state() != TaskState::Completed);
+    next.is_some_and(|step| {
+        step.task_type() == "pick" && step.state() == TaskState::Pending && !step.went_out_before()
+    })
+}
+
+/// The drop `mission` did last, where it is not to pick or drop anything next: its payload is
+/// aboard only if that drop was not done after all.
+pub(crate) fn put_down_last(mission: &Mission) -> Option<&Task> {
+    let ordered = in_order(mission);
+    let next = ordered
+        .iter()
+        .position(|t| t.state() != TaskState::Completed)
+        .unwrap_or(ordered.len());
+    let hands_over = |t: &&Task| HANDOVER_STEPS.contains(&t.task_type());
+    if ordered.get(next).is_some_and(hands_over) {
+        return None;
+    }
+    let last = ordered[..next].iter().rev().copied().find(hands_over)?;
+    (last.task_type() == "drop").then_some(last)
 }
 
 /// The pick or drop done last, where the drive right after it is what `mission` is to do next.

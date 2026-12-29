@@ -2527,7 +2527,8 @@ impl FleetRuntime {
         found: Option<crate::payload_hold::PayloadFound>,
     ) -> Result<HeldAct<Uuid>, crate::payload_hold::HoldError> {
         let (order, cause) = self.held_order(mission)?;
-        let robot = self.core.resume_from(mission, found)?;
+        let inputs = self.robot_states();
+        let robot = self.core.resume_from(mission, found, &inputs)?;
         self.reset_breaker(robot).await;
         Ok(HeldAct {
             result: robot,

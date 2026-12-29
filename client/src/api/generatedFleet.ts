@@ -2073,9 +2073,11 @@ export interface components {
             /**
              * @description The step it stopped in, `pick` or `drop`: `/resume` may be told where its payload is.
              *     Absent where it stopped on a drive, or before that step went out, unless the robot kept
-             *     refusing it. Also a step that is done, while its robot does not come out of the dock on the drive after it: a person said
-             *     so, the fleet took it to be, or the robot said so and then that its payload may be
-             *     between it and the port. `/resume` may be told otherwise.
+             *     refusing it. Also a step that is done, while its robot does not come out of the dock on
+             *     the drive after it: a person said so, the fleet took it to be, or the robot said so and
+             *     then that its payload may be between it and the port. A `drop` stays named once the
+             *     robot is out of the dock: its payload may be aboard all the same. `/resume` may be told
+             *     otherwise.
              */
             stopped_in?: string | null;
             /**
@@ -2338,7 +2340,7 @@ export interface components {
          * @description The code of a message worded in the operator's language. See ADR-076.
          * @enum {string}
          */
-        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.mission_not_resumable" | "fleet.payload_mismatched" | "fleet.payload_id_unread" | "fleet.no_payload_id_awaited" | "fleet.payload_not_aboard" | "fleet.transfer_not_midway" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.payload_not_confirmed_aboard" | "fleet.cannot_put_down_there" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.link_drop_gap_over_offline" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
+        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.mission_not_resumable" | "fleet.payload_mismatched" | "fleet.payload_id_unread" | "fleet.no_payload_id_awaited" | "fleet.payload_not_aboard" | "fleet.payload_read_aboard" | "fleet.transfer_not_midway" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.payload_not_confirmed_aboard" | "fleet.cannot_put_down_there" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.link_drop_gap_over_offline" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
         /** @description One active mission, as the console's mission lane lists it. */
         MissionLive: {
             /**
@@ -2937,7 +2939,8 @@ export interface components {
          *     the transfer from there, where `can_finish_midway` says so. Left out, the fleet goes by
          *     what it knows, and runs the step again where it does not know. A step that is done is done
          *     over where the payload is found elsewhere than it was taken to be, for as long as
-         *     `stopped_in` names it.
+         *     `stopped_in` names it. A robot that has left such a drop goes back to the port first, and
+         *     is not resumed where it cannot.
          */
         ResumeHeldMission: {
             payload?: null | components["schemas"]["PayloadFound"];
@@ -5212,7 +5215,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Withdrawn or overdue, with no word of where its payload goes, or found off the robot by work that carries it: settle it instead */
+            /** @description Withdrawn or overdue, with no word of where its payload goes, or found off the robot by work that carries it: settle it instead. Or the payload of a drop that was taken for done is aboard and cannot be put down there again, or is said to be put down while the robot, away from the port, reads it aboard */
             409: {
                 headers: {
                     [name: string]: unknown;
