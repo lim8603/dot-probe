@@ -26,6 +26,22 @@ export function hasWrongPayload(row: Pick<HeldMission, 'cause' | 'outcome'>): bo
   return row.cause === 'payload_mismatch' || row.outcome === 'payload_mismatch';
 }
 
+/** What came of an identifier a person entered, as far as the console can tell. */
+export type EnteredResult = 'match' | 'waits' | 'carried' | 'mismatch';
+
+/**
+ * What came of an identifier just entered for `missionId`, by the rows held right after it; null where
+ * they could not be read. The fleet's answer does not say: a payload that is not the order's either
+ * waits for a place or, where the site has it so, is carried on.
+ */
+export function enteredResult(ordered: boolean, missionId: string, held: readonly HeldMission[] | null): EnteredResult {
+  if (ordered) return 'match';
+  if (held === null) return 'mismatch';
+  const row = held.find((r) => r.mission_id === missionId);
+  if (!row) return 'carried';
+  return hasWrongPayload(row) ? 'waits' : 'mismatch';
+}
+
 /** The longest identifier the fleet takes, in characters. */
 export const MAX_PAYLOAD_ID_CHARS = 100;
 

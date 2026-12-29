@@ -7,13 +7,15 @@ import { WarningAmber as WarningIcon } from '../../components/icons';
 import { fontFamily, fs } from '../../theme/tokens';
 import type { HeldMission } from './heldApi';
 import { isOrdered, payloadIdRefusal } from './payloadIdentity';
+import { useOnMismatch } from './useOnMismatch';
 
 /**
  * A person reads the label of the payload aboard and enters what it says, where the robot could not.
  *
  * The order's identifier is not shown: the check is worth something only while the person reads the
  * label rather than the screen. One that differs is not sent at once. The fleet takes it for good, and
- * the order then fails, so a slip of the hand is caught by asking for a second look at the label.
+ * by its policy the order may fail for it, so a slip of the hand is caught by asking for a second look
+ * at the label.
  */
 export default function EnterPayloadIdDialog({
   row,
@@ -37,6 +39,7 @@ export default function EnterPayloadIdDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
+  const onMismatch = useOnMismatch();
 
   const refusal = payloadIdRefusal(t, typed);
   const why = refusal ?? (differs && !looked ? t('payloadId.lookFirst') : null);
@@ -102,7 +105,7 @@ export default function EnterPayloadIdDialog({
       {differs && (
         <>
           <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-payload-id-differs>
-            {t('payloadId.differs')}
+            {`${t('payloadId.differs')} ${t(`payloadId.then.${onMismatch ?? 'unknown'}`)}`}
           </Alert>
           <FormControlLabel
             data-payload-id-looked
