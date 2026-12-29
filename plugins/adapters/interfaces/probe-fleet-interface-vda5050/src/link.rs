@@ -88,6 +88,8 @@ const CLEAR_AFTER: usize = 10;
 const CLEAR_ANYWAY: usize = 100;
 /// Finished tasks the robot's reports go on naming.
 const FINISHED_KEPT: usize = 8;
+/// Orders that ended other than well whose end is not told again.
+const GIVEN_UP_KEPT: usize = 8;
 /// The longest time between two orders that a robot is granted, whatever its factsheet
 /// says: with a longer one every robot behind it would stand that long at each release.
 const ORDERS_APART_AT_MOST: Duration = Duration::from_mins(1);
@@ -427,8 +429,9 @@ pub struct RobotLink {
     stands_for_traffic: bool,
     /// Since when the robot is asked to leave traffic's pause and has not.
     go_since: Option<Instant>,
-    /// The order that ended last other than well.
-    given_up: Option<String>,
+    /// The orders that ended last other than well, the latest last. More than one: a robot
+    /// that never got the orders after the one it gave up names that one still.
+    given_up: VecDeque<String>,
     /// Where a person last said the robot stands, until it answers.
     given: Option<Given>,
     /// The order the fleet called off when the robot had let it go, and nobody had been
@@ -510,7 +513,7 @@ impl RobotLink {
             hold_since: None,
             stands_for_traffic: false,
             go_since: None,
-            given_up: None,
+            given_up: VecDeque::new(),
             given: None,
             called_off: None,
             orders_sent: 0,
@@ -767,7 +770,7 @@ impl RobotLink {
     fn told_end_of(&self, order_id: &str) -> bool {
         let past = self.past.as_ref();
         past.is_some_and(|past| past.order.id() == order_id)
-            || self.given_up.as_deref() == Some(order_id)
+            || self.is_given_up(order_id)
             || crate::order::task_of(order_id)
                 .is_some_and(|(task, _)| self.finished.contains(&task))
     }
@@ -797,14 +800,14 @@ impl RobotLink {
     /// Reads how the order the robot still names ended while no fleet ran, so that no order
     /// here told of it.
     fn read_end_unheard(&mut self, state: &State, taken_over: bool, out: &mut Vec<Out>) {
-        if self.job.is_none() && self.given_up.as_ref() != Some(&state.order_id) {
+        if self.job.is_none() && !self.is_given_up(&state.order_id) {
             if let Some(task) = finished_in(state) {
                 self.note_finished(task);
                 self.note_picked_unheard(state, task);
             } else if let Some((task_id, attempt, how)) = cut_short_in(state)
                 && !self.finished.contains(&task_id)
             {
-                self.given_up = Some(state.order_id.clone());
+                self.note_given_up(&state.order_id);
                 let called_off = self.called_off.take_if(|id| *id == state.order_id);
                 let error = if self.stopped() {
                     EMERGENCY_STOP
@@ -1368,25 +1371,31 @@ impl RobotLink {
             Outcome::Dropped => Some(PATH_DROPPED.to_owned()),
         };
         let (robot_id, task_id, attempt) = (self.robot_id, job.task, job.attempt);
-        self.given_up = ended.is_some().then(|| job.order.id().to_owned());
+        let order_id = job.order.id().to_owned();
         if ended.is_none() && job.order.does(PICK) {
             self.picked = Some(Picked {
-                order_id: job.order.id().to_owned(),
+                order_id: order_id.clone(),
                 task: task_id,
                 attempt,
             });
         }
         self.end_job(now);
         match ended {
-            None => self.note_finished(task_id),
-            Some(error) => out.push(Out::Event(RobotTaskEvent::TaskFailed {
-                robot_id,
-                task_id,
-                error,
-                handshake: None,
-                door: None,
-                attempt,
-            })),
+            None => {
+                self.given_up.retain(|id| *id != order_id);
+                self.note_finished(task_id);
+            }
+            Some(error) => {
+                self.note_given_up(&order_id);
+                out.push(Out::Event(RobotTaskEvent::TaskFailed {
+                    robot_id,
+                    task_id,
+                    error,
+                    handshake: None,
+                    door: None,
+                    attempt,
+                }));
+            }
         }
     }
 
@@ -1418,6 +1427,23 @@ impl RobotLink {
                 attempt,
             });
         }
+    }
+
+    fn is_given_up(&self, order_id: &str) -> bool {
+        self.given_up.iter().any(|id| id == order_id)
+    }
+
+    /// Keeps that the order of this id ended other than well. The one the robot last named
+    /// stays, however many ended since: its end is the one the robot's reports go on telling.
+    fn note_given_up(&mut self, order_id: &str) {
+        self.given_up.retain(|id| id != order_id);
+        if self.given_up.len() == GIVEN_UP_KEPT {
+            let named = self.state.as_ref().map(|state| state.order_id.as_str());
+            let mut kept = self.given_up.iter();
+            let oldest = kept.position(|id| Some(id.as_str()) != named);
+            self.given_up.remove(oldest.unwrap_or_default());
+        }
+        self.given_up.push_back(order_id.to_owned());
     }
 
     fn note_finished(&mut self, task: Uuid) {
@@ -1729,7 +1755,7 @@ impl RobotLink {
     /// drives by a person's hand: its end is told once it stands.
     fn let_go_untold(&self, task: Uuid) -> Option<String> {
         let state = self.state.as_ref().filter(|_| self.job.is_none())?;
-        let untold = self.given_up.as_ref() != Some(&state.order_id)
+        let untold = !self.is_given_up(&state.order_id)
             && !self.finished.contains(&task)
             && cut_short_once_still(state).is_some_and(|(gone, ..)| gone == task);
         untold.then(|| state.order_id.clone())
