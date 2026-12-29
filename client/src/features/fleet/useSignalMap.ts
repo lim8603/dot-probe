@@ -1,14 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { currentFleetToken } from '../../api/client';
 import { fleetFailureOf, type FleetFailure } from './fleetRest';
-import {
-  fetchSignalDrops,
-  fetchSignalMap,
-  type SignalCells,
-  type SignalDrops,
-  type SignalPeriod,
-  type SignalZones,
-} from './signalMap';
+import { fetchSignalMap, type SignalMap, type SignalPeriod } from './signalMap';
 
 /** How soon a failed read is tried again. */
 const RETRY_MS = 30_000;
@@ -18,9 +11,8 @@ const SOONEST_MS = 60_000;
 interface Read {
   /** What was asked for; an answer to anything else is not shown. */
   of: string;
-  cells: SignalCells | null;
-  zones: SignalZones | null;
-  drops: SignalDrops | null;
+  /** The newest map read; null until one is. */
+  map: SignalMap | null;
   failure: FleetFailure | null;
 }
 
@@ -52,19 +44,14 @@ export function useSignalMap({
       try {
         const token = currentFleetToken();
         if (!token) throw new Error('no session');
-        const [map, drops] = await Promise.all([
-          fetchSignalMap(days, token, abort.signal),
-          withDrops ? fetchSignalDrops(days, token, abort.signal) : null,
-        ]);
+        const map = await fetchSignalMap(days, withDrops, token, abort.signal);
         if (abort.signal.aborted) return;
-        setRead({ of, ...map, drops, failure: null });
-        next = Math.max(SOONEST_MS, map.cells.window.every_secs * 1000);
+        setRead({ of, map, failure: null });
+        next = Math.max(SOONEST_MS, map.everySecs * 1000);
       } catch (error) {
         if (abort.signal.aborted) return;
         const failure: FleetFailure = currentFleetToken() ? fleetFailureOf(error) : { kind: 'noSession' };
-        setRead((before) =>
-          before?.of === of ? { ...before, failure } : { of, cells: null, zones: null, drops: null, failure },
-        );
+        setRead((before) => (before?.of === of ? { ...before, failure } : { of, map: null, failure }));
       }
       timer = window.setTimeout(() => void load(), next);
     };

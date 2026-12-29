@@ -19,40 +19,59 @@ export type SignalPeriod = (typeof SIGNAL_PERIODS)[number];
 /** The media in the order they are offered; one that robots do not name comes last. */
 const MEDIA = ['wifi', 'cellular', 'unknown'] as const satisfies readonly SignalMedium[];
 
+/** What the fleet has of one medium over the days asked for. */
+export interface MediumMap {
+  medium: SignalMedium;
+  cells: SignalCells;
+  zones: SignalZones;
+  /** The newest gaps in the robots' reports; null while they are not to be shown. */
+  drops: SignalDrops | null;
+}
+
+export interface SignalMap {
+  /** How often the fleet adds to the map, in seconds. */
+  everySecs: number;
+  /** The media heard, in the order they are offered. */
+  media: MediumMap[];
+}
+
 async function read<T>(path: string, token: string, signal: AbortSignal): Promise<T> {
   return (await (await fleetRequest(path, token, { signal })).json()) as T;
 }
 
-/** The cells and the dead zones of the last `days`, of every medium: which one is shown is picked here. */
+/**
+ * The map of the last `days`, each medium asked for on its own. They are never drawn together: each has
+ * thresholds of its own, and a place has a cell for each. An answer over all of them tells since when
+ * any was heard, and its limits leave out the cells and drops of one for those of another.
+ */
 export async function fetchSignalMap(
   days: SignalPeriod,
+  withDrops: boolean,
   token: string,
   signal: AbortSignal,
-): Promise<{ cells: SignalCells; zones: SignalZones }> {
-  const [cells, zones] = await Promise.all([
-    read<SignalCells>(`/signal/cells?days=${days}`, token, signal),
-    read<SignalZones>(`/signal/zones?days=${days}`, token, signal),
-  ]);
-  return { cells, zones };
-}
-
-/** The newest gaps in the robots' reports of the last `days`. */
-export function fetchSignalDrops(days: SignalPeriod, token: string, signal: AbortSignal): Promise<SignalDrops> {
-  return read<SignalDrops>(`/signal/drops?days=${days}`, token, signal);
-}
-
-/**
- * The media the map has cells of. They are never drawn together: each has thresholds of its own, and
- * a place has a cell for each.
- */
-export function mediaOf(cells: SignalCells | null): SignalMedium[] {
-  const seen = new Set(cells?.cells.map((cell) => cell.medium));
-  return MEDIA.filter((medium) => seen.has(medium));
+): Promise<SignalMap> {
+  const ask = <T>(kind: string, medium: SignalMedium) =>
+    read<T>(`/signal/${kind}?days=${days}&medium=${medium}`, token, signal);
+  const answers = await Promise.all(
+    MEDIA.map(async (medium) => ({ medium, cells: await ask<SignalCells>('cells', medium) })),
+  );
+  const media = await Promise.all(
+    answers
+      .filter(({ cells }) => cells.total_cells > 0)
+      .map(async ({ medium, cells }) => {
+        const [zones, drops] = await Promise.all([
+          ask<SignalZones>('zones', medium),
+          withDrops ? ask<SignalDrops>('drops', medium) : null,
+        ]);
+        return { medium, cells, zones, drops };
+      }),
+  );
+  return { everySecs: answers[0].cells.window.every_secs, media };
 }
 
 /** The medium shown: the one picked while the map has it, else the first it has. */
-export function mediumShown(media: readonly SignalMedium[], picked: SignalMedium | null): SignalMedium | null {
-  return picked && media.includes(picked) ? picked : (media[0] ?? null);
+export function mediumShown(media: readonly MediumMap[], picked: SignalMedium | null): MediumMap | null {
+  return media.find(({ medium }) => medium === picked) ?? media[0] ?? null;
 }
 
 /** What two zones are told apart by: their box, one medium being shown at a time. */

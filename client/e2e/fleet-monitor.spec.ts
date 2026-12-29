@@ -3862,15 +3862,14 @@ test('monitor order tab - an order whose work was given out again says how often
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/given-again.png` });
 });
 
+/** When each medium of {@link stubSignalMap} was first heard. */
+const HEARD_SINCE = { wifi: 1_699_500_000_000, cellular: 1_699_900_000_000 };
+
 /** The answers of the signal map: a dead block, a cell of each other grade, and a second medium. */
 async function stubSignalMap(page: Page, asked: string[] = []) {
   const cell = (x: number, y: number, grade: string, medium = 'wifi') => ({
     x, y, grade, medium, samples: 60, drops: 0, drop_ms: 0, last_ms: 1_700_000_000_000, low_dbm: -70, median_dbm: -60,
   });
-  const window = {
-    cell_m: 2, days: 7, every_secs: 600, from_ms: 1_699_000_000_000, last_ms: 1_700_000_000_000,
-    observed_since_ms: 1_699_500_000_000, map_id: 'm',
-  };
   const cells = [
     ...[21, 23, 25].flatMap((x) => [29, 31].map((y) => cell(x, y, 'dead'))),
     cell(27, 29, 'bad'), cell(27, 31, 'weak'), cell(29, 29, 'good'), cell(29, 31, 'unknown'),
@@ -3886,10 +3885,18 @@ async function stubSignalMap(page: Page, asked: string[] = []) {
     const url = new URL(route.request().url());
     asked.push(url.pathname + url.search);
     const kind = url.pathname.split('/').at(-1);
+    // As the fleet answers: of the medium asked for, or of all of them when none is.
+    const medium = url.searchParams.get('medium');
+    const told = <T extends { medium: string }>(all: T[]) => all.filter((one) => medium === null || one.medium === medium);
+    const since = Object.entries(HEARD_SINCE).filter(([heard]) => medium === null || heard === medium).map(([, at]) => at);
+    const window = {
+      cell_m: 2, days: 7, every_secs: 600, from_ms: 1_699_000_000_000, map_id: 'm',
+      last_ms: since.length ? 1_700_000_000_000 : null, observed_since_ms: since.length ? Math.min(...since) : null,
+    };
     const body =
-      kind === 'cells' ? { cells, total_cells: cells.length, window }
-      : kind === 'zones' ? { zones, total_zones: 2, window }
-      : { days: 7, from_ms: 0, more: false, drops: [drop] };
+      kind === 'cells' ? { cells: told(cells), total_cells: told(cells).length, window }
+      : kind === 'zones' ? { zones: told(zones), total_zones: told(zones).length, window }
+      : { days: 7, from_ms: 0, more: false, drops: told([drop]) };
     return route.fulfill({ json: body, headers: { 'access-control-allow-origin': '*' } });
   });
 }
@@ -3908,8 +3915,13 @@ test('monitor map - the signal map is off until asked for, tells its grades apar
   await page.locator('[data-signal-toggle]').click();
   await page.keyboard.press('Escape');
   const said = ko.signalMap;
-  await expect(card.locator('[data-signal-since]')).toContainText('부터 모음 · 10분마다 더해짐');
-  expect(asked.sort()).toEqual(['/signal/cells?days=7', '/signal/zones?days=7']);
+  const since = card.locator('[data-signal-since]');
+  await expect(since).toContainText('부터 모음 · 10분마다 더해짐');
+  await expect(since).toHaveAttribute('data-signal-since', String(HEARD_SINCE.wifi));
+  expect(asked.sort()).toEqual([
+    ...['cellular', 'unknown', 'wifi'].map((medium) => `/signal/cells?days=7&medium=${medium}`),
+    ...['cellular', 'wifi'].map((medium) => `/signal/zones?days=7&medium=${medium}`),
+  ]);
   // Every grade has its word beside its mark, and a place no robot was in is told from a weak one.
   await expect(card.locator('[data-signal-legend]')).toHaveText(Object.values({ good: said.grade.good, weak: said.grade.weak, bad: said.grade.bad, dead: said.grade.dead, unknown: said.grade.unknown }));
   await expect(card.getByText(said.bare)).toBeVisible();
@@ -3927,13 +3939,19 @@ test('monitor map - the signal map is off until asked for, tells its grades apar
   await card.getByRole('button', { name: said.media.cellular }).click();
   await expect(zones).toHaveCount(0);
   await expect(card.getByText(said.noZones)).toBeVisible();
+  // Since when the one shown was heard, not the one heard first.
+  await expect(since).toHaveAttribute('data-signal-since', String(HEARD_SINCE.cellular));
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/signal-cellular.png` });
 
   // Where reports broke off is asked for only when it is to be shown.
   await card.getByRole('button', { name: said.media.wifi }).click();
   await card.getByRole('checkbox').check();
-  await expect.poll(() => asked.filter((path) => path.startsWith('/signal/drops')).length).toBe(1);
+  await expect.poll(() => asked.filter((path) => path.startsWith('/signal/drops')).sort()).toEqual([
+    '/signal/drops?days=7&medium=cellular',
+    '/signal/drops?days=7&medium=wifi',
+  ]);
   await card.getByRole('button', { name: '30일', exact: true }).click();
-  await expect.poll(() => asked).toContain('/signal/cells?days=30');
+  await expect.poll(() => asked).toContain('/signal/cells?days=30&medium=wifi');
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/signal-drops.png` });
 
   // Folded, the card uncovers the map and the marks stay on it.
