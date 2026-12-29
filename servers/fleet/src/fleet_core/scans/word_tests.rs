@@ -1155,6 +1155,33 @@ fn a_robot_that_stays_in_the_dock_is_offered_its_work_once_the_payload_is_known(
     assert!(row.can_resume);
 }
 
+/// Once the hold is over, whoever ended it, the robot is not offered the move to a wait node it
+/// did not take any more: that was for the payload of work that is no more.
+#[test]
+fn a_wait_move_the_robot_did_not_take_ends_with_the_hold_it_was_for() {
+    for by_person in [true, false] {
+        let mut run = said_aboard_and_unread();
+        let waits = |run: &Run| run.core.wait_moves.get(&run.robot).map(|wait| wait.task);
+        let refused = waits(&run).expect("it is asked to wait");
+        if by_person {
+            let mission = run.mission();
+            let settled = run.core.settle_held(mission, &Settlement::Unknown);
+            settled.expect("it is held");
+        } else {
+            let on_cancel = LadenCancel::AcceptHold;
+            run.core
+                .set_site_policy(policy(OnMismatch::Wait, on_cancel));
+            run.host.cancel_request(ORDER, "m-1");
+            run.load = Some(false);
+            for _ in 0..3 {
+                refuses(&mut run);
+            }
+        }
+        assert!(run.core.held().is_empty(), "by a person: {by_person}");
+        assert_ne!(waits(&run), Some(refused), "by a person: {by_person}");
+    }
+}
+
 /// Found at the equipment after all, there is no payload aboard to name: the pick goes out
 /// again and asks for a reading of its own. Aboard, it waits for its id as before.
 #[test]

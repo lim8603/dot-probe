@@ -637,7 +637,7 @@ impl FleetCore {
         for (order, external_id, missions) in orders {
             let holds: Vec<Hold> = missions
                 .iter()
-                .filter_map(|m| self.held.remove(m))
+                .filter_map(|m| self.take_out_of_hold(*m))
                 .collect();
             let place = holds.first().map(Hold::located);
             let cause = EndReason::UpstreamCancel;

@@ -1094,6 +1094,14 @@ impl FleetCore {
         Ok(robot)
     }
 
+    /// Takes `mission` out of hold, however that comes about, and with it the move to a wait
+    /// node its robot was offered for the time of the hold and has not taken.
+    pub(super) fn take_out_of_hold(&mut self, mission: MissionId) -> Option<Hold> {
+        let hold = self.held.remove(&mission)?;
+        self.let_go_untaken_wait_move(hold.robot);
+        Some(hold)
+    }
+
     /// Lets go the move to a wait node `robot` was sent on while its work was held, where it
     /// has not taken it: a robot that refuses to come out of a dock would be offered that move
     /// for good, ahead of the work that needs no way out. One it took is called back for the
@@ -1168,9 +1176,7 @@ impl FleetCore {
     /// work done, is so whenever the robot says it, and is not to be done twice.
     fn run_again(&mut self, missions: &[MissionId]) {
         for &mission in missions {
-            if let Some(hold) = self.held.remove(&mission) {
-                self.let_go_untaken_wait_move(hold.robot);
-            }
+            self.take_out_of_hold(mission);
             let tasks = self.missions.of_id(mission).map(|m| m.dag().tasks());
             let tasks = tasks.into_iter().flatten();
             let stopped: Vec<(TaskId, Option<Task>)> = tasks
@@ -1720,7 +1726,7 @@ impl FleetCore {
         let delivered = delivered && !hold.is_wrong();
         let outcome = hold.ends_as();
         for mission in missions {
-            self.held.remove(mission);
+            self.take_out_of_hold(*mission);
         }
         let reason = if delivered {
             EndReason::SettledByPerson
