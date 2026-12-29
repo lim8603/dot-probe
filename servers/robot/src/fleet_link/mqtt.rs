@@ -738,9 +738,10 @@ impl Seat {
 
     /// What the robot's software answers for, as it announces it: the model's settings
     /// where it runs by a model file, the counters commands while it keeps a report
-    /// chain to answer them from, finishing a transfer from midway where it has a
-    /// device to move payloads with, and reading what it picks up where it has a reader
-    /// too.
+    /// chain to answer them from, and where it has a device to move payloads with,
+    /// finishing a transfer from midway, staying docked for the next unless that device is
+    /// a fork, working by slots where its model names them, and reading what it picks up
+    /// where it has a reader too.
     fn software_features(&self) -> Vec<String> {
         use probe_fleet_interface::handover::features;
         let mut answers = Vec::new();
@@ -767,6 +768,14 @@ impl Seat {
             .filter(|_| self.feed.deck.is_fitted())
         {
             answers.push(features::TRANSFER_MIDWAY);
+            let link = self.link();
+            if link.docking_of(None).follows_on() {
+                answers.push(features::TRANSFER_STAY_DOCKED);
+            }
+            if link.names_slots() {
+                answers.push(features::PAYLOAD_SLOTS);
+            }
+            drop(link);
             if port.reader.is_some() {
                 answers.push(features::PAYLOAD_SCAN);
             }

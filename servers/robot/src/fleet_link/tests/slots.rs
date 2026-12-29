@@ -3,6 +3,13 @@
 
 use super::*;
 use crate::deck::NamedSlot;
+use crate::fleet_link::{FirstPose, ModelInForce};
+use probe_fleet_interface::RobotSettings;
+use probe_fleet_interface::equipment::dock_refusal::TRANSFER_SIDE_AWAY;
+use probe_fleet_interface::robot_settings::{DeckSlot, RobotSettingsReport};
+use probe_fleet_interface_conduit::{settings_report_from_pb, settings_to_pb};
+use probe_runtime::config::ModelConfig;
+use probe_runtime::model_settings::Fitted;
 
 /// A robot of the slots `slots`, by their names and whether each senses its load, ready for
 /// work on layout `on`.
@@ -174,4 +181,142 @@ fn a_reading_names_the_slot_of_the_payload() {
     assert!(link.scanned(run, Some("right".into()), PayloadRead::default()));
     let said = state(&link).last_scan.expect("a reading");
     assert_eq!(said.slot, "right");
+}
+
+/// A model whose devices work through its front and its left side.
+const TWO_FACES: &str = r#"
+[robot]
+name = "two-faces"
+
+[self_test]
+brake = "none"
+brake_release_test = false
+main_contactor = "none"
+localization_motion = "none"
+
+[[transfer_sides]]
+angle_rad = 0.0
+
+[[transfer_sides]]
+angle_rad = 1.5707963
+"#;
+
+/// A robot of the slots `front` and `side` that runs by [`TWO_FACES`], ready on `on`.
+fn of_two_faces(on: &(BundleNotice, Vec<u8>)) -> Link {
+    let start = std::time::Duration::from_mins(3);
+    let first_pose = FirstPose {
+        now: start,
+        algorithm: start,
+    };
+    let fitted = Fitted { charge_aux: true };
+    let file = ModelConfig::from_toml_str(TWO_FACES).unwrap();
+    let mut link = of_slots(&[("front", true), ("side", true)], on);
+    link.identity.docking.sides = file.transfer_sides().unwrap();
+    link.with_model(ModelInForce::new(file, fitted, first_pose))
+}
+
+/// Settings that have the payload of each slot of `faces` pass through the faces beside it.
+fn deck(faces: &[(&str, i32)]) -> RobotSettings {
+    let slots = faces.iter().map(|(slot, mrad)| DeckSlot {
+        slot: (*slot).to_owned(),
+        transfer_mrad: vec![*mrad],
+    });
+    RobotSettings {
+        deck: slots.collect(),
+        ..RobotSettings::default()
+    }
+}
+
+/// Hands `settings` over as the fleet's update of `generation`.
+fn set(link: &mut Link, settings: &RobotSettings, generation: u64) {
+    link.take_sync(&pb::SyncRobot {
+        hash: settings.hash(),
+        scope: Some(pb::sync_robot::Scope::RobotSettings(settings_to_pb(
+            settings,
+        ))),
+        ..sync("e1", generation)
+    })
+    .expect("applied");
+}
+
+/// The faces a transfer of each of the two slots turns to the equipment, mrad.
+fn turned(link: &Link) -> [Vec<i32>; 2] {
+    ["front", "side"].map(|slot| {
+        let docking = link.docking_of(Some(slot)).announced();
+        docking.expect("its drive").transfer_sides_mrad
+    })
+}
+
+fn report(link: &Link) -> RobotSettingsReport {
+    settings_report_from_pb(&link.settings_report()).expect("a report the fleet reads")
+}
+
+fn waiting(link: &Link) -> Vec<String> {
+    report(link).waiting.into_iter().map(|w| w.path).collect()
+}
+
+/// A slot whose faces are set is turned to the equipment by those alone: a dock driven into
+/// forward is one for the slot in front and none for the one at the side.
+#[test]
+fn a_transfer_turns_the_faces_of_its_slot_to_the_equipment() {
+    let on = docked("f1");
+    let mut link = of_two_faces(&on);
+    assert_eq!(turned(&link), [vec![0, 1_571], vec![0, 1_571]]);
+    set(&mut link, &deck(&[("front", 0), ("side", 1_571)]), 1);
+    assert_eq!(turned(&link), [vec![0], vec![1_571]]);
+    let why = refused(&mut link, &transfer(PICK, "side", true, &on));
+    assert_eq!(why.as_deref(), Some(TRANSFER_SIDE_AWAY));
+    assert_eq!(
+        refused(&mut link, &transfer(PICK, "front", true, &on)),
+        None
+    );
+}
+
+/// The faces set anew wait, as how the robot docks does, until it carries nothing: a payload
+/// goes out the way it came in, over a restart too.
+#[test]
+fn the_faces_of_a_slot_wait_for_the_payload_it_took_in() {
+    let on = docked("f1");
+    let mut link = of_two_faces(&on);
+    set(&mut link, &deck(&[("front", 0), ("side", 1_571)]), 1);
+    link.transferred(Some("side"), PICK);
+    set(&mut link, &deck(&[("front", 0), ("side", 0)]), 2);
+    assert_eq!(turned(&link), [vec![0], vec![1_571]]);
+    assert_eq!(waiting(&link), ["deck"]);
+
+    let mut again = of_two_faces(&on);
+    again.restore_settings(&link.kept_settings().expect("kept"));
+    assert_eq!(turned(&again), turned(&link));
+    assert_eq!(waiting(&again), ["deck"]);
+    for link in [&mut link, &mut again] {
+        link.sense_load(Some("side"), Some(false));
+        link.sense_load(Some("front"), Some(false));
+        assert_eq!(turned(link), [vec![0], vec![0]]);
+        assert_eq!(waiting(link), Vec::<String>::new());
+    }
+}
+
+/// A deck that turns a slot by a face none of the robot's devices works through is refused
+/// whole, and said to be: the robot goes by the faces of its model.
+#[test]
+fn a_deck_with_a_face_the_robot_does_not_work_through_is_refused() {
+    let on = docked("f1");
+    let mut link = of_two_faces(&on);
+    set(&mut link, &deck(&[("front", 0), ("side", 3_141)]), 1);
+    assert_eq!(turned(&link), [vec![0, 1_571], vec![0, 1_571]]);
+    let refused = report(&link).refused;
+    let refused: Vec<&str> = refused.iter().map(|why| why.path.as_str()).collect();
+    assert_eq!(refused, ["deck"]);
+}
+
+/// A robot of several slots names them as it announces itself, and one of a single slot
+/// none.
+#[test]
+fn the_announcement_names_the_slots() {
+    let on = docked("f1");
+    let robot = of_slots(&[("left", true), ("right", false)], &on);
+    assert_eq!(robot.announcement(WALL_MS).slots, ["left", "right"]);
+    assert!(robot.names_slots());
+    assert!(link().announcement(WALL_MS).slots.is_empty());
+    assert!(!link().names_slots());
 }

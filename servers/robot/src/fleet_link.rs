@@ -947,6 +947,8 @@ impl Link {
                 .flatten(),
             );
             self.dock_by_model();
+        } else if settings.deck != before.deck {
+            self.dock_by_model();
         }
         self.watch_deviation();
         if self.deviation != watched {
@@ -1033,7 +1035,9 @@ impl Link {
             software_features: Vec::new(),
             counters_chain_id: String::new(),
             host_id: String::new(),
-            slots: Vec::new(),
+            slots: (self.identity.slots.iter())
+                .map(|slot| slot.name.clone())
+                .collect(),
         })
     }
 
@@ -1988,12 +1992,25 @@ impl Link {
     }
 
     /// How the robot docks for a transfer of its slot `slot`, or for work that moves no
-    /// payload.
+    /// payload: turned by the faces the fleet set for the slot, where it did.
     pub(crate) fn docking_of(&self, slot: Option<&str>) -> DockingModel {
-        DockingModel {
+        let mut docking = DockingModel {
             senses_load: self.senses_load(slot),
             ..self.identity.docking.clone()
+        };
+        let faces = slot.map_or(&[][..], |slot| self.settings.faces_of(slot));
+        if !faces.is_empty() {
+            let side = |&mrad: &i32| probe_robot::TransferSide {
+                angle_rad: f64::from(mrad) / 1_000.0,
+            };
+            docking.sides = faces.iter().map(side).collect();
         }
+        docking
+    }
+
+    /// Whether the robot carries payloads in slots its tasks name.
+    pub(crate) fn names_slots(&self) -> bool {
+        !self.identity.slots.is_empty()
     }
 
     /// Refuses equipment work whose protocol cannot run, moves payloads only the

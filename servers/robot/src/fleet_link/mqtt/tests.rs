@@ -2039,6 +2039,29 @@ fn a_payload_taken_aboard_or_set_down_is_kept_with_the_settings() {
     runtime.block_on(process.shutdown()).unwrap();
 }
 
+/// The alarms of a transfer name the slot it is for, and those of the next on a robot that
+/// carries one payload no slot of before.
+#[test]
+fn the_alarms_of_a_transfer_name_its_slot() {
+    use probe_robot::alarm::codes;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    let (process, link) = process_and_link(Uuid::new_v4(), None, |_| {});
+    let seat = seat_of(link, &process);
+    let named = |code| seat.feed.alarm_params.of(code).get("slot").cloned();
+    for slot in [Some("left"), Some("right"), None] {
+        seat.alarms_name(slot);
+        for code in [
+            codes::TRANSFER_LOAD_MISMATCH,
+            codes::PIO_HALTED_IN_DOCK,
+            codes::LIFT_HEIGHT_NOT_REACHED,
+        ] {
+            assert_eq!(named(code).as_deref(), slot);
+        }
+    }
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
 /// A seat on `link` and `process`, its client never connected.
 fn seat_of(link: Link, process: &RobotProcess) -> Arc<Seat> {
     seat_on(link, feed_of(process, Keeps::default()))
