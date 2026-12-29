@@ -194,20 +194,33 @@ fn mount_console(app: axum::Router) -> axum::Router {
 /// the size, and nothing is compressed while serving. One without a `.gz` goes out as it is.
 ///
 /// Under `/assets` are the files a build names by their content. A console opened before an
-/// update may ask for one that is gone, and is told so.
+/// update may ask for one that is gone, and is told so. One that is there never changes, and
+/// a browser keeps it: the console fetches its screens ahead and opens them from what it
+/// kept, also while the network is down. Anything else is asked for anew each time, the index
+/// above all, which names the files of today.
 fn serve_console(app: axum::Router, dir: &std::path::Path) -> axum::Router {
+    use axum::extract::Request;
     use axum::http::{HeaderValue, header};
-    use axum::response::Response;
+    use axum::middleware::Next;
     use tower_http::services::{ServeDir, ServeFile};
     let index = ServeFile::new(dir.join("index.html")).precompressed_gzip();
     let assets = ServeDir::new(dir.join("assets")).precompressed_gzip();
     let console = axum::Router::new()
         .nest_service("/assets", assets)
         .fallback_service(ServeDir::new(dir).precompressed_gzip().fallback(index))
-        .layer(axum::middleware::map_response(
-            |mut answer: Response| async move {
-                let depends_on = HeaderValue::from_static("accept-encoding");
-                answer.headers_mut().insert(header::VARY, depends_on);
+        .layer(axum::middleware::from_fn(
+            |request: Request, next: Next| async move {
+                let of_a_build = request.uri().path().starts_with("/assets/");
+                let mut answer = next.run(request).await;
+                let gone = answer.status().is_client_error();
+                let keeps = match (of_a_build, gone) {
+                    (true, false) => "public, max-age=31536000, immutable",
+                    (true, true) => "no-store",
+                    (false, _) => "no-cache",
+                };
+                let headers = answer.headers_mut();
+                headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+                headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(keeps));
                 answer
             },
         ));
@@ -454,6 +467,32 @@ mod tests {
                 let vary = answer.headers().get(header::VARY);
                 assert_eq!(vary.unwrap(), "accept-encoding", "{path}");
             }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A build's file never changes under its name, and is kept without asking again. The index
+    /// names today's files, and is asked for each time; that a file is gone is not remembered.
+    #[tokio::test]
+    async fn a_browser_keeps_what_a_build_names_and_asks_again_for_the_rest() {
+        let dir = std::env::temp_dir().join(format!("probe-console-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        for name in ["index.html", "favicon.svg", "assets/app-1f2e.js"] {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        let app = serve_console(axum::Router::new(), &dir);
+        for (path, keeps) in [
+            ("/assets/app-1f2e.js", "public, max-age=31536000, immutable"),
+            ("/assets/of-an-older-build.js", "no-store"),
+            ("/", "no-cache"),
+            ("/fleet/alarms", "no-cache"),
+            ("/favicon.svg", "no-cache"),
+        ] {
+            let request = Request::get(path).body(Body::empty()).unwrap();
+            let answer = app.clone().oneshot(request).await.unwrap();
+            let said = answer.headers().get(header::CACHE_CONTROL);
+            let said = said.map(|value| value.to_str().unwrap());
+            assert_eq!(said, Some(keeps), "{path}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
