@@ -26,6 +26,7 @@ import { endsAtDestination, plannedNode, standPlaces } from './fleetPlaces';
 import { localShort } from './fleetRewind';
 import type { HeldMission, PayloadFound, SettleOutcome, UnreadableOrder } from './heldApi';
 import {
+  blockedWhy,
   causeState,
   hasRobot,
   heldBecause,
@@ -143,6 +144,7 @@ export function HeldList({
           const awaitsId = awaitsPayloadId(row);
           const wrong = hasWrongPayload(row);
           const refused = refusedWhy(t, row);
+          const blocked = blockedWhy(t, row);
           const placeFirst = saysPlaceFirst(row);
           // Before its payload is placed there is no cause to clear first.
           const cause = placeFirst ? null : causeState(row);
@@ -209,6 +211,14 @@ export function HeldList({
                     </Typography>
                   </>
                 )}
+                {blocked && (
+                  <>
+                    <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint', alignSelf: 'start' }}>{t('held.blocked.label')}</Typography>
+                    <Typography data-held-blocked sx={{ fontSize: fs.help, fontWeight: 600, overflowWrap: 'anywhere' }}>
+                      {blocked}
+                    </Typography>
+                  </>
+                )}
                 <PayloadFacts row={row} wallNowMs={wallNowMs} />
                 {changedTo && (
                   <>
@@ -268,7 +278,7 @@ export function HeldList({
                  * so it is a button of its own rather than a fifth settle choice. A disabled button
                  * receives no pointer events, so the span carries the tooltip.
                  */}
-                <Tooltip placement="top" title={row.can_redirect ? '' : t(awaitsId || wrong ? 'held.redirect.cannotPutDown' : 'held.redirect.cannot')}>
+                <Tooltip placement="top" title={row.can_redirect ? '' : t(awaitsId || wrong || row.stopped_step_done ? 'held.redirect.cannotPutDown' : 'held.redirect.cannot')}>
                   <Box component="span" sx={{ flex: 1, display: 'flex' }}>
                     <Button
                       fullWidth
@@ -553,6 +563,7 @@ function ResumeHeldDialog({
   const midway = step !== null && found === 'between';
   const placeFirst = saysPlaceFirst(row);
   const refused = refusedWhy(t, row);
+  const blocked = blockedWhy(t, row);
   const overrides = !placeFirst && causeState(row) === 'stands';
   const why =
     step !== null && found === null ? t('held.pickWhere') : midway && !cleared ? t('held.clearedFirst') : null;
@@ -590,6 +601,11 @@ function ResumeHeldDialog({
         <Typography data-resume-refused sx={{ fontSize: fs.body, overflowWrap: 'anywhere' }}>
           {t('held.refused.line', { why: refused })}
         </Typography>
+      )}
+      {blocked && (
+        <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-resume-blocked>
+          {t('held.blocked.again', { why: blocked })}
+        </Alert>
       )}
       {placeFirst && (
         <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-resume-place-first>

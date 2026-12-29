@@ -9,6 +9,7 @@ import { formatDateTime } from '../../lib/dateFormat';
 import { fs } from '../../theme/tokens';
 import { localShort } from './fleetRewind';
 import type { OrderLive } from './fleetTypes';
+import HoldMissionDialog from './HoldMissionDialog';
 import { PRIORITY_LEVELS, priorityLevel, type PriorityLevel } from './orderPriority';
 import PayloadIdentityMark from './PayloadIdentityMark';
 import { cancelRefusedWhy, cancelWaitsWhy, drawsAlike } from './orderRow';
@@ -22,16 +23,30 @@ export interface OrderListProps {
   robotName: (robotId: string) => string | null;
   /** Changes an order's priority; absent for a role that may not. Rejects with the fleet's reason. */
   onChangePriority?: (order: OrderLive, priority: PriorityLevel) => Promise<void>;
-  /** Why no priority can be changed now (rewind); the buttons stay visible and disabled. */
+  /** The mission of an order a person may have held now; null where the fleet would refuse it. */
+  holdableOf?: (order: OrderLive) => string | null;
+  /** Has a mission held. Rejects with the fleet's reason. */
+  onHold?: (order: OrderLive, missionId: string) => Promise<void>;
+  /** Why nothing can be changed now (rewind); the buttons stay visible and disabled. */
   blockedReason?: string;
 }
 
 /** Orders under the order tab's "assigned" and "unassigned" cells: what is open now, not a timeline. */
-export default function OrderList({ orders, waiting, robotName, onChangePriority, blockedReason }: OrderListProps) {
+export default function OrderList({
+  orders,
+  waiting,
+  robotName,
+  onChangePriority,
+  holdableOf,
+  onHold,
+  blockedReason,
+}: OrderListProps) {
   const { t } = useTranslation('fleet');
   const [changing, setChanging] = useState<OrderLive | null>(null);
   const label = t(waiting ? 'stats.unassigned' : 'stats.assigned');
   const pick = useCallback((order: OrderLive) => setChanging(order), []);
+  const [holding, setHolding] = useState<{ order: OrderLive; missionId: string } | null>(null);
+  const pickHold = useCallback((order: OrderLive, missionId: string) => setHolding({ order, missionId }), []);
 
   return (
     <>
@@ -45,6 +60,8 @@ export default function OrderList({ orders, waiting, robotName, onChangePriority
               order={order}
               cancelling={order.cancel_waits_for ? cancelWaitsWhy(t, order.cancel_waits_for, robotName) : null}
               onChange={waiting && onChangePriority ? pick : undefined}
+              holdable={(onHold && holdableOf?.(order)) ?? null}
+              onHold={pickHold}
               blockedReason={blockedReason}
             />
           ))}
@@ -53,6 +70,13 @@ export default function OrderList({ orders, waiting, robotName, onChangePriority
       {/* Kept apart from the rows: a robot may take the order while the question is on screen. */}
       {changing && onChangePriority && (
         <ChangePriorityDialog order={changing} onClose={() => setChanging(null)} onChange={onChangePriority} />
+      )}
+      {holding && onHold && (
+        <HoldMissionDialog
+          order={holding.order}
+          onClose={() => setHolding(null)}
+          onHold={() => onHold(holding.order, holding.missionId)}
+        />
       )}
     </>
   );
@@ -63,12 +87,17 @@ const OrderRow = memo(
     order,
     cancelling,
     onChange,
+    holdable,
+    onHold,
     blockedReason,
   }: {
     order: OrderLive;
     /** What the cancel under way waits for, in words; null when the order was not cancelled. */
     cancelling: string | null;
     onChange?: (order: OrderLive) => void;
+    /** Its mission a person may have held, or null. */
+    holdable: string | null;
+    onHold: (order: OrderLive, missionId: string) => void;
     blockedReason?: string;
   }) {
     const { t } = useTranslation('fleet');
@@ -129,7 +158,7 @@ const OrderRow = memo(
             </Typography>
           </Stack>
         )}
-        {(setBy || onChange) && (
+        {(setBy || onChange || holdable) && (
           <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
             <Stack
               direction="row"
@@ -164,6 +193,23 @@ const OrderRow = memo(
                 </Box>
               </Tooltip>
             )}
+            {holdable && (
+              <Tooltip placement="top" title={blockedReason ?? ''}>
+                <Box component="span" sx={{ flex: 'none' }}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    disabled={blockedReason !== undefined}
+                    data-hold-mission
+                    onClick={() => onHold(order, holdable)}
+                    sx={{ fontSize: fs.help, whiteSpace: 'nowrap' }}
+                  >
+                    {t('orderList.hold')}
+                  </Button>
+                </Box>
+              </Tooltip>
+            )}
           </Stack>
         )}
       </Stack>
@@ -173,6 +219,8 @@ const OrderRow = memo(
     drawsAlike(a.order, b.order) &&
     a.cancelling === b.cancelling &&
     a.onChange === b.onChange &&
+    a.holdable === b.holdable &&
+    a.onHold === b.onHold &&
     a.blockedReason === b.blockedReason,
 );
 

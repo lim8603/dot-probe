@@ -39,6 +39,11 @@ describe('work a robot refused', () => {
     // After a step taken for done, whatever the robot gives as its reason.
     expect(saysPlaceFirst(row({ ...docked, refused_reason: 'battery: too low', stopped_step_done: true }))).toBe(true);
     expect(saysPlaceFirst(row({ ...docked, refused_reason: REFUSALS.already_carrying }))).toBe(false);
+    // A drop taken for done is named out of the dock as well, where another reason says nothing of it.
+    expect(saysPlaceFirst(row({ ...docked, stopped_in: 'drop', stopped_step_done: true }))).toBe(true);
+    expect(
+      saysPlaceFirst(row({ stopped_in: 'drop', stopped_step_done: true, refused_reason: 'battery: too low' })),
+    ).toBe(false);
     // Its own device or fork keeps it there, whatever is said of the payload.
     for (const refused_reason of [REFUSALS.device_moves, REFUSALS.lift_between]) {
       expect(saysPlaceFirst(row({ ...docked, refused_reason }))).toBe(false);
@@ -54,6 +59,7 @@ describe('work a robot refused', () => {
     const unread = { waits_for: 'payload_id', cause: 'payload_unread' };
     expect(awaitsIdInDock(row({ ...unread, stopped_in: 'pick', stopped_step_done: true }))).toBe(true);
     expect(awaitsIdInDock(row({ ...unread, stopped_in: null }))).toBe(false);
+    expect(awaitsIdInDock(row({ ...unread, stopped_in: 'drop', stopped_step_done: true }))).toBe(false);
     expect(awaitsIdInDock(row({ stopped_in: 'pick', stopped_step_done: true }))).toBe(false);
   });
 });

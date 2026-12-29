@@ -23,13 +23,29 @@ export function waitsForPlace(row: HeldMission): boolean {
   return row.cause === 'upstream_cancel' && row.outcome === 'mission_failed';
 }
 
+/** Whether a person asked for the hold: the order goes on for the upstream, which a cancel ends. */
+export function heldByPerson(row: HeldMission): boolean {
+  return row.cause === 'operator_cancel' && row.outcome === 'mission_failed';
+}
+
 /**
- * Why a row is held: a withdrawal the fleet refused told apart from one it took, and work a robot
- * refused from work that failed under way.
+ * Why a row is held: a withdrawal the fleet refused told apart from one it took, a person's hold from
+ * their cancel, and work that failed under way from work a robot refused or that never went out to it.
  */
 export function heldBecause(t: FleetT, row: HeldMission): string {
   if (waitsForPlace(row)) return t('held.waitsForPlace');
-  return row.cause === 'task_failed' && row.refused_reason ? t('held.refused.cause') : heldCause(t, row.cause);
+  if (heldByPerson(row)) return t('held.byPerson');
+  if (row.cause === 'task_failed' && row.refused_reason) return t('held.refused.cause');
+  if (row.cause === 'task_failed' && row.blocked_by) return t('held.blocked.cause');
+  return heldCause(t, row.cause);
+}
+
+/**
+ * What kept the work of `row` from going out to its robot as it was held, or null where nothing did. A
+ * code this console has no words for is shown as it came.
+ */
+export function blockedWhy(t: FleetT, row: HeldMission): string | null {
+  return row.blocked_by ? t(`held.blocked.why.${row.blocked_by}`, { defaultValue: row.blocked_by }) : null;
 }
 
 /** What became of the thing that stopped a row's work. */
@@ -38,13 +54,14 @@ export type CauseState = 'stands' | 'cleared';
 /**
  * Whether what stopped the work of `row` still stands, or null where the fleet does not say. Its
  * `resumable` tells only that the robot is back, sound and free. It never turns true for work that waits
- * for a word on the payload, which has no cause to clear; and it does for work the robot refused,
- * though the robot would refuse the same again.
+ * for a word on the payload or that a person had held, which has no cause to clear; and it does for work
+ * the robot refused or that could not go out to it, though the same would keep it again.
  */
 export function causeState(row: HeldMission): CauseState | null {
-  if (waitsForPlace(row) || row.waits_for || row.cause === 'payload_unread' || hasWrongPayload(row)) return null;
+  if (waitsForPlace(row) || heldByPerson(row)) return null;
+  if (row.waits_for || row.cause === 'payload_unread' || hasWrongPayload(row)) return null;
   if (!row.resumable) return 'stands';
-  return row.refused_reason ? null : 'cleared';
+  return row.refused_reason || row.blocked_by ? null : 'cleared';
 }
 
 /**
@@ -167,8 +184,8 @@ export function stoppedStep(row: HeldMission): HandoverStep | null {
 
 /**
  * The steps left at `row`, the one it stopped in included, from the `left` its mission has in the live
- * frame; null where neither tells. The frame counts a step a person said was done as done, though the
- * robot stays in the dock and may do it over; the drive after it is still to come.
+ * frame; null where neither tells. The frame counts a step taken for done as done, though the robot may
+ * do it over; the drive after it is still to come.
  */
 export function stepsLeftAt(row: HeldMission, left: number | null): number | null {
   return row.stopped_step_done ? (left ?? 1) + 1 : left;

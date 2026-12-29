@@ -4742,6 +4742,119 @@ test('held missions - a word on where the payload is may be taken back while the
   ]);
 });
 
+test('held missions - work a person had held, and work that could not go out to its robot, say so', async ({ page }) => {
+  const asked = { ...HELD_ROWS[0], cause: 'operator_cancel', resumable: false };
+  const blocked = {
+    ...HELD_ROWS[1],
+    cause: 'task_failed',
+    outcome: 'mission_failed',
+    resumable: true,
+    can_resume: true,
+    blocked_by: 'fleet_route_unavailable',
+  };
+  await mockHeld(page, [asked, blocked]);
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+
+  const first = page.locator(`[data-held="${asked.mission_id}"]`);
+  await expect(first).toContainText(ko.held.byPerson);
+  await expect(first).not.toContainText(ko.held.causes.operator_cancel);
+  await expect(first.locator('[data-held-resolved]')).toHaveCount(0);
+
+  const second = page.locator(`[data-held="${blocked.mission_id}"]`);
+  const why = ko.held.blocked.why.fleet_route_unavailable;
+  await expect(second).toContainText(ko.held.blocked.cause);
+  await expect(second.locator('[data-held-blocked]')).toHaveText(why);
+  // Its robot is in order; nothing says that a route is there by now.
+  await expect(second.locator('[data-held-resolved]')).toHaveCount(0);
+  await second.locator('[data-held-resume]').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('[data-resume-blocked]')).toHaveText(ko.held.blocked.again.replace('{{why}}', why));
+  await expect(dialog.getByRole('button', { name: ko.held.resume, exact: true })).toBeEnabled();
+});
+
+test('held missions - a drop taken for done asks where its payload is once the robot is out of the dock', async ({ page }) => {
+  const row = {
+    ...HELD_ROWS[0],
+    cause: 'operator_cancel',
+    judgement: 'unknown',
+    place: { kind: 'unknown' },
+    can_redirect: false,
+    stopped_in: 'drop',
+    stopped_step_done: true,
+  };
+  const acts = await mockHeld(page, [row]);
+  await mockFleetSocket(page, heldOrderFrame(row, 1));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+  const card = page.locator(`[data-held="${row.mission_id}"]`);
+  // It has left the dock, so nothing says that it stands there.
+  await expect(card.locator('[data-held-place-first]')).toHaveCount(0);
+  await card.locator('[data-held-redirect]').locator('..').hover();
+  await expect(page.getByRole('tooltip')).toHaveText(ko.held.redirect.cannotPutDown);
+  await card.locator('[data-held-resume]').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(dialog.locator('[data-resume-option="on_robot"]')).toContainText(ko.held.next.drop);
+  await dialog.locator('[data-resume-option="on_robot"]').click();
+  await dialog.getByRole('button', { name: ko.held.resume, exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(acts).toEqual([{ path: `/missions/${row.mission_id}/resume`, body: { payload: 'on_robot' } }]);
+});
+
+test('held missions - an order whose robot does not go on with its payload is moved to held by a person', async ({ page }) => {
+  const mission = (id: string, can_hold: boolean) => ({
+    mission_id: id,
+    state: 'Running',
+    total_tasks: 4,
+    completed_tasks: 2,
+    waiting_for_robot: false,
+    can_hold,
+  });
+  const live = (id: string, mission_id: string) => ({
+    order_id: `bbbbbbbb-0000-0000-0000-000000000${id}`,
+    external_id: id,
+    state: 'Processing',
+    origin: 'P-1',
+    destination: 'P-8',
+    source: 'WMS',
+    priority: 1,
+    mission_ids: [mission_id],
+  });
+  await mockHeld(page, []);
+  await mockFleetSocket(
+    page,
+    frame({ missions: [mission('m-1', true), mission('m-2', false)], orders: [live('201', 'm-1'), live('202', 'm-2')] }),
+  );
+  const asked: string[] = [];
+  const answers = [settingsReply({ error: 'at it', reason_code: 'fleet.mission_under_way' }, 409), settingsReply({ robot_id: 'r' }, 200)];
+  await page.route(fleetRoute('missions/.*/hold'), (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    asked.push(new URL(route.request().url()).pathname);
+    return route.fulfill(answers[asked.length - 1]);
+  });
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await ops.locator('[data-chip="order"]').click();
+  await ops.locator('[data-stat="assigned"]').click();
+  // Only where the fleet would take it: an order whose robot is at the work offers none.
+  await expect(ops.locator('[data-order]')).toHaveCount(2);
+  await expect(ops.locator('[data-order="202"] [data-hold-mission]')).toHaveCount(0);
+  await ops.locator('[data-order="201"] [data-hold-mission]').click();
+
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(ko.orderList.holdLine);
+  const submit = dialog.getByRole('button', { name: ko.orderList.holdSubmit, exact: true });
+  // The robot took it up while the dialog was open: the reason stands and nothing closes.
+  await submit.click();
+  await expect(dialog.locator('[data-hold-failed]')).toContainText(ko.server.fleet.mission_under_way);
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(ko.orderList.held.replace('{{order}}', '201'))).toBeVisible();
+  expect(asked).toEqual(['/missions/m-1/hold', '/missions/m-1/hold']);
+});
+
 test('held missions - a robot that refuses to leave the dock says why, and its payload is placed before its reset', async ({ page }) => {
   const row = {
     ...HELD_ROWS[0],

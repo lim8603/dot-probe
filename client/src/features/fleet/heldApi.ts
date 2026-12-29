@@ -26,6 +26,17 @@ export async function fetchHeldMissions(token: string, init: SessionRequestInit 
 }
 
 /**
+ * Has a mission held for a person whose robot may carry its payload and is not at it, or is not heard.
+ * It does not go on by itself then.
+ *
+ * @throws `Error` with the server's reason: 409 for one held already, being cancelled, with nothing
+ *   aboard or whose robot is at it, 404 once it has ended.
+ */
+export async function holdMission(missionId: string, token: string): Promise<void> {
+  await send(`/missions/${encodeURIComponent(missionId)}/hold`, token, { method: 'POST' });
+}
+
+/**
  * The same robot carries on from the leg that stopped. For work that stopped in a pick or a drop,
  * `found` says where its payload is, and with that whether the step is done or runs again. Null
  * sends no body: the fleet then goes by what it knows, and runs the step again where it does not.
