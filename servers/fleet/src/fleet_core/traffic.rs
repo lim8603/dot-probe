@@ -686,7 +686,7 @@ impl FleetCore {
         if let Some(world) = self.world.as_mut() {
             world.shadow.poll();
         }
-        let (progress, holds) = self.progress_and_holds(inputs);
+        let (progress, mut holds) = self.progress_and_holds(inputs);
         lap.end(Phase::TrafficProgress);
         self.place_robots(inputs, &progress);
         let lap = Lap::start(self.tick_times.as_ref());
@@ -709,6 +709,8 @@ impl FleetCore {
         };
         turns.extend(set_off);
         let turns = self.by_wait(turns, &held_short);
+        // Those of this tick: a robot may have come from another queue since the last.
+        holds.take_turns_from(&self.turn_wait_since);
 
         let mut interrupts = self.resume_release_drivers(&turns);
         // A tick with no requests at all is the one where the last held robot
