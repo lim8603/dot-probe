@@ -1222,7 +1222,9 @@ pub(crate) fn build_update(
         .chain(runtime.orders())
         .map(|record| {
             let identity = runtime.payload_identity(record);
-            order_live(record, runtime.cancel_waits_for(record), identity)
+            let mut live = order_live(record, runtime.cancel_waits_for(record), identity);
+            live.given_again = runtime.given_again(record);
+            live
         })
         .collect();
 
@@ -1313,6 +1315,7 @@ fn order_live(
         cancel_refusal: record.cancel_refused(),
         cancel_waits_for,
         destination_changed_from: record.destination_changed_from().map(str::to_owned),
+        given_again: None,
     }
 }
 

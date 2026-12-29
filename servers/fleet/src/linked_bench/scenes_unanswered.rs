@@ -326,8 +326,6 @@ async fn not_heard_past_the_window(
     let robots: Vec<Arc<dyn BenchRobot>> = vec![Arc::clone(&first), Arc::new(other.clone())];
     let serial = first.declaration().serial_number;
     let mut bench = Bench::new(far_crossing(), robots, log);
-    // The work of the robot that does not come back is given up.
-    bench.may_give_up = true;
     bench.start_fleet().await;
     bench.pass(Duration::from_secs(5)).await;
     bench.submit(HostOrder::moving("O-1", "X").pinned_to(Some(serial)));
@@ -346,7 +344,12 @@ async fn not_heard_past_the_window(
     assert!(!is_named_unheard(&bench, id), "it may come yet");
     kept_off_x(&mut bench, other, PAST_THE_WINDOW).await;
     assert!(is_named_unheard(&bench, id), "a person is told who keeps X");
-    assert_eq!(bench.state_of("O-1"), Some(HostOrderState::Failed));
+    let waits = bench.state_of("O-1");
+    assert_eq!(
+        waits,
+        Some(HostOrderState::Processing),
+        "it names its robot"
+    );
     bench
 }
 

@@ -255,6 +255,8 @@ enum Command {
     Traffic(u64, Interrupt),
     /// Clear the circuit breaker: a person resumed or settled the work held on this robot.
     ResetBreaker,
+    /// Take a failure off the circuit breaker's count: that work is laid to its place.
+    ForgiveFailure(Uuid),
     /// A person has seen to where the robot says it is: its place is taken again.
     TrustPlace,
     /// Where the fleet knows the robot to have been, more being known now than as it was
@@ -671,6 +673,7 @@ impl RobotActor {
                     }
                     Some(Command::Traffic(number, interrupt)) => self.send_traffic(number, interrupt),
                     Some(Command::ResetBreaker) => self.session.reset_failures(),
+                    Some(Command::ForgiveFailure(task)) => self.session.forgive_failure(task),
                     Some(Command::TrustPlace) => {
                         self.session.trust_place();
                         self.publish_report();
@@ -3448,10 +3451,15 @@ impl FleetRuntime {
     /// [`Self::reset_breaker`] for a caller that cannot wait: a full command
     /// queue leaves the breaker as it is and says so.
     fn clear_breaker_now(&self, robot: Uuid) {
+        self.tell_breaker(robot, Command::ResetBreaker);
+    }
+
+    /// Gives `robot`'s actor `command` for its breaker, unless its queue is full.
+    fn tell_breaker(&self, robot: Uuid, command: Command) {
         let Some(handle) = self.handles.iter().find(|h| h.robot_id == robot) else {
             return;
         };
-        if handle.command_tx.try_send(Command::ResetBreaker).is_err() {
+        if handle.command_tx.try_send(command).is_err() {
             tracing::warn!(%robot, "circuit breaker not cleared: the robot's actor did not take the command");
         }
     }
@@ -4348,6 +4356,15 @@ impl FleetRuntime {
         self.core.cancel_waits_for(record)
     }
 
+    /// See [`FleetCore::given_again`].
+    #[must_use]
+    pub fn given_again(
+        &self,
+        record: &crate::order_manager::OrderRecord,
+    ) -> Option<crate::wire::GivenAgain> {
+        self.core.given_again(record.missions())
+    }
+
     /// See [`FleetCore::retire_on_commit`].
     pub fn retire_on_commit(&mut self) {
         self.core.retire_on_commit();
@@ -4886,6 +4903,9 @@ impl FleetRuntime {
         let missions_completed = self.core.finish_tick();
         for robot in self.core.take_mission_successes() {
             self.clear_breaker_now(robot);
+        }
+        for (robot, task) in self.core.take_failures_forgiven() {
+            self.tell_breaker(robot, Command::ForgiveFailure(task));
         }
         tick_lap.end(Phase::Tick);
 

@@ -4152,8 +4152,8 @@ fn a_graceful_stop_waits_for_held_missions_only_where_the_site_asks() {
     assert!(core.stop_drained(), "an immediate stop is always inherited");
 }
 
-/// Failing on the way to the pickup: nothing was handed over, the order
-/// fails at once and the payload never left.
+/// Failing on the way to the pickup for the last time: nothing was handed over, the order
+/// fails and the payload never left.
 #[test]
 fn a_failure_before_the_pickup_reports_the_payload_at_the_origin() {
     let mut core = core_with_world();
@@ -4165,6 +4165,7 @@ fn a_failure_before_the_pickup_reports_the_payload_at_the_origin() {
     let pickup = d1.dispatches[0].task_uuid;
     core.confirm_dispatch(pickup, carrier);
     core.finish_tick();
+    core.on_its_last_try();
     report(
         &mut core,
         carrier,

@@ -1260,6 +1260,24 @@ pub struct OrderLive {
     /// person, which `/missions/held` lists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cancel_waits_for: Option<CancelWaitsFor>,
+    /// The order's work broke off before its payload was taken on, and the fleet gave it out
+    /// again by itself. Absent for work that never was, and for an order that ended a while ago.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub given_again: Option<GivenAgain>,
+}
+
+/// Work of an order that the fleet gave out again.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct GivenAgain {
+    /// How many times it was given out again by now: `1` while the second try is under way or
+    /// waits for a robot.
+    pub times: u32,
+    /// What it broke off for last: `emergency_stop` · `task_failed` · `circuit_breaker` ·
+    /// `restored_unclaimed` (its robot came back without it, not in time after a restart, or
+    /// was taken off the roster) · `dispatch_refused` (its robot kept refusing the rest).
+    pub reason: String,
+    /// The robot it broke off at last.
+    pub robot_id: Uuid,
 }
 
 /// What a cancelled order that has not ended yet waits for.

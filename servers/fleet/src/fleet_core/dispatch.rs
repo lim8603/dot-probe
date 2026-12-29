@@ -1397,6 +1397,7 @@ impl FleetCore {
             if let Some(mission_id) = self.mission_of_task(task_uuid) {
                 self.mission_robot.entry(mission_id).or_insert(robot_id);
                 self.kept_for_robot.remove(&mission_id);
+                self.note_taken_again(mission_id, robot_id);
             }
         }
     }
@@ -1711,7 +1712,8 @@ impl FleetCore {
     }
 
     /// Holds back this tick's dispatches of work a robot refused until its
-    /// wait is over, and keeps [`DISPATCH_REFUSED_CODE`]. A refusal is forgotten
+    /// wait is over, keeps [`DISPATCH_REFUSED_CODE`] and leaves a robot that stands under it
+    /// out of the work ([`Self::leave_out_refuser`]). A refusal is forgotten
     /// once its work went out, ended or went to another robot, and as
     /// [`Self::outlasts_a_pause`] says while it is not offered. Work decided and not sent,
     /// as while the ledger does not hold it yet, is not refused meanwhile.
@@ -1746,13 +1748,20 @@ impl FleetCore {
         self.refusals = refusals;
         dispatches.retain(|d| !self.is_refused_yet(d.task_uuid, d.robot_id));
 
+        let mut kept_refusing = Vec::new();
         let mut refusing: BTreeMap<Uuid, (Uuid, String)> = BTreeMap::new();
         for (task, r) in &self.refusals {
             let asked = offered.contains_key(task) && !r.unasked;
             if asked && r.lasted_ms() >= REFUSAL_ALARM_AFTER_MS {
                 refusing.insert(r.robot, (*task, r.reason.clone()));
+                kept_refusing.push((*task, r.robot));
             }
         }
+        // Sent once more this tick, or still to answer, it may take it yet.
+        kept_refusing.retain(|(task, _)| {
+            !dispatches.iter().any(|d| d.task_uuid == *task)
+                && self.sent_unanswered(*task).is_none()
+        });
         let cleared: Vec<Uuid> = self
             .refusing
             .iter()
@@ -1790,6 +1799,9 @@ impl FleetCore {
             }
         }
         self.refusing = refusing.into_keys().collect();
+        for (task, robot) in kept_refusing {
+            self.leave_out_refuser(task, robot, inputs);
+        }
     }
 
     /// Whether `refusal` of `task` stands though the work is not offered this tick: only for

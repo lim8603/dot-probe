@@ -155,7 +155,7 @@ fn by_hand(robot: Uuid, x: f64) -> RobotInput {
 
 /// A robot a person took over let its order go. That fails nothing, and no other robot gets
 /// the work, the fleet started anew meanwhile or not. It goes out once the robot takes work
-/// again. An order let go for no reason given still fails.
+/// again. Work let go for no reason given failed.
 #[test]
 fn work_let_go_for_a_person_stays_its_robots() {
     let other = input(Uuid::new_v4(), 0.0, 0.0, true);
@@ -178,6 +178,7 @@ fn work_let_go_for_a_person_stays_its_robots() {
         assert_eq!(sent(&decision, drive), [robot], "restarted: {restarted}");
     }
     let (mut core, robot, drive) = on_the_way();
+    core.on_its_last_try();
     let let_go = ends(
         &mut core,
         input(robot, 5.0, 0.0, false),

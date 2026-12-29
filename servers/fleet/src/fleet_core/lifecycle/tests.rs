@@ -3493,6 +3493,7 @@ fn a_failed_order_is_noted_with_a_warning_and_stands_as_no_alarm() {
     let leg1 = d1.dispatches[0].task_uuid;
     core.confirm_dispatch(leg1, robot);
     core.finish_tick();
+    core.on_its_last_try();
 
     // Fail that leg → the mission fails → the order fails.
     let mut failed = input(robot, 0.0, 0.0, true);

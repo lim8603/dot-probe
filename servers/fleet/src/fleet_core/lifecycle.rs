@@ -45,6 +45,7 @@ impl FleetCore {
             to_wait,
             to_turn,
             winding_up,
+            given_again,
             endings,
             received,
             withdrawals,
@@ -112,6 +113,7 @@ impl FleetCore {
         self.to_wait.extend(to_wait);
         self.to_turn.extend(to_turn);
         self.winding_up.extend(winding_up);
+        self.restore_given_again(given_again);
         self.restore_withdrawn(withdrawn);
         let restored: HashSet<MissionId> = restored
             .into_iter()
@@ -237,9 +239,9 @@ impl FleetCore {
     }
 
     /// Drop the restored missions that ended or that a robot reclaimed, and once
-    /// the claim window closes fail the rest. Those of a robot heard to drive with no word
-    /// of its work wait until it has stood as long as lost work takes to be lost: it may be
-    /// on them ([`Self::may_work_unsaid`]).
+    /// the claim window closes take the rest from their robots. Those of a robot heard to
+    /// drive with no word of its work wait until it has stood as long as lost work takes to
+    /// be lost: it may be on them ([`Self::may_work_unsaid`]).
     pub(super) fn settle_unclaimed_work(&mut self, inputs: &[RobotInput]) {
         let Some(mut unclaimed) = self.unclaimed.take() else {
             return;
@@ -320,10 +322,11 @@ impl FleetCore {
             })
     }
 
-    /// End a mission no robot reclaimed: held for a person when the payload may
-    /// be aboard, failed otherwise. The robot may still hold the payload or stand
-    /// on the route, so the work is not handed to another robot: the order
-    /// reports how it ended upstream. `why` is the failure's error text.
+    /// Take a mission no robot reclaimed from its robot: held for a person when the
+    /// payload may be aboard, given out again where that stands at its pickup
+    /// ([`Self::give_again`]), and failed otherwise. The robot may still drive the way it
+    /// was sent on, which is kept from the others until it is heard. `why` is the
+    /// failure's error text.
     pub(super) fn end_unclaimed_mission(
         &mut self,
         mission: MissionId,
@@ -346,37 +349,17 @@ impl FleetCore {
         let Some(idx) = self.missions.iter().position(|m| m.id() == mission) else {
             return;
         };
-        self.reclaim_failed.extend(order);
-        let mut in_flight: Vec<Uuid> = self.missions[idx]
-            .dag()
-            .tasks()
-            .iter()
-            .filter(|t| !matches!(t.state(), TaskState::Pending | TaskState::Failed))
-            .filter(|t| !t.state().is_terminal())
-            .map(|t| t.id().as_uuid())
-            .collect();
-        in_flight.sort_unstable();
-        for task_uuid in in_flight {
-            if let Some(task) = self.find_task_mut(task_uuid) {
-                task.reconcile_state(TaskState::Failed);
-            }
-            let Some(holder) = self.task_robot.remove(&task_uuid) else {
-                continue;
-            };
-            let envelope = self.envelope();
-            self.append(ProbeEvent::TaskFailed {
-                envelope,
-                task_id: task_uuid.to_string(),
-                robot_id: holder.to_string(),
-                error: why.into(),
-            });
-        }
+        self.fail_tasks_out(mission, why);
         // An absent robot's route is stale; a present one may already drive new work.
         if let Some(robot) = robot
             && !inputs.iter().any(|i| i.robot_id == robot)
         {
             self.clear_route(robot);
         }
+        if self.give_again(mission, EndReason::RestoredUnclaimed) {
+            return;
+        }
+        self.reclaim_failed.extend(order);
         self.note_ending(mission, EndReason::RestoredUnclaimed);
         if self.missions[idx].fail().is_ok() {
             let envelope = self.envelope();

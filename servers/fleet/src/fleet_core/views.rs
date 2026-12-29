@@ -187,7 +187,7 @@ impl FleetCore {
 
     /// Whether the fleet remembers a payload aboard `robot`, or its load sensor read
     /// one in its last report.
-    fn known_or_read_laden(&self, robot: Uuid) -> bool {
+    pub(super) fn known_or_read_laden(&self, robot: Uuid) -> bool {
         self.laden.contains(&robot) || self.last_read_loaded.contains(&robot)
     }
 
@@ -530,6 +530,7 @@ impl FleetCore {
                             .map(CapabilityId::new),
                     )
                     .chain(self.mission_payload(mission).map(CapabilityId::new))
+                    .chain(self.not_kept_off(mission.id()))
                     .collect()
             };
             for task_id in mission.dag().ready_tasks(&completed) {

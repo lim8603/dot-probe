@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::robot::{Dials, OurRobot, OurSpec};
 use super::wire::BenchRobot;
 use super::{Bench, Log, STANDS_STILL, Site};
+use crate::estop_latch::{LatchCause, Person, StopScope};
 use crate::fleet_core::tests::{link, node, two_way};
 
 /// How long a scene's work may take; far past what any of them needs.
@@ -255,6 +256,58 @@ async fn a_drive_a_power_cut_took_from_fleet_and_robot_does_not_stand_for_good()
                     .held_missions()
                     .is_empty()
         })
+        .await;
+}
+
+/// A person has a robot stopped on its way: the other robot does its work, and the upstream
+/// hears of no failure. Let go on, the first does its next work.
+#[tokio::test(start_paused = true)]
+async fn a_robot_stopped_on_its_way_leaves_its_work_to_another() {
+    let log = Log::new();
+    let first = OurRobot::new(&spec("OUR-01", (-20.0, 0.0)), &log);
+    let other = OurRobot::new(&spec("OUR-02", (40.0, 10.0)), &log);
+    let robots: Vec<Arc<dyn BenchRobot>> = vec![Arc::new(first.clone()), Arc::new(other.clone())];
+    let way = |a, b| two_way(&format!("{a}{b}"), a, b);
+    let fork = Site {
+        nodes: vec![
+            node("A", -20.0, 0.0),
+            node("C", 0.0, 0.0),
+            node("B", 40.0, 10.0),
+            node("G", 0.0, 10.0),
+            node("D", 0.0, 20.0),
+        ],
+        links: [way("A", "C"), way("B", "G"), way("C", "G"), way("G", "D")].concat(),
+        policy: "",
+    };
+    let mut bench = Bench::new(fork, robots, log);
+    bench.knows(&first);
+    bench.knows(&other);
+    bench.start_fleet().await;
+    bench.pass(GONE).await;
+    bench.submit(HostOrder::moving("O-1", "G"));
+    bench
+        .until(PATIENCE, "the nearer robot is on its way", |_| {
+            first.standing().0 > -17.0
+        })
+        .await;
+    let latch = bench.fleet().estop_latch();
+    let by = Person {
+        sub: "operator".to_owned(),
+        role: "Administrator".to_owned(),
+    };
+    let scope = StopScope::Robot(first.id());
+    latch.stop(scope, LatchCause::RobotStoppedByPerson, by.clone().into());
+    bench
+        .until(PATIENCE, "the work is done", |b| b.is_completed("O-1"))
+        .await;
+    assert!(other.standing().0.abs() < 0.3, "by the other");
+    assert!(first.standing().0 < -10.0, "{:?}", first.standing());
+    latch.release(None, by.clone()).expect("a stop in force");
+    bench.pass(GONE).await;
+    latch.resume(by).expect("every stop released");
+    bench.submit(HostOrder::moving("O-2", "A").pinned_to(Some("OUR-01".to_owned())));
+    bench
+        .until(PATIENCE, "the first goes on", |b| b.is_completed("O-2"))
         .await;
 }
 
