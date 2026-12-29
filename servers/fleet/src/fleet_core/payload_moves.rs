@@ -168,7 +168,8 @@ impl FleetCore {
     /// one its last pick took on, or the one the robot came with.
     ///
     /// Where that pick is to be done over and has not gone out, what was read of a payload
-    /// last still stands: that is the one the person found somewhere else.
+    /// last still stands: that is the one the person found somewhere else. Not so what a pick
+    /// read that is still done: that payload is the one before, put down since.
     pub(super) fn payload_in_hand(&self, mission: MissionId, robot: Uuid) -> Option<String> {
         let found = self.missions.of_id(mission)?;
         let type_read = steps(found).any(Task::is_type_read);
@@ -179,6 +180,11 @@ impl FleetCore {
             return self.id_brought(mission, robot);
         }
         let last = found.scans().last().filter(|_| type_read)?;
+        let of_it = |step: &Task| step.id().as_uuid() == last.report.task_id;
+        let done = |step: &Task| of_it(step) && step.state() == TaskState::Completed;
+        if steps(found).any(done) {
+            return None;
+        }
         last.report.id.clone()
     }
 

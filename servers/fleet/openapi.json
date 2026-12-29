@@ -5211,7 +5211,7 @@
           },
           "can_resume": {
             "type": "boolean",
-            "description": "Whether it can be resumed at all: a mission of a withdrawn or overdue\norder is settled, not resumed, unless the upstream has said since where\nits payload goes. Resumed, it goes there, and the order ends as `outcome`. One that\nwaits for `payload_id` can be where `stopped_in` is a pick that is done: with `payload`\nelsewhere than `on_robot`."
+            "description": "Whether it can be resumed at all: a mission of a withdrawn or overdue\norder is settled, not resumed, unless the upstream has said since where\nits payload goes. Resumed, it goes there, and the order ends as `outcome`. One that\nwaits for `payload_id` can be where `stopped_in` is a pick, which then reads anew: with\n`payload` = `at_equipment`, or `between` too where that pick is done."
           },
           "cause": {
             "type": "string",
@@ -5257,7 +5257,7 @@
               "string",
               "null"
             ],
-            "description": "What becomes of the payload once a person enters another identifier than the order's:\n`wait` (the robot waits to be told where it goes) · `put_away` (it takes the payload to\nthe site's put-away port, or waits where it cannot) · `carry_on` (it goes on as ordered).\nThe payload type's word stands above the site's. Only where `waits_for` is `payload_id`."
+            "description": "What becomes of the payload once a person enters another identifier than the order's:\n`wait` (the robot waits to be told where it goes) · `put_away` (it takes the payload to\nthe site's put-away port, or waits where it cannot) · `carry_on` (it goes on as ordered).\nThe payload type's word stands above the site's. Only where `waits_for` is `payload_id`,\nand absent there too where it would be carried on and the work waits for more than the\nidentifier: for a person after a fault, or for where the payload of a withdrawn order goes."
           },
           "order_id": {
             "type": "string",

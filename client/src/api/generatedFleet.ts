@@ -2135,8 +2135,8 @@ export interface components {
              * @description Whether it can be resumed at all: a mission of a withdrawn or overdue
              *     order is settled, not resumed, unless the upstream has said since where
              *     its payload goes. Resumed, it goes there, and the order ends as `outcome`. One that
-             *     waits for `payload_id` can be where `stopped_in` is a pick that is done: with `payload`
-             *     elsewhere than `on_robot`.
+             *     waits for `payload_id` can be where `stopped_in` is a pick, which then reads anew: with
+             *     `payload` = `at_equipment`, or `between` too where that pick is done.
              */
             can_resume: boolean;
             /**
@@ -2178,7 +2178,9 @@ export interface components {
              * @description What becomes of the payload once a person enters another identifier than the order's:
              *     `wait` (the robot waits to be told where it goes) · `put_away` (it takes the payload to
              *     the site's put-away port, or waits where it cannot) · `carry_on` (it goes on as ordered).
-             *     The payload type's word stands above the site's. Only where `waits_for` is `payload_id`.
+             *     The payload type's word stands above the site's. Only where `waits_for` is `payload_id`,
+             *     and absent there too where it would be carried on and the work waits for more than the
+             *     identifier: for a person after a fault, or for where the payload of a withdrawn order goes.
              */
             on_mismatch?: string | null;
             /** @description Its Probe order. */

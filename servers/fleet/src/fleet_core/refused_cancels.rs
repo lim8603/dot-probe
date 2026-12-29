@@ -176,7 +176,7 @@ impl FleetCore {
     /// to its route's end already is stopped on the way, but not where it could set off for
     /// no wait node. See ADR-085 and ADR-106.
     pub(super) fn hold_those_to_wait(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
-        self.take_up_readings();
+        self.take_up_readings(inputs);
         let mut interrupts = Vec::new();
         let mut to_stop = self.to_wait.clone();
         to_stop.extend(self.to_stop_for_a_reading());
