@@ -4753,7 +4753,15 @@ test('held missions - a robot that refuses to leave the dock says why, and its p
       'equipment: the payload may hang between the robot and the port, as their sensors do not both say where it is, so the robot stays in the dock until a person drives it out',
   };
   const other = { ...HELD_ROWS[1], cause: 'task_failed', outcome: 'mission_failed', can_resume: true, refused_reason: 'battery: too low' };
-  const acts = await mockHeld(page, [row, other]);
+  const lift = {
+    ...row,
+    mission_id: HELD_ROWS[2].mission_id,
+    order_id: HELD_ROWS[2].order_id,
+    external_id: HELD_ROWS[2].external_id,
+    refused_reason:
+      'equipment: the fork is not known to stand at one of its heights at the port, so the robot stays in the dock until a person drives it out',
+  };
+  const acts = await mockHeld(page, [row, other, lift]);
   await mockFleetSocket(page, heldOrderFrame(row, 2));
   await page.goto('/fleet');
   await page.locator('[data-kpi="held"]').click();
@@ -4767,6 +4775,11 @@ test('held missions - a robot that refuses to leave the dock says why, and its p
   // Words the console does not know are the robot's own.
   await expect(page.locator(`[data-held="${other.mission_id}"] [data-held-refused]`)).toHaveText('battery: too low');
   await expect(page.locator(`[data-held="${other.mission_id}"] [data-held-place-first]`)).toHaveCount(0);
+  // Its fork keeps it there whatever is said of the payload: the cause stands, and says what to do.
+  const forked = page.locator(`[data-held="${lift.mission_id}"]`);
+  await expect(forked.locator('[data-held-refused]')).toHaveText(said.why.lift_between);
+  await expect(forked.locator('[data-held-place-first]')).toHaveCount(0);
+  await expect(forked.locator('[data-held-resolved="false"]')).toHaveText(ko.held.stillActive);
 
   await card.locator('[data-held-resume]').click();
   const dialog = page.getByRole('dialog');

@@ -782,7 +782,7 @@
       "label": "Refused as",
       "line": "Why the robot refused · {{why}}",
       "why": {
-        "device_moves": "It stays in the dock: its transfer device is not at rest",
+        "device_moves": "It stays in the dock: its transfer device is not at rest · see that the device has stopped, then reset the robot",
         "lift_between": "It stays in the dock: the height of its fork is not confirmed · a person has to drive it out by hand",
         "payload_between": "It stays in the dock: the payload may be stuck between it and the equipment",
         "already_carrying": "Sent to pick, it already has a payload aboard",

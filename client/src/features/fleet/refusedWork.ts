@@ -16,8 +16,11 @@ export const REFUSALS = {
 } as const;
 type RefusalKey = keyof typeof REFUSALS;
 
-/** The refusals of a robot that does not come out of its dock. */
-const IN_DOCK: readonly RefusalKey[] = ['device_moves', 'lift_between', 'payload_between'];
+/**
+ * The refusals over the robot's own transfer device and fork. It looks at them before the payload, so
+ * no word on where that is lets it out of the dock.
+ */
+const OWN_PARTS: readonly RefusalKey[] = ['device_moves', 'lift_between'];
 
 function refusalKey(reason: string): RefusalKey | null {
   return (Object.keys(REFUSALS) as RefusalKey[]).find((key) => REFUSALS[key] === reason) ?? null;
@@ -37,5 +40,6 @@ export function refusedWhy(t: FleetT, row: HeldMission): string | null {
 export function saysPlaceFirst(row: HeldMission): boolean {
   if (row.resumable || !row.refused_reason || stoppedStep(row) === null) return false;
   const key = refusalKey(row.refused_reason);
-  return row.stopped_step_done || (key !== null && IN_DOCK.includes(key));
+  if (key !== null && OWN_PARTS.includes(key)) return false;
+  return row.stopped_step_done || key === 'payload_between';
 }

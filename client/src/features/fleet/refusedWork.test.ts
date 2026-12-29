@@ -39,6 +39,11 @@ describe('work a robot refused', () => {
     // After a step taken for done, whatever the robot gives as its reason.
     expect(saysPlaceFirst(row({ ...docked, refused_reason: 'battery: too low', stopped_step_done: true }))).toBe(true);
     expect(saysPlaceFirst(row({ ...docked, refused_reason: REFUSALS.already_carrying }))).toBe(false);
+    // Its own device or fork keeps it there, whatever is said of the payload.
+    for (const refused_reason of [REFUSALS.device_moves, REFUSALS.lift_between]) {
+      expect(saysPlaceFirst(row({ ...docked, refused_reason }))).toBe(false);
+      expect(saysPlaceFirst(row({ ...docked, refused_reason, stopped_step_done: true }))).toBe(false);
+    }
     // Not stopped any more, or with no step whose payload could be placed.
     expect(saysPlaceFirst(row({ ...docked, resumable: true }))).toBe(false);
     expect(saysPlaceFirst(row({ ...docked, stopped_in: null }))).toBe(false);
