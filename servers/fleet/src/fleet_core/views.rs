@@ -387,13 +387,24 @@ impl FleetCore {
         world.equipment_step(place, direction).ok()?
     }
 
-    /// The mission `robot` has begun and not ended, one held for a person before any other.
+    /// The mission that says what `robot` has aboard now: the one it has begun and not ended,
+    /// one held for a person before any other. With none, one that begins by putting down what
+    /// is aboard already, whose order says that there is a payload, and not one whose payload
+    /// is still to come or the robot reads is not there ([`Self::drop_not_aboard`]).
     fn begun_by(&self, robot: Uuid) -> Option<MissionId> {
         let held = self.held.iter().find(|(_, hold)| hold.robot == robot);
-        held.map(|(mission, _)| *mission).or_else(|| {
+        let begun = || {
             let mut begun = self.missions.iter().filter(|m| Self::under_way(m));
             begun.find(|m| self.is_for(m, robot)).map(Mission::id)
-        })
+        };
+        let puts_down = || {
+            let mut its = self.missions.iter().filter(|m| self.is_for(m, robot));
+            let aboard =
+                |m: &&Mission| crate::payload_hold::starts_laden(m) && !self.drop_not_aboard(m);
+            its.find(aboard).map(Mission::id)
+        };
+        let held = held.map(|(mission, _)| *mission);
+        held.or_else(begun).or_else(puts_down)
     }
 
     /// What the fleet knows to be aboard `robot` as `task` starts. See
