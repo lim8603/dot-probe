@@ -663,6 +663,105 @@ impl FleetCore {
         (!off.is_empty()).then_some(off)
     }
 
+    /// The nodes of `sent`, which `input`'s robot was sent round, that a robot standing in
+    /// the way still closes, though it does not stand on them: it holds one, or a node beside
+    /// it, or stands beside the link that leads there from where `input`'s robot stands (see
+    /// [`super::Shadows::first_held`]). So does one that has stopped in a zone it keeps
+    /// `input`'s robot out of (see [`Self::stopped_in_its_zones`]). Of a robot that drives on
+    /// none is closed for long.
+    pub(super) fn closed_yet(
+        &mut self,
+        input: &RobotInput,
+        sent: &BTreeSet<String>,
+        inputs: &[RobotInput],
+    ) -> BTreeSet<String> {
+        if sent.is_empty() {
+            return BTreeSet::new();
+        }
+        let zones = self.zones_closed_yet(input, sent, inputs);
+        let Some(world) = self.world.as_ref() else {
+            return BTreeSet::new();
+        };
+        let robot = input.robot_id;
+        let standing: Vec<&RobotInput> = inputs
+            .iter()
+            .filter(|other| other.robot_id != robot && self.stands_in_place(other, inputs))
+            .collect();
+        let mut held: BTreeSet<String> = standing
+            .iter()
+            .flat_map(|other| {
+                let kept = self.kept_by_stopped(other, inputs);
+                kept.unwrap_or_else(|| self.nodes_held_ahead(other, inputs))
+            })
+            .collect();
+        self.add_nodes_beside(&mut held);
+        let at = input.place().and_then(|(x, y)| world.node_at(x, y));
+        let beside_the_link = |node: &str| {
+            let Some(at) = at else {
+                return false;
+            };
+            let link = [at.to_owned(), node.to_owned()];
+            let beside = self.shadows().first_held(world, robot, &link, (0, 1));
+            beside.is_some_and(|held| {
+                let mut standing = standing.iter();
+                standing.any(|other| held.holders.contains(&other.robot_id))
+            })
+        };
+        let in_a_zone = |node: &str| {
+            let node = world.graph.get_node(node);
+            node.is_some_and(|n| world.any_contains(&zones, [n.position.x, n.position.y]))
+        };
+        let closed =
+            |node: &&String| held.contains(*node) || in_a_zone(node) || beside_the_link(node);
+        sent.iter().filter(closed).cloned().collect()
+    }
+
+    /// The zones with a node of `sent` in them that `input`'s robot may not be let into now
+    /// for a robot that has stopped there, or stands behind such a one with no way round.
+    fn zones_closed_yet(
+        &mut self,
+        input: &RobotInput,
+        sent: &BTreeSet<String>,
+        inputs: &[RobotInput],
+    ) -> Vec<String> {
+        let stopped: Vec<&RobotInput> = inputs
+            .iter()
+            .filter(|other| other.robot_id != input.robot_id)
+            .filter(|other| self.kept_by_stopped(other, inputs).is_some())
+            .collect();
+        let Some(world) = self.world.as_ref().filter(|_| !stopped.is_empty()) else {
+            return Vec::new();
+        };
+        let nodes = sent.iter().filter_map(|node| world.graph.get_node(node));
+        let zones: BTreeSet<String> = nodes
+            .flat_map(|n| world.zones_of(n.position.x, n.position.y))
+            .map(str::to_owned)
+            .collect();
+        let closed = |zone: &String| {
+            let waits = self.zones_kept_from(input, std::slice::from_ref(zone), inputs);
+            let mut stopped = stopped.iter();
+            stopped.any(|other| waits.iter().any(|w| w.standing.contains(&other.robot_id)))
+        };
+        zones.into_iter().filter(closed).collect()
+    }
+
+    /// Whether `input`'s robot does not drive on from where it stands, as far as the fleet
+    /// can tell: it has stopped or stands behind one that has with no way round, has no way
+    /// on, or waits itself. One at work at a port comes out on its own. Of such robots alone
+    /// does [`Self::standing_in_the_way`] send another round.
+    fn stands_in_place(&self, input: &RobotInput, inputs: &[RobotInput]) -> bool {
+        let robot = input.robot_id;
+        if self.kept_by_stopped(input, inputs).is_some() {
+            return true;
+        }
+        let at = (self.world.as_ref().zip(input.place()))
+            .and_then(|(world, (x, y))| world.stood_at(x, y));
+        let no_way_on = (self.routes.get(&robot))
+            .is_none_or(|route| at.is_some() && route.last().map(String::as_str) == at);
+        let waits = self.node_waits.contains_key(&robot) || self.traffic_waits.contains_key(&robot);
+        (no_way_on || waits) && !self.at_port_work(input)
+    }
+
     /// Makes one robot of each ring of robots facing each other give way, when
     /// every robot of the ring waits for the next with no way round (see
     /// [`Self::reroute_blocked`]): its task is cancelled, and once it lets the

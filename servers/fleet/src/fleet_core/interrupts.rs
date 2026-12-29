@@ -944,7 +944,8 @@ impl FleetCore {
     /// not being moved aside (see [`Self::standing_in_the_way`]), once it has
     /// waited there [`SitePolicy::reroute_after_ms`], where it can reach its
     /// task's place keeping off their nodes, and off those its earlier tries
-    /// were sent round that a robot still stands on: its task is cancelled, to go out
+    /// were sent round that a robot still stands on or closes from where it stands (see
+    /// [`Self::closed_yet`]): its task is cancelled, to go out
     /// again on such a route once its robot lets it go, and the cancel goes
     /// out again should it not reach the robot (see
     /// [`Self::interrupt_undelivered`]). Those robots have
@@ -1033,22 +1034,20 @@ impl FleetCore {
             }
             // Sent round these nodes already and held by them again: going
             // round frees nothing, so the ring is one for giving way.
-            let sent = self.reroutes.get(&task);
-            if sent.is_some_and(|s| off.is_subset(s)) {
+            let sent = self.reroutes.get(&task).cloned().unwrap_or_default();
+            if off.is_subset(&sent) {
                 self.no_way_round.insert(robot);
                 continue;
             }
             let Some(target) = self.drive_target(robot, task) else {
                 continue;
             };
-            // Of the nodes earlier tries kept off, only those a robot still
-            // stands on: a way one closed opens again once that robot has gone.
-            let mut keep_off: BTreeSet<String> = sent
-                .into_iter()
-                .flatten()
-                .filter(|node| stood_on.contains(node.as_str()))
-                .cloned()
-                .collect();
+            // Of the nodes earlier tries kept off, only those a robot still stands on, or
+            // still closes from where it stands: a way one closed opens again once that
+            // robot has gone. Forgotten while it is closed, the way would be taken again
+            // from the next one closed, and that one from it, without end.
+            let mut keep_off = self.closed_yet(input, &sent, inputs);
+            keep_off.extend(sent.into_iter().filter(|n| stood_on.contains(n.as_str())));
             // Kept off nodes its route ahead never meets, the robot would be
             // planned the same way again: no way round.
             let ahead = self.route_ahead(input);

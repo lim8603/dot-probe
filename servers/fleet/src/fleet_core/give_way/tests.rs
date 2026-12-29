@@ -5,8 +5,8 @@ use super::super::tests::{
 };
 use super::super::{
     BTreeMap, BTreeSet, CourseChange, FIELD_STOP_PUSH_AFTER_MS, FleetCore, GiveWay, GiveWayTo,
-    HashSet, Interrupt, NodeWait, Overrides, RobotFaultState, RobotInput, RouteGraph,
-    STOPPED_AFTER_MS, Uuid, WaitKind, ZoneWait, node_constraint,
+    HashSet, Interrupt, NodeWait, Overrides, RobotFaultState, RobotInput, RouteGraph, RouteSent,
+    STOPPED_AFTER_MS, UnheardWay, Uuid, WaitKind, ZoneWait, node_constraint,
 };
 use crate::place_check::PlaceMotion;
 use probe_fleet_interface::{AlarmGrade, AlarmRecovery, ReportedAlarm, RobotTaskEvent};
@@ -852,6 +852,60 @@ fn a_stopped_robot_is_not_gone_round_through_an_idle_one_with_nowhere_to_go() {
         let round = sent_round_within(&mut core, &robots, work, 5_000);
         assert_eq!(round, !idle_there);
         assert_eq!(core.no_way_round.contains(&behind), idle_there);
+    }
+}
+
+/// Two ways lead on from `P`, by `E` and by `O`, and each is held by a robot that stands
+/// elsewhere with nothing to do: it was let drive onto the node and never said that it did
+/// not. The robot at `P`, sent round the one, is not sent back over it once it meets the
+/// other: it counts as one with no way round. Once the one it was sent round first lets go,
+/// or has work and drives on, it is sent that way.
+#[test]
+fn a_robot_is_not_sent_to_and_fro_between_two_ways_that_are_both_held() {
+    let [behind, first, second] = std::array::from_fn(|_| Uuid::new_v4());
+    let elsewhere = |robot: Uuid| {
+        let mut robot = input(robot, 60.0, 60.0, false);
+        robot.localized = false;
+        robot.placing.unsure = Some(robot.position);
+        robot
+    };
+    let kept = |node: &str| UnheardWay {
+        task: Uuid::new_v4(),
+        behind: None,
+        route: vec![node.to_owned()],
+        until: 0,
+        attempt: 0,
+        sent: RouteSent::default(),
+    };
+    for (first_does, sent_back) in [("holds", false), ("let go", true), ("drives on", true)] {
+        // Driven one way, so that whoever holds `E` is in no lane the robot waits for.
+        let round = vec![link("PO", "P", "O"), link("OG", "O", "G")];
+        let (mut core, waits, work) = before_a_dock_round_by(behind, round);
+        // Sent round `E` already, and on its way by `O`.
+        let way = ["P", "O", "G"].map(str::to_owned).to_vec();
+        hold_release(&mut core, behind, work, way, 0);
+        core.confirm_dispatch(work, behind);
+        core.reroutes.insert(work, BTreeSet::from(["E".to_owned()]));
+        core.unheard_ways.insert(second, kept("O"));
+        match first_does {
+            "holds" => {
+                core.unheard_ways.insert(first, kept("E"));
+            }
+            "drives on" => {
+                let (mission, task) = nav_mission_to("S");
+                core.submit_mission(mission).unwrap();
+                let way = ["E", "S"].map(str::to_owned).to_vec();
+                hold_release(&mut core, first, task, way, 1);
+                core.confirm_dispatch(task, first);
+            }
+            _ => {}
+        }
+        let robots = [waits, elsewhere(first), elsewhere(second)];
+        let round = sent_round_within(&mut core, &robots, work, 5_000);
+        let wait = core.node_waits.get(&behind).map(|wait| &wait.node);
+        assert_eq!(round, sent_back, "{first_does}: short of {wait:?}");
+        let none = core.no_way_round.contains(&behind);
+        assert_eq!(none, !sent_back, "{first_does}");
     }
 }
 
