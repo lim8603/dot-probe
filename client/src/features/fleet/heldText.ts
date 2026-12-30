@@ -278,11 +278,12 @@ export function heldOver(rows: readonly HeldMission[], slot?: string): HeldMissi
 
 /**
  * The held mission among `rows` that keeps the robot of `row` standing, and is to be dealt with before
- * it; null where none does, or where the list, which is polled, has it no more.
+ * it; null where none does, or where the list, which is polled, has it no more. It need not be the one
+ * `row` was held with, and a row held for its own cause may have one too.
  */
 export function heldKeeper(rows: readonly HeldMission[], row: HeldMission): HeldMission | null {
-  if (!row.held_with) return null;
-  return rows.find((other) => other.mission_id === row.held_with) ?? null;
+  if (!row.kept_by) return null;
+  return rows.find((other) => other.mission_id === row.kept_by) ?? null;
 }
 
 /** A held mission as another row names it: its order, its slot and why it is held. */

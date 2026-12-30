@@ -609,7 +609,8 @@ function ResumeHeldDialog({
   const placeFirst = saysPlaceFirst(row);
   const refused = refusedWhy(t, row);
   const blocked = blockedWhy(t, row);
-  const overrides = !placeFirst && causeState(row) === 'stands';
+  // One held for a word on its payload has no cause of its own to clear, and may be kept by another all the same.
+  const overrides = keeper !== null || (!placeFirst && causeState(row) === 'stands');
   const why =
     step !== null && found === null ? t('held.pickWhere') : midway && !cleared ? t('held.clearedFirst') : null;
   // Withdrawn or overdue, it resumes only to a place the upstream has named since, and ends as that says.

@@ -5985,7 +5985,7 @@ test('held missions - two of one robot are told apart by the slot, in the list, 
   const [first] = HELD_ROWS;
   const rows = [
     { ...first, slot: 'A1' },
-    { ...first, mission_id: 'aaaaaaaa-0000-0000-0000-00000000000a', external_id: 'WMS-58813', slot: 'A2', held_with: first.mission_id },
+    { ...first, mission_id: 'aaaaaaaa-0000-0000-0000-00000000000a', external_id: 'WMS-58813', slot: 'A2', held_with: first.mission_id, kept_by: first.mission_id },
     HELD_ROWS[1],
   ];
   await mockHeld(page, structuredClone(rows));
@@ -6040,6 +6040,26 @@ test('held missions - two of one robot are told apart by the slot, in the list, 
   await expect(dialog).toHaveCount(0);
   await list.nth(1).locator('[data-held-settle]').click();
   await expect(dialog).toContainText(`WMS-58813 · ${READY_ROBOT.serial_number} · ${inSlot('A2')}`);
+});
+
+test('held missions - one a person had held says which comes first while another keeps its robot', async ({ page }) => {
+  const [first] = HELD_ROWS;
+  const asked = {
+    ...first, mission_id: 'aaaaaaaa-0000-0000-0000-00000000000b', external_id: 'WMS-58814', slot: 'A2',
+    cause: 'held_by_person', kept_by: first.mission_id,
+  };
+  await mockHeld(page, structuredClone([{ ...first, slot: 'A1' }, asked]));
+  await mockFleetSocket(page, frame({ events: [] }));
+  await page.goto('/fleet');
+  await page.locator('[data-chip="order"]').click();
+  await page.locator('[data-stat="held"]').click();
+  const row = page.locator(`[data-held="${asked.mission_id}"]`);
+  // It stands for its own cause, not with the other.
+  await expect(row).toContainText(ko.held.byPerson);
+  await expect(row).not.toContainText(ko.held.withAnother);
+  await expect(row.locator('[data-held-keeper]')).toContainText(first.external_id);
+  await row.locator('[data-held-resume]').click();
+  await expect(page.getByRole('dialog').locator('[data-held-cause-active]')).toContainText(first.external_id);
 });
 
 // ── World swap wait (ADR-039) ────────────────────────────────────────────────────────────
