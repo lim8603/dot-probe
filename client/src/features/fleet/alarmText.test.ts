@@ -153,6 +153,22 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('names the slot a payload is gone from or came to, where the robot works by slots, in every language', () => {
+    for (const lng of ['ko', 'en', 'zh']) {
+      const say = (params: Record<string, string>) =>
+        alarmSentence(i18n.getFixedT(lng, 'fleet'), 'robot_payload_mismatch', params, 'server words')!;
+      for (const variant of ['missing', 'unexpected']) {
+        const ofSlot = say({ variant, slot: 'A1' });
+        expect(ofSlot, `${lng} ${variant}`).toMatch(/A1/);
+        expect(ofSlot, `${lng} ${variant}`).not.toMatch(/\{\{|server words/);
+        // A robot of one slot reads as before.
+        const whole = say({ variant });
+        expect(whole, `${lng} ${variant}`).not.toMatch(/\{\{|server words/);
+        expect(whole, `${lng} ${variant}`).not.toBe(ofSlot);
+      }
+    }
+  });
+
   it('picks the worded variant a value names', () => {
     expect(
       alarmSentence(tOf('ko'), 'order_payload_held', { order: 'W-1', variant: 'restart_suspect' }, 'x'),

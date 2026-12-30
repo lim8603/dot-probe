@@ -33,11 +33,13 @@ export function heldByPerson(row: HeldMission): boolean {
 
 /**
  * Why a row is held: a withdrawal the fleet refused told apart from one it took, a person's hold from
- * their cancel, and work that failed under way from work a robot refused or that never went out to it.
+ * their cancel, work held with another of its robot from the other, and work that failed under way from work a robot refused or that never went out to it.
  */
 export function heldBecause(t: FleetT, row: HeldMission): string {
   if (waitsForPlace(row)) return t('held.waitsForPlace');
   if (heldByPerson(row)) return t('held.byPerson');
+  // Nothing is against its own payload: the cause it carries is that of the work it was held with.
+  if (row.held_with) return t('held.withAnother');
   if (row.cause === 'task_failed' && row.refused_reason) return t('held.refused.cause');
   if (row.cause === 'task_failed' && row.blocked_by) return t('held.blocked.cause');
   return heldCause(t, row.cause);
@@ -257,4 +259,39 @@ export function oldestHeldMinutes(held: HeldMission[], nowMs: number | null): nu
 
 export function hasRobot(row: HeldMission): boolean {
   return row.robot_id !== NIL_ROBOT;
+}
+
+/** The held missions of each robot. One that works by slots may have several, of a payload each. */
+export function heldByRobot(rows: readonly HeldMission[]): Map<string, HeldMission[]> {
+  const byRobot = new Map<string, HeldMission[]>();
+  for (const row of rows.filter(hasRobot)) byRobot.set(row.robot_id, [...(byRobot.get(row.robot_id) ?? []), row]);
+  return byRobot;
+}
+
+/**
+ * Those of a robot's held missions that a person's word on its `slot` is for them to settle: of that
+ * slot, or of one nobody knows, which may be any. Of the whole robot, with no slot named, all are.
+ */
+export function heldOver(rows: readonly HeldMission[], slot?: string): HeldMission[] {
+  return rows.filter((row) => slot === undefined || !row.slot || row.slot === slot);
+}
+
+/**
+ * The held mission among `rows` that keeps the robot of `row` standing, and is to be dealt with before
+ * it; null where none does, or where the list, which is polled, has it no more. It need not be the one
+ * `row` was held with, and a row held for its own cause may have one too.
+ */
+export function heldKeeper(rows: readonly HeldMission[], row: HeldMission): HeldMission | null {
+  if (!row.kept_by) return null;
+  return rows.find((other) => other.mission_id === row.kept_by) ?? null;
+}
+
+/** A held mission as another row names it: its order, its slot and why it is held. */
+export function heldName(t: FleetT, row: HeldMission): string {
+  return [row.external_id, heldSlot(t, row), heldBecause(t, row)].filter(Boolean).join(' · ');
+}
+
+/** The slot of its robot a held payload is in or goes through; null for a robot of one slot, and where nobody knows. */
+export function heldSlot(t: FleetT, row: HeldMission): string | null {
+  return row.slot ? t('held.inSlot', { slot: row.slot }) : null;
 }

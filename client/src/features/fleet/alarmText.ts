@@ -340,6 +340,14 @@ const GRADE_VARIANTS: Readonly<Record<string, { grade: string; variant: string }
   robot_position_implausible: { grade: 'Danger', variant: 'lasting' },
 };
 
+/**
+ * Codes whose worded variant is told apart again where a value is there, named after that value's key
+ * behind it (`missing_slot`): the same disagreement, and a narrower place to look.
+ */
+const NARROWED_VARIANTS: Readonly<Record<string, string>> = {
+  robot_payload_mismatch: 'slot',
+};
+
 /** The worded variant `params` and `grade` pick for `code`, as an i18next context. */
 function variantOf(code: string, params: Params, grade: string | null | undefined): string | undefined {
   const present = PRESENT_VARIANTS[code];
@@ -350,7 +358,9 @@ function variantOf(code: string, params: Params, grade: string | null | undefine
   if (count) return Number(params?.[count]) > 0 ? count : undefined;
   const flag = FLAG_VARIANTS[code];
   if (flag) return params?.[flag] === 'true' ? flag : undefined;
-  return params?.[VARIANT_KEYS[code] ?? 'variant'];
+  const variant = params?.[VARIANT_KEYS[code] ?? 'variant'];
+  const narrowed = NARROWED_VARIANTS[code];
+  return variant && narrowed && params?.[narrowed] ? `${variant}_${narrowed}` : variant;
 }
 
 /**
@@ -361,7 +371,8 @@ function variantOf(code: string, params: Params, grade: string | null | undefine
  * `params.variant`, or the value `VARIANT_KEYS` names for the code, or a count `NONZERO_VARIANTS`
  * names being above zero, or a flag `FLAG_VARIANTS` names being `"true"`, picks a worded variant of
  * one code as an i18next context (`order_payload_held_restart_suspect`). Ahead of these, a value
- * `PRESENT_VARIANTS` names being there does, then `grade` as `GRADE_VARIANTS` says. A variant without words
+ * `PRESENT_VARIANTS` names being there does, then `grade` as `GRADE_VARIANTS` says. A value
+ * `NARROWED_VARIANTS` names being there narrows the variant picked. A variant without words
  * reads as the code's own sentence. Words that would leave a slot unfilled (an empty value counts as
  * none), or put a percent sign after a value that is not a number, give way to `fallback`.
  * `robotName` gives the names of the robots the values name by id. For an alarm that stands, use
