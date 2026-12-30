@@ -431,6 +431,8 @@ impl RobotProcess {
     fn bms_publisher<D: BmsPort>(
         &mut self,
     ) -> Result<(impl FnMut(&mut D) + Send + 'static, FirstReport), RuntimeError> {
+        // Checked before the feed is taken, which a refusal would otherwise lose.
+        let inputs = self.room_to_watch(1)?;
         let mut feed = self.battery_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("the battery is simulated or a BMS is already attached".into())
         })?;
@@ -438,7 +440,6 @@ impl RobotProcess {
         let mut meter = crate::tally::ChargeMeter::new(self.charge_flow_a);
         let first = FirstReport::default();
         let reported = first.clone();
-        let inputs = self.safety_inputs()?;
         let publish = move |bms: &mut D| {
             if let Some(frame) = bms.latest_telemetry() {
                 let hottest_cell = frame.cell_temperatures_c.iter().copied().reduce(f32::max);
@@ -1062,12 +1063,12 @@ impl RobotProcess {
         D: Connectable + probe_device::ImuPort + Send + 'static,
     {
         // Checked before the feed is taken, which a refusal would otherwise lose.
-        self.assembling()?;
+        let inputs = self.room_to_watch(1)?;
         let feed = self
             .imu_feed
             .take()
             .ok_or_else(|| RuntimeError::DeviceFeed("an IMU is already attached".into()))?;
-        let (publish, lost) = feed.into_publishers::<D>(self.safety_inputs()?);
+        let (publish, lost) = feed.into_publishers::<D>(inputs);
         self.attach_device_until_lost(driver, config, publish, lost, codes::IMU_COMM_LOSS)
     }
 
@@ -2472,7 +2473,7 @@ mod tests {
     #[tokio::test]
     async fn a_device_there_is_no_room_to_watch_leaves_nothing_behind() {
         let mut process = RobotProcess::spawn(
-            test_process_config(),
+            test_process_config().with_battery_from_device(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
@@ -2503,12 +2504,22 @@ mod tests {
             silent: std::sync::Arc::default(),
             connected: false,
         };
+        let imu = TestImu {
+            inner: probe_device::StubImu::new_6dof("imu", 50.0),
+            broken: std::sync::Arc::default(),
+            reads: 0,
+            connected: false,
+        };
         let refused = [
             process.attach_system_panel(panel, named("panel".into())),
             process.attach_operating_switch(switch, named("switch".into())),
             process.attach_brake(TestBrake::new(), named("brake".into())),
+            process.attach_imu(imu, named("imu".into())),
+            process.attach_bms(TestBms::new().0, named("bms".into())),
         ];
         assert!(refused.iter().all(Result::is_err));
+        assert!(process.imu_feed.is_some(), "no IMU was taken for attached");
+        assert!(process.battery_feed.is_some(), "nor a BMS");
         let inputs = process.safety_inputs().expect("running");
         assert!(inputs.fit_panel(), "no panel was noted as fitted");
         assert!(inputs.fit_switch(), "no switch was noted as fitted");
