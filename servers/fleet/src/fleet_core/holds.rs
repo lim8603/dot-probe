@@ -1612,17 +1612,33 @@ impl FleetCore {
         (last.kind == StepKind::Drop).then(|| last.target.clone())
     }
 
+    /// How many drops the order of `mission` has it make; none for work of no order.
+    fn own_drops(&self, mission: MissionId) -> usize {
+        let Some(record) = self.orders.record_of_mission(mission) else {
+            return 0;
+        };
+        let steps = record.order().spec().steps.iter();
+        steps.filter(|step| step.kind == StepKind::Drop).count()
+    }
+
     /// Whether `mission` is still to put its payload down elsewhere than its order says, as
-    /// a person had it.
+    /// a person had it: by the order's last drop, sent to another place, or, where the order
+    /// ends with a pick, by one more drop than it has ([`Self::add_drop_at`]).
     fn drops_elsewhere(&self, mission: MissionId) -> bool {
         let Some(dag) = self.missions.of_id(mission).map(Mission::dag) else {
             return false;
         };
         let order = dag.topological_order().unwrap_or_default();
-        let mut steps = order.iter().rev().filter_map(|id| dag.task(*id));
-        let last = steps.find(|t| t.task_type() == "drop");
-        let last = last.filter(|t| t.state() != TaskState::Completed);
-        last.is_some_and(|drop| drop.target() != self.own_drop(mission).as_deref())
+        let steps = order.iter().rev().filter_map(|id| dag.task(*id));
+        let mut drops = steps.filter(|t| t.task_type() == "drop");
+        let last = drops.next();
+        let Some(last) = last.filter(|t| t.state() != TaskState::Completed) else {
+            return false;
+        };
+        match self.own_drop(mission) {
+            Some(goes) => last.target() != Some(goes.as_str()),
+            None => drops.count() >= self.own_drops(mission),
+        }
     }
 
     /// Has held `mission`, its payload known to be aboard, put that down where its order says
