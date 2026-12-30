@@ -1214,10 +1214,11 @@ async fn a_running_test_solution_does_not_hold_a_dead_address() {
             .fetch_one(&fx.pool)
             .await
             .unwrap();
-    // Held and not listening: a port let go may be given to a test beside this one.
-    let dead = tokio::net::TcpSocket::new_v4().unwrap();
-    dead.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let dead_url = format!("http://127.0.0.1:{}", dead.local_addr().unwrap().port());
+    // The near end of a held connection: nobody listens there, and no test beside this
+    // one is given it. A socket only bound would not do: macOS drops the SYN to one.
+    let far = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let near = std::net::TcpStream::connect(far.local_addr().unwrap()).unwrap();
+    let dead_url = format!("http://127.0.0.1:{}", near.local_addr().unwrap().port());
     sqlx::query("UPDATE sw_instances SET service_url = $2 WHERE id = $1")
         .bind(left_install)
         .bind(&dead_url)
