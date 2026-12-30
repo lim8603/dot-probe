@@ -917,6 +917,377 @@ fn a_tick_of_300_idle_robots_stays_under_its_ceiling() {
     assert_under_ceiling(&mut core, &inputs, 20, 18.0);
 }
 
+/// [`SCENE`]'s robots, the work of each on a route under way, with one of the idle ones broken
+/// down in the middle of a link ahead of every third robot on a route.
+fn with_links_shut() -> (FleetCore, Vec<RobotInput>) {
+    let (seed, frame) = scene();
+    let mut core = core_of(&seed);
+    core.site.reroute_after_ms = 0;
+    let mut inputs = frame_inputs(&mut core, &seed, &frame, true, Some(0));
+    // Each let on to the next node for the work it is on: what lies past it is judged anew.
+    for input in &mut inputs {
+        let (Some(task), Some(next)) = (input.reported_task, input.route_next) else {
+            continue;
+        };
+        input.release = Some(ReleaseHeld::dispatched(
+            u32::try_from(next).expect("a node"),
+        ));
+        let attempt = core.find_task_mut(task).map_or(1, |t| t.attempt());
+        if let Some(release) = core.releases.get_mut(&input.robot_id) {
+            (release.task, release.attempt, release.until) = (task, attempt, next);
+        }
+        if let Some(head) = core.route_heads.get_mut(&input.robot_id) {
+            head.attempt = attempt;
+        }
+    }
+    let world = core.world.as_ref().expect("a world");
+    let mut shut = HashSet::new();
+    let mut ahead: Vec<(f64, f64)> = Vec::new();
+    for input in inputs.iter().filter(|i| i.reported_task.is_some()) {
+        let route = &core.routes[&input.robot_id];
+        let next = input.route_next.unwrap_or(1).max(1);
+        let Some([from, to]) = route.get(next..next + 2) else {
+            continue;
+        };
+        let at = |id: &str| world.graph.get_node(id).expect("a node").position.clone();
+        let (a, b) = (at(from), at(to));
+        if a.distance_to(&b) > 3.0 && shut.insert((from.clone(), to.clone())) {
+            ahead.push((f64::midpoint(a.x, b.x), f64::midpoint(a.y, b.y)));
+        }
+    }
+    let idle = inputs.iter_mut().filter(|i| i.reported_task.is_none());
+    for (input, at) in idle.zip(ahead.into_iter().step_by(3)) {
+        input.position = at;
+        input.available = false;
+        input.reported_fault = RobotFaultState::Fault;
+    }
+    (core, inputs)
+}
+
+/// Runs `count` ticks of `inputs` on `core`, each robot answering the fleet as it would but
+/// driving nowhere: it lets go of a drive that is called off, and takes what it is sent.
+/// Returns each tick's `begin_tick`, ms, and how many drives were called off.
+fn ticks_answered(
+    core: &mut FleetCore,
+    inputs: &mut [RobotInput],
+    count: usize,
+) -> (Vec<f64>, usize) {
+    let mut called_off = 0;
+    let mut attempts: HashMap<Uuid, u32> = HashMap::new();
+    let ticks = (0..count)
+        .map(|_| {
+            let t = Instant::now();
+            let decision = core.begin_tick(inputs);
+            let took = t.elapsed().as_secs_f64() * 1e3;
+            for input in inputs.iter_mut() {
+                input.task_events.clear();
+            }
+            for dispatch in &decision.dispatches {
+                let input = inputs
+                    .iter_mut()
+                    .find(|i| i.robot_id == dispatch.robot_id)
+                    .expect("a robot");
+                core.confirm_dispatch(dispatch.task_uuid, dispatch.robot_id);
+                attempts.insert(dispatch.task_uuid, dispatch.spec.attempt);
+                input.reported_task = Some(dispatch.task_uuid);
+                input.reported_executing = input.reported_task;
+                input.route_next = Some(1);
+                let until = dispatch.spec.released_until.unwrap_or(0);
+                input.release = Some(ReleaseHeld::dispatched(until));
+            }
+            for sent in &decision.interrupts {
+                let Interrupt::CancelTask { task_id } = sent.interrupt else {
+                    continue;
+                };
+                let attempt = attempts.get(&task_id).copied();
+                let attempt = attempt
+                    .or_else(|| core.find_task_mut(task_id).map(|t| t.attempt()))
+                    .unwrap_or(1);
+                let input = inputs
+                    .iter_mut()
+                    .find(|i| i.robot_id == sent.robot_id)
+                    .expect("a robot");
+                called_off += 1;
+                (input.reported_task, input.reported_executing) = (None, None);
+                (input.route_next, input.release) = (None, None);
+                input.task_events.push(RobotTaskEvent::TaskFailed {
+                    door: None,
+                    robot_id: sent.robot_id,
+                    task_id,
+                    error: probe_fleet_interface::CANCELLED.to_owned(),
+                    handshake: None,
+                    attempt,
+                });
+            }
+            core.finish_tick();
+            took
+        })
+        .collect();
+    (ticks, called_off)
+}
+
+/// A tick stays under its ceiling while many of 300 robots are held by robots broken down on
+/// links, are sent round them, and are judged again on the way they were sent. The ceiling
+/// catches a tick that runs away, not one that takes a few times as long: how much a change
+/// costs is told by timing a release build before and after it.
+#[test]
+#[ignore = "timing: run alone, see the module"]
+fn a_tick_of_300_robots_sent_round_shut_links_stays_under_its_ceiling() {
+    let (mut core, mut inputs) = with_links_shut();
+    // Until those broken down count as stopped.
+    ticks_answered(&mut core, &mut inputs, 2);
+    core.clock.advance(STOPPED_AFTER_MS).expect("a clock");
+    let (ticks, called_off) = ticks_answered(&mut core, &mut inputs, 40);
+    let most = ticks.iter().copied().fold(0.0, f64::max);
+    let held = core.node_waits.len();
+    println!(
+        "a tick took {:.1} ms, the longest {most:.1} · {called_off} called off · {held} held · {} with no way round",
+        median(&ticks),
+        core.no_way_round.len()
+    );
+    assert!(
+        called_off > 0 && held > 100,
+        "{called_off} sent round, {held} held"
+    );
+    let ceiling = CEILING_FACTOR * 363.0;
+    assert!(
+        median(&ticks) <= ceiling,
+        "a tick took {:.1} ms, over {ceiling} ms",
+        median(&ticks)
+    );
+}
+
+/// The robot by the first of two shut ways, and where it could be moved aside to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ByTheFirstWay {
+    /// Broken down: it is not to be moved, so nobody looks for a place for it.
+    BrokenDown,
+    /// Idle, with a free node next to its own.
+    IdleWithAPlace,
+    /// Idle, with free nodes on the floor and a way to none of them.
+    IdleWithNoPlace,
+    /// Idle, with a free wait node of its kind past the node the robot it holds stands at: the
+    /// one it could go to, and no way out of that robot's way.
+    IdleWithAPlaceBehind,
+}
+
+/// How many forks [`two_ways_shut`] has, of four robots each.
+const FORKS: usize = 75;
+
+/// The nodes of a fork of [`forks`], each with where it is (m) from the first.
+const PLACES: [(&str, (f64, f64)); 10] = [
+    ("P", (0.0, 0.0)),
+    ("E", (8.0, 4.0)),
+    ("F", (16.0, 4.0)),
+    ("O", (12.0, -16.0)),
+    ("G", (24.0, 0.0)),
+    ("S", (-6.0, 6.0)),
+    ("Q", (-6.0, -12.0)),
+    ("R", (-6.0, -18.0)),
+    ("W", (8.0, 12.0)),
+    ("J", (2.0, -8.0)),
+];
+
+/// Where the node `name` of the fork numbered `fork` is, m.
+fn place_at(fork: usize, name: &str) -> (f64, f64) {
+    let far = |n: usize| 40.0 * f64::from(u32::try_from(n).expect("few"));
+    let found = PLACES.iter().find(|(id, _)| *id == name);
+    let (x, y) = found.expect("a place").1;
+    (far(fork % 15) + x, far(fork / 15) + y)
+}
+
+/// [`FORKS`] forks on one network. `P` parts to `E`, which leads on to `F` and `G`, and to `O`,
+/// which leads to `G`; `G` leads to the next fork. `S`, `Q` and `R` lead to `P` and are reached
+/// from nowhere: free once those that come from there have left, and no place to move to. `W` is
+/// next to `E` where the robot there is to have a place, and `J` past `P` where that is behind.
+fn forks(first: ByTheFirstWay) -> RouteGraph {
+    let (mut nodes, mut links) = (Vec::new(), Vec::new());
+    for fork in 0..FORKS {
+        let id = |name: &str| format!("{name}{fork}");
+        for (name, _) in PLACES {
+            if name == "W" && first != ByTheFirstWay::IdleWithAPlace
+                || name == "J" && first != ByTheFirstWay::IdleWithAPlaceBehind
+            {
+                continue;
+            }
+            let (x, y) = place_at(fork, name);
+            let mut node = super::tests::node(&id(name), x, y);
+            if name == "J" {
+                node.service_point = true;
+                node.wait_models = vec![format!("M{fork}")];
+            }
+            if name == "P" {
+                node.constraints.push(node_constraint::NO_STOP.to_owned());
+            }
+            nodes.push(node);
+        }
+        let mut lead = |from: &str, to: String| {
+            let from = id(from);
+            links.push(super::tests::link(&format!("{from}-{to}"), &from, &to));
+        };
+        for (from, to) in [
+            ("P", "E"),
+            ("E", "F"),
+            ("F", "G"),
+            ("P", "O"),
+            ("O", "G"),
+            ("S", "P"),
+            ("Q", "P"),
+            ("R", "P"),
+        ] {
+            lead(from, id(to));
+        }
+        lead("G", format!("P{}", (fork + 1) % FORKS));
+        if first == ByTheFirstWay::IdleWithAPlace {
+            lead("E", id("W"));
+            lead("W", id("E"));
+        }
+        if first == ByTheFirstWay::IdleWithAPlaceBehind {
+            lead("E", id("P"));
+            lead("P", id("J"));
+        }
+    }
+    RouteGraph::from_nodes_and_links(nodes, &links)
+}
+
+/// 300 robots at the [`forks`]. At each of the first `held` of them a robot at `P` has been sent
+/// round the one at `E` and now stands before one broken down at `O`; past `E` another has broken
+/// down, so it has no way round and is judged again every tick. At the others the robot stands
+/// idle at `G`, with no work.
+fn two_ways_shut(held: usize, first: ByTheFirstWay) -> (FleetCore, Vec<RobotInput>) {
+    let body = crate::node_pairs::Footprint {
+        length_m: 1.2,
+        width_m: 0.8,
+        field_side_margin_m: 0.2,
+        field_front_margin_m: 0.3,
+    };
+    let graph = forks(first);
+    let mut core = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, Vec::new());
+    core.site.reroute_after_ms = 0;
+    core.site.work_done = WorkDone::Stay;
+    core.site.give_way_to = GiveWayTo::FreeNode;
+    let behind = first == ByTheFirstWay::IdleWithAPlaceBehind;
+    if behind {
+        core.site.give_way_to = GiveWayTo::WaitNode;
+    }
+
+    // At each fork the one with work, then those that come to stand at `E`, `F` and `O`. A way is
+    // planned round robots that stand on it already, so each comes once the way is given.
+    let mut inputs = Vec::new();
+    for fork in 0..FORKS {
+        let works = if fork < held { "P" } else { "G" };
+        for name in [works, "S", "Q", "R"] {
+            let (x, y) = place_at(fork, name);
+            let robot = super::tests::input(Uuid::new_v4(), x, y, name == "P");
+            let mut robot = super::tests::handed_over(robot, CONTRACT_VERSION, &[]);
+            robot.footprint = Some(body);
+            let broken = name == "Q" || name == "R";
+            if broken || name == "S" && first == ByTheFirstWay::BrokenDown {
+                robot.reported_fault = RobotFaultState::Fault;
+            }
+            if behind && name == "S" {
+                robot.model_id = Some(format!("M{fork}"));
+                robot.available = true;
+            }
+            inputs.push(robot);
+        }
+        if fork < held {
+            let (mission, _) = super::tests::nav_mission_to(&format!("G{fork}"));
+            core.submit_mission(mission).expect("a mission");
+        }
+    }
+    let come_to = |core: &mut FleetCore, inputs: &mut [RobotInput], stand: &[(usize, &str)]| {
+        for (fork, robots) in inputs.chunks_mut(4).enumerate() {
+            for (robot, name) in stand {
+                robots[*robot].position = place_at(fork, name);
+            }
+            // Not let on past `P` yet: what lies there is judged anew.
+            if let Some(release) = core.releases.get_mut(&robots[0].robot_id) {
+                release.until = 0;
+                robots[0].release = Some(ReleaseHeld::dispatched(0));
+            }
+        }
+        // Those broken down count as stopped only after a while.
+        let (_, before) = ticks_answered(core, inputs, 1);
+        core.clock.advance(STOPPED_AFTER_MS).expect("a clock");
+        before + ticks_answered(core, inputs, 3).1
+    };
+    ticks_answered(&mut core, &mut inputs, 1);
+    let sent_round = come_to(&mut core, &mut inputs, &[(1, "E"), (2, "F")]);
+    assert_eq!(sent_round, held, "each is sent round once");
+    for robots in inputs.chunks_mut(4) {
+        robots[1].available = first != ByTheFirstWay::BrokenDown;
+    }
+    let sent_off = come_to(&mut core, &mut inputs, &[(3, "O")]);
+    assert_eq!(sent_off, 0, "and has no way round after that");
+    (core, inputs)
+}
+
+/// What a tick of 300 robots takes with 20 and with 75 of them before two shut ways, by who shuts
+/// the first: next to one that is not to be moved, what it costs to look every tick for where an
+/// idle one could be moved to. Prints it, and holds that the scene is the one it says.
+#[test]
+#[ignore = "timing: run alone, see the module"]
+fn ticks_of_300_robots_with_many_before_two_shut_ways() {
+    for held in [20, FORKS] {
+        for first in [
+            ByTheFirstWay::BrokenDown,
+            ByTheFirstWay::IdleWithAPlace,
+            ByTheFirstWay::IdleWithNoPlace,
+            ByTheFirstWay::IdleWithAPlaceBehind,
+        ] {
+            let (mut core, mut inputs) = two_ways_shut(held, first);
+            let count = if first == ByTheFirstWay::IdleWithNoPlace {
+                5
+            } else {
+                20
+            };
+            let (ticks, called_off) = ticks_answered(&mut core, &mut inputs, count);
+            let most = ticks.iter().copied().fold(0.0, f64::max);
+            println!(
+                "{held} before two shut ways, {first:?}: a tick took {:.1} ms, the longest {most:.1}",
+                median(&ticks)
+            );
+            assert_eq!(called_off, 0, "nobody is sent off again");
+            assert_eq!(core.node_waits.len(), held, "each is held");
+            assert_eq!(core.no_way_round.len(), held, "with no way round");
+            assert_eq!(core.reroutes.len(), held, "having been sent round once");
+            let busy = core.busy_in_the_way(&inputs);
+            for robots in inputs.chunks(4).take(held) {
+                let aside = core.could_move_aside(&robots[1], &inputs, &busy);
+                let has_a_place = [
+                    ByTheFirstWay::IdleWithAPlace,
+                    ByTheFirstWay::IdleWithAPlaceBehind,
+                ];
+                let has_a_place = has_a_place.contains(&first);
+                assert_eq!(aside, has_a_place, "{first:?}");
+            }
+        }
+    }
+}
+
+/// A tick stays under its ceiling while many of 300 robots are held by idle ones that have no
+/// place to be moved to, though nodes stand free on the floor. A search for a route to each of
+/// those nodes, for each idle robot, took it to 2,900 ms against 60.
+#[test]
+#[ignore = "timing: run alone, see the module"]
+fn a_tick_of_300_robots_held_by_idle_ones_with_no_place_stays_under_its_ceiling() {
+    let (mut core, mut inputs) = two_ways_shut(20, ByTheFirstWay::IdleWithNoPlace);
+    let (ticks, _) = ticks_answered(&mut core, &mut inputs, 3);
+    assert_eq!(core.no_way_round.len(), 20, "each is judged every tick");
+    let (median, ceiling) = (median(&ticks), CEILING_FACTOR * 60.0);
+    println!("a tick took {median:.1} ms, its ceiling {ceiling} ms");
+    assert!(
+        median <= ceiling,
+        "a tick took {median:.1} ms, over {ceiling} ms"
+    );
+}
+
 /// What a whole `begin_tick` costs on [`SCENE`]'s frame, or on the frame at
 /// `PROBE_FRAME` on the seed at `PROBE_SEED_DIR` when both are set, and each timed
 /// step of it; then what each part costs called alone.

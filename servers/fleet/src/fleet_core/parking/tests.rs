@@ -1,13 +1,15 @@
+use super::super::keep_off::KeepOff;
 use super::super::tests::{
     carrier, charge_input, core_on_line, core_with_service_points, core_with_world, handed_over,
-    input, link, nav_mission_to, node, on_its_way, square_zone, two_way, wait_core, with_serial,
-    work_wait_core,
+    input, link, nav_mission_to, node, off_link, on_its_way, square_zone, two_way, wait_core,
+    with_serial, work_wait_core,
 };
 use super::super::{
     CHARGE_WAITING_AFTER_MS, CHARGE_WAITING_CODE, CONTRACT_VERSION, DEFAULT_TICK_DT_MS, FleetCore,
     GiveWayTo, Interrupt, ParkMove, RobotInput, RouteGraph, TaskBinding, TickDecision,
     UpdateReadySignal, Uuid, WAIT_RETRY_MS, node_constraint,
 };
+use super::OthersEnds;
 use probe_charger::StubCharger;
 use probe_fleet_interface::{Capabilities, ReleaseHeld, RobotTaskEvent};
 use probe_host_interface::HostSystem;
@@ -729,5 +731,42 @@ fn a_node_on_the_edge_of_a_zone_is_no_place_to_rest_at() {
         let nodes = world.yield_nodes();
         let p = nodes.iter().find(|n| n.id == "P").expect("P");
         assert_eq!(world.rests_a_robot(p), rests, "{from} to {to}");
+    }
+}
+
+/// A robot looks for a wait node neither past the end of a shut link it stands on, nor by a way
+/// that leads over one.
+#[test]
+fn a_wait_node_is_reached_neither_along_a_shut_link_nor_over_it() {
+    let wait = |id: &str, x: f64, y: f64| RouteNode {
+        service_point: true,
+        wait_models: Vec::new(),
+        ..node(id, x, y)
+    };
+    let nodes = vec![
+        node("A", 0.0, 0.0),
+        node("M", 10.0, 0.0),
+        wait("NEAR", 10.0, 10.0),
+        wait("FAR", 0.0, -40.0),
+    ];
+    let links = [
+        two_way("AM", "A", "M"),
+        two_way("MN", "M", "NEAR"),
+        two_way("AF", "A", "FAR"),
+    ]
+    .concat();
+    let core = core_on_line(&RouteGraph::from_nodes_and_links(nodes, &links), Vec::new());
+    let shut: KeepOff = std::iter::once(off_link("A", "M")).collect();
+    // On the link, facing `M`, and at the node before it.
+    for (x, off, to) in [
+        (5.0, &KeepOff::new(), Some("NEAR")),
+        (5.0, &shut, None),
+        (0.0, &KeepOff::new(), Some("NEAR")),
+        (0.0, &shut, Some("FAR")),
+    ] {
+        let robot = [input(Uuid::new_v4(), x, 0.0, true)];
+        let found =
+            core.free_wait_node_where(&robot[0], &robot, off, OthersEnds::Pass, |_, _| true);
+        assert_eq!(found.as_deref(), to, "at {x}, off {off:?}");
     }
 }

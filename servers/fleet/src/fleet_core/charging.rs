@@ -1719,14 +1719,14 @@ impl FleetCore {
     /// route kept off their nodes. A late copy of the answer finds the old id
     /// ended. So does a trip called off with no note of why, by any way. See ADR-103.
     fn charge_trip_sent_round(&mut self, robot: Uuid, task: Uuid) {
-        let off = self.reroute_cancels.remove(&task).unwrap_or_default();
+        let off = self.answered_reroute(robot, task).unwrap_or_default();
         tracing::info!(%robot, %task, "the robot let its charge trip go for the fleet: it goes out again");
         let again = Uuid::new_v4();
         if let Some(cycle) = self.charge_assignments.get_mut(&robot) {
             cycle.nav_task = again;
             cycle.stage = ChargeStage::Dispatching;
         }
-        self.reroutes.insert(again, off);
+        self.goes_out_again_as(robot, (task, again), Some(off));
         self.note_ended_tasks([task]);
         self.clear_route(robot);
     }
@@ -1811,14 +1811,12 @@ impl FleetCore {
         };
         if task == cycle.nav_task {
             tracing::warn!(%robot, %task, "the robot came back without its drive to charge: it is sent again");
+            let again = Uuid::new_v4();
             if let Some(cycle) = self.charge_assignments.get_mut(&robot) {
-                cycle.nav_task = Uuid::new_v4();
+                cycle.nav_task = again;
                 cycle.stage = ChargeStage::Dispatching;
             }
-            if let Some(off) = self.reroutes.remove(&task) {
-                let again = self.charge_assignments[&robot].nav_task;
-                self.reroutes.insert(again, off);
-            }
+            self.goes_out_again_as(robot, (task, again), None);
             self.note_ended_tasks([task]);
         } else {
             tracing::warn!(%robot, %task, charger = %cycle.charger, "the robot came back without its charge: the charger is let go and the charge starts afresh");

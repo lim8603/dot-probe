@@ -673,17 +673,14 @@ impl WorldContext {
     /// and pairs the graph has no link for, are taken at
     /// [`UNLIMITED_LINK_SPEED_MPS`].
     pub(super) fn link_speed(&self, from: &str, to: &str) -> f64 {
-        self.link_speeds
-            .get(from)
-            .and_then(|by_to| by_to.get(to))
-            .copied()
-            .unwrap_or(UNLIMITED_LINK_SPEED_MPS)
+        let hop = self.hops.get(from).and_then(|by_to| by_to.get(to));
+        hop.map_or(UNLIMITED_LINK_SPEED_MPS, |hop| hop.speed_mps)
     }
 
     /// Whether the graph in force still has a link from `from` to `to`: one
     /// switched off, or with an end node switched off, is gone from it.
     pub(super) fn drives(&self, from: &str, to: &str) -> bool {
-        self.link_speeds
+        self.hops
             .get(from)
             .is_some_and(|by_to| by_to.contains_key(to))
     }

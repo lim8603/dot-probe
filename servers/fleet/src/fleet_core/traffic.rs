@@ -2,6 +2,7 @@
 //! grows, and resending what a robot did not hear.
 
 use super::congestion::STANDING_MPS;
+use super::keep_off::{KeepOff, off_links, off_nodes};
 use super::{
     BTreeSet, ChargeStage, Cow, FirstLeg, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, HashSet, Held,
     Interrupt, InterruptIntent, Lap, LinkKey, LinkShape, MissionId, NodeHolds, NodeWait, Phase,
@@ -1645,20 +1646,15 @@ impl FleetCore {
             .collect()
     }
 
-    /// The nodes `input`'s robot holds now, as [`Self::node_holds`] has them: one
+    /// What `input`'s robot holds now, as [`Self::node_holds`] has it: one
     /// answer for what others are kept from and what they are sent round. Off
     /// every node with no route and no way it may still drive, not those of the
     /// ends of the links it is on that another robot of `inputs` stands at: it
-    /// may set off for either. One that has stopped on a link holds neither end it stands
-    /// clear of, but shuts the link: both ends are among these, whoever stands there, or a
-    /// robot sent round would be sent onto it.
-    pub(super) fn nodes_held_ahead(
-        &self,
-        input: &RobotInput,
-        inputs: &[RobotInput],
-    ) -> BTreeSet<String> {
+    /// may set off for either. One that has stopped on a link shuts the link, and holds
+    /// neither end it stands clear of: a robot sent round it may drive by those.
+    pub(super) fn held_ahead(&self, input: &RobotInput, inputs: &[RobotInput]) -> KeepOff {
         let Some(world) = self.world.as_ref() else {
-            return BTreeSet::new();
+            return KeepOff::new();
         };
         let robot = input.robot_id;
         let progress = self.routes.contains_key(&robot).then(|| {
@@ -1684,9 +1680,13 @@ impl FleetCore {
                 }
             }
         }
-        let shut = holds.stopped_on.into_keys();
-        held.extend(shut.flat_map(|(from, to)| [from, to]));
-        held
+        let shut = holds.stopped_on.into_keys().flat_map(|(from, to)| {
+            // A lane is held both ways, also where its two links are drawn apart.
+            let back = world.lanes.link(&to, &from);
+            let back = back.map(|_| (to.clone(), from.clone()));
+            [Some((from, to)), back]
+        });
+        &off_nodes(held) | &off_links(shut.flatten())
     }
 
     /// Lets `step`'s robot on as far as this tick's traffic allows: to the end

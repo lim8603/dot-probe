@@ -15,6 +15,7 @@ use super::super::tests::{
     standing, steps_order, stop_sent, task_mismatch, through_the_ledger, tick_n, transport_order,
     transport_past_the_pickup, two_way, with_serial, with_upstream, world_without_a, x_of,
 };
+use super::super::tests::{off_at, off_link};
 use super::super::{
     AlarmGrade, AlarmRecovery, Arc, BTreeSet, CAPABILITY_MISSING_CODE, CHARGE_SOC_JUMP_CODE,
     CONTRACT_UNSUPPORTED_CODE, CONTRACT_VERSION, DEFAULT_DRIVE_STALL_TIMEOUT_MS,
@@ -355,7 +356,7 @@ fn a_cancelled_mission_leaves_nothing_noted_against_its_tasks() {
     let (mut core, _robot, leg, mission) = core_with_work_under_way();
     core.door_detours
         .insert(leg, BTreeSet::from(["L1".to_owned()]));
-    core.reroutes.insert(leg, BTreeSet::from(["L2".to_owned()]));
+    core.reroutes.insert(leg, off_at(&["L2"]));
     core.failed_unstarted.insert(leg);
 
     core.cancel_mission(mission).unwrap();
@@ -1378,8 +1379,7 @@ fn a_drive_sent_round_with_no_way_round_left_goes_through() {
     let robot = Uuid::new_v4();
     core.begin_tick(&[input(robot, 0.0, 0.0, false)]);
     let task = core.missions()[0].dag().tasks()[0].id().as_uuid();
-    core.reroutes
-        .insert(task, std::iter::once("M".to_owned()).collect());
+    core.reroutes.insert(task, off_at(&["M"]));
 
     let sent = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
     assert_eq!(sent.dispatches.len(), 1, "held for a way round");
@@ -2935,9 +2935,9 @@ fn a_dispatch_awaiting_its_answer_is_kept_for_its_robot_over_a_restart() {
 fn why_a_task_was_cancelled_is_known_after_two_restarts() {
     for full in [true, false] {
         let (mut before, _host, carrier, delivery) = transport_past_the_pickup();
-        before
-            .reroute_cancels
-            .insert(delivery, ["A".to_owned()].into());
+        let mut off = off_at(&["A"]);
+        off.insert(off_link("M", "A"));
+        before.reroute_cancels.insert(delivery, off.clone());
         let mut robot = if full {
             full_fidelity(carrier, 10.0)
         } else {
@@ -2952,8 +2952,26 @@ fn why_a_task_was_cancelled_is_known_after_two_restarts() {
         between.finish_tick();
         let mut core = core_with_world();
         core.restore(through_the_ledger(&between, robot));
-        assert!(core.reroute_cancels.contains_key(&delivery), "{full}");
+        assert_eq!(core.reroute_cancels.get(&delivery), Some(&off), "{full}");
     }
+}
+
+/// Where a robot that gives way goes, and the nodes and links its move keeps off, are known
+/// after a restart that comes before its answer.
+#[test]
+fn what_a_robot_giving_way_keeps_off_is_known_after_a_restart() {
+    let (mut before, _host, carrier, delivery) = transport_past_the_pickup();
+    let mut off = off_at(&["B"]);
+    off.insert(off_link("M", "B"));
+    let way = GiveWay {
+        node: "A".to_owned(),
+        off,
+    };
+    before.yield_cancels.insert(delivery, way.clone());
+    let robot = [full_fidelity(carrier, 10.0)];
+    let mut core = core_with_world();
+    core.restore(through_the_ledger(&before, &robot));
+    assert_eq!(core.yield_cancels.get(&delivery), Some(&way));
 }
 
 /// Another robot's word on a task is no claim to the mission of the robot it is bound to.

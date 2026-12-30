@@ -1,11 +1,12 @@
 use super::super::tests::{
     alarm_on, announcing, cancelled_by_robot, core_on_line, core_with_world, facing_back,
-    full_fidelity, input, line_graph, line_route, nav_mission_to, on_boot, rejoin_core, sent_to,
-    task_mismatch, tick, with_upstream,
+    full_fidelity, input, line_graph, line_route, nav_mission_to, off_at, on_boot, rejoin_core,
+    sent_to, task_mismatch, tick, with_upstream,
 };
+use super::super::traffic_bench::charge_trip;
 use super::super::{
     BTreeSet, CONTRACT_VERSION, CancelKind, FleetCore, Interrupt, OrderState, ParkMove, ProbeEvent,
-    REJOIN_AFTER_AUTO_MS, RobotInput, STRANDED_ON_LINK_CODE, TaskId, TaskState, Uuid,
+    REJOIN_AFTER_AUTO_MS, RobotInput, STRANDED_ON_LINK_CODE, TaskId, TaskState, Uuid, WaysTried,
 };
 use crate::mission::{Mission, MissionSpec};
 use crate::place_check::PlaceMotion;
@@ -672,6 +673,53 @@ fn the_restart_window_leaves_a_move_a_heard_robot_came_back_without() {
         core.clock.advance(100).unwrap();
         core.watch_lost_moves(std::slice::from_ref(&back));
         assert_ne!(core.wait_moves[&robot].task, task, "{restart_window_ms}");
+    }
+}
+
+/// A move sent again to a robot that came back without it keeps off what it was sent round
+/// before, and what the robot met on the ways it had tried is known of it still.
+#[test]
+fn a_lost_move_sent_again_remembers_the_ways_tried() {
+    for charges in [false, true] {
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+        if charges {
+            core.charge_assignments
+                .insert(robot, charge_trip(task, "B"));
+        } else {
+            let wait = ParkMove {
+                task,
+                node: "B".to_owned(),
+                accepted: true,
+                keeps_off_ends: false,
+                aside: false,
+            };
+            core.wait_moves.insert(robot, wait);
+        }
+        core.reroutes.insert(task, off_at(&["M"]));
+        let tried = WaysTried {
+            task,
+            held_on: BTreeSet::from([("A".to_owned(), "M".to_owned())]),
+            ..WaysTried::default()
+        };
+        core.ways_tried.insert(robot, tried.clone());
+
+        let back = full_fidelity(robot, 0.0);
+        core.watch_lost_moves(std::slice::from_ref(&back));
+        core.clock.advance(1_000).unwrap();
+        core.watch_lost_moves(std::slice::from_ref(&back));
+
+        let again = if charges {
+            core.charge_assignments[&robot].nav_task
+        } else {
+            core.wait_moves[&robot].task
+        };
+        assert_ne!(again, task, "charges {charges}");
+        assert_eq!(core.reroutes.get(&again), Some(&off_at(&["M"])));
+        assert!(!core.reroutes.contains_key(&task));
+        assert_eq!(core.ways_tried[&robot].task, again);
+        assert_eq!(core.ways_tried[&robot].held_on, tried.held_on);
     }
 }
 

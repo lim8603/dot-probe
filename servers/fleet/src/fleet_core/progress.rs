@@ -482,9 +482,7 @@ impl FleetCore {
                     m.accepted = false;
                 }
             }
-            if let Some(off) = self.reroutes.remove(&task) {
-                self.reroutes.insert(again, off);
-            }
+            self.goes_out_again_as(robot, (task, again), None);
             self.note_ended_tasks([task]);
             self.clear_route(robot);
         }

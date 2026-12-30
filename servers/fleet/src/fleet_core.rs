@@ -12,6 +12,7 @@
 //! robots by hand drive the core directly.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -136,9 +137,6 @@ pub struct WorldContext {
     /// Derived: where the links of the design pass, those switched off among them, to
     /// tell which a robot stands by. Shared for the same reason.
     drawn_links_near: Arc<crate::link_grid::LinkGrid>,
-    /// Derived: the least a route on the graph above costs per straight metre
-    /// (see [`cost_floor`]), so a straight run bounds a route's cost from below.
-    cost_floor: f64,
     /// What a route costs in time, here and in a plan request alike: how a
     /// robot of each drive grade spends time, and what stands in the way.
     costing: congestion::Costing,
@@ -186,14 +184,17 @@ pub struct WorldContext {
     /// idle robot asks every tick whether it stands on one, so they are not
     /// sifted out of the whole graph each time.
     wait_nodes: Vec<String>,
+    /// Derived: the ids of the plain nodes a robot may step aside to
+    /// ([`Self::yield_nodes`]), sorted, kept for the same reason.
+    yield_nodes: Vec<String>,
     /// Derived: the links that start or end at each node of the design, for a robot
     /// standing short of a node to be read on the link it stands on
     /// ([`Self::standing_short_of`]) without a pass over every link.
     node_links: HashMap<String, Vec<crate::drive_shadow::LinkKey>>,
-    /// Derived: the top speed (m/s) of each link of the graph above, by its
-    /// `from` node and then its `to` node, for a release window to read the
-    /// links of a route without a pass over every link.
-    link_speeds: HashMap<String, HashMap<String, f64>>,
+    /// Derived: the links of the graph above, by their `from` node and then their
+    /// `to` node, for what goes by two nodes, as a release window over a route
+    /// does, to read them without a pass over every link.
+    hops: HashMap<String, HashMap<String, Hop>>,
     /// Derived from the design and the robots that drive it: the nodes traffic
     /// holds together. Worked out again for a new design or new robots, not for
     /// what is switched on: a robot on a link switched off under it is there still.
@@ -627,6 +628,14 @@ struct Held {
     index: usize,
     holders: Vec<Uuid>,
     kind: WaitKind,
+}
+
+/// The links of a route graph from one node to another: mostly one.
+#[derive(Debug, Clone)]
+struct Hop {
+    /// The top speed (m/s) of the first as authored, [`UNLIMITED_LINK_SPEED_MPS`] with none.
+    speed_mps: f64,
+    ids: Vec<String>,
 }
 
 /// The two-way lanes of a route graph: each run of links driven both ways
@@ -1563,12 +1572,12 @@ struct ParkMove {
     aside: bool,
 }
 
-/// Where a robot that gives way moves: a wait node, reached keeping off the
-/// nodes the robots it faced hold.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+/// Where a robot that gives way moves: a wait node, reached keeping off what
+/// the robots it faced hold.
+#[derive(Debug, Clone, PartialEq)]
 struct GiveWay {
     node: String,
-    off: BTreeSet<String>,
+    off: KeepOff,
 }
 
 /// The order in which the robots of a ring are asked to give way, first
@@ -2384,7 +2393,7 @@ enum WaitKind {
     Shadow(crate::drive_shadow::LinkKey),
 }
 
-/// How a robot that does not drive on closes a node to another (see
+/// How a robot that does not drive on closes a node or a link to another (see
 /// [`FleetCore::closed_yet`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Closes {
@@ -2394,11 +2403,32 @@ enum Closes {
     ForGood,
 }
 
-/// The nodes robots hold, by robot.
-type KeptBy = BTreeMap<Uuid, BTreeSet<String>>;
+/// The nodes robots hold and the links they shut, by robot.
+type KeptBy = BTreeMap<Uuid, KeepOff>;
 
-/// The robots that hold a node, each with where it could be moved aside to.
-type HeldFrom = BTreeMap<Uuid, Option<String>>;
+/// Whether a robot that bars a way could be moved out of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Aside {
+    /// Not one to move: it has work, or takes none.
+    NotIdle,
+    /// Idle, and no node clears it out of the way.
+    Nowhere,
+    /// Idle, and there is a node to move it to.
+    Somewhere,
+}
+
+/// How a robot barred a way when another was last held by it there, or went back to it.
+#[derive(Debug, Clone)]
+struct BarredThen {
+    aside: Aside,
+    /// What the other was held by it for, as the fleet looked for a node to move it to: asked
+    /// so again, the answer changes only as such a node comes free. `None` where the other has
+    /// not been held by it there, and any node counts.
+    held: Option<Arc<InTheWay>>,
+}
+
+/// The robots that bar a node or a link, each with how it did.
+type HeldFrom = BTreeMap<Uuid, BarredThen>;
 
 /// What a robot sent round others was held by on the ways it has tried.
 #[derive(Debug, Clone, Default)]
@@ -2407,14 +2437,26 @@ struct WaysTried {
     task: Uuid,
     /// The links it was held short of.
     held_on: BTreeSet<LinkKey>,
-    /// The nodes it was sent back to though a robot held them, and those an idle robot
-    /// holds that could not be moved, each with the robots that held it then. It goes back
-    /// to none of them while one of those holds it still and could be moved aside to nowhere
-    /// else than then: held by another, or by one there is a place for now, it is worth a try.
-    in_vain: BTreeMap<String, HeldFrom>,
+    /// What it was sent back to though a robot barred it, and what an idle robot bars that
+    /// could not be moved, each with the robots that barred it then. It goes back
+    /// to none of them while one of those bars it still and has nowhere to be moved to, or is
+    /// as it was then (see [`BarredThen`]): barred by another, by one there is a place for now,
+    /// or by one that has work since, it is worth a try.
+    in_vain: BTreeMap<Barred, HeldFrom>,
 }
 
-/// What closes nodes to robots in a tick (see [`FleetCore::closed_yet`]).
+/// The drive of a robot that may be sent round others (see [`FleetCore::closed_yet`]).
+#[derive(Clone, Copy)]
+struct DriveRound<'a> {
+    task: Uuid,
+    /// Where it leads.
+    target: &'a str,
+    /// What it is kept off by now, whatever it has tried: what bars it where it stands, and
+    /// what the robots that have stopped hold and shut.
+    off: &'a KeepOff,
+}
+
+/// What closes nodes and links to robots in a tick (see [`FleetCore::closed_yet`]).
 struct Closers {
     holds: NodeHolds,
     occupancy: Vec<ZoneOccupancy>,
@@ -2422,17 +2464,25 @@ struct Closers {
     busy: HashSet<Uuid>,
     /// The idle robots with nowhere to be moved to.
     nowhere: HashSet<Uuid>,
+    /// The robots whose bodies stand on each link.
+    bodies: HashMap<LinkKey, Vec<Uuid>>,
+    /// Whether each robot asked about could be moved aside at all (see
+    /// [`FleetCore::aside_now`]).
+    aside: RefCell<HashMap<Uuid, Aside>>,
 }
 
 /// What shuts ways round this tick (see [`FleetCore::reroute_blocked`]).
 struct Shut {
     /// The nodes robots stand on.
     stood_on: HashSet<String>,
-    /// The nodes the robots that have stopped hold.
+    /// What the robots that have stopped hold and shut.
     stopped: KeptBy,
+    /// What a robot keeps off for `stopped` (see [`FleetCore::off_with_beside`]), by its
+    /// outline: read once for all of one size.
+    off_stopped: Vec<(Option<crate::node_pairs::RobotOutline>, KeepOff)>,
     /// The nodes the idle robots with nowhere to go stand on, read once it is asked for.
     idle: Option<BTreeMap<String, Uuid>>,
-    /// Read for the first robot held again that was sent round before.
+    /// Read for the first robot that may be sent round.
     closers: Option<Closers>,
 }
 
@@ -2469,12 +2519,20 @@ struct HeldInTheWay {
 /// One hold an idle robot in the way stands in: the node it is moved to
 /// keeps off the held robot's `route`, out of its `zones` and out of the
 /// strip ahead of its `field`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct HeldBy {
     waiting: Uuid,
     route: Vec<String>,
     zones: Vec<String>,
     field: Option<FieldAhead>,
+}
+
+/// Every hold an idle robot in the way stands in, and what its move
+/// keeps off: what the held robots hold ahead of them.
+#[derive(Debug, Clone, Default)]
+struct InTheWay {
+    holds: Vec<HeldBy>,
+    off: KeepOff,
 }
 
 /// The strip ahead of a robot standing on a breached protective field, the
@@ -2883,17 +2941,22 @@ pub struct FleetCore {
     /// The doors a task's robot failed to open in front of, by task id: the
     /// task's next route keeps round them. See ADR-102.
     door_detours: HashMap<Uuid, BTreeSet<String>>,
-    /// The nodes a task was sent round, by task id: robots with no way on stood on them,
-    /// held them from elsewhere or kept its robot out of the zone they are in. Its robot
-    /// let the task go for it, and its next route keeps off them. See ADR-103.
-    reroutes: HashMap<Uuid, BTreeSet<String>>,
+    /// What a task was sent round, by task id: the nodes robots with no way on stood on, held
+    /// from elsewhere or kept its robot out of the zone of, and the links they stood on or
+    /// beside. Its robot let the task go for it, and its next route keeps off them. See
+    /// ADR-103.
+    reroutes: HashMap<Uuid, KeepOff>,
     /// What each robot sent round met on the ways it tried for its task, read for no other.
     ways_tried: HashMap<Uuid, WaysTried>,
-    /// The cancels out to send a task round, by task id, each with the nodes
+    /// What [`Self::ways_tried`] becomes once the robot answers the cancel in
+    /// [`Self::reroute_cancels`], by task id: a way the robot never heard it was to take is
+    /// not one it has tried.
+    ways_to_try: HashMap<Uuid, WaysTried>,
+    /// The cancels out to send a task round, by task id, each with what
     /// the task is to keep off once its robot answers. One that did not reach
     /// the robot is dropped, so the next tick's judgement sends it again: kept,
     /// it would stand for a cancel the robot never got, and none would follow.
-    reroute_cancels: HashMap<Uuid, BTreeSet<String>>,
+    reroute_cancels: HashMap<Uuid, KeepOff>,
     /// The cancels out to make a robot give way, by task id, each with where it
     /// is to move once it answers. One that did not reach the robot is dropped,
     /// as a reroute cancel is. See [`FleetCore::give_way`].
@@ -3034,6 +3097,9 @@ pub struct FleetCore {
     /// The idle robots in a held robot's way last tick that no wait node
     /// cleared it for, so each is logged once when it comes to stand so.
     unpushed: HashSet<Uuid>,
+    /// The robots in the way of held ones as this tick looked for nodes to move the idle ones
+    /// to, each with what it stands in the way of.
+    in_the_way_now: BTreeMap<Uuid, InTheWay>,
     /// Since when (sim ms) each robot has reported a protective field
     /// breached, without a break.
     field_stopped_since: HashMap<Uuid, u64>,
@@ -3344,7 +3410,9 @@ mod stalls;
 use stalls::drive_ms;
 mod allocation;
 mod intake;
+mod keep_off;
 pub use intake::unreadable_orders_alarm;
+use keep_off::{Barred, KeepOff};
 mod alarms;
 mod setup;
 pub use setup::default_max_live_orders;
