@@ -432,6 +432,9 @@ struct Scene {
     to_wait: Vec<&'static str>,
     /// Those of [`Self::sent`] on their way to a charger, not work.
     to_charge: Vec<&'static str>,
+    /// The cancels that do not reach their robot, each by the robot and which of those the
+    /// fleet sends it, from 1.
+    unheard: Vec<(&'static str, u32)>,
     /// The robots that stand faulted, each from one tick to short of another.
     faulted: Vec<(&'static str, (u32, u32))>,
     /// What those stand on.
@@ -470,6 +473,7 @@ impl Scene {
             sent: Vec::new(),
             to_wait: Vec::new(),
             to_charge: Vec::new(),
+            unheard: Vec::new(),
             faulted: Vec::new(),
             down_on: Down::Fault,
             laden: Vec::new(),
@@ -532,6 +536,13 @@ impl Scene {
         let mut scene = self.sent(name, route);
         scene.to_charge.push(name);
         scene
+    }
+
+    /// The cancel numbered `which` of those the fleet sends the robot, from 1, does not reach
+    /// it; whole-tick runs only.
+    fn not_hearing(mut self, name: &'static str, which: u32) -> Self {
+        self.unheard.push((name, which));
+        self
     }
 
     /// A robot that stands faulted where it is from tick `from` to short of
@@ -774,6 +785,7 @@ impl Scene {
         let mut orders = self.orders.clone();
         let mut waiting: HashMap<Uuid, &'static str> = HashMap::new();
         let mut outcome = Outcome::default();
+        let mut cancels = HashMap::new();
         let mut quiet = 0;
         // A faulted robot is one to go round only once it has stood a while.
         let patience = if self.faulted.is_empty() {
@@ -815,7 +827,11 @@ impl Scene {
                 }
             }
             for verdict in &decision.interrupts {
-                outcome.deliver(&mut bots, verdict);
+                if self.goes_unheard(&bots, verdict, &mut cancels) {
+                    core.interrupt_undelivered(verdict.robot_id, &verdict.interrupt);
+                } else {
+                    outcome.deliver(&mut bots, verdict);
+                }
             }
             outcome.note_shadow_held(&core, &bots);
             core.finish_tick();
@@ -864,6 +880,23 @@ impl Scene {
         outcome.note_changes(&core, &bots);
         outcome.note_cases(&core, &bots);
         outcome
+    }
+
+    /// Whether `sent` is a cancel that does not reach its robot of `bots`, `cancels` being how
+    /// many the fleet has sent each.
+    fn goes_unheard(
+        &self,
+        bots: &[Bot],
+        sent: &InterruptIntent,
+        cancels: &mut HashMap<Uuid, u32>,
+    ) -> bool {
+        let bot = bots.iter().find(|bot| bot.id == sent.robot_id);
+        let (Some(bot), Interrupt::CancelTask { .. }) = (bot, &sent.interrupt) else {
+            return false;
+        };
+        let which = cancels.entry(bot.id).or_default();
+        *which += 1;
+        self.unheard.contains(&(bot.name, *which))
     }
 
     /// Before a whole-tick run: tells the fleet of the laden robots, and sends

@@ -140,6 +140,7 @@ impl FleetCore {
             door_detours: HashMap::new(),
             reroutes: HashMap::new(),
             ways_tried: HashMap::new(),
+            ways_to_try: HashMap::new(),
             reroute_cancels: HashMap::new(),
             yield_cancels: HashMap::new(),
             giving_way: HashMap::new(),

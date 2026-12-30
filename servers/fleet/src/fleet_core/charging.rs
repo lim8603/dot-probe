@@ -1719,7 +1719,7 @@ impl FleetCore {
     /// route kept off their nodes. A late copy of the answer finds the old id
     /// ended. So does a trip called off with no note of why, by any way. See ADR-103.
     fn charge_trip_sent_round(&mut self, robot: Uuid, task: Uuid) {
-        let off = self.reroute_cancels.remove(&task).unwrap_or_default();
+        let off = self.answered_reroute(robot, task).unwrap_or_default();
         tracing::info!(%robot, %task, "the robot let its charge trip go for the fleet: it goes out again");
         let again = Uuid::new_v4();
         if let Some(cycle) = self.charge_assignments.get_mut(&robot) {

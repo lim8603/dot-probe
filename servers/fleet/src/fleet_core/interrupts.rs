@@ -618,7 +618,7 @@ impl FleetCore {
         self.restored_own_routes.remove(&robot);
         for task in &tasks {
             self.end_route(robot, *task);
-            self.reroute_cancels.remove(task);
+            self.forget_reroute_cancel(*task);
             self.yield_cancels.remove(task);
             self.take_backs.remove(task);
             self.switched_off_cancels.remove(task);
@@ -884,7 +884,7 @@ impl FleetCore {
         if error != probe_fleet_interface::CANCELLED {
             return false;
         }
-        let (node, off) = if let Some(off) = self.reroute_cancels.remove(task_id) {
+        let (node, off) = if let Some(off) = self.answered_reroute(robot, *task_id) {
             tracing::info!(%robot, task = %task_id, "the robot let its move go to be sent round robots standing in its way");
             (None, off)
         } else if !park && let Some(GiveWay { node, off }) = self.yield_cancels.remove(task_id) {
@@ -917,6 +917,23 @@ impl FleetCore {
         self.note_ended_tasks([*task_id]);
         self.clear_route(robot);
         true
+    }
+
+    /// What `task` is to keep off, now that `robot` has let it go to be sent round (see
+    /// [`Self::reroute_blocked`]), noting the ways it has tried with the one it takes now.
+    /// `None` where no cancel to send it round is out.
+    pub(super) fn answered_reroute(&mut self, robot: Uuid, task: Uuid) -> Option<KeepOff> {
+        let off = self.reroute_cancels.remove(&task)?;
+        if let Some(tried) = self.ways_to_try.remove(&task) {
+            self.ways_tried.insert(robot, tried);
+        }
+        Some(off)
+    }
+
+    /// Forgets the cancel out to send `task` round, and the way its robot was to take by it.
+    pub(super) fn forget_reroute_cancel(&mut self, task: Uuid) {
+        self.reroute_cancels.remove(&task);
+        self.ways_to_try.remove(&task);
     }
 
     /// Has `robot`'s move, let go or lost as the task `was`, go out again as the task `now`
@@ -957,7 +974,7 @@ impl FleetCore {
             return false;
         }
         tracing::info!(robot = %input.robot_id, task = %task_id, "the robot let its task go to be sent round robots standing in its way");
-        if let Some(off) = self.reroute_cancels.remove(task_id) {
+        if let Some(off) = self.answered_reroute(input.robot_id, *task_id) {
             self.reroutes.insert(*task_id, off);
         }
         self.forget_cancels(*task_id);
@@ -1087,7 +1104,7 @@ impl FleetCore {
             };
             tracing::warn!(%robot, %task, off = ?keep_off, "robots stand in a robot's way with no way on: its task is sent round them");
             let holders = self.holders_of_wait(robot);
-            self.ways_tried.insert(robot, tried);
+            self.ways_to_try.insert(task, tried);
             self.reroute_cancels.insert(task, keep_off);
             let stopped = holders.iter().any(|holder| self.has_stopped(*holder));
             let variant = if stopped { "stopped" } else { "robots" };
@@ -1406,7 +1423,7 @@ impl FleetCore {
     /// over, answered, held, stopped or sent out again. Kept, a cancel spent on
     /// one try would be read against the next one under the same id.
     pub(super) fn forget_cancels(&mut self, task: Uuid) {
-        self.reroute_cancels.remove(&task);
+        self.forget_reroute_cancel(task);
         self.yield_cancels.remove(&task);
         self.take_backs.remove(&task);
         self.switched_off_cancels.remove(&task);

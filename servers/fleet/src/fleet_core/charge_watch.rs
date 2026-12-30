@@ -885,7 +885,7 @@ impl FleetCore {
         cycle.releasing_since_ms = Some(now);
         cycle.trip.late = None;
         let (charger, nav_task) = (cycle.charger.clone(), cycle.nav_task);
-        self.reroute_cancels.remove(&nav_task);
+        self.forget_reroute_cancel(nav_task);
         self.yield_cancels.remove(&nav_task);
         let _ = self.command_charger(&charger, ChargeCommand::Idle);
         self.trip_left.insert(robot_id, charger);

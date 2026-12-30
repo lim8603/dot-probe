@@ -44,6 +44,19 @@ fn fork_with_a_node_beside_one_way() -> (Vec<RouteNode>, Vec<RouteLink>) {
 /// `W`'s: `R` goes back to it, one of the two gives way, and both get on.
 #[test]
 fn a_way_closed_by_a_robot_that_waits_for_this_one_is_gone_back_to() {
+    met_by_one_that_waits(|scene| scene);
+}
+
+/// So does it where a cancel that sends it off does not reach it: the way it was to go back to
+/// was never tried, and the next cancel sends it there all the same.
+#[test]
+fn a_way_is_gone_back_to_though_the_robot_did_not_hear_of_it() {
+    for which in 1..=3 {
+        met_by_one_that_waits(|scene| scene.not_hearing("R", which));
+    }
+}
+
+fn met_by_one_that_waits(change: impl Fn(Scene) -> Scene) {
     let (nodes, links) = fork_with_a_node_beside_one_way();
     let scene = Scene::new(nodes, &links, Vec::new())
         .bodied()
@@ -52,6 +65,7 @@ fn a_way_closed_by_a_robot_that_waits_for_this_one_is_gone_back_to() {
         .sent("W", &["N", "P", "Z"])
         .idle("H", "O")
         .faulted("H", 0, LIMIT);
+    let scene = change(scene);
     for reversed in [false, true] {
         let outcome = scene.run_whole(reversed);
         assert!(outcome.clash.is_none(), "{outcome:#?}");

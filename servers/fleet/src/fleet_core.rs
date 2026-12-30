@@ -2903,6 +2903,10 @@ pub struct FleetCore {
     reroutes: HashMap<Uuid, KeepOff>,
     /// What each robot sent round met on the ways it tried for its task, read for no other.
     ways_tried: HashMap<Uuid, WaysTried>,
+    /// What [`Self::ways_tried`] becomes once the robot answers the cancel in
+    /// [`Self::reroute_cancels`], by task id: a way the robot never heard it was to take is
+    /// not one it has tried.
+    ways_to_try: HashMap<Uuid, WaysTried>,
     /// The cancels out to send a task round, by task id, each with what
     /// the task is to keep off once its robot answers. One that did not reach
     /// the robot is dropped, so the next tick's judgement sends it again: kept,
