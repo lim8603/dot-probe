@@ -487,27 +487,33 @@ impl FleetCore {
     /// Work let go of for a person before any of it was begun
     /// ([`kept_for_robot`](Self::kept_for_robot)) moved no payload: the load is what it was
     /// when that went out. A leg people load for went out with it aboard.
+    ///
+    /// A robot that works by slots is told of each payload with its slot
+    /// ([`Self::load_by_slot`]).
     pub(super) fn load_at_start(&self, robot: Uuid, task: Uuid) -> LoadAboard {
-        let between_orders = || {
-            if self.remembers_payload(robot) {
-                LoadAboard::Laden(Vec::new())
-            } else if self.is_known_empty(robot) {
-                LoadAboard::Empty
-            } else {
-                LoadAboard::Unknown
-            }
-        };
+        if self.slots_of(robot).is_some() {
+            return self.load_by_slot(robot);
+        }
         let work = self.mission_of_task(task).or_else(|| self.begun_by(robot));
-        let Some(mission_id) = work else {
-            return between_orders();
-        };
-        let Some(mission) = self.missions.iter().find(|m| m.id() == mission_id) else {
-            return between_orders();
-        };
-        let named = || {
-            self.payload_type_of(mission_id)
+        let named = |mission| {
+            self.payload_type_of(mission)
                 .map_or_else(Vec::new, |payload| vec![AboardPayload::named(payload)])
         };
+        let said = work.and_then(|mission| Some((mission, self.aboard_by(mission, robot)?)));
+        match said {
+            Some((mission, PayloadJudgement::Present)) => LoadAboard::Laden(named(mission)),
+            Some((_, PayloadJudgement::Absent)) => LoadAboard::Empty,
+            None if self.remembers_payload(robot) => LoadAboard::Laden(Vec::new()),
+            None if self.is_known_empty(robot) => LoadAboard::Empty,
+            Some((_, PayloadJudgement::Unknown)) | None => LoadAboard::Unknown,
+        }
+    }
+
+    /// Whether the payload of `mission` is aboard `robot` as something is sent out to it now;
+    /// `None` where the mission has moved none yet, and the robot is as it was left. See
+    /// [`Self::load_at_start`].
+    pub(super) fn aboard_by(&self, mission_id: MissionId, robot: Uuid) -> Option<PayloadJudgement> {
+        let mission = self.missions.of_id(mission_id)?;
         let handovers: Vec<&Task> = mission
             .dag()
             .tasks()
@@ -533,23 +539,22 @@ impl FleetCore {
                 let last = self.last_handover_step(mission_id);
                 last.is_some_and(|step| step.task_type() == "pick")
             };
-            return match said {
-                Some(aboard) if aboard || laden_before() => LoadAboard::Laden(named()),
-                Some(_) => LoadAboard::Empty,
-                None => LoadAboard::Unknown,
-            };
+            return Some(match said {
+                Some(aboard) if aboard || laden_before() => PayloadJudgement::Present,
+                Some(_) => PayloadJudgement::Absent,
+                None => PayloadJudgement::Unknown,
+            });
         }
         match self.last_handover_step(mission_id) {
-            Some(step) if step.task_type() == "pick" => LoadAboard::Laden(named()),
-            Some(step) if step.is_signalled() => LoadAboard::Empty,
-            Some(_) => LoadAboard::Unknown,
-            None if people_loaded()
-                || crate::payload_hold::judge(mission, robot, &self.failed_unstarted).judgement
-                    == PayloadJudgement::Present =>
-            {
-                LoadAboard::Laden(named())
+            Some(step) if step.task_type() == "pick" => Some(PayloadJudgement::Present),
+            Some(step) if step.is_signalled() => Some(PayloadJudgement::Absent),
+            Some(_) => Some(PayloadJudgement::Unknown),
+            None => {
+                let judged =
+                    || crate::payload_hold::judge(mission, robot, &self.failed_unstarted).judgement;
+                let aboard = people_loaded() || judged() == PayloadJudgement::Present;
+                aboard.then_some(PayloadJudgement::Present)
             }
-            None => between_orders(),
         }
     }
 

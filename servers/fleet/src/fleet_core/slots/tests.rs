@@ -301,10 +301,8 @@ fn a_slot_is_empty_where_its_own_sensor_says_so() {
 /// A drive starts empty only with every slot known to be.
 #[test]
 fn a_robot_is_sent_out_empty_only_with_every_slot_empty() {
-    for (two, load) in [
-        (None, LoadAboard::Unknown),
-        (Some(false), LoadAboard::Empty),
-    ] {
+    let but_two = LoadAboard::of_slots(Vec::new(), vec!["A2".to_owned()]);
+    for (two, load) in [(None, but_two), (Some(false), LoadAboard::Empty)] {
         let mut site = Site::new();
         site.reads = vec![("A1", Some(false)), ("A2", two)];
         let (sent, _) = site.runs("GO", vec![(Move, "B")], "A1", Some("navigate"));
@@ -625,6 +623,7 @@ mod apart;
 mod beside_another;
 #[cfg(feature = "serve")]
 mod ledger;
+mod load;
 mod said;
 mod stands;
 mod two_aboard;

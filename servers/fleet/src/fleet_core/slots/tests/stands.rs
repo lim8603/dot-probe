@@ -17,7 +17,13 @@ use crate::site_policy::{LadenCancel, OnMismatch};
 /// the type `until` through `slot`, whatever else the robot has begun: the fleet gives it one
 /// transfer at a time by itself. That task goes out where it is to be `on` it. Returns the
 /// mission and the task.
-fn begins(site: &mut Site, name: &str, slot: &str, until: &str, on: bool) -> (MissionId, Uuid) {
+pub(super) fn begins(
+    site: &mut Site,
+    name: &str,
+    slot: &str,
+    until: &str,
+    on: bool,
+) -> (MissionId, Uuid) {
     let was_unfit = std::mem::replace(&mut site.unfit, true);
     let steps = vec![(Pick, "M"), (Drop, "B")];
     pinned_steps_order(&mut site.core, name, "R-1", steps);
@@ -63,7 +69,7 @@ fn picks_beside_a_payload(read: Option<bool>) -> (Site, MissionId, MissionId, Uu
 }
 
 /// Has the pick fail, with `payload` where the robot's handshake left it.
-fn fails(site: &mut Site, task_id: Uuid, phase: TransferPhase, payload: PayloadHolder) {
+pub(super) fn fails(site: &mut Site, task_id: Uuid, phase: TransferPhase, payload: PayloadHolder) {
     site.pending = vec![RobotTaskEvent::TaskFailed {
         door: None,
         robot_id: site.robot,
