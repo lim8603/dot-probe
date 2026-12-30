@@ -99,6 +99,7 @@ fn a_payload_stuck_midway_keeps_the_whole_robot() {
         let row = rows.iter().find(|r| r.mission_id == laden.to_string());
         let row = row.expect("the console sees it");
         assert_eq!(row.held_with.as_ref(), Some(&picks.to_string()));
+        assert_eq!(row.kept_by, row.held_with);
 
         let inputs = [site.input()];
         let said = site.core.resume_from(laden.as_uuid(), None, &inputs);
@@ -147,6 +148,34 @@ fn a_stop_of_the_robot_holds_all_it_carries() {
         site.core.finish_tick();
         let with = held(&site, second).map(|hold| (hold.cause, hold.held_with));
         assert_eq!(with, keeps.then_some((cause, Some(first))), "{cause:?}");
+    }
+}
+
+/// What keeps the robot is told of apart from what a hold was made with: a fault that is over
+/// keeps it no longer, though the work it stopped is held yet and the robot takes none.
+#[test]
+fn what_keeps_the_robot_now_is_told_apart_from_what_held_the_work() {
+    let mut site = Site::new();
+    let (first, _) = begins(&mut site, "ONE", "A1", "drop", false);
+    let (second, _) = begins(&mut site, "TWO", "A2", "drop", false);
+    let (cause, outcome) = (EndReason::TaskFailed, HeldOutcome::MissionFailed);
+    site.core.try_hold(first, cause, outcome).expect("held");
+    site.unfit = true;
+    for (fault, keeper) in [
+        (RobotFaultState::Fault, Some(first.to_string())),
+        (RobotFaultState::None, None),
+    ] {
+        let mut input = site.input();
+        input.reported_fault = fault;
+        input.tripped = true;
+        site.core.begin_tick(&[input]);
+        site.core.finish_tick();
+        let rows = site.core.held_missions();
+        let row = |mission: MissionId| rows.iter().find(|r| r.mission_id == mission.to_string());
+        let with = row(second).expect("held with it");
+        assert_eq!(with.held_with, Some(first.to_string()), "{fault:?}");
+        assert_eq!((&with.kept_by, with.resumable), (&keeper, false));
+        assert_eq!(row(first).expect("held").kept_by, None, "{fault:?}");
     }
 }
 

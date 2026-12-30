@@ -5233,11 +5233,18 @@
               "string",
               "null"
             ],
-            "description": "The held mission of the same robot this one was held with: nothing is against its own\npayload, and it goes on once that one no longer keeps the robot where it is. Absent for\none held for itself. Resumed or sent elsewhere before, it is refused with\n`fleet.robot_stands_for_another`."
+            "description": "The held mission of the same robot this one was held with: nothing is against its own\npayload. Absent for one held for itself. It stays once that one is seen to: why this one\nwas held does not change."
           },
           "judgement": {
             "type": "string",
             "description": "`present` (aboard) or `unknown` (at the pickup, or mid pick or drop)."
+          },
+          "kept_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The held mission that keeps the robot where it is now, to be seen to first: resumed or\nsent elsewhere before, this one is refused with `fleet.robot_stands_for_another`. Absent\nonce none does. It may be another than `held_with`, and one held for itself may have it."
           },
           "known_at_ms": {
             "type": [

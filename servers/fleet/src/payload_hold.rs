@@ -461,6 +461,10 @@ pub struct Hold {
     /// it goes on once that no longer keeps the robot where it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_with: Option<MissionId>,
+    /// The held work that keeps the robot where it is, as of the latest tick: until it is seen
+    /// to, this one does not go on. What it was held with may keep the robot no longer.
+    #[serde(skip)]
+    pub kept_by: Option<MissionId>,
     /// The robot was on the work, or not heard, as of the latest tick. How its step
     /// ended may come a tick behind the state that shows it off the work.
     #[serde(skip)]

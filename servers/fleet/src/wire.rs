@@ -1803,10 +1803,13 @@ pub struct HeldMission {
     /// robot of one slot, and where nobody knows.
     pub slot: Option<String>,
     /// The held mission of the same robot this one was held with: nothing is against its own
-    /// payload, and it goes on once that one no longer keeps the robot where it is. Absent for
-    /// one held for itself. Resumed or sent elsewhere before, it is refused with
-    /// `fleet.robot_stands_for_another`.
+    /// payload. Absent for one held for itself. It stays once that one is seen to: why this one
+    /// was held does not change.
     pub held_with: Option<String>,
+    /// The held mission that keeps the robot where it is now, to be seen to first: resumed or
+    /// sent elsewhere before, this one is refused with `fleet.robot_stands_for_another`. Absent
+    /// once none does. It may be another than `held_with`, and one held for itself may have it.
+    pub kept_by: Option<String>,
     /// What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·
     /// `upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·
     /// `solution_stop` · `operator_cancel` · `held_by_person` (a person had it held, not

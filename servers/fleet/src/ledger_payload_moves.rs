@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::ledger::{Ledger, text_without_nul};
 use crate::payload_moves::PayloadMove;
+use crate::persist::payload_id_kept;
 
 /// Lines one answer carries at most; the asker reads the rest by asking again.
 pub const MOVES_PAGE: usize = 1_000;
@@ -41,7 +42,7 @@ impl From<KeptMove> for probe_proto::fleet::PayloadMove {
     fn from(line: KeptMove) -> Self {
         Self {
             id: line.id.to_string(),
-            payload_id: line.payload_id,
+            payload_id: payload_id_kept(line.payload_id).unwrap_or_default(),
             payload_type: line.payload_type.unwrap_or_default(),
             kind: line.kind,
             place_kind: line.place_kind,
@@ -132,15 +133,18 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// Any database error; nothing is deleted then.
+    /// Any database error, or [`NOT_THE_HOLDER`](crate::ledger::NOT_THE_HOLDER) on a fenced
+    /// ledger whose lease is another run's; nothing is deleted then.
     pub async fn prune_payload_moves(&self) -> Result<u64, sqlx::Error> {
+        let mut tx = self.begin_fenced().await?;
         let gone = sqlx::query(
             "DELETE FROM ledger.payload_moves \
               WHERE recorded_at < now() - make_interval(days => $1)",
         )
         .bind(self.retention_arg())
-        .execute(self.pool())
+        .execute(&mut *tx)
         .await?;
+        self.commit_fenced(tx).await?;
         Ok(gone.rows_affected())
     }
 }

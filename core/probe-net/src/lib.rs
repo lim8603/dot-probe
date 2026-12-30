@@ -246,15 +246,22 @@ mod tests {
 
     use super::*;
 
+    /// A local port nobody listens on, for as long as what comes with it is held: one let go
+    /// may be given to a test beside this one. It is the near end of a connection, since a
+    /// SYN to a socket that is only bound is refused on Linux and Windows but dropped on macOS.
+    fn closed_port() -> (impl Sized, u16) {
+        let far = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let near = std::net::TcpStream::connect(far.local_addr().unwrap()).unwrap();
+        let port = near.local_addr().unwrap().port();
+        ((far, near), port)
+    }
+
     /// The control for the refusal test in `tests/dial.rs`: left to the OS,
     /// Windows takes about two seconds to report a refusal and Linux none, so
     /// the fast refusal there is this crate's doing.
     #[tokio::test]
     async fn left_to_the_os_a_refusal_takes_what_the_os_takes() {
-        // Held and not listening: a port let go may be given to a test beside this one.
-        let held = tokio::net::TcpSocket::new_v4().unwrap();
-        held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-        let port = held.local_addr().unwrap().port();
+        let (_held, port) = closed_port();
         let address: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
         let started = std::time::Instant::now();
         let deadline = Duration::from_secs(5);
@@ -334,10 +341,7 @@ mod tests {
     /// may still answer, so the name fails as `no_answer` at the deadline.
     #[tokio::test]
     async fn a_refusal_and_silence_end_as_no_answer() {
-        // Held and not listening: a port let go may be given to a test beside this one.
-        let held = tokio::net::TcpSocket::new_v4().unwrap();
-        held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-        let port = held.local_addr().unwrap().port();
+        let (_held, port) = closed_port();
         let closed: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
         let silent: SocketAddr = SILENT.parse().unwrap();
         let deadline = Duration::from_millis(1500);

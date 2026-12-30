@@ -150,6 +150,7 @@ impl FleetCore {
             refused,
             blocked_by: None,
             held_with: None,
+            kept_by: None,
             word_to_come: false,
         };
         // What was read since the hold before, if there was one, is taken up now.
@@ -723,6 +724,7 @@ impl FleetCore {
                 refused: None,
                 blocked_by: None,
                 held_with: None,
+                kept_by: None,
                 word_to_come: false,
             };
             if let Some(stop) = stop.filter(|_| judgement != PayloadJudgement::Absent) {
@@ -775,6 +777,7 @@ impl FleetCore {
                     robot_id: hold.robot.to_string(),
                     slot: self.slot_of_mission(mission.as_uuid()),
                     held_with: hold.held_with.map(|keeper| keeper.to_string()),
+                    kept_by: hold.kept_by.map(|keeper| keeper.to_string()),
                     cause: name(serde_json::to_value(hold.cause).unwrap_or_default()),
                     judgement: name(serde_json::to_value(hold.judgement).unwrap_or_default()),
                     outcome: name(serde_json::to_value(hold.outcome).unwrap_or_default()),
@@ -2270,15 +2273,23 @@ impl FleetCore {
     /// The robot's circuit breaker keeps its count: work that fails each time it goes on trips
     /// it in the end, and a person is called.
     pub(super) fn watch_holds(&mut self, inputs: &[RobotInput]) {
+        let held = self.held.iter();
+        let kept: Vec<(MissionId, Option<MissionId>)> = held
+            .map(|(mission, hold)| (*mission, self.kept_by(*mission, hold.robot, inputs)))
+            .collect();
+        for (mission, keeper) in kept {
+            if let Some(hold) = self.held.get_mut(&mission) {
+                hold.kept_by = keeper;
+            }
+        }
         let cleared: Vec<(MissionId, bool, bool)> = self
             .held
             .iter()
             .filter(|(_, hold)| hold.clears_by_itself())
             .map(|(mission, hold)| {
-                let kept = self.kept_by(*mission, hold.robot, inputs).is_some();
                 let back = inputs.iter().find(|i| {
                     i.robot_id == hold.robot
-                        && !kept
+                        && hold.kept_by.is_none()
                         && i.available
                         && !i.tripped
                         && i.reported_fault == RobotFaultState::None
