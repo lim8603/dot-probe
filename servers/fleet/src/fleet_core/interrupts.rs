@@ -894,6 +894,7 @@ impl FleetCore {
             return false;
         };
         let task = Uuid::new_v4();
+        let sent_round = node.is_none();
         let moves = if park {
             &mut self.park_moves
         } else {
@@ -908,10 +909,34 @@ impl FleetCore {
                 again.aside = true;
             }
         }
-        self.reroutes.insert(task, off);
+        if sent_round {
+            self.goes_out_again_as(robot, (*task_id, task), Some(off));
+        } else {
+            self.reroutes.insert(task, off);
+        }
         self.note_ended_tasks([*task_id]);
         self.clear_route(robot);
         true
+    }
+
+    /// Has `robot`'s move, let go or lost as the task `was`, go out again as the task `now`
+    /// kept off `off`, and off what it was sent round before where that is `None`. What the
+    /// robot met on the ways it has tried goes with it: the move is the same one, and with
+    /// that forgotten it would be sent from one shut way to the next and back without end.
+    pub(super) fn goes_out_again_as(
+        &mut self,
+        robot: Uuid,
+        (was, now): (Uuid, Uuid),
+        off: Option<KeepOff>,
+    ) {
+        let before = self.reroutes.remove(&was);
+        if let Some(off) = off.or(before) {
+            self.reroutes.insert(now, off);
+        }
+        let tried = self.ways_tried.get_mut(&robot);
+        if let Some(tried) = tried.filter(|tried| tried.task == was) {
+            tried.task = now;
+        }
     }
 
     /// Takes `event`, a robot's answer to the cancel that sends its task round

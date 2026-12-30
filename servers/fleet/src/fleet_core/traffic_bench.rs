@@ -430,6 +430,8 @@ struct Scene {
     sent: Vec<(&'static str, Vec<&'static str>)>,
     /// Those of [`Self::sent`] on a move to a wait node, not work.
     to_wait: Vec<&'static str>,
+    /// Those of [`Self::sent`] on their way to a charger, not work.
+    to_charge: Vec<&'static str>,
     /// The robots that stand faulted, each from one tick to short of another.
     faulted: Vec<(&'static str, (u32, u32))>,
     /// What those stand on.
@@ -467,6 +469,7 @@ impl Scene {
             reroute_after_ms: 0,
             sent: Vec::new(),
             to_wait: Vec::new(),
+            to_charge: Vec::new(),
             faulted: Vec::new(),
             down_on: Down::Fault,
             laden: Vec::new(),
@@ -521,6 +524,13 @@ impl Scene {
     fn sent_to_wait(self, name: &'static str, route: &[&'static str]) -> Self {
         let mut scene = self.sent(name, route);
         scene.to_wait.push(name);
+        scene
+    }
+
+    /// [`Self::sent`] with the robot on its way to a charger by the node `route` ends at.
+    fn sent_to_charge(self, name: &'static str, route: &[&'static str]) -> Self {
+        let mut scene = self.sent(name, route);
+        scene.to_charge.push(name);
         scene
     }
 
@@ -596,6 +606,13 @@ impl Scene {
         core.site.laden_yield = self.laden_yield;
         core.site.give_way_to = self.give_way_to;
         core.site.speed_cap = self.speed_cap;
+        let places = self.places();
+        let to_charge = |name: &&str| self.to_charge.contains(name);
+        for (_, route) in self.sent.iter().filter(|(name, _)| to_charge(name)) {
+            let by = route.last().expect("a route");
+            let stub = probe_charger::StubCharger::new(format!("C{by}"), places[*by], 7_000.0);
+            core = core.with_charger(Box::new(stub));
+        }
         core
     }
 
@@ -820,7 +837,13 @@ impl Scene {
             }
             quiet = if moved { 0 } else { quiet + 1 };
             let all_in = orders.is_empty() && bots.iter().all(|bot| bot.from <= tick);
-            let standing = bots.iter().all(|bot| bot.drive.is_none());
+            // Between a move let go and the same move sent again its robot has none to drive.
+            let to_go = |bot: &Bot| {
+                self.to_wait.contains(&bot.name) && core.wait_moves.contains_key(&bot.id)
+                    || self.to_charge.contains(&bot.name)
+                        && core.charge_assignments.contains_key(&bot.id)
+            };
+            let standing = bots.iter().all(|bot| bot.drive.is_none() && !to_go(bot));
             if all_in && ((waiting.is_empty() && standing) || quiet >= patience) {
                 break;
             }
@@ -864,7 +887,13 @@ impl Scene {
                 .expect("a robot");
             let target = route.last().expect("a route");
             let to_wait = self.to_wait.contains(name);
-            let task = if to_wait {
+            let to_charge = self.to_charge.contains(name);
+            let task = if to_charge {
+                let task = Uuid::new_v4();
+                core.charge_assignments
+                    .insert(bot.id, charge_trip(task, target));
+                task
+            } else if to_wait {
                 let task = Uuid::new_v4();
                 let node = (*target).to_owned();
                 let wait = ParkMove {
@@ -907,7 +936,7 @@ impl Scene {
                 released: 0,
                 cancelled: false,
             });
-            if !to_wait {
+            if !to_wait && !to_charge {
                 waiting.insert(task, name);
             }
         }
@@ -3982,7 +4011,7 @@ fn a_ring_of_moves_to_wait_nodes_is_sent_round() {
 }
 
 /// A charge cycle on its way to a charger by `node`, driven as `task`.
-fn charge_trip(task: Uuid, node: &str) -> ChargeAssignment {
+pub(super) fn charge_trip(task: Uuid, node: &str) -> ChargeAssignment {
     ChargeAssignment {
         charger: ChargerId(format!("C{node}")),
         stage: ChargeStage::EnRoute,

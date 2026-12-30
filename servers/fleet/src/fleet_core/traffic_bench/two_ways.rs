@@ -83,7 +83,8 @@ fn two_ways_closed_by_robots_that_wait_for_this_one_are_each_tried_once() {
 }
 
 /// Two ways lead on from `P`, each along a link an idle robot with nowhere to go stands beside,
-/// at a node of its own. The robot at `P` is not sent from the one to the other and back.
+/// at a node of its own. The robot at `P` is not sent from the one to the other and back,
+/// whether it is on work or on a move of the fleet's own.
 #[test]
 fn a_robot_is_not_sent_to_and_fro_between_two_links_robots_stand_beside() {
     let nodes = vec![
@@ -104,13 +105,7 @@ fn a_robot_is_not_sent_to_and_fro_between_two_links_robots_stand_beside() {
         link("V0V", "V0", "V"),
         link("W0W", "W0", "W"),
     ];
-    let scene = Scene::new(nodes, &links, Vec::new())
-        .bodied()
-        .staying()
-        .sent("R", &["P", "X", "G"])
-        .idle("V", "V")
-        .idle("W", "W");
-    not_sent_to_and_fro(&scene);
+    not_sent_to_and_fro(&nodes, &links);
 }
 
 /// As [`a_robot_is_not_sent_to_and_fro_between_two_links_robots_stand_beside`], the second way
@@ -137,22 +132,26 @@ fn a_robot_is_not_driven_to_and_fro_between_two_forks() {
         link("W0W", "W0", "W"),
     ];
     links.extend(two_way("PQ", "P", "Q"));
-    let scene = Scene::new(nodes, &links, Vec::new())
-        .bodied()
-        .staying()
-        .sent("R", &["P", "X", "G"])
-        .idle("V", "V")
-        .idle("W", "W");
-    not_sent_to_and_fro(&scene);
+    not_sent_to_and_fro(&nodes, &links);
 }
 
-fn not_sent_to_and_fro(scene: &Scene) {
-    for reversed in [false, true] {
-        let outcome = scene.run_whole(reversed);
-        assert!(outcome.clash.is_none(), "{outcome:#?}");
-        assert!(outcome.stuck.contains_key("R"), "{outcome:#?}");
-        let sent = outcome.cancels.get("R").copied().unwrap_or_default();
-        assert!(sent <= 1, "sent round {sent} times: {outcome:#?}");
+/// `R` drives from `P` by `X` to `G`, with idle robots at `V` and `W`: it is sent round once at
+/// most, on work, to wait and to charge.
+fn not_sent_to_and_fro(nodes: &[RouteNode], links: &[RouteLink]) {
+    for send in [Scene::sent, Scene::sent_to_wait, Scene::sent_to_charge] {
+        let scene = Scene::new(nodes.to_vec(), links, Vec::new())
+            .bodied()
+            .staying()
+            .idle("V", "V")
+            .idle("W", "W");
+        let scene = send(scene, "R", &["P", "X", "G"]);
+        for reversed in [false, true] {
+            let outcome = scene.run_whole(reversed);
+            assert!(outcome.clash.is_none(), "{outcome:#?}");
+            assert!(outcome.stuck.contains_key("R"), "{outcome:#?}");
+            let sent = outcome.cancels.get("R").copied().unwrap_or_default();
+            assert!(sent <= 1, "sent round {sent} times: {outcome:#?}");
+        }
     }
 }
 
