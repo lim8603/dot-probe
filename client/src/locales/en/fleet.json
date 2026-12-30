@@ -767,7 +767,7 @@
     "changedResume": "{{destination}} · changed by the upstream · goes there once resumed",
     "waitsForPlace": "Cancel refused · awaiting destination",
     "byPerson": "Moved to held by a person",
-    "withAnother": "Stopped because of another order of the same robot",
+    "withAnother": "Stopped with another order",
     "keeper": {
       "label": "First",
       "first": "Deal first with the order that keeps the robot standing · {{order}}"

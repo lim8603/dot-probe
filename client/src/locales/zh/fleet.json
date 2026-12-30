@@ -767,7 +767,7 @@
     "changedResume": "{{destination}} · 上位系统已更改 · 恢复后前往",
     "waitsForPlace": "已拒绝取消 · 等待新目的地",
     "byPerson": "由人工移至异常等待",
-    "withAnother": "因同一机器人的另一订单而停下",
+    "withAnother": "随另一订单停下",
     "keeper": {
       "label": "先处理",
       "first": "请先处理使机器人停在原地的订单 · {{order}}"

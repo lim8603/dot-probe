@@ -767,7 +767,7 @@
     "changedResume": "{{destination}} · 상위가 바꿈 · 재개하면 감",
     "waitsForPlace": "취소 거절 · 새 목적지 대기",
     "byPerson": "사람이 예외 대기로 옮김",
-    "withAnother": "같은 로봇의 다른 주문 때문에 멈춤",
+    "withAnother": "다른 주문과 함께 멈춤",
     "keeper": {
       "label": "먼저 처리",
       "first": "로봇을 세워 둔 주문을 먼저 처리하십시오 · {{order}}"
