@@ -149,15 +149,10 @@ impl SafetySource for Outstanding {
     }
 }
 
-/// A port nobody uses.
-async fn free_port() -> u16 {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind");
-    let port = listener.local_addr().expect("addr").port();
-    drop(listener);
-    port
-}
+#[path = "support/port.rs"]
+mod port;
+
+use port::free_port;
 
 /// Waits until the child's lower axis starts answering.
 ///
@@ -274,7 +269,7 @@ async fn state_of(agent: &AgentControl, package: &str) -> pb::SoftwareState {
 #[tokio::test]
 async fn a_refusal_from_the_managed_software_stops_the_stop() {
     // This test is the whole claim of the lower axis: the agent is not an errand runner.
-    let port = free_port().await;
+    let port = free_port();
     let agent = agent_with(vec![linger_entry(PACKAGE_NAME, port, port, 2)]);
 
     assert!(
@@ -316,7 +311,7 @@ async fn a_refusal_from_the_managed_software_stops_the_stop() {
 
 #[tokio::test]
 async fn an_idle_peer_lets_the_stop_through() {
-    let port = free_port().await;
+    let port = free_port();
     let agent = agent_with(vec![linger_entry(PACKAGE_NAME, port, port, 0)]);
 
     assert!(
@@ -347,7 +342,7 @@ async fn silence_holds_the_stop() {
     //
     // The child is alive but does not open the lower axis (`serve_port = 0`). Without a
     // process it would not be silence but plain death, and the test would be weak.
-    let unheard = free_port().await;
+    let unheard = free_port();
     let agent = agent_with(vec![linger_entry("quiet-vendor", unheard, 0, 0)]);
 
     assert!(
@@ -394,7 +389,7 @@ async fn a_package_with_no_lower_axis_is_not_blocked_forever() {
 async fn starting_needs_no_permission() {
     // Nothing is running yet, so there is no work to endanger. If it had to ask, a start
     // would seek permission from a peer that by definition cannot answer.
-    let port = free_port().await;
+    let port = free_port();
     let agent = agent_with(vec![linger_entry(PACKAGE_NAME, port, port, 5)]);
 
     let ack = control(&agent, PACKAGE_NAME, pb::ControlVerb::ControlStart).await;
@@ -410,7 +405,7 @@ async fn alive_promotes_what_the_agent_did_not_start() {
     // earns its keep.
     //
     // It is started by hand, bypassing the agent: that is the situation this test reproduces.
-    let port = free_port().await;
+    let port = free_port();
     let entry = linger_entry(PACKAGE_NAME, port, port, 0);
     let mut child = std::process::Command::new(&entry.executable)
         .args(&entry.args)
@@ -462,7 +457,7 @@ async fn a_package_this_host_does_not_manage_is_an_error_not_a_refusal() {
 
 #[tokio::test]
 async fn a_peer_offering_a_clean_stop_is_asked_and_exits_on_its_own() {
-    let port = free_port().await;
+    let port = free_port();
     let mark = std::env::temp_dir().join(format!("probe-agent-stop-{}", Uuid::new_v4()));
     let agent = agent_with(vec![stopping_entry(port, "exit", &mark, None)]);
     assert!(
@@ -493,7 +488,7 @@ async fn a_peer_offering_a_clean_stop_is_asked_and_exits_on_its_own() {
 
 #[tokio::test]
 async fn a_peer_that_outstays_its_grace_is_killed() {
-    let port = free_port().await;
+    let port = free_port();
     let mark = std::env::temp_dir().join(format!("probe-agent-stop-{}", Uuid::new_v4()));
     let agent = agent_with(vec![stopping_entry(port, "ignore", &mark, Some(1))]);
     assert!(
@@ -523,7 +518,7 @@ async fn a_peer_that_outstays_its_grace_is_killed() {
 #[tokio::test]
 async fn a_copy_that_is_not_held_is_asked_to_stop_cleanly() {
     for by_hand in [false, true] {
-        let port = free_port().await;
+        let port = free_port();
         let mark = std::env::temp_dir().join(format!("probe-agent-stop-{}", Uuid::new_v4()));
         let data_dir = std::env::temp_dir().join(format!("probe-agent-unheld-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&data_dir).expect("data dir");
@@ -570,7 +565,7 @@ async fn a_copy_that_is_not_held_is_asked_to_stop_cleanly() {
 /// Work in progress holds a stop of a copy this agent holds no handle to just the same.
 #[tokio::test]
 async fn a_copy_that_is_not_held_and_is_at_work_is_not_stopped() {
-    let port = free_port().await;
+    let port = free_port();
     let data_dir = std::env::temp_dir().join(format!("probe-agent-unheld-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&data_dir).expect("data dir");
     let entry = linger_entry(PACKAGE_NAME, port, port, 2);
@@ -596,7 +591,7 @@ async fn a_copy_that_is_not_held_and_is_at_work_is_not_stopped() {
 /// program would be neither running nor free to be started.
 #[tokio::test]
 async fn a_restart_whose_caller_went_away_is_carried_out() {
-    let port = free_port().await;
+    let port = free_port();
     let mark = std::env::temp_dir().join(format!("probe-agent-stop-{}", Uuid::new_v4()));
     let agent = agent_with(vec![stopping_entry(port, "ignore", &mark, Some(1))]);
     agent.supervisor().start(PACKAGE_NAME).await.expect("start");
