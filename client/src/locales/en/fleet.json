@@ -419,7 +419,9 @@
       "robot_deck_mismatch": "The payload slots the robot names are not those of its robot model ({{apart}}) — until they agree the fleet takes it for a robot of one slot and names no slot to it, so it may refuse every pick and drop. Correct the slots of the model on the Robots page, or the robot's own model file. Clears once the two agree",
       "robot_payload_mismatch": "The robot's load sensor disagrees with the payload the fleet expects aboard — it is given no new work until the two agree",
       "robot_payload_mismatch_unexpected": "The robot's load sensor reads a payload the fleet does not know of — it is given no new work. Take the payload off, or send a drop order naming the robot",
+      "robot_payload_mismatch_unexpected_slot": "The sensor of the robot's slot {{slot}} reads a payload the fleet does not know of — it is given no new work. Take the payload off, or press “Confirm payload” on the robot's panel and say there is one in that slot",
       "robot_payload_mismatch_missing": "The fleet expects a payload aboard the robot, but its load sensor reads none — it is given no new work, not even a drop order naming it. Find where the payload went; it clears once the sensor reads it aboard",
+      "robot_payload_mismatch_missing_slot": "The fleet expects a payload in the robot's slot {{slot}}, but the slot's sensor reads none — it is given no new work. Find where the payload went, then press “Confirm payload” on the robot's panel and answer for that slot. It clears too once the sensor reads the payload",
       "order_payload_id_mismatch": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — send it where it is to go, or settle it",
       "order_payload_id_mismatch_carried_on": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — as set, it is carried on to its destination",
       "order_payload_id_mismatch_sent_on": "The robot of order {{order}} carries another payload (order {{expected}} · read {{read}}) — it is on its way to {{goes_to}}, where it was sent",
@@ -765,6 +767,11 @@
     "changedResume": "{{destination}} · changed by the upstream · goes there once resumed",
     "waitsForPlace": "Cancel refused · awaiting destination",
     "byPerson": "Moved to held by a person",
+    "withAnother": "Stopped because of another order of the same robot",
+    "keeper": {
+      "label": "First",
+      "first": "Deal first with the order that keeps the robot standing · {{order}}"
+    },
     "blocked": {
       "cause": "Could not go out to the robot",
       "label": "Not sent because",

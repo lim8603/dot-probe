@@ -419,7 +419,9 @@
       "robot_deck_mismatch": "로봇이 알린 적재 칸이 로봇 모델에 적힌 칸과 다릅니다({{apart}}) — 관제는 둘이 맞을 때까지 이 로봇을 칸이 하나인 로봇으로 다루고 어느 칸인지 말하지 않습니다. 그래서 로봇이 받기와 놓기를 모두 거절할 수 있습니다. 「로봇」 화면에서 모델의 적재 칸을 고치거나 로봇의 모델 파일을 고치십시오. 둘이 맞으면 해제됩니다",
       "robot_payload_mismatch": "로봇의 적재 센서가 관제가 아는 짐과 다르게 읽습니다 — 둘이 맞을 때까지 새 일을 주지 않습니다",
       "robot_payload_mismatch_unexpected": "로봇의 적재 센서가 관제가 모르는 짐을 읽습니다 — 새 일을 주지 않습니다. 짐을 내리거나, 이 로봇을 지정한 놓기 주문을 보내십시오",
+      "robot_payload_mismatch_unexpected_slot": "로봇의 {{slot}} 칸 센서가 관제가 모르는 짐을 읽습니다 — 새 일을 주지 않습니다. 짐을 내리거나, 로봇 창의 「짐 확인」에서 그 칸에 짐이 있다고 답하십시오",
       "robot_payload_mismatch_missing": "관제는 로봇에 짐이 있다고 알고 있으나 적재 센서는 비었다고 읽습니다 — 이 로봇을 지정한 놓기 주문도 주지 않습니다. 짐이 어디로 갔는지 확인하십시오. 센서가 짐을 읽으면 해제됩니다",
+      "robot_payload_mismatch_missing_slot": "관제는 로봇의 {{slot}} 칸에 짐이 있다고 알고 있으나 그 칸의 센서는 비었다고 읽습니다 — 새 일을 주지 않습니다. 짐이 어디로 갔는지 확인하고, 로봇 창의 「짐 확인」에서 그 칸을 답하십시오. 센서가 짐을 읽어도 해제됩니다",
       "order_payload_id_mismatch": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 보낼 곳을 정하거나 정리해 주세요",
       "order_payload_id_mismatch_carried_on": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 정해진 처리에 따라 원래 목적지로 그대로 나르고 있습니다",
       "order_payload_id_mismatch_sent_on": "주문 {{order}} 의 로봇이 다른 운반물을 실었습니다 (주문 {{expected}} · 읽음 {{read}}) — 지정한 곳 {{goes_to}} (으)로 나르고 있습니다",
@@ -765,6 +767,11 @@
     "changedResume": "{{destination}} · 상위가 바꿈 · 재개하면 감",
     "waitsForPlace": "취소 거절 · 새 목적지 대기",
     "byPerson": "사람이 예외 대기로 옮김",
+    "withAnother": "같은 로봇의 다른 주문 때문에 멈춤",
+    "keeper": {
+      "label": "먼저 처리",
+      "first": "로봇을 세워 둔 주문을 먼저 처리하십시오 · {{order}}"
+    },
     "blocked": {
       "cause": "로봇에 보내지 못함",
       "label": "보내지 못한 까닭",

@@ -18,7 +18,7 @@ import type { AlarmLive, Robot } from './fleetTypes';
 import type { StopAnswer } from './estop';
 import { fleetFailureOf, type FleetFailure } from './fleetRest';
 import type { HeldMission } from './heldApi';
-import { heldGrounds, heldPlace, heldSlot } from './heldText';
+import { heldGrounds, heldKeeper, heldPlace, heldSlot } from './heldText';
 import OverrideSwitch from './OverrideSwitch';
 import PayloadSettleDialog from './PayloadSettleDialog';
 import SlotSettleDialog from './SlotSettleDialog';
@@ -425,7 +425,7 @@ export default function RobotPopup({
           )}
           {/* Locked by a held mission: the robot takes no other work until a person acts on it there. */}
           {held.map((row) => (
-            <HeldNotice key={row.mission_id} row={row} wallNowMs={wallNowMs} onOpen={onOpenHeld} />
+            <HeldNotice key={row.mission_id} row={row} keeper={heldKeeper(held, row)} wallNowMs={wallNowMs} onOpen={onOpenHeld} />
           ))}
           <BreakerSection
             key={`breaker-${robot.robotId}`}
@@ -699,13 +699,16 @@ export default function RobotPopup({
  */
 type Settling = boolean | RobotDeck;
 
-/** A held mission of the robot: which order, in which slot, and where its payload is by what grounds. */
+/** A held mission of the robot: which order, in which slot, which one comes before it, and where its payload is by what grounds. */
 function HeldNotice({
   row,
+  keeper,
   wallNowMs,
   onOpen,
 }: {
   row: HeldMission;
+  /** The held mission that keeps the robot standing, to be dealt with before this one. */
+  keeper: HeldMission | null;
   wallNowMs: number | null;
   onOpen?: () => void;
 }) {
@@ -736,6 +739,11 @@ function HeldNotice({
           </Typography>
           {onOpen && <ChevronIcon sx={{ fontSize: 14, color: 'probe.textFaint', flex: 'none' }} />}
         </Stack>
+        {keeper && (
+          <Typography data-popup-held-keeper sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.warningText', overflowWrap: 'anywhere' }}>
+            {`${t('held.keeper.label')} · ${keeper.external_id}`}
+          </Typography>
+        )}
         {/* The popup stands at the robot, so where the robot is goes without saying. */}
         {grounds && (
           <Typography

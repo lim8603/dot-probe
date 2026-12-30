@@ -8,6 +8,8 @@ import {
   causeState,
   hasRobot,
   heldByRobot,
+  heldKeeper,
+  heldName,
   heldOver,
   heldSlot,
   heldBecause,
@@ -287,6 +289,19 @@ describe('held mission words', () => {
     expect(heldOver([a1, a2, unknown], 'A1')).toEqual([a1, unknown]);
     expect(heldOver([a2], 'A1')).toEqual([]);
     expect(heldOver([a1, a2, unknown])).toEqual([a1, a2, unknown]);
+  });
+
+  it('names what keeps the robot standing only while it does', () => {
+    const keeper = row({ mission_id: 'm1', external_id: 'WMS-1', slot: 'A1', cause: 'emergency_stop' });
+    const kept = row({ mission_id: 'm2', slot: 'A2', cause: 'emergency_stop', held_with: 'm1', resumable: false });
+    expect(heldKeeper([kept, keeper], kept)).toBe(keeper);
+    expect(heldKeeper([kept, keeper], keeper)).toBeNull();
+    // Dealt with, it is off the list; still held and no longer keeping the robot, it leaves the other free.
+    expect(heldKeeper([kept], kept)).toBeNull();
+    expect(heldKeeper([kept, keeper], { ...kept, resumable: true })).toBeNull();
+    // Its cause is that of the other, which would read as its own.
+    expect(heldBecause(t, kept)).toBe(ko.held.withAnother);
+    expect(heldName(t, keeper)).toBe(`WMS-1 · ${ko.held.inSlot.replace('{{slot}}', 'A1')} · ${ko.held.causes.emergency_stop}`);
   });
 
   it('names the slot of a held payload only where one is known', () => {

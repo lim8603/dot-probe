@@ -34,7 +34,9 @@ import {
   heldEndsAs,
   heldEndsAtHome,
   heldGrounds,
+  heldKeeper,
   heldMinutes,
+  heldName,
   heldOutcome,
   heldPlace,
   heldSlot,
@@ -148,6 +150,7 @@ export function HeldList({
           const blocked = blockedWhy(t, row);
           const notPutAway = notPutAwayWhy(t, row);
           const placeFirst = saysPlaceFirst(row);
+          const keeper = heldKeeper(held, row);
           // Before its payload is placed there is no cause to clear first.
           const cause = placeFirst ? null : causeState(row);
           return (
@@ -205,6 +208,17 @@ export function HeldList({
                     </Stack>
                   )}
                 </Stack>
+                {keeper && (
+                  <>
+                    <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint', alignSelf: 'start' }}>{t('held.keeper.label')}</Typography>
+                    <Typography
+                      data-held-keeper={keeper.mission_id}
+                      sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.warningText', overflowWrap: 'anywhere' }}
+                    >
+                      {heldName(t, keeper)}
+                    </Typography>
+                  </>
+                )}
                 {refused && (
                   <>
                     <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint', alignSelf: 'start' }}>{t('held.refused.label')}</Typography>
@@ -325,8 +339,9 @@ export function HeldList({
                     <Button
                       fullWidth
                       size="small"
-                      variant={awaitsId ? 'outlined' : 'contained'}
-                      color={awaitsId ? 'inherit' : 'primary'}
+                      // Not the act to take first where another is.
+                      variant={awaitsId || keeper ? 'outlined' : 'contained'}
+                      color={awaitsId || keeper ? 'inherit' : 'primary'}
                       disabled={!row.can_resume}
                       data-held-resume
                       onClick={(e) => {
@@ -346,6 +361,7 @@ export function HeldList({
       {dialog?.kind === 'resume' && (
         <ResumeHeldDialog
           row={dialog.row}
+          keeper={heldKeeper(held, dialog.row)}
           robot={hasRobot(dialog.row) ? robotOf(dialog.row) : null}
           destination={destinationOf(dialog.row.order_id)}
           changed={changedDestinationOf(dialog.row.order_id) !== null}
@@ -378,6 +394,7 @@ export function HeldList({
       {dialog?.kind === 'redirect' && (
         <RedirectHeldDialog
           row={dialog.row}
+          keeper={heldKeeper(held, dialog.row)}
           robot={robotOf(dialog.row)}
           destination={destinationOf(dialog.row.order_id)}
           wallNowMs={wallNowMs}
@@ -557,6 +574,7 @@ function heldSubtitle(t: FleetT, row: HeldMission, robot: string): string {
  */
 function ResumeHeldDialog({
   row,
+  keeper,
   robot,
   destination,
   changed,
@@ -566,6 +584,8 @@ function ResumeHeldDialog({
   onResume,
 }: {
   row: HeldMission;
+  /** The held mission that keeps the robot standing; the fleet refuses this one before it. */
+  keeper: HeldMission | null;
   /** Display name, or null when no robot is bound. */
   robot: string | null;
   /** Where the order goes now, which the upstream may have changed; null when the frame has it no more. */
@@ -673,7 +693,9 @@ function ResumeHeldDialog({
       )}
       {overrides && (
         <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-held-cause-active>
-          {t('held.causeStillActive', { cause: heldBecause(t, row) })}
+          {keeper
+            ? t('held.keeper.first', { order: heldName(t, keeper) })
+            : t('held.causeStillActive', { cause: heldBecause(t, row) })}
         </Alert>
       )}
       {midway && (
@@ -701,6 +723,7 @@ const SUGGESTED_PLACES = 6;
  */
 function RedirectHeldDialog({
   row,
+  keeper,
   robot,
   destination,
   wallNowMs,
@@ -709,6 +732,8 @@ function RedirectHeldDialog({
   onRedirect,
 }: {
   row: HeldMission;
+  /** The held mission that keeps the robot standing; the fleet refuses this one before it. */
+  keeper: HeldMission | null;
   robot: string;
   /** The order's own destination; null when the live frame no longer carries the order. */
   destination: string | null;
@@ -773,6 +798,11 @@ function RedirectHeldDialog({
       submitWhy={why ?? undefined}
       banner={error ? <Alert severity="error" sx={{ mb: 2 }}>{t('held.failed', { reason: error })}</Alert> : undefined}
     >
+      {keeper && (
+        <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-redirect-keeper>
+          {t('held.keeper.first', { order: heldName(t, keeper) })}
+        </Alert>
+      )}
       <PayloadGrounds row={row} wallNowMs={wallNowMs} />
       {wrong && (
         <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-redirect-wrong>

@@ -1730,7 +1730,9 @@ test('monitor - a robot of several slots says which holds what, and a word is on
   await expect(dialog.locator('[data-payload-after]')).toHaveText(ko.payload.afterAboard);
   await expect(dialog.locator('[data-payload-sensor-line]')).toHaveText(deckWords.sensorDiffers.replace('{{sensor}}', ko.payload.aboard));
   await expect(dialog.locator('[data-payload-deck-line]')).toHaveCount(0);
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/slot-settle.png` });
+  // Against the sensor too it is the person's word that is taken.
+  await expect(confirm).toBeEnabled();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/slot-settle.png`, animations: 'disabled' });
 
   // The answer for one slot is none for another, nor for the whole robot, whose "none" is of every slot.
   await of('whole').click();
@@ -5983,7 +5985,7 @@ test('held missions - two of one robot are told apart by the slot, in the list, 
   const [first] = HELD_ROWS;
   const rows = [
     { ...first, slot: 'A1' },
-    { ...first, mission_id: 'aaaaaaaa-0000-0000-0000-00000000000a', external_id: 'WMS-58813', slot: 'A2' },
+    { ...first, mission_id: 'aaaaaaaa-0000-0000-0000-00000000000a', external_id: 'WMS-58813', slot: 'A2', held_with: first.mission_id },
     HELD_ROWS[1],
   ];
   await mockHeld(page, structuredClone(rows));
@@ -6003,6 +6005,8 @@ test('held missions - two of one robot are told apart by the slot, in the list, 
   await expect(notices).toHaveCount(2);
   await expect(notices.locator('[data-popup-held-slot]')).toHaveText([inSlot('A1'), inSlot('A2')]);
   await expect(notices.nth(1)).toContainText('WMS-58813');
+  // The one held only because of the other says which comes first.
+  await expect(notices.locator('[data-popup-held-keeper]')).toHaveText([`${ko.held.keeper.label} · ${first.external_id}`]);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/held-slots-popup.png` });
 
   // A refusal that names no work goes by the holds of the slot it is on: B1 has none, A1 has one.
@@ -6026,6 +6030,14 @@ test('held missions - two of one robot are told apart by the slot, in the list, 
   await expect(list).toHaveCount(3);
   await expect(list.locator('[data-held-slot]')).toHaveText(['A1', 'A2']);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/held-slots.png` });
+  const keeper = `${first.external_id} · ${inSlot('A1')} · ${ko.held.causes.emergency_stop}`;
+  await expect(list.locator('[data-held-keeper]')).toHaveText([keeper]);
+  await expect(list.nth(1)).toContainText(ko.held.withAnother);
+  await list.nth(1).locator('[data-held-resume]').click();
+  await expect(dialog.locator('[data-held-cause-active]')).toHaveText(ko.held.keeper.first.replace('{{order}}', keeper));
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/held-with-resume.png`, animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
   await list.nth(1).locator('[data-held-settle]').click();
   await expect(dialog).toContainText(`WMS-58813 · ${READY_ROBOT.serial_number} · ${inSlot('A2')}`);
 });

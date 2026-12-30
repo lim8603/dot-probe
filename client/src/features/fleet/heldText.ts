@@ -33,11 +33,13 @@ export function heldByPerson(row: HeldMission): boolean {
 
 /**
  * Why a row is held: a withdrawal the fleet refused told apart from one it took, a person's hold from
- * their cancel, and work that failed under way from work a robot refused or that never went out to it.
+ * their cancel, work held with another of its robot from the other, and work that failed under way from work a robot refused or that never went out to it.
  */
 export function heldBecause(t: FleetT, row: HeldMission): string {
   if (waitsForPlace(row)) return t('held.waitsForPlace');
   if (heldByPerson(row)) return t('held.byPerson');
+  // Nothing is against its own payload: the cause it carries is that of the work it was held with.
+  if (row.held_with) return t('held.withAnother');
   if (row.cause === 'task_failed' && row.refused_reason) return t('held.refused.cause');
   if (row.cause === 'task_failed' && row.blocked_by) return t('held.blocked.cause');
   return heldCause(t, row.cause);
@@ -272,6 +274,21 @@ export function heldByRobot(rows: readonly HeldMission[]): Map<string, HeldMissi
  */
 export function heldOver(rows: readonly HeldMission[], slot?: string): HeldMission[] {
   return rows.filter((row) => slot === undefined || !row.slot || row.slot === slot);
+}
+
+/**
+ * The held mission among `rows` that keeps the robot of `row` standing, and is to be dealt with before
+ * it; null where none does. The fleet goes on naming the one `row` was held with once that is dealt
+ * with, or no longer keeps the robot: then it is off the list, or `row` has nothing left to wait for.
+ */
+export function heldKeeper(rows: readonly HeldMission[], row: HeldMission): HeldMission | null {
+  if (!row.held_with || row.resumable) return null;
+  return rows.find((other) => other.mission_id === row.held_with) ?? null;
+}
+
+/** A held mission as another row names it: its order, its slot and why it is held. */
+export function heldName(t: FleetT, row: HeldMission): string {
+  return [row.external_id, heldSlot(t, row), heldBecause(t, row)].filter(Boolean).join(' · ');
 }
 
 /** The slot of its robot a held payload is in or goes through; null for a robot of one slot, and where nobody knows. */
