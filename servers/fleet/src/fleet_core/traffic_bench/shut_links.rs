@@ -227,8 +227,9 @@ fn a_way_round_one_robot_keeps_off_what_a_stopped_one_shuts() {
 }
 
 /// `V` beside the link from `P` to `X`, at a node of its own that leads to the wait node `D`, and
-/// a way from `P` to `X` by `Z`. `R` is sent along `way`.
-fn robot_beside_a_link_that_can_go(way: &[&'static str]) -> Scene {
+/// a way from `P` to `X` by `Z`. `R` is sent along `way`. The link leads back too where
+/// `both_ways`.
+fn robot_beside_a_link_that_can_go(way: &[&'static str], both_ways: bool) -> Scene {
     let nodes = vec![
         node("P", 0.0, 0.0),
         node("X", 16.0, 0.0),
@@ -241,13 +242,16 @@ fn robot_beside_a_link_that_can_go(way: &[&'static str]) -> Scene {
             ..node("D", 8.0, 9.0)
         },
     ];
-    let links = vec![
+    let mut links = vec![
         link("PX", "P", "X"),
         link("XG", "X", "G"),
         link("PZ", "P", "Z"),
         link("ZX", "Z", "X"),
         link("VD", "V", "D"),
     ];
+    if both_ways {
+        links.push(link("XP", "X", "P"));
+    }
     Scene::new(nodes, &links, Vec::new())
         .bodied()
         .staying()
@@ -259,15 +263,110 @@ fn robot_beside_a_link_that_can_go(way: &[&'static str]) -> Scene {
 /// that does not go: one that is soon well again and moves aside is waited for.
 #[test]
 fn a_robot_whose_place_the_shut_link_leads_to_waits_for_one_that_can_go() {
-    for reversed in [false, true] {
-        let scene = robot_beside_a_link_that_can_go(&["P", "X"]).faulted("V", 0, 20);
-        let waited = scene.run_whole(reversed);
-        assert!(waited.clash.is_none(), "{waited:#?}");
-        assert!(waited.finished.contains_key("R"), "{waited:#?}");
-        assert_eq!(waited.cancels.get("R"), None, "{waited:#?}");
+    for both_ways in [false, true] {
+        let beside = || robot_beside_a_link_that_can_go(&["P", "X"], both_ways);
+        for reversed in [false, true] {
+            let waited = beside().faulted("V", 0, 20).run_whole(reversed);
+            assert!(waited.clash.is_none(), "{waited:#?}");
+            assert!(waited.finished.contains_key("R"), "{waited:#?}");
+            assert_eq!(waited.cancels.get("R"), None, "{waited:#?}");
+        }
+        all_go_round_once(&beside().faulted("V", 0, LIMIT), &["R"]);
     }
-    let stands = robot_beside_a_link_that_can_go(&["P", "X"]).faulted("V", 0, LIMIT);
-    all_go_round_once(&stands, &["R"]);
+}
+
+/// `V`, beside the link that leads to `R`'s place, waits for the node `R` stands at. It goes only
+/// once `R` has: `R` takes the open way there, also where neither may give way.
+#[test]
+fn a_robot_whose_place_the_shut_link_leads_to_does_not_wait_for_one_that_waits_for_it() {
+    for to_a_free_node in [false, true] {
+        let nodes = vec![
+            node("P", 0.0, 0.0),
+            node("X", 16.0, 0.0),
+            node("Z", 8.0, -12.0),
+            node("V", 8.0, 1.1),
+        ];
+        let links = vec![
+            link("PX", "P", "X"),
+            link("PZ", "P", "Z"),
+            link("ZX", "Z", "X"),
+            link("VP", "V", "P"),
+        ];
+        let mut scene = Scene::new(nodes, &links, Vec::new())
+            .bodied()
+            .staying()
+            .sent("R", &["P", "X"])
+            .sent("V", &["V", "P"]);
+        scene = if to_a_free_node {
+            scene.laden("R").laden("V").laden_holding()
+        } else {
+            scene.aside_to_wait_nodes_only()
+        };
+        for reversed in [false, true] {
+            let outcome = scene.run_whole(reversed);
+            assert!(outcome.clash.is_none(), "{outcome:#?}");
+            assert!(outcome.stuck.is_empty(), "{outcome:#?}");
+            assert_eq!(outcome.cancels.get("R"), Some(&1), "{outcome:#?}");
+        }
+    }
+}
+
+/// One that has stopped does not go: `R`, come to the link it shuts only now, does not wait first
+/// for as long as a robot stands before it counts as stopped.
+#[test]
+fn a_robot_whose_place_the_shut_link_leads_to_goes_at_once_round_one_that_has_stopped() {
+    let scene = robot_beside_a_link_that_can_go(&["P", "X"], false);
+    let mut core = scene.core();
+    let places = scene.places();
+    let mut bots = scene.bots(false);
+    scene.set_up_whole(&mut core, &mut bots, &places, &mut HashMap::new());
+    let mut inputs: Vec<RobotInput> = bots.iter().map(|bot| bot.report(&places)).collect();
+    core.clock.advance(60_000).expect("a clock");
+    for (bot, robot) in bots.iter().zip(&mut inputs) {
+        robot.available = false;
+        if bot.name == "V" {
+            robot.reported_fault = RobotFaultState::Fault;
+            core.stopped_since.insert(bot.id, 0);
+        }
+    }
+    let sent_round = (0..STOPPED_AFTER_MS / DEFAULT_TICK_DT_MS).find(|_| {
+        let interrupts = core.begin_tick(&inputs).interrupts;
+        core.finish_tick();
+        let mut asked = interrupts.iter().map(|i| &i.interrupt);
+        asked.any(|asked| matches!(asked, Interrupt::CancelTask { .. }))
+    });
+    assert!(sent_round.is_some_and(|ticks| ticks < 5), "{sent_round:?}");
+}
+
+/// The two links between `W` and `E` are drawn apart, and `V`, sound, stands on the one from `E`:
+/// the one from `W` is closed to `R`, as none is let into a lane another stands in.
+#[test]
+fn a_link_is_closed_by_a_robot_on_the_way_back_drawn_apart_from_it() {
+    let nodes = vec![
+        node("W", 0.0, 0.0),
+        node("E", 16.0, 0.0),
+        node("S", 0.0, -12.0),
+        node("H", 40.0, 0.0),
+    ];
+    let mut back = link("EW", "E", "W");
+    back.trajectory = Some(probe_world::nurbs::Nurbs {
+        degree: 2,
+        knot_vector: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        control_points: [[16.0, 0.0], [8.0, 8.0], [0.0, 0.0]]
+            .iter()
+            .map(|&[x, y]| probe_world::nurbs::ControlPoint::new(x, y))
+            .collect(),
+    });
+    let links = [link("WE", "W", "E"), back, link("SW", "S", "W")];
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .idle("R", "S")
+        .idle("H", "H");
+    let scene = idle_at(scene, "V", (8.0, 4.0));
+    let sent = std::iter::once(off_link("W", "E")).collect();
+    let found = closed_having_tried(&scene, "H", &sent, &WaysTried::default(), |_, _| ());
+    assert_eq!(found, ["W-E"]);
 }
 
 /// `R` waits at `P` for the node `X`, which `V` keeps it from without standing on the link there,
@@ -293,6 +392,23 @@ fn a_node_a_robot_waits_for_stays_closed_where_the_link_to_it_is_not_shut() {
         .bodied()
         .sent("R", &["P", "X"])
         .idle("V", "V");
+    let (off, _) = held_short_of_x(&scene, WaitKind::Node);
+    assert_eq!(named_off(&off), ["X", "P-Z"]);
+}
+
+/// Held for a lane to the node it is bound for, `R` keeps off the lane `V` shuts from beside it,
+/// and waits for `V`, which can go.
+#[test]
+fn a_robot_held_for_a_lane_to_its_place_waits_for_one_beside_it_that_can_go() {
+    let scene = robot_beside_a_link_that_can_go(&["P", "X"], true);
+    let (off, waits) = held_short_of_x(&scene, WaitKind::Lane);
+    assert_eq!(named_off(&off), ["P-X"]);
+    assert!(waits, "for V to go");
+}
+
+/// What `R` of `scene` keeps off, held short of `X` for `V` as `kind` says, and whether it waits
+/// there, bound for `X`.
+fn held_short_of_x(scene: &Scene, kind: WaitKind) -> (KeepOff, bool) {
     let mut core = scene.core();
     let places = scene.places();
     let mut bots = scene.bots(false);
@@ -309,7 +425,7 @@ fn a_node_a_robot_waits_for_stays_closed_where_the_link_to_it_is_not_shut() {
     let wait = NodeWait {
         node: "X".to_owned(),
         holders: vec![v],
-        kind: WaitKind::Node,
+        kind,
     };
     core.node_waits.insert(r, wait);
     core.releases.remove(&r);
@@ -321,7 +437,8 @@ fn a_node_a_robot_waits_for_stays_closed_where_the_link_to_it_is_not_shut() {
         closers: None,
     };
     let off = core.links_for_ends(r, off_at(&["X"]), &mut shut, &inputs);
-    assert_eq!(named_off(&off), ["X", "P-Z"]);
+    let waits = core.waits_for_its_end(r, ("X", 0), &shut, &inputs);
+    (off, waits)
 }
 
 /// `R` was sent round the link `V` stands on, a little off its line, and is judged again further
@@ -346,7 +463,7 @@ fn the_link_a_robot_stands_on_stays_closed_to_one_sent_round_it() {
 /// long as a robot stands before it counts as stopped, and goes another way then.
 #[test]
 fn a_robot_whose_place_the_shut_link_leads_to_does_not_wait_for_ever() {
-    let scene = robot_beside_a_link_that_can_go(&["P", "X"]);
+    let scene = robot_beside_a_link_that_can_go(&["P", "X"], false);
     let mut core = scene.core();
     let places = scene.places();
     let mut bots = scene.bots(false);

@@ -387,4 +387,39 @@ mod tests {
             "two carriers 2 m apart in line still interfere"
         );
     }
+
+    /// A link is shut by a robot on a node beside it by which of the two is large: turning on
+    /// the spot a long one reaches farther than it does beside its way as it drives.
+    #[test]
+    fn a_link_is_shut_from_a_node_beside_it_by_the_size_of_each_robot() {
+        let nodes = serde_json::json!([
+            {"id": "A", "position": {"x": 0.0, "y": 0.0, "theta": 0.0}},
+            {"id": "C", "position": {"x": 20.0, "y": 0.0, "theta": 0.0}},
+            {"id": "N", "position": {"x": 10.0, "y": 1.5, "theta": 0.0}},
+            {"id": "N0", "position": {"x": 10.0, "y": 21.5, "theta": 0.0}},
+        ]);
+        let links = serde_json::json!([
+            {"id": "AC", "from": "A", "to": "C"},
+            {"id": "N0N", "from": "N0", "to": "N"},
+        ]);
+        let graph = RouteGraph::from_nodes_and_links(
+            serde_json::from_value(nodes).unwrap(),
+            &serde_json::from_value::<Vec<probe_world::RouteLink>>(links).unwrap(),
+        );
+        let large = carrier(true);
+        let small = RobotOutline {
+            footprint: Footprint {
+                length_m: 0.8,
+                width_m: 0.6,
+                ..large.footprint
+            },
+            ..large
+        };
+        let mut pairs = NodePairs::default();
+        pairs.refresh(&graph, vec![small, large]);
+        let [small, large] = [small, large].map(|outline| pairs.index_of(&outline));
+        let shut = |there, driving| pairs.shut_from("N", there, driving).count();
+        assert_eq!(shut(large, small), 1, "a large one stands there");
+        assert_eq!(shut(small, large), 0, "a small one stands there");
+    }
 }

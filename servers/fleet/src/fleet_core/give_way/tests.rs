@@ -953,6 +953,42 @@ fn a_robot_is_not_sent_to_and_fro_between_two_ways_that_are_both_held() {
     }
 }
 
+/// Gone back to where the idle robot could be moved, and held there all the same as the place
+/// was taken since, the robot leaves with that remembered as it was this time: nowhere to move
+/// that one to, and what it held the robot for.
+#[test]
+fn a_way_gone_back_to_in_vain_is_remembered_as_it_was_this_time() {
+    let [behind, idle] = std::array::from_fn(|_| Uuid::new_v4());
+    let (mut core, waits, work) = before_a_dock(behind);
+    core.site.give_way_to = GiveWayTo::WaitNode;
+    let e = Barred::Node("E".to_owned());
+    let before = BarredThen {
+        aside: Aside::Somewhere,
+        held: None,
+    };
+    let tried = WaysTried {
+        task: work,
+        in_vain: BTreeMap::from([(e.clone(), HeldFrom::from([(idle, before)]))]),
+        ..WaysTried::default()
+    };
+    core.ways_tried.insert(behind, tried);
+    core.reroutes.insert(work, off_at(&["S"]));
+    let robots = [waits, input(idle, 10.0, 0.0, true)];
+    let leaves = (0..50).any(|_| {
+        core.begin_tick(&robots);
+        core.finish_tick();
+        core.ways_to_try.contains_key(&work)
+    });
+    assert!(leaves, "it is sent round");
+    let now = &core.ways_to_try[&work].in_vain[&e][&idle];
+    assert_eq!(now.aside, Aside::Nowhere);
+    let held = now.held.as_ref().expect("what it was held for");
+    assert_eq!(held.holds.len(), 1);
+    assert_eq!(held.holds[0].waiting, behind);
+    assert_eq!(held.holds[0].route, ["P", "E", "G"]);
+    assert_eq!(named_off(&held.off), ["P"]);
+}
+
 /// So is a robot with nothing to do that is not believed where it says it is, though it
 /// has not stopped: it holds that node as well.
 #[test]

@@ -900,10 +900,11 @@ impl FleetCore {
 
     /// Whether `robot`, held for `waited` ms short of a node, is to wait there rather than go
     /// round: its drive leads to that node, `target`, and none of those it waits for is one
-    /// that does not go. Such a one has stopped, or is idle with nowhere to go, or has shut the
-    /// way for good (see [`Self::closes`]) for as long as one stands before it counts as
-    /// stopped: a robot in between two states, as one just heard again or driven by hand,
-    /// reads so for a moment. Round any other the way is mostly longer than the wait.
+    /// that does not go. Such a one has stopped, or is idle with nowhere to go, or waits for
+    /// `robot` in turn, or has shut the way for good (see [`Self::closes`]) for as long as one
+    /// stands before it counts as stopped: a robot in between two states, as one just heard
+    /// again or driven by hand, reads so for a moment. Round any other the way is mostly longer
+    /// than the wait.
     pub(super) fn waits_for_its_end(
         &self,
         robot: Uuid,
@@ -915,7 +916,11 @@ impl FleetCore {
         let (Some(wait), Some(closers)) = (wait, shut.closers.as_ref()) else {
             return false;
         };
-        let stays = |h: &Uuid| self.stuck_but_for(*h, robot) || closers.nowhere.contains(h);
+        let stays = |h: &Uuid| {
+            self.stuck_but_for(*h, robot)
+                || closers.nowhere.contains(h)
+                || self.same_ring(*h, robot)
+        };
         wait.node == target
             && !wait.holders.iter().any(stays)
             && !(waited >= STOPPED_AFTER_MS && self.held_for_good(robot, inputs, closers))

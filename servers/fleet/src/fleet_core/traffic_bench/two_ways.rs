@@ -593,6 +593,75 @@ fn a_small_robot_is_sent_round_by_a_node_only_a_large_one_could_not_pass() {
     }
 }
 
+/// A small robot and a large one each wait behind an idle one, at two forks drawn alike, and the
+/// shorter way round leads by a node beside one that has stopped: the large one alone keeps off
+/// that node, whichever of the two is judged first.
+#[test]
+fn what_stopped_robots_shut_is_read_for_the_size_of_the_robot_sent_round() {
+    let (mut nodes, mut links) = (Vec::new(), Vec::new());
+    let name = |id: &str, fork: &str| format!("{id}{fork}");
+    for (fork, y) in [("1", 0.0), ("2", 60.0)] {
+        for (id, x, dy) in [
+            ("P", 0.0, 0.0),
+            ("X", 6.0, 0.0),
+            ("B", 6.0, 1.6),
+            ("B0", 6.0, 8.0),
+            ("O", 6.0, -6.0),
+            ("Q", 6.0, -20.0),
+            ("G", 12.0, 0.0),
+        ] {
+            nodes.push(node(&name(id, fork), x, y + dy));
+        }
+        for (from, to) in ["PX", "PO", "PQ", "XG", "OG", "QG"].map(|l| l.split_at(1)) {
+            let id = name(&format!("{from}{to}"), fork);
+            links.push(link(&id, &name(from, fork), &name(to, fork)));
+        }
+        links.push(link(
+            &name("B0B", fork),
+            &name("B0", fork),
+            &name("B", fork),
+        ));
+    }
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .sent("small", &["P1", "O1", "G1"])
+        .sent("large", &["P2", "O2", "G2"])
+        .idle("K1", "O1")
+        .idle("K2", "O2")
+        .idle("H1", "B1")
+        .idle("H2", "B2");
+    // The two are judged by their ids, which are drawn anew each time.
+    for _ in 0..8 {
+        let mut core = scene.core();
+        let places = scene.places();
+        let mut bots = scene.bots(false);
+        scene.set_up_whole(&mut core, &mut bots, &places, &mut HashMap::new());
+        let mut inputs: Vec<RobotInput> = bots.iter().map(|bot| bot.report(&places)).collect();
+        for (bot, robot) in bots.iter().zip(&mut inputs) {
+            robot.available = false;
+            if bot.name == "large" {
+                robot.footprint = Some(LARGE);
+            }
+            if bot.name.starts_with('H') {
+                robot.reported_fault = RobotFaultState::Fault;
+            }
+        }
+        core.site.reroute_after_ms = STOPPED_AFTER_MS + 2_000;
+        for _ in 0..2 * STOPPED_AFTER_MS / DEFAULT_TICK_DT_MS {
+            core.begin_tick(&inputs);
+            core.finish_tick();
+        }
+        for (robot, beside, kept_off) in [("small", "X1", false), ("large", "X2", true)] {
+            let bot = bots.iter().find(|bot| bot.name == robot).expect("a robot");
+            let task = bot.drive.as_ref().expect("its work").task;
+            let off = core.reroute_cancels.get(&task).expect("it is sent round");
+            let beside = Barred::Node(beside.to_owned());
+            assert_eq!(off.contains(&beside), kept_off, "{robot}: {off:?}");
+        }
+    }
+}
+
 /// `W` stands with no way round behind `H`, which has stopped: a robot behind `W` keeps off
 /// what the two hold and the nodes and links beside that, and not off those beside these again.
 #[test]

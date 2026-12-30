@@ -871,6 +871,58 @@ mod tests {
         }
     }
 
+    /// Read from the robot that stands there, a link is shut to one that drives it exactly
+    /// where the two meet, by the size of each: a long body reaches farther along its own way
+    /// than it is wide beside another's.
+    #[test]
+    fn a_link_is_shut_from_beside_it_by_the_size_of_each_robot() {
+        let nodes = serde_json::json!([
+            {"id": "A0", "position": {"x": 0.0, "y": 0.0, "theta": 0.0}},
+            {"id": "A1", "position": {"x": 20.0, "y": 0.0, "theta": 0.0}},
+            {"id": "C0", "position": {"x": 10.0, "y": -10.0, "theta": 0.0}},
+            {"id": "C1", "position": {"x": 10.0, "y": 10.0, "theta": 0.0}},
+        ]);
+        let links = serde_json::json!([
+            {"id": "A", "from": "A0", "to": "A1"},
+            {"id": "C", "from": "C0", "to": "C1"},
+        ]);
+        let graph = RouteGraph::from_nodes_and_links(
+            serde_json::from_value(nodes).unwrap(),
+            &serde_json::from_value::<Vec<probe_world::RouteLink>>(links).unwrap(),
+        );
+        let long = RobotOutline {
+            footprint: Footprint {
+                length_m: 4.0,
+                ..carrier().footprint
+            },
+            ..carrier()
+        };
+        let mut table = ShadowTable::inline();
+        table.refresh(&graph, vec![carrier(), long]);
+        let spans = table.spans();
+        let sizes = [carrier(), long].map(|outline| table.index_of(&outline));
+        let (way, across) = (key("A0", "A1"), key("C0", "C1"));
+        let whole = whole_link(&graph, &["C0".to_owned(), "C1".to_owned()], 1).unwrap();
+        let mut differ = 0;
+        for step in 0..=80 {
+            let there = [at(way.clone(), f64::from(step) * 0.25)];
+            let shuts = |stands: Option<usize>, drives: Option<usize>| {
+                shut_from(&spans, &there, stands, drives).any(|link| *link == across)
+            };
+            for (stands, drives) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let (stands, drives) = (sizes[stands], sizes[drives]);
+                let met = meets(
+                    &spans,
+                    (std::slice::from_ref(&whole), drives),
+                    (&there, stands),
+                );
+                assert_eq!(shuts(stands, drives), met, "{stands:?} {drives:?} {step}");
+            }
+            differ += u32::from(shuts(sizes[0], sizes[1]) != shuts(sizes[1], sizes[0]));
+        }
+        assert!(differ > 0, "which of the two stands there matters");
+    }
+
     /// A shadow follows the route the robot was let on, from where it is,
     /// and ends where it was let on to or where its reach runs out.
     #[test]
