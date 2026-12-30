@@ -3,6 +3,7 @@
 
 use probe_host_interface::{HostOrder, HostOrderStep, HostSystem, OrderIntent};
 
+use super::super::{InHand, LeftIn};
 use super::*;
 
 /// What the screen is told of the robot as a whole.
@@ -356,6 +357,33 @@ fn a_robot_that_no_longer_works_by_slots_is_known_to_be_empty_all_the_same() {
     site.runs("SURE", steps(), "", None);
     let confirmed = site.core.is_known_empty(robot);
     assert_eq!((said, read_back, confirmed), (true, true, true));
+}
+
+/// The same drop says nothing of the other slots while the robot names others than its model has,
+/// or has not said yet what it works by: one of them may hold a payload nobody knows of.
+#[test]
+fn a_confirmed_drop_does_not_empty_a_robot_whose_slots_are_not_known() {
+    for (names, announced) in [(vec!["A1", "A3"], true), (vec!["A1", "A2"], false)] {
+        let mut site = Site::new();
+        site.runs("ONE", vec![(Pick, "M")], "A1", None);
+        site.core.settle_payload(site.robot, false).expect("idle");
+        let left = site.core.slots_left.get_mut(&site.robot).expect("kept");
+        left.values_mut().for_each(|left| left.confirmed = false);
+        site.core.confirmed_empty.clear();
+        site.names.clone_from(&names);
+        let mut input = site.input();
+        if !announced {
+            input.handover.announce = None;
+        }
+        site.core.begin_tick(&[input]);
+        let hand = InHand {
+            told: None,
+            moved: true,
+            left: LeftIn::Unsure,
+        };
+        site.core.remember_off(site.robot, hand, None, true);
+        assert!(!site.core.is_known_empty(site.robot), "{names:?}");
+    }
 }
 
 /// A payload taken on with no slot told is written with its own identifier, or none, and not

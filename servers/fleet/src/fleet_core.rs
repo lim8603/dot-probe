@@ -3120,6 +3120,9 @@ pub struct FleetCore {
     /// The slots of each robot that works by slots, as of this tick. See
     /// [`slots_of`](Self::slots_of).
     decks: HashMap<Uuid, Vec<String>>,
+    /// The robots that say, as of this tick, that they are of one slot. One that names other
+    /// slots than its model has is not among them, nor one that has not announced itself.
+    of_one_slot: HashSet<Uuid>,
     /// What the sensor of each of those slots reads this tick. A slot without a reading is
     /// not in it.
     slots_read: HashMap<Uuid, HashMap<String, bool>>,

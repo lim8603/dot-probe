@@ -141,11 +141,19 @@ impl FleetCore {
     /// than once has something in it by any of those that say so, and is empty by all.
     pub(super) fn read_decks(&mut self, inputs: &[RobotInput]) {
         self.decks.clear();
+        self.of_one_slot.clear();
         self.slots_read.clear();
         self.read_beside_slots.clear();
         for input in inputs {
-            let DeckFit::BySlot(slots) = self.deck_fit(input) else {
-                continue;
+            let slots = match self.deck_fit(input) {
+                DeckFit::BySlot(slots) => slots,
+                DeckFit::OneSlot => {
+                    if input.handover.announce.is_some() {
+                        self.of_one_slot.insert(input.robot_id);
+                    }
+                    continue;
+                }
+                DeckFit::Apart { .. } => continue,
             };
             let mut loads: HashMap<String, Option<bool>> = HashMap::new();
             for read in input.reported_slot_loads.iter().filter(|_| !input.silent) {
@@ -395,8 +403,9 @@ impl FleetCore {
         }
         if told.is_none() && (moved || !kept_by_slot) {
             let another = kept_by_slot && !unnamed && self.laden.contains(&robot);
-            // The equipment confirms the one payload. Of the other slots that says nothing.
-            let confirmed = confirmed && self.slots_of(robot).is_none();
+            // The equipment confirms the one payload. Of the other slots that says nothing, nor
+            // where it is not known whether the robot has others.
+            let confirmed = confirmed && (!kept_by_slot || self.of_one_slot.contains(&robot));
             self.remember_payload(robot, another, order, confirmed);
             return;
         }
