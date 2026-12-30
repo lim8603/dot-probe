@@ -64,8 +64,9 @@ async fn robot_serve_answers_the_agent_and_stops_when_asked() {
     let report =
         std::env::temp_dir().join(format!("robot-serve-ticks-{}.json", std::process::id()));
     let _ = std::fs::remove_file(&report);
-    let data = std::env::temp_dir().join(format!("robot-serve-data-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&data);
+    // Never one used before: Windows remembers until the host boots that a server started on it,
+    // and process ids come round again.
+    let data = std::env::temp_dir().join(format!("robot-serve-data-{}", uuid::Uuid::new_v4()));
     let mut robot = Robot(
         Command::new(env!("CARGO_BIN_EXE_robot-serve"))
             .env("ROBOT_PEER_ADDR", format!("127.0.0.1:{port}"))

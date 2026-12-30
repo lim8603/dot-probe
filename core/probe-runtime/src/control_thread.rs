@@ -2732,9 +2732,7 @@ mod tests {
             crate::imu_feed::imu_channel().1,
         );
 
-        // Let it run
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        assert!(handle.heartbeat.count() > 0);
+        cycles_pass(&handle.heartbeat, 2);
 
         shutdown.trigger();
         handle.join().unwrap();
@@ -2764,19 +2762,19 @@ mod tests {
         // Send initialize command
         send(&mut handle, ControlCommand::Initialize);
 
-        // Wait for processing
-        std::thread::sleep(std::time::Duration::from_millis(100));
-
         // Should have events (StateChanged: Initializing → Idle)
-        let events = drain(&mut handle);
-        let has_state_change = events.iter().any(|e| {
-            matches!(
-                e,
-                RuntimeEvent::StateChanged {
-                    to: probe_robot::RobotRunState::Idle,
-                    ..
-                }
-            )
+        let mut events = Vec::new();
+        let has_state_change = eventually(|| {
+            events.extend(drain(&mut handle));
+            events.iter().any(|e| {
+                matches!(
+                    e,
+                    RuntimeEvent::StateChanged {
+                        to: probe_robot::RobotRunState::Idle,
+                        ..
+                    }
+                )
+            })
         });
         assert!(
             has_state_change,
@@ -2826,7 +2824,7 @@ mod tests {
             active: true,
             ..JoystickCommand::NEUTRAL
         });
-        std::thread::sleep(std::time::Duration::from_millis(120));
+        cycles_pass(&handle.heartbeat, 6);
         assert!(
             drain_modes(&mut handle).is_empty(),
             "the joystick never changes the mode"
@@ -2834,13 +2832,13 @@ mod tests {
 
         // The switch is turned to manual, then back to automatic.
         assert!(safety_inputs.set_software_switch(SwitchPosition::Manual));
-        std::thread::sleep(std::time::Duration::from_millis(120));
+        cycles_pass(&handle.heartbeat, 6);
         assert_eq!(
             drain_modes(&mut handle),
             [probe_robot::RobotModeState::Manual]
         );
         assert!(safety_inputs.set_software_switch(SwitchPosition::Automatic));
-        std::thread::sleep(std::time::Duration::from_millis(120));
+        cycles_pass(&handle.heartbeat, 6);
         assert_eq!(
             drain_modes(&mut handle),
             [probe_robot::RobotModeState::Automatic]
@@ -2880,15 +2878,18 @@ mod tests {
                 },
             );
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
 
         // The second start was refused while navigating; its buffer waits here.
-        let retired = &mut link(&mut handle).retired;
         let mut returned = 0;
-        while retired.pop().is_ok() {
-            returned += 1;
-        }
-        assert_eq!(returned, 1);
+        let mut count = |handle: &mut ControlThreadHandle| {
+            while link(handle).retired.pop().is_ok() {
+                returned += 1;
+            }
+            returned
+        };
+        assert!(eventually(|| count(&mut handle) > 0));
+        cycles_pass(&handle.heartbeat, 2);
+        assert_eq!(count(&mut handle), 1, "and no other");
 
         shutdown.trigger();
         handle.join().unwrap();
@@ -2920,7 +2921,9 @@ mod tests {
             crate::imu_feed::imu_channel().1,
         );
         send(&mut handle, ControlCommand::Initialize);
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(eventually(|| {
+            latest_duty(&mut handle).run == probe_robot::RobotRunState::Idle
+        }));
         // Built anew for each path, so the loop holds the only one.
         let curve = || -> LegCurve {
             serde_json::from_value(serde_json::json!({
@@ -2947,11 +2950,9 @@ mod tests {
                 },
             );
             let drives = |handle: &mut ControlThreadHandle, on: bool| {
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-                while link(handle).duty.latest().map(|d| d.task.is_some()) != Some(on) {
-                    assert!(std::time::Instant::now() < deadline, "end {n}: task {on}");
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                }
+                let done =
+                    eventually(|| link(handle).duty.latest().map(|d| d.task.is_some()) == Some(on));
+                assert!(done, "end {n}: task {on}");
             };
             drives(&mut handle, true);
             send(&mut handle, ends);
@@ -2964,24 +2965,18 @@ mod tests {
         handle.join().unwrap();
     }
 
-    /// Waits up to ten seconds for the task `task_id` to end and returns its last event.
+    /// Waits for the task `task_id` to end and returns its last event.
     fn task_end(handle: &mut ControlThreadHandle, task_id: uuid::Uuid) -> Option<RuntimeEvent> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while std::time::Instant::now() < deadline {
-            for e in drain(handle) {
-                match e {
+        let mut end = None;
+        eventually(|| {
+            end = drain(handle).into_iter().find(|e| {
+                matches!(e,
                     RuntimeEvent::NavigationCompleted { task_id: t }
-                    | RuntimeEvent::NavigationFailed { task_id: t, .. }
-                        if t == task_id =>
-                    {
-                        return Some(e);
-                    }
-                    _ => {}
-                }
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        None
+                    | RuntimeEvent::NavigationFailed { task_id: t, .. } if *t == task_id)
+            });
+            end.is_some()
+        });
+        end
     }
 
     /// A docking leg and a leg found undrivable on the way both run in the guarded
@@ -3082,21 +3077,21 @@ mod tests {
 
         // Initialize
         send(&mut handle, ControlCommand::Initialize);
-        std::thread::sleep(std::time::Duration::from_millis(100));
 
         // Should have a pose
-        assert!(link(&mut handle).motion.latest().is_some());
+        assert!(eventually(|| link(&mut handle).motion.latest().is_some()));
 
         shutdown.trigger();
         handle.join().unwrap();
     }
 
-    /// Polls `check` until it holds, for up to two seconds.
+    /// Polls `check` until it holds. A check that never does is given up on after a minute.
     ///
     /// The safety and control threads run every 10 and 20 ms, but a loaded CI
     /// runner can starve them far past a fixed wait.
     fn eventually(mut check: impl FnMut() -> bool) -> bool {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        // A wall clock bound on what never comes.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
         loop {
             if check() {
                 return true;
@@ -3106,6 +3101,14 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    /// Waits until the loop of `heartbeat` has run `cycles` more, two at least: the last of
+    /// them began after the call, so it saw all that was there by then. What has not
+    /// happened by then, the loop had its chance to do.
+    fn cycles_pass(heartbeat: &Heartbeat, cycles: u64) {
+        let until = heartbeat.count() + cycles.max(2);
+        assert!(eventually(|| heartbeat.count() >= until), "the loop runs");
     }
 
     /// The last fault the runtime reported, draining the event channel.
@@ -3179,7 +3182,8 @@ mod tests {
         }));
         // Several control and safety cycles: long enough for a stale full
         // stop to latch the E-Stop again if anything allowed it.
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        cycles_pass(&safety.heartbeat, 10);
+        cycles_pass(&handle.heartbeat, 10);
 
         assert!(!safety.inputs().is_estop_requested());
         assert_eq!(safety.health_snapshot().grade, None);
@@ -3380,6 +3384,11 @@ mod tests {
         tune: impl FnOnce(&mut ControlThreadConfig),
     ) -> (ControlThreadHandle, ShutdownSignal) {
         let mut config = test_config();
+        // The first estimate of all is taken at its word, so it is to be in before the robot
+        // is seen to be anywhere else.
+        config.initial_pose = InitialPose::Wait {
+            timeout: Some(std::time::Duration::from_mins(1)),
+        };
         tune(&mut config);
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
@@ -3404,6 +3413,9 @@ mod tests {
             crate::imu_feed::imu_channel().1,
         );
         send(&mut handle, ControlCommand::Initialize);
+        assert!(eventually(|| {
+            latest_duty(&mut handle).run == probe_robot::RobotRunState::Idle
+        }));
         send(
             &mut handle,
             ControlCommand::StartNavigation {
@@ -3679,18 +3691,12 @@ mod tests {
                 released: None,
             },
         );
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let raised = loop {
-            let raised = link(&mut robot)
+        assert!(eventually(|| {
+            link(&mut robot)
                 .alarms
                 .latest()
-                .is_some_and(|a| a.contains(probe_robot::alarm::codes::PERCEPTION_UNRESPONSIVE));
-            if raised || std::time::Instant::now() > deadline {
-                break raised;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        };
-        assert!(raised);
+                .is_some_and(|a| a.contains(probe_robot::alarm::codes::PERCEPTION_UNRESPONSIVE))
+        }));
         assert!(
             peak_speed(&mut robot, 2_000, |peak| peak > 0.0) > 0.0,
             "a Warning drives on"
@@ -3718,7 +3724,7 @@ mod tests {
             crate::imu_feed::imu_channel().1,
         );
         send(&mut robot, ControlCommand::Initialize);
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        cycles_pass(&robot.heartbeat, 5);
         assert_eq!(
             latest_duty(&mut robot).run,
             probe_robot::RobotRunState::Initializing,
@@ -4040,7 +4046,7 @@ mod tests {
 
         quality.store(TRACKING, Ordering::Relaxed);
         // Inside the 3 s hold the robot stays put.
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert!(peak_speed(&mut robot, 1_000, |_| false) < 1e-6);
         assert!(
             latest_duty(&mut robot).paused,
             "still within the resume hold"
@@ -4396,16 +4402,15 @@ mod tests {
             },
         );
 
-        std::thread::sleep(std::time::Duration::from_millis(200));
-
-        let last_velocity = link(&mut handle)
-            .motion
-            .latest()
-            .map_or(f64::NAN, |m| m.speed);
-        assert!(last_velocity.is_finite(), "should have a motion sample");
         assert!(
-            last_velocity.abs() < 1e-6,
-            "FULL_STOP envelope must hold control-loop velocity at 0, got {last_velocity}",
+            eventually(|| latest_duty(&mut handle).task.is_some()),
+            "it has the path to drive"
+        );
+        let peak = peak_speed(&mut handle, 200, |_| false);
+        assert!(link(&mut handle).motion.latest().is_some());
+        assert!(
+            peak < 1e-6,
+            "FULL_STOP envelope must hold control-loop velocity at 0, got {peak}",
         );
 
         shutdown.trigger();

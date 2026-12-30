@@ -430,13 +430,16 @@ mod tests {
     use crate::control_thread::control_link;
     use probe_robot::types::{Pose, Waypoint};
 
+    // On a paused clock, which goes on only once the bridge has nothing left to do: a wait
+    // holds as many of its polls on a busy host as on an idle one.
+
     fn inputs() -> Arc<SafetyInputs> {
         Arc::new(SafetyInputs::new(1.0).0)
     }
 
     /// A full control ring can neither drop nor hold back an E-Stop: the safety
     /// inputs carry it at once, and the command itself arrives once there is room.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_estop_stands_at_once_and_arrives_even_past_a_full_ring() {
         let (link, mut ends) = control_link();
         let shutdown = crate::thread::ShutdownSignal::new();
@@ -471,7 +474,7 @@ mod tests {
         shutdown.trigger();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_clear_carries_the_requests_its_sender_saw() {
         let (link, mut ends) = control_link();
         let shutdown = crate::thread::ShutdownSignal::new();
@@ -504,7 +507,7 @@ mod tests {
         shutdown.trigger();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn bridge_forwards_commands() {
         let (link, mut ends) = control_link();
         let shutdown = crate::thread::ShutdownSignal::new();
@@ -524,7 +527,7 @@ mod tests {
         shutdown.trigger();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn bridge_broadcasts_events() {
         let (link, mut ends) = control_link();
         let shutdown = crate::thread::ShutdownSignal::new();
@@ -550,7 +553,7 @@ mod tests {
 
     /// An event the control loop sends after the stop was asked for, on a tick it
     /// ran still, reaches the subscribers: the bridge ends only with the loop.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_event_of_the_control_loops_last_tick_reaches_the_subscribers() {
         let (link, mut ends) = control_link();
         let shutdown = crate::thread::ShutdownSignal::new();
@@ -586,7 +589,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn bridge_publishes_motion() {
         let (link, mut ends) = control_link();
         let shutdown = crate::thread::ShutdownSignal::new();
@@ -611,7 +614,7 @@ mod tests {
         shutdown.trigger();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn bridge_publishes_duty() {
         let (link, mut ends) = control_link();
         let shutdown = crate::thread::ShutdownSignal::new();
@@ -638,7 +641,7 @@ mod tests {
     }
 
     /// An alarm whose raised event was lost still shows in the latest alarms.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_raised_alarms_reach_the_async_side_whatever_happened_to_the_events() {
         use probe_robot::alarm::codes;
 
@@ -661,7 +664,7 @@ mod tests {
         shutdown.trigger();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn bridge_frees_the_paths_the_loop_hands_back() {
         let (link, mut ends) = control_link();
         let shutdown = crate::thread::ShutdownSignal::new();
