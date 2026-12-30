@@ -621,139 +621,126 @@ async fn taking_the_lease_waits_for_a_fenced_write_under_way() {
     assert_eq!(taken, Some(2));
 }
 
-/// What a sweep deletes is gone for good, by a retention period the new holder may have
-/// raised since, and what a run notes of itself tells the next boot who ran last.
-#[tokio::test]
-async fn a_run_that_lost_the_lease_deletes_nothing_and_notes_no_run() {
-    let _serial = SERIAL.lock().await;
-    let Some(ledger) = clean_ledger().await else {
-        return;
-    };
-    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+/// A ledger with a lease held by the run it returns, and that run's fenced one.
+async fn held_ledger() -> Option<(Ledger, Ledger, Uuid)> {
+    let ledger = clean_ledger().await?;
+    let a = Uuid::new_v4();
     ledger
         .try_take_lease(a, "host-a", LONG, None)
         .await
         .unwrap();
     let fenced = ledger.clone().with_retention_days(1).fenced_by(a);
-    fenced.begin_run(a, "host-a", "0.0.0").await.unwrap();
-    assert!(fenced.beat(a).await.unwrap(), "the holder notes itself");
-    let done = order("swept");
-    let Admission::Recorded(order_id) = fenced
-        .record_order(&done, "simulator", "order_simulator", None)
+    Some((ledger, fenced, a))
+}
+
+/// Another run takes the lease from the one that holds it. Returns that run.
+async fn taken_over(ledger: &Ledger) -> Uuid {
+    let (b, seen) = (Uuid::new_v4(), renewals(ledger).await);
+    let taken = ledger.try_take_lease(b, "host-b", LONG, Some(seen)).await;
+    assert_eq!(taken.unwrap(), Some(2));
+    b
+}
+
+fn assert_refused(what: &str, answer: Result<(), sqlx::Error>) {
+    let refused = answer.expect_err(what).to_string();
+    assert!(refused.contains(NOT_THE_HOLDER), "{what}: {refused}");
+}
+
+async fn count(ledger: &Ledger, statement: &str, id: Uuid) -> i64 {
+    sqlx::query_scalar(statement)
+        .bind(id)
+        .fetch_one(ledger.pool())
         .await
         .unwrap()
-    else {
-        panic!("a new order")
-    };
-    let line = Uuid::new_v4();
-    let map = format!("t-fence-{line}");
-    for (statement, id) in [
-        (
-            "UPDATE ledger.orders SET state = 'completed', finished_at = now() - interval '2 days' \
-              WHERE order_id = $1",
-            order_id,
-        ),
-        (
-            "INSERT INTO ledger.payload_moves \
-                 (id, payload_id, kind, place_kind, order_id, at, counts, recorded_at) \
-             VALUES ($1, 'C-1', 'put_down', 'port', $1, now(), true, now() - interval '2 days')",
-            line,
-        ),
-        (
-            "INSERT INTO ledger.link_drops \
-                 (robot_id, started_at, duration_ms, from_x, from_y, to_x, to_y) \
-             VALUES ($1, now() - interval '2 days', 1, 0, 0, 0, 0)",
-            line,
-        ),
-    ] {
-        sqlx::query(statement)
-            .bind(id)
-            .execute(ledger.pool())
-            .await
-            .unwrap();
-    }
+}
 
-    let seen = renewals(&ledger).await;
-    ledger
-        .try_take_lease(b, "host-b", LONG, Some(seen))
+async fn run_for(ledger: &Ledger, statement: &str, id: Uuid) {
+    sqlx::query(statement)
+        .bind(id)
+        .execute(ledger.pool())
         .await
         .unwrap();
+}
+
+/// What a sweep deletes is gone for good, by a retention period the new holder may have
+/// raised since.
+#[tokio::test]
+async fn a_run_that_lost_the_lease_deletes_nothing_past_its_keep() {
+    let _serial = SERIAL.lock().await;
+    let Some((ledger, fenced, _)) = held_ledger().await else {
+        return;
+    };
+    let admission = fenced
+        .record_order(&order("swept"), "simulator", "order_simulator", None)
+        .await
+        .unwrap();
+    let Admission::Recorded(id) = admission else {
+        panic!("a new order")
+    };
+    for statement in [
+        "UPDATE ledger.orders SET state = 'completed', finished_at = now() - interval '2 days' \
+          WHERE order_id = $1",
+        "INSERT INTO ledger.payload_moves \
+             (id, payload_id, kind, place_kind, order_id, at, counts, recorded_at) \
+         VALUES ($1, 'C-1', 'put_down', 'port', $1, now(), true, now() - interval '2 days')",
+        "INSERT INTO ledger.link_drops \
+             (robot_id, started_at, duration_ms, from_x, from_y, to_x, to_y) \
+         VALUES ($1, now() - interval '2 days', 1, 0, 0, 0, 0)",
+    ] {
+        run_for(&ledger, statement, id).await;
+    }
+
+    taken_over(&ledger).await;
+    let orders = fenced.prune_finished(1_000).await;
+    assert_refused("orders", orders.map(drop));
+    let lines = fenced.prune_payload_moves().await;
+    assert_refused("lines", lines.map(drop));
+    let signal = fenced.prune_signal(1).await;
+    assert_refused("the signal map", signal.map(drop));
+
+    for (table, key) in [
+        ("orders", "order_id"),
+        ("payload_moves", "id"),
+        ("link_drops", "robot_id"),
+    ] {
+        let held = format!("SELECT count(*) FROM ledger.{table} WHERE {key} = $1");
+        assert_eq!(count(&ledger, &held, id).await, 1, "{table}");
+        let clear = format!("DELETE FROM ledger.{table} WHERE {key} = $1");
+        run_for(&ledger, &clear, id).await;
+    }
+}
+
+/// What a run notes of itself tells the next boot who ran last, and how that ended.
+#[tokio::test]
+async fn a_run_that_lost_the_lease_notes_no_run() {
+    let _serial = SERIAL.lock().await;
+    let Some((ledger, fenced, a)) = held_ledger().await else {
+        return;
+    };
+    fenced.begin_run(a, "host-a", "0.0.0").await.unwrap();
+    assert!(fenced.beat(a).await.unwrap(), "the holder notes itself");
+
+    taken_over(&ledger).await;
     let late = Uuid::new_v4();
     let note = probe_fleet_server::ledger::ServiceNote {
-        serving_solution: Some(map.clone()),
+        serving_solution: Some("sol-1".to_owned()),
         stop_state: None,
         world_hash: None,
         applied_policy: None,
     };
-    let refused = [
-        ("orders", fenced.prune_finished(1_000).await.map(drop)),
-        ("lines", fenced.prune_payload_moves().await.map(drop)),
-        ("the signal map", fenced.prune_signal(1).await.map(drop)),
-        (
-            "a run",
-            fenced.begin_run(late, "host-a", "0.0.0").await.map(drop),
-        ),
-        ("a service", fenced.note_service(a, &note).await.map(drop)),
-        ("a clean end", fenced.end_run(a).await),
-    ];
-    for (what, refused) in refused {
-        let refused = refused.expect_err(what);
-        assert!(
-            refused.to_string().contains(NOT_THE_HOLDER),
-            "{what}: {refused}"
-        );
-    }
+    let begun = fenced.begin_run(late, "host-a", "0.0.0").await;
+    assert_refused("a run", begun.map(drop));
+    let noted = fenced.note_service(a, &note).await;
+    assert_refused("a service", noted.map(drop));
+    assert_refused("a clean end", fenced.end_run(a).await);
     assert!(!fenced.beat(a).await.unwrap(), "nor is it noted alive");
 
-    let count = async |statement: &str, id: Uuid| -> i64 {
-        sqlx::query_scalar(statement)
-            .bind(id)
-            .fetch_one(ledger.pool())
-            .await
-            .unwrap()
-    };
-    for (statement, id, rows) in [
-        (
-            "SELECT count(*) FROM ledger.orders WHERE order_id = $1",
-            order_id,
-            1,
-        ),
-        (
-            "SELECT count(*) FROM ledger.payload_moves WHERE id = $1",
-            line,
-            1,
-        ),
-        (
-            "SELECT count(*) FROM ledger.link_drops WHERE robot_id = $1",
-            line,
-            1,
-        ),
-        (
-            "SELECT count(*) FROM ledger.fleet_runs WHERE epoch = $1",
-            late,
-            0,
-        ),
-        (
-            "SELECT count(*) FROM ledger.fleet_runs WHERE epoch = $1 AND NOT clean \
-                AND stopped_at IS NULL AND serving_solution IS NULL",
-            a,
-            1,
-        ),
-    ] {
-        assert_eq!(count(statement, id).await, rows, "{statement}");
-    }
-    for (statement, id) in [
-        ("DELETE FROM ledger.orders WHERE order_id = $1", order_id),
-        ("DELETE FROM ledger.payload_moves WHERE id = $1", line),
-        ("DELETE FROM ledger.link_drops WHERE robot_id = $1", line),
-        ("DELETE FROM ledger.fleet_runs WHERE epoch = $1", a),
-    ] {
-        sqlx::query(statement)
-            .bind(id)
-            .execute(ledger.pool())
-            .await
-            .unwrap();
-    }
+    let begun = "SELECT count(*) FROM ledger.fleet_runs WHERE epoch = $1";
+    assert_eq!(count(&ledger, begun, late).await, 0);
+    let as_it_was = "SELECT count(*) FROM ledger.fleet_runs WHERE epoch = $1 AND NOT clean \
+                        AND stopped_at IS NULL AND serving_solution IS NULL";
+    assert_eq!(count(&ledger, as_it_was, a).await, 1);
+    run_for(&ledger, "DELETE FROM ledger.fleet_runs WHERE epoch = $1", a).await;
 }
 
 /// Each fleet of a pair may copy to a stream of its own: a row marked as copied by the one
@@ -791,7 +778,7 @@ async fn a_run_that_lost_the_lease_copies_no_event_to_its_stream() {
         LONG,
     );
     // Another suite's relay may take the row first, so more than one is tried.
-    let copies = async {
+    let until_copied = async {
         loop {
             let taken = taken_in(&fenced, "copied").await;
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -800,7 +787,7 @@ async fn a_run_that_lost_the_lease_copies_no_event_to_its_stream() {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(20), copies)
+    tokio::time::timeout(Duration::from_secs(20), until_copied)
         .await
         .expect("the holder copies");
 
