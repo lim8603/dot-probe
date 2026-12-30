@@ -64,6 +64,12 @@ async fn clean_ledger() -> Option<(String, PgPool)> {
         .execute(&pool)
         .await
         .expect("drop the saved settings");
+    // Robots of the tests before, which no fleet hears again, are kept for good: each boot
+    // brings all of them back, and is slower for every run on this database.
+    sqlx::query("DELETE FROM ledger.fleet_state")
+        .execute(&pool)
+        .await
+        .expect("drop what is kept of robots");
     Some((url, pool))
 }
 
