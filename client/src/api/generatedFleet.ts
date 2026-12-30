@@ -2156,13 +2156,18 @@ export interface components {
             external_id: string;
             /**
              * @description The held mission of the same robot this one was held with: nothing is against its own
-             *     payload, and it goes on once that one no longer keeps the robot where it is. Absent for
-             *     one held for itself. Resumed or sent elsewhere before, it is refused with
-             *     `fleet.robot_stands_for_another`.
+             *     payload. Absent for one held for itself. It stays once that one is seen to: why this one
+             *     was held does not change.
              */
             held_with?: string | null;
             /** @description `present` (aboard) or `unknown` (at the pickup, or mid pick or drop). */
             judgement: string;
+            /**
+             * @description The held mission that keeps the robot where it is now, to be seen to first: resumed or
+             *     sent elsewhere before, this one is refused with `fleet.robot_stands_for_another`. Absent
+             *     once none does. It may be another than `held_with`, and one held for itself may have it.
+             */
+            kept_by?: string | null;
             /**
              * Format: int64
              * @description Wall clock, Unix ms, the fleet learned it.

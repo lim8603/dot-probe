@@ -100,6 +100,7 @@ async fn stand_in_tick(
                     robot_id: robot.to_string(),
                     slot: None,
                     held_with: None,
+                    kept_by: None,
                     cause: "task_failed".to_owned(),
                     judgement: "present".to_owned(),
                     outcome: "mission_failed".to_owned(),
