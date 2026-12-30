@@ -769,6 +769,28 @@ impl FleetCore {
             || self.last_read_loaded.contains(&robot) && !deck.iter().any(is_known)
     }
 
+    /// The first slot of `robot` whose sensor reads otherwise than the fleet remembers, with
+    /// whether it remembers a payload there. A slot that work uses is that work's to judge; one
+    /// that reads loaded may hold a payload nobody has put in a slot.
+    pub(super) fn slot_apart(&self, robot: Uuid) -> Option<(&str, bool)> {
+        let deck = self.slots_of(robot)?;
+        let left = self.slots_left.get(&robot);
+        let remembers = |slot: &String| left.and_then(|l| l.get(slot)).is_some_and(|l| l.aboard);
+        let is_apart = |slot: &&String| {
+            let reads = self.reads(robot, Some(slot));
+            reads.is_some_and(|aboard| aboard != remembers(slot))
+        };
+        let mut apart = deck.iter().filter(is_apart).peekable();
+        apart.peek()?;
+        let claims = self.claims(robot);
+        let unnamed = self.laden.contains(&robot)
+            || (claims.iter())
+                .any(|claim| claim.slot.is_none() && claim.judgement != PayloadJudgement::Absent);
+        let is_used = |slot: &String| claims.iter().any(|claim| claim.slot.as_ref() == Some(slot));
+        let slot = apart.find(|slot| !is_used(slot) && (remembers(slot) || !unnamed))?;
+        Some((slot, remembers(slot)))
+    }
+
     /// Whether the payload the order of `mission` names is certain to be in no slot of `robot`:
     /// each holds one known to be another, or reads empty.
     pub(super) fn has_only_others(&self, mission: MissionId, robot: Uuid) -> bool {
