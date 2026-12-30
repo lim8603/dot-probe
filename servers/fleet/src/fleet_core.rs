@@ -12,6 +12,7 @@
 //! robots by hand drive the core directly.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -136,9 +137,6 @@ pub struct WorldContext {
     /// Derived: where the links of the design pass, those switched off among them, to
     /// tell which a robot stands by. Shared for the same reason.
     drawn_links_near: Arc<crate::link_grid::LinkGrid>,
-    /// Derived: the least a route on the graph above costs per straight metre
-    /// (see [`cost_floor`]), so a straight run bounds a route's cost from below.
-    cost_floor: f64,
     /// What a route costs in time, here and in a plan request alike: how a
     /// robot of each drive grade spends time, and what stands in the way.
     costing: congestion::Costing,
@@ -186,6 +184,9 @@ pub struct WorldContext {
     /// idle robot asks every tick whether it stands on one, so they are not
     /// sifted out of the whole graph each time.
     wait_nodes: Vec<String>,
+    /// Derived: the ids of the plain nodes a robot may step aside to
+    /// ([`Self::yield_nodes`]), sorted, kept for the same reason.
+    yield_nodes: Vec<String>,
     /// Derived: the links that start or end at each node of the design, for a robot
     /// standing short of a node to be read on the link it stands on
     /// ([`Self::standing_short_of`]) without a pass over every link.
@@ -2432,6 +2433,8 @@ struct Closers {
     nowhere: HashSet<Uuid>,
     /// The robots whose bodies stand on each link.
     bodies: HashMap<LinkKey, Vec<Uuid>>,
+    /// Where each robot asked about could be moved aside to (see [`FleetCore::aside_now`]).
+    aside: RefCell<HashMap<Uuid, Option<String>>>,
 }
 
 /// What shuts ways round this tick (see [`FleetCore::reroute_blocked`]).

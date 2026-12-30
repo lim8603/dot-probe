@@ -1164,8 +1164,8 @@ impl FleetCore {
         } else if let Some(closers) = shut.closers.as_ref().filter(|_| !for_now.is_empty()) {
             found = self.held_for_good(robot, inputs, closers) && goes_round(&keep_off);
         }
-        shut.idle = Some(idle);
         if !found {
+            shut.idle = Some(idle);
             return None;
         }
         let ends: BTreeSet<&String> = nodes_of(&keep_off).collect();
@@ -1180,16 +1180,23 @@ impl FleetCore {
         tried
             .in_vain
             .extend(gone_back_to.map(|(barred, (_, held_by))| (barred, held_by)));
-        let busy = self.busy_in_the_way(inputs);
-        let holders = self.holders_of_wait(robot);
-        let unpushed: HeldFrom = (inputs.iter())
-            .filter(|i| holders.contains(&i.robot_id) && self.unpushed.contains(&i.robot_id))
-            .map(|i| (i.robot_id, self.could_move_aside_to(i, inputs, &busy)))
-            .collect();
-        if !unpushed.is_empty() {
-            let waited_at = off.iter().map(|barred| (barred.clone(), unpushed.clone()));
-            tried.in_vain.extend(waited_at);
+        let mut holders = self.holders_of_wait(robot);
+        holders.retain(|holder| self.unpushed.contains(holder));
+        if !holders.is_empty() {
+            let closers = match &mut shut.closers {
+                Some(closers) => &*closers,
+                none => none.insert(self.closers(inputs, &idle)),
+            };
+            let unpushed: HeldFrom = (inputs.iter())
+                .filter(|i| holders.contains(&i.robot_id))
+                .map(|i| (i.robot_id, self.aside_now(i, inputs, closers)))
+                .collect();
+            if !unpushed.is_empty() {
+                let waited_at = off.iter().map(|barred| (barred.clone(), unpushed.clone()));
+                tried.in_vain.extend(waited_at);
+            }
         }
+        shut.idle = Some(idle);
         Some((keep_off, tried))
     }
 

@@ -1244,6 +1244,23 @@ fn ticks_of_300_robots_with_many_before_two_shut_ways() {
     }
 }
 
+/// A tick stays under its ceiling while many of 300 robots are held by idle ones that have no
+/// place to be moved to, though nodes stand free on the floor. A search for a route to each of
+/// those nodes, for each idle robot, took it to 2,900 ms against 60.
+#[test]
+#[ignore = "timing: run alone, see the module"]
+fn a_tick_of_300_robots_held_by_idle_ones_with_no_place_stays_under_its_ceiling() {
+    let (mut core, mut inputs) = two_ways_shut(20, ByTheFirstWay::IdleWithNoPlace);
+    let (ticks, _) = ticks_answered(&mut core, &mut inputs, 3);
+    assert_eq!(core.no_way_round.len(), 20, "each is judged every tick");
+    let (median, ceiling) = (median(&ticks), CEILING_FACTOR * 60.0);
+    println!("a tick took {median:.1} ms, its ceiling {ceiling} ms");
+    assert!(
+        median <= ceiling,
+        "a tick took {median:.1} ms, over {ceiling} ms"
+    );
+}
+
 /// What a whole `begin_tick` costs on [`SCENE`]'s frame, or on the frame at
 /// `PROBE_FRAME` on the seed at `PROBE_SEED_DIR` when both are set, and each timed
 /// step of it; then what each part costs called alone.

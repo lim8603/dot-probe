@@ -7,7 +7,7 @@ use super::traffic::said_speed;
 use super::{
     BTreeMap, BTreeSet, Closers, Closes, FIELD_STOP_PUSH_AFTER_MS, FieldAhead, FleetCore, GiveWay,
     HashMap, HashSet, HeldBy, HeldFrom, HeldInTheWay, Interrupt, InterruptIntent, KeptBy,
-    LadenYield, LinkKey, NODE_AT_SLACK_M, ParkMove, Reach, ReportedAlarm, RobotInput,
+    LadenYield, LinkKey, NODE_AT_SLACK_M, ParkMove, Reach, RefCell, ReportedAlarm, RobotInput,
     RobotTaskEvent, RouteNode, RouteProgress, STOPPED_AFTER_MS, Shut, TaskState, Uuid, WaitKind,
     WaysTried, WorldContext, YieldRank, alarm_params, body_reach, robot_outline, stands_in,
     stands_still,
@@ -683,7 +683,27 @@ impl FleetCore {
             occupancy,
             busy: self.busy_in_the_way(inputs),
             nowhere: idle.values().copied().collect(),
+            aside: RefCell::default(),
         }
+    }
+
+    /// [`Self::could_move_aside_to`], worked out once a tick for each robot: a robot in the
+    /// way of many, or by several ways of one, is asked about for each, and the search for a
+    /// place is the dearest part of judging a way round. Nothing it reads changes while the
+    /// robots of a tick are sent round.
+    pub(super) fn aside_now(
+        &self,
+        input: &RobotInput,
+        inputs: &[RobotInput],
+        closers: &Closers,
+    ) -> Option<String> {
+        if let Some(known) = closers.aside.borrow().get(&input.robot_id) {
+            return known.clone();
+        }
+        let place = self.could_move_aside_to(input, inputs, &closers.busy);
+        let mut known = closers.aside.borrow_mut();
+        known.insert(input.robot_id, place.clone());
+        place
     }
 
     /// What of `sent`, which `input`'s robot was sent round, a robot which does not
@@ -711,7 +731,7 @@ impl FleetCore {
         let how = |holder: Uuid| {
             let holder = inputs.iter().find(|i| i.robot_id == holder)?;
             let how = self.closes(holder, robot, closers)?;
-            let aside = self.could_move_aside_to(holder, inputs, &closers.busy);
+            let aside = self.aside_now(holder, inputs, closers);
             Some((how, (holder.robot_id, aside)))
         };
         let in_a_zone = |node: &str| {

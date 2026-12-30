@@ -24,11 +24,6 @@ enum OthersEnds {
     Pass,
 }
 
-/// How far (m) a node's least possible route cost must pass the best cost found
-/// before the search for a wait node stops: the two are sums rounded apart, and
-/// a node they put level must still be costed, as the lesser id wins a tie.
-const COST_FLOOR_SLACK: f64 = 1e-6;
-
 impl FleetCore {
     /// Move idle robots onto the new route network before a reserved swap
     /// (ADR-039 Amendment 4). A robot within its tolerance of the new network
@@ -149,7 +144,8 @@ impl FleetCore {
             return None;
         }
         let starts = world.starts(input);
-        current
+        let starts: Vec<(&str, f64)> = starts.iter().map(|(n, lead)| (n.as_str(), *lead)).collect();
+        let places = current
             .nodes()
             .filter(|n| n.ends_moves() && !n.has_constraint(node_constraint::DOCK))
             .filter(|n| !world.kept_out(&n.id, false))
@@ -157,26 +153,11 @@ impl FleetCore {
                 next.distance_to_network(n.position.x, n.position.y)
                     .is_some_and(|d| d <= tolerance)
             })
-            .filter_map(|n| {
-                let length = starts
-                    .iter()
-                    .filter_map(|(start, lead)| {
-                        let route = if *start == n.id {
-                            0.0
-                        } else {
-                            world
-                                .route_for(start, &n.id, &Reach::of(input))
-                                .ok()?
-                                .total_cost
-                        };
-                        Some(lead + route)
-                    })
-                    .min_by(f64::total_cmp)?;
-                Some((length, n.id.clone()))
-            })
+            .map(|n| n.id.as_str());
+        world
+            .nearest_by_route(&starts, places, &Reach::of(input), &Default::default())
             .filter(|(length, _)| *length <= self.park_limit_m)
-            .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
-            .map(|(_, id)| id)
+            .map(|(_, id)| id.to_owned())
     }
 
     /// The navigate spec of a park move or a wait move, with no route yet.
@@ -552,39 +533,28 @@ impl FleetCore {
         if candidates.is_empty() {
             return None;
         }
-        // The nodes other robots keep, each found once for all candidates.
-        let kept: HashSet<&str> = inputs
-            .iter()
-            .filter(|other| other.robot_id != input.robot_id)
+        // The nodes other robots keep or are bound for, each found once for all candidates.
+        let others = inputs.iter().filter(|o| o.robot_id != input.robot_id);
+        let mut taken: HashSet<&str> = others
             .flat_map(|other| self.nodes_kept_by(other, world))
             .collect();
         // A park or a rejoin holds no route before it goes out.
-        let to_go = |id: &str| {
-            let moves = self.park_moves.iter().chain(&self.rejoin_moves);
-            moves
-                .filter(|(robot, _)| **robot != input.robot_id)
-                .any(|(_, to)| to.node == id)
-        };
-        let taken = |id: &str| {
-            kept.contains(id)
-                || to_go(id)
-                || self.wait_moves.values().any(|wait| wait.node == id)
-                || self.routes.iter().any(|(robot, route)| {
-                    *robot != input.robot_id && route.last().is_some_and(|last| last == id)
-                })
-        };
+        let moves = self.park_moves.iter().chain(&self.rejoin_moves);
+        let moves = moves.filter(|(robot, _)| **robot != input.robot_id);
+        taken.extend(moves.map(|(_, to)| to.node.as_str()));
+        taken.extend(self.wait_moves.values().map(|wait| wait.node.as_str()));
+        let routes = self.routes.iter();
+        let routes = routes.filter(|(robot, _)| **robot != input.robot_id);
+        taken.extend(routes.filter_map(|(_, route)| Some(route.last()?.as_str())));
         // A node beside a taken one is no freer: the robot would stand short of
         // it for as long as the other stays. See ADR-105.
         let partners = world.node_pairs.partners();
         let free: Vec<(WaitTier, &RouteNode)> = candidates
             .into_iter()
             .filter(|(_, n)| {
-                !taken(&n.id)
-                    && !partners
-                        .get(&n.id)
-                        .into_iter()
-                        .flatten()
-                        .any(|partner| taken(partner))
+                let mut beside = partners.get(&n.id).into_iter().flatten();
+                !taken.contains(n.id.as_str())
+                    && !beside.any(|partner| taken.contains(partner.as_str()))
             })
             .collect();
         let kept;
@@ -595,10 +565,10 @@ impl FleetCore {
             }
             OthersEnds::Pass => off,
         };
-        let starts: Vec<(&String, f64)> = starts
+        let starts: Vec<(&str, f64)> = starts
             .iter()
             .filter(|(start, _, from)| sets_off_clear(start, from.as_deref(), off))
-            .map(|(start, lead, _)| (start, *lead))
+            .map(|(start, lead, _)| (start.as_str(), *lead))
             .collect();
         let off = &world.closed_by(off);
         // Routes are costed one tier at a time: a robot with a free node of its
@@ -606,73 +576,11 @@ impl FleetCore {
         [WaitTier::Own, WaitTier::Open]
             .into_iter()
             .find_map(|tier| {
-                let nodes = free.iter().filter(|(t, _)| *t == tier).map(|(_, n)| *n);
-                Self::cheapest_by_route(world, input, &starts, off, nodes)
+                let nodes = free.iter().filter(|(t, _)| *t == tier);
+                let nodes = nodes.map(|(_, n)| n.id.as_str());
+                world.nearest_by_route(&starts, nodes, &Reach::of(input), off)
             })
-    }
-
-    /// Of `nodes`, the one `input`'s robot reaches at least cost from `starts`
-    /// (each with the metres it drives to reach it), keeping off `off` (see
-    /// [`WorldContext::closed_by`]); of two
-    /// at one cost, the lesser id. None where it reaches none.
-    ///
-    /// The nodes are costed least possible cost first, and once that passes the
-    /// best cost found no node left can be cheaper, so they are not costed: the
-    /// node is the one costing every node would pick, at a route search for
-    /// each. A node's least possible cost is the straight run from each start
-    /// at [`cost_floor`], which no route can beat.
-    fn cheapest_by_route<'w>(
-        world: &WorldContext,
-        input: &RobotInput,
-        starts: &[(&String, f64)],
-        off: &(Vec<String>, Vec<String>),
-        nodes: impl Iterator<Item = &'w RouteNode>,
-    ) -> Option<String> {
-        let floor = |n: &RouteNode| {
-            starts
-                .iter()
-                .filter_map(|(start, lead)| {
-                    let at = &world.graph.get_node(start)?.position;
-                    Some(lead + at.distance_to(&n.position) * world.cost_floor)
-                })
-                .min_by(f64::total_cmp)
-        };
-        let cost = |n: &RouteNode| {
-            starts
-                .iter()
-                .filter_map(|(start, lead)| {
-                    let route = if **start == n.id {
-                        0.0
-                    } else {
-                        world
-                            .route_keeping_off(start, &n.id, &Reach::of(input), off)
-                            .ok()?
-                            .total_cost
-                    };
-                    Some(lead + route)
-                })
-                .min_by(f64::total_cmp)
-        };
-        let mut ahead: Vec<(f64, &RouteNode)> =
-            nodes.filter_map(|n| Some((floor(n)?, n))).collect();
-        ahead.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
-        let mut best: Option<(f64, &str)> = None;
-        for (least, n) in ahead {
-            if best.is_some_and(|(cost, _)| least - COST_FLOOR_SLACK > cost) {
-                break;
-            }
-            let Some(cost) = cost(n) else {
-                continue;
-            };
-            if best.is_none_or(|(b, id)| {
-                cost.total_cmp(&b)
-                    .then_with(|| n.id.as_str().cmp(id))
-                    .is_lt()
-            }) {
-                best = Some((cost, &n.id));
-            }
-        }
-        best.map(|(_, id)| id.to_owned())
+            .map(|(_, node)| node.to_owned())
     }
 
     /// Sends each idle robot that stands where its model may not wait (a dock
