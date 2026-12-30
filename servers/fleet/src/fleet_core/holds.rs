@@ -133,6 +133,8 @@ impl FleetCore {
             .collect();
         self.end_route_of(robot, mission_id);
 
+        let hangs =
+            judgement == PayloadJudgement::Unknown && self.may_hang(mission_id, robot, cause);
         let mut hold = Hold {
             robot,
             cause,
@@ -149,6 +151,7 @@ impl FleetCore {
             put_away,
             refused,
             blocked_by: None,
+            hangs,
             held_with: None,
             kept_by: None,
             word_to_come: false,
@@ -723,6 +726,7 @@ impl FleetCore {
                 put_away: None,
                 refused: None,
                 blocked_by: None,
+                hangs: false,
                 held_with: None,
                 kept_by: None,
                 word_to_come: false,
@@ -1953,6 +1957,10 @@ impl FleetCore {
             return true;
         }
         self.relocate_hold(mission_id, Judged { judgement, at });
+        let hangs = judgement == PayloadJudgement::Unknown && self.works_by_slots(robot);
+        if let Some(hold) = self.held.get_mut(&mission_id) {
+            hold.hangs = hangs;
+        }
         if judgement == PayloadJudgement::Present {
             self.turn_home(mission_id);
         }
@@ -2273,13 +2281,14 @@ impl FleetCore {
     /// The robot's circuit breaker keeps its count: work that fails each time it goes on trips
     /// it in the end, and a person is called.
     pub(super) fn watch_holds(&mut self, inputs: &[RobotInput]) {
-        let held = self.held.iter();
-        let kept: Vec<(MissionId, Option<MissionId>)> = held
+        let kept: Vec<(MissionId, Option<MissionId>)> = self
+            .held
+            .iter()
             .map(|(mission, hold)| (*mission, self.kept_by(*mission, hold.robot, inputs)))
             .collect();
-        for (mission, keeper) in kept {
+        for (mission, by) in kept {
             if let Some(hold) = self.held.get_mut(&mission) {
-                hold.kept_by = keeper;
+                hold.kept_by = by;
             }
         }
         let cleared: Vec<(MissionId, bool, bool)> = self

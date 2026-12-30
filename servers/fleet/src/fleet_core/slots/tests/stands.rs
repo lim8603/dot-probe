@@ -72,7 +72,8 @@ fn fails(site: &mut Site, task_id: Uuid, phase: TransferPhase, payload: PayloadH
         handshake: Some(handshake_report(phase, payload)),
         attempt: 0,
     }];
-    site.tick();
+    let sent = site.tick();
+    assert!(sent.is_empty(), "nothing goes out as it fails: {sent:?}");
 }
 
 fn held(site: &Site, mission: MissionId) -> Option<&Hold> {
@@ -147,7 +148,13 @@ fn a_stop_of_the_robot_holds_all_it_carries() {
         site.core.begin_tick(&[input]);
         site.core.finish_tick();
         let with = held(&site, second).map(|hold| (hold.cause, hold.held_with));
-        assert_eq!(with, keeps.then_some((cause, Some(first))), "{cause:?}");
+        // Its own robot's breaker or the runs that died are the other's matter.
+        let beside = if cause == stop {
+            stop
+        } else {
+            EndReason::TaskFailed
+        };
+        assert_eq!(with, keeps.then_some((beside, Some(first))), "{cause:?}");
     }
 }
 
@@ -376,5 +383,205 @@ fn a_wrong_payload_is_not_put_away_from_a_robot_that_is_kept() {
         site.core.put_wrong_payloads_away(&[site.input()]);
         let put_off = held(&site, first).is_some_and(|h| h.put_away == Some(PutAway::PutOff));
         assert_eq!(put_off, in_dock);
+    }
+}
+
+/// Fails the task of `site`'s robot as an emergency stop does.
+fn stopped_on(site: &mut Site, task_id: Uuid) {
+    site.pending = vec![RobotTaskEvent::TaskFailed {
+        door: None,
+        robot_id: site.robot,
+        task_id,
+        error: probe_fleet_interface::EMERGENCY_STOP.into(),
+        handshake: None,
+        attempt: 0,
+    }];
+}
+
+/// The missions of what goes out in a tick of `site`, with the type of each.
+fn goes_out(site: &mut Site) -> Vec<(Option<MissionId>, String)> {
+    let sent = site.tick().into_iter();
+    sent.map(|d| {
+        let mission = site.core.mission_of_task(d.task_uuid);
+        (mission, d.spec.task_type)
+    })
+    .collect()
+}
+
+/// A payload that hangs is over the sensor of its slot too: that it reads there lets the robot go
+/// no more than one that does not. A person's word does.
+#[test]
+fn a_payload_that_hangs_keeps_the_robot_whatever_its_sensor_reads() {
+    for step in ["pick", "drop"] {
+        for read in [None, Some(false), Some(true)] {
+            let mut site = Site::new();
+            let (laden, _) = begins(&mut site, "LADEN", "A2", "drop", false);
+            let (hung, task) = begins(&mut site, "HUNG", "A1", step, true);
+            site.core.drive_there_again(laden);
+            site.reads = vec![("A1", read), ("A2", Some(true))];
+            let (during, unknown) = (TransferPhase::During, PayloadHolder::Unknown);
+            fails(&mut site, task, during, unknown);
+            for _ in 0..3 {
+                assert!(site.tick().is_empty(), "{step} {read:?}");
+            }
+            let with = held(&site, laden).expect("held with it");
+            assert_eq!(with.kept_by, Some(hung), "{step} {read:?}");
+            let back = Settlement::ReturnedToOrigin;
+            let settled = site.core.settle_held(hung.as_uuid(), &back);
+            settled.expect("settled");
+            site.reads = vec![("A1", Some(false)), ("A2", Some(true))];
+            let sent = goes_out(&mut site);
+            assert_eq!(sent, [(Some(laden), "navigate".to_owned())]);
+        }
+    }
+}
+
+/// The robot is to make the pick again before it drives anywhere with the other payload, though
+/// that work was taken in first.
+#[test]
+fn a_transfer_made_again_goes_before_the_drive_of_other_work() {
+    let mut site = Site::new();
+    let (laden, _) = begins(&mut site, "LADEN", "A2", "drop", false);
+    let (hung, pick) = begins(&mut site, "HUNG", "A1", "pick", true);
+    site.core.drive_there_again(laden);
+    site.reads = vec![("A1", None), ("A2", Some(true))];
+    let (during, unknown) = (TransferPhase::During, PayloadHolder::Unknown);
+    fails(&mut site, pick, during, unknown);
+    site.tick();
+    let inputs = [site.input()];
+    let said = site.core.resume_from(hung.as_uuid(), None, &inputs);
+    assert_eq!(said, Ok(site.robot));
+    // The robot cannot take it yet: the other does not go in its place.
+    site.unfit = true;
+    assert_eq!(goes_out(&mut site), []);
+    site.unfit = false;
+    assert_eq!(goes_out(&mut site), [(Some(hung), "pick".to_owned())]);
+}
+
+/// The upstream withdraws an order, or it is overdue, as its payload is being picked. The robot
+/// ends the pick, and the other order has nothing to do with it: it waits meanwhile, is never
+/// held for the withdrawal, and goes on.
+#[test]
+fn a_withdrawal_during_a_transfer_is_of_that_order_alone() {
+    for cause in [EndReason::UpstreamCancel, EndReason::DeadlineExceeded] {
+        for ends_well in [true, false] {
+            let mut site = Site::new();
+            site.core = core_of(LadenCancel::AcceptHold, true);
+            site.declare(deck(&["A1", "A2"], &[]));
+            let (laden, _) = begins(&mut site, "LADEN", "A2", "drop", false);
+            let (picks, pick) = begins(&mut site, "PICKS", "A1", "pick", true);
+            site.reads = vec![("A1", None), ("A2", Some(true))];
+            let order = site.core.orders.record_of_mission(picks).expect("order");
+            let (id, name) = (order.order().id(), order.external_id().to_owned());
+            site.core.withdraw_order(id, &name, vec![picks], cause);
+            let mut input = site.input();
+            input.reported_task = Some(pick);
+            input.reported_executing = Some(pick);
+            input.available = false;
+            for _ in 0..2 {
+                let sent = site.core.begin_tick(&[input.clone()]).dispatches;
+                site.core.finish_tick();
+                assert!(sent.is_empty(), "{cause:?}");
+                assert!(held(&site, picks).is_some() && held(&site, laden).is_none());
+            }
+            if ends_well {
+                let (robot_id, task_id) = (site.robot, pick);
+                site.pending = vec![RobotTaskEvent::TaskCompleted { robot_id, task_id }];
+                site.reads = vec![("A1", Some(true)), ("A2", Some(true))];
+                let sent: Vec<_> = (0..3).flat_map(|_| goes_out(&mut site)).collect();
+                assert!(held(&site, laden).is_none(), "{cause:?}");
+                assert!(sent.iter().any(|(of, _)| *of == Some(laden)), "{sent:?}");
+                continue;
+            }
+            let (during, unknown) = (TransferPhase::During, PayloadHolder::Unknown);
+            fails(&mut site, pick, during, unknown);
+            site.tick();
+            let hold = held(&site, laden).expect("held with the one that hangs");
+            assert_eq!(
+                (hold.cause, hold.held_with),
+                (EndReason::TaskFailed, Some(picks))
+            );
+            assert!(!hold.waits_for_word() && hold.clears_by_itself());
+            assert!(site.core.wait_moves.is_empty(), "nor does it go to wait");
+            let settled = site
+                .core
+                .settle_held(picks.as_uuid(), &Settlement::ReturnedToOrigin);
+            settled.expect("settled");
+            let sent = goes_out(&mut site);
+            assert!(sent.iter().any(|(of, _)| *of == Some(laden)), "{sent:?}");
+        }
+    }
+}
+
+/// A robot stopped on its way to a pick has what it carries held for the stop, as one of a single
+/// slot has: it goes on by its own evidence, and without any waits for a person.
+#[test]
+fn a_stop_on_the_way_to_a_pick_holds_what_is_aboard() {
+    for read in [Some(true), None] {
+        let mut site = Site::new();
+        let (laden, _) = begins(&mut site, "LADEN", "A2", "drop", false);
+        let (picks, drive) = begins(&mut site, "PICKS", "A1", "navigate", true);
+        site.reads = vec![("A1", None), ("A2", read)];
+        stopped_on(&mut site, drive);
+        for _ in 0..2 {
+            assert!(site.tick().is_empty(), "{read:?}");
+            site.unfit = true;
+        }
+        assert!(held(&site, picks).is_none(), "nothing of it is aboard");
+        let hold = held(&site, laden).expect("held for the stop");
+        assert_eq!(
+            (hold.cause, hold.held_with),
+            (EndReason::EmergencyStop, None)
+        );
+        site.unfit = false;
+        site.tick();
+        assert_eq!(held(&site, laden).is_none(), read == Some(true), "{read:?}");
+    }
+}
+
+/// Two that both hang do not wait for each other: either can be seen to first, and the robot is
+/// kept until both are.
+#[test]
+fn two_that_hang_do_not_keep_each_other() {
+    let mut site = Site::new();
+    let (first, _) = begins(&mut site, "ONE", "A1", "drop", false);
+    let (second, _) = begins(&mut site, "TWO", "A2", "drop", false);
+    let (cause, outcome) = (EndReason::TaskFailed, HeldOutcome::MissionFailed);
+    for mission in [first, second] {
+        site.core.try_hold(mission, cause, outcome).expect("held");
+        let reason = "refused".to_owned();
+        let hold = site.core.held.get_mut(&mission).expect("held");
+        hold.refused = Some(RefusedWork {
+            reason,
+            in_dock: true,
+        });
+    }
+    let inputs = [site.input()];
+    for mission in [first, second] {
+        assert_eq!(site.core.kept_by(mission, site.robot, &inputs), None);
+        assert!(!site.core.kept_robots(&inputs).is_empty());
+        let settled = site
+            .core
+            .settle_held(mission.as_uuid(), &Settlement::ReturnedToOrigin);
+        settled.expect("settled");
+    }
+    assert!(site.core.kept_robots(&inputs).is_empty());
+}
+
+/// Heard again after a restart and not announced yet, the robot is kept as it was.
+#[test]
+fn a_robot_yet_to_announce_itself_is_kept() {
+    let (mut site, picks, laden, pick) = picks_beside_a_payload(Some(true));
+    site.core.site.min_grade = crate::payload_hold::EvidenceGrade::L3;
+    let (during, unknown) = (TransferPhase::During, PayloadHolder::Unknown);
+    fails(&mut site, pick, during, unknown);
+    site.tick();
+    let mut input = site.input();
+    input.handover.announce = None;
+    for _ in 0..2 {
+        site.core.begin_tick(&[input.clone()]);
+        site.core.finish_tick();
+        let hold = held(&site, laden).expect("held yet");
+        assert_eq!((hold.kept_by, hold.resumable), (Some(picks), false));
     }
 }

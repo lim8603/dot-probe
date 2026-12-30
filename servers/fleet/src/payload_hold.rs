@@ -457,6 +457,11 @@ pub struct Hold {
     /// stood for that as it was held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_by: Option<String>,
+    /// The pick or drop it stopped in may have left its payload between its robot and the port, by
+    /// how that ended. A sensor that reads the payload aboard does not say that it is not: one
+    /// that hangs is over it too. The robot's own later word does, or a person's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hangs: bool,
     /// The held work of the same robot this was held with, with nothing against its own payload:
     /// it goes on once that no longer keeps the robot where it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]

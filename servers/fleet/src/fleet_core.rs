@@ -2870,6 +2870,9 @@ pub struct FleetCore {
     /// The failed equipment handshakes robots reported with their failed tasks,
     /// by task id, until the task's mission is resolved.
     handshake_failures: HashMap<Uuid, HandshakeFailure>,
+    /// The robots whose work broke off with nothing of its own aboard, and why, until what else is
+    /// aboard them is held for it (see [`Self::note_broke_off`]).
+    broke_off: Vec<(Uuid, EndReason)>,
     /// The reading each robot last reported, as task and try: one of a task the
     /// fleet does not hold is logged the first time only, and not at all where it
     /// was taken before the task's mission left.

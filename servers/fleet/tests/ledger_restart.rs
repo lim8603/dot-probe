@@ -1400,6 +1400,7 @@ async fn hold_on_a_laden_robot(pool: &PgPool, order_id: Uuid) -> (Uuid, Uuid) {
         put_away: None,
         refused: None,
         blocked_by: None,
+        hangs: false,
         held_with: None,
         kept_by: None,
         word_to_come: false,

@@ -135,6 +135,7 @@ impl FleetCore {
             unreadable: Vec::new(),
             failure_causes: HashMap::new(),
             handshake_failures: HashMap::new(),
+            broke_off: Vec::new(),
             scans_heard: HashMap::new(),
             task_doors: HashMap::new(),
             door_detours: HashMap::new(),

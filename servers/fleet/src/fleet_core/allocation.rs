@@ -610,7 +610,9 @@ impl FleetCore {
     ///
     /// A robot a held mission locks starts nothing new, an update included: where
     /// the payload it may carry is comes first. See ADR-035. One it keeps where it is
-    /// ([`Self::kept_robots`]) goes on with nothing.
+    /// ([`Self::kept_robots`]) goes on with nothing, and one that is to make a pick or a drop
+    /// again does that first ([`Self::to_make_again`]). Nothing goes out in the tick work of
+    /// its fails ([`Self::has_work_broken_off`]).
     fn allocate_pinned(&self, tasks: &[TaskView], inputs: &[RobotInput]) -> Vec<Allocation> {
         if tasks.is_empty() {
             return Vec::new();
@@ -632,6 +634,11 @@ impl FleetCore {
                 continue;
             };
             if locked.contains(&robot_id) && !Self::under_way(mission) || kept.contains(&robot_id) {
+                continue;
+            }
+            let again = self.to_make_again(robot_id);
+            let is_next = again.is_empty() || again.contains(&mission.id());
+            if !is_next || self.has_work_broken_off(robot_id) {
                 continue;
             }
             let free = inputs.iter().any(|input| {
