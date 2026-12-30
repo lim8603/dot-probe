@@ -1362,29 +1362,57 @@ impl WorldContext {
         avoid: &BTreeSet<String>,
         off: &KeepOff,
     ) -> bool {
+        self.ways_round(input, place, avoid, off).next().is_some()
+    }
+
+    /// The nodes of the shortest way by which [`Self::reaches_round`] says that `input`'s robot
+    /// reaches `place`, from the first it comes to.
+    pub(super) fn way_round_to(
+        &self,
+        input: &RobotInput,
+        place: &str,
+        avoid: &BTreeSet<String>,
+        off: &KeepOff,
+    ) -> Option<Vec<String>> {
+        self.ways_round(input, place, avoid, off)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, way)| way)
+    }
+
+    /// The shortest way to `place` from each node `input`'s robot may set off for, with its
+    /// metres (see [`Self::reaches_round`]).
+    fn ways_round<'a>(
+        &'a self,
+        input: &'a RobotInput,
+        place: &'a str,
+        avoid: &BTreeSet<String>,
+        off: &'a KeepOff,
+    ) -> impl Iterator<Item = (f64, Vec<String>)> + 'a {
         let goal = self.ports.node_of(place);
         let (off_nodes, off_links) = self.closed_by(off);
-        if off_nodes.iter().any(|node| node == goal) {
-            return false;
-        }
         let round = self.door_links(avoid);
         let reach = Reach::of(input);
-        self.exits(input, Bound::To(place))
-            .into_iter()
-            .any(|(node, _, from)| {
-                if !sets_off_clear(&node, from.as_deref(), off) {
-                    return false;
-                }
-                if node == goal {
-                    return true;
-                }
-                let (mut nodes, mut links) = self.closed_for(&node, goal, &reach);
-                nodes.extend(off_nodes.iter().cloned());
-                links.extend(round.iter().chain(&off_links).cloned());
-                self.graph
-                    .shortest_path_avoiding(&node, goal, &nodes, &links)
-                    .is_ok()
-            })
+        let exits = if off_nodes.iter().any(|node| node == goal) {
+            Vec::new()
+        } else {
+            self.exits(input, Bound::To(place))
+        };
+        exits.into_iter().filter_map(move |(node, lead, from)| {
+            if !sets_off_clear(&node, from.as_deref(), off) {
+                return None;
+            }
+            if node == goal {
+                return Some((lead, vec![node]));
+            }
+            let (mut nodes, mut links) = self.closed_for(&node, goal, &reach);
+            nodes.extend(off_nodes.iter().cloned());
+            links.extend(round.iter().chain(&off_links).cloned());
+            let way = self
+                .graph
+                .shortest_path_avoiding(&node, goal, &nodes, &links)
+                .ok()?;
+            Some((lead + way.total_cost, way.node_ids))
+        })
     }
 
     /// The PIO module a robot needs to work `place`: the one its port's protocol

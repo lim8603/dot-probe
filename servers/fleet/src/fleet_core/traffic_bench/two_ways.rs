@@ -533,6 +533,222 @@ fn a_place_that_makes_no_way_is_nothing_to_go_back_for() {
     }
 }
 
+/// `P` parts to `E` and to `Q`, which leads to `E` as well and to `O`; both lead on to `G`, by
+/// `O` the shorter way. All a robot idle at `E` could go to is `D`, by way of `P` alone.
+fn fork_with_the_place_aside_behind_it() -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let nodes = vec![
+        node("P", 0.0, 0.0),
+        node("E", 12.0, 0.0),
+        waits_at("D", 0.0, 12.0),
+        node("G", 24.0, -4.0),
+        node("Q", 12.0, -12.0),
+        node("O", 24.0, -12.0),
+    ];
+    let links = vec![
+        link("PE", "P", "E"),
+        link("EP", "E", "P"),
+        link("PD", "P", "D"),
+        link("EG", "E", "G"),
+        link("PQ", "P", "Q"),
+        link("QE", "Q", "E"),
+        link("QO", "Q", "O"),
+        link("OG", "O", "G"),
+    ];
+    (nodes, links)
+}
+
+/// `R` waits at `P` for `I`, idle at `E`, which cannot be moved to `D` past it, and goes on to
+/// `Q`, where `O` is barred for good. `P` is free now, so `I` can be moved out of the way of a
+/// robot that comes from `Q`: `R` goes on by `E`, whatever it is sent for.
+#[test]
+fn a_way_is_gone_back_to_by_where_the_robot_would_wait_now() {
+    let (nodes, links) = fork_with_the_place_aside_behind_it();
+    goes_on_by_the_first_way(&nodes, &links);
+}
+
+/// So it does where that place is `P` itself, which `R` drove by the first time and would not
+/// drive by from `Q`.
+#[test]
+fn a_way_is_gone_back_to_by_the_way_the_robot_would_drive_now() {
+    let (mut nodes, mut links) = fork_with_the_place_aside_behind_it();
+    nodes.retain(|n| !["D", "P"].contains(&n.id.as_str()));
+    nodes.push(waits_at("P", 0.0, 0.0));
+    links.retain(|l| l.id != "PD");
+    goes_on_by_the_first_way(&nodes, &links);
+}
+
+fn goes_on_by_the_first_way(nodes: &[RouteNode], links: &[RouteLink]) {
+    for send in [Scene::sent, Scene::sent_to_wait, Scene::sent_to_charge] {
+        for faulted in [true, false] {
+            let scene = Scene::new(nodes.to_vec(), links, Vec::new())
+                .bodied()
+                .staying()
+                .aside_to_wait_nodes_only()
+                .idle("I", "E")
+                .idle("H", "O")
+                .faulted("nobody", 0, 1);
+            let scene = if faulted {
+                scene.faulted("H", 0, LIMIT)
+            } else {
+                scene
+            };
+            let scene = send(scene, "R", &["P", "E", "G"]);
+            for reversed in [false, true] {
+                let outcome = scene.run_whole(reversed);
+                assert!(outcome.clash.is_none(), "{outcome:#?}");
+                assert!(!outcome.stuck.contains_key("R"), "{outcome:#?}");
+                assert!(outcome.stood["R"].contains("G"), "{outcome:#?}");
+                assert_eq!(outcome.cancels.get("R"), Some(&2), "{outcome:#?}");
+            }
+        }
+    }
+}
+
+/// As [`a_way_is_gone_back_to_by_where_the_robot_would_wait_now`], with no way from `Q` to `E`
+/// but back over `P`: there `R` would stand in the way of `I` as before, and stays.
+#[test]
+fn a_way_that_leads_back_to_where_the_robot_waited_is_not_gone_back_to() {
+    let (nodes, mut links) = fork_with_the_place_aside_behind_it();
+    links.retain(|link| link.id != "QE");
+    links.push(link("QP", "Q", "P"));
+    for send in [Scene::sent, Scene::sent_to_wait, Scene::sent_to_charge] {
+        let scene = Scene::new(nodes.clone(), &links, Vec::new())
+            .bodied()
+            .staying()
+            .aside_to_wait_nodes_only()
+            .idle("I", "E")
+            .idle("H", "O")
+            .faulted("H", 0, LIMIT);
+        let scene = send(scene, "R", &["P", "E", "G"]);
+        for reversed in [false, true] {
+            let outcome = scene.run_whole(reversed);
+            assert!(outcome.clash.is_none(), "{outcome:#?}");
+            assert!(outcome.stuck.contains_key("R"), "{outcome:#?}");
+            assert_eq!(outcome.cancels.get("R"), Some(&1), "{outcome:#?}");
+        }
+    }
+}
+
+/// How `E` is closed to `R`, at `P` and sent round `sent` so far, by `I`, idle there, which could
+/// not be moved out of its way when `R` last waited for it at `P`, in the scene `more` makes of
+/// that. `I` has just changed its course and is moved for no robot yet, and `O` bars `R` now. No
+/// robot waits at `G`.
+fn closed_by_one_waited_for(
+    (mut nodes, links): (Vec<RouteNode>, Vec<RouteLink>),
+    sent: &[&str],
+    more: impl Fn(Scene) -> Scene,
+) -> Closes {
+    for wait in nodes.iter_mut().filter(|n| n.id == "G") {
+        wait.service_point = false;
+    }
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .aside_to_wait_nodes_only()
+        .sent("R", &["P", "O", "G", "T"])
+        .idle("I", "E");
+    let scene = more(scene);
+    let mut core = scene.core();
+    let places = scene.places();
+    let mut bots = scene.bots(false);
+    scene.set_up_whole(&mut core, &mut bots, &places, &mut HashMap::new());
+    let id = |name: &str| bots.iter().find(|bot| bot.name == name).expect(name).id;
+    let inputs: Vec<RobotInput> = bots.iter().map(|bot| bot.report(&places)).collect();
+    core.read_spots(&inputs);
+    core.traffic(&inputs);
+    core.traffic(&inputs);
+    let blocker = inputs.iter().find(|i| i.robot_id == id("I")).expect("I");
+    core.note_course_change(blocker, None);
+    let changed = core.changed_at.get_mut(&id("I")).expect("a change");
+    changed.theta += std::f64::consts::FRAC_PI_2;
+    core.push_idle_blockers(&inputs, &HashSet::new());
+    assert!(core.unpushed.is_empty() && core.wait_moves.is_empty());
+    let waited = InTheWay {
+        holds: vec![HeldBy {
+            waiting: id("R"),
+            route: ["P", "E", "G", "T"].map(str::to_owned).to_vec(),
+            zones: Vec::new(),
+            field: None,
+        }],
+        off: off_at(&["P"]),
+    };
+    let then = BarredThen {
+        aside: Aside::Nowhere,
+        held: Some(Arc::new(waited)),
+    };
+    let e = Barred::Node("E".to_owned());
+    let tried = WaysTried {
+        in_vain: BTreeMap::from([(e.clone(), HeldFrom::from([(id("I"), then)]))]),
+        ..WaysTried::default()
+    };
+    let drive = DriveRound {
+        task: tried.task,
+        target: "T",
+        off: &off_at(&["O"]),
+    };
+    let robot = inputs.iter().find(|i| i.robot_id == id("R")).expect("R");
+    let idle = core.idle_with_nowhere(&inputs);
+    let closers = core.closers(&inputs, &idle);
+    core.closed_yet(robot, drive, &off_at(sent), &tried, &inputs, &closers)[&e].0
+}
+
+/// `I` could be moved to `D` by now, but that lies on the way of `S`, which waits for it as well:
+/// it is no place to move `I` to, and nothing for `R` to go back for.
+#[test]
+fn a_place_on_the_way_of_another_is_nothing_to_go_back_for() {
+    let (mut nodes, mut links) = fork_with_a_place_aside();
+    nodes.push(node("S", 14.0, 6.0));
+    links.push(link("SE", "S", "E"));
+    let closed = |way: Option<&[&'static str]>| {
+        closed_by_one_waited_for((nodes.clone(), links.clone()), &["E"], |scene| match way {
+            Some(way) => scene.sent("S", way),
+            None => scene,
+        })
+    };
+    assert_eq!(closed(None), Closes::ForNow);
+    assert_eq!(
+        closed(Some(&["S", "E", "G"])),
+        Closes::ForNow,
+        "clear of it"
+    );
+    assert_eq!(closed(Some(&["S", "E", "D", "Y"])), Closes::ForGood);
+}
+
+/// Nor is `D` where `I` comes to it only past the node `S` waits at.
+#[test]
+fn a_place_behind_another_is_nothing_to_go_back_for() {
+    let (mut nodes, mut links) = fork_with_a_place_aside();
+    nodes.push(node("S", 14.0, 6.0));
+    links.retain(|l| l.id != "ED");
+    links.extend(two_way("SE", "S", "E"));
+    links.push(link("SD", "S", "D"));
+    let closed = |more: fn(Scene) -> Scene| {
+        closed_by_one_waited_for((nodes.clone(), links.clone()), &["E"], more)
+    };
+    assert_eq!(closed(|scene| scene), Closes::ForNow);
+    assert_eq!(
+        closed(|scene| scene.sent("S", &["S", "E", "G"])),
+        Closes::ForGood
+    );
+}
+
+/// `P` leads to `E` by `X`, and the longer way by `W`, which alone leads `I` on to `D`. With `X`
+/// barred by another, `R` would go back by `W` and stand in the way of `I` there.
+#[test]
+fn the_way_back_keeps_off_what_others_bar() {
+    let (mut nodes, mut links) = fork_with_a_place_aside();
+    nodes.extend([node("X", 3.0, 2.0), node("W", 3.0, 8.0)]);
+    links.retain(|l| !["PE", "ED"].contains(&l.id.as_str()));
+    links.extend(two_way("WE", "W", "E"));
+    links.extend([link("PX", "P", "X"), link("XE", "X", "E")]);
+    links.extend([link("PW", "P", "W"), link("WD", "W", "D")]);
+    let closed = |more: fn(Scene) -> Scene| {
+        closed_by_one_waited_for((nodes.clone(), links.clone()), &["E", "X"], more)
+    };
+    assert_eq!(closed(|scene| scene), Closes::ForNow);
+    assert_eq!(closed(|scene| scene.idle("J", "X")), Closes::ForGood);
+}
+
 /// The way round leads by a node beside a robot that has stopped, where a large robot would
 /// interfere with it and a small one does not: a small robot is sent that way, though a large
 /// one is on the floor.
@@ -1128,6 +1344,11 @@ pub(super) fn closed_having_tried(
     let robot = inputs.iter().find(|i| i.robot_id == id("R")).expect("R");
     let idle = core.idle_with_nowhere(&inputs);
     let closers = core.closers(&inputs, &idle);
-    let closed = core.closed_yet(robot, sent, tried, &inputs, &closers);
+    let drive = DriveRound {
+        task: tried.task,
+        target: "G",
+        off: &KeepOff::new(),
+    };
+    let closed = core.closed_yet(robot, drive, sent, tried, &inputs, &closers);
     named_off(closed.keys())
 }

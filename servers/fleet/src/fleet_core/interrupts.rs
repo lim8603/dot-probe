@@ -5,8 +5,8 @@ use super::keep_off::{Barred, KeepOff, nodes_of, off_nodes, on_its_way};
 use super::withdrawals::cancels_of;
 use super::{
     Aside, BTreeMap, BTreeSet, BarredThen, CapabilityId, ChargeCommand, ClosedHop, Closes,
-    CourseChange, EndReason, FleetCore, GiveWay, HashMap, HashSet, HeldFrom, HeldOutcome,
-    Interrupt, InterruptIntent, MissionId, ON_LINK_HEADING_TOLERANCE_RAD, ParkMove,
+    CourseChange, DriveRound, EndReason, FleetCore, GiveWay, HashMap, HashSet, HeldFrom,
+    HeldOutcome, Interrupt, InterruptIntent, MissionId, ON_LINK_HEADING_TOLERANCE_RAD, ParkMove,
     RELEASE_DECEL_MPS2, ROUTE_CHANGED_CODE, RobotInput, RobotTaskEvent, RouteProgress,
     SAME_NODE_CHANGE_AFTER_MS, SWITCHED_OFF_PASSED_CODE, Shut, Task, TaskId, TaskState, Uuid,
     WaitedFor, WaysTried, alarm_params, drives_by_release, robot_outline, stopping_way_by,
@@ -939,13 +939,15 @@ impl FleetCore {
     /// Has `robot`'s move, let go or lost as the task `was`, go out again as the task `now`
     /// kept off `off`, and off what it was sent round before where that is `None`. What the
     /// robot met on the ways it has tried goes with it: the move is the same one, and with
-    /// that forgotten it would be sent from one shut way to the next and back without end.
+    /// that forgotten it would be sent from one shut way to the next and back without end. A
+    /// cancel still out to send `was` round is for a task there is no more.
     pub(super) fn goes_out_again_as(
         &mut self,
         robot: Uuid,
         (was, now): (Uuid, Uuid),
         off: Option<KeepOff>,
     ) {
+        self.forget_reroute_cancel(was);
         let before = self.reroutes.remove(&was);
         if let Some(off) = off.or(before) {
             self.reroutes.insert(now, off);
@@ -1166,13 +1168,26 @@ impl FleetCore {
         });
         let idle = shut.idle.take();
         let idle = idle.unwrap_or_else(|| self.idle_with_nowhere(inputs));
+        // A way round a robot that leads up to one that has stopped is none.
+        let outline = robot_outline(input);
+        if !shut.off_stopped.iter().any(|(size, _)| *size == outline) {
+            let read = self.off_with_beside(&shut.stopped, robot, inputs);
+            shut.off_stopped.push((outline, read));
+        }
+        let known = shut.off_stopped.iter().find(|(size, _)| *size == outline);
+        let mut keep_off = known.map_or_else(|| off.clone(), |(_, stopped)| off | stopped);
         let mut closed = BTreeMap::new();
         if !sent.is_empty() {
             let closers = match &mut shut.closers {
                 Some(closers) => closers,
                 none => none.insert(self.closers(inputs, &idle)),
             };
-            closed = self.closed_yet(input, &sent, &tried, inputs, closers);
+            let going = DriveRound {
+                task: drive.0,
+                target: drive.1,
+                off: &keep_off,
+            };
+            closed = self.closed_yet(input, going, &sent, &tried, inputs, closers);
         }
         let here = self.node_stood_at(input);
         for node in nodes_of(&sent).filter(|node| here.as_ref() != Some(*node)) {
@@ -1182,14 +1197,6 @@ impl FleetCore {
                 closed.entry(node).or_insert(by_one_that_drives);
             }
         }
-        // A way round a robot that leads up to one that has stopped is none.
-        let outline = robot_outline(input);
-        if !shut.off_stopped.iter().any(|(size, _)| *size == outline) {
-            let read = self.off_with_beside(&shut.stopped, robot, inputs);
-            shut.off_stopped.push((outline, read));
-        }
-        let known = shut.off_stopped.iter().find(|(size, _)| *size == outline);
-        let mut keep_off = known.map_or_else(|| off.clone(), |(_, stopped)| off | stopped);
         let for_good = closed
             .iter()
             .filter(|(_, (how, _))| *how == Closes::ForGood);

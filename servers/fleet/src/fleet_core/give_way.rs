@@ -5,12 +5,12 @@ use super::keep_off::{Barred, KeepOff, links_of, nodes_of, off_links, off_nodes}
 use super::stalls::SW_PROTECTIVE_FIELD_CODE;
 use super::traffic::said_speed;
 use super::{
-    Arc, Aside, BTreeMap, BTreeSet, BarredThen, Closers, Closes, FIELD_STOP_PUSH_AFTER_MS,
-    FieldAhead, FleetCore, GiveWay, HashMap, HashSet, HeldBy, HeldFrom, HeldInTheWay, InTheWay,
-    Interrupt, InterruptIntent, KeptBy, LadenYield, LinkKey, NODE_AT_SLACK_M, ParkMove, Reach,
-    RefCell, ReportedAlarm, RobotInput, RobotTaskEvent, RouteNode, RouteProgress, STOPPED_AFTER_MS,
-    Shut, TaskState, Uuid, WaitKind, WaysTried, WorldContext, YieldRank, alarm_params, body_reach,
-    robot_outline, stands_in, stands_still,
+    Arc, Aside, BTreeMap, BTreeSet, BarredThen, Closers, Closes, DriveRound,
+    FIELD_STOP_PUSH_AFTER_MS, FieldAhead, FleetCore, GiveWay, HashMap, HashSet, HeldBy, HeldFrom,
+    HeldInTheWay, InTheWay, Interrupt, InterruptIntent, KeptBy, LadenYield, LinkKey,
+    NODE_AT_SLACK_M, ParkMove, Reach, RefCell, ReportedAlarm, RobotInput, RobotTaskEvent,
+    RouteNode, RouteProgress, STOPPED_AFTER_MS, Shut, TaskState, Uuid, WaitKind, WaysTried,
+    WorldContext, YieldRank, alarm_params, body_reach, robot_outline, stands_in, stands_still,
 };
 
 /// How far ahead (m) of a robot stopped on its protective field a robot is
@@ -731,30 +731,79 @@ impl FleetCore {
         aside
     }
 
-    /// Whether `input`'s robot could be moved out of the way of `robot`, which it held as `held`
-    /// says, by the rule idle robots are moved by (see [`Self::push_idle_blockers`]): clear of
-    /// that, and of all it stands in the way of now. With nothing of that known, any node does.
+    /// Whether `input`'s robot could be moved out of the way of `robot`, were that one held by
+    /// it as `held` says, by the rule idle robots are moved by (see
+    /// [`Self::push_idle_blockers`]): clear of that, and of all the others it stands in the way
+    /// of now.
     fn aside_for(
         &self,
         input: &RobotInput,
-        (robot, held): (Uuid, Option<&InTheWay>),
+        (robot, held): (Uuid, &InTheWay),
         inputs: &[RobotInput],
-        closers: &Closers,
     ) -> Aside {
-        let aside = self.aside_now(input, inputs, closers);
-        // With no node to go to at all there is none that clears the way.
-        let (Aside::Somewhere, Some(held)) = (aside, held) else {
-            return aside;
-        };
         let now = self.in_the_way_now.get(&input.robot_id);
         let others = now.into_iter().flat_map(|now| &now.holds);
-        let others = others.filter(|h| h.waiting != robot);
+        let others: Vec<&HeldBy> = others.filter(|h| h.waiting != robot).collect();
+        let mut off = held.off.clone();
+        for other in &others {
+            let other = inputs.iter().find(|i| i.robot_id == other.waiting);
+            off.extend(
+                other
+                    .map(|i| self.held_ahead(i, inputs))
+                    .into_iter()
+                    .flatten(),
+            );
+        }
         let holds: Vec<&HeldBy> = held.holds.iter().chain(others).collect();
-        let off = now.map_or_else(|| held.off.clone(), |now| &held.off | &now.off);
         if self.has_place_aside(input, inputs, &off, self.clear_of(input, &holds)) {
             Aside::Somewhere
         } else {
             Aside::Nowhere
+        }
+    }
+
+    /// How `input`'s robot, which `holder` held as `held` says, would be held by it were it sent
+    /// back to what that one bars now: on the way it would drive there from where it stands, at
+    /// the last node short of the first of `barred` on it which `holder` bars. That way keeps
+    /// off what others bar. `held` as it was where no such way leads past `holder`.
+    ///
+    /// It has gone on since it was held so, and where it waited then is free for `holder` to be
+    /// moved by, unless its way back leads there again.
+    fn held_going_back(
+        &self,
+        (input, drive): (&RobotInput, DriveRound<'_>),
+        (holder, held): (Uuid, &InTheWay),
+        barred: &[(Barred, Vec<(Uuid, Closes)>)],
+    ) -> InTheWay {
+        let by_holder = |(_, by): &&(Barred, Vec<(Uuid, Closes)>)| by.iter().all(|h| h.0 == holder);
+        let (its, others): (Vec<_>, Vec<_>) = barred.iter().partition(by_holder);
+        let its: KeepOff = its.into_iter().map(|(barred, _)| barred.clone()).collect();
+        let mut off = drive.off.clone();
+        off.extend(others.into_iter().map(|(barred, _)| barred.clone()));
+        let doors = self
+            .door_detours
+            .get(&drive.task)
+            .cloned()
+            .unwrap_or_default();
+        let world = self.world.as_ref();
+        let way = world.and_then(|w| w.way_round_to(input, drive.target, &doors, &off));
+        let waits_at = way.as_ref().and_then(|way| {
+            let met = way.windows(2).find(|hop| {
+                its.contains(&Barred::Node(hop[1].clone()))
+                    || its.contains(&Barred::Link((hop[0].clone(), hop[1].clone())))
+            });
+            met.map(|hop| hop[0].clone())
+        });
+        let (Some(way), Some(waits_at)) = (way, waits_at) else {
+            return held.clone();
+        };
+        let on_its_way = |hold: &HeldBy| HeldBy {
+            route: way.clone(),
+            ..hold.clone()
+        };
+        InTheWay {
+            holds: held.holds.iter().map(on_its_way).collect(),
+            off: off_nodes([waits_at]),
         }
     }
 
@@ -764,11 +813,12 @@ impl FleetCore {
     /// zone it keeps `input`'s robot out of. A link, where it stands on it or beside it: one of
     /// `sent`, or one that leads to a node of `sent`, the one from where `input`'s robot stands
     /// or, where none does, one it was held on before (`tried`). What the robot waited at in
-    /// vain counts as closed for good while the one it waited for there bars it as it did (see
-    /// [`WaysTried::in_vain`]).
+    /// vain counts as closed for good while the one it waited for there would bar it as it did
+    /// were it sent back on its `drive` (see [`WaysTried::in_vain`]).
     pub(super) fn closed_yet(
         &mut self,
         input: &RobotInput,
+        drive: DriveRound<'_>,
         sent: &KeepOff,
         tried: &WaysTried,
         inputs: &[RobotInput],
@@ -784,32 +834,18 @@ impl FleetCore {
             let node = world.graph.get_node(node);
             node.is_some_and(|n| world.any_contains(&zones, [n.position.x, n.position.y]))
         };
-        let mut closed = BTreeMap::new();
-        let mut judge = |barred: Barred, holders: Vec<Uuid>| {
-            let mut held_by = HeldFrom::new();
-            let mut worst = None;
-            for holder in holders {
-                let Some(holder) = inputs.iter().find(|i| i.robot_id == holder) else {
-                    continue;
-                };
-                let Some(mut how) = self.closes(holder, robot, closers) else {
-                    continue;
-                };
-                let id = holder.robot_id;
-                let before = tried.in_vain.get(&barred).and_then(|by| by.get(&id));
-                let held = before.and_then(|before| before.held.clone());
-                let aside = self.aside_for(holder, (robot, held.as_deref()), inputs, closers);
-                if before.is_some_and(|b| aside == b.aside || aside == Aside::Nowhere) {
-                    how = Closes::ForGood;
-                }
-                worst = worst.max(Some(how));
-                held_by.insert(id, BarredThen { aside, held });
-            }
-            let Some(how) = worst else {
-                return false;
+        let mut barred: Vec<(Barred, Vec<(Uuid, Closes)>)> = Vec::new();
+        let mut judge = |what: Barred, holders: Vec<Uuid>| {
+            let how = |holder: Uuid| {
+                let holder = inputs.iter().find(|i| i.robot_id == holder)?;
+                Some((holder.robot_id, self.closes(holder, robot, closers)?))
             };
-            closed.insert(barred, (how, held_by));
-            true
+            let by: BTreeMap<Uuid, Closes> = holders.into_iter().filter_map(how).collect();
+            let bars = !by.is_empty();
+            if bars {
+                barred.push((what, by.into_iter().collect()));
+            }
+            bars
         };
         let mut links: BTreeSet<LinkKey> = links_of(sent).cloned().collect();
         for node in nodes_of(sent).filter(|node| at != Some(node.as_str())) {
@@ -825,6 +861,41 @@ impl FleetCore {
         for link in links {
             let holders = self.shut_by(&link, robot, closers);
             judge(Barred::Link(link), holders);
+        }
+        // One robot mostly bars a node and links by it, all met in one wait: whether it could be
+        // moved is the dearest part, and is worked out once for them.
+        let mut asides: HashMap<(Uuid, Option<*const InTheWay>), Aside> = HashMap::new();
+        let mut closed = BTreeMap::new();
+        for (what, by) in &barred {
+            let mut held_by = HeldFrom::new();
+            let mut worst = Closes::ForNow;
+            for (id, how) in by {
+                let Some(holder) = inputs.iter().find(|i| i.robot_id == *id) else {
+                    continue;
+                };
+                let before = tried.in_vain.get(what).and_then(|by| by.get(id));
+                let held = before.and_then(|before| before.held.clone());
+                let known = (*id, held.as_ref().map(Arc::as_ptr));
+                let aside = *asides.entry(known).or_insert_with(|| {
+                    let aside = self.aside_now(holder, inputs, closers);
+                    // With no node to go to at all there is none that clears the way, and with
+                    // nothing known of how it held the robot any node does.
+                    let (Aside::Somewhere, Some(held)) = (aside, held.as_deref()) else {
+                        return aside;
+                    };
+                    let held = self.held_going_back((input, drive), (*id, held), &barred);
+                    self.aside_for(holder, (robot, &held), inputs)
+                });
+                let as_before = |b: &BarredThen| aside == b.aside || aside == Aside::Nowhere;
+                let how = if before.is_some_and(as_before) {
+                    Closes::ForGood
+                } else {
+                    *how
+                };
+                worst = worst.max(how);
+                held_by.insert(*id, BarredThen { aside, held });
+            }
+            closed.insert(what.clone(), (worst, held_by));
         }
         for node in nodes_of(sent).filter(|node| at != Some(node.as_str()) && in_a_zone(node)) {
             let for_good = (Closes::ForGood, HeldFrom::new());

@@ -2445,6 +2445,17 @@ struct WaysTried {
     in_vain: BTreeMap<Barred, HeldFrom>,
 }
 
+/// The drive of a robot that may be sent round others (see [`FleetCore::closed_yet`]).
+#[derive(Clone, Copy)]
+struct DriveRound<'a> {
+    task: Uuid,
+    /// Where it leads.
+    target: &'a str,
+    /// What it is kept off by now, whatever it has tried: what bars it where it stands, and
+    /// what the robots that have stopped hold and shut.
+    off: &'a KeepOff,
+}
+
 /// What closes nodes and links to robots in a tick (see [`FleetCore::closed_yet`]).
 struct Closers {
     holds: NodeHolds,
