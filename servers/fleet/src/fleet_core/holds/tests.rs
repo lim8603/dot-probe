@@ -906,6 +906,42 @@ fn a_failed_pick_or_drop_goes_on_from_where_the_payload_is() {
     assert_eq!(run("drop", unknown, Some(AtEquipment)), "");
 }
 
+/// An order that ends with a pick has the drops before it made all the same as its work goes on
+/// from one: none of them is one a person had it make besides, whatever they say, or where they
+/// say nothing of a payload known to be aboard.
+#[test]
+fn an_order_that_ends_with_a_pick_goes_on_from_a_drop_before_it() {
+    use crate::payload_hold::PayloadFound::{AtEquipment, OnRobot};
+    use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+    use probe_host_interface::HostStepKind::{Drop, Pick};
+    let (on, off) = ((Pick, "P-SRC"), (Drop, "P-DST"));
+    let (during, after) = (TransferPhase::During, TransferPhase::After);
+    let run = |steps: &[_], (phase, holder), found| {
+        let failed = handshake_report(phase, holder);
+        let (mut core, _host) =
+            super::super::tests::fail_handover_of(steps.to_vec(), "drop", Some(&failed));
+        let (mission, hold) = core.held().iter().next().expect("held");
+        let (mission, robot) = (mission.as_uuid(), hold.robot);
+        assert_eq!(core.resume_from(mission, found, &[]), Ok(robot));
+        let sent = run_dispatches(&mut core, &[loader(robot, 0.0)]);
+        let handovers = sent.iter().map(|d| d.spec.task_type.clone());
+        let handovers: Vec<_> = handovers.filter(|t| t != "navigate").collect();
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Completed);
+        handovers.join(" ")
+    };
+    let (unknown, aboard) = (PayloadHolder::Unknown, PayloadHolder::Robot);
+    for (steps, rest) in [
+        (vec![on, off, on], "pick"),
+        (vec![on, off, on, off, on], "pick drop pick"),
+    ] {
+        let with_it = format!("drop {rest}");
+        assert_eq!(run(&steps, (during, unknown), Some(OnRobot)), with_it);
+        assert_eq!(run(&steps, (after, aboard), Some(OnRobot)), with_it);
+        assert_eq!(run(&steps, (after, aboard), None), with_it);
+        assert_eq!(run(&steps, (during, unknown), Some(AtEquipment)), rest);
+    }
+}
+
 /// A payload stuck between the robot and the equipment is finished from there only by a robot
 /// that says it can, at a port whose protocol takes it up, and only for a person who said it
 /// is there: resumed otherwise later, the step starts over.

@@ -220,6 +220,36 @@ fn an_unread_payload_goes_on_to_the_order_that_puts_it_down_once_it_is_known() {
     }
 }
 
+/// The drop a person had made elsewhere is let go once the payload is known to be the order's,
+/// and only that one: an order that ends with a pick may have drops of its own before it.
+#[test]
+fn a_drop_a_person_added_is_let_go_after_the_orders_own() {
+    let (on, off) = ((Pick, "P-SRC"), (Drop, "P-DST"));
+    for steps in [vec![on], vec![on, off, on]] {
+        let mut run = running(&steps);
+        for _ in 1..steps.len().div_ceil(2) {
+            picks_and_reads(&mut run, NAMED);
+        }
+        picks_and_reads(&mut run, None);
+        run.stands_held_at_the_wait_node();
+        redirects(&mut run, "P-NEW").expect("sent on");
+        run.tick();
+        let drive = run.on.take().expect("on its way").0;
+        run.fails(drive, "blocked", None);
+        run.tick();
+        let mission = run.mission();
+        run.core
+            .confirm_payload_id(mission, "C-1", None)
+            .expect("taken");
+        run.core.resume_held(mission).expect("goes on");
+        let end = run.runs_to_its_end();
+        assert_eq!(end.state, HostOrderState::Completed, "{steps:?}");
+        let robot_id = run.robot;
+        let aboard = Some(HostPayloadLocation::OnRobot { robot_id });
+        assert_eq!(end.payload_location, aboard, "{steps:?}");
+    }
+}
+
 /// An order that only picks has nowhere to take its payload: a refused withdrawal leaves it
 /// to end as it would, once the payload is known.
 #[test]
