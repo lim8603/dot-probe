@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AlarmLive, SlotLive } from './fleetTypes';
-import { PAYLOAD_MISMATCH_CODE, deckHolds, ladenSlots, payloadMark, robotPayload, sensorApart, settleRobotPayload } from './payloadMemory';
+import { PAYLOAD_MISMATCH_CODE, carriesAfter, deckHolds, ladenSlots, payloadMark, robotPayload, sensorApart, settleRobotPayload } from './payloadMemory';
 
 const recoverFleetSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
 vi.mock('../../api/client', () => ({ recoverFleetSession }));
@@ -67,7 +67,8 @@ describe('a robot of several slots', () => {
     carrying,
     payload_aboard,
   });
-  const of = (payloadAboard: boolean, deck: SlotLive[]) => robotPayload({ robotId: 'r1', payloadAboard, load: null, deck }, []);
+  const of = (payloadAboard: boolean, deck: SlotLive[], payloadInNoSlot?: boolean) =>
+    robotPayload({ robotId: 'r1', payloadAboard, payloadInNoSlot, load: null, deck }, []);
 
   it('counts the slots that hold a payload, picked up by work under way as well', () => {
     const working = of(false, [slot('A1', 'present', false), slot('A2', 'absent')]);
@@ -92,11 +93,44 @@ describe('a robot of several slots', () => {
   });
 
   it('says a payload remembered in no slot is aboard without a place', () => {
-    const nowhere = of(true, [slot('A1', 'unknown'), slot('A2', 'unknown')]);
+    const nowhere = of(true, [slot('A1', 'unknown'), slot('A2', 'unknown')], true);
     expect(nowhere!.deck!.unplaced).toBe(true);
     expect(payloadMark(nowhere)).toBe('laden');
     expect(ladenSlots(nowhere)).toBeNull();
+    // Beside one whose slot is known too.
+    expect(of(true, [slot('A1', 'present'), slot('A2', 'unknown')], true)!.deck!.unplaced).toBe(true);
     expect(of(true, [slot('A1', 'present'), slot('A2', 'absent')])!.deck!.unplaced).toBe(false);
+  });
+});
+
+describe('carriesAfter', () => {
+  const slot = (name: string, payload_aboard: boolean): SlotLive => ({
+    slot: name,
+    payload_aboard,
+    carrying: payload_aboard ? 'present' : 'absent',
+  });
+  const robot = (payloadAboard: boolean, ...deck: SlotLive[]) =>
+    robotPayload({ robotId: 'r1', payloadAboard, load: null, deck }, [])!;
+
+  it('leaves the payload of another slot aboard when one is said to be empty', () => {
+    const both = robot(true, slot('A1', true), slot('A2', true));
+    expect(carriesAfter(both, { aboard: false, slot: 'A1' })).toBe(true);
+    const one = robot(true, slot('A1', true), slot('A2', false));
+    expect(carriesAfter(one, { aboard: false, slot: 'A2' })).toBe(true);
+    expect(carriesAfter(one, { aboard: false, slot: 'A1' })).toBe(false);
+  });
+
+  it('leaves a payload nobody knows the slot of aboard', () => {
+    const deck = [slot('A1', true), slot('A2', false)];
+    const unplaced = robotPayload({ robotId: 'r1', payloadAboard: true, payloadInNoSlot: true, load: null, deck }, [])!;
+    expect(carriesAfter(unplaced, { aboard: false, slot: 'A1' })).toBe(true);
+  });
+
+  it('goes by the word alone where it is on the whole robot, or on a payload found', () => {
+    const both = robot(true, slot('A1', true), slot('A2', true));
+    expect(carriesAfter(both, { aboard: false })).toBe(false);
+    expect(carriesAfter(robot(false, slot('A1', false)), { aboard: true, slot: 'A1' })).toBe(true);
+    expect(carriesAfter(robot(true), { aboard: false })).toBe(false);
   });
 });
 
@@ -106,35 +140,43 @@ describe('settleRobotPayload', () => {
   it('posts what the person says is aboard', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ aboard: false }) });
     vi.stubGlobal('fetch', fetchMock);
-    await expect(settleRobotPayload('r 1', false, 'tok')).resolves.toBe('settled');
+    await expect(settleRobotPayload('r 1', { aboard: false }, 'tok')).resolves.toBe('settled');
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toMatch(/\/robots\/r%201\/payload$/);
     expect(init.method).toBe('POST');
     expect(JSON.parse(String(init.body))).toEqual({ aboard: false });
   });
 
+  it('names the slot the word is on, and only where it is on one', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ aboard: true, slot: 'A1' }) });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(settleRobotPayload('r1', { aboard: false, slot: 'A1' }, 'tok')).resolves.toBe('settled');
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({ aboard: false, slot: 'A1' });
+  });
+
   // A refusal is the normal way to the robot's own work, not a failure.
   it.each(['held', 'under_way'])('answers the work a 409 names: %s', async (code) => {
     const body = JSON.stringify({ error: 'busy', reason_code: code });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, text: async () => body }));
-    await expect(settleRobotPayload('r1', true, 'tok')).resolves.toBe(code);
+    await expect(settleRobotPayload('r1', { aboard: true }, 'tok')).resolves.toBe(code);
   });
 
   it('answers refused on a 409 whose reason it does not know', async () => {
     const body = JSON.stringify({ error: 'busy', reason_code: 'other' });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, text: async () => body }));
-    await expect(settleRobotPayload('r1', true, 'tok')).resolves.toBe('refused');
+    await expect(settleRobotPayload('r1', { aboard: true }, 'tok')).resolves.toBe('refused');
   });
 
   it('answers refused on a 409 whose body is not JSON', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, text: async () => 'Conflict' }));
-    await expect(settleRobotPayload('r1', true, 'tok')).resolves.toBe('refused');
+    await expect(settleRobotPayload('r1', { aboard: true }, 'tok')).resolves.toBe('refused');
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, text: async () => '' }));
-    await expect(settleRobotPayload('r1', true, 'tok')).resolves.toBe('refused');
+    await expect(settleRobotPayload('r1', { aboard: true }, 'tok')).resolves.toBe('refused');
   });
 
   it('throws the server reason on anything else', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 404, text: async () => 'no such robot' }));
-    await expect(settleRobotPayload('r1', true, 'tok')).rejects.toThrow('no such robot');
+    await expect(settleRobotPayload('r1', { aboard: true }, 'tok')).rejects.toThrow('no such robot');
   });
 });

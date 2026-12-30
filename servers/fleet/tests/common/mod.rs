@@ -14,6 +14,7 @@ pub mod conduit;
 pub mod db;
 #[cfg(feature = "serve")]
 pub mod ledger;
+pub mod reports;
 pub mod scripted;
 pub mod sync_fleet;
 pub mod world;

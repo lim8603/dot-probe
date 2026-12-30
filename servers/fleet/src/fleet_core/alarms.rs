@@ -685,10 +685,12 @@ impl FleetCore {
                 if expected.is_none() || input.reported_load.is_none() {
                     judged.unjudged.push(crate::readiness::Input::Payload);
                 }
-                judged.unready.extend(crate::readiness::judge_payload(
-                    expected,
-                    input.reported_load,
-                ));
+                let whole = crate::readiness::judge_payload(expected, input.reported_load);
+                // Of a robot that works by slots the whole may read as expected, laden with
+                // another payload.
+                let one = || self.slot_apart(input.robot_id);
+                let one = || one().map(|(_, expected)| Unready::Payload { expected });
+                judged.unready.extend(whole.or_else(one));
                 (input.robot_id, judged)
             })
             .collect();
@@ -973,21 +975,27 @@ impl FleetCore {
                 Unready::Payload { expected } => Some(*expected),
                 _ => None,
             });
-            let alarm = expected.map(|expected| {
-                Alarm::new(
-                    PAYLOAD_MISMATCH_CODE,
-                    AlarmGrade::Warning,
-                    "the robot's load sensor disagrees with the payload the fleet expects aboard — it is given no new work until a person settles it",
-                    &source,
-                    now,
-                )
-                .with_params(alarm_params([(
-                    "variant",
-                    if expected { "missing" } else { "unexpected" }.to_owned(),
-                )]))
-            });
+            let alarm = expected.map(|expected| self.mismatch_alarm(input, expected, now));
             self.stand_alarm(PAYLOAD_MISMATCH_CODE, &source, alarm);
         }
+    }
+
+    /// That `input`'s robot reads otherwise than the fleet, which `expected` a payload aboard or
+    /// none, with the slot that is of where it works by slots.
+    fn mismatch_alarm(&self, input: &RobotInput, expected: bool, now: u64) -> Alarm {
+        let variant = if expected { "missing" } else { "unexpected" };
+        let mut params = alarm_params([("variant", variant.to_owned())]);
+        let slot = self.slot_apart(input.robot_id);
+        let slot = slot.filter(|(_, of_slot)| *of_slot == expected);
+        params.extend(slot.map(|(slot, _)| ("slot".to_owned(), slot.to_owned())));
+        Alarm::new(
+            PAYLOAD_MISMATCH_CODE,
+            AlarmGrade::Warning,
+            "the robot's load sensor disagrees with the payload the fleet expects aboard — it is given no new work until a person settles it",
+            input.robot_id.to_string(),
+            now,
+        )
+        .with_params(params)
     }
 
     /// Raises and clears the alarms of what `input`'s robot says it carries, and in which

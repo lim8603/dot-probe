@@ -191,7 +191,7 @@ impl FleetCore {
                 self.failure_causes
                     .insert(task_uuid, EndReason::CircuitBreaker);
                 self.task_robot.remove(&task_uuid);
-                self.clear_route(input.robot_id);
+                self.end_route(input.robot_id, task_uuid);
                 let envelope = self.envelope();
                 self.append(ProbeEvent::TaskFailed {
                     envelope,
@@ -380,7 +380,7 @@ impl FleetCore {
             self.end_unclaimed_mission(mission, Some(robot), inputs, LOST);
             self.forgotten
                 .extend(tasks.into_iter().map(|task| (robot, task)));
-            self.clear_route(robot);
+            self.end_route_of(robot, mission);
         }
     }
 
@@ -482,9 +482,7 @@ impl FleetCore {
                     m.accepted = false;
                 }
             }
-            if let Some(off) = self.reroutes.remove(&task) {
-                self.reroutes.insert(again, off);
-            }
+            self.goes_out_again_as(robot, (task, again), None);
             self.note_ended_tasks([task]);
             self.clear_route(robot);
         }
@@ -1111,7 +1109,9 @@ impl FleetCore {
             .find_task(task_uuid)
             .is_some_and(|task| crate::payload_hold::HANDOVER_STEPS.contains(&task.task_type()));
         let now = self.wall_ms();
-        let reads = self.loads_read.get(&robot).copied();
+        let reads = self
+            .find_task(task_uuid)
+            .and_then(|task| self.reads_at(robot, task));
         if hands_over && let Some(task) = self.find_task_mut(task_uuid) {
             // Read with the first word of the end only: a later frame says nothing of it.
             if task.done_at_ms().is_none() {

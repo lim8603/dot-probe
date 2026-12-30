@@ -42,6 +42,7 @@ use uuid::Uuid;
 
 use common::db::clean_ledger as clean_ledger_of;
 use common::ledger::{WAIT, external_id, transport, wait_until};
+use common::reports::first_reports;
 use common::world::{link, node, zone};
 
 const PREFIX: &str = "t-restart-";
@@ -175,6 +176,7 @@ async fn fleet_a_goes_away(pool: &PgPool, ledger: &Ledger) -> LeftBehind {
     caps.add(capability::NAVIGATION);
     let mut rt_a = runtime_with(0.05, caps, 10.0);
     rt_a.set_host(Box::new(port_a));
+    first_reports(&rt_a).await;
     let handle_a = spawn_fleet_loop(
         rt_a,
         Duration::from_millis(50),
@@ -534,6 +536,7 @@ async fn a_ledger_reached_late_restores_before_intake_opens() {
     let (port, outbox) = ledger_outbox::spawn_when_connected(gate.clone(), host.clone());
     let mut rt = runtime(8.0);
     rt.set_host(Box::new(port));
+    first_reports(&rt).await;
     let handle = spawn_fleet_loop(
         rt,
         Duration::from_millis(50),
@@ -994,6 +997,7 @@ async fn a_closed_fleet_leaves_nothing_in_the_writer() {
     let (port, outbox) = ledger_outbox::spawn(&ledger, host.clone());
     let mut rt = runtime(0.05);
     rt.set_host(Box::new(port));
+    first_reports(&rt).await;
     let handle = spawn_fleet_loop(
         rt,
         Duration::from_millis(50),
@@ -1095,6 +1099,7 @@ async fn a_pickup_sent_then_the_fleet_gone(
             .with_completions_in_state(Vec::new()),
     );
     rt_a.set_host(Box::new(port_a));
+    first_reports(&rt_a).await;
     let handle_a = spawn_fleet_loop(
         rt_a,
         Duration::from_millis(50),
@@ -1224,6 +1229,7 @@ async fn a_pick_only_order_leaves_its_robot_laden_in_the_ledger() {
     caps.add(capability::LOAD_HANDLING);
     let mut rt = runtime_with(5.0, caps, 10.0);
     rt.set_host(Box::new(port));
+    first_reports(&rt).await;
     let handle = spawn_fleet_loop(
         rt,
         Duration::from_millis(50),
@@ -1300,6 +1306,7 @@ async fn a_restart_reads_back_the_robots_left_carrying_a_payload() {
         slots: Vec::new(),
         order_id: Some(Uuid::new_v4()),
         actor: None,
+        of_slots: false,
         done: None,
     };
     outbox.payload(by_order(laden, true));
@@ -1316,6 +1323,7 @@ async fn a_restart_reads_back_the_robots_left_carrying_a_payload() {
             sub: "person-1".to_owned(),
             role: "Operator".to_owned(),
         }),
+        of_slots: false,
         done: Some(done),
     });
     outbox.offer(Vec::new());
@@ -1392,6 +1400,9 @@ async fn hold_on_a_laden_robot(pool: &PgPool, order_id: Uuid) -> (Uuid, Uuid) {
         put_away: None,
         refused: None,
         blocked_by: None,
+        hangs: false,
+        held_with: None,
+        kept_by: None,
         word_to_come: false,
     };
     sqlx::query("UPDATE ledger.orders SET bindings = jsonb_set(bindings, '{holds}', $2) WHERE order_id = $1")
@@ -1470,6 +1481,7 @@ async fn a_person_settling_a_payload_after_a_hold_is_the_ledgers_last_word() {
         .commands
         .try_send(ServerCommand::SettlePayload {
             robot_id: robot,
+            slot: None,
             aboard: true,
             record: Some(ActRecord {
                 actor: Some(probe_fleet_server::ledger::Actor {
@@ -2114,6 +2126,7 @@ async fn a_refused_withdrawal_is_not_judged_again_after_a_restart() {
     let robot = Uuid::new_v4();
     let mut rt_a = runtime_of(robot, 0.2, caps.clone(), 0.0);
     rt_a.set_host(Box::new(port_a));
+    first_reports(&rt_a).await;
     let every = Duration::from_millis(50);
     let handle_a = spawn_fleet_loop(rt_a, every, None, None, None, Some(outbox_a));
     let grpc_a = OrderGrpc::new(host_a.clone(), Intake::Ledger(ledger.clone()));
@@ -2238,6 +2251,7 @@ async fn a_changed_destination_is_written_before_it_is_answered_and_outlives_the
     let (port_a, outbox_a) = ledger_outbox::spawn(&ledger, host_a.clone());
     let mut rt_a = runtime_of(robot, 0.2, caps.clone(), 0.0);
     rt_a.set_host(Box::new(port_a));
+    first_reports(&rt_a).await;
     let handle_a = spawn_fleet_loop(rt_a, every, None, None, None, Some(outbox_a));
     let grpc_a = OrderGrpc::new(host_a.clone(), Intake::Ledger(ledger.clone()))
         .with_commands(handle_a.commands.clone());
@@ -2961,6 +2975,7 @@ async fn a_hold_a_person_asked_for_is_on_record_and_outlives_a_restart() {
     let robot = Uuid::new_v4();
     let mut rt = runtime_of(robot, 2.0, caps.clone(), 10.0);
     rt.set_host(Box::new(port));
+    first_reports(&rt).await;
     let every = Duration::from_millis(50);
     let fleet = spawn_fleet_loop(rt, every, None, None, None, Some(outbox));
     let grpc = OrderGrpc::new(host.clone(), Intake::Ledger(ledger.clone()));
@@ -3031,10 +3046,9 @@ async fn a_hold_a_person_asked_for_is_on_record_and_outlives_a_restart() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    let by = Some("person-1".to_owned());
-    assert_eq!(acts, [(by, Some("held_by_person".to_owned()))]);
-    drop(grpc);
-    drop(fleet);
+    let (by, cause) = ("person-1".to_owned(), "held_by_person".to_owned());
+    assert_eq!(acts, [(Some(by), Some(cause))]);
+    drop((grpc, fleet));
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     let mut host = QueuedHost::new("order-sim", HostSystem::Simulator);
@@ -3068,6 +3082,7 @@ async fn a_robot_of_one_slot_leaves_the_payload_rows_it_always_did() {
     caps.add(capability::LOAD_HANDLING);
     let mut rt = runtime_of(robot, 5.0, caps, 10.0);
     rt.set_host(Box::new(port));
+    first_reports(&rt).await;
     let tick = Duration::from_millis(50);
     let fleet = spawn_fleet_loop(rt, tick, None, None, None, Some(outbox));
     let grpc = OrderGrpc::new(host.clone(), Intake::Ledger(ledger));
@@ -3094,6 +3109,7 @@ async fn a_robot_of_one_slot_leaves_the_payload_rows_it_always_did() {
     };
     let command = probe_fleet_server::serve::ServerCommand::SettlePayload {
         robot_id: robot,
+        slot: None,
         aboard: false,
         record: Some(probe_fleet_server::serve::ActRecord {
             actor: Some(actor),

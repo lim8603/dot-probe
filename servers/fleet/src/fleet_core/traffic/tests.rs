@@ -1,4 +1,5 @@
 use super::super::tests::noted;
+use super::super::tests::off_at;
 use super::super::tests::{
     alarm_on, cleared, forget_route, on_boot, stall_core, stall_ticks, ticks_in_limit, with_serial,
     x_of,
@@ -213,8 +214,8 @@ fn a_robot_reporting_another_task_holds_its_way_from_the_start() {
     let (mut core, robot, mut at) = unheard_way_scene();
     at.reported_executing = Some(Uuid::new_v4());
     at.route_next = Some(4);
-    let ahead = core.nodes_held_ahead(&at, std::slice::from_ref(&at));
-    assert!(ahead.contains("N2"), "{ahead:?}");
+    let ahead = core.held_ahead(&at, std::slice::from_ref(&at));
+    assert!(ahead.is_superset(&off_at(&["N2"])), "{ahead:?}");
 
     at.silent = true;
     core.keep_unheard_ways(std::slice::from_ref(&at));
@@ -1746,7 +1747,7 @@ fn a_robot_held_short_of_a_node_is_not_let_stand_beside_it() {
     let off = core
         .standing_in_the_way(a, &inputs)
         .expect("b stands in a's way");
-    assert_eq!(off, BTreeSet::from(["N50".to_owned(), "N60".to_owned()]));
+    assert_eq!(off, off_at(&["N50", "N60"]));
 
     // A drive for `b` goes out held at N69 as well, and planning counts
     // N59, beside the corner `a` stands at, among the nodes `a` keeps.

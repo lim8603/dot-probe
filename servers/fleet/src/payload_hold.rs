@@ -16,6 +16,7 @@ use probe_host_interface::{HostEquipmentFailure, HostHandshakeCause, HostTransfe
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::ids::MissionId;
 use crate::mission::Mission;
 use crate::order::CancelKind;
 use crate::order_manager::NAVIGATE;
@@ -456,6 +457,19 @@ pub struct Hold {
     /// stood for that as it was held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_by: Option<String>,
+    /// The pick or drop it stopped in may have left its payload between its robot and the port, by
+    /// how that ended. A sensor that reads the payload aboard does not say that it is not: one
+    /// that hangs is over it too. The robot's own later word does, or a person's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hangs: bool,
+    /// The held work of the same robot this was held with, with nothing against its own payload:
+    /// it goes on once that no longer keeps the robot where it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_with: Option<MissionId>,
+    /// The held work that keeps the robot where it is, as of the latest tick: until it is seen
+    /// to, this one does not go on. What it was held with may keep the robot no longer.
+    #[serde(skip)]
+    pub kept_by: Option<MissionId>,
     /// The robot was on the work, or not heard, as of the latest tick. How its step
     /// ended may come a tick behind the state that shows it off the work.
     #[serde(skip)]
@@ -751,6 +765,9 @@ pub enum HoldError {
     /// leads there, or that robot has not been heard to say.
     #[error("the robot cannot put the payload down there, or has no way there")]
     CannotPutDownThere,
+    /// Other held work of the robot keeps it where it is: that is seen to first.
+    #[error("other held work of the robot keeps it where it is; see to that first")]
+    RobotStandsForAnother,
 }
 
 /// Why the work of an order is not held as a person asks. Nothing is changed.

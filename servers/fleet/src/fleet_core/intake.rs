@@ -18,6 +18,8 @@ pub(super) struct Asks<'a> {
     docks: Vec<Dock>,
     /// The payload type it names.
     payload: Option<&'a str>,
+    /// Whether it takes a payload on: one that only puts down has it aboard.
+    takes_in: bool,
 }
 
 impl FleetCore {
@@ -210,10 +212,11 @@ impl FleetCore {
             return;
         }
         // Accepted before a restart, so taken in before anything newer, and only
-        // once the fleet can judge it: `FleetNotReady` would be the restart's
-        // timing, not the order's fault. A console order has no upstream to
-        // report to, the same as when it was entered.
-        let restored = if self.ready_to_judge(inputs) {
+        // once the fleet can judge it: `FleetNotReady`, or `PositionUnknown` of
+        // robots yet to report, would be the restart's timing, not the order's
+        // fault. A console order has no upstream to report to, the same as when
+        // it was entered.
+        let restored = if self.ready_to_judge(inputs) && self.may_judge_restored(inputs) {
             std::mem::take(&mut self.restored_intake)
         } else {
             Vec::new()
@@ -578,14 +581,32 @@ impl FleetCore {
         }
         // Not "the robot for this order" — allocation has not happened yet.
         // If nobody knows where they are, nobody can be routed from anywhere.
-        // One whose place is still checked says where it is, and is sent nowhere before.
-        if !inputs
-            .iter()
-            .any(|robot| robot.localized || robot.placing.settling)
-        {
+        if !Self::any_says_its_place(inputs) {
             return Err(RejectionReason::PositionUnknown);
         }
         Ok(())
+    }
+
+    /// Whether what `inputs` say of the robots' places is enough to judge the restored orders by:
+    /// one says where it is, or none is left to report. One of the roster that is switched off
+    /// never does, and is waited for no longer than any robot after a restart.
+    fn may_judge_restored(&mut self, inputs: &[RobotInput]) -> bool {
+        if self.restored_intake.is_empty()
+            || Self::any_says_its_place(inputs)
+            || inputs.iter().all(|robot| robot.heard)
+        {
+            return true;
+        }
+        let now = self.clock.sim_time_ms();
+        let since = *self.restored_unplaced_since.get_or_insert(now);
+        now.saturating_sub(since) >= self.claim_window_ms
+    }
+
+    /// Whether any robot says where it is. One whose place is still checked does, and is sent
+    /// nowhere before.
+    fn any_says_its_place(inputs: &[RobotInput]) -> bool {
+        let mut robots = inputs.iter();
+        robots.any(|robot| robot.localized || robot.placing.settling)
     }
 
     /// Refuses a pick or drop of `step` at a port that moves payloads only the other way.
@@ -621,18 +642,36 @@ impl FleetCore {
             capabilities,
             docks: Self::order_docks(world, order),
             payload: order.payload_type(),
+            takes_in: (order.steps.iter())
+                .any(|step| Self::host_step_kind(step.kind) == StepKind::Pick),
         }
     }
 
     /// Whether `robot` can do all of `asks`: a robot whose model cannot drive one of the docks,
-    /// or that does not carry the payload, cannot.
+    /// or that does not carry the payload, cannot, nor one with no slot that does for both.
     pub(super) fn meets(&self, asks: &Asks<'_>, robot: &RobotInput) -> bool {
+        self.meets_through(asks, robot, None)
+    }
+
+    /// [`Self::meets`], with the payload in `slot` already where that is known: no other lets it
+    /// out.
+    pub(super) fn meets_through(
+        &self,
+        asks: &Asks<'_>,
+        robot: &RobotInput,
+        slot: Option<&str>,
+    ) -> bool {
+        let through_a_slot = || match slot {
+            Some(slot) => self.named_slot_works(robot, slot, &asks.docks),
+            None => self.has_a_slot_for(robot, asks.payload, &asks.docks, asks.takes_in),
+        };
         let mut capabilities = asks.capabilities.iter();
         capabilities.all(|cap| robot.capabilities.has(cap))
             && Self::drives_docks(robot, asks.docks.iter())
             && asks
                 .payload
                 .is_none_or(|p| self.payload_facts.carries(robot.robot_id, p))
+            && through_a_slot()
     }
 
     /// Record a refused order and emit `OrderRejected`, returning the verdict.

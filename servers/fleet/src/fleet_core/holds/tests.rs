@@ -1,3 +1,4 @@
+use super::super::tests::off_at;
 use super::super::tests::{
     back_without, driving, event_names, held_for_want_of_a_route, holds_when_withdrawn, link, node,
     released_over, routes_judged, square_zone, with_upstream, x_of,
@@ -432,8 +433,7 @@ fn a_resumed_mission_keeps_off_no_link_its_earlier_run_did() {
         .as_uuid();
     core.door_detours
         .insert(delivery, BTreeSet::from(["L1".to_owned()]));
-    core.reroutes
-        .insert(delivery, BTreeSet::from(["L2".to_owned()]));
+    core.reroutes.insert(delivery, off_at(&["L2"]));
 
     assert_eq!(core.resume_held(mission), Ok(carrier));
     assert!(!core.door_detours.contains_key(&delivery));

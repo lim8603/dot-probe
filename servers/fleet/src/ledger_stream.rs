@@ -9,6 +9,10 @@
 //! skipped by the stream on its `seq`, so a crash, a restart or a stream outage
 //! costs time, never an event and never a duplicate.
 //!
+//! The two fleets of a pair on one ledger may each have a stream of their own. A row marked by
+//! the one that lost the lease would never reach the other's, so a fenced ledger
+//! ([`Ledger::fenced_by`]) shows no row to a run whose lease it no longer is.
+//!
 //! Every row goes this one way — the intake's `OrderReceived` as well as the
 //! writer's `OrderStatus` reports, and at a restart whatever the previous
 //! process left unsent — so the relay polls instead of being told about each
@@ -24,7 +28,7 @@ use sqlx::PgPool;
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::ledger::{Intake, Ledger};
+use crate::ledger::{Intake, Ledger, under_lease};
 
 /// Wait between polls once the stream has caught up (one default tick).
 pub const POLL: Duration = Duration::from_millis(200);
@@ -146,14 +150,17 @@ pub fn stream_event(
 }
 
 /// Publish up to one batch of unsent rows and mark them. Returns how many.
-async fn relay_once(pool: &PgPool, stream: &dyn EventStream) -> Result<usize, RelayError> {
+async fn relay_once(ledger: &Ledger, stream: &dyn EventStream) -> Result<usize, RelayError> {
     type Row = (i64, Uuid, Option<i64>, String, serde_json::Value);
-    let rows: Vec<Row> = sqlx::query_as(
+    let rows: Vec<Row> = sqlx::query_as(concat!(
         "SELECT seq, order_id, sim_time_ms, kind, body FROM ledger.order_events \
-         WHERE stream_sent_at IS NULL ORDER BY seq LIMIT $1",
-    )
+         WHERE stream_sent_at IS NULL AND ",
+        under_lease!(2),
+        " ORDER BY seq LIMIT $1"
+    ))
     .bind(BATCH)
-    .fetch_all(pool)
+    .bind(ledger.fence())
+    .fetch_all(ledger.pool())
     .await?;
     if rows.is_empty() {
         return Ok(0);
@@ -164,10 +171,14 @@ async fn relay_once(pool: &PgPool, stream: &dyn EventStream) -> Result<usize, Re
         .map(|(seq, order_id, sim, kind, body)| stream_event(seq, order_id, sim, kind, body))
         .collect();
     stream.publish(&events).await?;
-    sqlx::query("UPDATE ledger.order_events SET stream_sent_at = now() WHERE seq = ANY($1)")
-        .bind(&seqs)
-        .execute(pool)
-        .await?;
+    sqlx::query(concat!(
+        "UPDATE ledger.order_events SET stream_sent_at = now() WHERE seq = ANY($1) AND ",
+        under_lease!(2)
+    ))
+    .bind(&seqs)
+    .bind(ledger.fence())
+    .execute(ledger.pool())
+    .await?;
     Ok(seqs.len())
 }
 
@@ -186,16 +197,10 @@ async fn measure(pool: &PgPool) -> Result<(u64, Option<Duration>), sqlx::Error> 
     ))
 }
 
-/// The pool once `ledger` holds one; `None` if it never will.
-async fn connected(mut ledger: watch::Receiver<Option<Ledger>>) -> Option<PgPool> {
-    if let Some(ready) = ledger.borrow().as_ref() {
-        return Some(ready.pool().clone());
-    }
-    ledger
-        .wait_for(Option::is_some)
-        .await
-        .ok()
-        .and_then(|ready| ready.as_ref().map(|l| l.pool().clone()))
+/// The ledger once `ledger` holds one; `None` if it never will.
+async fn connected(mut ledger: watch::Receiver<Option<Ledger>>) -> Option<Ledger> {
+    let ready = ledger.wait_for(Option::is_some).await.ok()?;
+    ready.clone()
 }
 
 /// Start relaying ledger rows to `stream` once `ledger` holds a ledger.
@@ -211,8 +216,8 @@ pub fn spawn(
     let lag = Arc::new(StreamLag::default());
     let status = Arc::clone(&lag);
     tokio::spawn(async move {
-        if let Some(pool) = connected(ledger).await {
-            run(&pool, &*stream, retention, &status).await;
+        if let Some(ledger) = connected(ledger).await {
+            run(&ledger, &*stream, retention, &status).await;
         }
     });
     lag
@@ -235,13 +240,13 @@ pub fn spawn_for(
     Some(spawn(ledger, stream, retention))
 }
 
-async fn run(pool: &PgPool, stream: &dyn EventStream, retention: Duration, lag: &StreamLag) {
+async fn run(ledger: &Ledger, stream: &dyn EventStream, retention: Duration, lag: &StreamLag) {
     let mut failing = false;
     let mut beyond = false;
     let mut backoff = MIN_BACKOFF;
     let mut measured: Option<Instant> = None;
     loop {
-        let round = relay_once(pool, stream).await;
+        let round = relay_once(ledger, stream).await;
         match &round {
             Ok(_) => {
                 if failing {
@@ -262,7 +267,7 @@ async fn run(pool: &PgPool, stream: &dyn EventStream, retention: Duration, lag: 
         }
 
         if measured.is_none_or(|at| at.elapsed() >= MEASURE_EVERY) {
-            let measurement = measure(pool).await;
+            let measurement = measure(ledger.pool()).await;
             if measurement.is_err() {
                 lag.clear();
             }

@@ -25,6 +25,7 @@ import {
   SIGNAL_PERIODS,
   rateText,
   zoneKey,
+  type MediumMap,
   type SignalMedium,
   type SignalPeriod,
   type SignalZone,
@@ -54,14 +55,12 @@ function GradeSwatch({ grade }: { grade: SignalGrade }) {
  */
 export default function SignalCard({
   map: { read, retry },
-  media,
-  medium,
+  shown,
   onMedium,
   days,
   onDays,
   showDrops,
   onShowDrops,
-  zones,
   picked,
   onPick,
   placeOf,
@@ -69,15 +68,13 @@ export default function SignalCard({
   onClose,
 }: {
   map: ReturnType<typeof useSignalMap>;
-  media: readonly SignalMedium[];
-  medium: SignalMedium | null;
+  /** The medium shown; null while the map has none. */
+  shown: MediumMap | null;
   onMedium: (medium: SignalMedium) => void;
   days: SignalPeriod;
   onDays: (days: SignalPeriod) => void;
   showDrops: boolean;
   onShowDrops: (show: boolean) => void;
-  /** The dead zones of the medium shown. */
-  zones: readonly SignalZone[];
   /** The {@link zoneKey} of the zone picked. */
   picked: string | null;
   onPick: (zone: SignalZone) => void;
@@ -90,9 +87,11 @@ export default function SignalCard({
   const { t } = useTranslation('fleet');
   const { t: tc } = useTranslation('common');
   const [open, setOpen] = useState(true);
-  const window = read?.cells?.window ?? null;
-  const since = window?.observed_since_ms ?? null;
-  const left = read?.cells ? read.cells.total_cells - read.cells.cells.length : 0;
+  const media = read?.map?.media ?? [];
+  const minutes = read?.map ? Math.round(read.map.everySecs / 60) : null;
+  const since = shown?.cells.window.observed_since_ms ?? null;
+  const left = shown ? shown.cells.total_cells - shown.cells.cells.length : 0;
+  const zones = shown?.zones.zones ?? [];
   const help = { fontSize: fs.help, color: 'text.secondary' } as const;
 
   const failure = read?.failure;
@@ -148,13 +147,13 @@ export default function SignalCard({
             <ToggleButtonGroup
               exclusive
               size="small"
-              value={medium}
+              value={shown?.medium ?? null}
               onChange={(_, value: SignalMedium | null) => value !== null && onMedium(value)}
               aria-label={t('signalMap.medium')}
             >
-              {media.map((one) => (
-                <ToggleButton key={one} value={one} sx={{ px: 1, py: 0.25, fontSize: fs.help }}>
-                  {t(`signalMap.media.${one}`)}
+              {media.map(({ medium }) => (
+                <ToggleButton key={medium} value={medium} sx={{ px: 1, py: 0.25, fontSize: fs.help }}>
+                  {t(`signalMap.media.${medium}`)}
                 </ToggleButton>
               ))}
             </ToggleButtonGroup>
@@ -164,7 +163,7 @@ export default function SignalCard({
         {whyNot && (
           <Stack role="alert" direction="row" spacing={1} alignItems="center">
             <Typography sx={{ flex: 1, minWidth: 0, fontSize: fs.help, color: 'error.main', overflowWrap: 'anywhere' }}>
-              {read?.cells ? t('signalMap.stale', { reason: whyNot }) : whyNot}
+              {read?.map ? t('signalMap.stale', { reason: whyNot }) : whyNot}
             </Typography>
             <Button size="small" variant="outlined" color="inherit" onClick={retry} sx={{ flex: 'none', fontSize: fs.help }}>
               {tc('error.retry')}
@@ -172,11 +171,11 @@ export default function SignalCard({
           </Stack>
         )}
         {!read && <Typography sx={help}>{t('signalMap.loading')}</Typography>}
-        {window && (
+        {minutes !== null && (
           <Typography data-signal-since={since ?? ''} sx={help}>
             {since === null
-              ? t('signalMap.nothingYet', { minutes: Math.round(window.every_secs / 60) })
-              : t('signalMap.since', { since: formatDateTime(since), minutes: Math.round(window.every_secs / 60) })}
+              ? t('signalMap.nothingYet', { minutes })
+              : t('signalMap.since', { since: formatDateTime(since), minutes })}
           </Typography>
         )}
 
@@ -195,10 +194,10 @@ export default function SignalCard({
         <FormControlLabel
           sx={{ ml: -0.75, mr: 0 }}
           control={<Checkbox size="small" sx={{ p: 0.5 }} checked={showDrops} onChange={(_, checked) => onShowDrops(checked)} />}
-          label={<Typography sx={{ fontSize: fs.help }}>{t(read?.drops?.more ? 'signalMap.dropsNewest' : 'signalMap.drops', { n: read?.drops?.drops.length })}</Typography>}
+          label={<Typography sx={{ fontSize: fs.help }}>{t(shown?.drops?.more ? 'signalMap.dropsNewest' : 'signalMap.drops', { n: shown?.drops?.drops.length })}</Typography>}
         />
 
-        {read?.zones && (
+        {read?.map && (
           <Box>
             <Typography sx={{ fontSize: fs.label, fontWeight: 700, mb: 0.5 }}>
               {t('signalMap.zones', { n: zones.length })}

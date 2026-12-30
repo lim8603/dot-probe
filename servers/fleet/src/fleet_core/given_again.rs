@@ -155,8 +155,8 @@ impl FleetCore {
     }
 
     /// The robot of `mission`, where it is certain that the payload still stands at its
-    /// pickup, or that there is none: no pick was sent, nothing but drives was, and neither
-    /// the fleet nor the robot's sensor knows of a payload aboard. That a mission was not
+    /// pickup, or that there is none: no pick was sent, nothing but drives was, and nothing is
+    /// aboard that could be it ([`Self::may_have_one_unaccounted_for`]). That a mission was not
     /// held says less: it is not either where its payload is at its destination.
     ///
     /// A transport with no pick has people load the robot where its first drive ends. That it
@@ -177,8 +177,7 @@ impl FleetCore {
             || otherwise_taken
             || Self::updates_software(mission)
             || crate::payload_hold::starts_laden(mission)
-            || self.known_or_read_laden(robot)
-            || self.loads_read.get(&robot) == Some(&true)
+            || self.may_have_one_unaccounted_for(robot)
         {
             return None;
         }

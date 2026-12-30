@@ -125,6 +125,17 @@ async fn two_writes_of_a_day_are_added_up_in_one_row() {
     assert_eq!((cell.first_ms, cell.last_ms), (now, now + 5));
 }
 
+/// A NUL in the name of the map is no text to the database: it holds no row back.
+#[tokio::test]
+async fn a_nul_in_the_name_of_a_map_holds_nothing_back() {
+    let Some(ledger) = ledger().await else { return };
+    let map = floor();
+    let named: Arc<str> = format!("{map}\0-1").into();
+    let write = batch(&[heard(&named, now_ms(), 1.0, Some(-61))]);
+    ledger.add_signal(&write, CELL_MM).await.unwrap();
+    assert_eq!(rows_of(&ledger, &format!("{map}-1")).await, 1);
+}
+
 /// The ledger took a write and its answer was lost: sent again, it adds nothing.
 #[tokio::test]
 async fn a_write_sent_again_counts_once() {

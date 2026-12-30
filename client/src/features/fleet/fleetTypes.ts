@@ -239,6 +239,8 @@ export interface Robot {
    * recorded before the field existed. See ADR-115.
    */
   deck?: SlotLive[];
+  /** Whether the fleet remembers a payload aboard and nobody has said in which slot of `deck`. */
+  payloadInNoSlot?: boolean;
   /** The robot's own load sensor; `null` = it reports none, so the fleet runs on its memory alone. */
   load?: boolean | null;
   /**
@@ -303,6 +305,7 @@ export function robotFromLive(r: RobotLive, held: Pick<Robot, 'seedPose' | 'last
     payloadAboard: r.payload_aboard ?? undefined,
     carrying: r.carrying ?? undefined,
     deck: r.deck?.length ? r.deck : undefined,
+    payloadInNoSlot: r.payload_in_no_slot,
     load: r.load ?? null,
     redirect: r.redirect,
     selfCheck: r.self_check ?? null,

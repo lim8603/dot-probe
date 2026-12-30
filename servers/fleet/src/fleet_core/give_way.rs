@@ -1,15 +1,16 @@
 //! Giving way: moving an idle robot out of another's path, and robots halted by
 //! their safety field.
 
+use super::keep_off::{Barred, KeepOff, links_of, nodes_of, off_links, off_nodes};
 use super::stalls::SW_PROTECTIVE_FIELD_CODE;
 use super::traffic::said_speed;
 use super::{
-    BTreeMap, BTreeSet, Closers, Closes, FIELD_STOP_PUSH_AFTER_MS, FieldAhead, FleetCore, GiveWay,
-    HashMap, HashSet, HeldBy, HeldFrom, HeldInTheWay, Interrupt, InterruptIntent, KeptBy,
-    LadenYield, LinkKey, NODE_AT_SLACK_M, ParkMove, Reach, ReportedAlarm, RobotInput,
-    RobotTaskEvent, RouteNode, RouteProgress, STOPPED_AFTER_MS, TaskState, Uuid, WaitKind,
-    WaysTried, WorldContext, YieldRank, alarm_params, body_reach, robot_outline, stands_in,
-    stands_still,
+    Arc, Aside, BTreeMap, BTreeSet, BarredThen, Closers, Closes, DriveRound,
+    FIELD_STOP_PUSH_AFTER_MS, FieldAhead, FleetCore, GiveWay, HashMap, HashSet, HeldBy, HeldFrom,
+    HeldInTheWay, InTheWay, Interrupt, InterruptIntent, KeptBy, LadenYield, LinkKey,
+    NODE_AT_SLACK_M, ParkMove, Reach, RefCell, ReportedAlarm, RobotInput, RobotTaskEvent,
+    RouteNode, RouteProgress, STOPPED_AFTER_MS, Shut, TaskState, Uuid, WaitKind, WaysTried,
+    WorldContext, YieldRank, alarm_params, body_reach, robot_outline, stands_in, stands_still,
 };
 
 /// How far ahead (m) of a robot stopped on its protective field a robot is
@@ -18,21 +19,13 @@ use super::{
 /// nearest breaches a scanner's field, so a wide reach costs no more moves.
 const FIELD_REACH_M: f64 = 10.0;
 
-/// Every hold an idle robot in the way stands in, and the nodes its move
-/// keeps off: those the held robots hold ahead of them.
-#[derive(Debug, Default)]
-struct InTheWay {
-    holds: Vec<HeldBy>,
-    off: BTreeSet<String>,
-}
-
 /// The robot of a ring asked to give way: its report, the task it lets go,
-/// where it goes and the nodes its move keeps off.
+/// where it goes and what its move keeps off.
 struct Asked<'a> {
     input: &'a RobotInput,
     task: Uuid,
     node: String,
-    off: BTreeSet<String>,
+    off: KeepOff,
 }
 
 impl FleetCore {
@@ -91,13 +84,17 @@ impl FleetCore {
             || self.awaiting_handover
         {
             self.unpushed.clear();
+            self.in_the_way_now.clear();
             self.field_held_unmovable.clear();
             return;
         }
         let mut unpushed = HashSet::new();
         let mut field_held = HashMap::new();
         let mut busy = self.busy_in_the_way(inputs);
-        for (blocker, InTheWay { holds, off }) in self.in_the_way(inputs, field_stopped) {
+        let in_the_way = self.in_the_way(inputs, field_stopped);
+        for (&blocker, way) in &in_the_way {
+            let holds = &way.holds;
+            let waited_for: Vec<&HeldBy> = holds.iter().collect();
             let Some(input) = inputs.iter().find(|i| i.robot_id == blocker) else {
                 continue;
             };
@@ -107,30 +104,11 @@ impl FleetCore {
             {
                 continue;
             }
-            let reach = body_reach(input);
             let waiting: Vec<Uuid> = holds.iter().map(|h| h.waiting).collect();
             let field = holds.iter().any(|h| h.field.is_some());
-            // The node it stands on frees nothing: still in the way there, it
-            // would be sent to it again every tick.
-            let standing = self
-                .world
-                .as_ref()
-                .zip(input.place())
-                .and_then(|(w, (x, y))| w.node_at(x, y))
-                .map(str::to_owned);
-            let clears = |world: &WorldContext, n: &RouteNode| {
-                let at = (n.position.x, n.position.y);
-                standing.as_deref() != Some(n.id.as_str())
-                    && holds.iter().all(|h| {
-                        !h.route.contains(&n.id)
-                            && !world.inside_a_lane_of(&n.id, &h.route)
-                            && !world.zones.iter().any(|z| {
-                                h.zones.contains(&z.id) && stands_in(&z.polygon, at, reach)
-                            })
-                            && h.field.is_none_or(|f| f.ahead(at, reach).is_none())
-                    })
-            };
-            let Some((node, off)) = self.aside_place(input, inputs, &off, clears) else {
+            let Some((node, off)) =
+                self.aside_place(input, inputs, &way.off, self.clear_of(input, &waited_for))
+            else {
                 if !self.unpushed.contains(&blocker) {
                     tracing::info!(robot = %blocker, ?waiting, field, "an idle robot in the way has no wait node to be moved aside to that clears it");
                 }
@@ -165,7 +143,54 @@ impl FleetCore {
             busy.insert(blocker);
         }
         self.unpushed = unpushed;
+        self.in_the_way_now = in_the_way;
         self.field_held_unmovable = field_held;
+    }
+
+    /// Which nodes are clear of the way of the robots that `input`'s robot holds as `holds` say:
+    /// where it is moved to, to be in the way of none of them.
+    pub(super) fn clear_of<'a>(
+        &'a self,
+        input: &RobotInput,
+        holds: &'a [&'a HeldBy],
+    ) -> impl Fn(&WorldContext, &RouteNode) -> bool + Copy + 'a {
+        let reach = body_reach(input);
+        // The node it stands on frees nothing: still in the way there, it
+        // would be sent to it again every tick.
+        let standing = self
+            .world
+            .as_ref()
+            .zip(input.place())
+            .and_then(|(w, (x, y))| w.node_at(x, y));
+        move |world, n| {
+            let at = (n.position.x, n.position.y);
+            standing != Some(n.id.as_str())
+                && holds.iter().all(|h| {
+                    !h.route.contains(&n.id)
+                        && !world.inside_a_lane_of(&n.id, &h.route)
+                        && !world
+                            .zones
+                            .iter()
+                            .any(|z| h.zones.contains(&z.id) && stands_in(&z.polygon, at, reach))
+                        && h.field.is_none_or(|f| f.ahead(at, reach).is_none())
+                })
+        }
+    }
+
+    /// What `holder` stands in the way of `input`'s robot by this tick, for
+    /// [`BarredThen::held`].
+    pub(super) fn held_now_by(
+        &self,
+        holder: Uuid,
+        input: &RobotInput,
+        inputs: &[RobotInput],
+    ) -> Option<Arc<InTheWay>> {
+        let way = self.in_the_way_now.get(&holder)?;
+        let holds = way.holds.iter().filter(|h| h.waiting == input.robot_id);
+        Some(Arc::new(InTheWay {
+            holds: holds.cloned().collect(),
+            off: self.held_ahead(input, inputs),
+        }))
     }
 
     /// The link `robot` drives, by the next node it says.
@@ -215,7 +240,7 @@ impl FleetCore {
             let ahead = inputs
                 .iter()
                 .find(|i| i.robot_id == waiting)
-                .map(|i| self.nodes_held_ahead(i, inputs))
+                .map(|i| self.held_ahead(i, inputs))
                 .unwrap_or_default();
             for blocker in blockers {
                 let entry = in_the_way.entry(blocker).or_default();
@@ -456,10 +481,7 @@ impl FleetCore {
         if !self.has_stopped(robot) {
             return self.stuck_behind_stopped.get(&robot).cloned();
         }
-        Some(KeptBy::from([(
-            robot,
-            self.nodes_held_ahead(input, inputs),
-        )]))
+        Some(KeptBy::from([(robot, self.held_ahead(input, inputs))]))
     }
 
     /// What every robot that has stopped keeps (see [`Self::kept_by_stopped`]).
@@ -472,16 +494,20 @@ impl FleetCore {
             .collect()
     }
 
-    /// The nodes `robot` keeps off so as to go round the robots of `kept`: those they hold,
-    /// and those beside them where a robot of its size and the one that holds the node would
-    /// interfere, as node holds judge it (see [`super::NodeHolds::holders_of`]).
+    /// What `robot` keeps off so as to go round the robots of `kept`: what they hold and shut,
+    /// the nodes and the links beside the nodes they hold where a robot of its size and the one
+    /// that holds the node would interfere, as node holds judge it (see
+    /// [`super::NodeHolds::holders_of`]), and every link their bodies shut (see
+    /// [`Self::links_shut_by_body`]). The one count of it, whatever `robot` waits at and whatever
+    /// it is sent round for: a link left out would be the way it is sent by, up to the robot
+    /// it goes round.
     pub(super) fn off_with_beside(
         &self,
         kept: &KeptBy,
         robot: Uuid,
         inputs: &[RobotInput],
-    ) -> BTreeSet<String> {
-        let mut off: BTreeSet<String> = kept.values().flatten().cloned().collect();
+    ) -> KeepOff {
+        let mut off: KeepOff = kept.values().flatten().cloned().collect();
         let Some(world) = self.world.as_ref() else {
             return off;
         };
@@ -490,11 +516,15 @@ impl FleetCore {
             world.node_pairs.index_of(&robot_outline(input)?)
         };
         let (own, table) = (outline(robot), world.node_pairs.table());
-        for (holder, nodes) in kept {
-            let holder = outline(*holder);
-            let beside = nodes.iter().filter_map(|node| table.get(node)).flatten();
+        for (robot_there, held) in kept {
+            let holder = outline(*robot_there);
+            let beside = nodes_of(held).filter_map(|node| table.get(node)).flatten();
             let interfere = beside.filter(|partner| partner.between(holder, own));
-            off.extend(interfere.map(|partner| partner.node.clone()));
+            off.extend(off_nodes(interfere.map(|partner| partner.node.clone())));
+            let pairs = &world.node_pairs;
+            let links = nodes_of(held).flat_map(|node| pairs.shut_from(node, holder, own));
+            off.extend(off_links(links.cloned()));
+            off.extend(off_links(self.links_shut_by_body(*robot_there, robot)));
         }
         off
     }
@@ -502,9 +532,9 @@ impl FleetCore {
     /// The nodes to keep off for `robot`, held for zones alone, to go round
     /// those a stopped robot keeps it out of: the nodes inside them and what that
     /// robot holds. `None` where every zone it waits for frees on its own.
-    fn stopped_in_its_zones(&self, robot: Uuid, inputs: &[RobotInput]) -> Option<BTreeSet<String>> {
+    fn stopped_in_its_zones(&self, robot: Uuid, inputs: &[RobotInput]) -> Option<KeepOff> {
         let world = self.world.as_ref()?;
-        let mut off = BTreeSet::new();
+        let mut off = KeepOff::new();
         for wait in self.traffic_waits.get(&robot)? {
             let kept: KeptBy = wait
                 .standing
@@ -518,13 +548,11 @@ impl FleetCore {
             }
             let zone = [wait.zone.clone()];
             off.extend(self.off_with_beside(&kept, robot, inputs));
-            off.extend(
-                world
-                    .graph
-                    .nodes()
-                    .filter(|n| world.any_contains(&zone, [n.position.x, n.position.y]))
-                    .map(|n| n.id.clone()),
-            );
+            let inside = world
+                .graph
+                .nodes()
+                .filter(|n| world.any_contains(&zone, [n.position.x, n.position.y]));
+            off.extend(off_nodes(inside.map(|n| n.id.clone())));
         }
         (!off.is_empty()).then_some(off)
     }
@@ -556,7 +584,7 @@ impl FleetCore {
                     continue;
                 }
                 let input = inputs.iter().find(|i| i.robot_id == *robot);
-                kept.extend(input.map(|i| (*robot, self.nodes_held_ahead(i, inputs))));
+                kept.extend(input.map(|i| (*robot, self.held_ahead(i, inputs))));
                 more.push((*robot, kept));
             }
             if more.is_empty() {
@@ -583,8 +611,8 @@ impl FleetCore {
         )
     }
 
-    /// The nodes robots holding `robot` short of a node or lane stand on, with
-    /// the entry node of a dock one of them works in, when
+    /// What the robots holding `robot` short of a node or lane bar: the nodes they stand on
+    /// and the link they stand beside, with the entry node of a dock one of them works in, when
     /// every one of them stands with no way on (its route ends there, or it
     /// has none) or waits for `robot` in turn, through any robots between (one
     /// ring of waits), and none is on its way aside or at work; `None`
@@ -602,16 +630,16 @@ impl FleetCore {
         &self,
         robot: Uuid,
         inputs: &[RobotInput],
-    ) -> Option<BTreeSet<String>> {
+    ) -> Option<KeepOff> {
         let world = self.world.as_ref()?;
         let Some(wait) = self.node_waits.get(&robot) else {
             return self.stopped_in_its_zones(robot, inputs);
         };
-        let (mut off, mut around) = (BTreeSet::new(), KeptBy::new());
-        // Held short of the end of a link whose way reaches them, the way round
-        // keeps off that end: the robots stand beside the link, not on it.
-        if !wait.kind.lane() {
-            off.insert(wait.node.clone());
+        let (mut off, mut around) = (KeepOff::new(), KeptBy::new());
+        match &wait.kind {
+            WaitKind::Node => drop(off.insert(Barred::Node(wait.node.clone()))),
+            WaitKind::Shadow(link) => drop(off.insert(Barred::Link(link.clone()))),
+            WaitKind::Lane => {}
         }
         for holder in &wait.holders {
             let input = inputs.iter().find(|input| input.robot_id == *holder)?;
@@ -631,7 +659,7 @@ impl FleetCore {
             let setting_off = at.is_none() && self.waits_to_set_off(*holder);
             let elsewhere = setting_off || input.placing.unsure.is_some();
             if elsewhere {
-                around.insert(*holder, self.nodes_held_ahead(input, inputs));
+                around.insert(*holder, self.held_ahead(input, inputs));
             }
             if at.is_none() && !beside && !elsewhere {
                 return None;
@@ -651,15 +679,15 @@ impl FleetCore {
             // its work ends: a way round through that node would wait there for
             // the work to end.
             let stood_at = at.into_iter().chain(at.and_then(|at| world.dock_entry(at)));
-            let nodes = around.entry(*holder).or_default();
-            nodes.extend(stood_at.map(str::to_owned));
+            let held = around.entry(*holder).or_default();
+            held.extend(off_nodes(stood_at.map(str::to_owned)));
         }
         off.extend(self.off_with_beside(&around, robot, inputs));
         (!off.is_empty()).then_some(off)
     }
 
     /// What the robots of this tick hold and where they stand, for [`Self::closed_yet`]: read
-    /// once a tick, for the first robot held again that was sent round before. `idle` are the
+    /// once a tick, for the first robot that may be sent round. `idle` are the
     /// nodes of the idle robots with nowhere to go (see [`Self::idle_with_nowhere`]).
     pub(super) fn closers(
         &mut self,
@@ -667,85 +695,324 @@ impl FleetCore {
         idle: &BTreeMap<String, Uuid>,
     ) -> Closers {
         let (holds, occupancy) = self.holds_and_zones(inputs);
+        let mut bodies: HashMap<LinkKey, Vec<Uuid>> = HashMap::new();
+        for (robot, at) in &self.robot_places {
+            for place in &at.body {
+                bodies.entry(place.link.clone()).or_default().push(*robot);
+            }
+        }
         Closers {
+            bodies,
             holds,
             occupancy,
             busy: self.busy_in_the_way(inputs),
             nowhere: idle.values().copied().collect(),
+            aside: RefCell::default(),
         }
     }
 
-    /// The nodes of `sent`, which `input`'s robot was sent round, that a robot which does not
+    /// Whether `input`'s robot could be moved aside to any node at all, worked out once a tick
+    /// for each robot: a robot in the way of many, or by several ways of one, is asked about for
+    /// each, and the search for a place is the dearest part of judging a way round. Nothing it
+    /// reads changes while the robots of a tick are sent round.
+    fn aside_now(&self, input: &RobotInput, inputs: &[RobotInput], closers: &Closers) -> Aside {
+        let robot = input.robot_id;
+        if let Some(known) = closers.aside.borrow().get(&robot) {
+            return *known;
+        }
+        let aside = if !Self::park_candidate(input, &closers.busy) {
+            Aside::NotIdle
+        } else if self.could_move_aside(input, inputs, &closers.busy) {
+            Aside::Somewhere
+        } else {
+            Aside::Nowhere
+        };
+        closers.aside.borrow_mut().insert(robot, aside);
+        aside
+    }
+
+    /// Whether `input`'s robot could be moved out of the way of `robot`, were that one held by
+    /// it as `held` says, by the rule idle robots are moved by (see
+    /// [`Self::push_idle_blockers`]): clear of that, and of all the others it stands in the way
+    /// of now.
+    fn aside_for(
+        &self,
+        input: &RobotInput,
+        (robot, held): (Uuid, &InTheWay),
+        inputs: &[RobotInput],
+    ) -> Aside {
+        let now = self.in_the_way_now.get(&input.robot_id);
+        let others = now.into_iter().flat_map(|now| &now.holds);
+        let others: Vec<&HeldBy> = others.filter(|h| h.waiting != robot).collect();
+        let mut off = held.off.clone();
+        for other in &others {
+            let other = inputs.iter().find(|i| i.robot_id == other.waiting);
+            off.extend(
+                other
+                    .map(|i| self.held_ahead(i, inputs))
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+        let holds: Vec<&HeldBy> = held.holds.iter().chain(others).collect();
+        if self.has_place_aside(input, inputs, &off, self.clear_of(input, &holds)) {
+            Aside::Somewhere
+        } else {
+            Aside::Nowhere
+        }
+    }
+
+    /// How `input`'s robot, which `holder`'s held as `held` says, would be held by it were it
+    /// sent back to what that one bars now: on the way it would drive there from where it stands,
+    /// where traffic would hold it for that one (see [`Self::held_short_for`]). That way keeps
+    /// off what others of `barred` bar. `held` as it was where no such way leads past `holder`.
+    ///
+    /// It has gone on since it was held so, and where it waited then is free for `holder` to be
+    /// moved by, unless its way back leads there again.
+    fn held_going_back(
+        &self,
+        (input, drive): (&RobotInput, DriveRound<'_>),
+        (holder, held): (&RobotInput, &InTheWay),
+        barred: &[(Barred, Vec<(Uuid, Closes)>)],
+    ) -> InTheWay {
+        let by_another = |by: &[(Uuid, Closes)]| by.iter().any(|(id, _)| *id != holder.robot_id);
+        let others = barred.iter().filter(|(_, by)| by_another(by));
+        let mut off = drive.off.clone();
+        off.extend(others.map(|(barred, _)| barred.clone()));
+        let doors = self
+            .door_detours
+            .get(&drive.task)
+            .cloned()
+            .unwrap_or_default();
+        let world = self.world.as_ref();
+        let way = world.and_then(|w| w.way_round_to(input, drive.target, &doors, &off));
+        let waits_at = way
+            .as_ref()
+            .and_then(|way| Some(way[self.held_short_for(input.robot_id, way, holder)?].clone()));
+        let (Some(way), Some(waits_at)) = (way, waits_at) else {
+            return held.clone();
+        };
+        let on_its_way = |hold: &HeldBy| HeldBy {
+            route: way.clone(),
+            ..hold.clone()
+        };
+        InTheWay {
+            holds: held.holds.iter().map(on_its_way).collect(),
+            off: off_nodes([waits_at]),
+        }
+    }
+
+    /// The index on `way` of the node traffic would hold `robot` at for `holder`'s, were it to
+    /// drive that way with nobody else on the floor: short of the nodes and the lanes that one
+    /// holds and of the links it stands on or beside. `None` where it bars none of them.
+    pub(super) fn held_short_for(
+        &self,
+        robot: Uuid,
+        way: &[String],
+        holder: &RobotInput,
+    ) -> Option<usize> {
+        let world = self.world.as_ref()?;
+        let last = way.len().checked_sub(1)?;
+        let by_holds = self.holds_of(holder);
+        let by_holds = by_holds.first_held(way, 0, last, robot, world);
+        let last = by_holds.as_ref().map_or(last, |held| held.index);
+        let it = |other: Uuid| other == holder.robot_id;
+        let beside = self
+            .shadows()
+            .first_held_by(world, robot, way, (0, last), it);
+        beside.or(by_holds).map(|held| held.index - 1)
+    }
+
+    /// What of `sent`, which `input`'s robot was sent round, a robot which does not
     /// drive on (see [`Self::closes`]) still closes to it, whether for good, and the robots
-    /// that do. It holds the
-    /// node against a robot of that size, or stands beside the link that leads there: the one
-    /// from where `input`'s robot stands or, where none does, one it was held on before
-    /// (`tried`). So does one that has stopped in a zone it keeps `input`'s robot out of. A
-    /// node the robot waited at in vain counts as closed for good while the one it waited for
-    /// there holds it still (see [`WaysTried::in_vain`]).
+    /// that do. A node, where it holds that against a robot of that size or has stopped in a
+    /// zone it keeps `input`'s robot out of. A link, where it stands on it or beside it: one of
+    /// `sent`, or one that leads to a node of `sent`, the one from where `input`'s robot stands
+    /// or, where none does, one it was held on before (`tried`). What the robot waited at in
+    /// vain counts as closed for good while the one it waited for there would bar it as it did
+    /// were it sent back on its `drive` (see [`WaysTried::in_vain`]).
     pub(super) fn closed_yet(
         &mut self,
         input: &RobotInput,
-        sent: &BTreeSet<String>,
+        drive: DriveRound<'_>,
+        sent: &KeepOff,
         tried: &WaysTried,
         inputs: &[RobotInput],
         closers: &Closers,
-    ) -> BTreeMap<String, (Closes, HeldFrom)> {
+    ) -> BTreeMap<Barred, (Closes, HeldFrom)> {
         let zones = self.zones_closed_yet(input, sent, closers);
         let Some(world) = self.world.as_ref() else {
             return BTreeMap::new();
         };
         let robot = input.robot_id;
         let at = input.place().and_then(|(x, y)| world.node_at(x, y));
-        let shadows = self.shadows();
-        let whole = (f64::NEG_INFINITY, f64::INFINITY);
-        let beside_links_to = |node: &str| {
-            let from_here = at.filter(|at| world.drives(at, node));
-            let links: Vec<[String; 2]> = match from_here {
-                Some(at) => vec![[at.to_owned(), node.to_owned()]],
-                None => (tried.held_on.iter())
-                    .filter(|(_, to)| to == node)
-                    .map(|(from, to)| [from.clone(), to.clone()])
-                    .collect(),
-            };
-            let mut beside = Vec::new();
-            for link in links {
-                beside.extend(closers.holds.across_link(&link[0], &link[1], robot, whole));
-                let held = shadows.first_held(world, robot, &link, (0, 1));
-                beside.extend(held.into_iter().flat_map(|held| held.holders));
-            }
-            beside
-        };
-        let how = |holder: Uuid| {
-            let holder = inputs.iter().find(|i| i.robot_id == holder)?;
-            let how = self.closes(holder, robot, closers)?;
-            let aside = self.could_move_aside_to(holder, inputs, &closers.busy);
-            Some((how, (holder.robot_id, aside)))
-        };
         let in_a_zone = |node: &str| {
             let node = world.graph.get_node(node);
             node.is_some_and(|n| world.any_contains(&zones, [n.position.x, n.position.y]))
         };
-        let mut closed = BTreeMap::new();
-        for node in sent.iter().filter(|node| at != Some(node.as_str())) {
-            if in_a_zone(node) {
-                closed.insert(node.clone(), (Closes::ForGood, HeldFrom::new()));
+        let mut barred: Vec<(Barred, Vec<(Uuid, Closes)>)> = Vec::new();
+        let mut judge = |what: Barred, holders: Vec<Uuid>| {
+            let how = |holder: Uuid| {
+                let holder = inputs.iter().find(|i| i.robot_id == holder)?;
+                Some((holder.robot_id, self.closes(holder, robot, closers)?))
+            };
+            let by: BTreeMap<Uuid, Closes> = holders.into_iter().filter_map(how).collect();
+            let bars = !by.is_empty();
+            if bars {
+                barred.push((what, by.into_iter().collect()));
+            }
+            bars
+        };
+        let mut links: BTreeSet<LinkKey> = links_of(sent).cloned().collect();
+        for node in nodes_of(sent).filter(|node| at != Some(node.as_str())) {
+            let holders = closers.holds.holders_of(node, robot);
+            if judge(Barred::Node(node.clone()), holders) {
                 continue;
             }
-            let mut holders = closers.holds.holders_of(node, robot);
-            holders.extend(beside_links_to(node));
-            let (how, held_by): (Vec<Closes>, HeldFrom) =
-                holders.into_iter().filter_map(how).unzip();
-            let Some(how) = how.into_iter().max() else {
-                continue;
-            };
-            let before = tried.in_vain.get(node);
-            let still = |(robot, aside)| before.is_some_and(|b| b.get(robot) == Some(aside));
-            let in_vain = held_by.iter().any(still);
-            let how = if in_vain { Closes::ForGood } else { how };
-            closed.insert(node.clone(), (how, held_by));
+            match at.filter(|at| world.drives(at, node)) {
+                Some(at) => drop(links.insert((at.to_owned(), node.clone()))),
+                None => links.extend(tried.held_on.iter().filter(|l| l.1 == *node).cloned()),
+            }
+        }
+        for link in links {
+            let holders = self.shut_by(&link, robot, closers);
+            judge(Barred::Link(link), holders);
+        }
+        // One robot mostly bars a node and links by it, all met in one wait: whether it could be
+        // moved is the dearest part, and is worked out once for them.
+        let mut asides: HashMap<(Uuid, Option<*const InTheWay>), Aside> = HashMap::new();
+        let mut closed = BTreeMap::new();
+        for (what, by) in &barred {
+            let mut held_by = HeldFrom::new();
+            let mut worst = Closes::ForNow;
+            for (id, how) in by {
+                let Some(holder) = inputs.iter().find(|i| i.robot_id == *id) else {
+                    continue;
+                };
+                let before = tried.in_vain.get(what).and_then(|by| by.get(id));
+                let held = before.and_then(|before| before.held.clone());
+                let known = (*id, held.as_ref().map(Arc::as_ptr));
+                let aside = *asides.entry(known).or_insert_with(|| {
+                    let aside = self.aside_now(holder, inputs, closers);
+                    // With no node to go to at all there is none that clears the way, and with
+                    // nothing known of how it held the robot any node does.
+                    let (Aside::Somewhere, Some(held)) = (aside, held.as_deref()) else {
+                        return aside;
+                    };
+                    let held = self.held_going_back((input, drive), (holder, held), &barred);
+                    self.aside_for(holder, (robot, &held), inputs)
+                });
+                let as_before = |b: &BarredThen| aside == b.aside || aside == Aside::Nowhere;
+                let how = if before.is_some_and(as_before) {
+                    Closes::ForGood
+                } else {
+                    *how
+                };
+                worst = worst.max(how);
+                held_by.insert(*id, BarredThen { aside, held });
+            }
+            closed.insert(what.clone(), (worst, held_by));
+        }
+        for node in nodes_of(sent).filter(|node| at != Some(node.as_str()) && in_a_zone(node)) {
+            let for_good = (Closes::ForGood, HeldFrom::new());
+            closed.insert(Barred::Node(node.clone()), for_good);
         }
         closed
+    }
+
+    /// The robots that stand on `link` or too close beside it for `robot` to be let on it.
+    fn shut_by(&self, link: &LinkKey, robot: Uuid, closers: &Closers) -> Vec<Uuid> {
+        let Some(world) = self.world.as_ref() else {
+            return Vec::new();
+        };
+        let whole = (f64::NEG_INFINITY, f64::INFINITY);
+        let mut holders = closers.holds.across_link(&link.0, &link.1, robot, whole);
+        let way = [link.0.clone(), link.1.clone()];
+        let held = self.shadows().first_held(world, robot, &way, (0, 1));
+        holders.extend(held.into_iter().flat_map(|held| held.holders));
+        let back = (link.1.clone(), link.0.clone());
+        let on_it = [link, &back].map(|way| closers.bodies.get(way));
+        let on_it = on_it.into_iter().flatten().flatten().copied();
+        holders.extend(on_it.filter(|other| *other != robot));
+        holders
+    }
+
+    /// `off`, what stands in the way of `robot` (see [`Self::standing_in_the_way`]), with the
+    /// links the robots it waits for shut in place of the node it waits at where none of them
+    /// holds that: the one it is held short of, any other to the same node, and any other from
+    /// where it sets off. A way round by one of those would end where it began, held by the
+    /// same robots, and it would be sent off once more for each.
+    pub(super) fn links_for_ends(
+        &mut self,
+        robot: Uuid,
+        mut off: KeepOff,
+        shut: &mut Shut,
+        inputs: &[RobotInput],
+    ) -> KeepOff {
+        if !self.node_waits.contains_key(&robot) {
+            return off;
+        }
+        let idle = shut.idle.take();
+        let idle = idle.unwrap_or_else(|| self.idle_with_nowhere(inputs));
+        let closers = shut.closers.take();
+        let closers = closers.unwrap_or_else(|| self.closers(inputs, &idle));
+        let closers = &*shut.closers.insert(closers);
+        shut.idle = Some(idle);
+        let (Some(world), Some(wait)) = (self.world.as_ref(), self.node_waits.get(&robot)) else {
+            return off;
+        };
+        let waits_for = |holder: &Uuid| wait.holders.contains(holder);
+        let holders = closers.holds.holders_of(&wait.node, robot);
+        if holders.iter().any(waits_for) {
+            return off;
+        }
+        let held_on = self.link_held_on(robot);
+        let from = held_on.as_ref().map(|(from, _)| from.clone());
+        let near = [Some(&wait.node), from.as_ref()].into_iter().flatten();
+        let links = near.filter_map(|node| world.node_links.get(node)).flatten();
+        let shut = off_links(
+            links
+                .filter(|(a, b)| *b == wait.node || Some(a) == from.as_ref())
+                .filter(|(a, b)| world.drives(a, b))
+                .filter(|link| self.shut_by(link, robot, closers).iter().any(waits_for))
+                .cloned(),
+        );
+        // Held short of the node for something else, it goes by no other link to it either.
+        if held_on.is_some_and(|link| shut.contains(&Barred::Link(link))) {
+            off.remove(&Barred::Node(wait.node.clone()));
+        }
+        off.extend(shut);
+        off
+    }
+
+    /// Whether `robot`, held for `waited` ms short of a node, is to wait there rather than go
+    /// round: its drive leads to that node, by `target`, and none of those it waits for is one
+    /// that does not go. Such a one has stopped, or is idle with nowhere to go, or waits for
+    /// `robot` in turn, or has shut the way for good (see [`Self::closes`]) for as long as one
+    /// stands before it counts as stopped: a robot in between two states, as one just heard
+    /// again or driven by hand, reads so for a moment. Round any other the way is mostly longer
+    /// than the wait.
+    pub(super) fn waits_for_its_end(
+        &self,
+        robot: Uuid,
+        (target, waited): (&str, u64),
+        shut: &Shut,
+        inputs: &[RobotInput],
+    ) -> bool {
+        let wait = self.node_waits.get(&robot);
+        let (Some(wait), Some(closers), Some(world)) =
+            (wait, shut.closers.as_ref(), self.world.as_ref())
+        else {
+            return false;
+        };
+        let stays = |h: &Uuid| {
+            self.stuck_but_for(*h, robot)
+                || closers.nowhere.contains(h)
+                || self.same_ring(*h, robot)
+        };
+        wait.node == world.node_of(target)
+            && !wait.holders.iter().any(stays)
+            && !(waited >= STOPPED_AFTER_MS && self.held_for_good(robot, inputs, closers))
     }
 
     /// The zones with a node of `sent` in them that `input`'s robot, which is in none of them,
@@ -754,7 +1021,7 @@ impl FleetCore {
     fn zones_closed_yet(
         &mut self,
         input: &RobotInput,
-        sent: &BTreeSet<String>,
+        sent: &KeepOff,
         closers: &Closers,
     ) -> Vec<String> {
         let Some(world) = self.world.as_ref() else {
@@ -762,7 +1029,7 @@ impl FleetCore {
         };
         let robot = input.robot_id;
         let inside = (input.place()).map_or_else(Vec::new, |(x, y)| world.zones_of(x, y));
-        let zones: BTreeSet<String> = (sent.iter())
+        let zones: BTreeSet<String> = nodes_of(sent)
             .filter_map(|node| world.graph.get_node(node))
             .flat_map(|n| world.zones_of(n.position.x, n.position.y))
             .filter(|zone| !inside.contains(zone))
@@ -1153,14 +1420,10 @@ impl FleetCore {
     }
 
     /// The way `input`'s robot would drive to `node` keeping off `off`.
-    fn way_aside(
-        &self,
-        input: &RobotInput,
-        node: &str,
-        off: &BTreeSet<String>,
-    ) -> Option<Vec<String>> {
+    fn way_aside(&self, input: &RobotInput, node: &str, off: &KeepOff) -> Option<Vec<String>> {
         let world = self.world.as_ref()?;
         let reach = Reach::of(input);
+        let off = &world.closed_by(off);
         world
             .starts(input)
             .into_iter()
@@ -1241,8 +1504,8 @@ impl FleetCore {
             .any(|held| held.index == 1 && held.holders.iter().any(|holder| ring.contains(holder)))
     }
 
-    /// Where `input`'s robot gives way to the other robots of `ring`, with the
-    /// nodes its move keeps off, those they hold ahead: the nearest free wait
+    /// Where `input`'s robot gives way to the other robots of `ring`, with what
+    /// its move keeps off, what they hold ahead: the nearest free wait
     /// node on none of their routes ahead nor inside a lane those routes
     /// drive or any robot stands in on a link with no route (see
     /// [`Self::lanes_stood_in`]), reached keeping off what they hold, and never
@@ -1257,7 +1520,7 @@ impl FleetCore {
         inputs: &[RobotInput],
         ring: &[Uuid],
         shut: &BTreeSet<String>,
-    ) -> Option<(String, BTreeSet<String>)> {
+    ) -> Option<(String, KeepOff)> {
         let others: Vec<&RobotInput> = inputs
             .iter()
             .filter(|i| i.robot_id != input.robot_id && ring.contains(&i.robot_id))
@@ -1270,11 +1533,11 @@ impl FleetCore {
             .map(str::to_owned);
         // One that drives by no release holds the node it drives to next, though this
         // one stands there and sets off from it.
-        let off: BTreeSet<String> = others
+        let off: KeepOff = others
             .iter()
-            .flat_map(|other| self.nodes_held_ahead(other, inputs))
-            .filter(|node| at.as_ref() != Some(node))
-            .chain(shut.iter().cloned())
+            .flat_map(|other| self.held_ahead(other, inputs))
+            .filter(|barred| at.is_none() || barred.node() != at.as_ref())
+            .chain(off_nodes(shut.iter().cloned()))
             .collect();
         let ways: Vec<Vec<String>> = others.iter().map(|other| self.route_ahead(other)).collect();
         // Aside in such a lane, this one would keep it shut, and would not be let out of it

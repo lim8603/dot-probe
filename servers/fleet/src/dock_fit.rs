@@ -135,13 +135,22 @@ const OFFSET_EPS: f64 = 1e-3;
 /// dock within `depart` at the heading it arrives with.
 #[must_use]
 pub fn can_work(drive: &AnnouncedDrive, dock: &Dock) -> bool {
+    can_work_through(drive, dock, &[])
+}
+
+/// [`can_work`] with a payload that passes through one of `faces` alone, each an angle from the
+/// heading, mrad; through any transfer face of the robot where there are none.
+#[must_use]
+pub fn can_work_through(drive: &AnnouncedDrive, dock: &Dock, faces: &[i32]) -> bool {
     let Some(heading) = arrival_heading(drive, dock) else {
         return false;
     };
     let inward = inward(dock);
     let depart = f64::from(drive.depart_mrad) / 1000.0;
     let front = [0];
-    let sides = if drive.transfer_sides_mrad.is_empty() {
+    let sides = if !faces.is_empty() {
+        faces
+    } else if drive.transfer_sides_mrad.is_empty() {
         &front[..]
     } else {
         &drive.transfer_sides_mrad[..]

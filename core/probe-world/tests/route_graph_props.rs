@@ -7,7 +7,8 @@
 //! disagree on.
 
 use probe_math::float;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::ops::ControlFlow;
 
 use petgraph::algo::dijkstra;
 use petgraph::graph::{DiGraph, NodeIndex};
@@ -231,6 +232,47 @@ proptest! {
                 }
             }
         }
+    }
+
+    /// One search from the start shows every node A* finds a route to and no other, each
+    /// once and at the cost of that route, the cheapest first, and stops where it is told.
+    #[test]
+    fn a_visit_by_cost_matches_a_star(case in case(), stop_after in 0usize..12) {
+        let (graph, closed_nodes, closed_links) = graph_of(&case);
+        let from = node_id(case.start);
+        let mut seen: Vec<(String, f64)> = Vec::new();
+        graph.visit_by_cost(&from, &closed_nodes, &closed_links, |node, cost| {
+            seen.push((node.to_owned(), cost));
+            ControlFlow::Continue(())
+        });
+        prop_assert!(seen.is_sorted_by(|a, b| a.1 <= b.1), "{seen:?}");
+        let costs: HashMap<&str, f64> = seen.iter().map(|(n, c)| (n.as_str(), *c)).collect();
+        prop_assert_eq!(costs.len(), seen.len(), "each once");
+        for goal in (0..case.positions.len()).map(node_id) {
+            let route = graph.shortest_path_avoiding(&from, &goal, &closed_nodes, &closed_links);
+            match (route, costs.get(goal.as_str())) {
+                (Ok(path), Some(cost)) => prop_assert!(
+                    close(path.total_cost, *cost),
+                    "{goal}: A* {} vs {cost}",
+                    path.total_cost
+                ),
+                (Err(_), None) => {}
+                (route, cost) => {
+                    return Err(TestCaseError::fail(format!("{goal}: A* {route:?} vs {cost:?}")));
+                }
+            }
+        }
+
+        let mut shown = 0;
+        graph.visit_by_cost(&from, &closed_nodes, &closed_links, |_, _| {
+            shown += 1;
+            if shown > stop_after {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
+        prop_assert_eq!(shown, seen.len().min(stop_after + 1));
     }
 }
 

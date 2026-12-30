@@ -2,13 +2,15 @@
 //! grows, and resending what a robot did not hear.
 
 use super::congestion::STANDING_MPS;
+use super::keep_off::{KeepOff, off_links, off_nodes};
 use super::{
     BTreeSet, ChargeStage, Cow, FirstLeg, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, HashSet, Held,
-    Interrupt, InterruptIntent, Lap, LinkKey, LinkShape, NodeHolds, NodeWait, Phase, Place,
-    ProbeEvent, ReleaseStep, RobotAnnounce, RobotInput, RouteHead, RouteProgress, RouteRelease,
-    RouteSent, Shadows, Spot, Task, TrafficContext, TrafficDecision, TrafficTurn, UnheardWay, Uuid,
-    WaitKind, WaitedFor, WorldContext, ZoneOccupancy, ZoneRequest, ZoneState, ZoneWait,
-    clear_apart, distance, door_spans, hold_let_on, robot_outline, standing_on, whole_link,
+    Interrupt, InterruptIntent, Lap, LinkKey, LinkShape, MissionId, NodeHolds, NodeWait, Phase,
+    Place, ProbeEvent, ReleaseStep, RobotAnnounce, RobotInput, RouteHead, RouteProgress,
+    RouteRelease, RouteSent, Shadows, Spot, Task, TrafficContext, TrafficDecision, TrafficTurn,
+    UnheardWay, Uuid, WaitKind, WaitedFor, WorldContext, ZoneOccupancy, ZoneRequest, ZoneState,
+    ZoneWait, clear_apart, distance, door_spans, hold_let_on, robot_outline, standing_on,
+    whole_link,
 };
 use crate::place_check::PlaceMotion;
 
@@ -1644,31 +1646,32 @@ impl FleetCore {
             .collect()
     }
 
-    /// The nodes `input`'s robot holds now, as [`Self::node_holds`] has them: one
-    /// answer for what others are kept from and what they are sent round. Off
-    /// every node with no route and no way it may still drive, not those of the
-    /// ends of the links it is on that another robot of `inputs` stands at: it
-    /// may set off for either. One that has stopped on a link holds neither end it stands
-    /// clear of, but shuts the link: both ends are among these, whoever stands there, or a
-    /// robot sent round would be sent onto it.
-    pub(super) fn nodes_held_ahead(
-        &self,
-        input: &RobotInput,
-        inputs: &[RobotInput],
-    ) -> BTreeSet<String> {
-        let Some(world) = self.world.as_ref() else {
-            return BTreeSet::new();
-        };
+    /// What `input`'s robot alone holds now (see [`Self::node_holds`]).
+    pub(super) fn holds_of(&self, input: &RobotInput) -> NodeHolds {
         let robot = input.robot_id;
         let progress = self.routes.contains_key(&robot).then(|| {
             let unsaid = RouteProgress::Unsaid { approaching: true };
             let said = self.said_next(input);
             (robot, said.map_or(unsaid, RouteProgress::Next))
         });
-        let holds = self.node_holds(
+        self.node_holds(
             std::slice::from_ref(input),
             &progress.into_iter().collect::<HashMap<_, _>>(),
-        );
+        )
+    }
+
+    /// What `input`'s robot holds now, as [`Self::node_holds`] has it: one
+    /// answer for what others are kept from and what they are sent round. Off
+    /// every node with no route and no way it may still drive, not those of the
+    /// ends of the links it is on that another robot of `inputs` stands at: it
+    /// may set off for either. One that has stopped on a link shuts the link, and holds
+    /// neither end it stands clear of: a robot sent round it may drive by those.
+    pub(super) fn held_ahead(&self, input: &RobotInput, inputs: &[RobotInput]) -> KeepOff {
+        let Some(world) = self.world.as_ref() else {
+            return KeepOff::new();
+        };
+        let robot = input.robot_id;
+        let holds = self.holds_of(input);
         let mut held: BTreeSet<String> = holds.nodes.into_keys().collect();
         let only_on_a_link = !self.routes.contains_key(&robot)
             && !self.unheard_ways.contains_key(&robot)
@@ -1683,9 +1686,13 @@ impl FleetCore {
                 }
             }
         }
-        let shut = holds.stopped_on.into_keys();
-        held.extend(shut.flat_map(|(from, to)| [from, to]));
-        held
+        let shut = holds.stopped_on.into_keys().flat_map(|(from, to)| {
+            // A lane is held both ways, also where its two links are drawn apart.
+            let back = world.lanes.link(&to, &from);
+            let back = back.map(|_| (to.clone(), from.clone()));
+            [Some((from, to)), back]
+        });
+        &off_nodes(held) | &off_links(shut.flatten())
     }
 
     /// Lets `step`'s robot on as far as this tick's traffic allows: to the end
@@ -2062,6 +2069,15 @@ impl FleetCore {
             return;
         }
         self.clear_route(robot_id);
+    }
+
+    /// Drops the route `robot_id` drives for `mission`, whichever name its drive went out by,
+    /// and none it drives for other work or for the fleet itself.
+    pub(super) fn end_route_of(&mut self, robot_id: Uuid, mission: MissionId) {
+        let head = self.route_heads.get(&robot_id);
+        if head.is_none_or(|head| self.is_or_was_of(mission, head.task)) {
+            self.clear_route(robot_id);
+        }
     }
 
     /// The index in its route of the node `input`'s robot drives to next, by

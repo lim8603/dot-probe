@@ -804,6 +804,7 @@ fn a_payload_in_another_slot_does_not_have_a_robot_set_off() {
             enabled: true,
             body_offset: None,
             transfer_mrad: Vec::new(),
+            accepts: Vec::new(),
         };
         let carrier = Carrier {
             slots: vec![slot("A1"), slot("A2")],

@@ -1,8 +1,10 @@
 //! Dispatch: planning and attaching a route for allocated work, and what to do when
 //! a robot refuses it.
 
+use super::keep_off::{KeepOff, sets_off_clear};
 use super::progress::sends_routeless_move_again;
 use super::route_word::holds_no_nodes;
+use super::views::WantedDocks;
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, Allocation, AllocationContext,
     BTreeMap, BTreeSet, BlockedWork, ChargeStage, DISPATCH_REFUSED_CODE, DispatchIntent,
@@ -61,7 +63,7 @@ impl FleetCore {
     fn call_off_restored(&mut self, input: &RobotInput, task: Uuid) -> InterruptIntent {
         let robot_id = input.robot_id;
         tracing::warn!(robot = %robot_id, %task, "a restored drive with no route kept is called off to go out again on a route the robot is sent");
-        self.reroute_cancels.insert(task, BTreeSet::new());
+        self.reroute_cancels.insert(task, KeepOff::new());
         if input.paused {
             self.paused.insert(robot_id);
         }
@@ -859,7 +861,7 @@ impl FleetCore {
             })
             .collect();
         let (docks, payloads) = if late.is_empty() {
-            (Vec::new(), Vec::new())
+            (WantedDocks::default(), Vec::new())
         } else {
             (self.wanted_docks(), self.wanted_payloads())
         };
@@ -965,8 +967,8 @@ impl FleetCore {
         }
     }
 
-    /// Plans `task`'s `req` (see [`Self::plan_round_lanes`]) keeping off the
-    /// nodes it was sent round. Sending a task round robots in its way is to
+    /// Plans `task`'s `req` (see [`Self::plan_round_lanes`]) keeping off what
+    /// it was sent round. Sending a task round robots in its way is to
     /// wait less, never to leave it no way: where no route keeps off them, as
     /// where its robot stopped past the turn the way round took, it is planned
     /// through them and waits behind those robots as any other drive does, and
@@ -989,15 +991,22 @@ impl FleetCore {
         Ok(through)
     }
 
-    /// `req` with the nodes `task` was sent round closed too: robots stood on
+    /// `req` with the nodes and links `task` was sent round closed too: robots barred
     /// them with no way on in its way (ADR-103). `None` when it was sent round
-    /// none.
+    /// none. A robot on such a link has no way round from its far end.
     fn kept_off_sent_round(&self, task: Uuid, req: &PlanRequest) -> Option<PlanRequest> {
-        let off = self.reroutes.get(&task)?;
+        let (off, world) = (self.reroutes.get(&task)?, self.world.as_ref()?);
+        let (nodes, links) = world.closed_by(off);
         let mut round = req.clone();
-        round.closed_nodes.extend(off.iter().cloned());
+        round.closed_nodes.extend(nodes);
+        if !sets_off_clear(&req.origin, req.arriving_from.as_deref(), off) {
+            round.closed_nodes.push(req.origin.clone());
+        }
         round.closed_nodes.sort();
         round.closed_nodes.dedup();
+        round.closed_links.extend(links);
+        round.closed_links.sort();
+        round.closed_links.dedup();
         Some(round)
     }
 

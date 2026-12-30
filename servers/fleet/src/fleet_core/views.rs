@@ -1,6 +1,7 @@
 //! The views of tasks and robots that allocation reads, and the payload each robot
 //! carries.
 
+use super::slots::choose::SlotAsk;
 use super::{
     AboardPayload, CapabilityId, Dock, FleetCore, HashMap, HashSet, HostOrder, LearnedSince,
     LoadAboard, Mission, MissionId, MissionState, OrderIntent, PayloadBusy, PayloadJudgement,
@@ -229,7 +230,8 @@ impl FleetCore {
     /// nothing of it went to the robot, and it is yet to come, its pick was given up
     /// unsent ([`Self::note_pick_given_up`]), or the robot reads empty and the fleet
     /// remembers none. One that reads loaded with what the fleet does not remember may
-    /// carry it, unless that is for work received before.
+    /// carry it, unless that is for work received before. Nor is one its order names, where
+    /// every slot is empty or holds another ([`Self::has_only_others`]).
     pub(super) fn drop_not_aboard(&self, mission: &Mission) -> bool {
         if !crate::payload_hold::starts_laden(mission) || !self.nothing_sent(mission) {
             return false;
@@ -237,6 +239,9 @@ impl FleetCore {
         let Some(robot) = self.mission_robot.get(&mission.id()) else {
             return false;
         };
+        if self.has_only_others(mission.id(), *robot) {
+            return true;
+        }
         match self.loads_read.get(robot) {
             Some(aboard) if !self.remembers_payload(*robot) => {
                 !aboard || self.payload_is_anothers(mission, *robot)
@@ -370,6 +375,30 @@ impl FleetCore {
         Ok(self.remember_said(robot, aboard))
     }
 
+    /// [`Self::settle_payload`] of one `slot` of `robot`, one it has ([`Self::has_slot`]): what
+    /// is in the others, and the work that has it there, is left as it is.
+    ///
+    /// # Errors
+    /// [`PayloadBusy`] while the payload of work under way or held is in that slot, or in one
+    /// nobody knows.
+    pub fn settle_slot(
+        &mut self,
+        robot: Uuid,
+        slot: &str,
+        aboard: bool,
+    ) -> Result<Vec<SlotMark>, PayloadBusy> {
+        if let Some(mission) = self.work_through(robot, slot) {
+            let held = self.held.contains_key(&mission);
+            return Err(if held {
+                PayloadBusy::Held
+            } else {
+                PayloadBusy::UnderWay
+            });
+        }
+        tracing::info!(%robot, slot, aboard, "a person settled the payload in a slot of a robot");
+        Ok(self.remember_said_of(robot, slot, aboard))
+    }
+
     /// Whether the last pick or drop `mission_id` finished was a pick; `None`
     /// when it finished neither.
     pub(super) fn last_handover(&self, mission_id: MissionId) -> Option<bool> {
@@ -459,27 +488,33 @@ impl FleetCore {
     /// Work let go of for a person before any of it was begun
     /// ([`kept_for_robot`](Self::kept_for_robot)) moved no payload: the load is what it was
     /// when that went out. A leg people load for went out with it aboard.
+    ///
+    /// A robot that works by slots is told of each payload with its slot
+    /// ([`Self::load_by_slot`]).
     pub(super) fn load_at_start(&self, robot: Uuid, task: Uuid) -> LoadAboard {
-        let between_orders = || {
-            if self.remembers_payload(robot) {
-                LoadAboard::Laden(Vec::new())
-            } else if self.is_known_empty(robot) {
-                LoadAboard::Empty
-            } else {
-                LoadAboard::Unknown
-            }
-        };
+        if self.slots_of(robot).is_some() {
+            return self.load_by_slot(robot);
+        }
         let work = self.mission_of_task(task).or_else(|| self.begun_by(robot));
-        let Some(mission_id) = work else {
-            return between_orders();
-        };
-        let Some(mission) = self.missions.iter().find(|m| m.id() == mission_id) else {
-            return between_orders();
-        };
-        let named = || {
-            self.payload_type_of(mission_id)
+        let named = |mission| {
+            self.payload_type_of(mission)
                 .map_or_else(Vec::new, |payload| vec![AboardPayload::named(payload)])
         };
+        let said = work.and_then(|mission| Some((mission, self.aboard_by(mission, robot)?)));
+        match said {
+            Some((mission, PayloadJudgement::Present)) => LoadAboard::Laden(named(mission)),
+            Some((_, PayloadJudgement::Absent)) => LoadAboard::Empty,
+            None if self.remembers_payload(robot) => LoadAboard::Laden(Vec::new()),
+            None if self.is_known_empty(robot) => LoadAboard::Empty,
+            Some((_, PayloadJudgement::Unknown)) | None => LoadAboard::Unknown,
+        }
+    }
+
+    /// Whether the payload of `mission` is aboard `robot` as something is sent out to it now;
+    /// `None` where the mission has moved none yet, and the robot is as it was left. See
+    /// [`Self::load_at_start`].
+    pub(super) fn aboard_by(&self, mission_id: MissionId, robot: Uuid) -> Option<PayloadJudgement> {
+        let mission = self.missions.of_id(mission_id)?;
         let handovers: Vec<&Task> = mission
             .dag()
             .tasks()
@@ -505,23 +540,22 @@ impl FleetCore {
                 let last = self.last_handover_step(mission_id);
                 last.is_some_and(|step| step.task_type() == "pick")
             };
-            return match said {
-                Some(aboard) if aboard || laden_before() => LoadAboard::Laden(named()),
-                Some(_) => LoadAboard::Empty,
-                None => LoadAboard::Unknown,
-            };
+            return Some(match said {
+                Some(aboard) if aboard || laden_before() => PayloadJudgement::Present,
+                Some(_) => PayloadJudgement::Absent,
+                None => PayloadJudgement::Unknown,
+            });
         }
         match self.last_handover_step(mission_id) {
-            Some(step) if step.task_type() == "pick" => LoadAboard::Laden(named()),
-            Some(step) if step.is_signalled() => LoadAboard::Empty,
-            Some(_) => LoadAboard::Unknown,
-            None if people_loaded()
-                || crate::payload_hold::judge(mission, robot, &self.failed_unstarted).judgement
-                    == PayloadJudgement::Present =>
-            {
-                LoadAboard::Laden(named())
+            Some(step) if step.task_type() == "pick" => Some(PayloadJudgement::Present),
+            Some(step) if step.is_signalled() => Some(PayloadJudgement::Absent),
+            Some(_) => Some(PayloadJudgement::Unknown),
+            None => {
+                let judged =
+                    || crate::payload_hold::judge(mission, robot, &self.failed_unstarted).judgement;
+                let aboard = people_loaded() || judged() == PayloadJudgement::Present;
+                aboard.then_some(PayloadJudgement::Present)
             }
-            None => between_orders(),
         }
     }
 
@@ -674,7 +708,8 @@ impl FleetCore {
 
     /// The docks `mission`'s pending picks and drops go into, each as the
     /// capability a robot needs to be given them: only a robot whose model can
-    /// drive the dock takes the mission. See ADR-094.
+    /// drive the dock takes the mission. See ADR-094. With them comes that one of its slots
+    /// does for all of it ([`Self::slot_ask_of`]).
     pub(super) fn mission_docks(&self, mission: &Mission) -> Vec<String> {
         let Some(world) = self.world.as_ref() else {
             return Vec::new();
@@ -691,19 +726,26 @@ impl FleetCore {
                 }
             }
         }
+        docks.extend(self.slot_ask_of(mission).map(|ask| ask.capability));
         docks
     }
 
     /// The docks of the running missions' pending picks and drops, by the
-    /// capability that names each.
-    pub(super) fn wanted_docks(&self) -> Vec<(String, Dock)> {
+    /// capability that names each, and what those missions ask of one slot.
+    pub(super) fn wanted_docks(&self) -> WantedDocks {
         let Some(world) = self.world.as_ref() else {
-            return Vec::new();
+            return WantedDocks::default();
         };
         let mut docks: Vec<(String, Dock)> = Vec::new();
+        let mut slots: Vec<SlotAsk> = Vec::new();
         for mission in &self.missions {
             if mission.state() != MissionState::Running {
                 continue;
+            }
+            if let Some(ask) = self.slot_ask_of(mission)
+                && !slots.iter().any(|had| had.capability == ask.capability)
+            {
+                slots.push(ask);
             }
             for task in mission.dag().tasks() {
                 if task.state() != TaskState::Pending || !Self::hands_over(task) {
@@ -718,7 +760,7 @@ impl FleetCore {
                 }
             }
         }
-        docks
+        WantedDocks { docks, slots }
     }
 
     /// The docks `order`'s picks and drops go into. Only a pick or a drop goes
@@ -843,7 +885,7 @@ impl FleetCore {
         &self,
         inputs: &[RobotInput],
         waiting: bool,
-        docks: &[(String, Dock)],
+        docks: &WantedDocks,
         payloads: &[(String, String)],
         among: impl Fn(&RobotInput) -> bool,
     ) -> Vec<RobotView> {
@@ -862,6 +904,15 @@ impl FleetCore {
             })
             .collect()
     }
+}
+
+/// The docks work asks for, and what it asks of the one slot its payload goes through.
+#[derive(Debug, Default)]
+pub(super) struct WantedDocks {
+    /// Each by the capability that names it.
+    pub(super) docks: Vec<(String, Dock)>,
+    /// None where no robot works by slots.
+    pub(super) slots: Vec<SlotAsk>,
 }
 
 /// Why a robot is given no work that is not pinned to it.

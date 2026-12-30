@@ -98,6 +98,9 @@ async fn stand_in_tick(
                     order_id: order.to_string(),
                     external_id: "MES-1".to_owned(),
                     robot_id: robot.to_string(),
+                    slot: None,
+                    held_with: None,
+                    kept_by: None,
                     cause: "task_failed".to_owned(),
                     judgement: "present".to_owned(),
                     outcome: "mission_failed".to_owned(),
@@ -160,14 +163,19 @@ async fn stand_in_tick(
             }
             ServerCommand::SettlePayload {
                 robot_id,
+                slot,
+                aboard,
                 record,
                 reply,
-                ..
             } => {
                 if let Some(record) = record {
                     let _ = record.done.send(());
                 }
-                let _ = reply.send(payload_answer(robot_id, failed, robot));
+                let _ = reply.send(match slot.as_deref() {
+                    Some("A1" | "A2") => Ok(aboard || slot.as_deref() == Some("A2")),
+                    Some(_) => Err(SettlePayloadError::UnknownSlot),
+                    None => payload_answer(robot_id, failed, robot).map(|()| aboard),
+                });
             }
             ServerCommand::SettleHeld {
                 mission_id,
@@ -621,7 +629,18 @@ async fn a_person_settles_the_payload_aboard_a_robot() {
     let (status, body) = call(port, "POST", &path, r#"{"aboard":false}"#, Some(&token)).await;
     assert_eq!(status, 200, "{body}");
     let json: serde_json::Value = serde_json::from_str(&body).expect("json");
-    assert_eq!(json["aboard"], false);
+    assert_eq!(json, serde_json::json!({ "aboard": false }));
+
+    // Of one slot: the answer is what is aboard the robot, laden in the other slot here.
+    let one = r#"{"aboard":false,"slot":"A2"}"#;
+    let (status, body) = call(port, "POST", &path, one, Some(&token)).await;
+    assert_eq!(status, 200, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(json, serde_json::json!({ "aboard": true, "slot": "A2" }));
+    let none_such = r#"{"aboard":false,"slot":"B7"}"#;
+    let (status, body) = call(port, "POST", &path, none_such, Some(&token)).await;
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("fleet.unknown_slot"), "{body}");
 
     let busy = format!("/robots/{}/payload", known.failed);
     let (status, body) = call(port, "POST", &busy, r#"{"aboard":true}"#, Some(&token)).await;

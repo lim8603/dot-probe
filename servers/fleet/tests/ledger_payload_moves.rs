@@ -255,6 +255,7 @@ async fn a_nul_in_a_place_or_a_slot_holds_nothing_back() {
         }],
         order_id: Some(order.order_id),
         actor: None,
+        of_slots: false,
         done: None,
     });
     let order_id = order.order_id;
@@ -278,6 +279,25 @@ async fn a_nul_in_a_place_or_a_slot_holds_nothing_back() {
     assert_eq!(slot.payload_type.as_deref(), Some("tote"));
 }
 
+/// A line that an earlier build kept with the blanks around its payload's identifier goes to
+/// the Solution without them: by them it would name no payload the Solution has.
+#[tokio::test]
+async fn a_line_kept_with_blanks_names_its_payload_without_them() {
+    let Some((_serial, ledger)) = ledger().await else {
+        return;
+    };
+    sqlx::query(
+        "INSERT INTO ledger.payload_moves (id, payload_id, kind, place_kind, order_id, at, counts) \
+         VALUES ($1, ' C-1 ', 'put_down', 'port', $1, now(), true)",
+    )
+    .bind(Uuid::new_v4())
+    .execute(ledger.pool())
+    .await
+    .unwrap();
+    let answer = ask(&grpc(Intake::Ledger(ledger)), &[]).await.unwrap();
+    assert_eq!(answer.moves[0].payload_id, "C-1");
+}
+
 /// A slot's payload that an earlier build named with the blanks around it is read back
 /// without them: a robot reads its label so.
 #[tokio::test]
@@ -298,6 +318,7 @@ async fn a_slots_payload_is_read_back_without_the_blanks_around_it() {
         }],
         order_id: None,
         actor: None,
+        of_slots: false,
         done: None,
     });
     outbox.offer(Vec::new());

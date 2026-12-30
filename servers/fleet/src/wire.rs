@@ -190,6 +190,10 @@ pub struct RobotLive {
     /// ADR-115.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deck: Vec<SlotLive>,
+    /// The fleet remembers a payload aboard and nobody has said in which slot of
+    /// [`deck`](Self::deck), beside those it names there. Left out where there is none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub payload_in_no_slot: bool,
     /// Where the robot is taking a held payload it was sent on with, by a person
     /// (`POST /missions/{id}/redirect`) or by the site's policy, and who sent it;
     /// `None` for a robot carrying out no redirect, and on rewind frames recorded
@@ -618,6 +622,7 @@ impl RobotLive {
             payload_aboard: None,
             carrying: None,
             deck: Vec::new(),
+            payload_in_no_slot: false,
             redirect: None,
             load: snapshot.load,
             self_check: snapshot.self_check.as_ref().map(SelfCheckLive::from_check),
@@ -758,11 +763,13 @@ impl RobotLive {
         self
     }
 
-    /// Attach what each slot of the robot holds. Builder form for the reason
-    /// [`with_payload_aboard`](Self::with_payload_aboard) is one.
+    /// Attach what each slot of the robot holds, and whether there is one `in_no_slot` anyone
+    /// knows. Builder form for the reason [`with_payload_aboard`](Self::with_payload_aboard)
+    /// is one.
     #[must_use]
-    pub fn with_deck(mut self, deck: Vec<crate::fleet_core::SlotAboard>) -> Self {
+    pub fn with_deck(mut self, deck: Vec<crate::fleet_core::SlotAboard>, in_no_slot: bool) -> Self {
         self.deck = deck.into_iter().map(SlotLive::from).collect();
+        self.payload_in_no_slot = in_no_slot;
         self
     }
 }
@@ -1792,6 +1799,17 @@ pub struct HeldMission {
     pub external_id: String,
     /// The robot that may carry the payload.
     pub robot_id: String,
+    /// The slot of the robot the payload is in or goes through, as `deck` names it. Absent for a
+    /// robot of one slot, and where nobody knows.
+    pub slot: Option<String>,
+    /// The held mission of the same robot this one was held with: nothing is against its own
+    /// payload. Absent for one held for itself. It stays once that one is seen to: why this one
+    /// was held does not change.
+    pub held_with: Option<String>,
+    /// The held mission that keeps the robot where it is now, to be seen to first: resumed or
+    /// sent elsewhere before, this one is refused with `fleet.robot_stands_for_another`. Absent
+    /// once none does. It may be another than `held_with`, and one held for itself may have it.
+    pub kept_by: Option<String>,
     /// What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·
     /// `upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·
     /// `solution_stop` · `operator_cancel` · `held_by_person` (a person had it held, not
@@ -1934,20 +1952,29 @@ pub struct SettleHeldMission {
 }
 
 /// `POST /robots/{id}/payload` body: whether a person found a payload aboard
-/// the robot.
-#[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
+/// the robot, or in one of its slots.
+#[derive(Clone, Debug, serde::Deserialize, ToSchema)]
 pub struct SettleRobotPayload {
     /// `true`: a payload is aboard, and the robot takes only work pinned to
-    /// it. `false`: the robot is empty and takes any work.
+    /// it. `false`: the robot is empty and takes any work. With `slot`, the same of that
+    /// slot alone.
     pub aboard: bool,
+    /// The slot it is said of, as `deck` names it, on a robot that works by slots. Absent, it is
+    /// said of the whole robot: `false` of every slot, and `true` of none in particular.
+    #[serde(default)]
+    pub slot: Option<String>,
 }
 
 /// `POST /robots/{id}/payload` response: what the fleet now remembers aboard
 /// the robot.
-#[derive(Clone, Copy, Debug, serde::Serialize, ToSchema)]
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct RobotPayloadSettled {
-    /// Whether the fleet remembers a payload aboard.
+    /// Whether the fleet remembers a payload aboard, in whichever slot: with another slot
+    /// laden it is `true` where `slot` was said to be empty.
     pub aboard: bool,
+    /// The slot it was said of; absent where it was said of the whole robot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
 }
 
 /// Which console order a `POST /orders` body carries, one per tab of the
@@ -3477,7 +3504,11 @@ mod tests {
             payload_type: Some("pallet".to_owned()),
             payload_id: None,
         };
-        let json = serde_json::to_value(bare.with_deck(vec![slot])).expect("serializes");
+        let one = bare.clone().with_deck(vec![slot.clone()], false);
+        let json = serde_json::to_value(one).expect("serializes");
+        assert!(json.get("payload_in_no_slot").is_none(), "{json}");
+        let json = serde_json::to_value(bare.with_deck(vec![slot], true)).expect("serializes");
+        assert_eq!(json["payload_in_no_slot"], true);
         assert_eq!(
             json["deck"],
             serde_json::json!([{

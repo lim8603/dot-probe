@@ -1,22 +1,65 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import i18n from '../../i18n';
 import '../../locales/testSetup';
 import { alarmSentence } from './alarmText';
-import { mediaOf, mediumShown, nodeNear, rateText, type SignalCells } from './signalMap';
+import { fetchSignalMap, mediumShown, nodeNear, rateText, type MediumMap } from './signalMap';
 
-const cellsOf = (...media: string[]) => ({ cells: media.map((medium) => ({ medium })) }) as unknown as SignalCells;
+afterEach(() => vi.unstubAllGlobals());
+
+/** Answers as a fleet that heard the media of `since`, each first at its time, and returns what is asked of it. */
+function heardSince(since: Record<string, number>): string[] {
+  const asked: string[] = [];
+  vi.stubGlobal('fetch', (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://fleet');
+    asked.push(url.pathname.split('/').at(-1) + url.search);
+    const medium = url.searchParams.get('medium');
+    const first = medium === null ? Math.min(...Object.values(since)) : (since[medium] ?? null);
+    const window = { every_secs: 600, observed_since_ms: first };
+    return Promise.resolve(
+      Response.json({ window, cells: [], total_cells: first === null ? 0 : 3, zones: [], total_zones: 0, drops: [], more: false }),
+    );
+  });
+  return asked;
+}
 
 describe('the signal map', () => {
-  it('offers the media it has, in one order, and shows one of them at a time', () => {
-    expect(mediaOf(null)).toEqual([]);
-    const media = mediaOf(cellsOf('unknown', 'cellular', 'wifi', 'cellular'));
-    expect(media).toEqual(['wifi', 'cellular', 'unknown']);
-    expect(mediumShown(media, null)).toBe('wifi');
-    expect(mediumShown(media, 'cellular')).toBe('cellular');
+  it('shows one medium at a time, the one picked while the map has it', () => {
+    const [wifi, cellular] = ['wifi', 'cellular'].map((medium) => ({ medium }) as MediumMap);
+    expect(mediumShown([wifi, cellular], null)).toBe(wifi);
+    expect(mediumShown([wifi, cellular], 'cellular')).toBe(cellular);
     // Picked before, and gone from the days shown now.
-    expect(mediumShown(['wifi'], 'cellular')).toBe('wifi');
+    expect(mediumShown([wifi], 'cellular')).toBe(wifi);
     expect(mediumShown([], 'wifi')).toBeNull();
+  });
+
+  it('has of each medium what the fleet tells of that one, and offers only those heard, in one order', async () => {
+    const asked = heardSince({ cellular: 2_000, wifi: 1_000 });
+    const map = await fetchSignalMap(7, false, 'token', new AbortController().signal);
+    expect(map.everySecs).toBe(600);
+    expect(map.media.map(({ medium, cells }) => [medium, cells.window.observed_since_ms])).toEqual([
+      ['wifi', 1_000],
+      ['cellular', 2_000],
+    ]);
+    expect(asked.sort()).toEqual([
+      'cells?days=7&medium=cellular',
+      'cells?days=7&medium=unknown',
+      'cells?days=7&medium=wifi',
+      'zones?days=7&medium=cellular',
+      'zones?days=7&medium=wifi',
+    ]);
+  });
+
+  it('asks where reports broke off, of each medium heard, only when that is to be shown', async () => {
+    const asked = heardSince({ cellular: 2_000 });
+    const map = await fetchSignalMap(30, true, 'token', new AbortController().signal);
+    expect(map.media.map(({ drops }) => drops?.more)).toEqual([false]);
+    expect(asked.filter((path) => path.startsWith('drops'))).toEqual(['drops?days=30&medium=cellular']);
+  });
+
+  it('is an empty map, not a failed one, on a floor nothing was heard on', async () => {
+    heardSince({});
+    expect(await fetchSignalMap(7, true, 'token', new AbortController().signal)).toEqual({ everySecs: 600, media: [] });
   });
 
   it('names the place by the nearest node, by its label where it has one', () => {

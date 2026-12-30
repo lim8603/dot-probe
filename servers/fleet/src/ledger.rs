@@ -172,6 +172,22 @@ pub struct Ledger {
 /// the order is answered unavailable and the upstream sends it to the other fleet.
 pub const NOT_THE_HOLDER: &str = "this run no longer holds the active lease";
 
+/// The condition of a single statement that is to do nothing under another run's lease, given
+/// the number of the parameter that carries [`Ledger::fence`].
+macro_rules! under_lease {
+    ($fence:literal) => {
+        concat!(
+            "($",
+            $fence,
+            "::uuid IS NULL OR EXISTS (SELECT 1 FROM ledger.fleet_lease \
+              WHERE id = 1 AND holder = $",
+            $fence,
+            " AND NOT released))"
+        )
+    };
+}
+pub(crate) use under_lease;
+
 /// Whether `error` is a fenced write refused as the lease is no longer this run's, not a
 /// ledger that failed: trying it again never works.
 #[must_use]
@@ -371,8 +387,7 @@ impl Ledger {
         external_id: &str,
         message_id: &str,
     ) -> Result<Withdrawal, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
-        self.hold_fence(&mut tx).await?;
+        let mut tx = self.begin_fenced().await?;
         // Locked so two copies of one request arriving together are judged one
         // after the other.
         let open: Option<(Uuid,)> = sqlx::query_as(
@@ -386,7 +401,7 @@ impl Ledger {
         .fetch_optional(&mut *tx)
         .await?;
         let Some((order_id,)) = open else {
-            tx.commit().await?;
+            self.commit_fenced(tx).await?;
             return Ok(Withdrawal::NothingOpen);
         };
         if !message_id.is_empty() {
@@ -404,7 +419,7 @@ impl Ledger {
             .fetch_optional(&mut *tx)
             .await?;
             if let Some((pending,)) = first {
-                tx.commit().await?;
+                self.commit_fenced(tx).await?;
                 return Ok(Withdrawal::Repeated { pending });
             }
         }
@@ -421,7 +436,7 @@ impl Ledger {
         .bind(message_id)
         .execute(&mut *tx)
         .await?;
-        tx.commit().await?;
+        self.commit_fenced(tx).await?;
         Ok(Withdrawal::Recorded)
     }
 
@@ -682,6 +697,11 @@ impl Ledger {
         self
     }
 
+    /// The run whose lease this ledger's writes are under, for [`under_lease`].
+    pub(crate) fn fence(&self) -> Option<Uuid> {
+        self.fence
+    }
+
     /// In `tx`, hold the lease row until the transaction ends, or refuse when
     /// the ledger is fenced and the lease is not the fence's.
     async fn hold_fence(&self, tx: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
@@ -747,13 +767,11 @@ impl Ledger {
     /// On a fenced ledger whose lease is another run's it marks none: which of them the
     /// upstream is still owed is the new holder's to say.
     pub(crate) async fn mark_sent(&self, seqs: &[i64]) -> Result<(), sqlx::Error> {
-        sqlx::query(
+        sqlx::query(concat!(
             "UPDATE ledger.order_events SET upstream_sent_at = now() \
-              WHERE seq = ANY($1) \
-                AND ($2::uuid IS NULL OR EXISTS ( \
-                     SELECT 1 FROM ledger.fleet_lease \
-                      WHERE id = 1 AND holder = $2 AND NOT released))",
-        )
+              WHERE seq = ANY($1) AND ",
+            under_lease!(2)
+        ))
         .bind(seqs)
         .bind(self.fence)
         .execute(&self.pool)
@@ -1391,8 +1409,7 @@ impl Ledger {
         // A held row can turn `rejected` between the failed insert and the
         // read, which frees the id: one more round settles it.
         for _ in 0..2 {
-            let mut tx = self.pool.begin().await?;
-            self.hold_fence(&mut tx).await?;
+            let mut tx = self.begin_fenced().await?;
             let inserted: Option<(Uuid,)> = sqlx::query_as(
                 "INSERT INTO ledger.orders \
                      (order_id, host_system, external_id, source, state, record) \
@@ -1423,10 +1440,9 @@ impl Ledger {
                 .bind(actor.map(|a| a.role.as_str()))
                 .execute(&mut *tx)
                 .await?;
-                tx.commit().await?;
+                self.commit_fenced(tx).await?;
                 return Ok(Admission::Recorded(order_id));
             }
-            tx.rollback().await?;
 
             let held: Option<(Uuid, Option<serde_json::Value>, bool)> = sqlx::query_as(
                 "SELECT o.order_id, \
@@ -1440,8 +1456,11 @@ impl Ledger {
             .bind(host_system)
             .bind(&order.external_id)
             .bind(EVENT_ORDER_RECEIVED)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&mut *tx)
             .await?;
+            // Nothing is written, but the insert may have waited for the row while the lease
+            // went to another run: whose the order is, is then that run's to say.
+            self.commit_fenced(tx).await?;
             match held {
                 Some((held_id, Some(held_body), open)) if is_submitted_as(&held_body, &body) => {
                     return Ok(Admission::Resubmitted {
@@ -1565,8 +1584,10 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// Any database error; nothing is deleted then.
+    /// Any database error, or [`NOT_THE_HOLDER`] on a fenced ledger whose lease is another
+    /// run's; nothing is deleted then.
     pub async fn prune_finished(&self, limit: i64) -> Result<Vec<PrunedOrder>, sqlx::Error> {
+        let mut tx = self.begin_fenced().await?;
         let rows: Vec<(String, String, Uuid)> = sqlx::query_as(
             "WITH gone AS ( \
                  DELETE FROM ledger.orders WHERE order_id IN ( \
@@ -1589,8 +1610,9 @@ impl Ledger {
         .bind(self.retention_arg())
         .bind(EVENT_ORDER_STATUS)
         .bind(limit)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *tx)
         .await?;
+        self.commit_fenced(tx).await?;
         Ok(rows
             .into_iter()
             .map(|(host_system, external_id, order_id)| PrunedOrder {
@@ -1657,14 +1679,15 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// Any database error.
+    /// Any database error, or [`NOT_THE_HOLDER`] on a fenced ledger whose lease is another
+    /// run's: begun after that one, it would be read as the run before the next.
     pub async fn begin_run(
         &self,
         epoch: Uuid,
         host: &str,
         version: &str,
     ) -> Result<Option<PreviousRun>, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_fenced().await?;
         let previous: Option<PreviousRunRow> = sqlx::query_as(
             "SELECT epoch, host, started_at::text, stopped_at IS NOT NULL AND clean, \
                     serving_solution, version, \
@@ -1684,7 +1707,7 @@ impl Ledger {
         .bind(version)
         .execute(&mut *tx)
         .await?;
-        tx.commit().await?;
+        self.commit_fenced(tx).await?;
         Ok(previous.map(
             |(epoch, host, started_at, clean, serving_solution, version, idle_ms)| PreviousRun {
                 epoch,
@@ -1703,8 +1726,10 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// Any database error.
+    /// Any database error, or [`NOT_THE_HOLDER`] on a fenced ledger whose lease is another
+    /// run's.
     pub async fn note_service(&self, epoch: Uuid, note: &ServiceNote) -> Result<bool, sqlx::Error> {
+        let mut tx = self.begin_fenced().await?;
         let noted = sqlx::query(
             "UPDATE ledger.fleet_runs \
                 SET serving_solution = $2, stop_state = $3, world_hash = $4, \
@@ -1716,9 +1741,10 @@ impl Ledger {
         .bind(&note.stop_state)
         .bind(&note.world_hash)
         .bind(&note.applied_policy)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
+        self.commit_fenced(tx).await?;
         Ok(noted > 0)
     }
 
@@ -1755,17 +1781,21 @@ impl Ledger {
         restart_quarantine(last.as_deref())
     }
 
-    /// Note on run `epoch`'s record that it is alive now. Returns whether there was a record.
+    /// Note on run `epoch`'s record that it is alive now. Returns whether there was a record;
+    /// on a fenced ledger whose lease is another run's there is none to note it on.
     ///
     /// # Errors
     ///
     /// Any database error.
     pub async fn beat(&self, epoch: Uuid) -> Result<bool, sqlx::Error> {
-        let noted =
-            sqlx::query("UPDATE ledger.fleet_runs SET last_seen_at = now() WHERE epoch = $1")
-                .bind(epoch)
-                .execute(&self.pool)
-                .await?;
+        let noted = sqlx::query(concat!(
+            "UPDATE ledger.fleet_runs SET last_seen_at = now() WHERE epoch = $1 AND ",
+            under_lease!(2)
+        ))
+        .bind(epoch)
+        .bind(self.fence)
+        .execute(&self.pool)
+        .await?;
         Ok(noted.rows_affected() > 0)
     }
 
@@ -1913,15 +1943,17 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// Any database error.
+    /// Any database error, or [`NOT_THE_HOLDER`] on a fenced ledger whose lease is another
+    /// run's: what the run still held to write was refused, and its end was not a clean one.
     pub async fn end_run(&self, epoch: Uuid) -> Result<(), sqlx::Error> {
+        let mut tx = self.begin_fenced().await?;
         sqlx::query(
             "UPDATE ledger.fleet_runs SET stopped_at = now(), clean = true WHERE epoch = $1",
         )
         .bind(epoch)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
-        Ok(())
+        self.commit_fenced(tx).await
     }
 }
 

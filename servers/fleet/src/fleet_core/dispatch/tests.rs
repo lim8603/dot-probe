@@ -1,15 +1,15 @@
 use super::super::tests::{
     alarm_on, core_at_dock, core_at_dock_with, core_with_detour, core_with_ports, core_with_world,
     dispatched_route, driving, event_names, facing_back, handed_over, input, labelled_port, loader,
-    move_to, nav_mission_to, node, refusal, rejoin_core, rejoins_to, square_zone, steps_order,
-    task_spec, through_the_ledger, tick, two_way, with_serial, with_upstream,
+    move_to, nav_mission_to, node, off_link, refusal, rejoin_core, rejoins_to, square_zone,
+    steps_order, task_spec, through_the_ledger, tick, two_way, with_serial, with_upstream,
 };
 use super::super::{
     CONTRACT_VERSION, CancelKind, DEFAULT_MAX_LIVE_ORDERS, DEFAULT_TICK_DT_MS,
     DISPATCH_REFUSED_CODE, FleetCore, HostOrderState, MissionState, OrderState, Overrides,
     ParkMove, REFUSAL_ALARM_AFTER_MS, REFUSAL_RETRY_FIRST_MS, REFUSAL_RETRY_MAX_MS,
-    REJOIN_AFTER_AUTO_MS, RobotInput, RouteGraph, STRANDED_ON_LINK_CODE, TaskBinding, TaskState,
-    TickDecision, Uuid,
+    REJOIN_AFTER_AUTO_MS, Reach, RobotInput, RouteGraph, STRANDED_ON_LINK_CODE, TaskBinding,
+    TaskState, TickDecision, Uuid,
 };
 use crate::order::{Order, OrderSource, OrderSpec, OrderStep, StepKind};
 use probe_charger::StubCharger;
@@ -1456,4 +1456,26 @@ fn the_alarms_a_robot_stands_by_keep_their_names() {
     assert_eq!(own, robots.map(AlarmCode::name));
     let stops = [codes::ESTOP_REQUESTED, codes::INTERLOCK_ESTOP_INPUT];
     assert_eq!(super::EMERGENCY_STOPPED_BY, stops.map(AlarmCode::name));
+}
+
+/// A robot sent round the link it stands on is not planned on from the far end of it: it would
+/// drive that link to get there.
+#[test]
+fn a_robot_on_the_link_it_is_sent_round_is_not_planned_from_its_far_end() {
+    let mut core = core_with_world();
+    let (robot, task) = (input(Uuid::new_v4(), 5.0, 0.0, true), Uuid::new_v4());
+    core.reroutes
+        .insert(task, std::iter::once(off_link("A", "M")).collect());
+    for (from, closed) in [("A", true), ("B", false)] {
+        let world = core.world.as_ref().expect("a world");
+        let (origin, to) = ("M".to_owned(), "B".to_owned());
+        let mut req = world.plan_request(task, robot.robot_id, origin, to, &Reach::of(&robot));
+        req.arriving_from = Some(from.to_owned());
+        let round = core.kept_off_sent_round(task, &req).expect("sent round");
+        assert_eq!(
+            round.closed_nodes.contains(&"M".to_owned()),
+            closed,
+            "{from}"
+        );
+    }
 }

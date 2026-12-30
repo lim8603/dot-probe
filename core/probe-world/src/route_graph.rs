@@ -1,6 +1,7 @@
 use probe_math::float;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::ops::ControlFlow;
 
 use probe_math::nurbs::DEFAULT_POLYLINE_TOLERANCE_M;
 
@@ -406,26 +407,26 @@ struct Neighbor {
 }
 
 /// A* open-set entry.
-struct AStarEntry {
-    node_id: String,
+struct AStarEntry<N = String> {
+    node_id: N,
     f_score: f64,
 }
 
-impl PartialEq for AStarEntry {
+impl<N> PartialEq for AStarEntry<N> {
     fn eq(&self, other: &Self) -> bool {
         self.f_score == other.f_score
     }
 }
 
-impl Eq for AStarEntry {}
+impl<N> Eq for AStarEntry<N> {}
 
-impl PartialOrd for AStarEntry {
+impl<N> PartialOrd for AStarEntry<N> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl Ord for AStarEntry {
+impl<N> Ord for AStarEntry<N> {
     fn cmp(&self, other: &Self) -> Ordering {
         // Reverse for min-heap. NaN is treated as INFINITY (worst priority).
         let a = if self.f_score.is_nan() {
@@ -700,6 +701,58 @@ impl RouteGraph {
             from: start.to_owned(),
             to: goal.to_owned(),
         })
+    }
+
+    /// Shows `visit` each node a path from `start` reaches, cheapest first, with what
+    /// the path costs, until it breaks off: each as
+    /// [`shortest_path_avoiding`](Self::shortest_path_avoiding) would cost it from
+    /// `start` without the nodes and links in `closed_nodes` and `closed_links`, by
+    /// one search in place of one to each node. Nodes at one cost come in any order.
+    /// `start` comes first, at 0; one that is closed or unknown leads nowhere. A node
+    /// kept for charging is reached, but no path passes through it.
+    pub fn visit_by_cost(
+        &self,
+        start: &str,
+        closed_nodes: &[String],
+        closed_links: &[String],
+        mut visit: impl FnMut(&str, f64) -> ControlFlow<()>,
+    ) {
+        let closed_nodes: HashSet<&str> = closed_nodes.iter().map(String::as_str).collect();
+        let closed_links: HashSet<&str> = closed_links.iter().map(String::as_str).collect();
+        if !self.nodes.contains_key(start) || closed_nodes.contains(start) {
+            return;
+        }
+        let mut costs: HashMap<&str, f64> = HashMap::from([(start, 0.0)]);
+        let mut visited: HashSet<&str> = HashSet::new();
+        let mut open = BinaryHeap::from([AStarEntry {
+            node_id: start,
+            f_score: 0.0,
+        }]);
+        while let Some(AStarEntry { node_id, f_score }) = open.pop() {
+            if !visited.insert(node_id) {
+                continue;
+            }
+            if visit(node_id, f_score).is_break() {
+                return;
+            }
+            if node_id != start && !self.nodes.get(node_id).is_some_and(RouteNode::passable) {
+                continue;
+            }
+            for next in self.adjacency.get(node_id).into_iter().flatten() {
+                let to = next.node_id.as_str();
+                if closed_links.contains(next.link_id.as_str()) || closed_nodes.contains(to) {
+                    continue;
+                }
+                let cost = f_score + next.cost;
+                if costs.get(to).is_none_or(|known| cost < *known) {
+                    costs.insert(to, cost);
+                    open.push(AStarEntry {
+                        node_id: to,
+                        f_score: cost,
+                    });
+                }
+            }
+        }
     }
 
     /// What the cheapest path from each node to `goal` costs, as

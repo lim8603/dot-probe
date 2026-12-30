@@ -7,6 +7,11 @@ import {
   blockedWhy,
   causeState,
   hasRobot,
+  heldByRobot,
+  heldKeeper,
+  heldName,
+  heldOver,
+  heldSlot,
   heldBecause,
   heldCannotResume,
   heldEndsAs,
@@ -269,6 +274,45 @@ describe('held mission words', () => {
   it('knows a row without a robot', () => {
     expect(hasRobot(row({ robot_id: NIL_ROBOT }))).toBe(false);
     expect(hasRobot(row({}))).toBe(true);
+  });
+
+  it('keeps every held mission of a robot, and none of a row without one', () => {
+    const [first, second] = [row({ mission_id: 'm1', slot: 'A1' }), row({ mission_id: 'm2', slot: 'A2' })];
+    const other = row({ mission_id: 'm3', robot_id: 'r-other' });
+    const byRobot = heldByRobot([first, other, second, row({ robot_id: NIL_ROBOT })]);
+    expect(byRobot.get(first.robot_id)).toEqual([first, second]);
+    expect([...byRobot.keys()].sort()).toEqual([first.robot_id, 'r-other'].sort());
+  });
+
+  it('has a word on a slot settled by the holds of that slot and of one nobody knows', () => {
+    const [a1, a2, unknown] = [row({ slot: 'A1' }), row({ slot: 'A2' }), row({ slot: null })];
+    expect(heldOver([a1, a2, unknown], 'A1')).toEqual([a1, unknown]);
+    expect(heldOver([a2], 'A1')).toEqual([]);
+    expect(heldOver([a1, a2, unknown])).toEqual([a1, a2, unknown]);
+  });
+
+  it('names what keeps the robot standing while the list has it', () => {
+    const keeper = row({ mission_id: 'm1', external_id: 'WMS-1', slot: 'A1', cause: 'emergency_stop' });
+    const kept = row({ mission_id: 'm2', slot: 'A2', cause: 'emergency_stop', held_with: 'm1', kept_by: 'm1' });
+    expect(heldKeeper([kept, keeper], kept)).toBe(keeper);
+    expect(heldKeeper([kept, keeper], keeper)).toBeNull();
+    expect(heldKeeper([kept], kept)).toBeNull();
+    // Another may keep the robot since, and one held for its own cause may be kept as well.
+    const later = row({ mission_id: 'm3' });
+    expect(heldKeeper([kept, keeper, later], { ...kept, kept_by: 'm3' })).toBe(later);
+    expect(heldKeeper([keeper, later], { ...later, kept_by: 'm1' })).toBe(keeper);
+    expect(heldBecause(t, { ...later, kept_by: 'm1' })).toBe(ko.held.causes.task_failed);
+    // The cause it carries is that of the one it was held with, which would read as its own, once let go too.
+    const free = { ...kept, kept_by: null };
+    expect([heldKeeper([keeper, free], free), heldBecause(t, kept), heldBecause(t, free)]).toEqual([
+      null, ko.held.withAnother, ko.held.withAnother,
+    ]);
+    expect(heldName(t, keeper)).toBe(`WMS-1 · ${ko.held.inSlot.replace('{{slot}}', 'A1')} · ${ko.held.causes.emergency_stop}`);
+  });
+
+  it('names the slot of a held payload only where one is known', () => {
+    expect(heldSlot(t, row({ slot: 'A1' }))).toBe(ko.held.inSlot.replace('{{slot}}', 'A1'));
+    expect([heldSlot(t, row({ slot: null })), heldSlot(t, row({}))]).toEqual([null, null]);
   });
 
   it('reports the longest wait in whole minutes, or nothing without a clock', () => {

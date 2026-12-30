@@ -621,6 +621,287 @@ async fn taking_the_lease_waits_for_a_fenced_write_under_way() {
     assert_eq!(taken, Some(2));
 }
 
+/// A ledger with a lease held by the run it returns, and that run's fenced one.
+async fn held_ledger() -> Option<(Ledger, Ledger, Uuid)> {
+    let ledger = clean_ledger().await?;
+    let a = Uuid::new_v4();
+    ledger
+        .try_take_lease(a, "host-a", LONG, None)
+        .await
+        .unwrap();
+    let fenced = ledger.clone().with_retention_days(1).fenced_by(a);
+    Some((ledger, fenced, a))
+}
+
+/// Another run takes the lease from the one that holds it. Returns that run.
+async fn taken_over(ledger: &Ledger) -> Uuid {
+    let (b, seen) = (Uuid::new_v4(), renewals(ledger).await);
+    let taken = ledger.try_take_lease(b, "host-b", LONG, Some(seen)).await;
+    assert_eq!(taken.unwrap(), Some(2));
+    b
+}
+
+fn assert_refused(what: &str, answer: Result<(), sqlx::Error>) {
+    let refused = answer.expect_err(what).to_string();
+    assert!(refused.contains(NOT_THE_HOLDER), "{what}: {refused}");
+}
+
+async fn count(ledger: &Ledger, statement: &str, id: Uuid) -> i64 {
+    sqlx::query_scalar(statement)
+        .bind(id)
+        .fetch_one(ledger.pool())
+        .await
+        .unwrap()
+}
+
+async fn run_for(ledger: &Ledger, statement: &str, id: Uuid) {
+    sqlx::query(statement)
+        .bind(id)
+        .execute(ledger.pool())
+        .await
+        .unwrap();
+}
+
+/// What a sweep deletes is gone for good, by a retention period the new holder may have
+/// raised since.
+#[tokio::test]
+async fn a_run_that_lost_the_lease_deletes_nothing_past_its_keep() {
+    let _serial = SERIAL.lock().await;
+    let Some((ledger, fenced, _)) = held_ledger().await else {
+        return;
+    };
+    let admission = fenced
+        .record_order(&order("swept"), "simulator", "order_simulator", None)
+        .await
+        .unwrap();
+    let Admission::Recorded(id) = admission else {
+        panic!("a new order")
+    };
+    for statement in [
+        "UPDATE ledger.orders SET state = 'completed', finished_at = now() - interval '2 days' \
+          WHERE order_id = $1",
+        "INSERT INTO ledger.payload_moves \
+             (id, payload_id, kind, place_kind, order_id, at, counts, recorded_at) \
+         VALUES ($1, 'C-1', 'put_down', 'port', $1, now(), true, now() - interval '2 days')",
+        "INSERT INTO ledger.link_drops \
+             (robot_id, started_at, duration_ms, from_x, from_y, to_x, to_y) \
+         VALUES ($1, now() - interval '2 days', 1, 0, 0, 0, 0)",
+    ] {
+        run_for(&ledger, statement, id).await;
+    }
+
+    taken_over(&ledger).await;
+    let orders = fenced.prune_finished(1_000).await;
+    assert_refused("orders", orders.map(drop));
+    let lines = fenced.prune_payload_moves().await;
+    assert_refused("lines", lines.map(drop));
+    let signal = fenced.prune_signal(1).await;
+    assert_refused("the signal map", signal.map(drop));
+
+    for (table, key) in [
+        ("orders", "order_id"),
+        ("payload_moves", "id"),
+        ("link_drops", "robot_id"),
+    ] {
+        let held = format!("SELECT count(*) FROM ledger.{table} WHERE {key} = $1");
+        assert_eq!(count(&ledger, &held, id).await, 1, "{table}");
+        let clear = format!("DELETE FROM ledger.{table} WHERE {key} = $1");
+        run_for(&ledger, &clear, id).await;
+    }
+}
+
+/// What a run notes of itself tells the next boot who ran last, and how that ended.
+#[tokio::test]
+async fn a_run_that_lost_the_lease_notes_no_run() {
+    let _serial = SERIAL.lock().await;
+    let Some((ledger, fenced, a)) = held_ledger().await else {
+        return;
+    };
+    fenced.begin_run(a, "host-a", "0.0.0").await.unwrap();
+    assert!(fenced.beat(a).await.unwrap(), "the holder notes itself");
+
+    taken_over(&ledger).await;
+    let late = Uuid::new_v4();
+    let note = probe_fleet_server::ledger::ServiceNote {
+        serving_solution: Some("sol-1".to_owned()),
+        stop_state: None,
+        world_hash: None,
+        applied_policy: None,
+    };
+    let begun = fenced.begin_run(late, "host-a", "0.0.0").await;
+    assert_refused("a run", begun.map(drop));
+    let noted = fenced.note_service(a, &note).await;
+    assert_refused("a service", noted.map(drop));
+    assert_refused("a clean end", fenced.end_run(a).await);
+    assert!(!fenced.beat(a).await.unwrap(), "nor is it noted alive");
+
+    let begun = "SELECT count(*) FROM ledger.fleet_runs WHERE epoch = $1";
+    assert_eq!(count(&ledger, begun, late).await, 0);
+    let as_it_was = "SELECT count(*) FROM ledger.fleet_runs WHERE epoch = $1 AND NOT clean \
+                        AND stopped_at IS NULL AND serving_solution IS NULL";
+    assert_eq!(count(&ledger, as_it_was, a).await, 1);
+    run_for(&ledger, "DELETE FROM ledger.fleet_runs WHERE epoch = $1", a).await;
+}
+
+/// Each fleet of a pair may copy to a stream of its own: a row marked as copied by the one
+/// that lost the lease would never reach those who follow the other.
+#[tokio::test]
+async fn a_run_that_lost_the_lease_copies_no_event_to_its_stream() {
+    let _serial = SERIAL.lock().await;
+    let Some(ledger) = clean_ledger().await else {
+        return;
+    };
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    ledger
+        .try_take_lease(a, "host-a", LONG, None)
+        .await
+        .unwrap();
+    let fenced = ledger.clone().fenced_by(a);
+    let stream = std::sync::Arc::new(probe_event_stream::MemoryStream::default());
+    let copied = |id: Uuid| {
+        let id = id.to_string();
+        stream.snapshot().iter().any(|e| e.payload.contains(&id))
+    };
+    let taken_in = async |ledger: &Ledger, tag: &str| {
+        let admission = ledger
+            .record_order(&order(tag), "simulator", "order_simulator", None)
+            .await
+            .unwrap();
+        let Admission::Recorded(id) = admission else {
+            panic!("a new order")
+        };
+        id
+    };
+    let _lag = probe_fleet_server::ledger_stream::spawn(
+        tokio::sync::watch::channel(Some(fenced.clone())).1,
+        stream.clone(),
+        LONG,
+    );
+    // Another suite's relay may take the row first, so more than one is tried.
+    let until_copied = async {
+        loop {
+            let taken = taken_in(&fenced, "copied").await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if copied(taken) {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), until_copied)
+        .await
+        .expect("the holder copies");
+
+    let seen = renewals(&ledger).await;
+    ledger
+        .try_take_lease(b, "host-b", LONG, Some(seen))
+        .await
+        .unwrap();
+    // A round that read its rows before the lease went may still publish them.
+    tokio::time::sleep(probe_fleet_server::ledger_stream::POLL * 2).await;
+    let later = taken_in(&ledger.clone().fenced_by(b), "later").await;
+    tokio::time::sleep(probe_fleet_server::ledger_stream::POLL * 5).await;
+    assert!(!copied(later), "copied under another's lease");
+}
+
+/// A withdrawal, or an order sent again, waits for the batch that has its row. The lease's
+/// renewal is not to wait with it: the lease would run out for that.
+#[tokio::test]
+async fn a_write_that_waits_for_a_row_does_not_hold_the_lease_up() {
+    let _serial = SERIAL.lock().await;
+    let Some(ledger) = clean_ledger().await else {
+        return;
+    };
+    let a = Uuid::new_v4();
+    ledger
+        .try_take_lease(a, "host-a", LONG, None)
+        .await
+        .unwrap();
+    let fenced = ledger.clone().fenced_by(a);
+    let held = order("busy");
+    fenced
+        .record_order(&held, "simulator", "order_simulator", None)
+        .await
+        .unwrap();
+    let mut batch = ledger.pool().begin().await.unwrap();
+    sqlx::query("DELETE FROM ledger.orders WHERE external_id = $1")
+        .bind(&held.external_id)
+        .execute(&mut *batch)
+        .await
+        .unwrap();
+    let withdrawn = {
+        let (fenced, id) = (fenced.clone(), held.external_id.clone());
+        tokio::spawn(async move { fenced.record_withdrawal("simulator", &id, "").await })
+    };
+    let sent_again = {
+        let (fenced, held) = (fenced.clone(), held.clone());
+        tokio::spawn(async move {
+            fenced
+                .record_order(&held, "simulator", "order_simulator", None)
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!withdrawn.is_finished() && !sent_again.is_finished());
+    let renewed = tokio::time::timeout(Duration::from_secs(2), ledger.renew_lease(a, LONG)).await;
+    batch.rollback().await.unwrap();
+    assert!(
+        renewed.expect("the lease is renewed meanwhile").unwrap(),
+        "still a's"
+    );
+    assert_eq!(withdrawn.await.unwrap().unwrap(), Withdrawal::Recorded);
+    assert!(matches!(
+        sent_again.await.unwrap().unwrap(),
+        Admission::Resubmitted { .. }
+    ));
+}
+
+/// An order sent again that waited for its row while the lease went to another run is that
+/// run's to answer: taken for one held here, it would be run by both.
+#[tokio::test]
+async fn an_order_sent_again_is_not_answered_once_the_lease_is_anothers() {
+    let _serial = SERIAL.lock().await;
+    let Some(ledger) = clean_ledger().await else {
+        return;
+    };
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    let taken = ledger.try_take_lease(a, "host-a", LONG, None).await;
+    assert!(taken.unwrap().is_some());
+    let fenced = ledger.clone().fenced_by(a);
+    let held = order("busy");
+    let first = fenced.record_order(&held, "simulator", "order_simulator", None);
+    first.await.unwrap();
+    let mut other = held.clone();
+    other.payload_id = Some("P-2".to_owned());
+
+    let mut batch = ledger.pool().begin().await.unwrap();
+    sqlx::query("DELETE FROM ledger.orders WHERE external_id = $1")
+        .bind(&held.external_id)
+        .execute(&mut *batch)
+        .await
+        .unwrap();
+    let sent_again = [held, other].map(|order| {
+        let fenced = fenced.clone();
+        tokio::spawn(async move {
+            let again = fenced.record_order(&order, "simulator", "order_simulator", None);
+            again.await
+        })
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(sent_again.iter().all(|again| !again.is_finished()));
+    let seen = renewals(&ledger).await;
+    let taken = ledger.try_take_lease(b, "host-b", LONG, Some(seen)).await;
+    assert!(taken.unwrap().is_some());
+    batch.rollback().await.unwrap();
+    for again in sent_again {
+        let answer = again.await.unwrap();
+        let refused = answer.expect_err("the lease is another's");
+        assert!(
+            probe_fleet_server::ledger::not_the_holder(&refused),
+            "{refused}"
+        );
+    }
+}
+
 /// A standby whose ledger takes no write cannot take a lease that lapsed: it says so
 /// once, and again that it stands by once the lease is renewed after all.
 #[tokio::test]

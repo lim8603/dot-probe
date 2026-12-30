@@ -6,8 +6,6 @@ import {
   Checkbox,
   Chip,
   FormControlLabel,
-  Radio,
-  RadioGroup,
   Stack,
   TextField,
   Tooltip,
@@ -21,6 +19,7 @@ import EmptyState from '../../components/EmptyState';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { fontFamily, fs } from '../../theme/tokens';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
+import ChoiceCards from './ChoiceCards';
 import EnterPayloadIdDialog from './EnterPayloadIdDialog';
 import { endsAtDestination, plannedNode, standPlaces } from './fleetPlaces';
 import { localShort } from './fleetRewind';
@@ -35,9 +34,12 @@ import {
   heldEndsAs,
   heldEndsAtHome,
   heldGrounds,
+  heldKeeper,
   heldMinutes,
+  heldName,
   heldOutcome,
   heldPlace,
+  heldSlot,
   notPutAwayWhy,
   resumeEnds,
   resumeNext,
@@ -148,6 +150,7 @@ export function HeldList({
           const blocked = blockedWhy(t, row);
           const notPutAway = notPutAwayWhy(t, row);
           const placeFirst = saysPlaceFirst(row);
+          const keeper = heldKeeper(held, row);
           // Before its payload is placed there is no cause to clear first.
           const cause = placeFirst ? null : causeState(row);
           return (
@@ -205,6 +208,17 @@ export function HeldList({
                     </Stack>
                   )}
                 </Stack>
+                {keeper && (
+                  <>
+                    <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint', alignSelf: 'start' }}>{t('held.keeper.label')}</Typography>
+                    <Typography
+                      data-held-keeper={keeper.mission_id}
+                      sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.warningText', overflowWrap: 'anywhere' }}
+                    >
+                      {heldName(t, keeper)}
+                    </Typography>
+                  </>
+                )}
                 {refused && (
                   <>
                     <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint', alignSelf: 'start' }}>{t('held.refused.label')}</Typography>
@@ -226,6 +240,14 @@ export function HeldList({
                     <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint', alignSelf: 'start' }}>{t('held.notPutAway.label')}</Typography>
                     <Typography data-held-not-put-away sx={{ fontSize: fs.help, fontWeight: 600, overflowWrap: 'anywhere' }}>
                       {notPutAway}
+                    </Typography>
+                  </>
+                )}
+                {row.slot && (
+                  <>
+                    <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('held.slot')}</Typography>
+                    <Typography data-held-slot sx={{ fontSize: fs.help, fontWeight: 600, overflowWrap: 'anywhere' }}>
+                      {row.slot}
                     </Typography>
                   </>
                 )}
@@ -317,8 +339,9 @@ export function HeldList({
                     <Button
                       fullWidth
                       size="small"
-                      variant={awaitsId ? 'outlined' : 'contained'}
-                      color={awaitsId ? 'inherit' : 'primary'}
+                      // Not the act to take first where another is.
+                      variant={awaitsId || keeper ? 'outlined' : 'contained'}
+                      color={awaitsId || keeper ? 'inherit' : 'primary'}
                       disabled={!row.can_resume}
                       data-held-resume
                       onClick={(e) => {
@@ -338,6 +361,7 @@ export function HeldList({
       {dialog?.kind === 'resume' && (
         <ResumeHeldDialog
           row={dialog.row}
+          keeper={heldKeeper(held, dialog.row)}
           robot={hasRobot(dialog.row) ? robotOf(dialog.row) : null}
           destination={destinationOf(dialog.row.order_id)}
           changed={changedDestinationOf(dialog.row.order_id) !== null}
@@ -370,6 +394,7 @@ export function HeldList({
       {dialog?.kind === 'redirect' && (
         <RedirectHeldDialog
           row={dialog.row}
+          keeper={heldKeeper(held, dialog.row)}
           robot={robotOf(dialog.row)}
           destination={destinationOf(dialog.row.order_id)}
           wallNowMs={wallNowMs}
@@ -529,9 +554,9 @@ function PayloadGrounds({ row, wallNowMs }: { row: HeldMission; wallNowMs: numbe
   );
 }
 
-/** The dialog subtitle: which order, which robot, why it stopped. */
+/** The dialog subtitle: which order, which robot and slot of it, why it stopped. */
 function heldSubtitle(t: FleetT, row: HeldMission, robot: string): string {
-  return [row.external_id, robot, heldBecause(t, row)].join(' · ');
+  return [row.external_id, robot, heldSlot(t, row), heldBecause(t, row)].filter(Boolean).join(' · ');
 }
 
 /**
@@ -549,6 +574,7 @@ function heldSubtitle(t: FleetT, row: HeldMission, robot: string): string {
  */
 function ResumeHeldDialog({
   row,
+  keeper,
   robot,
   destination,
   changed,
@@ -558,6 +584,8 @@ function ResumeHeldDialog({
   onResume,
 }: {
   row: HeldMission;
+  /** The held mission that keeps the robot standing; the fleet refuses this one before it. */
+  keeper: HeldMission | null;
   /** Display name, or null when no robot is bound. */
   robot: string | null;
   /** Where the order goes now, which the upstream may have changed; null when the frame has it no more. */
@@ -581,7 +609,8 @@ function ResumeHeldDialog({
   const placeFirst = saysPlaceFirst(row);
   const refused = refusedWhy(t, row);
   const blocked = blockedWhy(t, row);
-  const overrides = !placeFirst && causeState(row) === 'stands';
+  // One held for a word on its payload has no cause of its own to clear, and may be kept by another all the same.
+  const overrides = keeper !== null || (!placeFirst && causeState(row) === 'stands');
   const why =
     step !== null && found === null ? t('held.pickWhere') : midway && !cleared ? t('held.clearedFirst') : null;
   // Withdrawn or overdue, it resumes only to a place the upstream has named since, and ends as that says.
@@ -631,7 +660,8 @@ function ResumeHeldDialog({
       )}
       <PayloadGrounds row={row} wallNowMs={wallNowMs} />
       {step ? (
-        <WhereChoice
+        <ChoiceCards
+          question={t('held.settleQuestion')}
           mark="data-resume-option"
           value={found}
           onChange={setFound}
@@ -664,7 +694,9 @@ function ResumeHeldDialog({
       )}
       {overrides && (
         <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-held-cause-active>
-          {t('held.causeStillActive', { cause: heldBecause(t, row) })}
+          {keeper
+            ? t('held.keeper.first', { order: heldName(t, keeper) })
+            : t('held.causeStillActive', { cause: heldBecause(t, row) })}
         </Alert>
       )}
       {midway && (
@@ -692,6 +724,7 @@ const SUGGESTED_PLACES = 6;
  */
 function RedirectHeldDialog({
   row,
+  keeper,
   robot,
   destination,
   wallNowMs,
@@ -700,6 +733,8 @@ function RedirectHeldDialog({
   onRedirect,
 }: {
   row: HeldMission;
+  /** The held mission that keeps the robot standing; the fleet refuses this one before it. */
+  keeper: HeldMission | null;
   robot: string;
   /** The order's own destination; null when the live frame no longer carries the order. */
   destination: string | null;
@@ -764,6 +799,11 @@ function RedirectHeldDialog({
       submitWhy={why ?? undefined}
       banner={error ? <Alert severity="error" sx={{ mb: 2 }}>{t('held.failed', { reason: error })}</Alert> : undefined}
     >
+      {keeper && (
+        <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-redirect-keeper>
+          {t('held.keeper.first', { order: heldName(t, keeper) })}
+        </Alert>
+      )}
       <PayloadGrounds row={row} wallNowMs={wallNowMs} />
       {wrong && (
         <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-redirect-wrong>
@@ -819,77 +859,6 @@ function RedirectHeldDialog({
         </Stack>
       )}
     </FormDialogFrame>
-  );
-}
-
-/**
- * Asks where the payload is now: a few choices, each with what follows from it at the row's end.
- * `mark` is the data attribute that carries a row's value.
- */
-function WhereChoice<V extends string>({
-  mark,
-  value,
-  onChange,
-  options,
-}: {
-  mark: `data-${string}`;
-  value: V | null;
-  onChange: (value: V) => void;
-  options: Array<{ value: V; label: string; note: string }>;
-}) {
-  const { t } = useTranslation('fleet');
-  const theme = useTheme();
-  return (
-    <>
-      <Typography sx={{ fontSize: fs.label, fontWeight: 700 }}>{t('held.settleQuestion')}</Typography>
-      <RadioGroup
-        aria-label={t('held.settleQuestion')}
-        value={value ?? ''}
-        onChange={(e) => onChange(e.target.value as V)}
-        sx={{ gap: 0.75 }}
-      >
-        {options.map((option) => {
-          const chosen = value === option.value;
-          return (
-            <FormControlLabel
-              key={option.value}
-              value={option.value}
-              {...{ [mark]: option.value }}
-              control={<Radio size="small" />}
-              label={
-                <Stack direction="row" alignItems="center" spacing={1.25} sx={{ width: '100%' }}>
-                  <Typography sx={{ flex: 'none', fontSize: fs.body, fontWeight: chosen ? 700 : 500 }}>
-                    {option.label}
-                  </Typography>
-                  {/* It may name a place, whose id can be long. */}
-                  <Typography
-                    sx={{
-                      flex: 1,
-                      minWidth: 0,
-                      textAlign: 'right',
-                      fontSize: fs.help,
-                      color: 'text.secondary',
-                      overflowWrap: 'anywhere',
-                    }}
-                  >
-                    {option.note}
-                  </Typography>
-                </Stack>
-              }
-              slotProps={{ typography: { component: 'div', sx: { flex: 1, minWidth: 0 } } }}
-              sx={{
-                m: 0,
-                pr: 1.5,
-                borderRadius: 1.5,
-                border: '1px solid',
-                borderColor: chosen ? 'primary.main' : 'divider',
-                bgcolor: chosen ? alpha(theme.palette.primary.main, 0.08) : 'transparent',
-              }}
-            />
-          );
-        })}
-      </RadioGroup>
-    </>
   );
 }
 
@@ -973,7 +942,8 @@ function SettleDialog({
           {notice}
         </Alert>
       )}
-      <WhereChoice
+      <ChoiceCards
+        question={t('held.settleQuestion')}
         mark="data-settle-option"
         value={choice}
         onChange={setChoice}

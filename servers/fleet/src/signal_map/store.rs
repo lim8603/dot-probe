@@ -13,7 +13,7 @@ use super::{
     CellSum, GATHERED_LIMIT, QUALITY_STEPS, RowKey, SIGNAL_STEPS, SignalMedium, Tally, Zone,
     day_of, day_start_ms,
 };
-use crate::ledger::Ledger;
+use crate::ledger::{Ledger, text_without_nul};
 
 /// How the signal map is kept, as the host sets it for a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,7 +154,7 @@ impl Ledger {
                 .iter()
                 .map(|(key, row)| {
                     serde_json::json!({
-                        "map_id": &*key.map,
+                        "map_id": text_without_nul(&key.map),
                         "day": key.day,
                         "medium": key.medium.as_str(),
                         "cx": key.cell.0,
@@ -347,7 +347,8 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// Any database error; what was deleted before it stays deleted.
+    /// Any database error, or [`NOT_THE_HOLDER`](crate::ledger::NOT_THE_HOLDER) on a fenced
+    /// ledger whose lease is another run's; what was deleted before it stays deleted.
     pub async fn prune_signal(&self, keep_days: u32) -> Result<(u64, u64), sqlx::Error> {
         let mut gone = [0, 0];
         let statements = [
@@ -360,12 +361,14 @@ impl Ledger {
         ];
         for (gone, statement) in gone.iter_mut().zip(statements) {
             loop {
+                let mut tx = self.begin_fenced().await?;
                 let deleted = sqlx::query(statement)
                     .bind(i32::try_from(keep_days).unwrap_or(i32::MAX))
                     .bind(PRUNED_AT_ONCE)
-                    .execute(self.pool())
+                    .execute(&mut *tx)
                     .await?
                     .rows_affected();
+                self.commit_fenced(tx).await?;
                 *gone += deleted;
                 if deleted < PRUNED_AT_ONCE.unsigned_abs() {
                     break;

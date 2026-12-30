@@ -173,6 +173,7 @@ fn the_slot_of_the_drop_is_asked_and_no_other() {
                 enabled: true,
                 body_offset: None,
                 transfer_mrad: Vec::new(),
+                accepts: Vec::new(),
             };
             let carrier = Carrier {
                 slots: vec![slot("A1"), slot("A2")],

@@ -381,7 +381,7 @@ impl FleetCore {
         if let Some(robot) = robot
             && !inputs.iter().any(|i| i.robot_id == robot)
         {
-            self.clear_route(robot);
+            self.end_route_of(robot, mission);
         }
         if self.give_again(mission, EndReason::RestoredUnclaimed) {
             return;

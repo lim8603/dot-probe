@@ -33,12 +33,14 @@ use probe_traffic_basic::BasicTrafficManager;
 use probe_world::{Polygon, RouteLink};
 
 use super::tests::{handed_over, input, link, nav_mission_to, node, square_zone, two_way};
+use super::tests::{named_off, off_at};
 use super::*;
 use crate::site_policy::SpeedCapMode;
 use speed::Rolling;
 
 mod let_on_beside;
 mod seed;
+mod shut_links;
 mod speed;
 mod two_ways;
 
@@ -428,6 +430,11 @@ struct Scene {
     sent: Vec<(&'static str, Vec<&'static str>)>,
     /// Those of [`Self::sent`] on a move to a wait node, not work.
     to_wait: Vec<&'static str>,
+    /// Those of [`Self::sent`] on their way to a charger, not work.
+    to_charge: Vec<&'static str>,
+    /// The cancels that do not reach their robot, each by the robot and which of those the
+    /// fleet sends it, from 1.
+    unheard: Vec<(&'static str, u32)>,
     /// The robots that stand faulted, each from one tick to short of another.
     faulted: Vec<(&'static str, (u32, u32))>,
     /// What those stand on.
@@ -451,6 +458,26 @@ struct Scene {
     models: Vec<(&'static str, &'static str)>,
     /// The robots that stand at no node, each with where (m).
     off_nodes: Vec<(&'static str, (f64, f64))>,
+    /// The nodes with a port, which work there names in place of the node.
+    ports: Vec<&'static str>,
+}
+
+/// The port at `node`.
+fn port_at(node: &str) -> probe_world::Port {
+    probe_world::Port {
+        enabled: true,
+        id: format!("port {node}"),
+        label: None,
+        node_id: node.to_owned(),
+        level: None,
+        direction: probe_world::PortDirection::default(),
+        equip_id: None,
+        direct_comm: None,
+        comm_id: None,
+        workspace: None,
+        contact_offset: None,
+        senses_payload: false,
+    }
 }
 
 impl Scene {
@@ -465,6 +492,9 @@ impl Scene {
             reroute_after_ms: 0,
             sent: Vec::new(),
             to_wait: Vec::new(),
+            to_charge: Vec::new(),
+            unheard: Vec::new(),
+            ports: Vec::new(),
             faulted: Vec::new(),
             down_on: Down::Fault,
             laden: Vec::new(),
@@ -515,11 +545,31 @@ impl Scene {
         self
     }
 
+    /// The scene with a port at `node`: work sent there is sent to the port.
+    fn with_port_at(mut self, node: &'static str) -> Self {
+        self.ports.push(node);
+        self
+    }
+
     /// [`Self::sent`] with the robot on a move to the wait node `route` ends at.
     fn sent_to_wait(self, name: &'static str, route: &[&'static str]) -> Self {
         let mut scene = self.sent(name, route);
         scene.to_wait.push(name);
         scene
+    }
+
+    /// [`Self::sent`] with the robot on its way to a charger by the node `route` ends at.
+    fn sent_to_charge(self, name: &'static str, route: &[&'static str]) -> Self {
+        let mut scene = self.sent(name, route);
+        scene.to_charge.push(name);
+        scene
+    }
+
+    /// The cancel numbered `which` of those the fleet sends the robot, from 1, does not reach
+    /// it; whole-tick runs only.
+    fn not_hearing(mut self, name: &'static str, which: u32) -> Self {
+        self.unheard.push((name, which));
+        self
     }
 
     /// A robot that stands faulted where it is from tick `from` to short of
@@ -594,6 +644,17 @@ impl Scene {
         core.site.laden_yield = self.laden_yield;
         core.site.give_way_to = self.give_way_to;
         core.site.speed_cap = self.speed_cap;
+        let places = self.places();
+        let to_charge = |name: &&str| self.to_charge.contains(name);
+        for (_, route) in self.sent.iter().filter(|(name, _)| to_charge(name)) {
+            let by = route.last().expect("a route");
+            let stub = probe_charger::StubCharger::new(format!("C{by}"), places[*by], 7_000.0);
+            core = core.with_charger(Box::new(stub));
+        }
+        if !self.ports.is_empty() {
+            let ports: Vec<_> = self.ports.iter().map(|node| port_at(node)).collect();
+            core.set_world_with_ports(self.graph.clone(), self.zones.clone(), &ports);
+        }
         core
     }
 
@@ -755,6 +816,7 @@ impl Scene {
         let mut orders = self.orders.clone();
         let mut waiting: HashMap<Uuid, &'static str> = HashMap::new();
         let mut outcome = Outcome::default();
+        let mut cancels = HashMap::new();
         let mut quiet = 0;
         // A faulted robot is one to go round only once it has stood a while.
         let patience = if self.faulted.is_empty() {
@@ -796,7 +858,11 @@ impl Scene {
                 }
             }
             for verdict in &decision.interrupts {
-                outcome.deliver(&mut bots, verdict);
+                if self.goes_unheard(&bots, verdict, &mut cancels) {
+                    core.interrupt_undelivered(verdict.robot_id, &verdict.interrupt);
+                } else {
+                    outcome.deliver(&mut bots, verdict);
+                }
             }
             outcome.note_shadow_held(&core, &bots);
             core.finish_tick();
@@ -818,7 +884,13 @@ impl Scene {
             }
             quiet = if moved { 0 } else { quiet + 1 };
             let all_in = orders.is_empty() && bots.iter().all(|bot| bot.from <= tick);
-            let standing = bots.iter().all(|bot| bot.drive.is_none());
+            // Between a move let go and the same move sent again its robot has none to drive.
+            let to_go = |bot: &Bot| {
+                self.to_wait.contains(&bot.name) && core.wait_moves.contains_key(&bot.id)
+                    || self.to_charge.contains(&bot.name)
+                        && core.charge_assignments.contains_key(&bot.id)
+            };
+            let standing = bots.iter().all(|bot| bot.drive.is_none() && !to_go(bot));
             if all_in && ((waiting.is_empty() && standing) || quiet >= patience) {
                 break;
             }
@@ -839,6 +911,23 @@ impl Scene {
         outcome.note_changes(&core, &bots);
         outcome.note_cases(&core, &bots);
         outcome
+    }
+
+    /// Whether `sent` is a cancel that does not reach its robot of `bots`, `cancels` being how
+    /// many the fleet has sent each.
+    fn goes_unheard(
+        &self,
+        bots: &[Bot],
+        sent: &InterruptIntent,
+        cancels: &mut HashMap<Uuid, u32>,
+    ) -> bool {
+        let bot = bots.iter().find(|bot| bot.id == sent.robot_id);
+        let (Some(bot), Interrupt::CancelTask { .. }) = (bot, &sent.interrupt) else {
+            return false;
+        };
+        let which = cancels.entry(bot.id).or_default();
+        *which += 1;
+        self.unheard.contains(&(bot.name, *which))
     }
 
     /// Before a whole-tick run: tells the fleet of the laden robots, and sends
@@ -862,7 +951,13 @@ impl Scene {
                 .expect("a robot");
             let target = route.last().expect("a route");
             let to_wait = self.to_wait.contains(name);
-            let task = if to_wait {
+            let to_charge = self.to_charge.contains(name);
+            let task = if to_charge {
+                let task = Uuid::new_v4();
+                core.charge_assignments
+                    .insert(bot.id, charge_trip(task, target));
+                task
+            } else if to_wait {
                 let task = Uuid::new_v4();
                 let node = (*target).to_owned();
                 let wait = ParkMove {
@@ -875,7 +970,8 @@ impl Scene {
                 core.wait_moves.insert(bot.id, wait);
                 task
             } else {
-                let (mission, task) = nav_mission_to(target);
+                let port = self.ports.contains(target).then(|| port_at(target).id);
+                let (mission, task) = nav_mission_to(port.as_deref().unwrap_or(target));
                 core.submit_mission(mission).expect("an order");
                 task
             };
@@ -905,7 +1001,7 @@ impl Scene {
                 released: 0,
                 cancelled: false,
             });
-            if !to_wait {
+            if !to_wait && !to_charge {
                 waiting.insert(task, name);
             }
         }
@@ -2654,7 +2750,7 @@ fn stale_way_round() {
         (0.0, 0.0),
     );
     core.confirm_dispatch(task, robot);
-    core.reroutes.insert(task, BTreeSet::from(["O".to_owned()]));
+    core.reroutes.insert(task, off_at(&["O"]));
     core.node_waits.insert(
         robot,
         NodeWait {
@@ -2673,10 +2769,7 @@ fn stale_way_round() {
             .any(|i| i.robot_id == robot && i.interrupt == Interrupt::CancelTask { task_id: task }),
         "{sent:?}"
     );
-    assert_eq!(
-        core.reroute_cancels.get(&task),
-        Some(&BTreeSet::from(["E2".to_owned()]))
-    );
+    assert_eq!(core.reroute_cancels.get(&task), Some(&off_at(&["E2"])));
 }
 
 /// A line `P` to `E` to `G`, and a dock off `E`: its contact node `D`, with a
@@ -3407,10 +3500,7 @@ fn a_way_round_a_robot_in_a_dock_keeps_off_the_entry_node() {
             .any(|i| i.robot_id == round && i.interrupt == Interrupt::CancelTask { task_id: task }),
         "{sent:?}"
     );
-    assert_eq!(
-        core.reroute_cancels.get(&task),
-        Some(&BTreeSet::from(["D".to_owned(), "E".to_owned()]))
-    );
+    assert_eq!(core.reroute_cancels.get(&task), Some(&off_at(&["D", "E"])));
 }
 
 /// The robot in the dock at `D` of
@@ -3986,7 +4076,7 @@ fn a_ring_of_moves_to_wait_nodes_is_sent_round() {
 }
 
 /// A charge cycle on its way to a charger by `node`, driven as `task`.
-fn charge_trip(task: Uuid, node: &str) -> ChargeAssignment {
+pub(super) fn charge_trip(task: Uuid, node: &str) -> ChargeAssignment {
     ChargeAssignment {
         charger: ChargerId(format!("C{node}")),
         stage: ChargeStage::EnRoute,
@@ -4301,7 +4391,7 @@ fn a_charge_trip_facing_a_laden_robot_with_no_way_round_gives_way() {
     assert!(
         core.reroutes
             .get(&aside.task)
-            .is_some_and(|off| off.contains("E2")),
+            .is_some_and(|off| off.is_superset(&off_at(&["E2"]))),
         "keeping off the node B stands at: {:?}",
         core.reroutes.get(&aside.task)
     );
@@ -4378,7 +4468,7 @@ fn a_move_to_a_wait_node_facing_a_laden_robot_with_no_way_round_gives_way() {
     assert!(
         core.reroutes
             .get(&aside.task)
-            .is_some_and(|off| off.contains("E2")),
+            .is_some_and(|off| off.is_superset(&off_at(&["E2"]))),
         "{:?}",
         core.reroutes.get(&aside.task)
     );
@@ -4520,8 +4610,7 @@ fn an_undelivered_stop_of_an_ended_move_keeps_the_course_change() {
             ["a", "b", "Ta"].map(str::to_owned).to_vec(),
             at.position,
         );
-        core.reroute_cancels
-            .insert(old, BTreeSet::from(["b".to_owned()]));
+        core.reroute_cancels.insert(old, off_at(&["b"]));
         core.note_course_change(&at, Some(old));
         core.apply_robot_event(&RobotTaskEvent::TaskFailed {
             robot_id: robot,

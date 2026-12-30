@@ -235,14 +235,10 @@ fn host(tag: &str) -> Host {
     }
 }
 
-async fn free_port() -> u16 {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind");
-    let port = listener.local_addr().expect("addr").port();
-    drop(listener);
-    port
-}
+#[path = "support/port.rs"]
+mod port;
+
+use port::free_port;
 
 // --- tests ------------------------------------------------------------------
 
@@ -250,7 +246,7 @@ async fn free_port() -> u16 {
 #[tokio::test]
 async fn a_signed_release_unpacks_starts_and_answers_before_it_counts_as_installed() {
     let host = host("through");
-    let port = free_port().await;
+    let port = free_port();
     let release_id = stage(&host.store, "1.0.0", &release_zip(port));
     let (tx, drain) = sink();
 
@@ -302,7 +298,7 @@ async fn a_signed_release_unpacks_starts_and_answers_before_it_counts_as_install
 #[tokio::test]
 async fn the_fleet_cannot_vouch_for_a_host_it_has_never_seen() {
     let host = host("first-install");
-    let port = free_port().await;
+    let port = free_port();
     let release_id = stage(&host.store, "1.0.0", &release_zip(port));
     let (tx, drain) = sink();
 
@@ -366,7 +362,7 @@ async fn work_begun_while_unpacking_holds_the_install() {
         &format!("http://127.0.0.1:{asked}"),
     )
     .expect("peer endpoint");
-    let port = free_port().await;
+    let port = free_port();
     let release_id = stage(&host.store, "1.0.0", &release_zip(port));
     let (tx, drain) = sink();
 
@@ -479,7 +475,7 @@ async fn an_entry_that_escapes_the_install_directory_stops_the_install() {
 #[tokio::test]
 async fn a_version_that_cannot_start_is_rolled_back_to_the_one_that_could() {
     let host = host("rollback");
-    let port = free_port().await;
+    let port = free_port();
     let first = stage(&host.store, "1.0.0", &release_zip(port));
     let (tx, drain) = sink();
     install::run(
@@ -565,7 +561,7 @@ async fn a_version_that_cannot_start_is_rolled_back_to_the_one_that_could() {
 #[tokio::test]
 async fn a_requested_rollback_returns_to_the_previous_version() {
     let host = host("requested");
-    let port = free_port().await;
+    let port = free_port();
     for version in ["1.0.0", "2.0.0"] {
         let release_id = stage(&host.store, version, &release_zip(port));
         let (tx, drain) = sink();
@@ -626,7 +622,7 @@ async fn a_requested_rollback_returns_to_the_previous_version() {
 #[tokio::test]
 async fn an_update_without_instance_values_keeps_the_hosts() {
     let host = host("keep-values");
-    let port = free_port().await;
+    let port = free_port();
     for (version, values) in [("1.0.0", true), ("2.0.0", false)] {
         let release_id = stage(&host.store, version, &release_zip(port));
         let mut command = command(&release_id, pb::SafetyBasis::HumanAtSite, port);
@@ -668,7 +664,7 @@ async fn an_update_without_instance_values_keeps_the_hosts() {
 #[tokio::test]
 async fn reinstalling_the_current_version_is_refused_and_leaves_it_running() {
     let host = host("same-version");
-    let port = free_port().await;
+    let port = free_port();
     let first = stage(&host.store, "1.0.0", &release_zip(port));
     let (tx, drain) = sink();
     install::run(
@@ -833,7 +829,7 @@ async fn said(path: &Path) -> String {
 #[tokio::test]
 async fn an_override_is_laid_over_the_hosts_values() {
     let host = host("override");
-    let port = free_port().await.to_string();
+    let port = free_port().to_string();
     let out = temp("override-said").join("said");
     let at = out.to_string_lossy().into_owned();
     let release = release_zip(port.parse().unwrap());
@@ -872,7 +868,7 @@ async fn an_override_is_laid_over_the_hosts_values() {
 #[tokio::test]
 async fn the_current_version_is_started_again_on_a_changed_value() {
     let host = host("override-same");
-    let port = free_port().await.to_string();
+    let port = free_port().to_string();
     let out = temp("override-same-said").join("said");
     let at = out.to_string_lossy().into_owned();
     let release = release_zip(port.parse().unwrap());
@@ -910,7 +906,7 @@ async fn the_current_version_is_started_again_on_a_changed_value() {
 #[tokio::test]
 async fn a_failed_install_goes_back_to_the_values_before_its_overrides() {
     let host = host("override-back");
-    let port = free_port().await.to_string();
+    let port = free_port().to_string();
     let out = temp("override-back-said").join("said");
     let at = out.to_string_lossy().into_owned();
     let release = release_zip(port.parse().unwrap());
@@ -956,7 +952,7 @@ async fn a_failed_install_goes_back_to_the_values_before_its_overrides() {
 #[tokio::test]
 async fn a_failed_install_leaves_a_stopped_program_stopped() {
     let host = host("stopped-back");
-    let port = free_port().await.to_string();
+    let port = free_port().to_string();
     let out = temp("stopped-back-said").join("said");
     let at = out.to_string_lossy().into_owned();
     let release = release_zip(port.parse().unwrap());
@@ -996,7 +992,7 @@ fn runs(pid: u32) -> bool {
 
 /// Version 1.0.0 of the program running on `off`: its port and its release.
 async fn running_on_off(host: &Host) -> (String, String) {
-    let port = free_port().await.to_string();
+    let port = free_port().to_string();
     let id = stage(&host.store, "1.0.0", &release_zip(port.parse().unwrap()));
     let values = [(PORT_ENV, port.as_str()), (SET_ENV, "off")];
     let (ended, _) = install_with(host, &id, &values, &[]).await;

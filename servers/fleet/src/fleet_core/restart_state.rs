@@ -15,12 +15,13 @@ use probe_fleet_interface::EquipmentStep;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::keep_off::{links_of, nodes_of, off_links, off_nodes};
 use super::traffic::{said_next_for, stands_still};
 use super::uncommanded::Stray;
 use super::{
     ChargeAssignment, ChargeStage, ChargeWait, DOOR_LEFT_OPEN_CODE, DOORS_LEFT_SEEN_CAP, FleetCore,
-    GiveWay, HeldForLedger, NODE_AT_SLACK_M, ParkMove, RobotInput, SocJump, TaskState, TripWatch,
-    UnheardWay,
+    GiveWay, HeldForLedger, LinkKey, NODE_AT_SLACK_M, ParkMove, RobotInput, SocJump, TaskState,
+    TripWatch, UnheardWay,
 };
 use crate::drive_shadow::ON_LINK_M;
 use crate::persist::FleetStateRow;
@@ -216,15 +217,29 @@ struct CancelMarks {
     /// To offer the drive again, taken back from behind idle robots.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     take_back: BTreeSet<Uuid>,
-    /// To send the task round robots in its way, with the nodes to keep off.
+    /// To send the task round robots in its way, with the nodes to keep off: each such
+    /// task, also one that keeps off links alone. A fleet that knows of no links to keep off
+    /// goes by this.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     reroute: BTreeMap<Uuid, BTreeSet<String>>,
+    /// The links the tasks of `reroute` are to keep off, for those that are to keep off any.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    reroute_links: BTreeMap<Uuid, BTreeSet<LinkKey>>,
     /// To make the robot give way, with where it moves.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    give_way: BTreeMap<Uuid, GiveWay>,
+    give_way: BTreeMap<Uuid, KeptGiveWay>,
     /// To steer the task off a link switched off under it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     switched_off: BTreeSet<Uuid>,
+}
+
+/// A [`GiveWay`] as it is kept, the nodes and the links it keeps off apart.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct KeptGiveWay {
+    node: String,
+    off: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    off_links: BTreeSet<LinkKey>,
 }
 
 /// The fleet's own moves of one robot: its charge cycle, its move before a
@@ -766,13 +781,22 @@ impl FleetCore {
         for (task, off) in &self.reroute_cancels {
             if let Some(robot) = self.cancel_robot(*task) {
                 let held = marks.entry(robot).or_default();
-                held.reroute.insert(*task, off.clone());
+                held.reroute.insert(*task, nodes_of(off).cloned().collect());
+                let links: BTreeSet<LinkKey> = links_of(off).cloned().collect();
+                if !links.is_empty() {
+                    held.reroute_links.insert(*task, links);
+                }
             }
         }
         for (task, way) in &self.yield_cancels {
             if let Some(robot) = self.cancel_robot(*task) {
                 let held = marks.entry(robot).or_default();
-                held.give_way.insert(*task, way.clone());
+                let kept = KeptGiveWay {
+                    node: way.node.clone(),
+                    off: nodes_of(&way.off).cloned().collect(),
+                    off_links: links_of(&way.off).cloned().collect(),
+                };
+                held.give_way.insert(*task, kept);
             }
         }
         for task in &self.switched_off_cancels {
@@ -1065,7 +1089,7 @@ impl FleetCore {
     /// the cancel was for. Each goes out once more as the robot is heard: it
     /// may never have reached the robot (see
     /// [`Self::resend_restored_cancels`]).
-    fn restore_cancel_marks(&mut self, robot: Uuid, marks: CancelMarks) {
+    fn restore_cancel_marks(&mut self, robot: Uuid, mut marks: CancelMarks) {
         let live = |core: &Self, task: Uuid| {
             core.find_task(task)
                 .is_some_and(|t| t.state().can_transition_to(TaskState::Failed))
@@ -1084,14 +1108,20 @@ impl FleetCore {
                 kept.push(task);
             }
         }
-        for (task, off) in marks.reroute {
+        for (task, nodes) in marks.reroute {
             if live(self, task) {
+                let links = marks.reroute_links.remove(&task).unwrap_or_default();
+                let off = &off_nodes(nodes) | &off_links(links);
                 self.reroute_cancels.entry(task).or_insert(off);
                 kept.push(task);
             }
         }
         for (task, way) in marks.give_way {
             if live(self, task) {
+                let way = GiveWay {
+                    node: way.node,
+                    off: &off_nodes(way.off) | &off_links(way.off_links),
+                };
                 self.yield_cancels.entry(task).or_insert(way);
                 kept.push(task);
             }

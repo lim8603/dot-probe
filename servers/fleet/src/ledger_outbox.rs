@@ -181,6 +181,8 @@ pub struct PayloadRow {
     pub order_id: Option<Uuid>,
     /// The person who settled it.
     pub actor: Option<Actor>,
+    /// They spoke of `slots` alone, not of the whole robot.
+    pub of_slots: bool,
     /// Hears once the row and the tick that carried it out are committed.
     pub done: Option<tokio::sync::oneshot::Sender<()>>,
 }
@@ -193,6 +195,7 @@ impl From<PayloadMark> for PayloadRow {
             slots: mark.slots,
             order_id: mark.order,
             actor: None,
+            of_slots: false,
             done: None,
         }
     }
@@ -1143,12 +1146,16 @@ async fn commit(
 
 /// Write what `row` says of the whole robot, unless it is written for its `slots_only`, and
 /// what it says of each slot.
+///
+/// A row that has the robot empty and names a person is read as their word that nothing is
+/// aboard. One who spoke of some slots said no such thing, and is named with those alone.
 async fn write_payload(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     row: &PayloadRow,
     slots_only: bool,
 ) -> Result<(), sqlx::Error> {
     let actor = row.actor.as_ref();
+    let of_whole = actor.filter(|_| row.aboard || !row.of_slots);
     let mut summary = None;
     if !slots_only {
         let id: i64 = sqlx::query_scalar(
@@ -1159,8 +1166,8 @@ async fn write_payload(
         .bind(row.robot_id)
         .bind(row.aboard)
         .bind(row.order_id)
-        .bind(actor.map(|a| a.sub.as_str()))
-        .bind(actor.map(|a| a.role.as_str()))
+        .bind(of_whole.map(|a| a.sub.as_str()))
+        .bind(of_whole.map(|a| a.role.as_str()))
         .fetch_one(&mut **tx)
         .await?;
         summary = Some(id);
@@ -1655,6 +1662,7 @@ mod tests {
             slots,
             order_id,
             actor: None,
+            of_slots: false,
             done: None,
         }
     }
@@ -1931,6 +1939,7 @@ mod tests {
                 slots: Vec::new(),
                 order_id,
                 actor: None,
+                of_slots: false,
                 done: None,
             }))
         };
@@ -1960,6 +1969,7 @@ mod tests {
                 slots: Vec::new(),
                 order_id,
                 actor: None,
+                of_slots: false,
                 done: None,
             }))
         };

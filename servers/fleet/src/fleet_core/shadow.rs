@@ -9,7 +9,7 @@ use super::{
     alarm_params, drives_by_release, index_places, on_the_way, places, robot_outline,
     speaks_another_contract, standing_off_route, standing_on, stands_still, touching, whole_link,
 };
-use crate::drive_shadow::{LinkIndex, LinkSpans, RobotPlaces, whole_way};
+use crate::drive_shadow::{LinkIndex, LinkKey, LinkSpans, RobotPlaces, shut_from, whole_way};
 use std::sync::Arc;
 
 /// What the robots are and were let on, for a robot about to be let on: the one
@@ -80,10 +80,23 @@ impl<'a> Shadows<'a> {
         route: &[String],
         (from, end): (usize, usize),
     ) -> Option<Held> {
+        self.first_held_by(world, robot, route, (from, end), |_| true)
+    }
+
+    /// [`Self::first_held`] with none but the robots `whom` picks to keep `robot` off.
+    pub(super) fn first_held_by(
+        &self,
+        world: &WorldContext,
+        robot: Uuid,
+        route: &[String],
+        (from, end): (usize, usize),
+        whom: impl Fn(Uuid) -> bool,
+    ) -> Option<Held> {
         let last = end.min(route.len().saturating_sub(1));
         (from + 1..=last).find_map(|index| {
             let link = whole_link(world.drawn(), route, index)?;
-            let holders = self.near(world, robot, std::slice::from_ref(&link));
+            let mut holders = self.near(world, robot, std::slice::from_ref(&link));
+            holders.retain(|holder| whom(*holder));
             (!holders.is_empty()).then_some(Held {
                 index,
                 holders,
@@ -200,6 +213,21 @@ impl FleetCore {
     pub(crate) fn link_stretches_worked_out_again(&mut self) -> impl Sized + use<> {
         let world = self.world.as_mut().expect("a world");
         world.shadow.work_out_again()
+    }
+
+    /// The links the body of `other` keeps `robot` off: the one it stands on and each it stands
+    /// too close beside, the way back of its own among them. See ADR-103.
+    pub(super) fn links_shut_by_body(&self, other: Uuid, robot: Uuid) -> Vec<LinkKey> {
+        let (Some(world), Some(at)) = (self.world.as_ref(), self.robot_places.get(&other)) else {
+            return Vec::new();
+        };
+        let me = self.robot_places.get(&robot).and_then(|at| at.outline);
+        let spans = world.shadow.spans();
+        let mut links: Vec<LinkKey> = shut_from(&spans, &at.body, at.outline, me)
+            .cloned()
+            .collect();
+        links.extend(at.body.iter().map(|place| place.link.clone()));
+        links
     }
 
     pub(super) fn shadows(&self) -> Shadows<'_> {

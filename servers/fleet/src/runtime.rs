@@ -979,6 +979,18 @@ pub enum SettlePayloadError {
     /// payload is.
     #[error("{0}")]
     Busy(crate::fleet_core::PayloadBusy),
+    /// The robot has no such slot, or works by none.
+    #[error("the robot has no such payload slot")]
+    UnknownSlot,
+}
+
+/// A person's payload settlement on a robot as it was carried out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PayloadSettled {
+    /// Whether the fleet remembers a payload aboard the robot now, in whichever slot.
+    pub aboard: bool,
+    /// What each slot it was said of holds; none for a robot of one slot.
+    pub slots: Vec<crate::fleet_core::SlotMark>,
 }
 
 /// Why a person's release of a robot's circuit breaker was not carried out.
@@ -2766,19 +2778,34 @@ impl FleetRuntime {
     ///
     /// # Errors
     /// [`SettlePayloadError::UnknownRobot`] for a robot this fleet does not
-    /// hold, and [`SettlePayloadError::Busy`] as
-    /// [`FleetCore::settle_payload`] refuses.
+    /// hold, [`SettlePayloadError::UnknownSlot`] for a `slot` it has not, and
+    /// [`SettlePayloadError::Busy`] as [`FleetCore::settle_payload`] and
+    /// [`FleetCore::settle_slot`] refuse.
     pub fn settle_payload(
         &mut self,
         robot: Uuid,
+        slot: Option<&str>,
         aboard: bool,
-    ) -> Result<Vec<crate::fleet_core::SlotMark>, SettlePayloadError> {
+    ) -> Result<PayloadSettled, SettlePayloadError> {
         if !self.handles.iter().any(|h| h.robot_id == robot) {
             return Err(SettlePayloadError::UnknownRobot);
         }
-        self.core
-            .settle_payload(robot, aboard)
-            .map_err(SettlePayloadError::Busy)
+        let done = match slot {
+            Some(slot) if !self.core.has_slot(robot, slot) => {
+                return Err(SettlePayloadError::UnknownSlot);
+            }
+            Some(slot) => self.core.settle_slot(robot, slot, aboard),
+            None => self.core.settle_payload(robot, aboard),
+        };
+        let slots = done.map_err(SettlePayloadError::Busy)?;
+        let aboard = self.core.remembers_payload(robot);
+        Ok(PayloadSettled { aboard, slots })
+    }
+
+    /// The slot the payload of `mission` is in. See [`FleetCore::slot_of_mission`].
+    #[must_use]
+    pub fn slot_of_mission(&self, mission: Uuid) -> Option<String> {
+        self.core.slot_of_mission(mission)
     }
 
     /// A person saw `door` closed on site. See [`FleetCore::confirm_door_closed`].
@@ -4312,6 +4339,13 @@ impl FleetRuntime {
         self.core.remembers_payload(robot)
     }
 
+    /// Whether one of the payloads `robot` carries is in no slot anyone knows, for the console.
+    /// See [`FleetCore::remembers_in_no_slot`].
+    #[must_use]
+    pub fn remembers_in_no_slot(&self, robot: Uuid) -> bool {
+        self.core.remembers_in_no_slot(robot)
+    }
+
     /// The fleet's judgement of what a robot reports, for the console. See
     /// [`FleetCore::readiness_of`].
     #[must_use]
@@ -5562,6 +5596,17 @@ mod tests {
         let mut c = Capabilities::new();
         c.add(capability::NAVIGATION);
         c
+    }
+
+    /// Waits until each robot of `runtime` has reported, for a few polls at the least. On a busy
+    /// machine the first report takes longer; one that never comes is given up on.
+    async fn first_reports(runtime: &FleetRuntime) {
+        let poll = Duration::from_millis(DEFAULT_POLL_DT_MS);
+        tokio::time::sleep(poll * 3).await;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && !runtime.robot_states().iter().all(|i| i.heard) {
+            tokio::time::sleep(poll).await;
+        }
     }
 
     fn runtime() -> FleetRuntime {
@@ -7449,7 +7494,7 @@ mod tests {
         let mut runtime = runtime();
         runtime.register_robot(RobotSession::new(Box::new(port)));
         runtime.submit_mission(nav_mission()).unwrap();
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        first_reports(&runtime).await;
 
         for i in 0..COMMAND_BUFFER + 8 {
             let tick = tokio::time::timeout(Duration::from_secs(3), runtime.tick()).await;
@@ -7575,7 +7620,7 @@ mod tests {
             runtime.register_robot(RobotSession::new(Box::new(port)));
             runtime.submit_mission(nav_mission()).unwrap();
         }
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        first_reports(&runtime).await;
 
         let deadline = Instant::now() + Duration::from_secs(5);
         while asked.load(std::sync::atomic::Ordering::SeqCst) < 5 {
@@ -7603,7 +7648,7 @@ mod tests {
         let port = SlowPort::new(Duration::from_millis(400), Arc::clone(&asked));
         runtime.register_robot(RobotSession::new(Box::new(port)));
         runtime.submit_mission(nav_mission()).unwrap();
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        first_reports(&runtime).await;
 
         let mut confirmed = 0;
         for _ in 0..12 {
@@ -7775,7 +7820,7 @@ mod tests {
         runtime.register_robot(RobotSession::new(Box::new(port)));
         runtime.submit_mission(nav_mission()).unwrap();
         runtime.submit_mission(nav_mission()).unwrap();
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        first_reports(&runtime).await;
         tick_until(&mut runtime, "no work reached the robot", |_, _| {
             !sent.lock().unwrap().is_empty()
         })
@@ -7979,7 +8024,7 @@ mod tests {
             let mut runtime = runtime();
             runtime.register_robot(RobotSession::new(Box::new(port)));
             runtime.submit_mission(nav_mission()).unwrap();
-            tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+            first_reports(&runtime).await;
             tick_until(
                 &mut runtime,
                 "the dispatch never reached the port",
@@ -8059,7 +8104,7 @@ mod tests {
         let mut runtime = runtime();
         runtime.register_robot(RobotSession::new(Box::new(wedged)).with_serial_number("WEDGED"));
         runtime.submit_mission(nav_mission()).unwrap();
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        first_reports(&runtime).await;
         tick_until(
             &mut runtime,
             "the wedged robot was never sent the task",
@@ -8117,7 +8162,7 @@ mod tests {
         let mut runtime = runtime();
         runtime.register_robot(RobotSession::new(Box::new(port)));
         runtime.submit_mission(nav_mission()).unwrap();
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        first_reports(&runtime).await;
         runtime.tick().await;
         assert_eq!(
             asked.load(std::sync::atomic::Ordering::SeqCst),
@@ -8153,7 +8198,7 @@ mod tests {
         let mut runtime = runtime();
         runtime.register_robot(RobotSession::new(Box::new(port)));
         runtime.submit_mission(nav_mission()).unwrap();
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        first_reports(&runtime).await;
 
         let mut confirmed = 0;
         for _ in 0..10 {
@@ -8222,7 +8267,7 @@ mod tests {
     #[tokio::test]
     async fn work_the_ledger_held_long_before_waits_for_the_record_of_its_robot() {
         let mut rt = runtime_with_an_order();
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        first_reports(&rt).await;
         let mut gate = BehindGate::default();
         rt.tick_gated(Some(&mut gate)).await;
         // As it is handed over by a tick with no robot for it.
@@ -8253,7 +8298,7 @@ mod tests {
     #[tokio::test]
     async fn the_record_of_work_held_back_goes_once_a_tick_decides_otherwise() {
         let mut rt = runtime_with_an_order();
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        first_reports(&rt).await;
         let mut gate = BehindGate::default();
         for _ in 0..2 {
             rt.tick_gated(Some(&mut gate)).await;
@@ -8347,7 +8392,7 @@ mod tests {
     async fn a_move_of_the_fleets_own_waits_for_its_record_while_the_ledger_follows() {
         for (down, grace) in [(false, false), (true, false), (false, true)] {
             let mut rt = runtime_with_a_charge_to_drive_to();
-            tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+            first_reports(&rt).await;
             let mut gate = BehindGate {
                 down,
                 ..BehindGate::default()
@@ -8375,7 +8420,7 @@ mod tests {
     #[tokio::test]
     async fn a_tick_with_nothing_to_send_does_not_reopen_the_ledger_wait() {
         let mut rt = runtime_with_an_order();
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        first_reports(&rt).await;
         let mut gate = BehindGate::default();
         rt.tick_gated(Some(&mut gate)).await;
         assert_eq!(gate.budgets, [DISPATCH_COMMIT_WAIT], "the first tick waits");
@@ -8401,7 +8446,7 @@ mod tests {
                 .any(|a| a.code.as_str() == crate::fleet_core::LEDGER_STALLED_CODE)
         };
         let mut rt = runtime_with_an_order();
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        first_reports(&rt).await;
         let mut behind = BehindGate::default();
         rt.tick_gated(Some(&mut behind)).await;
         assert!(rt.dispatch_held, "the order is not written yet");
@@ -8447,7 +8492,7 @@ mod tests {
     #[tokio::test]
     async fn a_raise_goes_to_the_ledger_with_its_row_before_the_dispatch() {
         let mut runtime = runtime_with_an_order();
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        first_reports(&runtime).await;
         runtime.core.raise_after_ms(0);
         let mut gate = OfferGate::default();
         runtime.tick_gated(Some(&mut gate)).await;
@@ -8680,7 +8725,7 @@ mod tests {
         runtime.register_robot(RobotSession::new(Box::new(StubAdapter::new(
             StubAdapterConfig::new(carrier, nav_caps(), 7),
         ))));
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        first_reports(&runtime).await;
         let (tx, mut rx) = mpsc::channel(16);
         runtime.handles[0].command_tx = tx;
 
@@ -8706,7 +8751,7 @@ mod tests {
             runtime.register_robot(RobotSession::new(Box::new(StubAdapter::new(
                 StubAdapterConfig::new(carrier, nav_caps(), 7),
             ))));
-            tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+            first_reports(&runtime).await;
             let (tx, mut rx) = mpsc::channel(4);
             runtime.handles[0].command_tx = tx;
 
@@ -9226,7 +9271,7 @@ mod tests {
             robot_id, false,
         ))));
         runtime.submit_mission(nav_mission()).unwrap();
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        first_reports(&runtime).await;
 
         let report = runtime.tick().await;
         assert_eq!(report.dispatched, 0, "the panicking dispatch is not taken");
@@ -10166,6 +10211,7 @@ mod tests {
                     enabled: true,
                     body_offset: None,
                     transfer_mrad: faces.to_vec(),
+                    accepts: Vec::new(),
                 })
                 .collect()
         };
@@ -10212,6 +10258,7 @@ mod tests {
             enabled: id == "A1",
             body_offset: None,
             transfer_mrad: Vec::new(),
+            accepts: Vec::new(),
         });
         let nothing = || declared_settings(serde_json::json!({}));
         let mut robot = SetRobot::declared(nothing(), &[]);
@@ -11965,7 +12012,7 @@ mod tests {
         rt.register_robot(
             RobotSession::new(Box::new(StubAdapter::new(config))).with_serial_number("AMR-1"),
         );
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        first_reports(&rt).await;
         let mut input = rt.robot_states().remove(0);
         rt.core.submit_console_order(
             HostOrder::from_intent(

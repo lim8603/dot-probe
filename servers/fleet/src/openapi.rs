@@ -589,8 +589,8 @@ fn enter_payload_id_doc() {}
 fn settle_held_doc() {}
 
 /// `POST /robots/{id}/payload` — a person says whether a payload is aboard the
-/// robot; the fleet remembers it between orders (ADR-035 Amendment 2). Any
-/// access token.
+/// robot, or in one of its slots; the fleet remembers it between orders (ADR-035
+/// Amendment 2). Any access token.
 #[utoipa::path(
     post,
     path = "/robots/{id}/payload",
@@ -599,10 +599,10 @@ fn settle_held_doc() {}
     responses(
         (status = 200, description = "Settled; what the fleet now remembers.", body = wire::RobotPayloadSettled),
         (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does, or stays in the fleet's log alone where a later change of the same robot is recorded first"),
-        (status = 400, description = "Malformed body", body = ErrorBody),
+        (status = 400, description = "Malformed body, or the robot has no such slot", body = ErrorBody),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 404, description = "No such robot in this fleet", body = ErrorBody),
-        (status = 409, description = "The robot has work under way or held: settle that work instead", body = ErrorBody),
+        (status = 409, description = "The robot has work under way or held, in that slot where one is named: settle that work instead", body = ErrorBody),
         (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]

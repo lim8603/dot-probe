@@ -2,8 +2,9 @@
 //! an idle one.
 
 use super::dispatch::Unsent;
+use super::keep_off::{KeepOff, off_nodes, sets_off_clear};
 use super::{
-    Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeMap, BTreeSet, BehindIdle,
+    Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeMap, BehindIdle, Bound,
     ChargeDone, DispatchIntent, FleetCore, GiveWayTo, HashMap, HashSet, Interrupt, InterruptIntent,
     ORDER_BEHIND_IDLE_CODE, ParkMove, Reach, RobotInput, RouteNode, TaskBinding, TaskSpec, Uuid,
     WAIT_RETRY_MS, WaitTier, WorkDone, WorldContext, alarm_params, may_be_sent, node_constraint,
@@ -22,11 +23,6 @@ enum OthersEnds {
     /// Take the place however it is reached.
     Pass,
 }
-
-/// How far (m) a node's least possible route cost must pass the best cost found
-/// before the search for a wait node stops: the two are sums rounded apart, and
-/// a node they put level must still be costed, as the lesser id wins a tie.
-const COST_FLOOR_SLACK: f64 = 1e-6;
 
 impl FleetCore {
     /// Move idle robots onto the new route network before a reserved swap
@@ -148,7 +144,8 @@ impl FleetCore {
             return None;
         }
         let starts = world.starts(input);
-        current
+        let starts: Vec<(&str, f64)> = starts.iter().map(|(n, lead)| (n.as_str(), *lead)).collect();
+        let places = current
             .nodes()
             .filter(|n| n.ends_moves() && !n.has_constraint(node_constraint::DOCK))
             .filter(|n| !world.kept_out(&n.id, false))
@@ -156,26 +153,11 @@ impl FleetCore {
                 next.distance_to_network(n.position.x, n.position.y)
                     .is_some_and(|d| d <= tolerance)
             })
-            .filter_map(|n| {
-                let length = starts
-                    .iter()
-                    .filter_map(|(start, lead)| {
-                        let route = if *start == n.id {
-                            0.0
-                        } else {
-                            world
-                                .route_for(start, &n.id, &Reach::of(input))
-                                .ok()?
-                                .total_cost
-                        };
-                        Some(lead + route)
-                    })
-                    .min_by(f64::total_cmp)?;
-                Some((length, n.id.clone()))
-            })
+            .map(|n| n.id.as_str());
+        world
+            .nearest_by_route(&starts, places, &Reach::of(input), &Default::default())
             .filter(|(length, _)| *length <= self.park_limit_m)
-            .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
-            .map(|(_, id)| id)
+            .map(|(_, id)| id.to_owned())
     }
 
     /// The navigate spec of a park move or a wait move, with no route yet.
@@ -356,7 +338,7 @@ impl FleetCore {
     /// kept off. Only for a move whose node was chosen keeping off route ends
     /// ([`ParkMove::keeps_off_ends`]). See ADR-103 D5.
     fn keep_off_ends_now(&mut self, input: &RobotInput, task: Uuid) {
-        let ends = self.off_past_ends(input, &BTreeSet::new());
+        let ends = self.off_past_ends(input, &KeepOff::new());
         if !ends.is_empty() {
             self.reroutes.entry(task).or_default().extend(ends);
         }
@@ -373,7 +355,7 @@ impl FleetCore {
         node: String,
     ) -> ParkMove {
         let task = Uuid::new_v4();
-        let off = self.off_past_ends(input, &BTreeSet::new());
+        let off = self.off_past_ends(input, &KeepOff::new());
         if !off.is_empty() {
             self.reroutes.insert(task, off);
         }
@@ -415,7 +397,7 @@ impl FleetCore {
         self.free_wait_node_where(
             input,
             inputs,
-            &BTreeSet::new(),
+            &KeepOff::new(),
             OthersEnds::KeepOff,
             |_, _| true,
         )
@@ -428,49 +410,60 @@ impl FleetCore {
         &self,
         input: &RobotInput,
         inputs: &[RobotInput],
-        off: &BTreeSet<String>,
+        off: &KeepOff,
         ends: OthersEnds,
         allowed: impl Fn(&WorldContext, &RouteNode) -> bool,
     ) -> Option<String> {
         self.free_place_where(input, inputs, off, false, ends, allowed)
     }
 
-    /// `off` and, beyond it, the node each other robot's route ends at, but
+    /// `off` and, beyond that, the node each other robot's route ends at, but
     /// one `input`'s robot starts from: what a move keeps off so as not to
     /// pass another robot's route end. See [`OthersEnds`].
-    fn off_past_ends(&self, input: &RobotInput, off: &BTreeSet<String>) -> BTreeSet<String> {
+    fn off_past_ends(&self, input: &RobotInput, off: &KeepOff) -> KeepOff {
         let starts = self
             .world
             .as_ref()
             .map(|world| world.starts(input))
             .unwrap_or_default();
         let mut kept = off.clone();
-        kept.extend(
-            self.routes
-                .iter()
-                .filter(|(robot, _)| **robot != input.robot_id)
-                .filter_map(|(_, route)| route.last())
-                .filter(|end| !starts.iter().any(|(start, _)| start == *end))
-                .cloned(),
-        );
+        let ends = self
+            .routes
+            .iter()
+            .filter(|(robot, _)| **robot != input.robot_id)
+            .filter_map(|(_, route)| route.last())
+            .filter(|end| !starts.iter().any(|(start, _)| start == *end));
+        kept.extend(off_nodes(ends.cloned()));
         kept
     }
 
-    /// Where `input`'s robot could be moved aside to now, were it in the way of another; `None`
-    /// where it has nowhere to go or is not to be moved, as one of `busy`.
-    pub(super) fn could_move_aside_to(
+    /// Whether `input`'s robot could be moved aside to any node now, were it in the way of
+    /// another: not where it is not to be moved, as one of `busy`.
+    pub(super) fn could_move_aside(
         &self,
         input: &RobotInput,
         inputs: &[RobotInput],
         busy: &HashSet<Uuid>,
-    ) -> Option<String> {
-        let (x, y) = input
-            .place()
-            .filter(|_| Self::park_candidate(input, busy))?;
-        let at = self.world.as_ref()?.node_at(x, y);
-        let elsewhere = |_: &WorldContext, node: &RouteNode| at != Some(node.id.as_str());
-        let place = self.aside_place(input, inputs, &BTreeSet::new(), elsewhere);
-        place.map(|(node, _)| node)
+    ) -> bool {
+        Self::park_candidate(input, busy)
+            && input.place().is_some()
+            && self.has_place_aside(input, inputs, &KeepOff::new(), self.clear_of(input, &[]))
+    }
+
+    /// Whether [`Self::aside_place`] finds a place. Whatever is reached without passing another
+    /// robot's route end is reached passing any too, so one search tells.
+    pub(super) fn has_place_aside(
+        &self,
+        input: &RobotInput,
+        inputs: &[RobotInput],
+        off: &KeepOff,
+        allowed: impl Fn(&WorldContext, &RouteNode) -> bool + Copy,
+    ) -> bool {
+        let find = |plain| {
+            self.free_place_where(input, inputs, off, plain, OthersEnds::Pass, allowed)
+                .is_some()
+        };
+        find(false) || self.site.give_way_to == GiveWayTo::FreeNode && find(true)
     }
 
     /// Where `input`'s robot, in other robots' way, steps aside, with the nodes
@@ -484,9 +477,9 @@ impl FleetCore {
         &self,
         input: &RobotInput,
         inputs: &[RobotInput],
-        off: &BTreeSet<String>,
+        off: &KeepOff,
         allowed: impl Fn(&WorldContext, &RouteNode) -> bool + Copy,
-    ) -> Option<(String, BTreeSet<String>)> {
+    ) -> Option<(String, KeepOff)> {
         [OthersEnds::KeepOff, OthersEnds::Pass]
             .into_iter()
             .find_map(|ends| {
@@ -512,13 +505,13 @@ impl FleetCore {
         &self,
         input: &RobotInput,
         inputs: &[RobotInput],
-        off: &BTreeSet<String>,
+        off: &KeepOff,
         plain: bool,
         ends: OthersEnds,
         allowed: impl Fn(&WorldContext, &RouteNode) -> bool,
     ) -> Option<String> {
         let world = self.world.as_ref()?;
-        let starts = world.starts(input);
+        let starts = world.exits(input, Bound::Outside);
         if starts.is_empty() {
             return None;
         }
@@ -552,39 +545,28 @@ impl FleetCore {
         if candidates.is_empty() {
             return None;
         }
-        // The nodes other robots keep, each found once for all candidates.
-        let kept: HashSet<&str> = inputs
-            .iter()
-            .filter(|other| other.robot_id != input.robot_id)
+        // The nodes other robots keep or are bound for, each found once for all candidates.
+        let others = inputs.iter().filter(|o| o.robot_id != input.robot_id);
+        let mut taken: HashSet<&str> = others
             .flat_map(|other| self.nodes_kept_by(other, world))
             .collect();
         // A park or a rejoin holds no route before it goes out.
-        let to_go = |id: &str| {
-            let moves = self.park_moves.iter().chain(&self.rejoin_moves);
-            moves
-                .filter(|(robot, _)| **robot != input.robot_id)
-                .any(|(_, to)| to.node == id)
-        };
-        let taken = |id: &str| {
-            kept.contains(id)
-                || to_go(id)
-                || self.wait_moves.values().any(|wait| wait.node == id)
-                || self.routes.iter().any(|(robot, route)| {
-                    *robot != input.robot_id && route.last().is_some_and(|last| last == id)
-                })
-        };
+        let moves = self.park_moves.iter().chain(&self.rejoin_moves);
+        let moves = moves.filter(|(robot, _)| **robot != input.robot_id);
+        taken.extend(moves.map(|(_, to)| to.node.as_str()));
+        taken.extend(self.wait_moves.values().map(|wait| wait.node.as_str()));
+        let routes = self.routes.iter();
+        let routes = routes.filter(|(robot, _)| **robot != input.robot_id);
+        taken.extend(routes.filter_map(|(_, route)| Some(route.last()?.as_str())));
         // A node beside a taken one is no freer: the robot would stand short of
         // it for as long as the other stays. See ADR-105.
         let partners = world.node_pairs.partners();
         let free: Vec<(WaitTier, &RouteNode)> = candidates
             .into_iter()
             .filter(|(_, n)| {
-                !taken(&n.id)
-                    && !partners
-                        .get(&n.id)
-                        .into_iter()
-                        .flatten()
-                        .any(|partner| taken(partner))
+                let mut beside = partners.get(&n.id).into_iter().flatten();
+                !taken.contains(n.id.as_str())
+                    && !beside.any(|partner| taken.contains(partner.as_str()))
             })
             .collect();
         let kept;
@@ -595,82 +577,22 @@ impl FleetCore {
             }
             OthersEnds::Pass => off,
         };
-        let starts: Vec<(&String, f64)> = starts
+        let starts: Vec<(&str, f64)> = starts
             .iter()
-            .filter(|(start, _)| !off.contains(start))
-            .map(|(start, lead)| (start, *lead))
+            .filter(|(start, _, from)| sets_off_clear(start, from.as_deref(), off))
+            .map(|(start, lead, _)| (start.as_str(), *lead))
             .collect();
+        let off = &world.closed_by(off);
         // Routes are costed one tier at a time: a robot with a free node of its
         // own never pays for routes to the open ones.
         [WaitTier::Own, WaitTier::Open]
             .into_iter()
             .find_map(|tier| {
-                let nodes = free.iter().filter(|(t, _)| *t == tier).map(|(_, n)| *n);
-                Self::cheapest_by_route(world, input, &starts, off, nodes)
+                let nodes = free.iter().filter(|(t, _)| *t == tier);
+                let nodes = nodes.map(|(_, n)| n.id.as_str());
+                world.nearest_by_route(&starts, nodes, &Reach::of(input), off)
             })
-    }
-
-    /// Of `nodes`, the one `input`'s robot reaches at least cost from `starts`
-    /// (each with the metres it drives to reach it), keeping off `off`; of two
-    /// at one cost, the lesser id. None where it reaches none.
-    ///
-    /// The nodes are costed least possible cost first, and once that passes the
-    /// best cost found no node left can be cheaper, so they are not costed: the
-    /// node is the one costing every node would pick, at a route search for
-    /// each. A node's least possible cost is the straight run from each start
-    /// at [`cost_floor`], which no route can beat.
-    fn cheapest_by_route<'w>(
-        world: &WorldContext,
-        input: &RobotInput,
-        starts: &[(&String, f64)],
-        off: &BTreeSet<String>,
-        nodes: impl Iterator<Item = &'w RouteNode>,
-    ) -> Option<String> {
-        let floor = |n: &RouteNode| {
-            starts
-                .iter()
-                .filter_map(|(start, lead)| {
-                    let at = &world.graph.get_node(start)?.position;
-                    Some(lead + at.distance_to(&n.position) * world.cost_floor)
-                })
-                .min_by(f64::total_cmp)
-        };
-        let cost = |n: &RouteNode| {
-            starts
-                .iter()
-                .filter_map(|(start, lead)| {
-                    let route = if **start == n.id {
-                        0.0
-                    } else {
-                        world
-                            .route_keeping_off(start, &n.id, &Reach::of(input), off)
-                            .ok()?
-                            .total_cost
-                    };
-                    Some(lead + route)
-                })
-                .min_by(f64::total_cmp)
-        };
-        let mut ahead: Vec<(f64, &RouteNode)> =
-            nodes.filter_map(|n| Some((floor(n)?, n))).collect();
-        ahead.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
-        let mut best: Option<(f64, &str)> = None;
-        for (least, n) in ahead {
-            if best.is_some_and(|(cost, _)| least - COST_FLOOR_SLACK > cost) {
-                break;
-            }
-            let Some(cost) = cost(n) else {
-                continue;
-            };
-            if best.is_none_or(|(b, id)| {
-                cost.total_cmp(&b)
-                    .then_with(|| n.id.as_str().cmp(id))
-                    .is_lt()
-            }) {
-                best = Some((cost, &n.id));
-            }
-        }
-        best.map(|(_, id)| id.to_owned())
+            .map(|(_, node)| node.to_owned())
     }
 
     /// Sends each idle robot that stands where its model may not wait (a dock
@@ -778,7 +700,7 @@ impl FleetCore {
         self.free_place_where(
             input,
             inputs,
-            &BTreeSet::new(),
+            &KeepOff::new(),
             true,
             OthersEnds::KeepOff,
             |world, n| world.rests_a_robot(n) && !off.contains(&n.id) && !on_a_way(&n.id),
@@ -806,7 +728,7 @@ impl FleetCore {
         };
         self.site.give_way_to == GiveWayTo::FreeNode
             && self
-                .aside_place(input, inputs, &BTreeSet::new(), |world, n| {
+                .aside_place(input, inputs, &KeepOff::new(), |world, n| {
                     world.node_at(x, y) != Some(n.id.as_str())
                 })
                 .is_some()
@@ -870,7 +792,7 @@ impl FleetCore {
             let Some(node) = self.free_wait_node_where(
                 other,
                 inputs,
-                &BTreeSet::new(),
+                &KeepOff::new(),
                 OthersEnds::KeepOff,
                 |_, n| n.id != at,
             ) else {

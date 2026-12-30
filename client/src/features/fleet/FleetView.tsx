@@ -83,7 +83,7 @@ import {
   type UnreadableOrder,
 } from './heldApi';
 import { FleetRequestError } from './fleetRest';
-import { hasRobot, oldestHeldMinutes } from './heldText';
+import { heldByRobot, oldestHeldMinutes } from './heldText';
 import { enteredResult } from './payloadIdentity';
 import WorldSwapBand from './WorldSwapBand';
 import { fetchWorldStatus, withdrawWorld, type WorldSwapStatus } from './worldApi';
@@ -133,7 +133,7 @@ import RunningSolutionPicker from './RunningSolutionPicker';
 import { useSeedPoses } from './useSeedPoses';
 import { knownRobotName, robotKind, robotNameOf, seedsToApply } from './robotRecords';
 import { robotTopAlarm, topAlarmGrades } from './robotStatus';
-import { payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
+import { payloadMark, robotPayload, settleRobotPayload, type PayloadWord } from './payloadMemory';
 import { speedCapMark } from './speedCap';
 import { fetchRobotDriveLimits } from './driveLimitsLive';
 import { robotFromLive, type ConnectionStatus, type FleetUpdate, type OrderLive, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
@@ -834,10 +834,7 @@ export default function FleetView() {
     },
     [navigate],
   );
-  const heldByRobot = useMemo(
-    () => new Map((liveHeld ?? []).filter(hasRobot).map((row) => [row.robot_id, row])),
-    [liveHeld],
-  );
+  const robotsHeld = useMemo(() => heldByRobot(liveHeld ?? []), [liveHeld]);
 
   const alarmGrades = useMemo(() => topAlarmGrades(displayAlarms), [displayAlarms]);
   const markers = useMemo<RobotMarker[]>(
@@ -858,7 +855,7 @@ export default function FleetView() {
             // Effective value carried by the frame (ADR-068). `undefined` is a rewind segment recorded
             // before this field existed and reads as enabled.
             inService: robot.enabled !== false,
-            payloadHold: heldByRobot.has(robot.robotId),
+            payloadHold: robotsHeld.has(robot.robotId),
             payload: payloadMark(robotPayload(robot, displayAlarms)),
             kind: robotKind(robot.robotId, seedStore.entries, kindOfModel),
             speedCap: speedCapMark(robot.speedCapMps),
@@ -866,7 +863,7 @@ export default function FleetView() {
           },
         ];
       }),
-    [displayRobots, heldByRobot, displayAlarms, alarmGrades, seedStore.entries, kindOfModel],
+    [displayRobots, robotsHeld, displayAlarms, alarmGrades, seedStore.entries, kindOfModel],
   );
 
   // The position about to be sent, drawn as a pale marker of its own beside the one the robot has now.
@@ -904,9 +901,9 @@ export default function FleetView() {
   }, [inRewind, t]);
   // The answer comes back on the next frame, which carries the settled memory.
   const settlePayload = useCallback(
-    async (aboard: boolean) => {
+    async (word: PayloadWord) => {
       if (!selectedRobotUuid) throw new Error('no session');
-      return settleRobotPayload(selectedRobotUuid, aboard, commandToken());
+      return settleRobotPayload(selectedRobotUuid, word, commandToken());
     },
     [selectedRobotUuid, commandToken],
   );
@@ -1617,7 +1614,7 @@ export default function FleetView() {
             selectedRobotAlarm={selectedRobotAlarm}
             alarms={displayAlarms}
             onOpenAlarms={openActiveAlarms}
-            selectedRobotHeld={selectedRobot ? (heldByRobot.get(selectedRobot.robotId) ?? null) : null}
+            selectedRobotHeld={selectedRobot ? robotsHeld.get(selectedRobot.robotId) : undefined}
             onOpenHeld={openHeld}
             selectedRobotPayload={selectedRobotPayload}
             onSettlePayload={live ? settlePayload : undefined}

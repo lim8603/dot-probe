@@ -539,6 +539,7 @@ const fleetSlice = createSlice({
         payloadAboard: existing?.payloadAboard,
         carrying: existing?.carrying,
         deck: existing?.deck,
+        payloadInNoSlot: existing?.payloadInNoSlot,
         load: existing?.load,
         redirect: existing?.redirect,
         selfCheck: existing?.selfCheck,

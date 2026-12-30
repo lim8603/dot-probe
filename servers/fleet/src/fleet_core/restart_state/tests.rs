@@ -1,4 +1,5 @@
-use super::{LastPlace, OwnMoves, RouteSent};
+use super::super::{BTreeMap, BTreeSet};
+use super::{CancelMarks, LastPlace, OwnMoves, RouteSent};
 use probe_fleet_interface::LayoutRef;
 use uuid::Uuid;
 
@@ -97,5 +98,59 @@ fn a_last_place_reads_back_across_the_word_kept_beside_it() {
         assert_eq!(serde_json::to_value(&read).unwrap(), row);
         let before: Before = serde_json::from_value(row).unwrap();
         assert_eq!(before, Before { x, y, unsure });
+    }
+}
+
+/// A row from before links were kept off reads back as it did. A fleet from before that reads
+/// the new rows for the nodes alone: a task kept off links only is one sent round still, so its
+/// robot's answer is not read as its work failing.
+#[test]
+fn a_cancel_reads_back_across_the_links_kept_off() {
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    struct GivesWay {
+        node: String,
+        off: BTreeSet<String>,
+    }
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    struct Before {
+        #[serde(default)]
+        reroute: BTreeMap<Uuid, BTreeSet<String>>,
+        #[serde(default)]
+        give_way: BTreeMap<Uuid, GivesWay>,
+    }
+    let (nodes, links, aside) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let none = Vec::<String>::new();
+    let older = serde_json::json!({
+        "reroute": { nodes.to_string(): ["X"] },
+        "give_way": { aside.to_string(): { "node": "D", "off": ["E"] } },
+    });
+    let newer = serde_json::json!({
+        "reroute": { nodes.to_string(): ["X"], links.to_string(): none },
+        "reroute_links": { links.to_string(): [["P", "X"]] },
+        "give_way": { aside.to_string(): {
+            "node": "D", "off": ["E"], "off_links": [["E", "D"]],
+        } },
+    });
+    let link = |from: &str, to: &str| BTreeSet::from([(from.to_owned(), to.to_owned())]);
+    for (row, kept_off, off_links) in [
+        (older, BTreeMap::new(), BTreeSet::new()),
+        (
+            newer,
+            BTreeMap::from([(links, link("P", "X"))]),
+            link("E", "D"),
+        ),
+    ] {
+        let read: CancelMarks = serde_json::from_value(row.clone()).unwrap();
+        assert_eq!(read.reroute[&nodes], BTreeSet::from(["X".to_owned()]));
+        assert_eq!(read.reroute_links, kept_off);
+        assert_eq!(read.give_way[&aside].off_links, off_links);
+        assert_eq!(serde_json::to_value(&read).unwrap(), row, "written as read");
+        let before: Before = serde_json::from_value(row).unwrap();
+        assert!(before.reroute.keys().eq(read.reroute.keys()));
+        assert_eq!(before.give_way[&aside].node, "D");
+        assert_eq!(
+            before.give_way[&aside].off,
+            BTreeSet::from(["E".to_owned()])
+        );
     }
 }

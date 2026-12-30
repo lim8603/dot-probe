@@ -137,6 +137,7 @@ async fn a_person_says_every_slot_empty_and_a_restart_knows_it() {
             sub: "person-1".to_owned(),
             role: "Operator".to_owned(),
         }),
+        of_slots: false,
         done: None,
     });
     write(&mut outbox, Vec::new()).await;
@@ -235,4 +236,42 @@ async fn a_slots_row_written_late_overtakes_no_other_slot() {
             .expect("read");
     assert_eq!(summaries, 1, "the older summary is not written after it");
     write(&mut outbox, Vec::new()).await;
+}
+
+/// A person's word that one slot is empty is none on the robot: with the other laden an older
+/// fleet reads it laden, and with the other not known it does not take it to be known empty.
+#[tokio::test]
+async fn a_word_on_one_slot_is_no_word_on_the_whole_robot() {
+    let Some(ledger) = ledger().await else { return };
+    let (_host, mut outbox) = outbox(&ledger);
+    for laden in [true, false] {
+        let mut site = Site::new();
+        site.tick();
+        if laden {
+            site.runs("ONE", vec![(Pick, "M")], "A1", None);
+        }
+        for mark in site.core.take_payload_marks() {
+            outbox.payload(mark.into());
+        }
+        let slots = site.core.settle_slot(site.robot, "A2", false);
+        outbox.payload(PayloadRow {
+            robot_id: site.robot,
+            aboard: site.core.remembers_payload(site.robot),
+            slots: slots.expect("no work there"),
+            order_id: None,
+            actor: Some(Actor {
+                sub: "person-1".to_owned(),
+                role: "Operator".to_owned(),
+            }),
+            of_slots: true,
+            done: None,
+        });
+        write(&mut outbox, Vec::new()).await;
+        assert_eq!(older_fleet_reads(ledger.pool(), site.robot).await, laden);
+        let empty = ledger.confirmed_empty_robots().await.expect("read");
+        assert!(!empty.contains(&site.robot), "laden: {laden}");
+        let again = restarted(&ledger, site.robot).await;
+        let one = if laden { Present } else { Unknown };
+        assert_eq!(again.judged(), [one, Absent]);
+    }
 }

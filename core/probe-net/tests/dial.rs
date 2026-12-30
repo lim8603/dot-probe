@@ -5,13 +5,14 @@ use std::time::{Duration, Instant};
 
 use probe_net::{ATTEMPT, DialError, dial};
 
-/// A local port nobody listens on, for as long as the socket is held: one let go may be given
-/// to a test that runs beside this one.
-fn closed_port() -> (tokio::net::TcpSocket, u16) {
-    let held = tokio::net::TcpSocket::new_v4().unwrap();
-    held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let port = held.local_addr().unwrap().port();
-    (held, port)
+/// A local port nobody listens on, for as long as what comes with it is held: one let go may
+/// be given to a test that runs beside this one. It is the near end of a connection, since a
+/// SYN to a socket that is only bound is refused on Linux and Windows but dropped on macOS.
+fn closed_port() -> (impl Sized, u16) {
+    let far = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let near = std::net::TcpStream::connect(far.local_addr().unwrap()).unwrap();
+    let port = near.local_addr().unwrap().port();
+    ((far, near), port)
 }
 
 /// A refusal fails at once on every OS. Windows would take about two seconds

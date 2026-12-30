@@ -1,11 +1,12 @@
 //! Allocation: how soon each robot would finish a task, choosing the robot, and
 //! calling one back from a wait.
 
+use super::views::WantedDocks;
 use super::{
     Allocation, AllocationContext, Arc, Bound, Capabilities, CapabilityId, ChargeCommand,
-    ChargeStage, Closed, DispatchIntent, Dock, Exit, FleetCore, HashMap, HashSet, HeldBack,
-    Interrupt, InterruptIntent, Lap, LeftWaiting, Mission, NodeHolds, Phase, PlaceEstimates,
-    PlanError, Reach, RobotInput, RobotView, TaskView, Uuid, drive_ms, drives_by_release,
+    ChargeStage, Closed, DispatchIntent, Exit, FleetCore, HashMap, HashSet, HeldBack, Interrupt,
+    InterruptIntent, Lap, LeftWaiting, Mission, NodeHolds, Phase, PlaceEstimates, PlanError, Reach,
+    RobotInput, RobotView, TaskView, Uuid, drive_ms, drives_by_release,
 };
 use crate::order::{OrderPriority, PrioritySetBy};
 use std::cmp::Reverse;
@@ -81,7 +82,7 @@ impl FleetCore {
                         .any(|(to, _, _)| nodes.contains(&to.as_str()))
                 });
                 let exits = if admitted || by_the_dock {
-                    toward = world.exits(input, Bound::To(&goal));
+                    toward = world.exits(input, Bound::To(place));
                     &toward
                 } else {
                     outside
@@ -609,13 +610,17 @@ impl FleetCore {
     /// tick's orders, and an order may say a payload is aboard.
     ///
     /// A robot a held mission locks starts nothing new, an update included: where
-    /// the payload it may carry is comes first. See ADR-035.
+    /// the payload it may carry is comes first. See ADR-035. One it keeps where it is
+    /// ([`Self::kept_robots`]) goes on with nothing, and one that is to make a pick or a drop
+    /// again does that first ([`Self::to_make_again`]). Nothing goes out in the tick work of
+    /// its fails ([`Self::has_work_broken_off`]).
     fn allocate_pinned(&self, tasks: &[TaskView], inputs: &[RobotInput]) -> Vec<Allocation> {
         if tasks.is_empty() {
             return Vec::new();
         }
         let bound = self.bound_missions();
         let locked = self.held_robots();
+        let kept = self.kept_robots(inputs);
         let mut claimed: HashSet<Uuid> = HashSet::new();
         let mut allocations = Vec::new();
         for view in tasks {
@@ -629,7 +634,12 @@ impl FleetCore {
             let Some(mission) = self.mission_of(view.task_id) else {
                 continue;
             };
-            if locked.contains(&robot_id) && !Self::under_way(mission) {
+            if locked.contains(&robot_id) && !Self::under_way(mission) || kept.contains(&robot_id) {
+                continue;
+            }
+            let again = self.to_make_again(robot_id);
+            let is_next = again.is_empty() || again.contains(&mission.id());
+            if !is_next || self.has_work_broken_off(robot_id) {
                 continue;
             }
             let free = inputs.iter().any(|input| {
@@ -739,7 +749,7 @@ impl FleetCore {
     pub(super) fn work_capabilities(
         &self,
         input: &RobotInput,
-        docks: &[(String, Dock)],
+        docks: &WantedDocks,
         payloads: &[(String, String)],
     ) -> Capabilities {
         self.with_docks_and_payloads(self.usable_capabilities(input), input, docks, payloads)
@@ -751,12 +761,17 @@ impl FleetCore {
         &self,
         mut capabilities: Capabilities,
         input: &RobotInput,
-        docks: &[(String, Dock)],
+        docks: &WantedDocks,
         payloads: &[(String, String)],
     ) -> Capabilities {
-        for (cap, dock) in docks {
+        for (cap, dock) in &docks.docks {
             if Self::drives_docks(input, std::iter::once(dock)) {
                 capabilities.add(cap.clone());
+            }
+        }
+        for ask in &docks.slots {
+            if self.has_a_slot_for(input, ask.payload.as_deref(), &ask.docks, ask.takes_in) {
+                capabilities.add(ask.capability.clone());
             }
         }
         for (cap, payload) in payloads {

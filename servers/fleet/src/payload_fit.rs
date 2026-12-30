@@ -112,6 +112,16 @@ impl PayloadFacts {
         Some(&carrier.slots)
     }
 
+    /// Whether `slot` takes `payload` in. A payload not declared is not judged, as in
+    /// [`carries`](Self::carries).
+    #[must_use]
+    pub fn takes_in(&self, slot: &crate::deck::DeclaredSlot, payload: &str) -> bool {
+        let declared = self.declared.as_ref();
+        slot.accepts.is_empty()
+            || slot.accepts.iter().any(|name| name == payload)
+            || !declared.is_some_and(|declared| declared.contains_key(payload))
+    }
+
     /// Whether `robot` can carry `payload`: a slot takes it and the robot bears
     /// its weight. A robot no roster describes is not judged, and carries it. Nor
     /// is a payload not declared: one that left the declaration after its order

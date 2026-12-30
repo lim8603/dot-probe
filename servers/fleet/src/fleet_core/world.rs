@@ -1,19 +1,21 @@
 //! The world as the fleet reads it: routes and their costs, where a robot may set
 //! off, places, docks and wait nodes.
 
+use super::keep_off::{KeepOff, sets_off_clear};
 use super::{
     Arc, BTreeSet, Bound, BundleRef, Busy, Closed, ContactOffset, Cow, Departure, Dock, DoorSpan,
-    DriveGrade, DriveTimes, Equipment, EquipmentStep, Exit, GradeTimes, HashMap, HashSet, KeepOut,
-    Kinematics, Lanes, LayoutBundle, LegTimes, LinkBy, LinkKey, MissingProtocol, NODE_AT_SLACK_M,
-    ON_LINK_HEADING_TOLERANCE_RAD, ON_LINK_M, OverrideKind, Overrides, PathResult, PinnedProtocol,
-    Place, PlanRequest, Port, PortMap, ProtocolExecutor, Reach, RobotInput, RouteCosts, RouteGraph,
-    RouteNode, Spot, TargetNaming, TaskBinding, TransferDirection, TravelTime,
-    UNLIMITED_LINK_SPEED_MPS, Unworkable, Uuid, WaitTier, WorldContext, WorldDesign, WorldError,
-    Zone, ZoneBox, ZoneTaxonomy, capability, congestion, links_by_near, node_constraint,
-    standing_off_route,
+    DriveGrade, DriveTimes, Equipment, EquipmentStep, Exit, GradeTimes, HashMap, HashSet, Hop,
+    KeepOut, Kinematics, Lanes, LayoutBundle, LegTimes, LinkBy, LinkKey, MissingProtocol,
+    NODE_AT_SLACK_M, ON_LINK_HEADING_TOLERANCE_RAD, ON_LINK_M, OverrideKind, Overrides, PathResult,
+    PinnedProtocol, Place, PlanRequest, Port, PortMap, ProtocolExecutor, Reach, RobotInput,
+    RouteCosts, RouteGraph, RouteNode, Spot, TargetNaming, TaskBinding, TransferDirection,
+    TravelTime, UNLIMITED_LINK_SPEED_MPS, Unworkable, Uuid, WaitTier, WorldContext, WorldDesign,
+    WorldError, Zone, ZoneBox, ZoneTaxonomy, capability, congestion, links_by_near,
+    node_constraint, standing_off_route,
 };
 use crate::node_pairs::DEFAULT_FIELD_SIDE_MARGIN_M;
 use probe_fleet_interface::AnnouncedDrive;
+use std::ops::ControlFlow;
 
 /// How far off a node's centre a robot at the node still stands where node
 /// holds read it, in metres. One that stops at the centre, to turn on the spot
@@ -224,13 +226,12 @@ impl WorldContext {
         let nearest = Arc::new(crate::node_grid::NodeGrid::of(&graph));
         let (links_near, drawn_links_near) =
             link_grids(&graph, &design.graph, closed_links.is_empty());
-        let mut world = Self {
+        Self {
             node_links: links_by_node(&design.graph),
             design,
             overrides,
-            cost_floor: cost_floor(&graph),
             lanes: Lanes::of(&graph),
-            link_speeds: link_speeds(&graph),
+            hops: hops(&graph),
             graph,
             nearest,
             links_near,
@@ -248,6 +249,7 @@ impl WorldContext {
             kept_from: KeepOut::by_start(&keep_outs),
             keep_outs,
             wait_nodes: Vec::new(),
+            yield_nodes: Vec::new(),
             node_pairs: crate::node_pairs::NodePairs::default(),
             // A unit test ticks the core on its own thread: a table coming in
             // between two ticks would change what the next one judges.
@@ -256,9 +258,15 @@ impl WorldContext {
             } else {
                 crate::drive_shadow::ShadowTable::default()
             },
-        };
-        world.wait_nodes = world.sift_wait_nodes();
-        world
+        }
+        .with_places_sifted()
+    }
+
+    /// With the nodes a robot may wait on and those it may step aside to, read off the rest.
+    fn with_places_sifted(mut self) -> Self {
+        self.wait_nodes = self.sift_wait_nodes();
+        self.yield_nodes = self.sift_yield_nodes();
+        self
     }
 
     /// The nodes and links a route from `origin` to `destination` may not use,
@@ -325,24 +333,68 @@ impl WorldContext {
         destination: &str,
         reach: &Reach,
     ) -> Result<PathResult, WorldError> {
-        self.route_keeping_off(origin, destination, reach, &BTreeSet::new())
+        self.route_keeping_off(origin, destination, reach, &(Vec::new(), Vec::new()))
     }
 
-    /// [`Self::route_for`] keeping off the nodes `off` as well.
+    /// [`Self::route_for`] keeping off `off` as well, the ids of nodes and those of links (see
+    /// [`Self::closed_by`]).
     ///
     /// # Errors
     /// As [`RouteGraph::shortest_path_avoiding`].
-    pub fn route_keeping_off(
+    pub(super) fn route_keeping_off(
         &self,
         origin: &str,
         destination: &str,
         reach: &Reach,
-        off: &BTreeSet<String>,
+        off: &(Vec<String>, Vec<String>),
     ) -> Result<PathResult, WorldError> {
-        let (mut nodes, links) = self.closed_for(origin, destination, reach);
-        nodes.extend(off.iter().cloned());
+        let (mut nodes, mut links) = self.closed_for(origin, destination, reach);
+        nodes.extend(off.0.iter().cloned());
+        links.extend(off.1.iter().cloned());
         self.graph
             .shortest_path_avoiding(origin, destination, &nodes, &links)
+    }
+
+    /// Of `places`, nodes outside every zone routes keep out of, the one a robot that
+    /// may take what `reach` says reaches at least cost from `starts` (each with the
+    /// metres it drives to reach it), keeping off `off` (see [`Self::closed_by`]), with
+    /// that cost; of two at one cost, the lesser id. `None` where it reaches none.
+    ///
+    /// The one that [`Self::route_keeping_off`] to each would pick, by one search from
+    /// each start however many places there are: where a route leads changes what is
+    /// closed to it only for a place inside such a zone. A route to each would search
+    /// all the robot can reach once more for every place no way leads to.
+    pub(super) fn nearest_by_route<'p>(
+        &self,
+        starts: &[(&str, f64)],
+        places: impl IntoIterator<Item = &'p str>,
+        reach: &Reach,
+        off: &(Vec<String>, Vec<String>),
+    ) -> Option<(f64, &'p str)> {
+        let places: HashSet<&'p str> = places.into_iter().collect();
+        if places.is_empty() {
+            return None;
+        }
+        let mut best: Option<(f64, &'p str)> = None;
+        for (start, lead) in starts {
+            let (mut nodes, mut links) = self.closed_for(start, start, reach);
+            nodes.extend(off.0.iter().cloned());
+            links.extend(off.1.iter().cloned());
+            self.graph
+                .visit_by_cost(start, &nodes, &links, |node, route| {
+                    let cost = lead + route;
+                    if best.is_some_and(|(least, _)| cost > least) {
+                        return ControlFlow::Break(());
+                    }
+                    if let Some(place) = places.get(node)
+                        && best.is_none_or(|(least, id)| cost < least || *place < id)
+                    {
+                        best = Some((cost, place));
+                    }
+                    ControlFlow::Continue(())
+                });
+        }
+        best
     }
 
     /// How a robot of `reach`'s drive grade spends time on a route, as the
@@ -798,19 +850,13 @@ impl WorldContext {
     /// one a robot that may take what `reach` says can take.
     #[must_use]
     pub fn nearest_service_point(&self, from: &str, reach: &Reach) -> Option<&str> {
-        self.graph
+        let points = self
+            .graph
             .nodes()
             .filter(|n| n.service_point && n.ends_moves())
             .filter(|n| !n.has_constraint(node_constraint::DOCK) && !self.kept_out(&n.id, false))
-            .filter_map(|n| {
-                let cost = if n.id == from {
-                    0.0
-                } else {
-                    self.route_for(from, &n.id, reach).ok()?.total_cost
-                };
-                Some((cost, n.id.as_str()))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)))
+            .map(|n| n.id.as_str());
+        self.nearest_by_route(&[(from, 0.0)], points, reach, &Default::default())
             .map(|(_, id)| id)
     }
 
@@ -1006,6 +1052,14 @@ impl WorldContext {
     /// ADR-103.
     #[must_use]
     pub fn yield_nodes(&self) -> Vec<&RouteNode> {
+        self.yield_nodes
+            .iter()
+            .filter_map(|id| self.graph.get_node(id))
+            .collect()
+    }
+
+    /// The ids of [`Self::yield_nodes`], sifted out of the graph, sorted.
+    fn sift_yield_nodes(&self) -> Vec<String> {
         let entries: HashSet<&str> = self
             .graph
             .links()
@@ -1018,7 +1072,7 @@ impl WorldContext {
             .iter()
             .flat_map(|d| d.sides.iter().map(|s| s.node.as_str()))
             .collect();
-        let mut nodes: Vec<&RouteNode> = self
+        let mut nodes: Vec<String> = self
             .graph
             .nodes()
             .filter(|n| n.ends_moves() && !n.has_constraint(node_constraint::DOCK))
@@ -1029,8 +1083,9 @@ impl WorldContext {
                     && !door_sides.contains(id)
                     && !self.wait_nodes.iter().any(|w| w == id)
             })
+            .map(|n| n.id.clone())
             .collect();
-        nodes.sort_by(|a, b| a.id.cmp(&b.id));
+        nodes.sort();
         nodes
     }
 
@@ -1299,37 +1354,65 @@ impl WorldContext {
     }
 
     /// Whether `input`'s robot can reach `place` from where it stands as it may
-    /// drive, keeping round the doors `avoid` names by placement id and off the
-    /// nodes `off`.
+    /// drive, keeping round the doors `avoid` names by placement id and off `off`.
     pub(super) fn reaches_round(
         &self,
         input: &RobotInput,
         place: &str,
         avoid: &BTreeSet<String>,
-        off: &BTreeSet<String>,
+        off: &KeepOff,
     ) -> bool {
+        self.ways_round(input, place, avoid, off).next().is_some()
+    }
+
+    /// The nodes of the shortest way by which [`Self::reaches_round`] says that `input`'s robot
+    /// reaches `place`, from the first it comes to.
+    pub(super) fn way_round_to(
+        &self,
+        input: &RobotInput,
+        place: &str,
+        avoid: &BTreeSet<String>,
+        off: &KeepOff,
+    ) -> Option<Vec<String>> {
+        self.ways_round(input, place, avoid, off)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, way)| way)
+    }
+
+    /// The shortest way to `place` from each node `input`'s robot may set off for, with its
+    /// metres (see [`Self::reaches_round`]).
+    fn ways_round<'a>(
+        &'a self,
+        input: &'a RobotInput,
+        place: &'a str,
+        avoid: &BTreeSet<String>,
+        off: &'a KeepOff,
+    ) -> impl Iterator<Item = (f64, Vec<String>)> + 'a {
         let goal = self.ports.node_of(place);
-        if off.contains(goal) {
-            return false;
-        }
+        let (off_nodes, off_links) = self.closed_by(off);
         let round = self.door_links(avoid);
         let reach = Reach::of(input);
-        self.exits(input, Bound::To(place))
-            .into_iter()
-            .any(|(node, _, _)| {
-                if node == goal {
-                    return true;
-                }
-                if off.contains(&node) {
-                    return false;
-                }
-                let (mut nodes, mut links) = self.closed_for(&node, goal, &reach);
-                nodes.extend(off.iter().cloned());
-                links.extend(round.iter().cloned());
-                self.graph
-                    .shortest_path_avoiding(&node, goal, &nodes, &links)
-                    .is_ok()
-            })
+        let exits = if off_nodes.iter().any(|node| node == goal) {
+            Vec::new()
+        } else {
+            self.exits(input, Bound::To(place))
+        };
+        exits.into_iter().filter_map(move |(node, lead, from)| {
+            if !sets_off_clear(&node, from.as_deref(), off) {
+                return None;
+            }
+            if node == goal {
+                return Some((lead, vec![node]));
+            }
+            let (mut nodes, mut links) = self.closed_for(&node, goal, &reach);
+            nodes.extend(off_nodes.iter().cloned());
+            links.extend(round.iter().chain(&off_links).cloned());
+            let way = self
+                .graph
+                .shortest_path_avoiding(&node, goal, &nodes, &links)
+                .ok()?;
+            Some((lead + way.total_cost, way.node_ids))
+        })
     }
 
     /// The PIO module a robot needs to work `place`: the one its port's protocol
@@ -1694,37 +1777,18 @@ fn links_by_node(graph: &RouteGraph) -> HashMap<String, Vec<LinkKey>> {
     node_links
 }
 
-/// The top speed (m/s) of each link of `graph`, by its `from` node and then its
-/// `to` node: a link with none is taken at [`UNLIMITED_LINK_SPEED_MPS`], and of
-/// two links between the same nodes the first as authored stands.
-fn link_speeds(graph: &RouteGraph) -> HashMap<String, HashMap<String, f64>> {
-    let mut speeds: HashMap<String, HashMap<String, f64>> = HashMap::new();
+/// The links of `graph`, by their `from` node and then their `to` node.
+fn hops(graph: &RouteGraph) -> HashMap<String, HashMap<String, Hop>> {
+    let mut hops: HashMap<String, HashMap<String, Hop>> = HashMap::new();
     for l in graph.links() {
-        speeds
-            .entry(l.from.clone())
-            .or_default()
-            .entry(l.to.clone())
-            .or_insert_with(|| l.speed_limit.unwrap_or(UNLIMITED_LINK_SPEED_MPS));
+        let by_to = hops.entry(l.from.clone()).or_default();
+        let hop = by_to.entry(l.to.clone()).or_insert_with(|| Hop {
+            speed_mps: l.speed_limit.unwrap_or(UNLIMITED_LINK_SPEED_MPS),
+            ids: Vec::new(),
+        });
+        hop.ids.push(l.id.clone());
     }
-    speeds
-}
-
-/// The least a route on `graph` costs per straight metre between its ends: 1,
-/// or less where a link's own cost is less than the straight run it spans. A
-/// link costed by its length costs no less than its chord, as a curve is no
-/// shorter. The figure the graph's own route search scales its estimate by,
-/// worked out from the same links.
-fn cost_floor(graph: &RouteGraph) -> f64 {
-    graph
-        .links()
-        .iter()
-        .filter_map(|link| {
-            let cost = link.cost?;
-            let from = &graph.get_node(&link.from)?.position;
-            let length = from.distance_to(&graph.get_node(&link.to)?.position);
-            (length > 0.0).then(|| (cost / length).max(0.0))
-        })
-        .fold(1.0, f64::min)
+    hops
 }
 
 /// What of `input`'s robot sets which nodes interfere for it; `None` when its
@@ -1939,5 +2003,7 @@ impl Reach {
 mod dock_shared_tests;
 #[cfg(test)]
 mod dock_start_tests;
+#[cfg(test)]
+mod nearest_tests;
 #[cfg(test)]
 mod tests;

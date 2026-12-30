@@ -131,8 +131,10 @@ impl FleetCore {
             .into_iter()
             .filter_map(|(task, robot, _)| Some((robot?, task)))
             .collect();
-        self.clear_route(robot);
+        self.end_route_of(robot, mission_id);
 
+        let hangs =
+            judgement == PayloadJudgement::Unknown && self.may_hang(mission_id, robot, cause);
         let mut hold = Hold {
             robot,
             cause,
@@ -149,6 +151,9 @@ impl FleetCore {
             put_away,
             refused,
             blocked_by: None,
+            hangs,
+            held_with: None,
+            kept_by: None,
             word_to_come: false,
         };
         // What was read since the hold before, if there was one, is taken up now.
@@ -384,7 +389,7 @@ impl FleetCore {
             robot,
             &self.failed_unstarted,
             &self.handshake_failures,
-            self.loads_read.get(&robot).copied(),
+            self.reads_at_failed_handshake(robot, mission),
         );
         judged.at = judged.at.since(self.wall_ms());
         (judged.judgement != PayloadJudgement::Absent).then_some((robot, judged))
@@ -419,7 +424,7 @@ impl FleetCore {
     /// and so may what the fleet went by. The robot's own word that it finished is in doubt
     /// only while the work is held because the robot said since that its payload or its fork
     /// may be between it and the port: whatever else keeps it there passes by itself.
-    fn step_in_doubt(&self, mission: MissionId, robot: Uuid) -> Option<&Task> {
+    pub(super) fn step_in_doubt(&self, mission: MissionId, robot: Uuid) -> Option<&Task> {
         let hold = self.held.get(&mission);
         let refused = hold.and_then(|hold| hold.refused.as_ref());
         let in_dock = refused.is_some_and(|refused| refused.in_dock);
@@ -524,7 +529,7 @@ impl FleetCore {
             let Some((input, mission)) = input.zip(work) else {
                 continue;
             };
-            if let Some(in_dock) = self.is_for_a_person(mission, refusal, input) {
+            if let Some(in_dock) = self.is_for_a_person(mission, *task, refusal, input) {
                 let reason = refusal.reason.clone();
                 refused.push((mission, RefusedWork { reason, in_dock }));
             }
@@ -538,7 +543,7 @@ impl FleetCore {
         }
     }
 
-    /// Whether `refusal`, of work of `mission`, is a person's matter by now, and with that
+    /// Whether `refusal`, of `task` of `mission`, is a person's matter by now, and with that
     /// whether it is that the robot does not come out of the dock
     /// ([`RefusedWork::in_dock`]). `None` while the robot may take the work by itself yet, or
     /// has no payload of it:
@@ -546,8 +551,8 @@ impl FleetCore {
     /// - The step before is in doubt ([`Self::step_in_doubt`]): once the robot stands under a
     ///   fault or an alarm that keeps work from it, or has refused for
     ///   [`REFUSAL_ALARM_AFTER_MS`], for what puts that step in doubt.
-    /// - Its load sensor is against the work, with none aboard to put down or one aboard as it
-    ///   is to pick: once it has said so for as long, and does not read otherwise now. A
+    /// - Its load sensor, that of the slot it was told, is against the work, with none there to
+    ///   put down or one there as it is to pick: once it has said so for as long, and does not read otherwise now. A
     ///   sensor may read wrong for a moment.
     /// - Anything else: once it has refused for [`REFUSAL_HOLD_AFTER_MS`].
     ///
@@ -561,6 +566,7 @@ impl FleetCore {
     fn is_for_a_person(
         &self,
         mission: MissionId,
+        task: Uuid,
         refusal: &Refusal,
         input: &RobotInput,
     ) -> Option<bool> {
@@ -580,9 +586,15 @@ impl FleetCore {
             let long = lasted_ms >= REFUSAL_ALARM_AFTER_MS;
             return (stopped || long).then_some(true);
         }
+        let load = match self.find_task(task) {
+            Some(task) if self.slots_of(refusal.robot).is_some() => {
+                self.reads_at(refusal.robot, task)
+            }
+            _ => input.reported_load,
+        };
         let reads_against = match reason {
-            NOTHING_TO_HAND_OVER => input.reported_load != Some(true),
-            ALREADY_CARRYING => input.reported_load != Some(false),
+            NOTHING_TO_HAND_OVER => load != Some(true),
+            ALREADY_CARRYING => load != Some(false),
             _ => false,
         };
         let by_sensor = reads_against && refusal.reason_lasted_ms() >= REFUSAL_ALARM_AFTER_MS;
@@ -694,7 +706,7 @@ impl FleetCore {
             let out = self.stop_tasks_out(mission_id).into_iter();
             stops.extend(out.filter_map(|(task, had, _)| Some((had.or(robot)?, task))));
             if let Some(robot) = robot {
-                self.clear_route(robot);
+                self.end_route_of(robot, mission_id);
             }
             let stop = self.identity_stop(mission_id);
             let put_away = self.is_to_be_put_away(mission_id);
@@ -714,6 +726,9 @@ impl FleetCore {
                 put_away: None,
                 refused: None,
                 blocked_by: None,
+                hangs: false,
+                held_with: None,
+                kept_by: None,
                 word_to_come: false,
             };
             if let Some(stop) = stop.filter(|_| judgement != PayloadJudgement::Absent) {
@@ -764,6 +779,9 @@ impl FleetCore {
                     external_id: record.external_id().to_owned(),
                     mission_id: mission.to_string(),
                     robot_id: hold.robot.to_string(),
+                    slot: self.slot_of_mission(mission.as_uuid()),
+                    held_with: hold.held_with.map(|keeper| keeper.to_string()),
+                    kept_by: hold.kept_by.map(|keeper| keeper.to_string()),
                     cause: name(serde_json::to_value(hold.cause).unwrap_or_default()),
                     judgement: name(serde_json::to_value(hold.judgement).unwrap_or_default()),
                     outcome: name(serde_json::to_value(hold.outcome).unwrap_or_default()),
@@ -878,7 +896,8 @@ impl FleetCore {
     /// between where [`Self::finishes_midway`] says no, [`HoldError::PayloadReadAboard`] for
     /// one found put down that the robot reads aboard, in the dock or out of it,
     /// [`HoldError::CannotPutDownThere`] for one to be put down again with no way back there,
-    /// and [`HoldError::NotConfirmedAboard`] where nobody says where it is after a drop in
+    /// [`HoldError::RobotStandsForAnother`] while other held work keeps the robot where it is
+    /// ([`Self::kept_by`]), and [`HoldError::NotConfirmedAboard`] where nobody says where it is after a drop in
     /// doubt and the robot is not heard to. Nothing is changed then.
     pub fn resume_from(
         &mut self,
@@ -887,7 +906,7 @@ impl FleetCore {
         inputs: &[RobotInput],
     ) -> Result<Uuid, HoldError> {
         let id = MissionId::from_uuid(mission);
-        let hold = self.held.get(&id).ok_or(HoldError::NotHeld)?;
+        let hold = self.hold_let_go(id, inputs)?;
         let live = self.missions.of_id(id);
         // Of a pick that never went out only a person's word says that it is done.
         let known = hold.judgement == PayloadJudgement::Present
@@ -1014,7 +1033,8 @@ impl FleetCore {
     /// out of contact read last: nothing has told since that the payload came off. One not heard
     /// since the fleet started has read nothing the fleet knows of.
     ///
-    /// A robot that works by slots is asked of the slot the drop is out of.
+    /// A robot that works by slots is asked of the slot the drop is out of
+    /// ([`Self::reads_in_hand`]).
     fn check_against_sensor(
         &self,
         mission: MissionId,
@@ -1028,19 +1048,17 @@ impl FleetCore {
             return Err(HoldError::NotConfirmedAboard);
         }
         let slot = self.in_hand(mission, robot).slot();
-        let slot = slot.as_deref();
-        let last = || {
-            let loaded = slot.is_none() && self.last_read_loaded.contains(&robot);
-            loaded.then_some(true)
-        };
-        let reads = input.and_then(|i| match slot {
+        let whole = slot.is_none() && self.slots_of(robot).is_none();
+        let last = || (whole && self.last_read_loaded.contains(&robot)).then_some(true);
+        let reads = input.and_then(|i| match slot.as_deref() {
             Some(slot) => {
                 let mut slots = i.reported_slot_loads.iter();
                 slots.find(|read| read.slot == slot)?.load
             }
-            None => i.reported_load,
+            None => i.reported_load.filter(|_| whole),
         });
-        let reads = reads.or_else(|| self.reads(robot, slot)).or_else(last);
+        let reads = reads.or_else(|| self.reads_in_hand(robot, mission));
+        let reads = reads.or_else(last);
         if found == Some(PayloadFound::AtEquipment) && reads == Some(true) {
             return Err(HoldError::PayloadReadAboard);
         }
@@ -1229,6 +1247,7 @@ impl FleetCore {
     /// [`HoldError::NotHeld`] for a mission not held;
     /// [`HoldError::UnknownPlace`] for a place the running world does not have
     /// or no move may end on ([`WorldContext::place_node`]);
+    /// [`HoldError::RobotStandsForAnother`] as for [`Self::resume_from`];
     /// [`HoldError::NotRedirectable`] when more than one drive is left; and for a payload
     /// to be put down [`HoldError::NotConfirmedAboard`] and
     /// [`HoldError::CannotPutDownThere`]. Nothing is changed then.
@@ -1243,7 +1262,7 @@ impl FleetCore {
         let Some(&first) = missions.first() else {
             return Err(HoldError::NotHeld);
         };
-        if self.held[&first].of_identity() {
+        if self.hold_let_go(first, inputs)?.of_identity() {
             let sent = self.redirect_to_put_down(first, place, by, inputs);
             return sent.map_err(HoldError::from);
         }
@@ -1378,13 +1397,13 @@ impl FleetCore {
             return Err(Some(NotPutAway::NotAboard));
         }
         let robot = inputs.iter().find(|i| i.robot_id == hold.robot);
-        if !robot.is_some_and(may_set_off) {
+        if !robot.is_some_and(may_set_off) || self.kept_by(mission, hold.robot, inputs).is_some() {
             return Err(None);
         }
         let aboard = if hold.put_away == Some(PutAway::PutOff) {
             self.still_aboard(mission, hold)
         } else {
-            self.reads_payload_aboard(mission, hold.robot) != Some(false)
+            self.reads_in_hand(hold.robot, mission) != Some(false)
         };
         if !aboard {
             return Err(Some(NotPutAway::NotAboard));
@@ -1475,10 +1494,20 @@ impl FleetCore {
     }
 
     /// Where `robot` is taking a held payload it was sent on with, and who
-    /// sent it: `None` for a robot carrying out no redirect.
+    /// sent it: `None` for a robot carrying out no redirect. Of two it carries, the one of the
+    /// task it is on.
     #[must_use]
     pub fn redirect_of(&self, robot: Uuid) -> Option<&Redirect> {
-        self.redirects.values().find(|r| r.hold.robot == robot)
+        let its = self.redirects.iter().filter(|(_, r)| r.hold.robot == robot);
+        let its: Vec<(&MissionId, &Redirect)> = its.collect();
+        let (_, first) = its.first()?;
+        if its.len() == 1 {
+            return Some(first);
+        }
+        let mut out = self.task_robot.iter().filter(|(_, of)| **of == robot);
+        let on = out.find_map(|(task, _)| self.mission_of_task(*task));
+        let now = its.iter().find(|(mission, _)| Some(**mission) == on);
+        Some(now.map_or(first, |(_, redirect)| redirect))
     }
 
     /// The drive a held mission would be sent on with, and where it drove to: the
@@ -1902,7 +1931,7 @@ impl FleetCore {
         };
         let Judged { judgement, at } = match failure {
             Some(report) => {
-                let own_load = self.loads_read.get(&robot).copied();
+                let own_load = self.reads_at(robot, step);
                 crate::payload_hold::judge_handshake(step, report, robot, own_load)
             }
             None if pick => Judged::aboard(robot, Grounds::of_handover(step)),
@@ -1928,6 +1957,10 @@ impl FleetCore {
             return true;
         }
         self.relocate_hold(mission_id, Judged { judgement, at });
+        let hangs = judgement == PayloadJudgement::Unknown && self.works_by_slots(robot);
+        if let Some(hold) = self.held.get_mut(&mission_id) {
+            hold.hangs = hangs;
+        }
         if judgement == PayloadJudgement::Present {
             self.turn_home(mission_id);
         }
@@ -1975,9 +2008,11 @@ impl FleetCore {
     /// the robot, which the mission's progress cannot tell from inside the step. And it reads
     /// one aboard past the drop that was to put it down, of work set aside for something else.
     ///
-    /// Only a robot on no task is read: one still on its step may be mid
+    /// Only a robot on no task of the mission is read: one still on its step may be mid
     /// transfer, and its ending says more (see
-    /// [`take_late_ending`](Self::take_late_ending)). One that reads empty where the
+    /// [`take_late_ending`](Self::take_late_ending)). At other work a robot that works by slots
+    /// is read all the same, where the slot of the payload is known: that work is on another.
+    /// One that reads empty where the
     /// hold has the payload aboard leaves nobody knowing where it is, until the
     /// sensor reads it again: people may have taken it off, or the sensor may be
     /// wrong. It does not close the hold, which would end the order with its
@@ -2003,10 +2038,14 @@ impl FleetCore {
                 };
                 let of_it = |i: &&RobotInput| i.robot_id == hold.robot && !i.silent;
                 let robot = inputs.iter().find(of_it)?;
-                let slot = self.in_hand(*mission, hold.robot).slot();
-                let load = self
-                    .reads(hold.robot, slot.as_deref())
-                    .filter(|_| robot.reported_task.is_none())?;
+                let apart = |task: Uuid| {
+                    let slot = self.in_hand(*mission, hold.robot).slot();
+                    let by_slot = self.slots_of(hold.robot).is_some() && slot.is_some();
+                    by_slot && !self.is_or_was_of(*mission, task)
+                };
+                let load = Some(robot)
+                    .filter(|robot| robot.reported_task.is_none_or(apart))
+                    .and_then(|_| self.reads_in_hand(hold.robot, *mission))?;
                 let no_pick = || live.is_some_and(crate::payload_hold::has_yet_to_pick);
                 let mut refused = hold.refused.iter();
                 let for_it = refused.any(|refused| refused.reason == ALREADY_CARRYING);
@@ -2242,6 +2281,16 @@ impl FleetCore {
     /// The robot's circuit breaker keeps its count: work that fails each time it goes on trips
     /// it in the end, and a person is called.
     pub(super) fn watch_holds(&mut self, inputs: &[RobotInput]) {
+        let kept: Vec<(MissionId, Option<MissionId>)> = self
+            .held
+            .iter()
+            .map(|(mission, hold)| (*mission, self.kept_by(*mission, hold.robot, inputs)))
+            .collect();
+        for (mission, by) in kept {
+            if let Some(hold) = self.held.get_mut(&mission) {
+                hold.kept_by = by;
+            }
+        }
         let cleared: Vec<(MissionId, bool, bool)> = self
             .held
             .iter()
@@ -2249,6 +2298,7 @@ impl FleetCore {
             .map(|(mission, hold)| {
                 let back = inputs.iter().find(|i| {
                     i.robot_id == hold.robot
+                        && hold.kept_by.is_none()
                         && i.available
                         && !i.tripped
                         && i.reported_fault == RobotFaultState::None
@@ -2300,20 +2350,8 @@ impl FleetCore {
     pub(super) fn still_aboard(&self, mission: MissionId, hold: &Hold) -> bool {
         hold.judgement == PayloadJudgement::Present
             && self
-                .reads_payload_aboard(mission, hold.robot)
+                .reads_in_hand(hold.robot, mission)
                 .unwrap_or(self.site.min_grade >= EvidenceGrade::L3)
-    }
-
-    /// What `robot` reads of the payload of `mission`: the sensor of the slot that is in, or
-    /// that of a robot of one slot. A payload in another slot says nothing of this one, and a
-    /// robot that reads nothing aboard at all has not got it. `None` where no sensor says.
-    fn reads_payload_aboard(&self, mission: MissionId, robot: Uuid) -> Option<bool> {
-        let whole = self.reads(robot, None);
-        let Some(slot) = self.in_hand(mission, robot).slot() else {
-            return whole;
-        };
-        let nothing_aboard = whole.filter(|aboard| !aboard);
-        self.reads(robot, Some(&slot)).or(nothing_aboard)
     }
 }
 
