@@ -437,21 +437,33 @@ impl FleetCore {
         kept
     }
 
-    /// Where `input`'s robot could be moved aside to now, were it in the way of another; `None`
-    /// where it has nowhere to go or is not to be moved, as one of `busy`.
-    pub(super) fn could_move_aside_to(
+    /// Whether `input`'s robot could be moved aside to any node now, were it in the way of
+    /// another: not where it is not to be moved, as one of `busy`.
+    pub(super) fn could_move_aside(
         &self,
         input: &RobotInput,
         inputs: &[RobotInput],
         busy: &HashSet<Uuid>,
-    ) -> Option<String> {
-        let (x, y) = input
-            .place()
-            .filter(|_| Self::park_candidate(input, busy))?;
-        let at = self.world.as_ref()?.node_at(x, y);
-        let elsewhere = |_: &WorldContext, node: &RouteNode| at != Some(node.id.as_str());
-        let place = self.aside_place(input, inputs, &KeepOff::new(), elsewhere);
-        place.map(|(node, _)| node)
+    ) -> bool {
+        Self::park_candidate(input, busy)
+            && input.place().is_some()
+            && self.has_place_aside(input, inputs, &KeepOff::new(), self.clear_of(input, &[]))
+    }
+
+    /// Whether [`Self::aside_place`] finds a place. Whatever is reached without passing another
+    /// robot's route end is reached passing any too, so one search tells.
+    pub(super) fn has_place_aside(
+        &self,
+        input: &RobotInput,
+        inputs: &[RobotInput],
+        off: &KeepOff,
+        allowed: impl Fn(&WorldContext, &RouteNode) -> bool + Copy,
+    ) -> bool {
+        let find = |plain| {
+            self.free_place_where(input, inputs, off, plain, OthersEnds::Pass, allowed)
+                .is_some()
+        };
+        find(false) || self.site.give_way_to == GiveWayTo::FreeNode && find(true)
     }
 
     /// Where `input`'s robot, in other robots' way, steps aside, with the nodes

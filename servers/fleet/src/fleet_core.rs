@@ -2406,8 +2406,29 @@ enum Closes {
 /// The nodes robots hold and the links they shut, by robot.
 type KeptBy = BTreeMap<Uuid, KeepOff>;
 
-/// The robots that bar a node or a link, each with where it could be moved aside to.
-type HeldFrom = BTreeMap<Uuid, Option<String>>;
+/// Whether a robot that bars a way could be moved out of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Aside {
+    /// Not one to move: it has work, or takes none.
+    NotIdle,
+    /// Idle, and no node clears it out of the way.
+    Nowhere,
+    /// Idle, and there is a node to move it to.
+    Somewhere,
+}
+
+/// How a robot barred a way when another was last held by it there, or went back to it.
+#[derive(Debug, Clone)]
+struct BarredThen {
+    aside: Aside,
+    /// What the other was held by it for, as the fleet looked for a node to move it to: asked
+    /// so again, the answer changes only as such a node comes free. `None` where the other has
+    /// not been held by it there, and any node counts.
+    held: Option<Arc<InTheWay>>,
+}
+
+/// The robots that bar a node or a link, each with how it did.
+type HeldFrom = BTreeMap<Uuid, BarredThen>;
 
 /// What a robot sent round others was held by on the ways it has tried.
 #[derive(Debug, Clone, Default)]
@@ -2418,8 +2439,9 @@ struct WaysTried {
     held_on: BTreeSet<LinkKey>,
     /// What it was sent back to though a robot barred it, and what an idle robot bars that
     /// could not be moved, each with the robots that barred it then. It goes back
-    /// to none of them while one of those holds it still and could be moved aside to nowhere
-    /// else than then: held by another, or by one there is a place for now, it is worth a try.
+    /// to none of them while one of those bars it still and has nowhere to be moved to, or is
+    /// as it was then (see [`BarredThen`]): barred by another, by one there is a place for now,
+    /// or by one that has work since, it is worth a try.
     in_vain: BTreeMap<Barred, HeldFrom>,
 }
 
@@ -2433,8 +2455,9 @@ struct Closers {
     nowhere: HashSet<Uuid>,
     /// The robots whose bodies stand on each link.
     bodies: HashMap<LinkKey, Vec<Uuid>>,
-    /// Where each robot asked about could be moved aside to (see [`FleetCore::aside_now`]).
-    aside: RefCell<HashMap<Uuid, Option<String>>>,
+    /// Whether each robot asked about could be moved aside at all (see
+    /// [`FleetCore::aside_now`]).
+    aside: RefCell<HashMap<Uuid, Aside>>,
 }
 
 /// What shuts ways round this tick (see [`FleetCore::reroute_blocked`]).
@@ -2485,12 +2508,20 @@ struct HeldInTheWay {
 /// One hold an idle robot in the way stands in: the node it is moved to
 /// keeps off the held robot's `route`, out of its `zones` and out of the
 /// strip ahead of its `field`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct HeldBy {
     waiting: Uuid,
     route: Vec<String>,
     zones: Vec<String>,
     field: Option<FieldAhead>,
+}
+
+/// Every hold an idle robot in the way stands in, and what its move
+/// keeps off: what the held robots hold ahead of them.
+#[derive(Debug, Clone, Default)]
+struct InTheWay {
+    holds: Vec<HeldBy>,
+    off: KeepOff,
 }
 
 /// The strip ahead of a robot standing on a breached protective field, the
@@ -3052,6 +3083,9 @@ pub struct FleetCore {
     /// The idle robots in a held robot's way last tick that no wait node
     /// cleared it for, so each is logged once when it comes to stand so.
     unpushed: HashSet<Uuid>,
+    /// The robots in the way of held ones as this tick looked for nodes to move the idle ones
+    /// to, each with what it stands in the way of.
+    in_the_way_now: BTreeMap<Uuid, InTheWay>,
     /// Since when (sim ms) each robot has reported a protective field
     /// breached, without a break.
     field_stopped_since: HashMap<Uuid, u64>,

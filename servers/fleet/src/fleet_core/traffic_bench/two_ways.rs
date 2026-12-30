@@ -375,6 +375,164 @@ fn a_way_closed_by_an_idle_robot_is_gone_back_to_once_that_one_can_be_moved() {
     }
 }
 
+fn waits_at(id: &str, x: f64, y: f64) -> RouteNode {
+    RouteNode {
+        service_point: true,
+        wait_models: Vec::new(),
+        ..node(id, x, y)
+    }
+}
+
+/// `P` parts to `E` and to `O`, and both lead on to `G` and `T`. `E` leads off to `D` and on
+/// to `Y`. Robots wait at `E`, `G` and `D`: the nearest `E` leads to is `G`, on the way of a
+/// robot bound for `T`.
+fn fork_with_a_place_aside() -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let nodes = vec![
+        node("P", 0.0, 0.0),
+        waits_at("E", 6.0, 0.0),
+        node("O", 6.0, -6.0),
+        waits_at("G", 12.0, 0.0),
+        node("T", 18.0, 0.0),
+        waits_at("D", 6.0, 10.0),
+        node("Y", 6.0, 16.0),
+        node("L", 0.0, 16.0),
+    ];
+    let links = vec![
+        link("PE", "P", "E"),
+        link("EG", "E", "G"),
+        link("PO", "P", "O"),
+        link("OG", "O", "G"),
+        link("GT", "G", "T"),
+        link("ED", "E", "D"),
+        link("DY", "D", "Y"),
+        link("LD", "L", "D"),
+    ];
+    (nodes, links)
+}
+
+/// `R` finds `E` barred by `I`, idle, and `O` by a robot that has faulted for good. `I` could go
+/// to `G` all along, which would leave it in `R`'s way. Once `K` leaves `D`, `I` can be moved out
+/// of the way, and `R` goes back to `E` for it.
+#[test]
+fn a_way_is_gone_back_to_once_the_robot_there_can_be_moved_out_of_the_way() {
+    let (nodes, links) = fork_with_a_place_aside();
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .aside_to_wait_nodes_only()
+        .sent("R", &["P", "E", "G", "T"])
+        .idle("I", "E")
+        .idle("K", "D")
+        .idle("H", "O")
+        .faulted("H", 0, LIMIT)
+        .order("K to Y", 70, "Y");
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.finished.contains_key("R"), "{outcome:#?}");
+        assert_eq!(outcome.cancels.get("R"), Some(&2), "{outcome:#?}");
+    }
+}
+
+/// As [`a_way_is_gone_back_to_once_the_robot_there_can_be_moved_out_of_the_way`], with `L` bound
+/// for `D` as `K` leaves it: where that is taken again before `I` is moved there, `R` has gone
+/// back for nothing, once, and stands.
+#[test]
+fn a_way_gone_back_to_for_nothing_is_not_gone_back_to_again() {
+    let (mut nodes, mut links) = fork_with_a_place_aside();
+    nodes.extend([node("Q", 0.0, -12.0), node("V", 6.0, -12.0)]);
+    links.retain(|link| link.id != "PO");
+    links.extend(two_way("PQ", "P", "Q"));
+    links.extend([link("QO", "Q", "O"), link("QV", "Q", "V")]);
+    let mut in_vain = 0;
+    for tick in 72..80 {
+        let scene = Scene::new(nodes.clone(), &links, Vec::new())
+            .bodied()
+            .staying()
+            .aside_to_wait_nodes_only()
+            .sent("R", &["P", "E", "G", "T"])
+            .idle("I", "E")
+            .idle("K", "D")
+            .idle("L", "L")
+            .idle("H", "O")
+            .faulted("H", 0, LIMIT)
+            .order("K to Y", 70, "Y")
+            .order("L to D", tick, "D");
+        let outcome = scene.run_whole(false);
+        assert!(outcome.clash.is_none(), "{tick}: {outcome:#?}");
+        let sent = outcome.cancels.get("R").copied().unwrap_or_default();
+        assert!(sent <= 2, "{tick}: sent off {sent} times: {outcome:#?}");
+        in_vain += u32::from(sent == 2 && outcome.stuck.contains_key("R"));
+    }
+    assert!(in_vain > 0, "in some of them it goes back for nothing");
+}
+
+/// `R` finds `E` barred by `I`, idle beside it with nowhere to go, and `O` by a robot that has
+/// faulted for good. Once `I` is given work and waits for `R` in turn, `R` goes back to `E`, one
+/// of the two gives way, and both get on. The cancel that sends `R` back as `I` sets off does not
+/// reach it: it is judged again with `I` waiting.
+#[test]
+fn a_way_is_gone_back_to_once_the_robot_there_has_work_and_waits_for_this_one() {
+    let (mut nodes, links) = fork_with_a_node_beside_one_way();
+    for wait in nodes.iter_mut().filter(|n| n.id == "D") {
+        wait.wait_models = vec!["M".to_owned()];
+    }
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .aside_to_wait_nodes_only()
+        .of_model("R", "M")
+        .sent("R", &["P", "E", "G"])
+        .not_hearing("R", 2)
+        .idle("I", "N")
+        .idle("H", "O")
+        .faulted("H", 0, LIMIT)
+        .order("I to Z", 70, "Z");
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.stuck.is_empty(), "{outcome:#?}");
+        assert!(outcome.finished.contains_key("I to Z"), "{outcome:#?}");
+        assert_eq!(outcome.aside, BTreeSet::from(["R"]), "{outcome:#?}");
+    }
+}
+
+/// `R` finds `E` barred by `I`, idle, and `O` by a robot that has faulted for good. All `I` could
+/// go to is `G`, on `R`'s way, and nearer than that `J`, past the node `R` stands at. `K` comes to
+/// `J` and leaves it: that makes no way for `R`, which is not sent back for it.
+#[test]
+fn a_place_that_makes_no_way_is_nothing_to_go_back_for() {
+    let (mut nodes, mut links) = fork_with_a_place_aside();
+    nodes.retain(|n| !["D", "Y", "L"].contains(&n.id.as_str()));
+    links.retain(|l| !["ED", "DY", "LD"].contains(&l.id.as_str()));
+    for (id, x) in [("G", 24.0), ("T", 30.0)] {
+        let at = nodes.iter_mut().find(|n| n.id == id).expect("a node");
+        at.position.x = x;
+    }
+    nodes.extend([waits_at("J", -4.0, 0.0), node("A", -4.0, 6.0)]);
+    links.extend(two_way("AJ", "A", "J"));
+    links.extend([link("EP", "E", "P"), link("PJ", "P", "J")]);
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .aside_to_wait_nodes_only()
+        .sent("R", &["P", "E", "G", "T"])
+        .idle("I", "E")
+        .idle("K", "A")
+        .idle("H", "O")
+        .faulted("H", 0, LIMIT)
+        .order("1", 70, "J")
+        .order("2", 80, "A")
+        .order("3", 90, "J")
+        .order("4", 100, "A");
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.finished.contains_key("4"), "{outcome:#?}");
+        assert_eq!(outcome.cancels.get("R"), Some(&1), "{outcome:#?}");
+    }
+}
+
 /// The way round leads by a node beside a robot that has stopped, where a large robot would
 /// interfere with it and a small one does not: a small robot is sent that way, though a large
 /// one is on the floor.

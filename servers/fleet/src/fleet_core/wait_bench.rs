@@ -1066,13 +1066,16 @@ enum ByTheFirstWay {
     IdleWithAPlace,
     /// Idle, with free nodes on the floor and a way to none of them.
     IdleWithNoPlace,
+    /// Idle, with a free wait node of its kind past the node the robot it holds stands at: the
+    /// one it could go to, and no way out of that robot's way.
+    IdleWithAPlaceBehind,
 }
 
 /// How many forks [`two_ways_shut`] has, of four robots each.
 const FORKS: usize = 75;
 
 /// The nodes of a fork of [`forks`], each with where it is (m) from the first.
-const PLACES: [(&str, (f64, f64)); 9] = [
+const PLACES: [(&str, (f64, f64)); 10] = [
     ("P", (0.0, 0.0)),
     ("E", (8.0, 4.0)),
     ("F", (16.0, 4.0)),
@@ -1082,6 +1085,7 @@ const PLACES: [(&str, (f64, f64)); 9] = [
     ("Q", (-6.0, -12.0)),
     ("R", (-6.0, -18.0)),
     ("W", (8.0, 12.0)),
+    ("J", (2.0, -8.0)),
 ];
 
 /// Where the node `name` of the fork numbered `fork` is, m.
@@ -1095,17 +1099,23 @@ fn place_at(fork: usize, name: &str) -> (f64, f64) {
 /// [`FORKS`] forks on one network. `P` parts to `E`, which leads on to `F` and `G`, and to `O`,
 /// which leads to `G`; `G` leads to the next fork. `S`, `Q` and `R` lead to `P` and are reached
 /// from nowhere: free once those that come from there have left, and no place to move to. `W` is
-/// next to `E` where the robot there is to have a place.
+/// next to `E` where the robot there is to have a place, and `J` past `P` where that is behind.
 fn forks(first: ByTheFirstWay) -> RouteGraph {
     let (mut nodes, mut links) = (Vec::new(), Vec::new());
     for fork in 0..FORKS {
         let id = |name: &str| format!("{name}{fork}");
         for (name, _) in PLACES {
-            if name == "W" && first != ByTheFirstWay::IdleWithAPlace {
+            if name == "W" && first != ByTheFirstWay::IdleWithAPlace
+                || name == "J" && first != ByTheFirstWay::IdleWithAPlaceBehind
+            {
                 continue;
             }
             let (x, y) = place_at(fork, name);
             let mut node = super::tests::node(&id(name), x, y);
+            if name == "J" {
+                node.service_point = true;
+                node.wait_models = vec![format!("M{fork}")];
+            }
             if name == "P" {
                 node.constraints.push(node_constraint::NO_STOP.to_owned());
             }
@@ -1132,6 +1142,10 @@ fn forks(first: ByTheFirstWay) -> RouteGraph {
             lead("E", id("W"));
             lead("W", id("E"));
         }
+        if first == ByTheFirstWay::IdleWithAPlaceBehind {
+            lead("E", id("P"));
+            lead("P", id("J"));
+        }
     }
     RouteGraph::from_nodes_and_links(nodes, &links)
 }
@@ -1157,6 +1171,10 @@ fn two_ways_shut(held: usize, first: ByTheFirstWay) -> (FleetCore, Vec<RobotInpu
     core.site.reroute_after_ms = 0;
     core.site.work_done = WorkDone::Stay;
     core.site.give_way_to = GiveWayTo::FreeNode;
+    let behind = first == ByTheFirstWay::IdleWithAPlaceBehind;
+    if behind {
+        core.site.give_way_to = GiveWayTo::WaitNode;
+    }
 
     // At each fork the one with work, then those that come to stand at `E`, `F` and `O`. A way is
     // planned round robots that stand on it already, so each comes once the way is given.
@@ -1171,6 +1189,10 @@ fn two_ways_shut(held: usize, first: ByTheFirstWay) -> (FleetCore, Vec<RobotInpu
             let broken = name == "Q" || name == "R";
             if broken || name == "S" && first == ByTheFirstWay::BrokenDown {
                 robot.reported_fault = RobotFaultState::Fault;
+            }
+            if behind && name == "S" {
+                robot.model_id = Some(format!("M{fork}"));
+                robot.available = true;
             }
             inputs.push(robot);
         }
@@ -1217,6 +1239,7 @@ fn ticks_of_300_robots_with_many_before_two_shut_ways() {
             ByTheFirstWay::BrokenDown,
             ByTheFirstWay::IdleWithAPlace,
             ByTheFirstWay::IdleWithNoPlace,
+            ByTheFirstWay::IdleWithAPlaceBehind,
         ] {
             let (mut core, mut inputs) = two_ways_shut(held, first);
             let count = if first == ByTheFirstWay::IdleWithNoPlace {
@@ -1236,9 +1259,13 @@ fn ticks_of_300_robots_with_many_before_two_shut_ways() {
             assert_eq!(core.reroutes.len(), held, "having been sent round once");
             let busy = core.busy_in_the_way(&inputs);
             for robots in inputs.chunks(4).take(held) {
-                let aside = core.could_move_aside_to(&robots[1], &inputs, &busy);
-                let has_a_place = first == ByTheFirstWay::IdleWithAPlace;
-                assert_eq!(aside.is_some(), has_a_place, "{first:?}: {aside:?}");
+                let aside = core.could_move_aside(&robots[1], &inputs, &busy);
+                let has_a_place = [
+                    ByTheFirstWay::IdleWithAPlace,
+                    ByTheFirstWay::IdleWithAPlaceBehind,
+                ];
+                let has_a_place = has_a_place.contains(&first);
+                assert_eq!(aside, has_a_place, "{first:?}");
             }
         }
     }

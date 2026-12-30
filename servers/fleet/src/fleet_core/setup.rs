@@ -184,6 +184,7 @@ impl FleetCore {
             traffic_rings: HashMap::new(),
             field_waits: HashMap::new(),
             unpushed: HashSet::new(),
+            in_the_way_now: BTreeMap::new(),
             field_stopped_since: HashMap::new(),
             gave_way_to_field: HashSet::new(),
             field_held_unmovable: HashMap::new(),

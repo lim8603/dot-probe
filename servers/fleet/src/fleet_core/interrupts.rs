@@ -4,12 +4,12 @@
 use super::keep_off::{Barred, KeepOff, nodes_of, off_nodes, on_its_way};
 use super::withdrawals::cancels_of;
 use super::{
-    BTreeMap, BTreeSet, CapabilityId, ChargeCommand, ClosedHop, Closes, CourseChange, EndReason,
-    FleetCore, GiveWay, HashMap, HashSet, HeldFrom, HeldOutcome, Interrupt, InterruptIntent,
-    MissionId, ON_LINK_HEADING_TOLERANCE_RAD, ParkMove, RELEASE_DECEL_MPS2, ROUTE_CHANGED_CODE,
-    RobotInput, RobotTaskEvent, RouteProgress, SAME_NODE_CHANGE_AFTER_MS, SWITCHED_OFF_PASSED_CODE,
-    Shut, Task, TaskId, TaskState, Uuid, WaitedFor, WaysTried, alarm_params, drives_by_release,
-    robot_outline, stopping_way_by,
+    Aside, BTreeMap, BTreeSet, BarredThen, CapabilityId, ChargeCommand, ClosedHop, Closes,
+    CourseChange, EndReason, FleetCore, GiveWay, HashMap, HashSet, HeldFrom, HeldOutcome,
+    Interrupt, InterruptIntent, MissionId, ON_LINK_HEADING_TOLERANCE_RAD, ParkMove,
+    RELEASE_DECEL_MPS2, ROUTE_CHANGED_CODE, RobotInput, RobotTaskEvent, RouteProgress,
+    SAME_NODE_CHANGE_AFTER_MS, SWITCHED_OFF_PASSED_CODE, Shut, Task, TaskId, TaskState, Uuid,
+    WaitedFor, WaysTried, alarm_params, drives_by_release, robot_outline, stopping_way_by,
 };
 
 /// Where a robot lets go of its drive for the fleet to change its course.
@@ -1225,18 +1225,13 @@ impl FleetCore {
         let mut holders = self.holders_of_wait(robot);
         holders.retain(|holder| self.unpushed.contains(holder));
         if !holders.is_empty() {
-            let closers = match &mut shut.closers {
-                Some(closers) => &*closers,
-                none => none.insert(self.closers(inputs, &idle)),
+            let as_held = |holder: Uuid| BarredThen {
+                aside: Aside::Nowhere,
+                held: self.held_now_by(holder, input, inputs),
             };
-            let unpushed: HeldFrom = (inputs.iter())
-                .filter(|i| holders.contains(&i.robot_id))
-                .map(|i| (i.robot_id, self.aside_now(i, inputs, closers)))
-                .collect();
-            if !unpushed.is_empty() {
-                let waited_at = off.iter().map(|barred| (barred.clone(), unpushed.clone()));
-                tried.in_vain.extend(waited_at);
-            }
+            let unpushed: HeldFrom = holders.iter().map(|h| (*h, as_held(*h))).collect();
+            let waited_at = off.iter().map(|barred| (barred.clone(), unpushed.clone()));
+            tried.in_vain.extend(waited_at);
         }
         shut.idle = Some(idle);
         Some((keep_off, tried))
