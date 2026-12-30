@@ -3272,6 +3272,9 @@ pub struct FleetCore {
     /// Orders the ledger accepted before a restart that no tick took in; the
     /// next intake takes them first (ADR-077 ⑧).
     restored_intake: Vec<(OrderSource, HostOrder)>,
+    /// Since when (sim time) they wait for robots yet to report, with none heard that says
+    /// where it is.
+    restored_unplaced_since: Option<u64>,
     /// The orders a restart brought back, the first received first, until the last of
     /// [`Self::restored_intake`] is taken in.
     received_before_restart: Vec<Uuid>,

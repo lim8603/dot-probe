@@ -1443,7 +1443,6 @@ impl Ledger {
                 self.commit_fenced(tx).await?;
                 return Ok(Admission::Recorded(order_id));
             }
-            tx.rollback().await?;
 
             let held: Option<(Uuid, Option<serde_json::Value>, bool)> = sqlx::query_as(
                 "SELECT o.order_id, \
@@ -1457,8 +1456,11 @@ impl Ledger {
             .bind(host_system)
             .bind(&order.external_id)
             .bind(EVENT_ORDER_RECEIVED)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&mut *tx)
             .await?;
+            // Nothing is written, but the insert may have waited for the row while the lease
+            // went to another run: whose the order is, is then that run's to say.
+            self.commit_fenced(tx).await?;
             match held {
                 Some((held_id, Some(held_body), open)) if is_submitted_as(&held_body, &body) => {
                     return Ok(Admission::Resubmitted {

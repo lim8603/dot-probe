@@ -216,8 +216,7 @@ impl FleetCore {
         // robots yet to report, would be the restart's timing, not the order's
         // fault. A console order has no upstream to report to, the same as when
         // it was entered.
-        let placed = Self::any_says_its_place(inputs) || inputs.iter().all(|robot| robot.heard);
-        let restored = if self.ready_to_judge(inputs) && placed {
+        let restored = if self.ready_to_judge(inputs) && self.may_judge_restored(inputs) {
             std::mem::take(&mut self.restored_intake)
         } else {
             Vec::new()
@@ -586,6 +585,21 @@ impl FleetCore {
             return Err(RejectionReason::PositionUnknown);
         }
         Ok(())
+    }
+
+    /// Whether what `inputs` say of the robots' places is enough to judge the restored orders by:
+    /// one says where it is, or none is left to report. One of the roster that is switched off
+    /// never does, and is waited for no longer than any robot after a restart.
+    fn may_judge_restored(&mut self, inputs: &[RobotInput]) -> bool {
+        if self.restored_intake.is_empty()
+            || Self::any_says_its_place(inputs)
+            || inputs.iter().all(|robot| robot.heard)
+        {
+            return true;
+        }
+        let now = self.clock.sim_time_ms();
+        let since = *self.restored_unplaced_since.get_or_insert(now);
+        now.saturating_sub(since) >= self.claim_window_ms
     }
 
     /// Whether any robot says where it is. One whose place is still checked does, and is sent

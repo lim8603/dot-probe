@@ -855,6 +855,53 @@ async fn a_write_that_waits_for_a_row_does_not_hold_the_lease_up() {
     ));
 }
 
+/// An order sent again that waited for its row while the lease went to another run is that
+/// run's to answer: taken for one held here, it would be run by both.
+#[tokio::test]
+async fn an_order_sent_again_is_not_answered_once_the_lease_is_anothers() {
+    let _serial = SERIAL.lock().await;
+    let Some(ledger) = clean_ledger().await else {
+        return;
+    };
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    let taken = ledger.try_take_lease(a, "host-a", LONG, None).await;
+    assert!(taken.unwrap().is_some());
+    let fenced = ledger.clone().fenced_by(a);
+    let held = order("busy");
+    let first = fenced.record_order(&held, "simulator", "order_simulator", None);
+    first.await.unwrap();
+    let mut other = held.clone();
+    other.payload_id = Some("P-2".to_owned());
+
+    let mut batch = ledger.pool().begin().await.unwrap();
+    sqlx::query("DELETE FROM ledger.orders WHERE external_id = $1")
+        .bind(&held.external_id)
+        .execute(&mut *batch)
+        .await
+        .unwrap();
+    let sent_again = [held, other].map(|order| {
+        let fenced = fenced.clone();
+        tokio::spawn(async move {
+            let again = fenced.record_order(&order, "simulator", "order_simulator", None);
+            again.await
+        })
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(sent_again.iter().all(|again| !again.is_finished()));
+    let seen = renewals(&ledger).await;
+    let taken = ledger.try_take_lease(b, "host-b", LONG, Some(seen)).await;
+    assert!(taken.unwrap().is_some());
+    batch.rollback().await.unwrap();
+    for again in sent_again {
+        let answer = again.await.unwrap();
+        let refused = answer.expect_err("the lease is another's");
+        assert!(
+            probe_fleet_server::ledger::not_the_holder(&refused),
+            "{refused}"
+        );
+    }
+}
+
 /// A standby whose ledger takes no write cannot take a lease that lapsed: it says so
 /// once, and again that it stands by once the lease is renewed after all.
 #[tokio::test]

@@ -437,6 +437,42 @@ fn a_restored_order_is_refused_once_every_robot_is_heard_and_none_is_placed() {
     );
 }
 
+/// A robot of the roster that is switched off is never heard. A restored order waits for it no
+/// longer than anything waits for a robot after a restart, and is then judged by the others.
+#[test]
+fn a_restored_order_waits_only_so_long_for_a_robot_that_is_never_heard() {
+    use probe_host_interface::HostOrder;
+
+    let mut core = core_with_world();
+    core.set_claim_window_ms(1_000);
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    core.set_host(Box::new(host.clone()));
+    core.restore(FleetPersistSnapshot {
+        received: vec![(
+            OrderSource::OrderSimulator,
+            HostOrder::new("MES-OFF", "M", "B", "pallet").with_order_id(Uuid::new_v4()),
+        )],
+        ..FleetPersistSnapshot::default()
+    });
+    let mut robots = [Uuid::new_v4(), Uuid::new_v4()].map(|robot| input(robot, 0.0, 0.0, false));
+    for robot in &mut robots {
+        robot.localized = false;
+    }
+    robots[1].heard = false;
+    core.begin_tick(&robots);
+    core.finish_tick();
+    core.clock.advance(700).expect("it runs");
+    core.begin_tick(&robots);
+    core.finish_tick();
+    assert!(host.status_of("MES-OFF").is_none(), "it waits");
+    core.clock.advance(700).expect("it runs");
+    core.begin_tick(&robots);
+    assert_eq!(
+        refusal(&host, "MES-OFF"),
+        HostRejectionReason::PositionUnknown
+    );
+}
+
 /// A `JobTemplate` order for a template the fleet was never handed is
 /// refused as `UnknownJobTemplate` — not planned as an empty mission.
 #[test]

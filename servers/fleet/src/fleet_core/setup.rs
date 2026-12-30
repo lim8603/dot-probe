@@ -246,6 +246,7 @@ impl FleetCore {
             max_live_orders: DEFAULT_MAX_LIVE_ORDERS,
             host: None,
             restored_intake: Vec::new(),
+            restored_unplaced_since: None,
             received_before_restart: Vec::new(),
             waiting_withdrawals: Vec::new(),
             to_wait: BTreeSet::new(),
