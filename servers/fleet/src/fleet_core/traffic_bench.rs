@@ -458,6 +458,26 @@ struct Scene {
     models: Vec<(&'static str, &'static str)>,
     /// The robots that stand at no node, each with where (m).
     off_nodes: Vec<(&'static str, (f64, f64))>,
+    /// The nodes with a port, which work there names in place of the node.
+    ports: Vec<&'static str>,
+}
+
+/// The port at `node`.
+fn port_at(node: &str) -> probe_world::Port {
+    probe_world::Port {
+        enabled: true,
+        id: format!("port {node}"),
+        label: None,
+        node_id: node.to_owned(),
+        level: None,
+        direction: probe_world::PortDirection::default(),
+        equip_id: None,
+        direct_comm: None,
+        comm_id: None,
+        workspace: None,
+        contact_offset: None,
+        senses_payload: false,
+    }
 }
 
 impl Scene {
@@ -474,6 +494,7 @@ impl Scene {
             to_wait: Vec::new(),
             to_charge: Vec::new(),
             unheard: Vec::new(),
+            ports: Vec::new(),
             faulted: Vec::new(),
             down_on: Down::Fault,
             laden: Vec::new(),
@@ -521,6 +542,12 @@ impl Scene {
     fn sent(mut self, name: &'static str, route: &[&'static str]) -> Self {
         self.robots.push((name, vec![(LIMIT, vec![route[0]])]));
         self.sent.push((name, route.to_vec()));
+        self
+    }
+
+    /// The scene with a port at `node`: work sent there is sent to the port.
+    fn with_port_at(mut self, node: &'static str) -> Self {
+        self.ports.push(node);
         self
     }
 
@@ -623,6 +650,10 @@ impl Scene {
             let by = route.last().expect("a route");
             let stub = probe_charger::StubCharger::new(format!("C{by}"), places[*by], 7_000.0);
             core = core.with_charger(Box::new(stub));
+        }
+        if !self.ports.is_empty() {
+            let ports: Vec<_> = self.ports.iter().map(|node| port_at(node)).collect();
+            core.set_world_with_ports(self.graph.clone(), self.zones.clone(), &ports);
         }
         core
     }
@@ -939,7 +970,8 @@ impl Scene {
                 core.wait_moves.insert(bot.id, wait);
                 task
             } else {
-                let (mission, task) = nav_mission_to(target);
+                let port = self.ports.contains(target).then(|| port_at(target).id);
+                let (mission, task) = nav_mission_to(port.as_deref().unwrap_or(target));
                 core.submit_mission(mission).expect("an order");
                 task
             };

@@ -80,10 +80,23 @@ impl<'a> Shadows<'a> {
         route: &[String],
         (from, end): (usize, usize),
     ) -> Option<Held> {
+        self.first_held_by(world, robot, route, (from, end), |_| true)
+    }
+
+    /// [`Self::first_held`] with none but the robots `whom` picks to keep `robot` off.
+    pub(super) fn first_held_by(
+        &self,
+        world: &WorldContext,
+        robot: Uuid,
+        route: &[String],
+        (from, end): (usize, usize),
+        whom: impl Fn(Uuid) -> bool,
+    ) -> Option<Held> {
         let last = end.min(route.len().saturating_sub(1));
         (from + 1..=last).find_map(|index| {
             let link = whole_link(world.drawn(), route, index)?;
-            let holders = self.near(world, robot, std::slice::from_ref(&link));
+            let mut holders = self.near(world, robot, std::slice::from_ref(&link));
+            holders.retain(|holder| whom(*holder));
             (!holders.is_empty()).then_some(Held {
                 index,
                 holders,

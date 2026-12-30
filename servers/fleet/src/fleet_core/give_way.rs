@@ -762,24 +762,23 @@ impl FleetCore {
         }
     }
 
-    /// How `input`'s robot, which `holder` held as `held` says, would be held by it were it sent
-    /// back to what that one bars now: on the way it would drive there from where it stands, at
-    /// the last node short of the first of `barred` on it which `holder` bars. That way keeps
-    /// off what others bar. `held` as it was where no such way leads past `holder`.
+    /// How `input`'s robot, which `holder`'s held as `held` says, would be held by it were it
+    /// sent back to what that one bars now: on the way it would drive there from where it stands,
+    /// where traffic would hold it for that one (see [`Self::held_short_for`]). That way keeps
+    /// off what others of `barred` bar. `held` as it was where no such way leads past `holder`.
     ///
     /// It has gone on since it was held so, and where it waited then is free for `holder` to be
     /// moved by, unless its way back leads there again.
     fn held_going_back(
         &self,
         (input, drive): (&RobotInput, DriveRound<'_>),
-        (holder, held): (Uuid, &InTheWay),
+        (holder, held): (&RobotInput, &InTheWay),
         barred: &[(Barred, Vec<(Uuid, Closes)>)],
     ) -> InTheWay {
-        let by_holder = |(_, by): &&(Barred, Vec<(Uuid, Closes)>)| by.iter().all(|h| h.0 == holder);
-        let (its, others): (Vec<_>, Vec<_>) = barred.iter().partition(by_holder);
-        let its: KeepOff = its.into_iter().map(|(barred, _)| barred.clone()).collect();
+        let by_another = |by: &[(Uuid, Closes)]| by.iter().any(|(id, _)| *id != holder.robot_id);
+        let others = barred.iter().filter(|(_, by)| by_another(by));
         let mut off = drive.off.clone();
-        off.extend(others.into_iter().map(|(barred, _)| barred.clone()));
+        off.extend(others.map(|(barred, _)| barred.clone()));
         let doors = self
             .door_detours
             .get(&drive.task)
@@ -787,13 +786,9 @@ impl FleetCore {
             .unwrap_or_default();
         let world = self.world.as_ref();
         let way = world.and_then(|w| w.way_round_to(input, drive.target, &doors, &off));
-        let waits_at = way.as_ref().and_then(|way| {
-            let met = way.windows(2).find(|hop| {
-                its.contains(&Barred::Node(hop[1].clone()))
-                    || its.contains(&Barred::Link((hop[0].clone(), hop[1].clone())))
-            });
-            met.map(|hop| hop[0].clone())
-        });
+        let waits_at = way
+            .as_ref()
+            .and_then(|way| Some(way[self.held_short_for(input.robot_id, way, holder)?].clone()));
         let (Some(way), Some(waits_at)) = (way, waits_at) else {
             return held.clone();
         };
@@ -805,6 +800,27 @@ impl FleetCore {
             holds: held.holds.iter().map(on_its_way).collect(),
             off: off_nodes([waits_at]),
         }
+    }
+
+    /// The index on `way` of the node traffic would hold `robot` at for `holder`'s, were it to
+    /// drive that way with nobody else on the floor: short of the nodes and the lanes that one
+    /// holds and of the links it stands on or beside. `None` where it bars none of them.
+    pub(super) fn held_short_for(
+        &self,
+        robot: Uuid,
+        way: &[String],
+        holder: &RobotInput,
+    ) -> Option<usize> {
+        let world = self.world.as_ref()?;
+        let last = way.len().checked_sub(1)?;
+        let by_holds = self.holds_of(holder);
+        let by_holds = by_holds.first_held(way, 0, last, robot, world);
+        let last = by_holds.as_ref().map_or(last, |held| held.index);
+        let it = |other: Uuid| other == holder.robot_id;
+        let beside = self
+            .shadows()
+            .first_held_by(world, robot, way, (0, last), it);
+        beside.or(by_holds).map(|held| held.index - 1)
     }
 
     /// What of `sent`, which `input`'s robot was sent round, a robot which does not
@@ -883,7 +899,7 @@ impl FleetCore {
                     let (Aside::Somewhere, Some(held)) = (aside, held.as_deref()) else {
                         return aside;
                     };
-                    let held = self.held_going_back((input, drive), (*id, held), &barred);
+                    let held = self.held_going_back((input, drive), (holder, held), &barred);
                     self.aside_for(holder, (robot, &held), inputs)
                 });
                 let as_before = |b: &BarredThen| aside == b.aside || aside == Aside::Nowhere;
@@ -970,7 +986,7 @@ impl FleetCore {
     }
 
     /// Whether `robot`, held for `waited` ms short of a node, is to wait there rather than go
-    /// round: its drive leads to that node, `target`, and none of those it waits for is one
+    /// round: its drive leads to that node, by `target`, and none of those it waits for is one
     /// that does not go. Such a one has stopped, or is idle with nowhere to go, or waits for
     /// `robot` in turn, or has shut the way for good (see [`Self::closes`]) for as long as one
     /// stands before it counts as stopped: a robot in between two states, as one just heard
@@ -984,7 +1000,9 @@ impl FleetCore {
         inputs: &[RobotInput],
     ) -> bool {
         let wait = self.node_waits.get(&robot);
-        let (Some(wait), Some(closers)) = (wait, shut.closers.as_ref()) else {
+        let (Some(wait), Some(closers), Some(world)) =
+            (wait, shut.closers.as_ref(), self.world.as_ref())
+        else {
             return false;
         };
         let stays = |h: &Uuid| {
@@ -992,7 +1010,7 @@ impl FleetCore {
                 || closers.nowhere.contains(h)
                 || self.same_ring(*h, robot)
         };
-        wait.node == target
+        wait.node == world.node_of(target)
             && !wait.holders.iter().any(stays)
             && !(waited >= STOPPED_AFTER_MS && self.held_for_good(robot, inputs, closers))
     }
