@@ -1,6 +1,7 @@
 //! The views of tasks and robots that allocation reads, and the payload each robot
 //! carries.
 
+use super::slots::choose::SlotAsk;
 use super::{
     AboardPayload, CapabilityId, Dock, FleetCore, HashMap, HashSet, HostOrder, LearnedSince,
     LoadAboard, Mission, MissionId, MissionState, OrderIntent, PayloadBusy, PayloadJudgement,
@@ -707,7 +708,8 @@ impl FleetCore {
 
     /// The docks `mission`'s pending picks and drops go into, each as the
     /// capability a robot needs to be given them: only a robot whose model can
-    /// drive the dock takes the mission. See ADR-094.
+    /// drive the dock takes the mission. See ADR-094. With them comes that one of its slots
+    /// does for all of it ([`Self::slot_ask_of`]).
     pub(super) fn mission_docks(&self, mission: &Mission) -> Vec<String> {
         let Some(world) = self.world.as_ref() else {
             return Vec::new();
@@ -724,19 +726,26 @@ impl FleetCore {
                 }
             }
         }
+        docks.extend(self.slot_ask_of(mission).map(|ask| ask.capability));
         docks
     }
 
     /// The docks of the running missions' pending picks and drops, by the
-    /// capability that names each.
-    pub(super) fn wanted_docks(&self) -> Vec<(String, Dock)> {
+    /// capability that names each, and what those missions ask of one slot.
+    pub(super) fn wanted_docks(&self) -> WantedDocks {
         let Some(world) = self.world.as_ref() else {
-            return Vec::new();
+            return WantedDocks::default();
         };
         let mut docks: Vec<(String, Dock)> = Vec::new();
+        let mut slots: Vec<SlotAsk> = Vec::new();
         for mission in &self.missions {
             if mission.state() != MissionState::Running {
                 continue;
+            }
+            if let Some(ask) = self.slot_ask_of(mission)
+                && !slots.iter().any(|had| had.capability == ask.capability)
+            {
+                slots.push(ask);
             }
             for task in mission.dag().tasks() {
                 if task.state() != TaskState::Pending || !Self::hands_over(task) {
@@ -751,7 +760,7 @@ impl FleetCore {
                 }
             }
         }
-        docks
+        WantedDocks { docks, slots }
     }
 
     /// The docks `order`'s picks and drops go into. Only a pick or a drop goes
@@ -876,7 +885,7 @@ impl FleetCore {
         &self,
         inputs: &[RobotInput],
         waiting: bool,
-        docks: &[(String, Dock)],
+        docks: &WantedDocks,
         payloads: &[(String, String)],
         among: impl Fn(&RobotInput) -> bool,
     ) -> Vec<RobotView> {
@@ -895,6 +904,15 @@ impl FleetCore {
             })
             .collect()
     }
+}
+
+/// The docks work asks for, and what it asks of the one slot its payload goes through.
+#[derive(Debug, Default)]
+pub(super) struct WantedDocks {
+    /// Each by the capability that names it.
+    pub(super) docks: Vec<(String, Dock)>,
+    /// None where no robot works by slots.
+    pub(super) slots: Vec<SlotAsk>,
 }
 
 /// Why a robot is given no work that is not pinned to it.

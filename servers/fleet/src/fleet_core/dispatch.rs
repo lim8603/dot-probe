@@ -3,6 +3,7 @@
 
 use super::progress::sends_routeless_move_again;
 use super::route_word::holds_no_nodes;
+use super::views::WantedDocks;
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, Allocation, AllocationContext,
     BTreeMap, BTreeSet, BlockedWork, ChargeStage, DISPATCH_REFUSED_CODE, DispatchIntent,
@@ -859,7 +860,7 @@ impl FleetCore {
             })
             .collect();
         let (docks, payloads) = if late.is_empty() {
-            (Vec::new(), Vec::new())
+            (WantedDocks::default(), Vec::new())
         } else {
             (self.wanted_docks(), self.wanted_payloads())
         };

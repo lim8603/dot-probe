@@ -18,6 +18,8 @@ pub(super) struct Asks<'a> {
     docks: Vec<Dock>,
     /// The payload type it names.
     payload: Option<&'a str>,
+    /// Whether it takes a payload on: one that only puts down has it aboard.
+    takes_in: bool,
 }
 
 impl FleetCore {
@@ -626,18 +628,36 @@ impl FleetCore {
             capabilities,
             docks: Self::order_docks(world, order),
             payload: order.payload_type(),
+            takes_in: (order.steps.iter())
+                .any(|step| Self::host_step_kind(step.kind) == StepKind::Pick),
         }
     }
 
     /// Whether `robot` can do all of `asks`: a robot whose model cannot drive one of the docks,
-    /// or that does not carry the payload, cannot.
+    /// or that does not carry the payload, cannot, nor one with no slot that does for both.
     pub(super) fn meets(&self, asks: &Asks<'_>, robot: &RobotInput) -> bool {
+        self.meets_through(asks, robot, None)
+    }
+
+    /// [`Self::meets`], with the payload in `slot` already where that is known: no other lets it
+    /// out.
+    pub(super) fn meets_through(
+        &self,
+        asks: &Asks<'_>,
+        robot: &RobotInput,
+        slot: Option<&str>,
+    ) -> bool {
+        let through_a_slot = || match slot {
+            Some(slot) => self.named_slot_works(robot, slot, &asks.docks),
+            None => self.has_a_slot_for(robot, asks.payload, &asks.docks, asks.takes_in),
+        };
         let mut capabilities = asks.capabilities.iter();
         capabilities.all(|cap| robot.capabilities.has(cap))
             && Self::drives_docks(robot, asks.docks.iter())
             && asks
                 .payload
                 .is_none_or(|p| self.payload_facts.carries(robot.robot_id, p))
+            && through_a_slot()
     }
 
     /// Record a refused order and emit `OrderRejected`, returning the verdict.

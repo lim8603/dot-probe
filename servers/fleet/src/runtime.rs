@@ -10211,6 +10211,7 @@ mod tests {
                     enabled: true,
                     body_offset: None,
                     transfer_mrad: faces.to_vec(),
+                    accepts: Vec::new(),
                 })
                 .collect()
         };
@@ -10257,6 +10258,7 @@ mod tests {
             enabled: id == "A1",
             body_offset: None,
             transfer_mrad: Vec::new(),
+            accepts: Vec::new(),
         });
         let nothing = || declared_settings(serde_json::json!({}));
         let mut robot = SetRobot::declared(nothing(), &[]);

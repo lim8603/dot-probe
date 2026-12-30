@@ -369,7 +369,8 @@ impl FleetCore {
             // It was judged for the rest as it took the work.
             order.steps.drain(..order.steps.len().saturating_sub(1));
             let asks = Self::asks_of(world, &order);
-            self.meets(&asks, input)
+            let slot = self.slot_of_mission(mission.as_uuid());
+            self.meets_through(&asks, input, slot.as_deref())
         } else {
             let asks = Self::asks_of(world, &order);
             inputs.is_empty() || inputs.iter().any(|i| self.meets(&asks, i))

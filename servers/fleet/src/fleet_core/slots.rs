@@ -8,6 +8,7 @@
 //! nobody can put in a slot, and what it is known by once it no longer works by them. See
 //! ADR-115.
 
+pub(super) mod choose;
 mod load;
 
 use std::collections::btree_map::Entry;

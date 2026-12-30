@@ -28,6 +28,7 @@ fn deck(slots: &[&str], off: &[&str]) -> Vec<DeclaredSlot> {
         enabled: !off.contains(id),
         body_offset: None,
         transfer_mrad: Vec::new(),
+        accepts: Vec::new(),
     };
     slots.iter().map(slot).collect()
 }
@@ -621,6 +622,7 @@ fn a_reading_that_something_is_aboard_is_not_lost() {
 
 mod apart;
 mod beside_another;
+mod choose;
 #[cfg(feature = "serve")]
 mod ledger;
 mod load;

@@ -20,6 +20,8 @@ pub struct DeclaredSlot {
     /// The faces its payload passes through, from the heading, counter-clockwise, mrad.
     /// Empty = every transfer face of the model.
     pub transfer_mrad: Vec<i32>,
+    /// The payload types it takes, by name. Empty = any declared one.
+    pub accepts: Vec<String>,
 }
 
 /// The deck a robot of a model with `slots` is handed: none where no slot sets faces of its
@@ -131,6 +133,7 @@ pub fn declared_from_wire(
                 z_mm: at.z_mm,
             }),
             transfer_mrad: slot.transfer_mrad.clone(),
+            accepts: slot.payloads.clone(),
         })
         .collect();
     // Slots that set no faces hand over nothing, so nothing in them is judged.
@@ -182,6 +185,7 @@ mod tests {
                     z_mm: 620,
                 }),
                 transfer_mrad: vec![1_571],
+                accepts: Vec::new(),
             }
         );
         assert_eq!(handed(&slots), named(&slots));

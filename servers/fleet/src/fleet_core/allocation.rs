@@ -1,11 +1,12 @@
 //! Allocation: how soon each robot would finish a task, choosing the robot, and
 //! calling one back from a wait.
 
+use super::views::WantedDocks;
 use super::{
     Allocation, AllocationContext, Arc, Bound, Capabilities, CapabilityId, ChargeCommand,
-    ChargeStage, Closed, DispatchIntent, Dock, Exit, FleetCore, HashMap, HashSet, HeldBack,
-    Interrupt, InterruptIntent, Lap, LeftWaiting, Mission, NodeHolds, Phase, PlaceEstimates,
-    PlanError, Reach, RobotInput, RobotView, TaskView, Uuid, drive_ms, drives_by_release,
+    ChargeStage, Closed, DispatchIntent, Exit, FleetCore, HashMap, HashSet, HeldBack, Interrupt,
+    InterruptIntent, Lap, LeftWaiting, Mission, NodeHolds, Phase, PlaceEstimates, PlanError, Reach,
+    RobotInput, RobotView, TaskView, Uuid, drive_ms, drives_by_release,
 };
 use crate::order::{OrderPriority, PrioritySetBy};
 use std::cmp::Reverse;
@@ -748,7 +749,7 @@ impl FleetCore {
     pub(super) fn work_capabilities(
         &self,
         input: &RobotInput,
-        docks: &[(String, Dock)],
+        docks: &WantedDocks,
         payloads: &[(String, String)],
     ) -> Capabilities {
         self.with_docks_and_payloads(self.usable_capabilities(input), input, docks, payloads)
@@ -760,12 +761,17 @@ impl FleetCore {
         &self,
         mut capabilities: Capabilities,
         input: &RobotInput,
-        docks: &[(String, Dock)],
+        docks: &WantedDocks,
         payloads: &[(String, String)],
     ) -> Capabilities {
-        for (cap, dock) in docks {
+        for (cap, dock) in &docks.docks {
             if Self::drives_docks(input, std::iter::once(dock)) {
                 capabilities.add(cap.clone());
+            }
+        }
+        for ask in &docks.slots {
+            if self.has_a_slot_for(input, ask.payload.as_deref(), &ask.docks, ask.takes_in) {
+                capabilities.add(ask.capability.clone());
             }
         }
         for (cap, payload) in payloads {
