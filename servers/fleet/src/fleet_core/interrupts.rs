@@ -1150,7 +1150,7 @@ impl FleetCore {
     /// Where every way is closed and the one the robot is on is so for good, it goes back to
     /// one closed for now, once: the robot there may wait for this one, and gives way only to
     /// it, or be moved aside only for it.
-    fn way_round(
+    pub(super) fn way_round(
         &mut self,
         input: &RobotInput,
         drive: (Uuid, &str),
@@ -1176,6 +1176,9 @@ impl FleetCore {
         }
         let known = shut.off_stopped.iter().find(|(size, _)| *size == outline);
         let mut keep_off = known.map_or_else(|| off.clone(), |(_, stopped)| off | stopped);
+        // It is no way round to keep off the node it sets off from.
+        let here = self.node_stood_at(input);
+        keep_off.retain(|barred| here.is_none() || barred.node() != here.as_ref());
         let mut closed = BTreeMap::new();
         if !sent.is_empty() {
             let closers = match &mut shut.closers {
@@ -1189,7 +1192,6 @@ impl FleetCore {
             };
             closed = self.closed_yet(input, going, &sent, &tried, inputs, closers);
         }
-        let here = self.node_stood_at(input);
         for node in nodes_of(&sent).filter(|node| here.as_ref() != Some(*node)) {
             if shut.stood_on.contains(node) {
                 let by_one_that_drives = (Closes::ForGood, HeldFrom::new());
@@ -1201,7 +1203,6 @@ impl FleetCore {
             .iter()
             .filter(|(_, (how, _))| *how == Closes::ForGood);
         keep_off.extend(for_good.map(|(barred, _)| barred.clone()));
-        keep_off.retain(|barred| here.is_none() || barred.node() != here.as_ref());
         let for_now = closed.keys().filter(|barred| !keep_off.contains(*barred));
         let mut for_now: KeepOff = for_now.cloned().collect();
         let every = &keep_off | &for_now;

@@ -1646,6 +1646,20 @@ impl FleetCore {
             .collect()
     }
 
+    /// What `input`'s robot alone holds now (see [`Self::node_holds`]).
+    pub(super) fn holds_of(&self, input: &RobotInput) -> NodeHolds {
+        let robot = input.robot_id;
+        let progress = self.routes.contains_key(&robot).then(|| {
+            let unsaid = RouteProgress::Unsaid { approaching: true };
+            let said = self.said_next(input);
+            (robot, said.map_or(unsaid, RouteProgress::Next))
+        });
+        self.node_holds(
+            std::slice::from_ref(input),
+            &progress.into_iter().collect::<HashMap<_, _>>(),
+        )
+    }
+
     /// What `input`'s robot holds now, as [`Self::node_holds`] has it: one
     /// answer for what others are kept from and what they are sent round. Off
     /// every node with no route and no way it may still drive, not those of the
@@ -1657,15 +1671,7 @@ impl FleetCore {
             return KeepOff::new();
         };
         let robot = input.robot_id;
-        let progress = self.routes.contains_key(&robot).then(|| {
-            let unsaid = RouteProgress::Unsaid { approaching: true };
-            let said = self.said_next(input);
-            (robot, said.map_or(unsaid, RouteProgress::Next))
-        });
-        let holds = self.node_holds(
-            std::slice::from_ref(input),
-            &progress.into_iter().collect::<HashMap<_, _>>(),
-        );
+        let holds = self.holds_of(input);
         let mut held: BTreeSet<String> = holds.nodes.into_keys().collect();
         let only_on_a_link = !self.routes.contains_key(&robot)
             && !self.unheard_ways.contains_key(&robot)

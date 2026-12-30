@@ -260,11 +260,15 @@ fn robot_beside_a_link_that_can_go(way: &[&'static str], both_ways: bool) -> Sce
 }
 
 /// A robot whose place is the end of the link it waits for goes another way there only round one
-/// that does not go: one that is soon well again and moves aside is waited for.
+/// that does not go: one that is soon well again and moves aside is waited for. So does one
+/// sent to a port there.
 #[test]
 fn a_robot_whose_place_the_shut_link_leads_to_waits_for_one_that_can_go() {
-    for both_ways in [false, true] {
-        let beside = || robot_beside_a_link_that_can_go(&["P", "X"], both_ways);
+    for (both_ways, port) in [(false, false), (true, false), (false, true), (true, true)] {
+        let beside = || {
+            let scene = robot_beside_a_link_that_can_go(&["P", "X"], both_ways);
+            if port { scene.with_port_at("X") } else { scene }
+        };
         for reversed in [false, true] {
             let waited = beside().faulted("V", 0, 20).run_whole(reversed);
             assert!(waited.clash.is_none(), "{waited:#?}");
@@ -439,6 +443,46 @@ fn held_short_of_x(scene: &Scene, kind: WaitKind) -> (KeepOff, bool) {
     let off = core.links_for_ends(r, off_at(&["X"]), &mut shut, &inputs);
     let waits = core.waits_for_its_end(r, ("X", 0), &shut, &inputs);
     (off, waits)
+}
+
+/// `R` would wait for `V`, on a link across the second of its way, at the node before that one,
+/// and for `U`, on a link across the first, where it stands: each as if the other were not there.
+#[test]
+fn a_robot_would_wait_before_the_link_the_one_in_its_way_stands_across() {
+    let mut nodes = Vec::from(
+        [("P", 0.0), ("X", 16.0), ("G", 32.0), ("T", 48.0)].map(|(id, x)| node(id, x, 0.0)),
+    );
+    nodes.extend([node("U0", 8.0, 9.0), node("U1", 8.0, -9.0)]);
+    nodes.extend([node("V0", 24.0, 9.0), node("V1", 24.0, -9.0)]);
+    let links = [
+        link("UU", "U0", "U1"),
+        link("VV", "V0", "V1"),
+        link("PX", "P", "X"),
+        link("XG", "X", "G"),
+        link("GT", "G", "T"),
+    ];
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .bodied()
+        .staying()
+        .sent("R", &["P", "X", "G", "T"]);
+    let scene = idle_at(scene, "U", (8.0, 0.8));
+    let scene = idle_at(scene, "V", (24.0, 0.8));
+    let mut core = scene.core();
+    let places = scene.places();
+    let mut bots = scene.bots(false);
+    scene.set_up_whole(&mut core, &mut bots, &places, &mut HashMap::new());
+    let inputs: Vec<RobotInput> = bots.iter().map(|bot| bot.report(&places)).collect();
+    core.read_spots(&inputs);
+    // The second reads the robots by the link stretch table the first asks for.
+    core.traffic(&inputs);
+    core.traffic(&inputs);
+    let input = |name: &str| {
+        let id = bots.iter().find(|bot| bot.name == name).expect(name).id;
+        inputs.iter().find(|i| i.robot_id == id).expect(name)
+    };
+    let way = ["P", "X", "G", "T"].map(str::to_owned);
+    let waits = |holder| core.held_short_for(input("R").robot_id, &way, input(holder));
+    assert_eq!((waits("U"), waits("V")), (Some(0), Some(1)));
 }
 
 /// `R` was sent round the link `V` stands on, a little off its line, and is judged again further
