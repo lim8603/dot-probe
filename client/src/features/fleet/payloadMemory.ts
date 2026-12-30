@@ -21,7 +21,7 @@ export interface RobotDeck {
   /** How many hold a payload, and how many may: no sensor says, or the two disagree. */
   laden: number;
   unknown: number;
-  /** The fleet remembers a payload aboard and in no slot, so nobody knows where it is. */
+  /** The fleet remembers a payload aboard and in no slot, beside those it knows the slot of. */
   unplaced: boolean;
 }
 
@@ -36,7 +36,7 @@ export interface RobotPayload {
   deck: RobotDeck | null;
 }
 
-function deckOf(robot: Pick<Robot, 'payloadAboard' | 'deck'>): RobotDeck | null {
+function deckOf(robot: Pick<Robot, 'payloadInNoSlot' | 'deck'>): RobotDeck | null {
   const slots = robot.deck;
   if (!slots?.length) return null;
   const count = (carrying: SlotLive['carrying']) => slots.filter((slot) => slot.carrying === carrying).length;
@@ -44,7 +44,7 @@ function deckOf(robot: Pick<Robot, 'payloadAboard' | 'deck'>): RobotDeck | null 
     slots,
     laden: count('present'),
     unknown: count('unknown'),
-    unplaced: robot.payloadAboard === true && !slots.some((slot) => slot.payload_aboard),
+    unplaced: robot.payloadInNoSlot === true,
   };
 }
 
@@ -62,7 +62,7 @@ export function deckHolds(deck: RobotDeck): boolean {
  * step it is on.
  */
 export function robotPayload(
-  robot: Pick<Robot, 'robotId' | 'payloadAboard' | 'load' | 'deck'>,
+  robot: Pick<Robot, 'robotId' | 'payloadAboard' | 'payloadInNoSlot' | 'load' | 'deck'>,
   alarms: readonly AlarmLive[],
 ): RobotPayload | null {
   if (robot.payloadAboard === undefined) return null;
@@ -89,6 +89,21 @@ export function payloadMark(payload: RobotPayload | null): 'laden' | 'mismatch' 
   if (!payload) return null;
   if (payload.mismatch) return 'mismatch';
   return payload.aboard || (payload.deck?.laden ?? 0) > 0 ? 'laden' : null;
+}
+
+/** What a person says is aboard: in one `slot` of a robot, or of the whole robot where none is named. */
+export interface PayloadWord {
+  aboard: boolean;
+  slot?: string;
+}
+
+/**
+ * Whether the fleet remembers a payload aboard the robot once `word` is taken: a slot said to be empty
+ * leaves what is remembered of the others, and of a payload nobody knows the slot of.
+ */
+export function carriesAfter({ deck }: RobotPayload, { aboard, slot }: PayloadWord): boolean {
+  if (aboard || slot === undefined || !deck) return aboard;
+  return deck.unplaced || deck.slots.some((other) => other.slot !== slot && other.payload_aboard);
 }
 
 /** Which payload a slot holds, by its type and its identifier; empty where neither is known. */
@@ -125,22 +140,23 @@ function refusalOf(problem: ProblemDetail | undefined): PayloadSettleResult {
 }
 
 /**
- * A person says whether a payload is aboard `robotId`; recorded with who did it.
+ * A person says what is aboard `robotId`, or in a slot of it; recorded with who did it.
  *
  * @returns `settled`, or the refusal the fleet answered when the robot's own work says where its
  *   payload is.
- * @throws `Error` with the server's reason for anything else (404 = the fleet holds no such robot).
+ * @throws `Error` with the server's reason for anything else (404 = the fleet holds no such robot,
+ *   400 = the robot has no such slot).
  */
 export async function settleRobotPayload(
   robotId: string,
-  aboard: boolean,
+  word: PayloadWord,
   token: string,
 ): Promise<PayloadSettleResult> {
   try {
     await send(`/robots/${encodeURIComponent(robotId)}/payload`, token, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ aboard }),
+      body: JSON.stringify(word),
     });
     return 'settled';
   } catch (err) {

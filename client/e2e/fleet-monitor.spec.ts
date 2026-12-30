@@ -1649,7 +1649,7 @@ test('monitor - the load cell reads what the fleet judges a working robot carrie
   await expect(cell).toHaveText(ko.popup.loadEmpty);
 });
 
-test('monitor - a robot of several slots says which holds what, and a word on it is on every slot', async ({
+test('monitor - a robot of several slots says which holds what, and a word is on the slot chosen or on all of them', async ({
   page,
   request,
   cleanup,
@@ -1707,20 +1707,69 @@ test('monitor - a robot of several slots says which holds what, and a word on it
   await expect(section.locator('[data-deck-unplaced]')).toHaveCount(0);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/deck.png` });
 
-  // The word a person gives is on the whole robot, and says so before it is sent.
-  await section.locator('[data-payload-confirm="empty"]').click();
+  // One slot: which was looked at is asked first, with what is known of each beside it.
+  const deckWords = ko.payload.deck;
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText(ko.payload.deck.confirmEmptyTitle);
-  await expect(dialog.locator('[data-payload-holding]')).toHaveText('A1 pallet · P-7, B2 tray');
-  await expect(dialog.locator('[data-payload-deck-line]')).toHaveText(ko.payload.deck.emptiesAll.replace('{{count}}', '4'));
+  const of = (value: string) => dialog.locator(`[data-payload-of="${value}"]`);
+  const answer = (value: string) => dialog.locator(`[data-payload-answer="${value}"]`);
+  const confirm = dialog.getByRole('button', { name: ko.payload.confirm, exact: true });
+  await expect(section.locator('[data-payload-confirm]')).toHaveText([deckWords.confirm]);
+  await section.locator('[data-payload-confirm]').click();
+  await expect(dialog.locator('[data-payload-of]')).toHaveCount(5);
+  await expect(of('slot:A1')).toHaveText(`A1${ko.payload.aboard} · pallet · P-7`);
+  await expect(of('slot:A2')).toHaveText(`A2${ko.payload.empty}`);
+  await expect(of('slot:B1')).toHaveText(`B1${deckWords.unknown} · ${says(ko.payload.aboard)}`);
+  await expect(dialog.locator('[data-payload-answer]')).toHaveCount(0);
+  await expect(confirm).toBeDisabled();
+  await of('slot:A1').click();
+  await expect(dialog.getByText(deckWords.inSlot.replace('{{slot}}', 'A1'))).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  await answer('empty').click();
+  // The other payload stays aboard, and the slot's own sensor still reads one in it.
+  await expect(dialog.locator('[data-payload-change]')).toHaveText(`${ko.payload.aboard} → ${ko.payload.empty}`);
+  await expect(dialog.locator('[data-payload-after]')).toHaveText(ko.payload.afterAboard);
+  await expect(dialog.locator('[data-payload-sensor-line]')).toHaveText(deckWords.sensorDiffers.replace('{{sensor}}', ko.payload.aboard));
+  await expect(dialog.locator('[data-payload-deck-line]')).toHaveCount(0);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/slot-settle.png` });
+
+  // The answer for one slot is none for another, nor for the whole robot, whose "none" is of every slot.
+  await of('whole').click();
+  await expect(confirm).toBeDisabled();
+  await expect(answer('empty')).toHaveText(`${ko.payload.empty}${deckWords.wholeEmpty}`);
+  await answer('empty').click();
+  await expect(dialog.locator('[data-payload-deck-line]')).toHaveText(deckWords.emptiesAll.replace('{{n}}', '4'));
+  await expect(dialog.locator('[data-payload-after]')).toHaveText(ko.payload.afterEmpty);
   await expect(dialog.locator('[data-payload-sensor-line]')).toHaveCount(0);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/deck-settle.png` });
-  await dialog.getByRole('button', { name: ko.payload.confirm }).click();
+  await confirm.click();
   await expect(dialog).toHaveCount(0);
   expect(posts).toEqual([{ aboard: false }]);
 
+  await section.locator('[data-payload-confirm]').click();
+  await expect(confirm).toBeDisabled();
+  await of('slot:B1').click();
+  await answer('aboard').click();
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  expect(posts.slice(1)).toEqual([{ aboard: true, slot: 'B1' }]);
+
+  // The last slot known to be laden, emptied: the robot takes any order only if no payload is aboard in
+  // a slot nobody knows, which the frame says as it changes.
+  const lastOne = { ...robot, deck: [slot('A1', 'present'), slot('A2', 'unknown')] };
+  socket!.send(frame({ robots: [{ ...lastOne, payload_in_no_slot: true }] }));
+  await expect(section.locator('[data-deck-unplaced]')).toHaveText(deckWords.unplaced);
+  await section.locator('[data-payload-confirm]').click();
+  await of('slot:A1').click();
+  await answer('empty').click();
+  await expect(dialog.locator('[data-payload-after]')).toHaveText(ko.payload.afterAboard);
+  socket!.send(frame({ robots: [lastOne] }));
+  await expect(dialog.locator('[data-payload-after]')).toHaveText(ko.payload.afterEmpty);
+  await expect(section.locator('[data-deck-unplaced]')).toHaveCount(0);
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+
   // A payload the fleet remembers in no slot is said to be aboard, and nowhere.
-  socket!.send(frame({ robots: [{ ...robot, deck: [slot('A1', 'unknown'), slot('A2', 'unknown')] }] }));
+  socket!.send(frame({ robots: [{ ...robot, payload_in_no_slot: true, deck: [slot('A1', 'unknown'), slot('A2', 'unknown')] }] }));
   await expect(section.locator('[data-deck-unplaced]')).toHaveText(ko.payload.deck.unplaced);
   await expect(cell).toHaveText(ko.popup.loadAboard);
   await expect(chip).toHaveText(ko.payload.ladenChip);
@@ -5928,6 +5977,57 @@ test('held missions - a locked robot says so in the roster and its popup, and bo
   await page.locator('[data-chip="robot"]').click();
   await roster.locator('[data-roster-held]').first().click();
   await expect(opsPanel.locator('[data-held]')).toHaveCount(3);
+});
+
+test('held missions - two of one robot are told apart by the slot, in the list, the popup and the dialogs', async ({ page }) => {
+  const [first] = HELD_ROWS;
+  const rows = [
+    { ...first, slot: 'A1' },
+    { ...first, mission_id: 'aaaaaaaa-0000-0000-0000-00000000000a', external_id: 'WMS-58813', slot: 'A2' },
+    HELD_ROWS[1],
+  ];
+  await mockHeld(page, structuredClone(rows));
+  const posts = await stubPayloadSettle(page, 409, 'other');
+  const slot = (name: string, carrying: string) => ({
+    slot: name, carrying, payload_aboard: false, load: null, payload_type: null, payload_id: null,
+  });
+  const robot = { ...READY_ROBOT, payload_aboard: false, carrying: 'present', deck: [slot('A1', 'present'), slot('A2', 'present'), slot('B1', 'unknown')] };
+  await mockFleetSocket(page, frame({ robots: [robot, FAULT_ROBOT], events: [] }));
+  await page.goto('/fleet');
+
+  await page.locator('[data-chip="robot"]').click();
+  const roster = page.getByRole('listbox', { name: ko.filter.robot });
+  await roster.getByRole('option', { name: /E2E-AMR-001/ }).click();
+  const inSlot = (name: string) => ko.held.inSlot.replace('{{slot}}', name);
+  const notices = page.locator('[data-popup-held]');
+  await expect(notices).toHaveCount(2);
+  await expect(notices.locator('[data-popup-held-slot]')).toHaveText([inSlot('A1'), inSlot('A2')]);
+  await expect(notices.nth(1)).toContainText('WMS-58813');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/held-slots-popup.png` });
+
+  // A refusal that names no work goes by the holds of the slot it is on: B1 has none, A1 has one.
+  const dialog = page.getByRole('dialog');
+  const said = async (name: string) => {
+    await page.locator('[data-payload-confirm="deck"]').click();
+    await expect(dialog.locator('[data-payload-of="slot:A1"]')).toContainText(`${ko.held.stat} ${first.external_id}`);
+    await dialog.locator(`[data-payload-of="slot:${name}"]`).click();
+    await dialog.locator('[data-payload-answer="empty"]').click();
+    await dialog.getByRole('button', { name: ko.payload.confirm, exact: true }).click();
+  };
+  await said('B1');
+  await expect(dialog.locator('[data-payload-busy]')).toHaveText(ko.payload.busyWork);
+  await dialog.getByRole('button', { name: ko.payload.close }).last().click();
+  await said('A1');
+  await expect(dialog.locator('[data-payload-busy]')).toHaveText(ko.payload.busyHeld);
+  expect(posts).toEqual([{ aboard: false, slot: 'B1' }, { aboard: false, slot: 'A1' }]);
+  await dialog.getByRole('button', { name: ko.payload.goHeld }).click();
+
+  const list = page.getByRole('region', { name: ko.ops.title }).locator('[data-held]');
+  await expect(list).toHaveCount(3);
+  await expect(list.locator('[data-held-slot]')).toHaveText(['A1', 'A2']);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/held-slots.png` });
+  await list.nth(1).locator('[data-held-settle]').click();
+  await expect(dialog).toContainText(`WMS-58813 · ${READY_ROBOT.serial_number} · ${inSlot('A2')}`);
 });
 
 // ── World swap wait (ADR-039) ────────────────────────────────────────────────────────────

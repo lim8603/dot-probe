@@ -6,8 +6,6 @@ import {
   Checkbox,
   Chip,
   FormControlLabel,
-  Radio,
-  RadioGroup,
   Stack,
   TextField,
   Tooltip,
@@ -21,6 +19,7 @@ import EmptyState from '../../components/EmptyState';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { fontFamily, fs } from '../../theme/tokens';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
+import ChoiceCards from './ChoiceCards';
 import EnterPayloadIdDialog from './EnterPayloadIdDialog';
 import { endsAtDestination, plannedNode, standPlaces } from './fleetPlaces';
 import { localShort } from './fleetRewind';
@@ -38,6 +37,7 @@ import {
   heldMinutes,
   heldOutcome,
   heldPlace,
+  heldSlot,
   notPutAwayWhy,
   resumeEnds,
   resumeNext,
@@ -226,6 +226,14 @@ export function HeldList({
                     <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint', alignSelf: 'start' }}>{t('held.notPutAway.label')}</Typography>
                     <Typography data-held-not-put-away sx={{ fontSize: fs.help, fontWeight: 600, overflowWrap: 'anywhere' }}>
                       {notPutAway}
+                    </Typography>
+                  </>
+                )}
+                {row.slot && (
+                  <>
+                    <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('held.slot')}</Typography>
+                    <Typography data-held-slot sx={{ fontSize: fs.help, fontWeight: 600, overflowWrap: 'anywhere' }}>
+                      {row.slot}
                     </Typography>
                   </>
                 )}
@@ -529,9 +537,9 @@ function PayloadGrounds({ row, wallNowMs }: { row: HeldMission; wallNowMs: numbe
   );
 }
 
-/** The dialog subtitle: which order, which robot, why it stopped. */
+/** The dialog subtitle: which order, which robot and slot of it, why it stopped. */
 function heldSubtitle(t: FleetT, row: HeldMission, robot: string): string {
-  return [row.external_id, robot, heldBecause(t, row)].join(' · ');
+  return [row.external_id, robot, heldSlot(t, row), heldBecause(t, row)].filter(Boolean).join(' · ');
 }
 
 /**
@@ -631,7 +639,8 @@ function ResumeHeldDialog({
       )}
       <PayloadGrounds row={row} wallNowMs={wallNowMs} />
       {step ? (
-        <WhereChoice
+        <ChoiceCards
+          question={t('held.settleQuestion')}
           mark="data-resume-option"
           value={found}
           onChange={setFound}
@@ -823,77 +832,6 @@ function RedirectHeldDialog({
 }
 
 /**
- * Asks where the payload is now: a few choices, each with what follows from it at the row's end.
- * `mark` is the data attribute that carries a row's value.
- */
-function WhereChoice<V extends string>({
-  mark,
-  value,
-  onChange,
-  options,
-}: {
-  mark: `data-${string}`;
-  value: V | null;
-  onChange: (value: V) => void;
-  options: Array<{ value: V; label: string; note: string }>;
-}) {
-  const { t } = useTranslation('fleet');
-  const theme = useTheme();
-  return (
-    <>
-      <Typography sx={{ fontSize: fs.label, fontWeight: 700 }}>{t('held.settleQuestion')}</Typography>
-      <RadioGroup
-        aria-label={t('held.settleQuestion')}
-        value={value ?? ''}
-        onChange={(e) => onChange(e.target.value as V)}
-        sx={{ gap: 0.75 }}
-      >
-        {options.map((option) => {
-          const chosen = value === option.value;
-          return (
-            <FormControlLabel
-              key={option.value}
-              value={option.value}
-              {...{ [mark]: option.value }}
-              control={<Radio size="small" />}
-              label={
-                <Stack direction="row" alignItems="center" spacing={1.25} sx={{ width: '100%' }}>
-                  <Typography sx={{ flex: 'none', fontSize: fs.body, fontWeight: chosen ? 700 : 500 }}>
-                    {option.label}
-                  </Typography>
-                  {/* It may name a place, whose id can be long. */}
-                  <Typography
-                    sx={{
-                      flex: 1,
-                      minWidth: 0,
-                      textAlign: 'right',
-                      fontSize: fs.help,
-                      color: 'text.secondary',
-                      overflowWrap: 'anywhere',
-                    }}
-                  >
-                    {option.note}
-                  </Typography>
-                </Stack>
-              }
-              slotProps={{ typography: { component: 'div', sx: { flex: 1, minWidth: 0 } } }}
-              sx={{
-                m: 0,
-                pr: 1.5,
-                borderRadius: 1.5,
-                border: '1px solid',
-                borderColor: chosen ? 'primary.main' : 'divider',
-                bgcolor: chosen ? alpha(theme.palette.primary.main, 0.08) : 'transparent',
-              }}
-            />
-          );
-        })}
-      </RadioGroup>
-    </>
-  );
-}
-
-/**
  * Settling: a person says where they found the payload and the order ends that way. The same four
  * choices serve a held mission and an unreadable order; only what each choice is reported as differs.
  *
@@ -973,7 +911,8 @@ function SettleDialog({
           {notice}
         </Alert>
       )}
-      <WhereChoice
+      <ChoiceCards
+        question={t('held.settleQuestion')}
         mark="data-settle-option"
         value={choice}
         onChange={setChoice}
