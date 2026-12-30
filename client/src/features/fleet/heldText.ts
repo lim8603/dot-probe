@@ -278,11 +278,10 @@ export function heldOver(rows: readonly HeldMission[], slot?: string): HeldMissi
 
 /**
  * The held mission among `rows` that keeps the robot of `row` standing, and is to be dealt with before
- * it; null where none does. The fleet goes on naming the one `row` was held with once that is dealt
- * with, or no longer keeps the robot: then it is off the list, or `row` has nothing left to wait for.
+ * it; null where none does, or where the list, which is polled, has it no more.
  */
 export function heldKeeper(rows: readonly HeldMission[], row: HeldMission): HeldMission | null {
-  if (!row.held_with || row.resumable) return null;
+  if (!row.held_with) return null;
   return rows.find((other) => other.mission_id === row.held_with) ?? null;
 }
 
