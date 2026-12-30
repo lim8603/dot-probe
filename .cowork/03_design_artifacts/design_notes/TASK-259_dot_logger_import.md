@@ -148,7 +148,7 @@ Master: 「dot-logger가 influxdb를 지원하니까, 어쨌든 기록데이터�
 | 링 | 8 GiB = 약 2.3 일 · 12 GiB = 약 3.4 일 | §2 의 4 GiB 는 약 하루 |
 | 디스크에 실제로 쓴 양 | 250 ms = 하루 13.6 GB · 1 s = 5.5 GB · 100 ms = 27 GB | §2 표(250 ms = 6 GB)보다 많음 |
 | 설정 | `Preset::black_box(100).sync_every(250 ms)`(writer 마다 256 B 칸 250 개 = 2 초의 멈춤) · 로그를 쓰는 writer 만 `WriterQuota::small(256, 1024)` · 칸보다 큰 기록은 `TooLarge` | — |
-| 메모리 | `required_bytes` = 4 GiB 20.0 · 8 GiB 20.6 · 12 GiB 21.3 MB(프리셋은 10 % 더) · 스택 2 MiB 둘 + 256 KiB 하나 | — |
+| 메모리 | `required_bytes` = 4 GiB 20.0 · 8 GiB 20.6 · 12 GiB 21.3 MB· 스레드 스택이 이미 들어 있음 · 잠금 예산에는 프리셋의 여유 10 % 가 붙은 `plan().memory.total_bytes`(4 GiB 링에서 22.0 MB)를 넣음 | — |
 | 스레드 | 셋(`dot-logger-host` · `-io` · `-disk`) | §4 · §6 의 둘 |
 | 쓰기 경로 | 직접 쓰기가 저절로 골라짐 · 사건 창을 켜도 같음(`Plan::write_path`) | — |
 | 사건 창 | `protected_bytes` 는 쓰는 중인 파일을 256 MiB 로 셈함 → 1 GiB 로 두고 문제없었음 · 링에서 512 MiB 를 뺀 것보다 작아야 함 | — |
