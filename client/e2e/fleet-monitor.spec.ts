@@ -5991,7 +5991,7 @@ test('held missions - two of one robot are told apart by the slot, in the list, 
   const slot = (name: string, carrying: string) => ({
     slot: name, carrying, payload_aboard: false, load: null, payload_type: null, payload_id: null,
   });
-  const robot = { ...READY_ROBOT, carrying: 'present', deck: [slot('A1', 'present'), slot('A2', 'present'), slot('B1', 'unknown')] };
+  const robot = { ...READY_ROBOT, payload_aboard: false, carrying: 'present', deck: [slot('A1', 'present'), slot('A2', 'present'), slot('B1', 'unknown')] };
   await mockFleetSocket(page, frame({ robots: [robot, FAULT_ROBOT], events: [] }));
   await page.goto('/fleet');
 

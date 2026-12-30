@@ -726,16 +726,16 @@ function HeldNotice({
           <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'warning.dark', flex: 'none' }}>
             {t('held.lock')}
           </Typography>
+          {slot && (
+            <Typography noWrap title={slot} data-popup-held-slot sx={{ fontSize: fs.caption, fontWeight: 600, minWidth: 0 }}>
+              {slot}
+            </Typography>
+          )}
           <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 600, ml: 'auto' }}>
             {row.external_id}
           </Typography>
           {onOpen && <ChevronIcon sx={{ fontSize: 14, color: 'probe.textFaint', flex: 'none' }} />}
         </Stack>
-        {slot && (
-          <Typography data-popup-held-slot sx={{ fontSize: fs.help, fontWeight: 600, overflowWrap: 'anywhere' }}>
-            {slot}
-          </Typography>
-        )}
         {/* The popup stands at the robot, so where the robot is goes without saying. */}
         {grounds && (
           <Typography
