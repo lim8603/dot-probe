@@ -3384,6 +3384,11 @@ mod tests {
         tune: impl FnOnce(&mut ControlThreadConfig),
     ) -> (ControlThreadHandle, ShutdownSignal) {
         let mut config = test_config();
+        // The first estimate of all is taken at its word, so it is to be in before the robot
+        // is seen to be anywhere else.
+        config.initial_pose = InitialPose::Wait {
+            timeout: Some(std::time::Duration::from_mins(1)),
+        };
         tune(&mut config);
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
@@ -3408,6 +3413,9 @@ mod tests {
             crate::imu_feed::imu_channel().1,
         );
         send(&mut handle, ControlCommand::Initialize);
+        assert!(eventually(|| {
+            latest_duty(&mut handle).run == probe_robot::RobotRunState::Idle
+        }));
         send(
             &mut handle,
             ControlCommand::StartNavigation {
