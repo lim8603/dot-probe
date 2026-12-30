@@ -368,7 +368,9 @@ fn a_confirmed_drop_does_not_empty_a_robot_whose_slots_are_not_known() {
         site.runs("ONE", vec![(Pick, "M")], "A1", None);
         site.core.settle_payload(site.robot, false).expect("idle");
         let left = site.core.slots_left.get_mut(&site.robot).expect("kept");
-        left.values_mut().for_each(|left| left.confirmed = false);
+        for left in left.values_mut() {
+            left.confirmed = false;
+        }
         site.core.confirmed_empty.clear();
         site.names.clone_from(&names);
         let mut input = site.input();
