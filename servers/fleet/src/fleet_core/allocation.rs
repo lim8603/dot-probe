@@ -81,7 +81,7 @@ impl FleetCore {
                         .any(|(to, _, _)| nodes.contains(&to.as_str()))
                 });
                 let exits = if admitted || by_the_dock {
-                    toward = world.exits(input, Bound::To(&goal));
+                    toward = world.exits(input, Bound::To(place));
                     &toward
                 } else {
                     outside

@@ -402,10 +402,8 @@ fn a_robot_docked_beside_the_way_out_is_given_no_transfer_there() {
     }
 }
 
-/// Work that names no robot goes to one that can begin it, though the one in the dock is nearest.
-#[test]
-fn work_at_a_dock_does_not_wait_for_a_robot_beside_the_way_out_of_it() {
-    let mut core = core();
+/// A robot docked beside the way out, and another that is free on the way to the dock.
+fn beside_and_free() -> [RobotInput; 2] {
     let mut beside = robot(21.5, true, Some(false));
     beside.position.1 = 0.1;
     let mut other = with_serial(robot(10.0, true, Some(false)), "R-2");
@@ -413,6 +411,33 @@ fn work_at_a_dock_does_not_wait_for_a_robot_beside_the_way_out_of_it() {
     if let Some(announce) = &mut other.handover.announce {
         announce.robot_id = other.robot_id;
     }
+    [beside, other]
+}
+
+/// Work that names the robot beside the way out waits under the alarm that there is no way,
+/// though another robot has one.
+#[test]
+fn work_that_names_a_robot_beside_the_way_out_waits_under_the_alarm() {
+    let mut core = core();
+    pinned_steps_order(
+        &mut core,
+        "MES-1",
+        "R-1",
+        vec![(HostStepKind::Pick, "P-RACK")],
+    );
+    let robots = beside_and_free();
+    for _ in 0..3 {
+        assert!(tick(&mut core, &robots).dispatches.is_empty());
+    }
+    let mut alarms = core.active_alarms();
+    assert!(alarms.any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE));
+}
+
+/// Work that names no robot goes to one that can begin it, though the one in the dock is
+/// nearest: at once, not after the one in the dock was tried.
+#[test]
+fn work_at_a_dock_does_not_wait_for_a_robot_beside_the_way_out_of_it() {
+    let mut core = core();
     let host = QueuedHost::new("mes", HostSystem::Mes);
     core.set_host(Box::new(host.clone()));
     let order = HostOrder::new("MES-1", "P-RACK", "A", "pallet");
@@ -421,7 +446,7 @@ fn work_at_a_dock_does_not_wait_for_a_robot_beside_the_way_out_of_it() {
         HostOrderStep::new(HostStepKind::Drop, "A"),
     ];
     host.submit(order.with_steps(steps));
-    let robots = [beside, other];
-    let sent = (0..3).find_map(|_| tick(&mut core, &robots).dispatches.pop());
+    let robots = beside_and_free();
+    let sent = tick(&mut core, &robots).dispatches.pop();
     assert_eq!(sent.expect("it goes out").robot_id, robots[1].robot_id);
 }
