@@ -292,15 +292,17 @@ impl FleetCore {
     /// stands whatever becomes of that, and a person may end it at any time, the robot
     /// called back from its way as for any work.
     ///
+    /// Nor is one sent that other held work keeps where it is ([`Self::kept_robots`]), or that has
+    /// the payload of other work to carry first.
+    ///
     /// None is sent while a swap is reserved, the fleet stops or a hand-over is awaited, as
     /// with idle robots, ahead of which these choose ([`Self::send_idle_to_wait`]).
     pub(super) fn send_held_to_wait(&mut self, inputs: &[RobotInput], given: &HashSet<Uuid>) {
         if self.reserved_world.is_some() || self.stopping || self.awaiting_handover {
             return;
         }
-        let waits = self.held.iter().filter(|(_, h)| h.waits_at_a_wait_node());
-        let waits: Vec<(Uuid, MissionId)> = waits.map(|(m, hold)| (hold.robot, *m)).collect();
-        let mut robots: Vec<Uuid> = waits.iter().map(|(robot, _)| *robot).collect();
+        let waits = self.held.values().filter(|h| h.waits_at_a_wait_node());
+        let mut robots: Vec<Uuid> = waits.map(|hold| hold.robot).collect();
         if robots.is_empty() {
             return;
         }
@@ -309,11 +311,14 @@ impl FleetCore {
         let now = self.clock.sim_time_ms();
         self.wait_retry.retain(|_, at| now < *at);
         let out = self.robots_sent_out();
+        let kept = self.kept_robots(inputs);
         for robot in robots {
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot) else {
                 continue;
             };
             if !Self::park_candidate(input, &out)
+                || kept.contains(&robot)
+                || self.has_another_to_carry(robot)
                 || given.contains(&robot)
                 || !input.localized
                 || input.reported_executing.is_some()
@@ -329,12 +334,14 @@ impl FleetCore {
             tracing::info!(%robot, %node, "sending a robot held with its payload to a wait node, to wait there for where the payload is to go");
             let wait = self.wait_move_keeping_off_ends(input, node);
             self.wait_moves.insert(robot, wait);
-            // It is not where it stopped any more: its next step is a drive away.
-            for (_, mission) in waits.iter().filter(|(of, _)| *of == robot) {
-                let aboard = self.held.get(mission).map(|hold| hold.judgement);
-                if aboard == Some(PayloadJudgement::Present) {
-                    self.drive_there_again(*mission);
-                }
+            // It is not where it stopped any more: the next step of all it carries is a drive
+            // away.
+            let its = self.held.iter().filter(|(_, hold)| {
+                hold.robot == robot && hold.judgement == PayloadJudgement::Present
+            });
+            let its: Vec<MissionId> = its.map(|(mission, _)| *mission).collect();
+            for mission in its {
+                self.drive_there_again(mission);
             }
         }
     }

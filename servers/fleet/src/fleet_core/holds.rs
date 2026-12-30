@@ -1390,7 +1390,7 @@ impl FleetCore {
             return Err(Some(NotPutAway::NotAboard));
         }
         let robot = inputs.iter().find(|i| i.robot_id == hold.robot);
-        if !robot.is_some_and(may_set_off) {
+        if !robot.is_some_and(may_set_off) || self.kept_by(mission, hold.robot, inputs).is_some() {
             return Err(None);
         }
         let aboard = if hold.put_away == Some(PutAway::PutOff) {
@@ -1487,10 +1487,20 @@ impl FleetCore {
     }
 
     /// Where `robot` is taking a held payload it was sent on with, and who
-    /// sent it: `None` for a robot carrying out no redirect.
+    /// sent it: `None` for a robot carrying out no redirect. Of two it carries, the one of the
+    /// task it is on.
     #[must_use]
     pub fn redirect_of(&self, robot: Uuid) -> Option<&Redirect> {
-        self.redirects.values().find(|r| r.hold.robot == robot)
+        let its = self.redirects.iter().filter(|(_, r)| r.hold.robot == robot);
+        let its: Vec<(&MissionId, &Redirect)> = its.collect();
+        let (_, first) = its.first()?;
+        if its.len() == 1 {
+            return Some(first);
+        }
+        let mut out = self.task_robot.iter().filter(|(_, of)| **of == robot);
+        let on = out.find_map(|(task, _)| self.mission_of_task(*task));
+        let now = its.iter().find(|(mission, _)| Some(**mission) == on);
+        Some(now.map_or(first, |(_, redirect)| redirect))
     }
 
     /// The drive a held mission would be sent on with, and where it drove to: the

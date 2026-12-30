@@ -96,6 +96,19 @@ impl FleetCore {
         kept.map(|(_, hold)| hold.robot).collect()
     }
 
+    /// Whether `robot`, which works by slots, has the payload of work that is not held: it is to
+    /// be carried before the robot goes to wait with what is.
+    pub(super) fn has_another_to_carry(&self, robot: Uuid) -> bool {
+        self.slots_of(robot).is_some()
+            && self.missions.iter().any(|live| {
+                self.is_for(live, robot)
+                    && Self::under_way(live)
+                    && !self.held.contains_key(&live.id())
+                    && !self.is_yet_to_pick(live)
+                    && self.may_carry(live.id()).is_some()
+            })
+    }
+
     /// Holds the other work whose payload is, or may be, aboard a robot that held work keeps
     /// where it is, for the same cause. Work that has yet to pick only waits
     /// ([`Self::kept_robots`]). Returns the interrupts to deliver.

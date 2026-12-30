@@ -1,13 +1,17 @@
 //! What held work of one slot does to the work of another: it keeps the robot where it is where
 //! a payload hangs or the robot was stopped, and leaves the rest to go on otherwise.
 
+use std::collections::HashSet;
+
 use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
 
+use super::super::super::refused_cancels::tests::core_of;
 use super::super::super::tests::handshake_report;
 use super::super::super::{Hold, RobotFaultState};
 use super::*;
 use crate::ids::MissionId;
-use crate::payload_hold::{EndReason, HeldOutcome, HoldError, PayloadFound, RefusedWork};
+use crate::payload_hold::{EndReason, HeldOutcome, HoldError, PayloadFound, PutAway, RefusedWork};
+use crate::site_policy::{LadenCancel, OnMismatch};
 
 /// Takes an order `name` for the robot of `site` and has it do the steps before its first task of
 /// the type `until` through `slot`, whatever else the robot has begun: the fleet gives it one
@@ -255,4 +259,93 @@ fn work_held_with_another_keeps_nothing_itself() {
     assert!(held(&site, second).is_some(), "it waits for a person");
     let kept = site.core.kept_robots(&[site.input()]);
     assert!(kept.is_empty(), "nothing keeps the robot from {third}");
+}
+
+/// Has a held mission wait for where its payload is to go, as one the upstream cancelled whose
+/// payload the site keeps aboard.
+fn waits_for_a_place(site: &mut Site, mission: MissionId) {
+    let (cause, outcome) = (EndReason::UpstreamCancel, HeldOutcome::MissionFailed);
+    site.core.try_hold(mission, cause, outcome).expect("held");
+    let hold = site.core.held().get(&mission).expect("held");
+    assert!(hold.waits_at_a_wait_node(), "{hold:?}");
+}
+
+/// The robot of `site` with the payloads of two orders, at the drop of each, on a floor with a
+/// wait node to go to.
+fn laden_twice() -> (Site, MissionId, MissionId) {
+    let mut site = Site::new();
+    site.core = core_of(LadenCancel::AcceptHold, true);
+    site.declare(deck(&["A1", "A2"], &[]));
+    let (first, _) = begins(&mut site, "ONE", "A1", "drop", false);
+    let (second, _) = begins(&mut site, "TWO", "A2", "drop", false);
+    (site, first, second)
+}
+
+/// A robot is not sent to a wait node with one payload while it has another to carry, nor while
+/// one hangs: it would leave the port with that. With neither it goes, and what else it carries
+/// is driven back to its port before it is put down.
+#[test]
+fn a_robot_goes_to_wait_only_once_nothing_else_of_its_is_left() {
+    let none = HashSet::new();
+    let (mut site, first, second) = laden_twice();
+    waits_for_a_place(&mut site, first);
+    site.core.send_held_to_wait(&[site.input()], &none);
+    assert!(
+        site.core.wait_moves.is_empty(),
+        "the other is carried first"
+    );
+
+    let (cause, outcome) = (EndReason::TaskFailed, HeldOutcome::MissionFailed);
+    site.core.try_hold(second, cause, outcome).expect("held");
+    let refused = |in_dock| {
+        Some(RefusedWork {
+            reason: "refused".to_owned(),
+            in_dock,
+        })
+    };
+    site.core.held.get_mut(&second).expect("held").refused = refused(true);
+    site.core.send_held_to_wait(&[site.input()], &none);
+    assert!(site.core.wait_moves.is_empty(), "one hangs");
+
+    site.core.held.get_mut(&second).expect("held").refused = refused(false);
+    site.reads = vec![("A1", Some(true)), ("A2", Some(true))];
+    let inputs = [site.input()];
+    site.core.judge_readiness(&inputs);
+    site.core.learn_load_of_holds(&inputs);
+    site.core.send_held_to_wait(&[site.input()], &none);
+    assert!(site.core.wait_moves.contains_key(&site.robot));
+    for mission in [first, second] {
+        let live = site.core.missions.of_id(mission).expect("live");
+        let order = live.dag().topological_order().expect("a dag");
+        let mut tasks = order.into_iter().filter_map(|id| live.dag().task(id));
+        let next = tasks.find(|t| t.state() != crate::task::TaskState::Completed);
+        assert_eq!(next.expect("a step is left").task_type(), "navigate");
+    }
+}
+
+/// A wrong payload is not taken to the site's port while another keeps the robot where it is: it
+/// is judged once that is seen to.
+#[test]
+fn a_wrong_payload_is_not_put_away_from_a_robot_that_is_kept() {
+    for in_dock in [true, false] {
+        let (mut site, first, second) = laden_twice();
+        site.core.site.on_mismatch = OnMismatch::PutAway;
+        site.core.site.put_away_at = Some("P-DST".to_owned());
+        let outcome = HeldOutcome::PayloadMismatch;
+        for (mission, cause) in [
+            (first, EndReason::PayloadMismatch),
+            (second, EndReason::TaskFailed),
+        ] {
+            site.core.try_hold(mission, cause, outcome).expect("held");
+        }
+        let hold = site.core.held.get_mut(&first).expect("held");
+        (hold.mismatched, hold.put_away) = (true, Some(PutAway::Due));
+        hold.judgement = Present;
+        let reason = "refused".to_owned();
+        let hold = site.core.held.get_mut(&second).expect("held");
+        hold.refused = Some(RefusedWork { reason, in_dock });
+        site.core.put_wrong_payloads_away(&[site.input()]);
+        let put_off = held(&site, first).is_some_and(|h| h.put_away == Some(PutAway::PutOff));
+        assert_eq!(put_off, in_dock);
+    }
 }
